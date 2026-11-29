@@ -8,6 +8,7 @@ internal sealed class PackagesOperationCommandCoordinator(
     IPackageOperationExecutor operationExecutor,
     IPackageArchivePicker packageArchivePicker,
     PackageRegistryClientProvider registryClientProvider,
+    PackagesInstalledCatalog installed,
     PackageOperationPresentationViewModel operations,
     Action refreshPackageOperationState,
     Action markInstalledCatalogDirty)
@@ -85,17 +86,17 @@ internal sealed class PackagesOperationCommandCoordinator(
         MarkQueued($"Queued uninstall for {displayName}.");
     }
 
-    public Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion)
+    public Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion, bool followLatest)
         => TryResolveRegistryUrl(out var registryUrl)
-            ? InstallMarketplacePackageAsync(packageId, displayName, selectedVersion, registryUrl, CancellationToken.None)
+            ? InstallMarketplacePackageAsync(packageId, displayName, selectedVersion, registryUrl, CancellationToken.None, followLatest)
             : Task.CompletedTask;
 
     public async Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion,
-        Uri registryUrl, CancellationToken cancellationToken)
+        Uri registryUrl, CancellationToken cancellationToken, bool followLatest = false)
     {
         operations.StatusText = "Preparing installation review…";
-        if (await operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl, selectedVersion,
-                tag: null, cancellationToken: cancellationToken) is not null)
+        if (await operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl,
+                followLatest ? null : selectedVersion, followLatest ? "latest" : null, cancellationToken, selectedVersion) is not null)
             MarkQueued($"Queued install for {packageId} {selectedVersion}.");
         else operations.StatusText = "Installation cancelled before queueing.";
     }
@@ -127,7 +128,7 @@ internal sealed class PackagesOperationCommandCoordinator(
 
     private async Task EnqueueMarketplaceUpdateAsync(RegistryPackageUpdate update, string displayName)
     {
-        if (await operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion) is not null)
+        if (await operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion, pinUpdate: installed.GetPinUpdate(update)) is not null)
             MarkQueued($"Queued update for {update.PackageId}.");
         else operations.StatusText = "Installation cancelled before queueing.";
     }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,7 +13,8 @@ internal sealed class RegistryPackageArtifactDownloader(
     RuntimeContentTransferStore transfers,
     PackageSessionLifecycleService packageSessions,
     RuntimeTransportPolicyOptions policy,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<RegistryPackageArtifactDownloader> logger)
 {
     private const long MaxArtifactBytes = RuntimeContentTransferStore.MaxPackageUploadBytes;
     private const long MaxAggregateProjectionBytes = 1024L * 1024 * 1024;
@@ -38,31 +40,36 @@ internal sealed class RegistryPackageArtifactDownloader(
             Path.GetTempPath(),
             "Sunder.Registry.Projections",
             Guid.NewGuid().ToString("N"));
-        var projectionUploadIds = new List<string>(item.Artifacts.Count);
+        long remainingBytes = MaxAggregateProjectionBytes;
+        foreach (var artifact in item.Artifacts)
+        {
+            if (artifact.Size < 0 || artifact.Size > MaxArtifactBytes || artifact.Size > remainingBytes)
+                throw new RegistryArtifactTooLargeException($"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds the download limit.");
+            remainingBytes -= artifact.Size;
+        }
+        var uploads = new ContentUploadDescriptor?[item.Artifacts.Count];
         try
         {
             Directory.CreateDirectory(temporaryRoot);
+            // Inventory is exactly shared plus at most two current-RID role projections.
+            // Overlap the network transfers; keep extraction and composition ordered.
+            await Parallel.ForEachAsync(Enumerable.Range(0, uploads.Length),
+                new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken },
+                async (index, token) =>
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    var artifact = item.Artifacts[index];
+                    uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item, artifact, token);
+                    logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
+                        artifact.Size, item.PackageId, ProjectionKey(artifact), Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                });
+            var inspectionStarted = Stopwatch.GetTimestamp();
             var projections = new List<SunderPackageProjectionArchiveValidationResult>(item.Artifacts.Count);
-            long aggregateBytes = 0;
             for (var index = 0; index < item.Artifacts.Count; index++)
             {
                 var artifact = item.Artifacts[index];
-                var upload = await DownloadProjectionAsync(
-                    origin,
-                    allowedOrigins,
-                    item,
-                    artifact,
-                    cancellationToken);
-                projectionUploadIds.Add(upload.UploadId);
-                if (upload.Length > MaxAggregateProjectionBytes - aggregateBytes)
-                {
-                    throw new RegistryArtifactTooLargeException(
-                        $"Package '{item.PackageId}' projections exceed the {MaxAggregateProjectionBytes} byte aggregate limit.");
-                }
-                aggregateBytes += upload.Length;
-
                 var lease = transfers.AcquireUpload(
-                    upload.UploadId,
+                    uploads[index]!.UploadId,
                     RuntimeUploadKind.Package,
                     packageSessions.Generation,
                     consume: false)
@@ -83,6 +90,8 @@ internal sealed class RegistryPackageArtifactDownloader(
                 item,
                 projections,
                 cancellationToken);
+            logger.LogInformation("Inspected and composed {ProjectionCount} projections for {PackageId} in {ElapsedMs} ms",
+                projections.Count, item.PackageId, Stopwatch.GetElapsedTime(inspectionStarted).TotalMilliseconds);
             await using var source = File.OpenRead(composedPath);
             return await transfers.CreateUploadAsync(
                 RuntimeUploadKind.Package,
@@ -96,9 +105,9 @@ internal sealed class RegistryPackageArtifactDownloader(
         }
         finally
         {
-            foreach (var uploadId in projectionUploadIds)
+            foreach (var upload in uploads)
             {
-                transfers.DiscardUpload(uploadId);
+                if (upload is not null) transfers.DiscardUpload(upload.UploadId);
             }
             TryDeleteDirectory(temporaryRoot);
         }
@@ -112,11 +121,6 @@ internal sealed class RegistryPackageArtifactDownloader(
         CancellationToken cancellationToken)
     {
         var artifactUri = ValidateArtifactUri(registryOrigin, artifact.DownloadUrl, allowedOrigins);
-        if (artifact.Size < 0 || artifact.Size > MaxArtifactBytes)
-        {
-            throw new RegistryArtifactTooLargeException(
-                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds the {MaxArtifactBytes} byte download limit.");
-        }
         using var timeout = new CancellationTokenSource(policy.RegistryRequestTimeout, timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try

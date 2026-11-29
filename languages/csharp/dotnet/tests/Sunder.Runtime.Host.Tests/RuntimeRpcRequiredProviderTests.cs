@@ -71,6 +71,40 @@ public sealed class RuntimeRpcRequiredProviderTests
         Assert.True(plan.CanStart("consumer.package", new HashSet<string> { "second.package" }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InstallingAnAlternativeRetainsTheConsumerOnlyWithAContinuingRequiredProvider(bool replaceOriginal)
+    {
+        using var permissions = new RuntimeRpcPermissionStore(new(CreateRoot()));
+        var readiness = new RuntimeRpcReadinessEvaluator(permissions);
+        var consumer = ForRetention(CreatePackage("consumer.package", Contract(), null, true, PackageSourceKind.Dev));
+        var provider = ForRetention(CreatePackage("original.package", Contract(), new TestHandler(), false));
+        var alternative = ForRetention(CreatePackage("alternative.package", Contract(), new TestHandler(), false, providerId: "alternative.provider"));
+        await using var previous = CreateSession(consumer, provider);
+        var nextConsumer = Replacement(consumer);
+        var nextProvider = Replacement(provider);
+        await using var candidate = CreateSession(nextConsumer, nextProvider, alternative);
+        previous.RequiredProviderPlan = readiness.Plan(previous);
+        candidate.RequiredProviderPlan = readiness.Plan(candidate);
+
+        await candidate.RetainUnchangedWorkersAsync(previous, replaceOriginal ? ["original.package"] : [], default);
+        Assert.Same(replaceOriginal ? nextConsumer.Worker : consumer.Worker, candidate.LoadedPackageMap["consumer.package"].Worker);
+        Assert.Same(replaceOriginal ? nextProvider.Worker : provider.Worker, candidate.LoadedPackageMap["original.package"].Worker);
+        Assert.Same(alternative.Worker, candidate.LoadedPackageMap["alternative.package"].Worker);
+        candidate.CancelRetentionReservation();
+
+        static ActiveLoadedPackage ForRetention(ActiveLoadedPackage package) => package with
+        {
+            Worker = new PublicationWorker(), ActivationSessionGeneration = 1,
+            Source = package.Source with { ContentIdentity = new('a', 64), ContentIndex = new(1, []) },
+        };
+        static ActiveLoadedPackage Replacement(ActiveLoadedPackage package) => package with
+        {
+            Worker = new PublicationWorker(), RuntimeActivationId = Guid.NewGuid(), ActivationSessionGeneration = null,
+        };
+    }
+
     [Fact]
     public void RequiredProviderPlanRejectsMissingOrPrivateForeignProvidersBeforeStartup()
     {

@@ -9,7 +9,8 @@ internal sealed class PackagesSelectedOperationCommands(
     Func<PackageCatalogItemViewModel?> getSelectedInstalledPackage,
     Func<RegistryPackageSearchItemViewModel?> getSelectedMarketplacePackage,
     Func<RegistryPackageVersionItemViewModel?> getSelectedMarketplaceVersion,
-    Func<int> getAvailableUpdateCount,
+    Func<bool> hasExplicitVersionSelection,
+    Func<bool> hasBulkUpdates,
     Func<RegistryPackageUpdate?> getSelectedInstalledPackageUpdate,
     Func<string, RegistryPackageUpdate?> getPackageUpdate,
     Action refreshPackageOperationState,
@@ -71,7 +72,8 @@ internal sealed class PackagesSelectedOperationCommands(
             return;
         }
 
-        await operationCommands.InstallMarketplacePackageAsync(packageId, selectedPackage?.Name ?? packageId, selectedVersion.Version);
+        var followLatest = !hasExplicitVersionSelection() && selectedVersion.Version == selectedPackage?.LatestVersion;
+        await operationCommands.InstallMarketplacePackageAsync(packageId, selectedPackage?.Name ?? packageId, selectedVersion.Version, followLatest);
     }
 
     public async Task UpdateSelectedInstalledPackageAsync()
@@ -127,7 +129,7 @@ internal sealed class PackagesSelectedOperationCommands(
 
     public async Task UpdateAllPackagesAsync()
     {
-        if (getAvailableUpdateCount() == 0)
+        if (!hasBulkUpdates())
         {
             return;
         }

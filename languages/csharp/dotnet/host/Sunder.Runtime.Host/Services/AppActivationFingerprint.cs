@@ -9,14 +9,14 @@ internal static class AppActivationFingerprint
 {
     internal static string Create(Guid runtimeId, string packageId, IReadOnlyList<RuntimePackageSource> sources,
         IReadOnlyList<SessionPackageDescriptor> packages, bool developmentWorkerContinuation = false,
-        bool developmentAppContinuation = false, string role = SunderPackageFormat.AppHostRole)
+        bool developmentAppContinuation = false, string role = SunderPackageFormat.AppHostRole, bool includeRequiredProviders = true)
     {
         if (developmentWorkerContinuation && developmentAppContinuation)
             throw new ArgumentException("A continuation comparison must select exactly one role.");
         var byId = sources.ToDictionary(source => source.PackageId, StringComparer.Ordinal);
         var states = packages.ToDictionary(package => package.PackageId, StringComparer.Ordinal);
-        var closure = DependencyClosure(packageId, sources, role);
-        var required = CreateClosure(packageId, sources, role, livenessOnly: true);
+        var closure = DependencyClosure(packageId, sources, role, includeRequiredProviders);
+        var required = CreateClosure(packageId, sources, role, livenessOnly: true, includeRequiredProviders);
         var evidence = closure.Select(id =>
         {
             if (!byId.TryGetValue(id, out var source)) return null;
@@ -75,11 +75,11 @@ internal static class AppActivationFingerprint
     }
 
     internal static IReadOnlySet<string> DependencyClosure(string packageId, IReadOnlyList<RuntimePackageSource> sources,
-        string role = SunderPackageFormat.AppHostRole)
-        => CreateClosure(packageId, sources, role, livenessOnly: false);
+        string role = SunderPackageFormat.AppHostRole, bool includeRequiredProviders = true)
+        => CreateClosure(packageId, sources, role, livenessOnly: false, includeRequiredProviders);
 
     private static IReadOnlySet<string> CreateClosure(string packageId, IReadOnlyList<RuntimePackageSource> sources,
-        string role, bool livenessOnly)
+        string role, bool livenessOnly, bool includeRequiredProviders)
     {
         var byId = sources.ToDictionary(source => source.PackageId, StringComparer.Ordinal);
         var closure = new SortedSet<string>(StringComparer.Ordinal);
@@ -93,6 +93,7 @@ internal static class AppActivationFingerprint
             if (!livenessOnly)
                 foreach (var import in source.Manifest?.PackageArtifactImports ?? [])
                     if (import?.PackageId is { } importedId) Visit(importedId);
+            if (!includeRequiredProviders) return;
             // Optional catalogs are dynamic. Their presence or another role's
             // imports must not reconstruct this role's unchanged activation.
             var contracts = (source.Manifest?.UsesContracts ?? []).Where(use => use is not null

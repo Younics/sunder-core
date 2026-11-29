@@ -98,7 +98,7 @@
                     <TextBlock Text="Installed" />
                     <Border Classes="notification-unread-pill"
                             IsVisible="{Binding ShowUpdateAllPackages}">
-                      <TextBlock Text="{Binding AvailableUpdateCount}" />
+                      <TextBlock Text="{Binding BulkUpdateCount}" />
                     </Border>
                   </StackPanel>
                 </Button>

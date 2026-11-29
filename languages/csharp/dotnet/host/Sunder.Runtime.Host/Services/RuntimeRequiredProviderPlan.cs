@@ -49,6 +49,18 @@ internal sealed class RuntimeRequiredProviderPlan(
 {
     internal IReadOnlyList<RequiredProviderPredicate> Predicates => predicates;
 
+    internal ILookup<string, string[]> ContinuingRuntimeProviders(RuntimeRequiredProviderPlan previous)
+    {
+        var before = previous.Predicates.Where(IsRuntime).ToDictionary(p => (p.Details.ConsumerPackageId, p.Details.Contract));
+        return predicates.Where(IsRuntime).ToLookup(p => p.Details.ConsumerPackageId, p =>
+            before.TryGetValue((p.Details.ConsumerPackageId, p.Details.Contract), out var old)
+                && p.Details.Actions.SequenceEqual(old.Details.Actions, StringComparer.Ordinal)
+                ? p.Alternatives.Intersect(old.Alternatives, StringComparer.Ordinal).ToArray()
+                : Array.Empty<string>(), StringComparer.Ordinal);
+
+        static bool IsRuntime(RequiredProviderPredicate p) => p.Details.ConsumerRole == SunderPackageFormat.RuntimeHostRole;
+    }
+
     internal bool CanStart(string packageId, IReadOnlySet<string> ready) => dependencies[packageId].All(ready.Contains)
         && predicates.Where(value => value.Details.ConsumerRole == SunderPackageFormat.RuntimeHostRole && value.Details.ConsumerPackageId == packageId)
             .All(value => value.Alternatives.Any(provider => provider == packageId || ready.Contains(provider)));

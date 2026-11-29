@@ -30,6 +30,9 @@ internal sealed class PackagesInstalledCatalog(
 
     public int AvailableUpdateCount => _availableUpdates.Count;
 
+    public int BulkUpdateCount => _availableUpdates.Count(update =>
+        GetInstalledPackage(update.PackageId)?.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag);
+
     public async Task RefreshAsync(CancellationToken cancellationToken)
     {
         var sessionPackagesTask = runtimeApiClient.GetSessionPackagesAsync(cancellationToken);
@@ -61,6 +64,12 @@ internal sealed class PackagesInstalledCatalog(
 
     public RegistryPackageUpdate? GetPackageUpdate(string packageId)
         => _availableUpdates.FirstOrDefault(update => string.Equals(update.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
+
+    public RuntimeRegistryPinUpdate? GetPinUpdate(RegistryPackageUpdate update)
+        => GetInstalledPackage(update.PackageId) is
+            { Provenance: { SourceKind: InstalledPackageSourceKind.Registry, VersionPolicy: InstalledPackageVersionPolicy.ExplicitVersion, RegistryOrigin: { } origin } } package
+            && package.Version == update.CurrentVersion
+            ? new(update.PackageId, origin, update.CurrentVersion, update.AvailableVersion) : null;
 
     public IReadOnlyList<PackageExecutionRuntimeStatusViewModel> GetExecutionRuntimeStatuses(string packageId)
         => GetInstalledPackage(packageId)?.ExecutionRuntimeBindings

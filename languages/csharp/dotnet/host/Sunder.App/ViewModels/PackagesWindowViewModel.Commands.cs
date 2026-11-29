@@ -181,6 +181,7 @@ public sealed partial class PackagesWindowViewModel
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private async Task RefreshAsync()
     {
+        _updateChecks?.EnqueueCheck(notify: false);
         if (IsMarketplaceMode)
         {
             CancelQueuedMarketplaceSearch();
@@ -190,7 +191,6 @@ public sealed partial class PackagesWindowViewModel
         }
 
         await RefreshInstalledAsync(Installed.SelectedPackage?.PackageId);
-        _updateChecks?.EnqueueStartupCheck();
     }
 
     [RelayCommand]

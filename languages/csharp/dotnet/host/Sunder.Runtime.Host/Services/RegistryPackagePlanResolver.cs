@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using Sunder.Package.Format;
@@ -69,6 +70,7 @@ internal sealed class RegistryPackagePlanResolver(
         string? expectedResolutionFingerprint,
         CancellationToken cancellationToken)
     {
+        var started = Stopwatch.GetTimestamp();
         var installed = new List<RegistryInstalledPackageState>();
         foreach (var package in await installedPackages.ListAsync(cancellationToken))
         {
@@ -93,6 +95,8 @@ internal sealed class RegistryPackagePlanResolver(
                 acquired,
                 GetRegistryPackageContentIdentity(package)));
         }
+        var inventoryElapsed = Stopwatch.GetElapsedTime(started);
+        var requestStarted = Stopwatch.GetTimestamp();
         using var message = new HttpRequestMessage(HttpMethod.Post,
             new Uri(origin, RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.PackageResolvePackageChanges)))
         {
@@ -114,8 +118,12 @@ internal sealed class RegistryPackagePlanResolver(
         var result = await registryClient.ReadJsonAsync<RegistryResolveInstallPlanResponse>(response, cancellationToken);
         if (result is not null)
         {
+            var planElapsed = Stopwatch.GetElapsedTime(requestStarted);
+            var policyStarted = Stopwatch.GetTimestamp();
             if (result.Success && policySynchronizer is not null)
                 await policySynchronizer.RefreshPlanAsync(origin.AbsoluteUri, result, cancellationToken);
+            logger.LogInformation("Resolved package plan against {InstalledCount} installed packages: local validation {InventoryMs} ms, Registry plan {PlanMs} ms, policy refresh {PolicyMs} ms",
+                installed.Count, inventoryElapsed.TotalMilliseconds, planElapsed.TotalMilliseconds, Stopwatch.GetElapsedTime(policyStarted).TotalMilliseconds);
             return new(origin, result);
         }
         return new(origin, new(false, [], [], [await registryClient.ReadErrorAsync(response, cancellationToken)], [], []));

@@ -199,13 +199,14 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
         Uri registryUrl,
         string? version = null,
         string? tag = "latest",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? displayedVersion = null)
     {
         return QueueRegistryInstallationAsync(packageId, displayName, PackageOperationKind.InstallMarketplace,
             $"Install {displayName}", async (client, token) =>
             {
                 using var registryClient = _createRegistryClient(registryUrl);
-                return await _registryInstallService.PreparePackageAsync(packageId, version, tag, false, false, registryClient, client, token).ConfigureAwait(false);
+                return await _registryInstallService.PreparePackageAsync(packageId, version, tag, false, false, registryClient, client, token, displayedVersion).ConfigureAwait(false);
             }, cancellationToken);
     }
 
@@ -230,10 +231,12 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
         string packageId,
         string displayName,
         string version,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        RuntimeRegistryPinUpdate? pinUpdate = null)
     {
         return QueueRegistryInstallationAsync(packageId, displayName, PackageOperationKind.UpdateMarketplace,
-            $"Update {displayName}", (client, token) => _registryInstallService.PrepareUpdateAsync(packageId, client, token), cancellationToken);
+            $"Update {displayName}", (client, token) => _registryInstallService.PrepareUpdateAsync(packageId, client, token,
+                pinUpdate, version), cancellationToken);
     }
 
     public Task<BackgroundTaskSnapshot?> EnqueueRegistrySourceAdoptionAsync(

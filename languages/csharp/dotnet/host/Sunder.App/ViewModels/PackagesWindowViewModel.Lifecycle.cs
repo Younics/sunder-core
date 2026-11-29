@@ -76,7 +76,7 @@ public sealed partial class PackagesWindowViewModel
         foreach (var package in Marketplace.Packages)
         {
             package.InstalledVersion = GetInstalledPackage(package.PackageId)?.Version;
-            package.Update = GetPackageUpdate(package.PackageId);
+            package.Update = GetMarketplaceUpdate(package.PackageId);
         }
 
         if (Marketplace.SelectedPackage is not null)
@@ -153,6 +153,11 @@ public sealed partial class PackagesWindowViewModel
 
     private RegistryPackageUpdate? GetPackageUpdate(string packageId)
         => _installedPackages.GetPackageUpdate(packageId);
+
+    private RegistryPackageUpdate? GetMarketplaceUpdate(string packageId)
+        => _registryClientProvider.TryResolve(out var origin, out _)
+           && origin?.AbsoluteUri == GetInstalledPackage(packageId)?.Provenance.RegistryOrigin
+            ? GetPackageUpdate(packageId) : null;
 
     private void ClearWarnings()
     {
@@ -244,6 +249,7 @@ public sealed partial class PackagesWindowViewModel
     private void NotifyUpdateStateChanged()
     {
         OnPropertyChanged(nameof(AvailableUpdateCount));
+        OnPropertyChanged(nameof(BulkUpdateCount));
         OnPropertyChanged(nameof(CanUpdateAllPackages));
         OnPropertyChanged(nameof(ShowUpdateAllPackages));
         OnPropertyChanged(nameof(ShowHeaderUpdateAllPackages));

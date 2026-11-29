@@ -36,6 +36,7 @@ public sealed class MarketplacePackagesPaneViewModel : ViewModelBase, IDisposabl
     public RegistryPackageSearchItemViewModel? SelectedPackage { get; internal set; }
 
     public RegistryPackageVersionItemViewModel? SelectedVersion { get; internal set; }
+    internal bool HasExplicitVersionSelection { get; set; }
 
     public ObservableCollection<RegistryPackageVersionItemViewModel> Versions { get; } = [];
 

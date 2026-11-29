@@ -1075,9 +1075,11 @@ internal sealed partial class RuntimeRpcBroker
             ThrowAcquisitionFailure(endpointResult.Failure);
             var acquiredProvider = provider!;
             var providerSnapshot = acquiredProvider.Snapshot;
+            using var providerAdmission = acquiredProvider.Owner.AcquireProviderSessionLease(_sessions);
             var calleePackage = _sessions.GetLoadedPackage(sessionLease, providerSnapshot.PackageId);
             var providerGeneration = RuntimeRpcCallAcquisitionPolicy.ValidateProviderGeneration(
-                ReferenceEquals(calleePackage?.Worker, acquiredProvider.Owner.Package.Worker) ? calleePackage?.RuntimeActivationId : null,
+                acquiredProvider.Owner.IsCurrent(providerAdmission) && ReferenceEquals(calleePackage?.Worker, acquiredProvider.Owner.Package.Worker)
+                    ? calleePackage?.RuntimeActivationId : null,
                 providerSnapshot,
                 acquiredProvider.Owner.BindingGeneration);
             ThrowAcquisitionFailure(providerGeneration.Failure);

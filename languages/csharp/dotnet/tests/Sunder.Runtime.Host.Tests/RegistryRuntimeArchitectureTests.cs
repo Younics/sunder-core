@@ -1043,6 +1043,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
             };
             await store.WriteAsync(packages);
             var requests = new List<(string Origin, string PackageId, string? Tag, bool IncludePrerelease)>();
+            var noPinChange = false;
             var handler = new DelegateHandler(request =>
             {
                 var body = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>()
@@ -1057,6 +1058,19 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 Assert.Equal([1], profile.SdkMajors);
                 Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), body.Compatibility.Rid);
                 var package = Assert.Single(body.Packages);
+                if (package.PackageId == "test.pinned")
+                {
+                    Assert.Equal("1.1.0", package.Version);
+                    Assert.Null(package.Tag);
+                    Assert.False(body.Reinstall);
+                    Assert.False(body.AllowDowngrade);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new RegistryResolveInstallPlanResponse(true,
+                            noPinChange ? [] : [new("test.pinned", "1.0.0", "1.1.0", new('a', 64), RegistryPackageActionKinds.PackageUpdate, null, [], [], [])],
+                            [], [], [], [], ResolutionFingerprint: new('f', 64))),
+                    };
+                }
                 requests.Add((
                     request.RequestUri!.GetLeftPart(UriPartial.Authority) + "/",
                     package.PackageId,
@@ -1117,6 +1131,23 @@ public sealed partial class RegistryRuntimeArchitectureTests
             Assert.True(mismatchedOrigin.Success);
             Assert.Equal(["test.alpha"], mismatchedOrigin.SkippedPackageIds);
             Assert.Contains(mismatchedOrigin.Warnings, warning => warning.Contains("recorded Registry origin", StringComparison.Ordinal));
+
+            var pin = new RuntimeRegistryPinUpdate("test.pinned", "https://alpha.example/", "1.0.0", "1.1.0");
+            var reviewed = new RuntimeRegistryUpdateRequest(PackageId: pin.PackageId, DryRun: true) { PinUpdate = pin };
+            var changes = provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+            var catalogBefore = await File.ReadAllBytesAsync(paths.StateFilePath);
+            var repin = await changes.UpdateAsync(reviewed, CancellationToken.None);
+            Assert.True(repin.Success, repin.Message);
+            Assert.Equal("1.1.0", Assert.Single(repin.PlanItems).Version);
+            Assert.Contains(repin.Warnings, warning => warning.Contains("will remain pinned", StringComparison.Ordinal));
+            Assert.False((await changes.UpdateAsync(reviewed with { DryRun = false }, CancellationToken.None)).Success);
+            Assert.False((await changes.UpdateAsync(reviewed with { PackageId = null }, CancellationToken.None)).Success);
+            Assert.False((await changes.UpdateAsync(reviewed with { PinUpdate = pin with { RegistryOrigin = "https://other.example/" } }, CancellationToken.None)).Success);
+            Assert.False((await changes.UpdateAsync(reviewed with { PinUpdate = pin with { CurrentVersion = "0.9.0" } }, CancellationToken.None)).Success);
+            noPinChange = true;
+            var noOp = await changes.UpdateAsync(reviewed with { DryRun = false, ExpectedPlans = repin.PlanExpectations }, CancellationToken.None);
+            Assert.Equal(RuntimeRegistryErrorCode.StalePlan, noOp.ErrorCode);
+            Assert.Equal(catalogBefore, await File.ReadAllBytesAsync(paths.StateFilePath));
 
             InstalledPackageRecord CreateInstalledPackage(
                 string packageId,
