@@ -28,7 +28,7 @@
                   <Image Source="{Binding Image}" Stretch="UniformToFill" />
                 </Border>
                 <TextBlock Classes="caption marketplace-image-loading"
-                           Text="Loading..."
+                           Text="Loading"
                            IsVisible="{Binding IsImageLoading}" />
               </Grid>
             </Button>
