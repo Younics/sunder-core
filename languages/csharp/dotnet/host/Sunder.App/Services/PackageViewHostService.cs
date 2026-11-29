@@ -913,7 +913,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
                     StringComparison.OrdinalIgnoreCase)))
                  ?.PackageId;
         if (packageId is not null && generation.Composition.IsRetainedPackage(packageId)
-            && generation.Composition.ViewFacade.IsViewPresented(viewId))
+            && generation.Composition.ViewFacade.IsViewPrepared(viewId))
             return Task.CompletedTask;
         if (packageId is not null
             && (generation.State.IsPackageDisabled(packageId)

@@ -54,12 +54,6 @@ internal sealed class AppPackageHostedViewFacade(
         }
     }
 
-    public bool IsViewPresented(string viewId)
-    {
-        if (RetainedView?.Invoke(viewId) is { } retained) return retained.IsViewPresented(viewId);
-        lock (_operationSyncRoot) return _presentedViewIds.Contains(viewId);
-    }
-
     public bool SupportsNavigationPreparation(string viewId)
         => GetOrCreateView(viewId) is { } view
            && AppPackageViewNavigator.SupportsNavigationPreparation(view);
