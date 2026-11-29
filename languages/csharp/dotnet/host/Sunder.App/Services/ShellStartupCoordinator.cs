@@ -25,15 +25,10 @@ internal sealed record RuntimePackageUiStartupResult(
 public sealed class ShellStartupResult : IAsyncDisposable
 {
     private ShellSession? _session;
-    private DevPackageOwnerSession? _devPackageOwnerSession;
 
-    internal ShellStartupResult(
-        ShellSession session,
-        DevPackageOwnerSession? devPackageOwnerSession
-    )
+    internal ShellStartupResult(ShellSession session)
     {
         _session = session;
-        _devPackageOwnerSession = devPackageOwnerSession;
     }
 
     internal MainWindow MainWindow => GetSession().MainWindow;
@@ -66,7 +61,6 @@ public sealed class ShellStartupResult : IAsyncDisposable
         {
             throw new InvalidOperationException("Shell startup ownership was already transferred.");
         }
-        _devPackageOwnerSession = null;
         return session;
     }
 
@@ -76,19 +70,6 @@ public sealed class ShellStartupResult : IAsyncDisposable
         if (session is not null)
         {
             await session.DisposeAsync().ConfigureAwait(false);
-        }
-        var devPackageOwnerSession = Interlocked.Exchange(ref _devPackageOwnerSession, null);
-        if (devPackageOwnerSession is not null)
-        {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
-            {
-                await devPackageOwnerSession.ReleaseAsync(cleanup.Token).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                AppSessionLog.WriteError("Failed to release the App dev package owner from incomplete shell startup.", exception);
-            }
         }
     }
 
@@ -182,10 +163,9 @@ public sealed class ShellStartupCoordinator
         }
         catch
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
-                await _devPackageOwnerSession.ReleaseAsync(cleanup.Token).ConfigureAwait(false);
+                await _devPackageOwnerSession.ReleaseAsync().ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -542,11 +522,9 @@ public sealed class ShellStartupCoordinator
                                     packageViewHostService,
                                     _packageUpdateStartupCheckService,
                                     _uiDispatcher,
-                                    developerLog: developerLog
-                                ),
-                                devPackageOwnerAcquired
-                                    ? _devPackageOwnerSession
-                                    : null
+                                    developerLog: developerLog,
+                                    devPackageOwnerSession: devPackageOwnerAcquired ? _devPackageOwnerSession : null
+                                )
                             );
                         }
                         catch

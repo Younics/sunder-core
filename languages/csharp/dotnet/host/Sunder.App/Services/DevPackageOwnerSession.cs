@@ -17,7 +17,8 @@ public sealed class DevPackageOwnerSession : IAsyncDisposable
                 operation == "heartbeat"
                     ? "The App dev package owner heartbeat failed; the Runtime TTL will fence a lost App session."
                     : "Failed to release the App dev package owner lease during shutdown.",
-                exception));
+                exception),
+            new DevPackageOwnerSessionOptions { ReleaseTimeout = AppShutdownBudgets.DevPackageOwnerRelease });
     }
 
     public Task<DevPackageOwnerLeaseResponse> AcquireAsync(

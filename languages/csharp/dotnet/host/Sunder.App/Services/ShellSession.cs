@@ -17,6 +17,7 @@ public sealed class ShellSession : IAsyncDisposable
     private readonly InitialShellRenderWaiter _initialShellRenderWaiter;
     private readonly ShellUiWorkScheduler _shellUiWorkScheduler;
     private readonly DeveloperLogService? _developerLog;
+    private readonly DevPackageOwnerSession? _devPackageOwnerSession;
     private readonly OwnedTaskObserver _tasks = new(nameof(ShellSession));
     private readonly AppPackageUiRecoveryCoordinator? _packageUiRecoveryCoordinator;
     private ServiceProvider? _serviceProvider;
@@ -35,7 +36,8 @@ public sealed class ShellSession : IAsyncDisposable
         IUiDispatcher uiDispatcher,
         InitialWindowReveal? initialWindowReveal = null,
         InitialShellRenderWaiter? initialShellRenderWaiter = null,
-        DeveloperLogService? developerLog = null
+        DeveloperLogService? developerLog = null,
+        DevPackageOwnerSession? devPackageOwnerSession = null
     )
     {
         MainWindow = mainWindow;
@@ -51,6 +53,7 @@ public sealed class ShellSession : IAsyncDisposable
             initialShellRenderWaiter ?? new InitialShellRenderWaiter(uiDispatcher);
         _shellUiWorkScheduler = new ShellUiWorkScheduler();
         _developerLog = developerLog;
+        _devPackageOwnerSession = devPackageOwnerSession;
         _packageUiRecoveryCoordinator = runtimeEventSubscription is null
             ? null
             : new AppPackageUiRecoveryCoordinator(
@@ -384,8 +387,25 @@ public sealed class ShellSession : IAsyncDisposable
                 .ConfigureAwait(false)
         )
         {
-            DeferRemainingCleanup(packageHost, DisposeServiceProviderAsync);
+            DeferRemainingCleanup(packageHost, ReleaseDevPackageOwnerAsync);
             return;
+        }
+
+        await ReleaseDevPackageOwnerAsync().ConfigureAwait(false);
+    }
+
+    private async Task ReleaseDevPackageOwnerAsync()
+    {
+        if (_devPackageOwnerSession is not null)
+        {
+            var release = StartCleanup(() => _devPackageOwnerSession.ReleaseAsync());
+            if (!await BoundedCleanup.RunAsync(
+                "releasing the App dev package owner", () => release,
+                AppShutdownBudgets.DevPackageOwnerRelease).ConfigureAwait(false))
+            {
+                DeferRemainingCleanup(release, DisposeServiceProviderAsync);
+                return;
+            }
         }
 
         await DisposeServiceProviderAsync().ConfigureAwait(false);
