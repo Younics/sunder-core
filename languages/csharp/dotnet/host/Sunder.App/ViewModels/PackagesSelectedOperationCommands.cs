@@ -8,11 +8,8 @@ internal sealed class PackagesSelectedOperationCommands(
     Func<PackageWindowMode> getMode,
     Func<PackageCatalogItemViewModel?> getSelectedInstalledPackage,
     Func<RegistryPackageSearchItemViewModel?> getSelectedMarketplacePackage,
-    Func<RegistryPackageVersionItemViewModel?> getSelectedMarketplaceVersion,
-    Func<bool> hasExplicitVersionSelection,
     Func<bool> hasBulkUpdates,
     Func<RegistryPackageUpdate?> getSelectedInstalledPackageUpdate,
-    Func<string, RegistryPackageUpdate?> getPackageUpdate,
     Action refreshPackageOperationState,
     Action<string> setStatusText)
 {
@@ -57,25 +54,6 @@ internal sealed class PackagesSelectedOperationCommands(
         await operationCommands.UninstallPackageAsync(packageId, selectedPackage?.DisplayName ?? packageId);
     }
 
-    public async Task InstallSelectedMarketplacePackageAsync()
-    {
-        var selectedPackage = getSelectedMarketplacePackage();
-        var packageId = selectedPackage?.PackageId;
-        if (string.IsNullOrWhiteSpace(packageId))
-        {
-            return;
-        }
-
-        var selectedVersion = getSelectedMarketplaceVersion();
-        if (string.IsNullOrWhiteSpace(selectedVersion?.Version) || selectedVersion.IsYanked)
-        {
-            return;
-        }
-
-        var followLatest = !hasExplicitVersionSelection() && selectedVersion.Version == selectedPackage?.LatestVersion;
-        await operationCommands.InstallMarketplacePackageAsync(packageId, selectedPackage?.Name ?? packageId, selectedVersion.Version, followLatest);
-    }
-
     public async Task UpdateSelectedInstalledPackageAsync()
     {
         var update = getSelectedInstalledPackageUpdate();
@@ -98,21 +76,6 @@ internal sealed class PackagesSelectedOperationCommands(
         await operationCommands.AdoptRegistrySourceAsync(
             selectedPackage.PackageId,
             selectedPackage.DisplayName);
-    }
-
-    public async Task UpdateSelectedMarketplacePackageAsync()
-    {
-        var selectedPackage = getSelectedMarketplacePackage();
-        var packageId = selectedPackage?.PackageId;
-        var update = string.IsNullOrWhiteSpace(packageId) ? null : getPackageUpdate(packageId);
-        if (update is null)
-        {
-            return;
-        }
-
-        await operationCommands.UpdateMarketplacePackageAsync(
-            update,
-            selectedPackage?.Name ?? update.PackageId);
     }
 
     public async Task UninstallSelectedMarketplacePackageAsync()

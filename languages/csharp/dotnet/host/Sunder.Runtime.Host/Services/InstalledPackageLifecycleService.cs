@@ -552,18 +552,19 @@ internal sealed partial class InstalledPackageLifecycleService
         PackageStoreStageRequest request,
         IReadOnlyDictionary<string, RegistryPackageUploadMetadata> registryUploadMetadataById,
         IReadOnlyList<InstalledPackageRecord> registryExpectedCatalog,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<PackageRegistryMetadataMutation>? metadata = null)
         => StageCoreAsync(
             request,
             registryUploadMetadataById,
             registryExpectedCatalog,
-            cancellationToken);
+            cancellationToken, metadata);
 
     private async Task<PackageStoreStageResult> StageCoreAsync(
         PackageStoreStageRequest request,
         IReadOnlyDictionary<string, RegistryPackageUploadMetadata>? registryUploadMetadataById,
         IReadOnlyList<InstalledPackageRecord>? registryExpectedCatalog,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<PackageRegistryMetadataMutation>? metadata = null)
     {
         await using var operation = await _gate.EnterAsync(cancellationToken);
         var operationToken = operation.CancellationToken;
@@ -599,6 +600,7 @@ internal sealed partial class InstalledPackageLifecycleService
                 leases,
                 registryUploadMetadataById,
                 operationToken);
+            if (metadata is not null) changes.AddRange(metadata);
             var localBindingAuthority = await CaptureLocalBindingAuthorityAsync(
                     changes,
                     operationToken)

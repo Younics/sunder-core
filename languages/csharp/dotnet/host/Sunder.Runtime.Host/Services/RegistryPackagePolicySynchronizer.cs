@@ -32,7 +32,8 @@ internal sealed class RegistryPackagePolicySynchronizer(RegistryActivePolicyClie
         if (plan.PackagePolicy != policy.PackagePolicy)
             throw new PackagePolicyDeniedException(PackagePolicyErrorCodes.PolicyConflict);
         var packages = plan.Items.Where(value => value.ActionKind != RegistryPackageActionKinds.PackageRemove)
-            .Select(value => new RegistryPackageVersionIdentity(value.PackageId, value.Version!, value.PackageContentIdentity)).ToArray();
+            .Select(value => new RegistryPackageVersionIdentity(value.PackageId, value.Version!, value.PackageContentIdentity))
+            .Concat((plan.DependentChanges ?? []).Select(value => value.Consumer)).Distinct().ToArray();
         var platforms = policy.PlatformCatalogs.Select(value => value.Catalog).ToArray();
         if (packages.Length + platforms.Length == 0) return;
         // The plan is not lease authority. A nonce-bound refresh must still agree with

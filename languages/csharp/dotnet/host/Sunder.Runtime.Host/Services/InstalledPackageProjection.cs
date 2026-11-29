@@ -30,7 +30,17 @@ internal static class InstalledPackageProjection
     internal static Task<SunderPackageArchiveValidationResult> ValidateAsync(InstalledPackageRecord package, CancellationToken token = default)
         => Keys(package) is { } keys
             ? SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(package.InstallPath, keys, token)
-            : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package.InstallPath, token);
+             : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package.InstallPath, token);
+
+    internal static async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token)
+    {
+        var validation = await ValidateAsync(package, token);
+        if (!validation.Success || validation.Manifest is not { } manifest || manifest.Id != package.PackageId || manifest.Version != package.Version
+            || validation.ContentIndex is null || !PackageSessionPreparer.InventoryMatches(validation.ContentIndex, package.ContentInventory)
+            || PackageSessionPreparer.ComputeContentIdentity(package.InstallPath) != package.ContentIdentity)
+            throw new InvalidDataException($"Installed package '{package.PackageId}' differs from its retained content. {string.Join(" | ", validation.Errors)}");
+        return manifest;
+    }
 
     internal static void ValidateScope(IReadOnlyList<SunderPackageTargetKey>? keys, SunderPackageManifest manifest)
     {

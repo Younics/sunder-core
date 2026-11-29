@@ -1,7 +1,9 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
@@ -55,6 +57,136 @@ public sealed class ImportedPackageTransactionTests
         var retained = packages.Single(package => package.PackageId == "example.consumer").Compatibility!;
         Assert.Equal(fixture.RestoredContent, retained.Resolution.RestoreProvenance.Single().Artifact.Inventory.PackageContentIdentity);
         Assert.Equal(installedConsumer.ContentIdentity, packages.Single(package => package.PackageId == "example.consumer").ContentIdentity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewedSuspensionMigratesCatalogAndAllowsExplicitEnableAfterAllBlockersClear(bool updateConsumer)
+    {
+        using var fixture = new Fixture();
+        var owner = fixture.Archive("example.authority", "1.0.1");
+        var support = fixture.Archive("example.support", "1.0.0");
+        var consumer = fixture.Archive("example.consumer", "1.0.0", imported: true, supportRange: ">=1.0.0 <2.0.0");
+        await fixture.Policy.RefreshAsync(packages: [owner.Identity, support.Identity, consumer.Identity]);
+        var first = await fixture.Coordinator.PrepareStageAsync([fixture.RegistryInstall(owner), fixture.RegistryInstall(support),
+            fixture.RegistryInstall(consumer) with { ResolutionPolicy = fixture.Resolution }]);
+        Assert.True((await fixture.Coordinator.CommitStageAsync(first.Stage!.StageId)).Success);
+        var path = fixture.Policy.Paths.StateFilePath;
+        var legacy = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        legacy["schemaVersion"] = 1;
+        await File.WriteAllTextAsync(path, legacy.ToJsonString());
+        var oldBytes = await File.ReadAllBytesAsync(path);
+        var original = (await fixture.Store.ListAsync()).Single(value => value.PackageId == consumer.Identity.PackageId);
+        var incompatible = fixture.Archive("example.authority", "1.5.0", descriptorDrift: true);
+        var nextSupport = fixture.Archive("example.support", "2.0.0");
+        await fixture.Policy.RefreshAsync(packages: [incompatible.Identity, nextSupport.Identity, consumer.Identity]);
+        var update = fixture.RegistryInstall(incompatible) with { Kind = PackageStoreMutationKind.Upgrade, PackageId = owner.Identity.PackageId };
+        var stage = await fixture.Coordinator.PrepareStageAsync([update, fixture.RegistryInstall(nextSupport) with
+            { Kind = PackageStoreMutationKind.Upgrade, PackageId = support.Identity.PackageId }, new PackageRegistryMetadataMutation(original, original with
+            { IsEnabled = false, DependencySuspension = new(true, [owner.Identity.PackageId, support.Identity.PackageId]) })]);
+        Assert.True(stage.Success, stage.Failure?.Message);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(path));
+        Assert.True((await fixture.Coordinator.CommitStageAsync(stage.Stage!.StageId)).Success);
+        Assert.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(path))!["schemaVersion"]!.GetValue<int>());
+        var restarted = new InstalledPackageStore(fixture.Policy.Paths);
+        var blocked = await restarted.GetAsync(original.PackageId);
+        Assert.False(blocked!.IsEnabled);
+        Assert.Equal([owner.Identity.PackageId, support.Identity.PackageId], blocked.DependencySuspension!.Blockers);
+        Assert.Equal(original.Provenance, blocked.Provenance);
+        Assert.Equal(original.ContentInventory, blocked.ContentInventory);
+        Assert.Equal(original.InstalledAtUtc, blocked.InstalledAtUtc);
+        var enable = new PackageStoreMutation(PackageStoreMutationKind.Enable, original.PackageId);
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Coordinator.PrepareStageAsync([enable]));
+        await fixture.Policy.RefreshAsync(packages: [owner.Identity, nextSupport.Identity, consumer.Identity]);
+        var partial = await fixture.Coordinator.PrepareStageAsync([fixture.RegistryInstall(owner) with
+            { Kind = PackageStoreMutationKind.Upgrade, PackageId = owner.Identity.PackageId, AllowDowngrade = true }]);
+        Assert.True((await fixture.Coordinator.CommitStageAsync(partial.Stage!.StageId)).Success);
+        Assert.Equal([support.Identity.PackageId], (await restarted.GetAsync(original.PackageId))!.DependencySuspension!.Blockers);
+        var replacement = updateConsumer
+            ? fixture.Archive(original.PackageId, "1.1.0", imported: true, supportRange: ">=2.0.0")
+            : support;
+        await fixture.Policy.RefreshAsync(packages: [owner.Identity, updateConsumer ? nextSupport.Identity : support.Identity,
+            updateConsumer ? replacement.Identity : consumer.Identity]);
+        var restore = await fixture.Coordinator.PrepareStageAsync([fixture.RegistryInstall(replacement) with
+            { Kind = PackageStoreMutationKind.Upgrade, PackageId = replacement.Identity.PackageId, AllowDowngrade = !updateConsumer,
+                ResolutionPolicy = updateConsumer ? fixture.Resolution : null }]);
+        Assert.True(restore.Success, restore.Failure?.Message);
+        Assert.True((await fixture.Coordinator.CommitStageAsync(restore.Stage!.StageId)).Success);
+        var recovered = await restarted.GetAsync(original.PackageId);
+        Assert.Null(recovered!.DependencySuspension);
+        Assert.False(recovered.IsEnabled);
+        var ready = await fixture.Coordinator.PrepareStageAsync([enable]);
+        Assert.True((await fixture.Coordinator.CommitStageAsync(ready.Stage!.StageId)).Success);
+        Assert.True((await restarted.GetAsync(original.PackageId))!.IsEnabled);
+    }
+
+    [Fact]
+    public async Task OmittingAnIncompatibleOptionalImportKeepsTheConsumerEnabledAcrossRestart()
+    {
+        using var fixture = new Fixture();
+        var owner = fixture.Archive("example.authority", "1.0.1");
+        var consumer = fixture.Archive("example.consumer", "1.0.0", imported: true, optional: true);
+        var included = new RegistryOptionalPackageDecision(consumer.Identity.PackageId, owner.Identity.PackageId, "included", owner.Identity, null);
+        var originalPolicy = fixture.Resolution with { OptionalPackages = [included, included, included] };
+        await fixture.Policy.RefreshAsync(packages: [owner.Identity, consumer.Identity]);
+        var initial = await fixture.Coordinator.PrepareStageAsync([fixture.RegistryInstall(owner),
+            fixture.RegistryInstall(consumer) with { ResolutionPolicy = originalPolicy }]);
+        Assert.True(initial.Success, initial.Failure?.Message);
+        Assert.True((await fixture.Coordinator.CommitStageAsync(initial.Stage!.StageId)).Success);
+        var original = (await fixture.Store.GetAsync(consumer.Identity.PackageId))!;
+        Assert.Single(original.DependsOn);
+        var replacement = fixture.Archive(owner.Identity.PackageId, "1.9.0", descriptorDrift: true);
+        await fixture.Policy.RefreshAsync(packages: [replacement.Identity, consumer.Identity]);
+        var omission = included with { Disposition = "omitted", SelectedPackage = null, ErrorCode = "package-api.package-unavailable" };
+        var desired = original with { Compatibility = original.Compatibility! with { Resolution = originalPolicy with { OptionalPackages = [omission] } } };
+        var transfers = new RuntimeContentTransferStore(fixture.Policy.Paths);
+        var host = new RuntimePackageSessionTestHost(NullLogger<RuntimePackageSessionTestHost>.Instance, fixture.Store,
+            new(fixture.Policy.Paths), packageStoreCoordinator: fixture.Coordinator, transferStore: transfers);
+        try
+        {
+            var startup = await host.LoadStartupDevPackagesAsync([]);
+            Assert.True(startup.Success, startup.Message);
+            using var callers = new RuntimeRpcAppSessionManager(host.SessionOwner.State, new());
+            var before = await OpenViewCallerAsync();
+            Assert.Contains(callers.GetRequired(before.SessionId).RpcContractUses, use => use.ContractId == "example.api");
+            await using var archive = File.OpenRead(replacement.Path);
+            var upload = await transfers.CreateUploadAsync(RuntimeUploadKind.Package, archive, archive.Length, null, null, null,
+                host.SessionGeneration, CancellationToken.None);
+            using var zip = ZipFile.OpenRead(replacement.Path);
+            using var manifest = zip.GetEntry(SunderPackageFormat.ManifestPath)!.Open();
+            var metadata = new RegistryPackageUploadMetadata(fixture.RegistryInstall(replacement).Provenance!,
+                Convert.ToHexStringLower(SHA256.HashData(manifest)), []);
+            var stage = await host.InstalledLifecycle.StageRegistryAsync(new([new(PackageStoreMutationKind.Upgrade, owner.Identity.PackageId, upload.UploadId)]),
+                new Dictionary<string, RegistryPackageUploadMetadata> { [upload.UploadId] = metadata }, await fixture.Store.ListAsync(),
+                metadata: [new(original, desired)]);
+            Assert.True(stage.Success, stage.OperationResult.Message);
+            var published = await host.CommitPackageStoreStageAsync(stage.StageId!);
+            Assert.True(published.Success && published.RuntimeSessionApplied, published.Message);
+            var state = host.GetSessionPackages().Single(package => package.PackageId == original.PackageId);
+            Assert.True(state.IsEnabled);
+            Assert.Equal(PackageReadinessState.Ready, state.Readiness);
+            Assert.Throws<SunderRpcException>(() => callers.GetRequired(before.SessionId));
+            var after = await OpenViewCallerAsync();
+            Assert.DoesNotContain(callers.GetRequired(after.SessionId).RpcContractUses, use => use.ContractId == "example.api");
+
+            Task<RuntimeRpcAppSessionDescriptor> OpenViewCallerAsync()
+            {
+                var source = host.GetActiveRuntimePackageSources().Single(value => value.PackageId == original.PackageId);
+                var target = source.Manifest!.Targets!.Single(value => value!.Role == "app")!;
+                return callers.OpenAsync(new(original.PackageId, original.Version, RuntimeRpcPackageMetadata.GetManifestSha256(source.ContentIndex!),
+                    PackageTargetSelection.ToDescriptor(target), host.SessionGeneration, Guid.NewGuid()), CancellationToken.None);
+            }
+        }
+        finally { await host.ShutdownAsync(); }
+        var retained = (await new InstalledPackageStore(fixture.Policy.Paths).GetAsync(consumer.Identity.PackageId))!;
+        Assert.True(retained.IsEnabled);
+        Assert.Null(retained.DependencySuspension);
+        Assert.Empty(retained.DependsOn);
+        Assert.Equal(original.ContentIdentity, retained.ContentIdentity);
+        Assert.Equal(omission, Assert.Single(retained.Compatibility!.Resolution.OptionalPackages));
+        var source = await PackageCompatibilityAuthority.ReadSourceAsync(retained, CancellationToken.None);
+        Assert.False(PackageCompatibilityAuthority.DevelopmentUseEnabled(source, "app", "example.api", "1.0.0"));
     }
 
     [Fact]
@@ -138,7 +270,8 @@ public sealed class ImportedPackageTransactionTests
         }
 
         internal ArchiveInput Archive(string id, string version, bool imported = false, bool descriptorDrift = false,
-            bool consumerRequirements = false, bool narrowView = false, string? evolution = null)
+            bool consumerRequirements = false, bool narrowView = false, string? evolution = null, bool optional = false,
+            string? supportRange = null)
         {
             var root = _temporary.GetPath(id + "-" + version);
             var descriptor = _contract;
@@ -161,8 +294,11 @@ public sealed class ImportedPackageTransactionTests
                 Assert.Equal(_contract.AbiSha256, descriptor.AbiSha256);
                 Assert.NotEqual(_contract.Sha256, descriptor.Sha256);
             }
+            List<InstalledPackageDependencyRecord> dependencies = [];
+            if (imported) dependencies.Add(new("example.authority", ">=1.0.0 <2.0.0"));
+            if (supportRange is not null) dependencies.Add(new("example.support", supportRange));
             CanonicalPackageTestBuilder.WriteExplodedPackage(root, id, version, typeof(ImportedPackageTransactionTests).Assembly.Location,
-                roles: ["app"], dependencies: imported ? [new("example.authority", ">=1.0.0 <2.0.0")] : [], contractBundles: [new()
+                roles: ["app"], dependencies: dependencies, contractBundles: [new()
                 {
                     Source = imported ? "imported" : "owned", AuthorityKind = "package", AuthorityId = imported ? "example.authority" : id,
                     SelectedAuthorityRelease = imported ? "1.0.0" : null, SelectedAuthorityContentIdentity = imported ? RestoredContent : null,
@@ -176,6 +312,7 @@ public sealed class ImportedPackageTransactionTests
             {
                 var path = Path.Combine(root, SunderPackageFormat.ManifestPath);
                 var json = JsonNode.Parse(File.ReadAllText(path))!;
+                if (optional) json["dependsOn"]![0]!["presence"] = "optional";
                 if (consumerRequirements)
                     foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"]!.AsArray().Add("rpc.consumer-requirements.v1");
                 var options = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
@@ -188,7 +325,7 @@ public sealed class ImportedPackageTransactionTests
                 } }, options);
                 json["packageApiImports"] = JsonSerializer.SerializeToNode(new[] { new SunderPackageApiImportManifest
                 {
-                    PackageId = "example.authority", Presence = "required", BundleRefs = [new() { ContractId = "example.api", ContractVersion = "1.0.0" }],
+                    PackageId = "example.authority", Presence = optional ? "optional" : "required", BundleRefs = [new() { ContractId = "example.api", ContractVersion = "1.0.0" }],
                     UseRefs = [new() { Role = "app", ContractId = "example.api", ContractVersion = "1.0.0" }],
                 } }, options);
                 File.WriteAllText(path, json.ToJsonString());

@@ -9,7 +9,7 @@ namespace Sunder.Runtime.Host.Services;
 
 internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
 {
-    private const int CurrentSchemaVersion = 1;
+    private const int CurrentSchemaVersion = 2;
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -40,7 +40,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             throw new InvalidDataException($"Installed package catalog '{paths.StateFilePath}' is invalid. Run 'sunder runtime reset --yes' to reset derived state while preserving package data.", ex);
         }
 
-        if (schemaVersion != CurrentSchemaVersion)
+        if (schemaVersion is not (1 or CurrentSchemaVersion))
         {
             throw UnsupportedSchema(schemaVersion);
         }
@@ -57,7 +57,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             throw new InvalidDataException($"Installed package catalog '{paths.StateFilePath}' is invalid. Run 'sunder runtime reset --yes' to reset derived state while preserving package data.", ex);
         }
 
-        if (state?.SchemaVersion != CurrentSchemaVersion)
+        if (state?.SchemaVersion != schemaVersion)
         {
             throw UnsupportedSchema(state?.SchemaVersion ?? schemaVersion);
         }
@@ -67,6 +67,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             throw new InvalidDataException($"Installed package catalog '{paths.StateFilePath}' is missing packages.");
         }
         ValidateCatalog(state.Packages);
+        if (schemaVersion == 1 && state.Packages.Any(package => package.DependencySuspension is not null))
+            throw new InvalidDataException("A dependency suspension requires installed catalog schema 2.");
         return state.Packages;
     }
 
@@ -112,6 +114,9 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             }
 
             ValidateProvenance(package);
+            if (package.DependencySuspension is { } suspension && (package.IsEnabled || suspension.Blockers is not { Count: > 0 and <= 4096 }
+                || suspension.Blockers.Any(id => !PackageId.TryParse(id, out _)) || suspension.Blockers.Distinct(StringComparer.Ordinal).Count() != suspension.Blockers.Count))
+                throw new InvalidDataException($"Package '{package.PackageId}' has an invalid dependency suspension.");
             ValidateCapabilityGrants(package);
             ValidateExecutionRuntimeBindings(package);
             if (InstalledPackageProjection.Keys(package) is { } acquired
@@ -232,7 +237,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             package.IsEnabled,
             dependencies,
             package.InstalledAtUtc,
-            !package.IsEnabled ? "Disabled" : package.Policy is { IsBlocked: true } ? "PolicyBlocked" : null,
+            package.DependencySuspension is { } suspended ? $"Disabled: requires a compatible, enabled {string.Join(", ", suspended.Blockers)}."
+                : !package.IsEnabled ? "Disabled" : package.Policy is { IsBlocked: true } ? "PolicyBlocked" : null,
             (manifest.UsesContracts ?? [])
                 .Where(use => use is not null && (package.AcquiredTargets is null || package.AcquiredTargets.Any(target => target.Role == use.Role)))
                 .Select(static use => new PackageRpcContractUseDescriptor(
@@ -250,6 +256,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             ProjectExecutionRuntimeBindings(package, manifest))
         {
             PolicyErrorCode = package.Policy?.ErrorCode,
+            DependencyBlockReason = package.DependencySuspension is not { } block ? null :
+                $"Requires a compatible, enabled {string.Join(", ", block.Blockers)}. Update the dependent or restore a compatible dependency.",
         };
     }
 

@@ -187,7 +187,9 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.Process?.Probe() != AppPolicyProcessState.Alive
                 || !ReferenceEquals(source, snapshots.PolicySource(id))) throw Required();
             admission.Require(source);
-            if (Volatile.Read(ref _publicationFences) > 0) throw new RuntimeUnavailableException("App permit admission is fenced during Runtime publication.");
+            if (Volatile.Read(ref _publicationFences) > 0)
+                return new(false, RuntimeAppPackageLoadPermitResult.PublicationPending, null, request.Session, request.Package, null)
+                { AppActivationId = request.AppActivationId };
             ValidateTrackedRequest(request, source, entry);
             var development = source.Kind == PackageSourceKind.Dev;
             var subject = new RegistryPackageVersionIdentity(request.Package.PackageId, request.Package.Version, request.Package.PackageContentIdentity);

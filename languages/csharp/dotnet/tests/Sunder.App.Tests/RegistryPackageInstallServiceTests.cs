@@ -279,8 +279,25 @@ public sealed class RegistryPackageInstallServiceTests
     [Fact]
     public async Task UpdateAllUsesOneAtomicUpdateInsteadOfPerPackageCommits()
     {
-        var client = new RegistryInstallationTestClient { PackageIds = ["demo", "other"] };
-        using var service = new RegistryPackageInstallService((_, _) => Task.FromResult(true));
+        const string impact = "'pinned' will lose its optional integration with 'demo'.";
+        var client = new RegistryInstallationTestClient
+        {
+            PackageIds = ["demo", "other", "dependency"],
+            SkippedPackageIds = ["pinned"],
+            TransformPreview = plan => plan with
+            {
+                Items = [plan.Items[0], plan.Items[1], plan.Items[2] with
+                    { ActionKind = RegistryPackageActionKinds.Keep, CurrentVersion = plan.Items[2].Version, Artifacts = [] }],
+                Warnings = ["Skipped package 'pinned' because it is pinned to explicit version '1.0.0'.", impact],
+            },
+        };
+        using var service = new RegistryPackageInstallService((review, _) =>
+        {
+            Assert.Equal(["demo", "other"], review.Plan.Items.Select(item => item.PackageId));
+            Assert.Equal([impact], review.Plan.Warnings);
+            Assert.Equal(client.Consents, review.Plan.RequiredCapabilityConsents);
+            return Task.FromResult(true);
+        });
         Assert.True((await service.UpdateAllAsync(client)).Success);
         var update = Assert.Single(client.Updates);
         Assert.Null(update.PackageId);

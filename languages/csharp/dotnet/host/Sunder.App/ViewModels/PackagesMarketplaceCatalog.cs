@@ -66,6 +66,7 @@ internal sealed class PackagesMarketplaceCatalog(
                     .Append(new(selected.Version, selected.IsYanked, selected.DeprecatedMessage, selected.PublishedAtUtc));
             }
             var versions = history
+                .Where(version => !version.IsYanked)
                 .OrderByDescending(version => version.Version, RegistryPackageVersionOrdering.Comparer)
                 .Select(version => new RegistryPackageVersionItemViewModel(version, selectVersion, package?.LatestVersion))
                 .ToArray();

@@ -15,6 +15,7 @@ public sealed class MarketplacePackagesPaneViewModel : ViewModelBase, IDisposabl
         RemoteImageService? remoteImageService)
     {
         Catalog = catalog;
+        Images = remoteImageService;
         SelectionLoader = new MarketplacePackageSelectionLoader(catalog);
         _profile = new MarketplacePackageProfileViewModel(remoteImageService);
     }
@@ -26,6 +27,7 @@ public sealed class MarketplacePackagesPaneViewModel : ViewModelBase, IDisposabl
     }
 
     internal PackagesMarketplaceCatalog Catalog { get; }
+    internal RemoteImageService? Images { get; }
 
     internal MarketplacePackageSelectionLoader SelectionLoader { get; }
 
@@ -125,6 +127,7 @@ public sealed class MarketplacePackagesPaneViewModel : ViewModelBase, IDisposabl
     public void Dispose()
     {
         SelectionLoader.Dispose();
+        foreach (var person in Attributions) person.Dispose();
         DisposePackageItems();
         _profile.Dispose();
     }

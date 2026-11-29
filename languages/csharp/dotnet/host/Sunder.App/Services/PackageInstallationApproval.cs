@@ -78,6 +78,7 @@ internal sealed class PackageInstallationApproval(RuntimePackageRuntimePrerequis
         => Hash(new
         {
             Origins = plan.TrustedArtifactOrigins.Order(StringComparer.Ordinal).ToArray(),
+            Warnings = plan.Warnings.Order(StringComparer.Ordinal).ToArray(),
             Items = plan.Items.OrderBy(item => item.PackageId, StringComparer.Ordinal).Select(item => new
             {
                 item.PackageId, item.CurrentVersion, item.Version, item.PackageContentIdentity, item.ActionKind,

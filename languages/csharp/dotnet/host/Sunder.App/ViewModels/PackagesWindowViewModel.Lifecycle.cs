@@ -51,6 +51,7 @@ public sealed partial class PackagesWindowViewModel
         try
         {
             _installedPackages.IsDirty = true;
+            _updateChecks?.CatalogChanged();
             if (IsInstalledMode) await RefreshInstalledAsync();
             else await RefreshMarketplaceBadgesAsync(_tasks.Token);
 
@@ -252,7 +253,7 @@ public sealed partial class PackagesWindowViewModel
         OnPropertyChanged(nameof(BulkUpdateCount));
         OnPropertyChanged(nameof(CanUpdateAllPackages));
         OnPropertyChanged(nameof(ShowUpdateAllPackages));
-        OnPropertyChanged(nameof(ShowHeaderUpdateAllPackages));
+        OnPropertyChanged(nameof(HasBulkUpdates));
         NotifyCommandStateChanged();
     }
 
@@ -276,6 +277,8 @@ public sealed partial class PackagesWindowViewModel
         OnPropertyChanged(nameof(ShowMarketplaceInstallButton));
         OnPropertyChanged(nameof(ShowMarketplaceUninstallButton));
         OnPropertyChanged(nameof(ShowMarketplaceUpdateButton));
+        OnPropertyChanged(nameof(SelectedReleaseActionText));
+        OnPropertyChanged(nameof(SelectedUpdateReason));
         OnPropertyChanged(nameof(CanInstallSelectedMarketplacePackage));
         OnPropertyChanged(nameof(CanUninstallSelectedMarketplacePackage));
         OnPropertyChanged(nameof(CanUpdateSelectedMarketplacePackage));
@@ -320,7 +323,9 @@ public sealed partial class PackagesWindowViewModel
         RegistryUserAttribution? creator,
         IReadOnlyList<RegistryUserAttribution> maintainers)
     {
-        Marketplace.Attributions.ReplaceWith(RegistryUserAttributionViewModel.People(creator, maintainers));
+        _registryClientProvider.TryResolve(out var origin, out _);
+        foreach (var person in Marketplace.Attributions) person.Dispose();
+        Marketplace.Attributions.ReplaceWith(RegistryUserAttributionViewModel.People(creator, maintainers, origin, Marketplace.Images));
         OnPropertyChanged(nameof(HasMarketplaceAttributions));
     }
 

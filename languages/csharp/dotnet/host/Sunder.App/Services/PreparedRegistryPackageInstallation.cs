@@ -7,14 +7,17 @@ namespace Sunder.App.Services;
 internal sealed record RegistryInstallationPreview(
     RuntimeRegistryResolveInstallPlanResponse Plan,
     RuntimePackageRuntimePrerequisitePlan Runtimes,
-    IReadOnlyList<RuntimeRegistryPackagePlanExpectation> ExpectedPlans);
+    IReadOnlyList<RuntimeRegistryPackagePlanExpectation> ExpectedPlans)
+{
+    public RuntimeRegistryResolveInstallPlanResponse? ConfirmationPlan { get; init; }
+}
 
 internal sealed class PreparedRegistryPackageInstallation(
     IRuntimeRegistryPackageClient client,
     RegistryInstallationPreview approved,
     Func<CancellationToken, Task<RegistryInstallationPreview>> preview,
     Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
-    IReadOnlySet<string>? requestedPackages = null)
+    IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false)
 {
     private readonly PackageInstallationApproval _runtimes = new(approved.Runtimes);
     public bool NeedsRuntimeInstallation => _runtimes.NeedsRuntimeInstallation;
@@ -27,6 +30,8 @@ internal sealed class PreparedRegistryPackageInstallation(
         // The Host source fingerprint covers even a Keep item's verified acquisition, grants
         // and manifest. Runtime semantics also pin each exact bound or prospective runtime.
         _runtimes.Validate(current.Runtimes);
+        if (requireReviewedPlan && !approved.ExpectedPlans.ToHashSet().SetEquals(current.ExpectedPlans))
+            throw PackageInstallationApproval.Changed();
         if (!approved.ExpectedPlans.Select(item => (item.RegistryOrigin, item.IncludePrerelease)).OrderBy(item => item.RegistryOrigin, StringComparer.Ordinal).ThenBy(item => item.IncludePrerelease)
                  .SequenceEqual(current.ExpectedPlans.Select(item => (item.RegistryOrigin, item.IncludePrerelease)).OrderBy(item => item.RegistryOrigin, StringComparer.Ordinal).ThenBy(item => item.IncludePrerelease)))
             throw PackageInstallationApproval.Changed();

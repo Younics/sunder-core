@@ -90,6 +90,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
     private bool _shutdownAcknowledgementReceived;
     private bool _stopStarted;
     private long _queuedWriteBytes;
+    private int _waitingControlWrites;
 
     public ProcessRuntimeWorker(
         ILogger logger,
@@ -1122,7 +1123,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             call.UnaryCompletion.TrySetCanceled(cancellationToken);
             call.Events.Fail(new OperationCanceledException(cancellationToken));
         }
-        TryQueueEnvelope(new { type = "host.cancel", id = call.Id });
+        _ = SendCallControlAsync(new { type = "host.cancel", id = call.Id });
         _ = EnforceCancellationDrainAsync(call);
     }
 
@@ -1624,7 +1625,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                             var exhausted = StreamQueueResourceExhausted(call, rejection);
                             call.UnaryCompletion.TrySetException(exhausted);
                             call.Events.Fail(exhausted);
-                            TryQueueEnvelope(new { type = "host.cancel", id = call.Id });
+                            _ = SendCallControlAsync(new { type = "host.cancel", id = call.Id });
                             _ = EnforceCancellationDrainAsync(call);
                         }
                     }
@@ -1868,7 +1869,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             var retrySafety = call.HostCancelledBeforeDispatch
                 ? SunderRpcRetrySafety.Safe
                 : SunderRpcRetrySafety.Unsafe;
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
@@ -1879,20 +1880,20 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         "The RPC call was cancelled.",
                         dispatchState,
                         retrySafety)),
-            });
+            }).ConfigureAwait(false);
         }
         catch (SunderRpcException exception)
         {
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
                 error = WorkerWire.Error(exception.Error),
-            });
+            }).ConfigureAwait(false);
         }
         catch (RuntimeUnavailableException)
         {
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
@@ -1903,11 +1904,11 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         "The package Runtime generation is no longer active.",
                         SunderRpcDispatchState.NotDispatched,
                         SunderRpcRetrySafety.Safe)),
-            });
+            }).ConfigureAwait(false);
         }
         catch (ArgumentException) when (IsPackageDataCall(type))
         {
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
@@ -1916,11 +1917,11 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         SunderRpcErrorKind.Validation,
                         PackageDataValidationCode(type),
                         "The package data request violates its declared storage contract.")),
-            });
+            }).ConfigureAwait(false);
         }
         catch (WorkerTransportResourceException)
         {
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
@@ -1931,7 +1932,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         "The RPC response exceeds the negotiated worker transport limits.",
                         SunderRpcDispatchState.PossiblyDispatched,
                         SunderRpcRetrySafety.Unsafe)),
-            });
+            }).ConfigureAwait(false);
         }
         catch (SunderWorkerProtocolException exception)
         {
@@ -1939,7 +1940,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         }
         catch (Exception exception)
         {
-            TryQueueEnvelope(new
+            await SendCallControlAsync(new
             {
                 type = "host.error",
                 id = call.Id,
@@ -1950,7 +1951,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         "The Runtime RPC adapter could not complete the request.",
                         SunderRpcDispatchState.PossiblyDispatched,
                         SunderRpcRetrySafety.Unsafe)),
-            });
+            }).ConfigureAwait(false);
             _logger.LogWarning(
                 exception,
                 "Worker-to-Host RPC adapter failed for process package {PackageId}",
@@ -3306,15 +3307,45 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         }
     }
 
-    private void TryQueueEnvelope(object envelope)
+    // Cancelling an admitted call or returning its terminal error must survive a
+    // burst of other calls retiring at the same time. The ordinary request path
+    // still uses immediate admission. Waiting frames hold byte credit, have a
+    // separate count limit, and share the call drain deadline.
+    private async Task SendCallControlAsync(object envelope)
     {
         try
         {
-            QueueEnvelope(envelope);
+            var body = SunderWorkerProtocol.SerializeFrameBody(envelope, _transportLimits);
+            var writer = _writes?.Writer ?? throw new ChannelClosedException();
+            if (!TryReserveWriteQueueBytes(body.Length))
+                throw new WorkerTransportResourceException(WorkerTransportFailureKind.WriteQueueAdmission,
+                    "Process worker control frame exceeds the available write-queue bytes.");
+            try
+            {
+                if (writer.TryWrite(body)) return;
+                var waiting = Interlocked.Increment(ref _waitingControlWrites);
+                try
+                {
+                    if (waiting > _policy.MaxWriteQueueMessages)
+                        throw new WorkerTransportResourceException(WorkerTransportFailureKind.WriteQueueAdmission,
+                            "Process worker control frames exceeded their pending write limit.", waiting, _policy.MaxWriteQueueMessages);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_forceStop.Token);
+                    deadline.CancelAfter(_policy.CancellationDrainTimeout);
+                    await writer.WriteAsync(body, deadline.Token).ConfigureAwait(false);
+                }
+                finally { Interlocked.Decrement(ref _waitingControlWrites); }
+            }
+            catch
+            {
+                ReleaseWriteQueueBytes(body.Length);
+                throw;
+            }
         }
         catch (Exception exception)
         {
-            _ = ObserveAsync(Task.Run(() => Fault(exception)));
+            // Cancellation callbacks can enter with the call gate held. Fault
+            // takes the state gate before draining calls.
+            await Task.Run(() => Fault(exception)).ConfigureAwait(false);
         }
     }
 

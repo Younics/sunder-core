@@ -24,6 +24,9 @@ internal sealed record InstalledPackageRecord(
     [property: JsonPropertyName("capabilityGrants")] IReadOnlyList<InstalledPackageCapabilityGrant> CapabilityGrants,
     IReadOnlyList<InstalledPackageExecutionRuntimeBindingRecord>? ExecutionRuntimeBindings = null)
 {
+    [JsonPropertyName("dependencySuspension"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InstalledDependencySuspension? DependencySuspension { get; init; }
+
     [JsonPropertyName("policy"), JsonRequired]
     public InstalledPackagePolicyRecord? Policy { get; init; }
 
@@ -53,6 +56,8 @@ internal sealed record InstalledPackageRecord(
             (value ?? throw new InvalidDataException("Installed package execution-runtime bindings cannot be null.")).ToArray());
     }
 }
+
+internal sealed record InstalledDependencySuspension(bool WasEnabled, IReadOnlyList<string> Blockers);
 
 internal sealed record InstalledPackageTargetRecord(
     [property: JsonPropertyName("role"), JsonRequired] string Role,

@@ -405,6 +405,18 @@ public sealed record RegistryPackageInstallPlanConflict(
     string ErrorCode = RegistryV1ErrorCodes.Conflict,
     string Message = "");
 
+/// <summary>A change to an unchanged installed consumer, bound to the reviewed catalog and resolution.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RegistryDependentChange(
+    [property: JsonRequired] RegistryPackageVersionIdentity Consumer,
+    [property: JsonRequired] string DependencyPackageId,
+    [property: JsonRequired] string Action)
+{
+    public const string ReviewHeader = "X-Sunder-Dependent-Review";
+    public const string Suspend = "suspend";
+    public const string OmitOptional = "omit-optional";
+}
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RegistryResolveInstallPlanResponse(
     [property: JsonRequired] bool Success,
@@ -416,6 +428,13 @@ public sealed record RegistryResolveInstallPlanResponse(
     [property: JsonRequired] string ResolutionFingerprint = "",
     [property: JsonRequired] DateTimeOffset ExpiresAtUtc = default)
 {
+    private IReadOnlyList<RegistryDependentChange>? _dependentChanges;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RegistryDependentChange>? DependentChanges
+    {
+        get => _dependentChanges;
+        init => _dependentChanges = value is null ? null : PolicyCollections.FreezeBounded(value);
+    }
     /// <summary>Verified package policy for this plan; absence is not authorization.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RegistryPolicyIdentity? PackagePolicy { get; init; }

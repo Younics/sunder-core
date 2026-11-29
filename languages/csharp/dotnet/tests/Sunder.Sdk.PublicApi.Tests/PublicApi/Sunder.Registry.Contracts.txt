@@ -490,6 +490,22 @@ type public sealed class Sunder.Registry.Contracts.RegistryCurrentUserResponse :
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryCurrentUserResponse? left, Sunder.Registry.Contracts.RegistryCurrentUserResponse? right)
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryCurrentUserResponse? left, Sunder.Registry.Contracts.RegistryCurrentUserResponse? right)
+type public sealed class Sunder.Registry.Contracts.RegistryDependentChange : System.IEquatable<Sunder.Registry.Contracts.RegistryDependentChange>
+  method public .ctor(Sunder.Registry.Contracts.RegistryPackageVersionIdentity Consumer, System.String DependencyPackageId, System.String Action)
+  field public const System.String OmitOptional = "omit-optional"
+  field public const System.String ReviewHeader = "X-Sunder-Dependent-Review"
+  field public const System.String Suspend = "suspend"
+  property Sunder.Registry.Contracts.RegistryPackageVersionIdentity Consumer { public get; public init; }
+  property System.String Action { public get; public init; }
+  property System.String DependencyPackageId { public get; public init; }
+  method public Sunder.Registry.Contracts.RegistryDependentChange <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Registry.Contracts.RegistryPackageVersionIdentity Consumer, out System.String DependencyPackageId, out System.String Action)
+  method public final virtual System.Boolean Equals(Sunder.Registry.Contracts.RegistryDependentChange? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryDependentChange? left, Sunder.Registry.Contracts.RegistryDependentChange? right)
+  method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryDependentChange? left, Sunder.Registry.Contracts.RegistryDependentChange? right)
 type public sealed class Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest : System.IEquatable<Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest>
   method public .ctor(System.String? Message)
   property System.String? Message { public get; public init; }
@@ -1802,6 +1818,7 @@ type public sealed class Sunder.Registry.Contracts.RegistryResolveInstallPlanRes
   property System.Boolean Success { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPackageResolutionPolicy? ResolutionPolicy { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPolicyIdentity? PackagePolicy { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryDependentChange>? DependentChanges { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageCompatibilityConflict> CompatibilityConflicts { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageInstallPlanConflict> Conflicts { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageInstallPlanItem> Items { public get; public init; }

@@ -24,7 +24,7 @@
       </Style>
     </ContainerQuery>
   </UserControl.Styles>
-  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12"
+  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12"
         Container.Name="PackageHeader" Container.Sizing="Width">
     <controls:PackageIconView Width="48"
                               Height="48"
@@ -43,6 +43,8 @@
                 Spacing="5">
       <TextBlock Classes="page-title" Text="{Binding SelectedPackageTitle}" TextWrapping="Wrap" />
       <TextBlock Classes="caption code-value" Text="{Binding SelectedPackageSubtitle}" />
+      <TextBlock Classes="caption" Text="{Binding SelectedUpdateReason}" TextWrapping="Wrap"
+                 IsVisible="{Binding SelectedUpdateReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <TextBlock Classes="muted" Text="{Binding SelectedPackageSummary}" TextWrapping="Wrap">
         <TextBlock.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -60,22 +62,26 @@
         <Border Classes="package-row-badge update" IsVisible="{Binding SelectedMarketplaceVersion.StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
           <TextBlock Text="{Binding SelectedMarketplaceVersion.StatusText}" />
         </Border>
-        <TextBlock Classes="caption" Text="{Binding SelectedMarketplacePackage.InstalledVersionText}" IsVisible="{Binding IsSelectedMarketplacePackageInstalled}" TextWrapping="Wrap" />
       </WrapPanel>
     </StackPanel>
 
     <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,8" ItemSpacing="8" LineSpacing="6">
       <Button Classes="primary-action" Content="Install" Command="{Binding InstallSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceInstallButton}" />
-      <Button Classes="primary-action" Content="Update" Command="{Binding UpdateSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUpdateButton}" />
+      <Button Classes="primary-action" Content="{Binding SelectedReleaseActionText}" Command="{Binding UpdateSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUpdateButton}" />
       <Button Classes="primary-action" Content="Update" Command="{Binding UpdateSelectedInstalledPackageCommand}" IsVisible="{Binding ShowUpdateSelectedInstalledPackage}" />
       <Button Classes="primary-action" Content="Adopt source &amp; update" Command="{Binding AdoptSelectedInstalledPackageSourceCommand}" IsVisible="{Binding ShowAdoptSelectedInstalledPackageSource}" />
       <Button Classes="secondary-action" Content="Enable" Command="{Binding EnableSelectedPackageCommand}" IsVisible="{Binding ShowEnableSelectedPackage}" />
       <Button Classes="secondary-action" Content="Disable" Command="{Binding DisableSelectedPackageCommand}" IsVisible="{Binding ShowDisableSelectedPackage}" />
       <Button Classes="secondary-action danger-action" Content="Uninstall" Command="{Binding UninstallSelectedPackageCommand}" IsVisible="{Binding ShowUninstallSelectedPackage}" />
       <Button Classes="secondary-action danger-action" Content="Uninstall" Command="{Binding UninstallSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUninstallButton}" />
-      <TextBlock Classes="caption" Text="{Binding Operations.SelectedPackageOperationStatusText}" VerticalAlignment="Center" IsVisible="{Binding Operations.ShowSelectedPackageOperationStatus}" />
-      <Button Classes="secondary-action" Content="Cancel" Command="{Binding CancelSelectedPackageOperationCommand}" IsVisible="{Binding Operations.ShowCancelSelectedPackageOperation}" />
     </WrapPanel>
+    <StackPanel Grid.Row="3" Grid.ColumnSpan="3" Spacing="6" IsVisible="{Binding Operations.ShowSelectedPackageOperationStatus}">
+      <TextBlock Classes="caption" Text="{Binding Operations.SelectedPackageOperationStatusText}" TextWrapping="Wrap" />
+      <ProgressBar Minimum="0" Maximum="100" Value="{Binding Operations.SelectedPackageOperationProgressPercent}"
+                   IsIndeterminate="{Binding Operations.SelectedPackageOperationIsIndeterminate}" />
+      <Button Classes="secondary-action" HorizontalAlignment="Left" Content="Cancel" Command="{Binding CancelSelectedPackageOperationCommand}"
+              IsVisible="{Binding Operations.ShowCancelSelectedPackageOperation}" />
+    </StackPanel>
     <Border x:Name="PackageStats" VerticalAlignment="Top" IsVisible="{Binding ShowMarketplacePackageDetailsContent}">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding ShowMarketplacePackageStats}">

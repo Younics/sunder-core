@@ -1,5 +1,6 @@
 using Sunder.App.Services;
 using Sunder.Registry.Contracts;
+using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
 
 namespace Sunder.App.ViewModels;
@@ -86,28 +87,38 @@ internal sealed class PackagesOperationCommandCoordinator(
         MarkQueued($"Queued uninstall for {displayName}.");
     }
 
-    public Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion, bool followLatest)
-        => TryResolveRegistryUrl(out var registryUrl)
-            ? InstallMarketplacePackageAsync(packageId, displayName, selectedVersion, registryUrl, CancellationToken.None, followLatest)
-            : Task.CompletedTask;
-
     public async Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion,
-        Uri registryUrl, CancellationToken cancellationToken, bool followLatest = false)
+        Uri registryUrl, CancellationToken cancellationToken, bool followLatest, bool allowDowngrade = false)
     {
-        operations.StatusText = "Preparing installation review…";
-        if (await operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl,
-                followLatest ? null : selectedVersion, followLatest ? "latest" : null, cancellationToken, selectedVersion) is not null)
-            MarkQueued($"Queued install for {packageId} {selectedVersion}.");
-        else operations.StatusText = "Installation cancelled before queueing.";
+        operations.StatusText = "Preparing package review…";
+        try
+        {
+            var current = installed.GetInstalledPackage(packageId);
+            var queued = await operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl,
+                followLatest ? null : selectedVersion, followLatest ? "latest" : null, cancellationToken, selectedVersion, allowDowngrade, current);
+            if (queued is not null) MarkQueued($"Queued {packageId} {selectedVersion}.");
+            else operations.StatusText = "Package change cancelled before queueing.";
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            operations.ReportError(error.Message);
+        }
     }
 
-    public Task UpdateInstalledPackageAsync(RegistryPackageUpdate update, string displayName)
-        => EnqueueMarketplaceUpdateAsync(update, displayName);
-
-    public Task UpdateMarketplacePackageAsync(
-        RegistryPackageUpdate update,
-        string displayName)
-        => EnqueueMarketplaceUpdateAsync(update, displayName);
+    public async Task UpdateInstalledPackageAsync(RegistryPackageUpdate update, string displayName)
+    {
+        var package = installed.GetInstalledPackage(update.PackageId);
+        if (package?.Version != update.CurrentVersion) return;
+        if (package.Provenance is { VersionPolicy: InstalledPackageVersionPolicy.ExplicitVersion, RegistryOrigin: { } origin })
+        {
+            await InstallMarketplacePackageAsync(update.PackageId, displayName, update.AvailableVersion, new Uri(origin),
+                CancellationToken.None, followLatest: true);
+            return;
+        }
+        if (await operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion) is not null)
+            MarkQueued($"Queued update for {update.PackageId}.");
+        else operations.StatusText = "Installation cancelled before queueing.";
+    }
 
     public async Task AdoptRegistrySourceAsync(string packageId, string displayName)
     {
@@ -123,13 +134,6 @@ internal sealed class PackagesOperationCommandCoordinator(
     public async Task UpdateAllPackagesAsync()
     {
         if (await operationExecutor.EnqueueUpdateAllAsync() is not null) MarkQueued("Queued updates for installed packages.");
-        else operations.StatusText = "Installation cancelled before queueing.";
-    }
-
-    private async Task EnqueueMarketplaceUpdateAsync(RegistryPackageUpdate update, string displayName)
-    {
-        if (await operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion, pinUpdate: installed.GetPinUpdate(update)) is not null)
-            MarkQueued($"Queued update for {update.PackageId}.");
         else operations.StatusText = "Installation cancelled before queueing.";
     }
 

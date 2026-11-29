@@ -36,7 +36,8 @@ internal sealed class PackageStoreStageManager(
         var packageMutations = mutations.OfType<PackageStoreMutation>().ToArray();
         var runtimeRebinds = mutations.OfType<PackageExecutionRuntimeRebindMutation>().ToArray();
         var packagePolicyUpdates = mutations.OfType<PackageLifecyclePolicyUpdateMutation>().ToArray();
-        if (packageMutations.Length + runtimeRebinds.Length + packagePolicyUpdates.Length != mutations.Count)
+        var registryMetadata = mutations.OfType<PackageRegistryMetadataMutation>().ToArray();
+        if (packageMutations.Length + runtimeRebinds.Length + packagePolicyUpdates.Length + registryMetadata.Length != mutations.Count)
         {
             return new PackageStoreStagePreparation(
                 null,
@@ -207,8 +208,7 @@ internal sealed class PackageStoreStageManager(
                             break;
                         }
 
-                        desired[package.PackageId] = package with { IsEnabled = enabled };
-                        prospective[package.PackageId] = prospective[package.PackageId] with { IsEnabled = enabled };
+                        desired[package.PackageId] = prospective[package.PackageId] = package with { IsEnabled = enabled, DependencySuspension = null };
                         impacted.Add(package.PackageId);
                         messages.Add($"{(enabled ? "Enabled" : "Disabled")} package '{package.Name}'.");
                         break;
@@ -315,11 +315,23 @@ internal sealed class PackageStoreStageManager(
                 messages.Add($"Updated package policy evidence for '{package.Name}'.");
             }
 
+            foreach (var update in registryMetadata)
+            {
+                var id = update.Expected.PackageId;
+                if (!desired.TryGetValue(id, out var existing) || !mutatedPackageIds.Add(id)
+                    || !PackageStorePolicy.CatalogBindingsEqual([existing], [update.Expected]))
+                    return Fail($"The reviewed change to '{id}' is stale.");
+                desired[id] = prospective[id] = update.Desired with { Policy = existing.Policy };
+                if (update.Desired.IsEnabled != existing.IsEnabled || update.Desired.Compatibility != update.Expected.Compatibility)
+                    impacted.Add(id);
+                messages.Add($"Updated package settings for '{id}'.");
+            }
             IReadOnlyList<InstalledPackagePolicyRecord> policyAuthority = [];
-            if (packagePolicies is not null && (packageMutations.Length > 0 || runtimeRebinds.Length > 0))
+            if (packagePolicies is not null && (packageMutations.Length > 0 || runtimeRebinds.Length > 0 || registryMetadata.Length > 0))
             {
                 var captured = await packagePolicies.CaptureInstalledAsync(desired.Values.ToArray(), cancellationToken);
                 var required = prepared.Keys.Concat(runtimeRebinds.Select(value => value.PackageId))
+                    .Concat(registryMetadata.Select(value => value.Expected.PackageId))
                     .Concat(packageMutations.Where(value => value.Kind == PackageStoreMutationKind.Enable).Select(value => value.PackageId!))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var package in captured)
@@ -337,28 +349,49 @@ internal sealed class PackageStoreStageManager(
                         prepared[package.PackageId] = archive with { InstalledRecord = package };
                     }
                 }
-                if (packageMutations.Length > 0 || runtimeRebinds.Length > 0)
-                    policyAuthority = captured.Where(package => package.Policy is { State: "Allowed" } && (package.IsEnabled || required.Contains(package.PackageId)))
-                        .Select(package => package.Policy!).ToArray();
+                policyAuthority = captured.Where(package => package.Policy is { State: "Allowed" } && (package.IsEnabled || required.Contains(package.PackageId)))
+                    .Select(package => package.Policy!).ToArray();
             }
             var graphSources = new List<RuntimePackageSource>();
-            if (desired.Values.Any(package => package.Compatibility is not null)
+            if (registryMetadata.Length > 0 || desired.Values.Any(package => package.Compatibility is not null || package.DependencySuspension is not null)
                 || prepared.Values.Any(archive => PackageCompatibilityAuthority.NeedsEvidence(archive.Manifest)))
             {
                 foreach (var package in desired.Values)
                 {
-                    var source = prepared.TryGetValue(package.PackageId, out var archive)
-                        ? PackagePolicyAdmission.WithProvenance(new(package.PackageId, PackageSourceKind.Installed, archive.StagingPath,
-                            ContentIdentity: package.ContentIdentity, Manifest: archive.Manifest,
-                            ContentIndex: new(1, package.ContentInventory.Select(value => new SunderPackageContentIndexEntry(value.Path, value.Sha256, value.Size)).ToArray())), package)
-                        : await PackageCompatibilityAuthority.ReadSourceAsync(package, cancellationToken);
+                    prepared.TryGetValue(package.PackageId, out var archive);
+                    var manifest = archive?.Manifest ?? await InstalledPackageProjection.VerifyRetainedManifestAsync(package, cancellationToken);
+                    var source = PackagePolicyAdmission.WithProvenance(new(package.PackageId, PackageSourceKind.Installed, archive?.StagingPath ?? package.InstallPath,
+                        ContentIdentity: package.ContentIdentity, Manifest: manifest,
+                        ContentIndex: new(1, package.ContentInventory.Select(value => new SunderPackageContentIndexEntry(value.Path, value.Sha256, value.Size)).ToArray())), package);
                     graphSources.Add(source);
                 }
-                PackageCompatibilityAuthority.ValidateGraph(graphSources);
+                var remainingBlockers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                void ReportBlocker(string consumer, string dependency, string message)
+                {
+                    if (desired[consumer].DependencySuspension?.Blockers.Contains(dependency, StringComparer.Ordinal) != true)
+                        throw new InvalidDataException(message);
+                    if (!remainingBlockers.TryGetValue(consumer, out var blockers)) remainingBlockers.Add(consumer, blockers = []);
+                    blockers.Add(dependency);
+                }
+                PackageCompatibilityAuthority.ValidateGraph(graphSources, ReportBlocker);
                 foreach (var source in graphSources)
                 {
                     var package = desired[source.PackageId] with { DependsOn = PackageCompatibilityAuthority.EffectiveDependencies(source)
                         .Select(value => new InstalledPackageDependencyRecord(value.PackageId, value.VersionRange)).ToArray() };
+                    if (package.DependencySuspension is { } suspension)
+                    {
+                        foreach (var edge in package.DependsOn.Where(edge => suspension.Blockers.Contains(edge.PackageId, StringComparer.Ordinal)))
+                        {
+                            if (!desired.TryGetValue(edge.PackageId, out var owner) || !owner.IsEnabled
+                                || !Sunder.Sdk.Packaging.PackageVersionRange.IsSatisfiedBy(owner.Version, edge.VersionRange))
+                                ReportBlocker(package.PackageId, edge.PackageId, "Required dependency is unavailable.");
+                        }
+                        var previousBlockers = current.FirstOrDefault(value => value.PackageId == package.PackageId)?.DependencySuspension?.Blockers ?? [];
+                        if (suspension.Blockers.Except(previousBlockers).Any(id => remainingBlockers.GetValueOrDefault(package.PackageId)?.Contains(id) != true))
+                            return Fail($"The reviewed suspension for '{package.PackageId}' does not match its required dependencies.");
+                        package = package with { DependencySuspension = remainingBlockers.TryGetValue(package.PackageId, out var remaining)
+                            ? suspension with { Blockers = remaining.Order(StringComparer.Ordinal).ToArray() } : null };
+                    }
                     desired[source.PackageId] = prospective[source.PackageId] = package;
                     if (prepared.TryGetValue(source.PackageId, out var archive)) prepared[source.PackageId] = archive with { InstalledRecord = package };
                 }

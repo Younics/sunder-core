@@ -5,9 +5,12 @@
       <DataTemplate x:DataType="vm:RegistryUserAttributionViewModel">
         <Border Classes="detail-row" Margin="0,0,0,4">
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-            <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource Sunder.Brush.Accent.Soft}">
-              <TextBlock Text="{Binding Initial}" Foreground="{DynamicResource Sunder.Brush.Info}"
-                         FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Border Width="30" Height="30" CornerRadius="15" ClipToBounds="True" Background="{DynamicResource Sunder.Brush.Accent.Soft}">
+              <Grid>
+                <TextBlock Text="{Binding Initial}" Foreground="{DynamicResource Sunder.Brush.Info}"
+                           FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+              </Grid>
             </Border>
             <StackPanel Grid.Column="1">
               <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextWrapping="Wrap" />

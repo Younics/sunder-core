@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Sunder.Package.Projections;
 using Sunder.Registry.Contracts;
@@ -1058,6 +1059,19 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 Assert.Equal([1], profile.SdkMajors);
                 Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), body.Compatibility.Rid);
                 var package = Assert.Single(body.Packages);
+                if (request.Headers.Contains(RegistryDependentChange.ReviewHeader))
+                {
+                    Assert.DoesNotContain(body.InstalledPackages, value => value.PackageId == "test.local");
+                    if (package.PackageId == "test.bravo")
+                        return new(HttpStatusCode.ServiceUnavailable);
+                    Assert.DoesNotContain(body.InstalledPackages, value => value.PackageId == "test.bravo");
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new RegistryResolveInstallPlanResponse(true,
+                            [new(package.PackageId, "1.0.0", "1.1.0", new('a', 64), RegistryPackageActionKinds.PackageUpdate, null, [], [], [])],
+                            [], [], [], [], ResolutionFingerprint: new('f', 64))),
+                    };
+                }
                 if (package.PackageId == "test.pinned")
                 {
                     Assert.Equal("1.1.0", package.Version);
@@ -1129,6 +1143,15 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 ],
                 requests);
             Assert.True(mismatchedOrigin.Success);
+            var discovery = await provider.GetRequiredService<RegistryPackageChangeOrchestrator>().UpdateAsync(
+                new(DryRun: true) { DiscoverUpdates = true }, CancellationToken.None);
+            Assert.True(discovery.Success, discovery.Message);
+            Assert.Empty(discovery.Warnings);
+            var observations = discovery.UpdateObservations!.ToDictionary(value => value.PackageId);
+            Assert.Equal("test.alpha", Assert.Single(observations.Values, value => value.BulkEligible).PackageId);
+            Assert.Equal("1.1.0", observations["test.pinned"].AvailableVersion);
+            Assert.Contains("bravo.example", observations["test.bravo"].Reason);
+            Assert.Null(observations["test.dependency"].AvailableVersion);
             Assert.Equal(["test.alpha"], mismatchedOrigin.SkippedPackageIds);
             Assert.Contains(mismatchedOrigin.Warnings, warning => warning.Contains("recorded Registry origin", StringComparison.Ordinal));
 
@@ -1188,6 +1211,63 @@ public sealed partial class RegistryRuntimeArchitectureTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task ReviewedBulkKeepsIndependentJointUpdatesAndRejectsCatalogDriftEvenWithAnOlderRegistry()
+    {
+        using var temporary = TemporaryDirectoryScope.Create("reviewed-bulk");
+        var paths = new RuntimePackagePaths(temporary.RootPath);
+        var store = new InstalledPackageStore(paths);
+        const string origin = "https://registry.example/";
+        var packages = new List<InstalledPackageRecord>();
+        foreach (var id in new[] { "test.alpha", "test.beta", "test.consumer", "test.owner" })
+        {
+            var path = paths.GetInstalledPackagePath(id, "1.0.0");
+            CanonicalPackageTestBuilder.WriteExplodedPackage(path, id, "1.0.0", typeof(PackageSessionOverlayTestPackageModule).Assembly.Location);
+            packages.Add(CanonicalPackageTestBuilder.CreateInstalledRecord(path, id, "1.0.0") with
+            {
+                Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag, origin,
+                    id, RequestedTag: "latest", SourceIdentity: new string('a', 64)),
+            });
+        }
+        await store.WriteAsync(packages);
+        var services = new ServiceCollection();
+        services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator("test-runtime-token"));
+        services.UseTestExecutionRuntimeLaunchResolver();
+        services.AddHttpClient("registry").ConfigurePrimaryHttpMessageHandler(() => new DelegateHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            var selection = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>().GetAwaiter().GetResult()!;
+            var roots = selection.Packages.Select(change => change.PackageId).ToHashSet();
+            RegistryResolveInstallPlanResponse plan;
+            if (roots.Contains("test.alpha") && roots.Contains("test.beta"))
+                plan = new(false, [], [], [], [new("test.api", null, "1.0.0", "test.alpha", Message: "Conflicting API versions."),
+                    new("test.api", null, "2.0.0", "test.beta", Message: "Conflicting API versions.")], []);
+            else if (roots.Contains("test.consumer") != roots.Contains("test.owner"))
+                plan = new(false, [], [], ["Consumer and owner must update together."], [], []);
+            else
+                plan = new(true, roots.Select(id => new RegistryPackageInstallPlanItem(id, "1.0.0", "1.1.0", new('b', 64),
+                    RegistryPackageActionKinds.PackageUpdate, null, [], [], [])).ToArray(), [], [], [], [], ResolutionFingerprint: new('f', 64));
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(plan) };
+        }));
+        await using var provider = services.BuildServiceProvider();
+        var changes = provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+        var request = new RuntimeRegistryUpdateRequest(DryRun: true) { ReviewDependents = true };
+        var discovery = await changes.UpdateAsync(request with { DiscoverUpdates = true }, CancellationToken.None);
+        Assert.Equal(["test.consumer", "test.owner"], discovery.UpdateObservations!.Where(value => value.BulkEligible).Select(value => value.PackageId));
+        Assert.All(discovery.UpdateObservations!.Where(value => !value.BulkEligible), value => Assert.Contains("Conflicting API", value.Reason));
+        var preview = await changes.UpdateAsync(request, CancellationToken.None);
+        Assert.True(preview.Success, preview.Message);
+        Assert.Empty(preview.Warnings);
+        Assert.Equal(["test.consumer", "test.owner"], preview.PlanItems.Select(item => item.PackageId).Order(StringComparer.Ordinal));
+
+        packages[0] = packages[0] with { IsEnabled = false };
+        await store.WriteAsync(packages);
+        var catalog = await File.ReadAllBytesAsync(paths.StateFilePath);
+        var rejected = await changes.UpdateAsync(request with { DryRun = false, ExpectedPlans = preview.PlanExpectations }, CancellationToken.None);
+        Assert.Equal(RuntimeRegistryErrorCode.StalePlan, rejected.ErrorCode);
+        Assert.Equal(catalog, await File.ReadAllBytesAsync(paths.StateFilePath));
     }
 
     [Fact]

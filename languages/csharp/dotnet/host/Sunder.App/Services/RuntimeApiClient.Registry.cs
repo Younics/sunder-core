@@ -29,6 +29,15 @@ public sealed partial class RuntimeApiClient
     public Task<RuntimeRegistryPackageChangeResult> UpdateRegistryPackagesAsync(RuntimeRegistryUpdateRequest request, CancellationToken cancellationToken = default)
         => _management.UpdateRegistryPackagesAsync(request, cancellationToken);
 
+    public async Task<IReadOnlyList<RuntimePackageUpdateObservation>?> DiscoverPackageUpdatesAsync(CancellationToken token)
+    {
+        if (!(await GetRuntimeHandshakeAsync(token)).SupportedFeatures.Contains(RuntimeProtocolFeatures.ReviewedPackageUpdatesV1))
+            return null;
+        var result = await _management.UpdateRegistryPackagesAsync(new(DryRun: true) { DiscoverUpdates = true, ReviewDependents = true }, token);
+        if (!result.Success && result.ErrorCode != RuntimeRegistryErrorCode.NotFound) throw new InvalidOperationException(result.Message);
+        return result.UpdateObservations;
+    }
+
     public Task<RuntimeRegistryPackageChangeResult> AdoptRegistryPackageSourceAsync(RuntimeRegistrySourceAdoptionRequest request, CancellationToken cancellationToken = default)
         => _management.AdoptRegistryPackageSourceAsync(request, cancellationToken);
 

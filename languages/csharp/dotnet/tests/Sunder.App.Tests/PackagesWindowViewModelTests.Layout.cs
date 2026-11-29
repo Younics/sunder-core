@@ -76,7 +76,14 @@ public sealed partial class PackagesWindowViewModelTests
                 Assert.Equal(description, model.SelectedPackageSummary);
                 Assert.Equal(["Creator", "Maintainer"], model.Marketplace.Attributions.Select(person => person.Role));
                 Assert.True(model.PackageProcesses.ShowFooter);
-                await ManagementWindowAssert.CheckLayoutsAsync(window);
+                await ManagementWindowAssert.CheckLayoutsAsync(window, () =>
+                {
+                    var creator = model.Marketplace.Attributions.First();
+                    var initial = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(),
+                        text => ReferenceEquals(text.DataContext, creator) && text.Text == "P");
+                    Assert.True(initial.IsVisible);
+                    Assert.Null(creator.Avatar);
+                });
 
                 var tabs = window.GetVisualDescendants().OfType<TabControl>().Single(control => control.IsEffectivelyVisible);
                 void OpenTab(string header) => ManagementWindowAssert.Click(window, tabs.Items.OfType<TabItem>().Single(tab => Equals(tab.Header, header)));

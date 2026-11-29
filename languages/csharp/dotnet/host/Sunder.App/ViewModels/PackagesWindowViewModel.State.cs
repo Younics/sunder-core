@@ -8,6 +8,7 @@ using Sunder.App.Services;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Packaging;
 
 namespace Sunder.App.ViewModels;
 
@@ -106,11 +107,8 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             () => Mode,
             () => Installed.SelectedPackage,
             () => Marketplace.SelectedPackage,
-            () => Marketplace.SelectedVersion,
-            () => Marketplace.HasExplicitVersionSelection,
             () => ShowUpdateAllPackages,
             GetSelectedInstalledPackageUpdate,
-            GetMarketplaceUpdate,
             RefreshPackageOperationState,
             value => Operations.StatusText = value);
         _selectedPackageIconObserver = new SelectedPackageIconObserver(ApplySelectedPackageIconState);
@@ -314,7 +312,28 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
 
     public bool ShowMarketplaceUninstallButton => ShowMarketplaceInstalledActions && !Operations.SelectedPackageHasActiveOperation;
 
-    public bool ShowMarketplaceUpdateButton => ShowMarketplaceInstalledActions && Marketplace.SelectedPackage?.HasUpdate == true && !Operations.SelectedPackageHasActiveOperation;
+    private InstalledPackageDescriptor? SelectedManagedPackage
+        => SelectedMarketplacePackage is { } selected && _registryClientProvider.TryResolve(out var origin, out _)
+            && GetInstalledPackage(selected.PackageId) is { } installed && origin?.AbsoluteUri == installed.Provenance.RegistryOrigin
+            && installed.Provenance.SourcePackageId == installed.PackageId
+            && installed.Provenance.VersionPolicy is InstalledPackageVersionPolicy.FollowTag or InstalledPackageVersionPolicy.ExplicitVersion
+            ? installed : null;
+
+    private bool SelectedReleaseAvailable => ShowMarketplacePackageDetailsContent && Marketplace.SelectedVersion is { IsYanked: false } version
+        && Marketplace.Release is { IsYanked: false } release && release.Version == version.Version
+        && Platforms.SupportsCurrentPlatform == true && !Operations.SelectedPackageHasActiveOperation;
+
+    private bool SelectedReleaseInstalled => ShowMarketplaceInstalledActions && Marketplace.SelectedVersion is { } version
+        && version.Version == Marketplace.SelectedPackage?.InstalledVersion;
+
+    private int? SelectedReleaseDirection => SelectedManagedPackage is { } installed
+        && SemanticVersion.TryParse(installed.Version, out var current)
+        && SemanticVersion.TryParse(SelectedMarketplaceVersion?.Version, out var selected)
+        ? selected.ComparePrecedenceTo(current) : null;
+
+    public string SelectedReleaseActionText => SelectedReleaseDirection < 0 ? "Downgrade" : "Update";
+    public bool ShowMarketplaceUpdateButton => ShowMarketplaceInstalledActions && SelectedReleaseDirection.HasValue && !SelectedReleaseInstalled
+        && !Operations.SelectedPackageHasActiveOperation;
 
     public bool ShowMarketplacePackageStats => ShowMarketplacePackageDetailsContent && SelectedMarketplacePackage?.Stats is not null;
     public bool SelectedMarketplacePackageIsStarred => ShowMarketplacePackageDetailsContent && SelectedMarketplacePackage?.Stats?.IsStarred == true;
@@ -324,32 +343,20 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
 
     public bool CanToggleSelectedMarketplacePackageStar => !Operations.IsBusy && ShowMarketplacePackageStarAction && Marketplace.SelectedPackage is not null;
 
-    public bool CanInstallSelectedMarketplacePackage => ShowMarketplacePackageDetailsContent
-        && ShowMarketplaceInstallAction
-        && Marketplace.SelectedPackage is { IsYanked: false }
-        && Marketplace.SelectedVersion is { IsYanked: false }
-        && Marketplace.Release is { IsYanked: false }
-        && Platforms.SupportsCurrentPlatform == true
-        && !Operations.SelectedPackageHasActiveOperation;
+    public bool CanInstallSelectedMarketplacePackage => ShowMarketplaceInstallAction && SelectedReleaseAvailable;
 
     public bool CanUninstallSelectedMarketplacePackage => ShowMarketplaceInstalledActions && !Operations.SelectedPackageHasActiveOperation;
 
-    public bool CanUpdateSelectedMarketplacePackage => IsMarketplaceMode
-        && Marketplace.SelectedPackage?.HasUpdate == true
-        && Marketplace.SelectedVersion is { } selectedVersion
-        && GetMarketplaceUpdate(Marketplace.SelectedPackage.PackageId) is { } update
-        && string.Equals(selectedVersion.Version, update.AvailableVersion, StringComparison.Ordinal)
-        && Marketplace.Release is { IsYanked: false }
-        && Platforms.SupportsCurrentPlatform == true
-        && !Operations.SelectedPackageHasActiveOperation;
+    public bool CanUpdateSelectedMarketplacePackage => ShowMarketplaceUpdateButton && SelectedReleaseAvailable;
 
     public bool CanUpdateAllPackages => !Operations.IsBusy && ShowUpdateAllPackages;
 
     public int BulkUpdateCount => _installedPackages.Catalog.BulkUpdateCount;
 
-    public bool ShowUpdateAllPackages => BulkUpdateCount > 0;
-
-    public bool ShowHeaderUpdateAllPackages => ShowUpdateAllPackages;
+    public bool HasBulkUpdates => BulkUpdateCount > 0;
+    public string? SelectedUpdateReason => GetSelectedPackageOperationPackageId() is { } id && GetInstalledPackage(id) is not null
+        ? _installedPackages.Catalog.UpdateReason(id) : null;
+    public bool ShowUpdateAllPackages => BulkUpdateCount >= 2;
 
     public string SearchPlaceholder => IsMarketplaceMode ? "Search marketplace packages" : "Search installed and session packages";
 
@@ -446,7 +453,6 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(IsMarketplaceMode));
         OnPropertyChanged(nameof(IsInstalledMode));
         OnPropertyChanged(nameof(SearchPlaceholder));
-        OnPropertyChanged(nameof(ShowHeaderUpdateAllPackages));
         ApplySearchTextForCurrentMode();
         NotifyListVisibilityChanged();
         NotifyDetailsChanged();

@@ -26,6 +26,7 @@ internal static class PackageStorePolicy
         {
             foreach (var dependency in package.DependsOn)
             {
+                if (package.DependencySuspension?.Blockers.Contains(dependency.PackageId, StringComparer.Ordinal) == true) continue;
                 if (!byId.TryGetValue(dependency.PackageId, out var installedDependency))
                 {
                     errors.Add($"Package '{package.PackageId}' depends on missing package '{dependency.PackageId}'.");
@@ -161,6 +162,10 @@ internal static class PackageStorePolicy
         => CatalogsEqual(left.Select(WithoutRenewablePolicy).ToArray(), right.Select(WithoutRenewablePolicy).ToArray());
 
     private static InstalledPackageRecord WithoutRenewablePolicy(InstalledPackageRecord package) => package with { Policy = null };
+
+    internal static string ReviewFingerprint(IEnumerable<InstalledPackageRecord> packages)
+        => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            packages.OrderBy(value => value.PackageId, StringComparer.Ordinal).Select(WithoutRenewablePolicy), InstalledPackageStore.JsonOptions)));
 
     private static string ComputeUninstallConfirmationToken(
         string packageId,

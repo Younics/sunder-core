@@ -4,6 +4,8 @@ namespace Sunder.Runtime.Host.Services;
 
 internal abstract record PackageStoreChange;
 
+internal sealed record PackageRegistryMetadataMutation(InstalledPackageRecord Expected, InstalledPackageRecord Desired) : PackageStoreChange;
+
 internal sealed record PackageStoreMutation(
     PackageStoreMutationKind Kind,
     string? PackageId = null,

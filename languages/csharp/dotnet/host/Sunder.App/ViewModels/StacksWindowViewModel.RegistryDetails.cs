@@ -219,7 +219,9 @@ public sealed partial class StacksWindowViewModel
         RegistryUserAttribution? creator,
         IReadOnlyList<RegistryUserAttribution> maintainers)
     {
-        RegistryAttributions.ReplaceWith(RegistryUserAttributionViewModel.People(creator, maintainers));
+        var origin = RegistryUrlHelper.TryParse(Registry.RegistryUrlText, out var url) ? url : null;
+        foreach (var person in RegistryAttributions) person.Dispose();
+        RegistryAttributions.ReplaceWith(RegistryUserAttributionViewModel.People(creator, maintainers, origin, _remoteImageService));
         OnPropertyChanged(nameof(HasRegistryAttributions));
     }
 

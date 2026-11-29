@@ -10,6 +10,7 @@ internal sealed class PackagesInstalledCatalog(
     private readonly List<SessionPackageDescriptor> _sessionPackages = [];
     private readonly List<InstalledPackageDescriptor> _installedPackages = [];
     private readonly List<RegistryPackageUpdate> _availableUpdates = [];
+    private IReadOnlyList<RuntimePackageUpdateObservation> _observations = [];
     private IReadOnlyList<InstalledExecutionRuntimeSummary>? _executionRuntimes;
 
     public IReadOnlyList<SessionPackageDescriptor> SessionPackages => _sessionPackages;
@@ -30,8 +31,9 @@ internal sealed class PackagesInstalledCatalog(
 
     public int AvailableUpdateCount => _availableUpdates.Count;
 
-    public int BulkUpdateCount => _availableUpdates.Count(update =>
-        GetInstalledPackage(update.PackageId)?.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag);
+    public int BulkUpdateCount => _observations.Count(item => item.BulkEligible);
+
+    public string? UpdateReason(string id) => _observations.FirstOrDefault(item => item.PackageId == id)?.Reason ?? updateChecks?.LastError;
 
     public async Task RefreshAsync(CancellationToken cancellationToken)
     {
@@ -65,12 +67,6 @@ internal sealed class PackagesInstalledCatalog(
     public RegistryPackageUpdate? GetPackageUpdate(string packageId)
         => _availableUpdates.FirstOrDefault(update => string.Equals(update.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
 
-    public RuntimeRegistryPinUpdate? GetPinUpdate(RegistryPackageUpdate update)
-        => GetInstalledPackage(update.PackageId) is
-            { Provenance: { SourceKind: InstalledPackageSourceKind.Registry, VersionPolicy: InstalledPackageVersionPolicy.ExplicitVersion, RegistryOrigin: { } origin } } package
-            && package.Version == update.CurrentVersion
-            ? new(update.PackageId, origin, update.CurrentVersion, update.AvailableVersion) : null;
-
     public IReadOnlyList<PackageExecutionRuntimeStatusViewModel> GetExecutionRuntimeStatuses(string packageId)
         => GetInstalledPackage(packageId)?.ExecutionRuntimeBindings
             .Select(binding => _executionRuntimes is null
@@ -83,7 +79,12 @@ internal sealed class PackagesInstalledCatalog(
             .ToArray()
             ?? [];
 
-    public void ApplyUpdateResults() => ReplaceItems(_availableUpdates, updateChecks?.ForInstalled(_installedPackages) ?? []);
+    public void ApplyUpdateResults()
+    {
+        _observations = updateChecks?.ForInstalled(_installedPackages) ?? [];
+        ReplaceItems(_availableUpdates, _observations.Where(item => item.AvailableVersion is not null).Select(item =>
+            new RegistryPackageUpdate(item.PackageId, item.CurrentVersion, item.AvailableVersion!, null, [])).ToArray());
+    }
 
     private static void ReplaceItems<T>(List<T> target, IReadOnlyList<T> items)
     {

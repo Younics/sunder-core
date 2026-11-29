@@ -5,7 +5,7 @@ using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
-internal sealed class RegistryPackageChangeOrchestrator(
+internal sealed partial class RegistryPackageChangeOrchestrator(
     RegistryPackagePlanResolver planResolver,
     RuntimeContentTransferStore transferStore,
     IHostExecutionRuntimeBindingPreparer runtimeBindingPreparer,
@@ -41,6 +41,18 @@ internal sealed class RegistryPackageChangeOrchestrator(
         {
             return plan;
         }
+        if (request.ReviewDependents)
+        {
+            try
+            {
+                var provenance = BuildProvenanceByPackageId(resolution.Origin, request, NoSourceAdoptions, resolution.Plan.Items, installed);
+                BuildReviewedMetadata([new(materialized, resolution.Origin, resolution.Plan, provenance)], installed);
+            }
+            catch (InvalidDataException error)
+            {
+                return plan with { Success = false, Errors = [error.Message] };
+            }
+        }
         return plan with
         {
             RuntimePrerequisites = prerequisites is null ? null : await prerequisites.InspectRegistryAsync([resolution], cancellationToken),
@@ -67,7 +79,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
                 request.AllowDowngrade,
                 request.Reinstall,
                 request.CapabilityConsents,
-                request.ExpectedResolutionFingerprint) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation },
+                request.ExpectedResolutionFingerprint) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation, ReviewDependents = request.ReviewDependents },
             cancellationToken);
 
     public async Task<RuntimeRegistryPackageChangeResult> UpdateAsync(
@@ -75,6 +87,10 @@ internal sealed class RegistryPackageChangeOrchestrator(
         CancellationToken cancellationToken)
     {
         var installed = await installedPackageStore.ListAsync(cancellationToken);
+        if (request.DiscoverUpdates && (!request.DryRun || request.PackageId is not null || request.PinUpdate is not null))
+            return Failed("Update discovery requires a read-only catalog request.", RuntimeRegistryErrorCode.InvalidRequest);
+        if (request.DiscoverUpdates && installed.Count == 0)
+            return new(true, RuntimeRegistryErrorCode.None, "No installed packages.", false, false, [], [], [], []) { UpdateObservations = [] };
         var selected = string.IsNullOrWhiteSpace(request.PackageId)
             ? installed.ToArray()
             : installed.Where(package => string.Equals(
@@ -124,40 +140,43 @@ internal sealed class RegistryPackageChangeOrchestrator(
         }
 
         var groups = new Dictionary<(string Origin, bool IncludePrerelease), List<PackageUpdateSelection>>();
+        void Skip(string packageId, string reason)
+        {
+            skipped.Add(packageId);
+            // Individual requests and legacy clients explain why a requested update
+            // did not run. A reviewed bulk plan shows only effects of the transaction.
+            if (request.PackageId is not null || !request.ReviewDependents && !request.DiscoverUpdates)
+                warnings.Add(reason);
+        }
         foreach (var package in selected)
         {
             var provenance = package.Provenance;
             if (provenance.SourceKind != InstalledPackageSourceKind.Registry
                 || string.IsNullOrWhiteSpace(provenance.RegistryOrigin))
             {
-                skipped.Add(package.PackageId);
-                warnings.Add($"Skipped unmanaged package '{package.PackageId}'; explicitly adopt a Registry source to update it.");
+                Skip(package.PackageId, $"Skipped unmanaged package '{package.PackageId}'; explicitly adopt a Registry source to update it.");
                 continue;
             }
             if (requestedOrigin is not null
                 && !string.Equals(requestedOrigin, provenance.RegistryOrigin, StringComparison.Ordinal))
             {
-                skipped.Add(package.PackageId);
-                warnings.Add($"Skipped package '{package.PackageId}' because its recorded Registry origin is '{provenance.RegistryOrigin}', not '{requestedOrigin}'.");
+                Skip(package.PackageId, $"Skipped package '{package.PackageId}' because its recorded Registry origin is '{provenance.RegistryOrigin}', not '{requestedOrigin}'.");
                 continue;
             }
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion && pinUpdate is null)
             {
-                skipped.Add(package.PackageId);
-                warnings.Add($"Skipped package '{package.PackageId}' because it is pinned to explicit version '{provenance.RequestedVersion}'.");
+                Skip(package.PackageId, $"Skipped package '{package.PackageId}' because it is pinned to explicit version '{provenance.RequestedVersion}'.");
                 continue;
             }
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.TransitiveDependency)
             {
-                skipped.Add(package.PackageId);
-                warnings.Add($"Skipped resolver-managed dependency '{package.PackageId}'; it is updated through a package that depends on it.");
+                Skip(package.PackageId, $"Skipped resolver-managed dependency '{package.PackageId}'; it is updated through a package that depends on it.");
                 continue;
             }
             if (pinUpdate is null && (provenance.VersionPolicy != InstalledPackageVersionPolicy.FollowTag
                 || string.IsNullOrWhiteSpace(provenance.RequestedTag)))
             {
-                skipped.Add(package.PackageId);
-                warnings.Add($"Skipped package '{package.PackageId}' because its Registry update policy is incomplete.");
+                Skip(package.PackageId, $"Skipped package '{package.PackageId}' because its Registry update policy is incomplete.");
                 continue;
             }
 
@@ -177,6 +196,16 @@ internal sealed class RegistryPackageChangeOrchestrator(
                     pinUpdate is null ? provenance.RequestedTag : null,
                     pinUpdate is null ? provenance.VersionRange : null),
                 provenance.IncludePrerelease));
+        }
+
+        if (request.PackageId is null && (request.ReviewDependents || request.DiscoverUpdates))
+        {
+            var observations = await SelectReviewedUpdatesAsync(groups, installed, skipped, request.DiscoverUpdates, cancellationToken);
+            if (request.DiscoverUpdates)
+                return new(true, RuntimeRegistryErrorCode.None, "Checked installed package updates.", false, false, warnings, [], [], [])
+                { UpdateObservations = observations, SkippedPackageIds = skipped };
+            if (!request.DryRun && groups.Count > 0 && request.ExpectedPlans.Count == 0)
+                return Failed("Review the eligible updates before applying them.", RuntimeRegistryErrorCode.InvalidRequest);
         }
 
         IReadOnlyDictionary<(string Origin, bool IncludePrerelease), string> expectedPlans;
@@ -240,7 +269,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
                         group.Key.Origin,
                         group.Value.Select(selection => selection.Change).ToArray(),
                         group.Key.IncludePrerelease,
-                        ExpectedResolutionFingerprint: expectedPlans.GetValueOrDefault(key)) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation },
+                        ExpectedResolutionFingerprint: expectedPlans.GetValueOrDefault(key)) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation, ReviewDependents = request.ReviewDependents },
                     NoSourceAdoptions,
                     group.Value.ToDictionary(
                         selection => selection.Change.PackageId,
@@ -355,6 +384,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
             new Dictionary<string, InstalledPackageRecord>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<InstalledPackageRecord> expectedCatalog = [];
         IReadOnlyList<PackageCapabilityConsent> requiredCapabilityConsents = [];
+        IReadOnlyList<PackageRegistryMetadataMutation> metadata;
         try
         {
             installed = (updateCatalog ?? await installedPackageStore.ListAsync(cancellationToken))
@@ -412,6 +442,9 @@ internal sealed class RegistryPackageChangeOrchestrator(
                     provenance));
             }
             ValidateUniquePlanPackages(resolved);
+            metadata = BuildReviewedMetadata(resolved, installed);
+            if (!dryRun && metadata.Count != 0 && executions.Any(value => string.IsNullOrEmpty(value.Request.ExpectedResolutionFingerprint)))
+                return Failed("Review the dependent and tracking changes before applying them.", RuntimeRegistryErrorCode.InvalidRequest);
             requiredCapabilityConsents = PackageSensitiveCapabilityPolicy.GetRequiredConsents(
                 ResolvedPlanItems(resolved),
                 installed);
@@ -622,7 +655,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
             }
             artifactsPrepared = true;
 
-            if (mutations.Count == 0)
+            if (mutations.Count == 0 && metadata.Count == 0)
             {
                 await ReconfirmResolutionAuthorityAsync(resolved, cancellationToken)
                     .ConfigureAwait(false);
@@ -645,7 +678,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
                 new PackageStoreStageRequest(mutations),
                 uploadMetadataById,
                 expectedCatalog,
-                cancellationToken);
+                cancellationToken, metadata);
             stageId = stage.StageId;
             if (!stage.Success || stageId is null)
             {
@@ -811,7 +844,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
                 ? persistedIncludePrerelease
                 : execution.Request.IncludePrerelease;
             if (execution.AdoptedPackageIds.Contains(package.PackageId)
-                || provenance.SourceKind == InstalledPackageSourceKind.Registry
+                || !execution.Request.ReviewDependents && provenance.SourceKind == InstalledPackageSourceKind.Registry
                 && string.Equals(provenance.RegistryOrigin, origin, StringComparison.Ordinal)
                 && (change.Version is null || change.Version == package.Version)
                 && !SelectionMatches(provenance, change, includePrereleasePolicy))

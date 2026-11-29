@@ -428,6 +428,7 @@ public sealed partial class StacksWindowViewModel : ViewModelBase, IDisposable
         DisposeRegistrySelectedDetails();
         _selectedLocalProfile.Dispose();
         _registryProfile.Dispose();
+        foreach (var person in RegistryAttributions) person.Dispose();
         _runtimeApiClient.Dispose();
     }
 

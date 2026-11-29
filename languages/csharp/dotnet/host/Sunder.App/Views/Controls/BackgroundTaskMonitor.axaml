@@ -108,11 +108,6 @@
                                    MaxLines="1"
                                    ClipToBounds="True"
                                    TextTrimming="CharacterEllipsis" />
-                        <Button Grid.Column="1"
-                                Classes="process-monitor-cancel-button"
-                                Content="Cancel"
-                                Command="{Binding CancelCommand}"
-                                IsVisible="{Binding ShowCancel}" />
                         <ProgressBar Grid.Row="1"
                                      Grid.ColumnSpan="2"
                                      Classes="process-monitor-progress"
@@ -126,15 +121,15 @@
                                     ClipToBounds="True">
                           <TextBlock Classes="caption"
                                      Text="{Binding StatusText}"
-                                     MaxLines="1"
-                                     ClipToBounds="True"
-                                     TextTrimming="CharacterEllipsis" />
+                                     TextWrapping="Wrap" />
                           <TextBlock Classes="caption"
                                      Text="{Binding DetailText}"
                                      IsVisible="{Binding ShowDetailText}"
                                      MaxLines="1"
                                      ClipToBounds="True"
                                      TextTrimming="CharacterEllipsis" />
+                          <Button Classes="process-monitor-cancel-button" HorizontalAlignment="Left" Content="Cancel"
+                                  Command="{Binding CancelCommand}" IsVisible="{Binding ShowCancel}" />
                         </StackPanel>
                       </Grid>
                     </Border>

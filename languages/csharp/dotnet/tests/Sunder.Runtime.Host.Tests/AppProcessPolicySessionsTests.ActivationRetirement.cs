@@ -139,7 +139,10 @@ public sealed partial class AppProcessPolicySessionsTests
         var request = fixture.Request(session) with { AppActivationId = Guid.NewGuid(), AppTarget = target };
         await fixture.Sessions.PermitAsync(request, fixture.Peer, default);
         using var fence = await fixture.Sessions.FencePublicationAsync(ActivePackageSession.CreateEmpty(), default);
-        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => fixture.Sessions.PermitAsync(request with { AppActivationId = Guid.NewGuid() }, fixture.Peer, default));
+        var waiting = await fixture.Sessions.PermitAsync(request with { AppActivationId = Guid.NewGuid() }, fixture.Peer, default);
+        Assert.False(waiting.Allowed);
+        Assert.Null(waiting.PermitId);
+        Assert.Equal(RuntimeAppPackageLoadPermitResult.PublicationPending, waiting.ErrorCode);
         fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
         Assert.True((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).ShutdownRequired);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));

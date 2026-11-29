@@ -12,6 +12,7 @@ internal sealed class RegistryInstallationTestClient : RuntimeManagementTestClie
     public string PackageVersion { get; set; } = "1.0.0";
     public string PackageHash { get; set; } = Hash;
     public IReadOnlyList<string> PackageIds { get; set; } = ["demo"];
+    public IReadOnlyList<string> SkippedPackageIds { get; init; } = [];
     public IReadOnlyList<PackageCapabilityConsent> Consents { get; set; } = [new("demo", "1.0.0", Hash, ["docker.environment.v1"])];
     public List<RuntimeRegistryPackageRequest> Installs { get; } = [];
     public List<RuntimeRegistryPackageBatchRequest> Batches { get; } = [];
@@ -80,8 +81,8 @@ internal sealed class RegistryInstallationTestClient : RuntimeManagementTestClie
     private RuntimeRegistryPackageChangeResult PreviewResult()
     {
         var preview = PackagePreview();
-        return new(true, RuntimeRegistryErrorCode.None, "Preview", false, false, [], [], [], preview.Items, Consents)
-        { RuntimePrerequisites = preview.RuntimePrerequisites, PlanExpectations = [new(Origin, false, preview.ResolutionFingerprint)] };
+        return new(true, RuntimeRegistryErrorCode.None, "Preview", false, false, preview.Warnings, [], [], preview.Items, Consents)
+        { RuntimePrerequisites = preview.RuntimePrerequisites, PlanExpectations = [new(Origin, false, preview.ResolutionFingerprint)], SkippedPackageIds = SkippedPackageIds };
     }
     private RuntimeRegistryPackageChangeResult Result()
         => new(true, RuntimeRegistryErrorCode.None, "Installed", true, false, [], [], PackageIds, []);

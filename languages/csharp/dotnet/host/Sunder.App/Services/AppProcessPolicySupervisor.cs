@@ -164,12 +164,26 @@ internal sealed partial class AppProcessPolicySupervisor : IAppPackagePolicy, IA
                 }
             }
             SetLoadPhase("permit", snapshot.SessionGeneration);
-            var permit = await _connection.PermitAsync(new(_session, snapshot.PolicySubject)
+            var request = new RuntimeAppPackageLoadPermitRequest(_session, snapshot.PolicySubject)
             {
                 SnapshotId = snapshot.SnapshotId, AppActivationId = activationId,
                 AppTarget = activationId is null ? null : snapshot.Target,
                 AppImplementedCapabilities = implementedCapabilities,
-            }, timeout.Token).ConfigureAwait(false);
+            };
+            var permit = await _connection.PermitAsync(request, timeout.Token).ConfigureAwait(false);
+            // A publication fence grants nothing. Wait before loading package code,
+            // repeating only this exact permit request while the presentation is current.
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token, _stopping.Token);
+            while (!permit.Allowed && permit.ErrorCode == RuntimeAppPackageLoadPermitResult.PublicationPending
+                && permit.PermitId is null && permit.Session == request.Session && permit.Package == request.Package
+                && permit.AppActivationId == activationId)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(350), waiting.Token).ConfigureAwait(false);
+                lock (_proofGate) ThrowIfAdmissionClosed();
+                using var exchange = CancellationTokenSource.CreateLinkedTokenSource(waiting.Token);
+                exchange.CancelAfter(TimeSpan.FromSeconds(5));
+                permit = await _connection.PermitAsync(request, exchange.Token).ConfigureAwait(false);
+            }
             if (!permit.Allowed || permit.Session != _session || permit.Package != snapshot.PolicySubject || string.IsNullOrWhiteSpace(permit.PermitId)
                 || permit.AppActivationId != activationId
                 || snapshot.SourceKind == PackageSourceKind.Installed && (permit.Development || permit.Lease?.State != RuntimePolicyLeaseStates.Valid)

@@ -48,12 +48,12 @@ internal sealed class RegistryPackagePlanResolver(
     public async Task<RegistryPackagePlanResolution> ResolveForExecutionAsync(
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery = null)
     {
         var origin = RegistryOrigin.Normalize(request.RegistryOrigin);
         try
         {
-            return await ResolveCoreAsync(origin, request, expectedResolutionFingerprint, cancellationToken);
+            return await ResolveCoreAsync(origin, request, expectedResolutionFingerprint, cancellationToken, discovery);
         }
         catch (RegistryRateLimitException error) when (error.RetryAfter is { } delay && delay <= MaximumRateLimitWait)
         {
@@ -61,42 +61,48 @@ internal sealed class RegistryPackagePlanResolver(
             logger.LogInformation("Registry at {RegistryOrigin} rate limited package planning. Retrying once after {Delay}.", origin.AbsoluteUri, delay);
             await Task.Delay(delay, timeProvider, cancellationToken);
         }
-        return await ResolveCoreAsync(origin, request, expectedResolutionFingerprint, cancellationToken);
+        return await ResolveCoreAsync(origin, request, expectedResolutionFingerprint, cancellationToken, discovery);
     }
 
     private async Task<RegistryPackagePlanResolution> ResolveCoreAsync(
         Uri origin,
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery)
     {
         var started = Stopwatch.GetTimestamp();
         var installed = new List<RegistryInstalledPackageState>();
-        foreach (var package in await installedPackages.ListAsync(cancellationToken))
+        var localCatalog = discovery?.Catalog ?? await installedPackages.ListAsync(cancellationToken);
+        foreach (var package in localCatalog)
         {
-            var validation = await InstalledPackageProjection.ValidateAsync(package, cancellationToken);
-            if (!validation.Success || validation.Manifest is null)
+            // This origin can only attest to its own publications. Include a foreign
+            // root only for explicit replacement/adoption; the store still validates all edges.
+            if (package.Provenance.RegistryOrigin != origin.AbsoluteUri && !request.Packages.Any(root => root.PackageId == package.PackageId)) continue;
+            if (discovery?.Verified.TryGetValue(package.PackageId, out var verified) == true)
             {
-                throw new InvalidDataException(
-                    $"Installed package '{package.PackageId}' cannot be sent to the Registry: {string.Join(" | ", validation.Errors)}");
+                installed.Add(verified);
+                continue;
             }
-
-            var acquired = (InstalledPackageProjection.Keys(package) ?? SunderPackageTargetResolver.EnumerateTargets(validation.Manifest))
+            var manifest = await InstalledPackageProjection.VerifyRetainedManifestAsync(package, cancellationToken);
+            var acquired = (InstalledPackageProjection.Keys(package) ?? SunderPackageTargetResolver.EnumerateTargets(manifest))
                 .Select(target => new RegistryPackageProjectionKey(target.Role, target.Rid))
                 .Prepend(new RegistryPackageProjectionKey(SunderPackageProjectionFormat.SharedKind, null))
                 .ToArray();
-            ValidateRuntimeBindings(package, validation.Manifest);
-            installed.Add(new RegistryInstalledPackageState(
+            ValidateRuntimeBindings(package, manifest);
+            var state = new RegistryInstalledPackageState(
                 package.PackageId,
                 package.Version,
                 package.DependsOn.Select(dependency => new RegistryPackageDependency(
                     dependency.PackageId,
                     dependency.VersionRange)).ToArray(),
                 acquired,
-                GetRegistryPackageContentIdentity(package)));
+                GetRegistryPackageContentIdentity(package));
+            installed.Add(state);
+            discovery?.Verified.Add(package.PackageId, state);
         }
         var inventoryElapsed = Stopwatch.GetElapsedTime(started);
         var requestStarted = Stopwatch.GetTimestamp();
+        var catalogFingerprint = request.ReviewDependents ? discovery?.Fingerprint ?? PackageStorePolicy.ReviewFingerprint(localCatalog) : null;
         using var message = new HttpRequestMessage(HttpMethod.Post,
             new Uri(origin, RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.PackageResolvePackageChanges)))
         {
@@ -104,11 +110,13 @@ internal sealed class RegistryPackagePlanResolver(
                 RuntimeRegistryContractMapper.ToRegistry(request.Packages),
                 installed,
                 RuntimeRegistryContractMapper.CompatibilityProfile,
-                ExpectedResolutionFingerprint: expectedResolutionFingerprint,
+                ExpectedResolutionFingerprint: request.ReviewDependents ? null : expectedResolutionFingerprint,
                 IncludePrerelease: request.IncludePrerelease,
                 AllowDowngrade: request.AllowDowngrade,
                 Reinstall: request.Reinstall)),
         };
+        if (catalogFingerprint is not null)
+            message.Headers.Add(RegistryDependentChange.ReviewHeader, catalogFingerprint);
         using var response = await registryClient.SendAsync(message, cancellationToken);
         if (response.StatusCode != HttpStatusCode.Conflict)
         {
@@ -118,6 +126,25 @@ internal sealed class RegistryPackagePlanResolver(
         var result = await registryClient.ReadJsonAsync<RegistryResolveInstallPlanResponse>(response, cancellationToken);
         if (result is not null)
         {
+            if (result.DependentChanges is { Count: > 0 } && !request.ReviewDependents)
+                throw new InvalidDataException("The Registry returned dependent changes outside a dependent review.");
+            // Older registries can resolve a compatible strict graph. Bind even that
+            // response to the exact catalog, tracking choices and source on this Host.
+            if (result.Success && catalogFingerprint is not null)
+            {
+                if (!PackageSensitiveCapabilityPolicy.IsSha256(result.ResolutionFingerprint))
+                    throw new InvalidDataException("The Registry did not supply a resolution fingerprint.");
+                var evidence = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    origin.AbsoluteUri, catalogFingerprint, request.IncludePrerelease, request.AllowDowngrade, request.Reinstall,
+                    Roots = request.Packages.OrderBy(value => value.PackageId, StringComparer.Ordinal), result.ResolutionFingerprint,
+                });
+                var fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(evidence));
+                result = result with { ResolutionFingerprint = fingerprint };
+                if (expectedResolutionFingerprint is not null && expectedResolutionFingerprint != fingerprint)
+                    return new(origin, result with { Success = false, Conflicts = [new(request.Packages[0].PackageId, null, null, null,
+                        PackagePolicyErrorCodes.PlanStale, "The reviewed selections or installed packages have changed. Review the update again.")] });
+            }
             var planElapsed = Stopwatch.GetElapsedTime(requestStarted);
             var policyStarted = Stopwatch.GetTimestamp();
             if (result.Success && policySynchronizer is not null)
@@ -185,3 +212,11 @@ internal sealed class RegistryPackagePlanResolver(
 internal sealed record RegistryPackagePlanResolution(
     Uri Origin,
     RegistryResolveInstallPlanResponse Plan);
+
+// Scoped to a single observation pass. Execution and commit always re-read the store.
+internal sealed class RegistryDiscoveryInventory(IReadOnlyList<InstalledPackageRecord> catalog)
+{
+    internal IReadOnlyList<InstalledPackageRecord> Catalog { get; } = catalog;
+    internal string Fingerprint { get; } = PackageStorePolicy.ReviewFingerprint(catalog);
+    internal Dictionary<string, RegistryInstalledPackageState> Verified { get; } = new(StringComparer.Ordinal);
+}

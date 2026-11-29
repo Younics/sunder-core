@@ -2570,6 +2570,33 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
+    public async Task CancellingAnAdmittedCallWithAFullWriterPreservesTheWorkerAndOtherCalls()
+    {
+        var transport = new ShutdownTestProcessLease();
+        await using var fixture = await WorkerFixture.CreateAsync("normal",
+            new RuntimeProcessPolicyOptions { MaxWriteQueueMessages = 1 }, executionRuntimeLease: transport);
+        await fixture.StartAndActivateAsync();
+        using var cancellation = new CancellationTokenSource();
+        var request = JsonSerializer.SerializeToElement(new { message = "held" });
+        transport.Input.Hold = true;
+        try
+        {
+            var first = fixture.Worker.InvokeUnaryAsync("example.provider", fixture.InvocationContext(),
+                "messages", "wait", request, cancellation.Token).AsTask();
+            await transport.Input.Held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var second = fixture.Worker.InvokeUnaryAsync("example.provider", fixture.InvocationContext(),
+                "messages", "send", request, CancellationToken.None).AsTask();
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            transport.Input.Release.TrySetResult();
+            Assert.True((await second.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("accepted").GetBoolean());
+            await fixture.Worker.StopAsync();
+            await fixture.Worker.GenerationCompletion;
+        }
+        finally { transport.Input.Release.TrySetResult(); }
+    }
+
+    [Fact]
     public async Task SessionRetirement_DrainsFakeWorkerCallBeforeProcessShutdown()
     {
         await using var fixture = await WorkerFixture.CreateAsync("normal");
@@ -2683,7 +2710,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             output.Hold = true;
             deadline.CancelAfter(new RuntimeLifecyclePolicyOptions().SessionDrainTimeout);
             var stop = fixture.Worker.StopAsync(deadline.Token);
-            await output.ReadHeld.Task.WaitAsync(deadline.Token);
+            await output.Held.Task.WaitAsync(deadline.Token);
             await payload.WaitForExitAsync(deadline.Token);
             Assert.False(stop.IsCompleted);
             Assert.Equal(0, runtimeLease.DrainAttempts);
@@ -2768,7 +2795,8 @@ public sealed partial class ProcessRuntimeWorkerTests
 
         public string LeaseId => Inner.LeaseId;
         public string RuntimeRootPath => Inner.RuntimeRootPath;
-        public HeldProcessOutput Output { get; private set; } = null!;
+        public HeldProcessStream Input { get; private set; } = null!;
+        public HeldProcessStream Output { get; private set; } = null!;
         public bool RejectFirstDrain { get; init; }
         public int DrainAttempts => Volatile.Read(ref _drainAttempts);
 
@@ -2778,7 +2806,8 @@ public sealed partial class ProcessRuntimeWorkerTests
             Sunder.Package.Projections.PackageProjectionAcquisition? packageProjection = null)
         {
             var process = await Inner.LaunchAsync(startInfo, cancellationToken, packageProjection);
-            Output = new HeldProcessOutput(process.StandardOutput);
+            Input = new(process.StandardInput);
+            Output = new(process.StandardOutput);
             return new ContainedProcess(this, process);
         }
 
@@ -2791,7 +2820,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             : IExecutionRuntimeContainedProcess
         {
             public Process Process => inner.Process;
-            public Stream StandardInput => inner.StandardInput;
+            public Stream StandardInput => lease.Input;
             public Stream StandardOutput => lease.Output;
             public Stream StandardError => inner.StandardError;
 
@@ -2806,10 +2835,10 @@ public sealed partial class ProcessRuntimeWorkerTests
         }
     }
 
-    private sealed class HeldProcessOutput(Stream inner) : Stream
+    private sealed class HeldProcessStream(Stream inner) : Stream
     {
         public volatile bool Hold;
-        public TaskCompletionSource ReadHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -2817,18 +2846,29 @@ public sealed partial class ProcessRuntimeWorkerTests
             var count = await inner.ReadAsync(buffer, cancellationToken);
             if (count != 0 && Hold)
             {
-                ReadHeld.TrySetResult();
+                Held.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
             }
             return count;
         }
 
-        public override bool CanRead => true;
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Hold)
+            {
+                Held.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            await inner.WriteAsync(buffer, cancellationToken);
+        }
+
+        public override bool CanRead => inner.CanRead;
         public override bool CanSeek => false;
-        public override bool CanWrite => false;
+        public override bool CanWrite => inner.CanWrite;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() => throw new NotSupportedException();
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
