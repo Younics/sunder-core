@@ -901,6 +901,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         string viewId,
         IReadOnlyDictionary<string, string?>? parameters,
         Action<Control> stageView,
+        Action<Control> navigationPrepared,
         CancellationToken cancellationToken)
     {
         generation.Composition.RequireCurrentActivations();
@@ -912,7 +913,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
                     StringComparison.OrdinalIgnoreCase)))
                  ?.PackageId;
         if (packageId is not null && generation.Composition.IsRetainedPackage(packageId)
-            && generation.Composition.ViewFacade.IsViewPrepared(viewId))
+            && generation.Composition.ViewFacade.IsViewPresented(viewId))
             return Task.CompletedTask;
         if (packageId is not null
             && (generation.State.IsPackageDisabled(packageId)
@@ -932,7 +933,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
 
             try
             {
-                using var runtimePreparation = generation.Composition.BeginRuntimePreparation();
+                using var runtimePreparation = generation.Composition.BeginRuntimePreparation(packageId);
                 cancellationToken.ThrowIfCancellationRequested();
                 Control? stagedView = null;
                 var prepared = await generation.Composition.ViewFacade.PrepareViewAsync(
@@ -955,11 +956,14 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
                         $"Selected package view '{viewId}' could not be prepared.");
                 }
 
-                await AppPackageViewNavigator.NotifyViewNavigatedAsync(
-                    stagedView!,
-                    viewId,
-                    parameters,
-                    cancellationToken);
+                var status = await AppPackageViewNavigator.PrepareViewNavigationAsync(stagedView!, viewId, parameters, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (status == AppPackageViewNavigator.NavigationPreparationStatus.Rejected)
+                    throw new InvalidOperationException($"Selected package view '{viewId}' rejected navigation before presentation.");
+                if (status == AppPackageViewNavigator.NavigationPreparationStatus.Ready)
+                    navigationPrepared(stagedView!);
+                else
+                    await AppPackageViewNavigator.NotifyViewNavigatedAsync(stagedView!, viewId, parameters, cancellationToken);
             }
             catch (AppPackageActivationRetiredException) { throw; }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1398,6 +1402,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         PackageViewHostService owner,
         AppPackageGeneration generation)
     {
+        private readonly List<(Control View, string ViewId, IReadOnlyDictionary<string, string?>? Parameters)> _preparedNavigations = [];
         internal IReadOnlySet<string> RetainedPackageIds => generation.Composition.RetainedPackageIds;
         public async Task StabilizeViewAsync(
             string viewId,
@@ -1413,8 +1418,25 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
                 viewId,
                 parameters,
                 stageView ?? (static _ => { }),
+                view => _preparedNavigations.Add((view, viewId, parameters)),
                 cancellationToken).ConfigureAwait(false);
         }
+
+        internal Task AcknowledgePresentationAsync(CancellationToken token)
+            => _preparedNavigations.Count == 0 ? Task.CompletedTask : owner.InvokeNavigationOnUiThreadAsync(async () =>
+            {
+                foreach (var (view, viewId, parameters) in _preparedNavigations)
+                {
+                    // Publication is complete. Retirement or cancellation can skip the
+                    // acknowledgement, but cannot undo or retry the committed navigation.
+                    if (token.IsCancellationRequested || generation != owner.CurrentGeneration) return;
+                    try
+                    {
+                        await generation.Composition.ViewFacade.AcknowledgeCandidatePresentationAsync(view, viewId, parameters, token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                }
+            });
     }
 
 }

@@ -79,7 +79,20 @@ public sealed class RegistryCombinedApprovalTests
             Assert.Equal(published.PlanItem.PackageContentIdentity, Assert.Single(review.Plan.Items).PackageContentIdentity);
             var consent = Assert.Single(review.Plan.RequiredCapabilityConsents);
             Assert.Contains(SunderSdkCapabilities.DockerEnvironmentV1, consent.Capabilities);
-            Assert.Equal(new RuntimeRegistryPackagePlanExpectation(origin, false, new('e', 64)), Assert.Single(review.ExpectedPlans));
+            var expectedFingerprint = new string('e', 64);
+            if (operation != "adoption")
+            {
+                var preview = await client.UpdateRegistryPackagesAsync(new RuntimeRegistryUpdateRequest(
+                    PackageId: operation == "update-one" ? original.PackageId : null, DryRun: true)
+                { ReviewDependents = true }, timeout.Token);
+                Assert.Equal(!missingRuntime, preview.Success);
+                if (missingRuntime) Assert.Equal(RuntimeRegistryErrorCode.RuntimePrerequisitesRequired, preview.ErrorCode);
+                var boundFingerprint = Assert.Single(preview.PlanExpectations).ExpectedResolutionFingerprint;
+                Assert.True(PackageSensitiveCapabilityPolicy.IsSha256(boundFingerprint));
+                Assert.NotEqual(expectedFingerprint, boundFingerprint);
+                expectedFingerprint = boundFingerprint;
+            }
+            Assert.Equal(new RuntimeRegistryPackagePlanExpectation(origin, false, expectedFingerprint), Assert.Single(review.ExpectedPlans));
             Assert.Equal(!missingRuntime, review.Plan.RuntimePrerequisites!.Satisfied);
             Assert.Equal(!missingRuntime, Assert.Single(review.ExecutionRuntimes).AlreadyInstalled);
             var sourceFingerprint = review.Plan.RuntimePrerequisites.SourceFingerprint;

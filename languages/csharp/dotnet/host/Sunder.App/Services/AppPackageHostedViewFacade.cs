@@ -54,6 +54,12 @@ internal sealed class AppPackageHostedViewFacade(
         }
     }
 
+    public bool IsViewPresented(string viewId)
+    {
+        if (RetainedView?.Invoke(viewId) is { } retained) return retained.IsViewPresented(viewId);
+        lock (_operationSyncRoot) return _presentedViewIds.Contains(viewId);
+    }
+
     public bool SupportsNavigationPreparation(string viewId)
         => GetOrCreateView(viewId) is { } view
            && AppPackageViewNavigator.SupportsNavigationPreparation(view);
@@ -396,31 +402,7 @@ internal sealed class AppPackageHostedViewFacade(
                             _presentedViewIds.Add(viewId);
                         }
 
-                        try
-                        {
-                            await AppPackageViewNavigator.NotifyViewNavigationPresentedAsync(
-                                view,
-                                viewId,
-                                parameters,
-                                operationCancellation);
-                        }
-                        catch (OperationCanceledException) when (operationCancellation.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            if (!ReportViewFailure(
-                                    viewId,
-                                    "presentation acknowledgment failed",
-                                    ex))
-                            {
-                                throw;
-                            }
-                            return false;
-                        }
-
-                        return true;
+                        return await AcknowledgePresentationAsync(view, viewId, parameters, operationCancellation);
                     }
                     finally
                     {
@@ -445,6 +427,28 @@ internal sealed class AppPackageHostedViewFacade(
 
             currentCancellation.Dispose();
         }
+    }
+
+    internal Task<bool> AcknowledgeCandidatePresentationAsync(Control view, string viewId,
+        IReadOnlyDictionary<string, string?>? parameters, CancellationToken token)
+    {
+        if (RetainedView?.Invoke(viewId) is { } retained)
+            return retained.AcknowledgeCandidatePresentationAsync(view, viewId, parameters, token);
+        return RunViewOperationAsync(viewId, ViewOperationKind.Navigation, token, static () => false, async (_, operationToken) =>
+            viewRegistry.GetPackageId(viewId) is { } id && ReferenceEquals(view, viewRegistry.GetCachedPackageView(id, viewId))
+            && await AcknowledgePresentationAsync(view, viewId, parameters, operationToken));
+    }
+
+    private async ValueTask<bool> AcknowledgePresentationAsync(Control view, string viewId,
+        IReadOnlyDictionary<string, string?>? parameters, CancellationToken token)
+    {
+        try
+        {
+            await AppPackageViewNavigator.NotifyViewNavigationPresentedAsync(view, viewId, parameters, token);
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ReportViewFailure(viewId, "presentation acknowledgment failed", ex)) { return false; }
     }
 
     public void CancelViewNavigation(string viewId)

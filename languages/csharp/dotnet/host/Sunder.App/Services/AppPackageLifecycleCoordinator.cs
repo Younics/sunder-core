@@ -184,11 +184,13 @@ public sealed class AppPackageLifecycleCoordinator
                     cancellationToken).ConfigureAwait(false);
                 enabledPackages = AppPackageGenerationBuilder.FilterEnabledPackages(candidate, activePackages);
                 Action? commitPresentation = null;
+                PackageViewHostService.AppPackagePresentationCandidate? presentation = null;
                 if (preparePresentation is not null)
                 {
                     presentationStarted = true;
+                    presentation = new(_packageViewHostService, candidate);
                     commitPresentation = await preparePresentation(
-                        new PackageViewHostService.AppPackagePresentationCandidate(_packageViewHostService, candidate),
+                        presentation,
                         enabledPackages,
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -205,6 +207,8 @@ public sealed class AppPackageLifecycleCoordinator
                 committed = true;
                 Retirement.Enqueue(retiredGeneration);
                 _packageViewHostService.QueueCommittedQuarantineCleanup(candidate);
+                if (presentation is not null)
+                    await presentation.AcknowledgePresentationAsync(cancellationToken).ConfigureAwait(false);
                 return AppPackageGenerationBuilder.FilterEnabledPackages(candidate, activePackages);
             }
             catch (AppPackageCandidateRebuildRequiredException exception)
