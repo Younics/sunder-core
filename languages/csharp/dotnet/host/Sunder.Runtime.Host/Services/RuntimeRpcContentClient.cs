@@ -170,10 +170,7 @@ internal sealed class RuntimeRpcInvocationAuthority(
 
     private void ValidateActivation()
     {
-        using var lease = providerActivation.AllowsPrePublicationLease
-            ? sessions.AcquirePackageActivationLease(providerPackageId,
-                new RuntimePackageGeneration(providerEndpoint.ActivationId, providerActivation.ActivationGeneration))
-            : sessions.AcquireRpcLease(providerActivation);
+        using var lease = providerActivation.AcquireProviderSessionLease(sessions);
         if (!providerActivation.IsCurrent(lease)
             || sessions.GetLoadedPackage(lease, providerPackageId)?.RuntimeActivationId != providerEndpoint.ActivationId
             || !catalog.TryGetEndpoint(

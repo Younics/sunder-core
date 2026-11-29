@@ -53,6 +53,8 @@ internal static class AppShutdownBudgets
     public static readonly TimeSpan BackgroundTasks = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan UiCleanup = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan PackageHost = TimeSpan.FromSeconds(10) + BrowserCleanup;
+    // Withdrawing the last overlay can stage and activate the installed package graph.
+    public static readonly TimeSpan DevPackageOwnerRelease = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan ServiceProvider = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan GenerationRetirement = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan RetirementDrain = TimeSpan.FromSeconds(10);

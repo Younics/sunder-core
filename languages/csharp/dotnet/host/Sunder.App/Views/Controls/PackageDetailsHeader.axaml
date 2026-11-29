@@ -66,8 +66,8 @@
 
     <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,8" ItemSpacing="8" LineSpacing="6">
       <Button Classes="primary-action" Content="Install" Command="{Binding InstallSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceInstallButton}" />
-      <Button Classes="primary-action" Content="Update…" Command="{Binding UpdateSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUpdateButton}" />
-      <Button Classes="primary-action" Content="Update…" Command="{Binding UpdateSelectedInstalledPackageCommand}" IsVisible="{Binding ShowUpdateSelectedInstalledPackage}" />
+      <Button Classes="primary-action" Content="Update" Command="{Binding UpdateSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUpdateButton}" />
+      <Button Classes="primary-action" Content="Update" Command="{Binding UpdateSelectedInstalledPackageCommand}" IsVisible="{Binding ShowUpdateSelectedInstalledPackage}" />
       <Button Classes="primary-action" Content="Adopt source &amp; update" Command="{Binding AdoptSelectedInstalledPackageSourceCommand}" IsVisible="{Binding ShowAdoptSelectedInstalledPackageSource}" />
       <Button Classes="secondary-action" Content="Enable" Command="{Binding EnableSelectedPackageCommand}" IsVisible="{Binding ShowEnableSelectedPackage}" />
       <Button Classes="secondary-action" Content="Disable" Command="{Binding DisableSelectedPackageCommand}" IsVisible="{Binding ShowDisableSelectedPackage}" />

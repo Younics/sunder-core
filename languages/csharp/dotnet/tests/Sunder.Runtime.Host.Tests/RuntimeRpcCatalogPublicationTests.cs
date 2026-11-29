@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Sunder.Package.Format;
 using Sunder.Runtime.Host.Services;
 using Sunder.Sdk.Rpc;
 using Xunit;
@@ -26,6 +28,66 @@ public sealed class RuntimeRpcCatalogPublicationTests
             Assert.Equal(other.Owner.Generation, owner.Owner.Generation);
         }
         finally { other.Owner.DiscardPublication(publication); }
+    }
+
+    [Fact]
+    public async Task AppCallReturningContentWhileItsWorkerIsBeingReplacedDoesNotFaultTheProvider()
+    {
+        await using var fixture = new RpcFixture();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contentFailure = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatches = 0;
+        var handler = new TestHandler
+        {
+            UnaryWithContext = async (context, _, token) =>
+            {
+                Interlocked.Increment(ref dispatches);
+                entered.TrySetResult();
+                await finish.Task.WaitAsync(token);
+                using var response = new MemoryStream([1]);
+                try { await context.RegisterContentAsync(response, new("application/octet-stream", "reply.bin", 1), token); }
+                catch (Exception error) { contentFailure.TrySetResult(error); throw; }
+                return JsonSerializer.SerializeToElement(new { accepted = true });
+            },
+        };
+        var active = await fixture.PublishAsync(handler, webCaller: true, transform: package =>
+            package with { Worker = new PublicationWorker(), ActivationSessionGeneration = 1 });
+        var app = await fixture.OpenAppCallerAsync();
+        await fixture.GrantAsync("caller.package", app.ManifestSha256, SunderRpcProtocol.InvokeAction, SunderPackageFormat.AppHostRole);
+        var endpoint = Assert.Single(fixture.Catalog.GetSnapshot().Providers).Endpoint;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task<JsonElement> Invoke() => fixture.Broker.InvokeAppAsync(app.Session.SessionId, endpoint, "messages", "send",
+            JsonSerializer.SerializeToElement(new { message = "read" }), null, timeout.Token).AsTask();
+        var inFlight = Invoke();
+        await entered.Task.WaitAsync(timeout.Token);
+        var previous = active.Session.LoadedPackageMap["provider.package"];
+        var candidate = CreateSession(active.Session.LoadedPackageMap["caller.package"],
+            previous with { Worker = new PublicationWorker(), RuntimeActivationId = Guid.NewGuid(), ActivationSessionGeneration = 2 });
+        var publication = await fixture.Owner.PreparePublicationAsync(candidate, fixture.Owner.Generation, timeout.Token);
+        try
+        {
+            finish.SetResult();
+            var completed = await Assert.ThrowsAsync<SunderRpcException>(() => inFlight);
+            var nested = await contentFailure.Task.WaitAsync(timeout.Token);
+            Assert.True(nested is SunderRpcException { Error.Kind: SunderRpcErrorKind.Unavailable }, nested.ToString());
+            Assert.Equal(SunderRpcErrorKind.Unavailable, completed.Error.Kind);
+            Assert.Equal(SunderRpcDispatchState.PossiblyDispatched, completed.Error.DispatchState);
+            Assert.Equal(SunderRpcRetrySafety.Unsafe, completed.Error.RetrySafety);
+            var rejected = await Assert.ThrowsAsync<SunderRpcException>(Invoke);
+            Assert.Equal("rpc.provider-retired", rejected.Error.Code);
+            Assert.True(rejected.IsHostAuthenticated);
+            Assert.Equal(SunderRpcDispatchState.NotDispatched, rejected.Error.DispatchState);
+            Assert.Equal(SunderRpcRetrySafety.Safe, rejected.Error.RetrySafety);
+            Assert.Equal(1, dispatches);
+        }
+        finally
+        {
+            fixture.Owner.DiscardPublication(publication);
+            await candidate.DisposeAsync();
+        }
+        Assert.True((await Invoke()).GetProperty("accepted").GetBoolean());
+        Assert.Equal(2, dispatches);
     }
 
     [Theory]

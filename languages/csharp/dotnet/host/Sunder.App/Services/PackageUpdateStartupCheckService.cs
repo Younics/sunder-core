@@ -8,7 +8,8 @@ namespace Sunder.App.Services;
 public sealed class PackageUpdateStartupCheckService(
     IBackgroundTaskQueue backgroundTasks,
     IRuntimeApiClientFactory runtimeApiClientFactory,
-    IPackageNotificationService notificationService)
+    IPackageNotificationService notificationService,
+    Func<Uri, IRegistryPackageBrowseClient>? createRegistryClient = null)
 {
     internal const string GroupKey = "sunder.package-update-check";
     private const string SourceMetadataKey = "sunder.packageUpdateCheck";
@@ -16,6 +17,7 @@ public sealed class PackageUpdateStartupCheckService(
     private readonly IBackgroundTaskQueue _backgroundTasks = backgroundTasks;
     private readonly IRuntimeApiClientFactory _runtimeApiClientFactory = runtimeApiClientFactory;
     private readonly IPackageNotificationService _notificationService = notificationService;
+    private readonly Func<Uri, IRegistryPackageBrowseClient> _createRegistryClient = createRegistryClient ?? (origin => new RegistryApiClient(origin));
     internal event Action? ResultsChanged;
     private sealed record Observation(InstalledPackageProvenance Provenance, DateTimeOffset InstalledAt, RegistryPackageUpdate Update);
     private volatile Observation[] _results = [];
@@ -26,19 +28,22 @@ public sealed class PackageUpdateStartupCheckService(
             && package.InstalledAtUtc == entry.InstalledAt)).Select(entry => entry.Update).ToArray();
 
     public BackgroundTaskSnapshot EnqueueStartupCheck()
+        => EnqueueCheck(notify: true);
+
+    internal BackgroundTaskSnapshot EnqueueCheck(bool notify)
         => _backgroundTasks.Enqueue(new BackgroundTaskRequest(
             "Check package updates",
             GroupKey,
             BackgroundTaskIndicator.Hidden,
             BackgroundTaskConcurrencyMode.SequentialWithinGroup,
             CanCancel: false,
-            CheckForPackageUpdatesAsync,
+            context => CheckForPackageUpdatesAsync(context, notify),
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 [SourceMetadataKey] = bool.TrueString,
             }));
 
-    private async Task CheckForPackageUpdatesAsync(BackgroundTaskContext context)
+    private async Task CheckForPackageUpdatesAsync(BackgroundTaskContext context, bool notify)
     {
         try
         {
@@ -55,7 +60,7 @@ public sealed class PackageUpdateStartupCheckService(
 
             context.ReportProgress(35, "Resolving package updates...");
             var updates = new List<Observation>();
-            foreach (var request in InstalledPackageUpdateRequestBuilder.Build(installedPackages))
+            await foreach (var request in InstalledPackageUpdateRequestBuilder.BuildAsync(installedPackages, _createRegistryClient, context.CancellationToken).ConfigureAwait(false))
             {
                 var requestedPackageIds = request.Packages
                     .Select(package => package.PackageId)
@@ -81,7 +86,7 @@ public sealed class PackageUpdateStartupCheckService(
             _results = updates.ToArray();
             ResultsChanged?.Invoke();
             var updateCount = updates.Count;
-            if (updateCount > 0)
+            if (notify && updateCount > 0)
             {
                 await _notificationService.PublishAsync(
                     new PackageNotificationRequest(

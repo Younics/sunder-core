@@ -113,7 +113,8 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
 
     IDevPackageOwnerSession IAppPackageDevelopmentBackend.CreateOwner(string ownerPrefix)
         => new Sunder.Runtime.Client.DevPackageOwnerSession(transport, ownerPrefix,
-            (operation, error) => AppSessionLog.WriteError($"Development owner {operation} failed.", error));
+            (operation, error) => AppSessionLog.WriteError($"Development owner {operation} failed.", error),
+            new DevPackageOwnerSessionOptions { ReleaseTimeout = AppShutdownBudgets.DevPackageOwnerRelease });
 
     async Task IAppPackageDevelopmentBackend.ReleaseOwnerAsync(IDevPackageOwnerSession owner, CancellationToken token)
     {

@@ -1,6 +1,7 @@
 using System.Net;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
+using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -105,6 +106,23 @@ internal sealed class RegistryPackageChangeOrchestrator(
 
         var skipped = new List<string>();
         var warnings = new List<string>();
+        var pinUpdate = request.PinUpdate;
+        if (pinUpdate is { } pin)
+        {
+            if (string.IsNullOrEmpty(pin.PackageId) || request.PackageId != pin.PackageId
+                || !SemanticVersion.TryParse(pin.CurrentVersion, out var current) || !SemanticVersion.TryParse(pin.Version, out var target)
+                || target.ComparePrecedenceTo(current) <= 0)
+                return Failed("Select one pinned package and a newer exact version.", RuntimeRegistryErrorCode.InvalidRequest);
+            if (!selected.Any(package => package.PackageId == pin.PackageId && package.Version == pin.CurrentVersion
+                && package.Provenance is { SourceKind: InstalledPackageSourceKind.Registry, VersionPolicy: InstalledPackageVersionPolicy.ExplicitVersion } provenance
+                && provenance.SourcePackageId == pin.PackageId && provenance.RequestedVersion == pin.CurrentVersion
+                && provenance.RegistryOrigin == pin.RegistryOrigin && (requestedOrigin is null || requestedOrigin == pin.RegistryOrigin)))
+                return Failed(StalePreviewMessage, RuntimeRegistryErrorCode.StalePlan);
+            if (!request.DryRun && request.ExpectedPlans.Count == 0)
+                return Failed("Review the exact pin update before applying it.", RuntimeRegistryErrorCode.InvalidRequest);
+            warnings.Add($"'{pin.PackageId}' will remain pinned, moving from {pin.CurrentVersion} to {pin.Version} at {pin.RegistryOrigin}.");
+        }
+
         var groups = new Dictionary<(string Origin, bool IncludePrerelease), List<PackageUpdateSelection>>();
         foreach (var package in selected)
         {
@@ -123,7 +141,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
                 warnings.Add($"Skipped package '{package.PackageId}' because its recorded Registry origin is '{provenance.RegistryOrigin}', not '{requestedOrigin}'.");
                 continue;
             }
-            if (provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion)
+            if (provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion && pinUpdate is null)
             {
                 skipped.Add(package.PackageId);
                 warnings.Add($"Skipped package '{package.PackageId}' because it is pinned to explicit version '{provenance.RequestedVersion}'.");
@@ -135,8 +153,8 @@ internal sealed class RegistryPackageChangeOrchestrator(
                 warnings.Add($"Skipped resolver-managed dependency '{package.PackageId}'; it is updated through a package that depends on it.");
                 continue;
             }
-            if (provenance.VersionPolicy != InstalledPackageVersionPolicy.FollowTag
-                || string.IsNullOrWhiteSpace(provenance.RequestedTag))
+            if (pinUpdate is null && (provenance.VersionPolicy != InstalledPackageVersionPolicy.FollowTag
+                || string.IsNullOrWhiteSpace(provenance.RequestedTag)))
             {
                 skipped.Add(package.PackageId);
                 warnings.Add($"Skipped package '{package.PackageId}' because its Registry update policy is incomplete.");
@@ -154,10 +172,10 @@ internal sealed class RegistryPackageChangeOrchestrator(
             changes.Add(new PackageUpdateSelection(
                 new RuntimeRegistryPackageChangeRequest(
                     provenance.SourcePackageId ?? package.PackageId,
-                    null,
+                    pinUpdate?.Version,
                     request.DesiredTargets ?? [],
-                    provenance.RequestedTag,
-                    provenance.VersionRange),
+                    pinUpdate is null ? provenance.RequestedTag : null,
+                    pinUpdate is null ? provenance.VersionRange : null),
                 provenance.IncludePrerelease));
         }
 
@@ -234,7 +252,8 @@ internal sealed class RegistryPackageChangeOrchestrator(
             executions,
             request.DryRun,
             request.CapabilityConsents,
-            cancellationToken);
+            cancellationToken,
+            installed);
         return AddContext(result, warnings, skipped);
     }
 
@@ -328,7 +347,8 @@ internal sealed class RegistryPackageChangeOrchestrator(
         IReadOnlyList<PackageExecutionRequest> executions,
         bool dryRun,
         IReadOnlyList<PackageCapabilityConsent>? providedCapabilityConsents,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<InstalledPackageRecord>? updateCatalog = null)
     {
         var resolved = new List<ResolvedPackageExecution>(executions.Count);
         IReadOnlyDictionary<string, InstalledPackageRecord> installed =
@@ -337,7 +357,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
         IReadOnlyList<PackageCapabilityConsent> requiredCapabilityConsents = [];
         try
         {
-            installed = (await installedPackageStore.ListAsync(cancellationToken))
+            installed = (updateCatalog ?? await installedPackageStore.ListAsync(cancellationToken))
                 .ToDictionary(package => package.PackageId, StringComparer.OrdinalIgnoreCase);
             expectedCatalog = installed.Values
                 .OrderBy(package => package.PackageId, StringComparer.OrdinalIgnoreCase)
@@ -370,6 +390,10 @@ internal sealed class RegistryPackageChangeOrchestrator(
                     resolution.Plan.Items,
                     installed,
                     materialized.IncludePrereleasePolicyByPackageId);
+                if (updateCatalog is not null && materialized.Request.Packages.Any(change => change.Version is not null
+                    && !resolution.Plan.Items.Any(item => item.PackageId == change.PackageId && item.Version == change.Version
+                        && item.ActionKind == RegistryPackageActionKinds.PackageUpdate)))
+                    return Failed(StalePreviewMessage, RuntimeRegistryErrorCode.StalePlan);
                 foreach (var packageId in materialized.AdoptedPackageIds)
                 {
                     if (!resolution.Plan.Items.Any(item => string.Equals(
@@ -789,6 +813,7 @@ internal sealed class RegistryPackageChangeOrchestrator(
             if (execution.AdoptedPackageIds.Contains(package.PackageId)
                 || provenance.SourceKind == InstalledPackageSourceKind.Registry
                 && string.Equals(provenance.RegistryOrigin, origin, StringComparison.Ordinal)
+                && (change.Version is null || change.Version == package.Version)
                 && !SelectionMatches(provenance, change, includePrereleasePolicy))
             {
                 return execution with

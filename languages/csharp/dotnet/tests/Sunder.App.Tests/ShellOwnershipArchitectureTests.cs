@@ -19,14 +19,12 @@ public sealed class ShellOwnershipArchitectureTests
         Assert.Contains(sessionFields, field => field.FieldType == typeof(RuntimeEventSubscriptionService));
         Assert.Contains(sessionFields, field => field.FieldType == typeof(AppPackageUiRecoveryCoordinator));
         Assert.Contains(sessionFields, field => field.FieldType == typeof(PackageViewHostService));
+        Assert.Single(sessionFields, field => field.FieldType == typeof(DevPackageOwnerSession));
         Assert.Contains(sessionFields, field => field.FieldType == typeof(ServiceProvider));
         Assert.Contains(sessionFields, field => field.FieldType == typeof(OwnedTaskObserver));
 
         var startupFields = InstanceFields(typeof(ShellStartupResult));
-        Assert.Collection(
-            startupFields,
-            field => Assert.Equal(typeof(ShellSession), field.FieldType),
-            field => Assert.Equal(typeof(DevPackageOwnerSession), field.FieldType));
+        Assert.Equal(typeof(ShellSession), Assert.Single(startupFields).FieldType);
 
         var appFields = InstanceFields(typeof(Sunder.App.App));
         Assert.Single(appFields, field => field.FieldType == typeof(ShellSession));

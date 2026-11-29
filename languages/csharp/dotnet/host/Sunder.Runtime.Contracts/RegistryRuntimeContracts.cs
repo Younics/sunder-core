@@ -115,6 +115,8 @@ public sealed record RuntimeRegistryPackagePlanExpectation(
     bool IncludePrerelease,
     string ExpectedResolutionFingerprint);
 
+public sealed record RuntimeRegistryPinUpdate(string PackageId, string RegistryOrigin, string CurrentVersion, string Version);
+
 public sealed record RuntimeRegistryUpdateRequest(
     string? RegistryOrigin = null,
     string? PackageId = null,
@@ -126,6 +128,9 @@ public sealed record RuntimeRegistryUpdateRequest(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeRegistryPinUpdate? PinUpdate { get; init; }
 
     public IReadOnlyList<RuntimeRegistryPackagePlanExpectation> ExpectedPlans { get; init; }
         = Array.AsReadOnly((ExpectedPlans ?? []).ToArray());

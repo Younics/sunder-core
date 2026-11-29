@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
@@ -51,6 +52,9 @@ internal sealed partial class ActivePackageSession
     {
         var sources = GetActivePackageSources();
         var beforeSources = previous.GetActivePackageSources();
+        var continuingProviders = previous.RequiredProviderPlan is { } previousPlan
+            ? RequiredProviderPlan?.ContinuingRuntimeProviders(previousPlan) : null;
+        var includeRequiredProviders = continuingProviders is null;
         var retained = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (id, candidate) in _loadedPackageMap)
         {
@@ -59,17 +63,20 @@ internal sealed partial class ActivePackageSession
                 || active.Worker.GenerationCompletion.IsCompleted || previous._sessionPackageMap[id].Readiness != PackageReadinessState.Ready
                 || candidate.Source.Manifest is null || candidate.Source.ContentIndex is null
                 || !RuntimeRpcPackageMetadata.IsSha256(candidate.Source.ContentIdentity)
-                || Fingerprint(id, sources, this, developmentWorkerContinuation) != Fingerprint(id, beforeSources, previous, developmentWorkerContinuation)) continue;
+                || Fingerprint(id, sources, this, developmentWorkerContinuation, includeRequiredProviders)
+                    != Fingerprint(id, beforeSources, previous, developmentWorkerContinuation, includeRequiredProviders)) continue;
             retained.Add(id);
         }
-        // Even an explicit same-byte dependency restart changes its activation ownership.
-        // Propagate that replacement through the effective dependency/provider closure.
+        // Every concrete dependency must continue. For a required RPC contract, one
+        // authorized provider continuing from the old plan is enough. Merely adding an
+        // alternative must not retire an in-flight call or the Worker that owns it.
         bool changed;
         do
         {
-            changed = retained.RemoveWhere(id => AppActivationFingerprint.DependencyClosure(id, sources, Sunder.Package.Format.SunderPackageFormat.RuntimeHostRole)
-                .Any(dependency => dependency != id && previous._loadedPackageMap.ContainsKey(dependency)
-                    && (!retained.Contains(dependency) || !_loadedPackageMap.ContainsKey(dependency)))) != 0;
+            changed = retained.RemoveWhere(id =>
+                AppActivationFingerprint.DependencyClosure(id, sources, SunderPackageFormat.RuntimeHostRole, includeRequiredProviders)
+                    .Any(dependency => dependency != id && previous._loadedPackageMap.ContainsKey(dependency) && !retained.Contains(dependency))
+                || continuingProviders?[id].Any(alternatives => !alternatives.Any(retained.Contains)) == true) != 0;
         } while (changed);
 
         if (_preparedRetentionOwner is { } preparedOwner)
@@ -138,11 +145,12 @@ internal sealed partial class ActivePackageSession
 
     internal void CompleteRetentionRollback() => _preservedWorkers.Clear();
 
-    private static string Fingerprint(string id, IReadOnlyList<RuntimePackageSource> sources, ActivePackageSession session, bool developmentWorkerContinuation)
+    private static string Fingerprint(string id, IReadOnlyList<RuntimePackageSource> sources, ActivePackageSession session,
+        bool developmentWorkerContinuation, bool includeRequiredProviders)
     {
         var source = AppActivationFingerprint.Create(Guid.Empty, id, sources, session.GetSessionPackages(), developmentWorkerContinuation,
-            role: Sunder.Package.Format.SunderPackageFormat.RuntimeHostRole);
-        var runtime = AppActivationFingerprint.DependencyClosure(id, sources, Sunder.Package.Format.SunderPackageFormat.RuntimeHostRole).Order(StringComparer.Ordinal).Select(packageId =>
+            role: SunderPackageFormat.RuntimeHostRole, includeRequiredProviders: includeRequiredProviders);
+        var runtime = AppActivationFingerprint.DependencyClosure(id, sources, SunderPackageFormat.RuntimeHostRole, includeRequiredProviders).Order(StringComparer.Ordinal).Select(packageId =>
         {
             var package = session._loadedPackageMap.GetValueOrDefault(packageId);
             var binding = package?.ExecutionRuntimeBinding;

@@ -301,7 +301,8 @@ public sealed partial class PackagesWindowViewModel
     {
         if (!IsMarketplaceMode || !Marketplace.Packages.Contains(item)) return;
         var samePackage = Marketplace.SelectedPackage?.PackageId == item.PackageId;
-        var selectedVersion = requestedVersion ?? (samePackage ? Marketplace.SelectedVersion?.Version : null);
+        Marketplace.HasExplicitVersionSelection = requestedVersion is not null || samePackage && Marketplace.HasExplicitVersionSelection;
+        var selectedVersion = requestedVersion ?? (Marketplace.HasExplicitVersionSelection ? Marketplace.SelectedVersion?.Version : null);
         if (!samePackage) MarketplaceTabIndex = 0;
         item.EnsureIconLoaded();
         _informationSource = null;
@@ -473,7 +474,11 @@ public sealed partial class PackagesWindowViewModel
     }
 
     private void SelectMarketplaceVersion(RegistryPackageVersionItemViewModel? item)
-        => ApplyMarketplaceVersionSelection(item, null);
+    {
+        if (item is null || !Marketplace.Versions.Contains(item)) return;
+        Marketplace.HasExplicitVersionSelection = true;
+        ApplyMarketplaceVersionSelection(item, null);
+    }
 
     private void ApplyMarketplaceVersionSelection(RegistryPackageVersionItemViewModel? item, RegistryPackageDeviceRelease? release)
     {

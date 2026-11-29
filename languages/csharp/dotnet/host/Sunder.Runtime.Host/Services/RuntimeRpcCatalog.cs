@@ -989,6 +989,22 @@ internal sealed class RuntimeRpcPackageActivation : IRuntimeRpcCallerActivation
     public CancellationToken RetirementToken => _retirement.Token;
     public Task Drained => _drained.Task;
 
+    internal PackageSessionLease AcquireProviderSessionLease(PackageSessionState sessions)
+    {
+        try
+        {
+            return AllowsPrePublicationLease
+                ? sessions.AcquirePackageActivationLease(PackageId, new(Package.RuntimeActivationId, ActivationGeneration))
+                : sessions.AcquireRpcLease(this);
+        }
+        catch (RuntimeUnavailableException)
+        {
+            // A publication can withdraw this provider before its retirement token fires.
+            throw SunderRpcException.Infrastructure(SunderRpcErrorKind.Unavailable, "rpc.provider-retired",
+                "The provider activation is no longer accepting RPC work.");
+        }
+    }
+
     public bool IsCurrent(PackageSessionLease sessionLease)
         => !RetirementToken.IsCancellationRequested
            && (AllowsPrePublicationLease && sessionLease.Generation == SessionGeneration

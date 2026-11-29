@@ -96,6 +96,7 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             _packageOperationExecutor,
             packageArchivePicker,
             _registryClientProvider,
+            _installedPackages.Catalog,
             Operations,
             RefreshPackageOperationState,
             () => _installedPackages.IsDirty = true);
@@ -106,9 +107,10 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             () => Installed.SelectedPackage,
             () => Marketplace.SelectedPackage,
             () => Marketplace.SelectedVersion,
-            () => AvailableUpdateCount,
+            () => Marketplace.HasExplicitVersionSelection,
+            () => ShowUpdateAllPackages,
             GetSelectedInstalledPackageUpdate,
-            GetPackageUpdate,
+            GetMarketplaceUpdate,
             RefreshPackageOperationState,
             value => Operations.StatusText = value);
         _selectedPackageIconObserver = new SelectedPackageIconObserver(ApplySelectedPackageIconState);
@@ -335,15 +337,17 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
     public bool CanUpdateSelectedMarketplacePackage => IsMarketplaceMode
         && Marketplace.SelectedPackage?.HasUpdate == true
         && Marketplace.SelectedVersion is { } selectedVersion
-        && GetPackageUpdate(Marketplace.SelectedPackage.PackageId) is { } update
+        && GetMarketplaceUpdate(Marketplace.SelectedPackage.PackageId) is { } update
         && string.Equals(selectedVersion.Version, update.AvailableVersion, StringComparison.Ordinal)
         && Marketplace.Release is { IsYanked: false }
         && Platforms.SupportsCurrentPlatform == true
         && !Operations.SelectedPackageHasActiveOperation;
 
-    public bool CanUpdateAllPackages => !Operations.IsBusy && AvailableUpdateCount > 0;
+    public bool CanUpdateAllPackages => !Operations.IsBusy && ShowUpdateAllPackages;
 
-    public bool ShowUpdateAllPackages => AvailableUpdateCount > 0;
+    public int BulkUpdateCount => _installedPackages.Catalog.BulkUpdateCount;
+
+    public bool ShowUpdateAllPackages => BulkUpdateCount > 0;
 
     public bool ShowHeaderUpdateAllPackages => ShowUpdateAllPackages;
 

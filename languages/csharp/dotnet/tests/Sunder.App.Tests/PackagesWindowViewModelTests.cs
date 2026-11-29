@@ -147,34 +147,64 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.False(presentation.IsBusy);
     }
 
-    [Fact]
-    public async Task HeaderUpdateAllPackages_WhenUpdatesAreAvailable_IsVisibleInInstalledAndMarketplaceModes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeaderUpdateAllPackages_OnlyIncludesFollowTagWhileDetailsAllowReviewedPinChanges(bool pinned)
     {
         var registryClient = new FakeRegistryApiClient
         {
-            Updates = [CreateUpdate("younics.ai.agent", "1.0.0", "1.1.0")],
+            Updates = [
+                CreateUpdate("younics.ai.agent", "1.0.0", "1.1.0"),
+                CreateUpdate("younics.sunder.package.maker", "1.0.0", "1.1.0"),
+            ],
             SearchResults = _ => [CreateRegistryPackage("younics.ai.agent", "1.1.0")],
+            PackageDetails = (id, _) => Task.FromResult<RegistryPackageDetails?>(CreateRegistryPackageDetails(id, "1.1.0")),
         };
-        var runtime = new FakeRuntimeApiClient([CreateInstalledPackage("younics.ai.agent", true, isRegistryManaged: true)])
-            { RegistryUpdates = registryClient.Updates };
+        var package = CreateInstalledPackage("younics.ai.agent", true, isRegistryManaged: true);
+        if (pinned) package = Pin(package);
+        var maker = Pin(CreateInstalledPackage("younics.sunder.package.maker", true, isRegistryManaged: true));
+        var runtime = new FakeRuntimeApiClient([package, maker]) { RegistryUpdates = registryClient.Updates };
         await using var queue = new BackgroundTaskQueueService();
         var checks = new PackageUpdateStartupCheckService(queue, new FakeRuntimeApiClientFactory(runtime),
-            new AppPackageNotificationService(CreateNotificationCenter(), "sunder.app", "Sunder"));
+            new AppPackageNotificationService(CreateNotificationCenter(), "sunder.app", "Sunder"), origin =>
+            {
+                Assert.Equal(package.Provenance.RegistryOrigin, origin.AbsoluteUri);
+                return registryClient;
+            });
         var check = checks.EnqueueStartupCheck();
         await WaitForConditionAsync(() => queue.GetTask(check.TaskId)?.IsTerminal == true);
-        using var viewModel = CreateViewModel(runtime, _ => registryClient, updateChecks: checks);
+        var executor = new FakePackageOperationExecutor();
+        using var viewModel = CreateViewModel(runtime, _ => registryClient, operationExecutor: executor, updateChecks: checks);
         viewModel.RegistryUrlText = "https://registry.example/";
 
         await viewModel.InitializeAsync();
 
-        Assert.Equal(1, viewModel.AvailableUpdateCount);
-        Assert.True(viewModel.ShowHeaderUpdateAllPackages);
+        Assert.Equal(2, viewModel.AvailableUpdateCount);
+        Assert.Equal(pinned ? 0 : 1, viewModel.BulkUpdateCount);
+        Assert.Equal(!pinned, viewModel.ShowHeaderUpdateAllPackages);
+        Assert.True(viewModel.ShowUpdateSelectedInstalledPackage);
+        await viewModel.UpdateSelectedInstalledPackageCommand.ExecuteAsync(null);
+        await viewModel.UpdateAllPackagesCommand.ExecuteAsync(null);
+        var expectedPin = pinned ? new RuntimeRegistryPinUpdate(package.PackageId, package.Provenance.RegistryOrigin!, "1.0.0", "1.1.0") : null;
+        Assert.Equal(expectedPin, executor.SelectedPin);
+        Assert.Equal(!pinned, executor.BulkUpdateQueued);
 
         await viewModel.ShowMarketplaceCommand.ExecuteAsync(null);
 
-        Assert.True(viewModel.ShowHeaderUpdateAllPackages);
+        Assert.Equal(!pinned, viewModel.ShowHeaderUpdateAllPackages);
         Assert.Equal("Update 1.1.0", Assert.Single(viewModel.Marketplace.Packages).ActionText);
         Assert.Equal(1, runtime.PlanCalls); // The startup check only.
+
+        static InstalledPackageDescriptor Pin(InstalledPackageDescriptor installed) => installed with
+        {
+            Provenance = installed.Provenance with
+            {
+                VersionPolicy = InstalledPackageVersionPolicy.ExplicitVersion,
+                RequestedVersion = installed.Version,
+                RequestedTag = null,
+            },
+        };
     }
 
     [Fact]
@@ -1289,11 +1319,15 @@ public sealed partial class PackagesWindowViewModelTests
         viewModel.RegistryUrlText = "https://registry.example/";
 
         await viewModel.SearchMarketplaceCommand.ExecuteAsync(null);
+        await viewModel.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
+        Assert.Equal("latest", operationExecutor.MarketplaceInstallTag);
+        Assert.Null(operationExecutor.MarketplaceInstallVersion);
         viewModel.Marketplace.Versions.Single(version => version.Version == "1.5.0").SelectCommand.Execute(null);
         await viewModel.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
 
         Assert.Equal("younics.ai.agent", operationExecutor.MarketplaceInstallPackageId);
         Assert.Equal("1.5.0", operationExecutor.MarketplaceInstallVersion);
+        Assert.Null(operationExecutor.MarketplaceInstallTag);
     }
 
     [Fact]
@@ -1666,6 +1700,8 @@ public sealed partial class PackagesWindowViewModelTests
 
     private sealed class FakePackageOperationExecutor : IPackageOperationExecutor
     {
+        public RuntimeRegistryPinUpdate? SelectedPin { get; private set; }
+        public bool BulkUpdateQueued { get; private set; }
         public event EventHandler<PackageOperationChangedEventArgs>? OperationChanged
         {
             add { }
@@ -1677,6 +1713,7 @@ public sealed partial class PackagesWindowViewModelTests
         public string? MarketplaceInstallPackageId { get; private set; }
 
         public string? MarketplaceInstallVersion { get; private set; }
+        public string? MarketplaceInstallTag { get; private set; }
         public Uri? InstallOrigin { get; private set; }
 
         public string? AdoptedPackageId { get; private set; }
@@ -1696,10 +1733,11 @@ public sealed partial class PackagesWindowViewModelTests
             string displayName,
             Uri registryUrl,
             string? version = null,
-            string? tag = "latest", CancellationToken cancellationToken = default)
+            string? tag = "latest", CancellationToken cancellationToken = default, string? displayedVersion = null)
         {
             MarketplaceInstallPackageId = packageId;
             MarketplaceInstallVersion = version;
+            MarketplaceInstallTag = tag;
             InstallOrigin = registryUrl;
             return Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(packageId, PackageOperationKind.InstallMarketplace, displayName));
         }
@@ -1707,8 +1745,11 @@ public sealed partial class PackagesWindowViewModelTests
         public Task<BackgroundTaskSnapshot?> EnqueueMarketplaceUpdateAsync(
             string packageId,
             string displayName,
-            string version, CancellationToken cancellationToken = default)
-            => Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(packageId, PackageOperationKind.UpdateMarketplace, displayName));
+            string version, CancellationToken cancellationToken = default, RuntimeRegistryPinUpdate? pinUpdate = null)
+        {
+            SelectedPin = pinUpdate;
+            return Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(packageId, PackageOperationKind.UpdateMarketplace, displayName));
+        }
 
         public Task<BackgroundTaskSnapshot?> EnqueueRegistrySourceAdoptionAsync(
             string packageId,
@@ -1721,7 +1762,10 @@ public sealed partial class PackagesWindowViewModelTests
         }
 
         public Task<BackgroundTaskSnapshot?> EnqueueUpdateAllAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(null, PackageOperationKind.UpdateAll, "All packages"));
+        {
+            BulkUpdateQueued = true;
+            return Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(null, PackageOperationKind.UpdateAll, "All packages"));
+        }
 
         public Task<BackgroundTaskSnapshot?> EnqueueLocalInstallAsync(PackageArchiveSelection selection, CancellationToken cancellationToken = default)
             => Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(null, PackageOperationKind.InstallLocal, Path.GetFileName(selection.PackagePath)));

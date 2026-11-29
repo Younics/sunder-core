@@ -451,7 +451,8 @@ public sealed partial class PackageOperationServiceTests
     public async Task EnqueueMarketplaceUpdate_UsesRecordedRuntimeUpdatePolicy()
     {
         var queue = new BackgroundTaskQueueService(maxParallelism: 1);
-        var runtimeClient = new FakeRuntimeApiClient();
+        var runtimeClient = new FakeRuntimeApiClient { RegistryPlanItems = [
+            CreatePlanItem("agent", "2.0.0") with { CurrentVersion = "1.0.0", ActionKind = RegistryPackageActionKinds.PackageUpdate }] };
         using var service = CreateService(
             queue,
             new FakeRuntimeApiClientFactory(runtimeClient),
@@ -996,7 +997,7 @@ public sealed partial class PackageOperationServiceTests
         {
             UpdateRequests.Add(request);
             return Task.FromResult(RegistryChangeResult([]) with
-            { RuntimePrerequisites = new(true, true, null, "Ready", new('a', 64), "osx-arm64", [], []),
+            { PlanItems = RegistryPlanItems ?? [], RuntimePrerequisites = new(true, true, null, "Ready", new('a', 64), "osx-arm64", [], []),
                 PlanExpectations = [new("https://registry.example/", false, new('f', 64))] });
         }
 

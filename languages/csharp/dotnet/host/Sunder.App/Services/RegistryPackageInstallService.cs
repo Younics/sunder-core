@@ -1,4 +1,5 @@
 using Sunder.Package.Format;
+using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
 
@@ -42,11 +43,17 @@ public sealed class RegistryPackageInstallService : IDisposable
     public void Dispose() { if (_ownsQueue) _queue.Dispose(); }
 
     internal Task<PreparedRegistryPackageInstallation?> PreparePackageAsync(string packageId, string? version, string? tag,
-        bool allowDowngrade, bool reinstall, IRegistryClient registry, IRuntimeRegistryPackageClient client, CancellationToken token)
+        bool allowDowngrade, bool reinstall, IRegistryClient registry, IRuntimeRegistryPackageClient client, CancellationToken token, string? displayedVersion = null)
     {
         var batch = new RuntimeRegistryPackageBatchRequest(registry.RegistryUrl.AbsoluteUri,
             [new(packageId, version, [], version is null ? tag ?? "latest" : null)], AllowDowngrade: allowDowngrade, Reinstall: reinstall);
-        return PrepareAsync(client, cancellation => PreviewBatchAsync(client, batch, cancellation),
+        return PrepareAsync(client, async cancellation =>
+            {
+                var preview = await PreviewBatchAsync(client, batch, cancellation).ConfigureAwait(false);
+                if (displayedVersion is not null && !preview.Plan.Items.Any(item => item.PackageId == packageId && item.Version == displayedVersion))
+                    throw PackageInstallationApproval.Changed();
+                return preview;
+            },
             (preview, ready, cancellation) => client.InstallRegistryPackageAsync(new(registry.RegistryUrl.AbsoluteUri, packageId, version,
                 version is null ? tag ?? "latest" : null, AllowDowngrade: allowDowngrade, Reinstall: reinstall,
                 CapabilityConsents: preview.Plan.RequiredCapabilityConsents, ExpectedResolutionFingerprint: preview.Plan.ResolutionFingerprint)
@@ -72,15 +79,20 @@ public sealed class RegistryPackageInstallService : IDisposable
              }, cancellation), token, request.Packages.Select(change => change.PackageId).ToHashSet(StringComparer.Ordinal));
     }
 
-    internal Task<PreparedRegistryPackageInstallation?> PrepareUpdateAsync(string? packageId, IRuntimeRegistryPackageClient client, CancellationToken token)
+    internal Task<PreparedRegistryPackageInstallation?> PrepareUpdateAsync(string? packageId, IRuntimeRegistryPackageClient client, CancellationToken token,
+        RuntimeRegistryPinUpdate? pinUpdate = null, string? selectedVersion = null)
     {
         // Keep one backend update transaction, including multi-origin/package batches.
-        var request = new RuntimeRegistryUpdateRequest(PackageId: packageId, DryRun: true);
+        var request = new RuntimeRegistryUpdateRequest(PackageId: packageId, DryRun: true) { PinUpdate = pinUpdate };
         return PrepareAsync(client, async cancellation =>
         {
             var result = await client.UpdateRegistryPackagesAsync(request, cancellation).ConfigureAwait(false);
             RequireSuccessfulPreview(result);
             var plan = FromPreview(result);
+            if (selectedVersion is not null && !plan.Items.Any(item => item.PackageId == packageId
+                && item.Version == selectedVersion && item.ActionKind == RegistryPackageActionKinds.PackageUpdate
+                && (pinUpdate is null || pinUpdate.CurrentVersion == item.CurrentVersion)))
+                throw PackageInstallationApproval.Changed();
             var runtimes = result.RuntimePrerequisites
                 ?? throw new InvalidOperationException("The update preview did not include runtime readiness. Refresh the installation preview.");
             ValidateExpectations(result.PlanExpectations, plan.Items.Count != 0);
