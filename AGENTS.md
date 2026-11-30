@@ -2,6 +2,13 @@
 
 This repository contains the public Sunder core projects: the desktop app, local runtime host, CLI, package SDK, package build tooling, package template, package archive validation, and public Registry DTO contracts.
 
+## Git and CI
+
+- Start from the latest `origin/main`. Use one `feat/`, `fix/` or `chore/` branch per change; push it and open a PR targeting `main`. Land it through normal review and checks. If blocked, leave the PR branch intact and report the blocker.
+- After merge, run `git fetch --prune origin`, `git switch main`, and `git merge --ff-only origin/main`. Verify local `main` matches `origin/main` and the working tree is clean.
+- Remove the merged PR branch locally and on GitHub if it still exists, along with your finished temporary branches and worktrees. For a deleted upstream, verify the local tip is in `main` or is the exact head of a PR merged into `main` (including squash merges). Preserve local-only commits, unrelated edits and other active worktrees.
+- Keep only active OpenCode plans and their resources. Use event-driven or manual GitHub Actions; do not add scheduled workflows.
+
 ## Project Map
 
 - `languages/csharp/dotnet/host/Sunder.App` -- Avalonia desktop shell, package UI activation, marketplace/install UX.

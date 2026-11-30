@@ -47,7 +47,7 @@ can select those checks alone. An unchanged published version selects no compone
 tests, builds, packaging, signing or publication; a no-op finishes after selection.
 
 PRs and merge queues compare versions with their base commit and use read-only
-validation jobs. Weekly schedules validate `all`; manual `mode: validate` accepts
+validation jobs. Manual `mode: validate` accepts
 an explicit scope, defaulting to `all`. These entry points use the same test owners
 and report audits. SDK candidates are packed for PR validation when their versions
 change. Only protected-main release runs can reserve tags or publish.

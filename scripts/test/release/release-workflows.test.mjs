@@ -63,7 +63,7 @@ function shellBlocks(source) {
 test("one workflow retains publisher identity, valid Bash and pinned actions", async () => {
   assert.deepEqual((await readdir(directory)).filter(name => /\.ya?ml$/u.test(name)), ["sunder-sdk-release.yml"]);
   assert.match(workflow, /^name: Release\n/u);
-  assert.doesNotMatch(workflow, /uses: \.\/\.github\/workflows\/|workflow_call:|tags:|dispatches|rerun-failed|--clobber|overwrite:\s*true/u);
+  assert.doesNotMatch(workflow, /uses: \.\/\.github\/workflows\/|workflow_call:|schedule:|tags:|dispatches|rerun-failed|--clobber|overwrite:\s*true/u);
   for (const { line, script } of shellBlocks(workflow)) {
     const result = spawnSync("python3", ["-B", resolve(root, "scripts/ci/bash_runtime.py"), "--run", "-n", "-s"], { input: script, encoding: "utf8" });
     assert.equal(result.status, 0, `line ${line}: ${result.stderr}`);

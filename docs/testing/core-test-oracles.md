@@ -304,8 +304,8 @@ profile sidecars begin incomplete so cancellation cannot imply successful execut
 
 The single **Release** workflow at `.github/workflows/sunder-sdk-release.yml` selects
 versions before toolchain setup. Main releases compare against published history;
-read-only PR/merge-queue checks compare against their base commit. Weekly schedules
-validate `all`, and manual `mode: validate` selects a scope. The policy's
+read-only PR/merge-queue checks compare against their base commit. Manual
+`mode: validate` selects a scope, defaulting to `all`. The policy's
 `releaseValidation` and `packageConsumers` entries map selected versions to existing
 owners and exact consumer scenarios, deduplicating shared coverage. Source changes
 without version changes do not select component tests. Tooling/configuration changes
@@ -396,7 +396,7 @@ successful native validation requires every lane owned by its scope. SDK/Host sc
 require platform/process and official-runtime checks; App scopes require platform,
 bundled-output and installer checks. App releases require both App and Host validation.
 Superseded PR runs are cancelled. Main release runs share a serialized concurrency
-group; scheduled and manual validation use independent run groups.
+group; manual validation uses independent run groups.
 
 The historical Core/Stack migration ledgers are inert preserved archives. Current API snapshots
 and independently retained supported-release references keep their own gates.
