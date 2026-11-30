@@ -154,7 +154,7 @@ public sealed class InstalledPackagePolicyTests
         await Assert.ThrowsAsync<PackageStoreSimulatedCrashException>(() => fixture.Metadata.ReconcileAsync(default));
         // The package journal itself must retain accepted policy even when its
         // catalog mutation rolls back and both separate cache copies are missing.
-        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory), true);
+        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory), true);
         var restarted = new PackageLifecyclePolicyCache(fixture.Context.Paths, fixture.Context.Clock);
         var store = new PackageStoreCoordinator(fixture.Context.Paths, fixture.Store, new(fixture.Context.Paths), packagePolicies: restarted);
         await store.InitializeAsync();
@@ -256,7 +256,7 @@ public sealed class InstalledPackagePolicyTests
         await fixture.Metadata.ReconcileAsync(default);
         var retained = Assert.Single(await fixture.Store.ListAsync());
         var original = retained.Policy!.Snapshots.Single().Packages.Values.Single().Lease;
-        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory), true);
+        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory), true);
         var cache = new PackageLifecyclePolicyCache(fixture.Context.Paths, fixture.Context.Clock);
         await cache.RestoreRetainedAsync(retained.Policy.Snapshots, default);
         cache.RequireActivation(Origin, retained.Policy.Package);
@@ -390,7 +390,7 @@ public sealed class InstalledPackagePolicyTests
             await fixture.AllowAsync(package);
             retained.Add(Assert.Single(await fixture.Context.Cache.CaptureInstalledAsync([package], default)));
         }
-        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory), true);
+        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory), true);
         var cache = new PackageLifecyclePolicyCache(fixture.Context.Paths, fixture.Context.Clock);
         await cache.RestoreRetainedAsync(retained.SelectMany(package => package.Policy!.Snapshots), default);
         foreach (var package in retained) cache.RequireActivation(Origin, package.Policy!.Package);
@@ -410,7 +410,7 @@ public sealed class InstalledPackagePolicyTests
         await fixture.Metadata.ReconcileAsync(default);
         var retained = Assert.Single(await fixture.Store.ListAsync());
         Assert.Equal(PackagePolicyErrorCodes.PolicyClockInvalid, retained.Policy!.ErrorCode);
-        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory), true);
+        Directory.Delete(Path.Combine(fixture.Context.Paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory), true);
         fixture.Context.Clock.Advance(TimeSpan.FromHours(2));
         var cache = new PackageLifecyclePolicyCache(fixture.Context.Paths, fixture.Context.Clock);
         await cache.RestoreRetainedAsync(retained.Policy.Snapshots, default);

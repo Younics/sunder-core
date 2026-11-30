@@ -18,16 +18,16 @@ internal sealed class PackageProjectionLayout
             executionRuntimeLeaseRootPath
             ?? Path.Combine(
                 RuntimeStateRootPath,
-                RuntimeV1StateDescriptor.ExecutionRuntimeLeasesDirectory.Replace('/', Path.DirectorySeparatorChar)));
+                RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory.Replace('/', Path.DirectorySeparatorChar)));
         FamilyRootPath = Path.Combine(
             RuntimeStateRootPath,
-            RuntimeV1StateDescriptor.PackageProjectionCacheFamilyDirectory.Replace('/', Path.DirectorySeparatorChar));
+            RuntimeStateDescriptor.PackageProjectionCacheFamilyDirectory.Replace('/', Path.DirectorySeparatorChar));
         CoordinationLockPath = Path.Combine(
             RuntimeStateRootPath,
-            RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile.Replace('/', Path.DirectorySeparatorChar));
+            RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile.Replace('/', Path.DirectorySeparatorChar));
         RootPath = Path.Combine(
             RuntimeStateRootPath,
-            RuntimeV1StateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar));
+            RuntimeStateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar));
         ObjectRootPath = Path.Combine(RootPath, "objects");
         StagingRootPath = Path.Combine(RootPath, "staging");
         QuarantineRootPath = Path.Combine(RootPath, "quarantine");

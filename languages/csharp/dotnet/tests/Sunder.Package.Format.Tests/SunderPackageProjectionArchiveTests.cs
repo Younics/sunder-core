@@ -447,7 +447,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
     }
 
     [Fact]
-    public async Task Inspector_RejectsRuntimeTargetMissingWorkerV1Capability()
+    public async Task Inspector_RejectsRuntimeTargetMissingWorkerV2Capability()
     {
         var fixture = await CreateDefaultPackageAsync();
         var original = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.Runtime("linux-x64"), "runtime-capability");
@@ -461,7 +461,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
                                       && target["rid"]!.GetValue<string>() == "linux-x64");
                 runtimeTarget["requiredHostCapabilities"] = new JsonArray(
                     runtimeTarget["requiredHostCapabilities"]!.AsArray()
-                        .Where(static node => node!.GetValue<string>() != "worker-protocol.v1")
+                        .Where(static node => node!.GetValue<string>() != "worker-protocol.v2")
                         .Select(static node => JsonValue.Create(node!.GetValue<string>()))
                         .ToArray());
             });
@@ -472,7 +472,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
         Assert.False(result.Success);
         Assert.Contains(
             result.Errors,
-            error => error.Contains("must require Host capability 'worker-protocol.v1'", StringComparison.Ordinal));
+            error => error.Contains("must require Host capability 'worker-protocol.v2'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1022,7 +1022,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
             SdkVersion = "1.0.0",
             AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
             RequiredHostCapabilities = role == SunderPackageFormat.RuntimeHostRole
-                ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"]
+                ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"]
                 : [kind == "web" ? "web-bridge.v1" : "app-bridge.v1", "core.v1"],
             ExecutionRuntime = role == SunderPackageFormat.RuntimeHostRole
                 ? new SunderPackageExecutionRuntimeManifest

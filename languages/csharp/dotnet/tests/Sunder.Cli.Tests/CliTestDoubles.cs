@@ -67,15 +67,15 @@ internal sealed class FakeRuntimeClient : ICliRuntimeClient
         {
             SupportsBoundStateRoot = true,
         });
-    public Func<RuntimeResetChallengeResponse, CancellationToken, Task<RuntimeV1ResetResult>> LocalReset { get; set; }
-        = (_, _) => Task.FromResult(new RuntimeV1ResetResult([
+    public Func<RuntimeResetChallengeResponse, CancellationToken, Task<RuntimeResetResult>> LocalReset { get; set; }
+        = (_, _) => Task.FromResult(new RuntimeResetResult([
             new("installed-catalog-and-payloads", "already-empty"),
             new("package-transactions-and-derived-state", "already-empty"),
             new("uploads-and-snapshots", "already-empty"),
             new("runtime-connection", "already-empty"),
         ]));
-    public Func<RuntimeResetChallengeResponse, CancellationToken, Task<RuntimeV1ResetResult>> StartupCacheReset { get; set; }
-        = (_, _) => Task.FromResult(new RuntimeV1ResetResult([
+    public Func<RuntimeResetChallengeResponse, CancellationToken, Task<RuntimeResetResult>> StartupCacheReset { get; set; }
+        = (_, _) => Task.FromResult(new RuntimeResetResult([
             new("startup-cache", "already-empty"),
         ]));
     public Func<CancellationToken, Task<IReadOnlyList<InstalledPackageDescriptor>>> Installed { get; set; }
@@ -186,10 +186,10 @@ internal sealed class FakeRuntimeClient : ICliRuntimeClient
 
     public Task<SystemStatusResponse> GetSystemStatusAsync(CancellationToken token) => SystemStatus(token);
     public Task<RuntimeResetChallengeResponse> PrepareResetAsync(CancellationToken token) => ResetPrepare(token);
-    public Task<RuntimeV1ResetResult> DrainAndResetLocalStateAsync(
+    public Task<RuntimeResetResult> DrainAndResetLocalStateAsync(
         RuntimeResetChallengeResponse challenge,
         CancellationToken token) => LocalReset(challenge, token);
-    public Task<RuntimeV1ResetResult> DrainAndResetStartupCacheAsync(
+    public Task<RuntimeResetResult> DrainAndResetStartupCacheAsync(
         RuntimeResetChallengeResponse challenge,
         CancellationToken token) => StartupCacheReset(challenge, token);
     public Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledPackagesAsync(CancellationToken token) => Installed(token);

@@ -5,35 +5,35 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed class RuntimePackagePaths
 {
     public RuntimePackagePaths()
-        : this(RuntimeLocalState.GetV1RootPath())
+        : this(RuntimeLocalState.GetRootPath())
     {
     }
 
     public RuntimePackagePaths(string rootPath)
     {
         RootPath = Path.GetFullPath(rootPath);
-        CatalogRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.CatalogDirectory);
-        InstalledRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.InstalledDirectory);
-        StagingRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.StagingDirectory);
-        TransactionRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.TransactionsDirectory);
-        TombstoneRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.TombstonesDirectory);
-        TransferRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.TransfersDirectory);
-        CacheRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.CacheDirectory);
-        ExecutionRuntimeStoreRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimesDirectory);
-        ExecutionRuntimeArtifactRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeArtifactSha256Directory);
-        ExecutionRuntimeRootsPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeRootSha256Directory);
-        ExecutionRuntimeReceiptRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeReceiptsDirectory);
-        ExecutionRuntimeHealthRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeHealthDirectory);
-        ExecutionRuntimeStagingRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeStagingDirectory);
-        ExecutionRuntimeTransactionRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeTransactionsDirectory);
-        ExecutionRuntimeQuarantineRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeQuarantineDirectory);
-        ExecutionRuntimeLeaseRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeLeasesDirectory);
-        ExecutionRuntimeTombstoneRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeTombstonesDirectory);
-        PackageDataRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.PackageDataDirectory);
-        RegistryCredentialRootPath = Path.Combine(RootPath, RuntimeV1StateDescriptor.RegistryCredentialsDirectory);
-        RegistryCredentialFilePath = Path.Combine(RegistryCredentialRootPath, RuntimeV1StateDescriptor.RegistryCredentialFile);
-        StateFilePath = Path.Combine(RootPath, RuntimeV1StateDescriptor.InstalledPackageCatalogFile);
-        RpcPermissionFilePath = Path.Combine(RootPath, RuntimeV1StateDescriptor.RpcPermissionFile);
+        CatalogRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.CatalogDirectory);
+        InstalledRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.InstalledDirectory);
+        StagingRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.StagingDirectory);
+        TransactionRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TransactionsDirectory);
+        TombstoneRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TombstonesDirectory);
+        TransferRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TransfersDirectory);
+        CacheRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.CacheDirectory);
+        ExecutionRuntimeStoreRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimesDirectory);
+        ExecutionRuntimeArtifactRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeArtifactSha256Directory);
+        ExecutionRuntimeRootsPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeRootSha256Directory);
+        ExecutionRuntimeReceiptRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory);
+        ExecutionRuntimeHealthRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory);
+        ExecutionRuntimeStagingRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeStagingDirectory);
+        ExecutionRuntimeTransactionRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeTransactionsDirectory);
+        ExecutionRuntimeQuarantineRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeQuarantineDirectory);
+        ExecutionRuntimeLeaseRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory);
+        ExecutionRuntimeTombstoneRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory);
+        PackageDataRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.PackageDataDirectory);
+        RegistryCredentialRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.RegistryCredentialsDirectory);
+        RegistryCredentialFilePath = Path.Combine(RegistryCredentialRootPath, RuntimeStateDescriptor.RegistryCredentialFile);
+        StateFilePath = Path.Combine(RootPath, RuntimeStateDescriptor.InstalledPackageCatalogFile);
+        RpcPermissionFilePath = Path.Combine(RootPath, RuntimeStateDescriptor.RpcPermissionFile);
         SchemaFilePath = Path.Combine(RootPath, RuntimeLocalState.SchemaFileName);
         LeaseFilePath = Path.Combine(RootPath, RuntimeLocalState.LeaseFileName);
         ConnectionInfoFilePath = Path.Combine(RootPath, "connection.json");

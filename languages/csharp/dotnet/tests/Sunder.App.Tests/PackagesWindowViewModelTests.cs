@@ -1068,7 +1068,7 @@ public sealed partial class PackagesWindowViewModelTests
                         "lib/Agent.dll",
                         "net10.0",
                         "1.1.0",
-                        ["execution-runtime.v1", "rpc.v1", "worker-protocol.v1"],
+                        ["execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
                         ExecutionRuntime: requirement)]), device) }),
             VersionDetails = (_, _, _) => throw new InvalidOperationException("An overview already contains the selected release."),
         };

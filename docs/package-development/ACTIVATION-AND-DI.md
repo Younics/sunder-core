@@ -6,9 +6,9 @@ Activation is generation-based. Sunder prepares a complete candidate package gra
 
 ## Runtime Activation
 
-Runtime validates the package, current-RID projection, Worker V1 capability set, dependencies, and executable entry point before starting package code. It resolves dependencies in topological order; a missing, incompatible, cyclic, or failed dependency prevents its dependents from starting.
+Runtime validates the package, current-RID projection, Worker V2 capability set, dependencies, and executable entry point before starting package code. It resolves dependencies in topological order; a missing, incompatible, cyclic, or failed dependency prevents its dependents from starting.
 
-The Host selects `sunder.worker.v1` before launch and runs the exact-RID module through
+The Host selects `sunder.worker.v2` before launch and runs the exact-RID module through
 its bound execution runtime in a supervised child process. Canonical package tooling
 generates the entry point and context-configured `SunderWorker.RunAsync` call. Its
 configuration runs once and returns immutable provider/contribution options. Runtime
@@ -25,7 +25,7 @@ A worker that intentionally relies on a parent Docker CLI connection scopes its 
 
 This requirement belongs to the Worker target; declaring it on an App target fails App admission. Install/update is the consent boundary for that manifest requirement. Only `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, and `DOCKER_TLS_VERIFY` may then flow; Docker auth JSON, passphrases, and other Docker variables remain excluded. Local Docker and MCP child processes otherwise use the standard baseline.
 
-The Host first invokes non-destructive candidate preparation, then commits the exact Host-assigned generation, prepares and runs storage migrations, and awaits activation before publication. `SunderWorkerOptions` exposes those barriers as `OnCandidateStarted`, `OnGenerationCommitted`, `OnBeforeStorageMigrations`, `OnActivated`, and `OnShutdown`. Worker V1 never falls back to Worker V3 after launch.
+The Host first invokes non-destructive candidate preparation, then commits the exact Host-assigned generation, prepares declared storage migrations, and awaits activation before publication. `SunderWorkerOptions` exposes those barriers as `OnCandidateStarted`, `OnGenerationCommitted`, `OnBeforeStorageMigrations`, `OnActivated`, and `OnShutdown`. Workers with no plans skip migration preparation.
 
 ## App Activation
 
@@ -66,7 +66,7 @@ public void RegisterAppContributions(
 
 Do not build a nested provider in `ConfigureAppServices`. Resolve contribution instances from the provider supplied to `RegisterAppContributions`.
 
-Worker V1 owns its process-local object composition. It receives Host-mediated services through `SunderWorkerContext` and supplies handlers through immutable `SunderWorkerProviderRegistration` entries rather than a managed contribution registry.
+Worker V2 owns its process-local object composition. It receives Host-mediated services through `SunderWorkerContext` and supplies handlers through immutable `SunderWorkerProviderRegistration` entries rather than a managed contribution registry.
 
 App packages cannot replace reserved host capabilities. These include `IPackageContext`, logging, callback/RPC clients, shell/settings/notification services, App background tasks, `IPackageDevelopmentService`, `IPackageLogNavigationService`, and `IPackageWorkerExecutionObservations`. Registering a reserved service fails activation. See [App development sessions and execution observations](APP-DEVELOPMENT-SESSIONS.md) for ownership, applied output and exact cleanup semantics.
 
@@ -74,7 +74,7 @@ Worker code receives Host-mediated Runtime capabilities through `SunderWorkerCon
 
 ## Publication Availability
 
-Treat both `ConfigureAppServices` and `RegisterAppContributions` as side-effect-free composition phases. The Worker V1 configuration callback is the equivalent side-effect-free composition boundary; defer work to its staged lifecycle callbacks.
+Treat both `ConfigureAppServices` and `RegisterAppContributions` as side-effect-free composition phases. The Worker V2 configuration callback is the equivalent side-effect-free composition boundary; defer work to its staged lifecycle callbacks.
 
 Before an App generation is published:
 
@@ -83,7 +83,7 @@ Before an App generation is published:
 - Notifications and App background-process enqueues are buffered and published only if the generation commits.
 - Read access may still contact Runtime, but activation should not depend on network or durable side effects.
 
-Start work from view navigation/warmup, a user action, an App background task, or a Worker V1 lifecycle callback instead. Handle RPC unavailability and check `IPackageCallbackClient.IsAvailable` where the same service can run in different contexts.
+Start work from view navigation/warmup, a user action, an App background task, or a Worker V2 lifecycle callback instead. Handle RPC unavailability and check `IPackageCallbackClient.IsAvailable` where the same service can run in different contexts.
 
 ## Worker Lifecycle
 
@@ -98,7 +98,7 @@ The canonical order is:
 
 1. Composition awaits `PrepareCandidateAsync` for each service in registration order, then awaits `OnCandidateStarted`. Candidate work must be non-destructive.
 2. Composition awaits `CommitGenerationAsync` in registration order for the exact Host-assigned generation, then awaits `OnGenerationCommitted`. Commit work must be local and idempotent.
-3. The Host awaits `OnBeforeStorageMigrations` from every process participant, runs declared migrations, then composition awaits every `ActivateAsync` and finally `OnActivated`. The worker does not acknowledge activation and the Host cannot publish the candidate until all activation work succeeds.
+3. Once retiring calls have drained and previous writers have stopped, the Host awaits read-only preparation from Workers with declared migrations. It then grants workspace ownership in `host.activate`. The Worker runs declared migrations, awaits each `ActivateAsync`, and finally `OnActivated`. Public admission opens only after all required Workers acknowledge readiness.
 4. After activation, the worker monitors each service's stable `Completion` task. A fault or unexpected cancellation faults that exact worker generation.
 5. During retirement, lifecycle failure, startup failure, or candidate discard,
    admission closes and admitted work/cancellation callbacks drain while dependencies
@@ -109,7 +109,7 @@ The canonical order is:
 
 Pre-migration work may read only Host-mediated state through its dedicated context; normal package data, mutation, secrets, files, and RPC remain unavailable. Externally visible loops start only from activation and must stop promptly during shutdown. Every callback receives cancellation and is bounded by Host deadlines.
 
-After an active Worker V1 generation faults, Runtime can rebuild only that exact package from its prepared recovery factory. Recovery creates a fresh activation id, preserves healthy sibling workers and endpoints, keeps old endpoints stale, and uses a storage transaction across startup, migration, activation, and publication. Runtime never starts a replacement until the failed activation and its package-owned/RPC leases are proven retired. Recovery uses bounded backoff and is suspended after repeated failures; package authors do not need to implement a restart loop or publish recovery notifications.
+After an active Worker faults, Runtime restarts that package with a fresh activation id once its previous Worker and leases have retired. Healthy sibling Workers and endpoints stay active. Old endpoints remain stale. The next owner reopens the same workspace, including any committed writes from a failed activation. Package-owned recovery must be repeatable; keep derived maintenance off the readiness path. Runtime uses bounded backoff and suspends repeated failures.
 
 ## Generation Leases
 
@@ -154,7 +154,7 @@ must drain before that request completes.
 
 ## Cross-Package Contributions
 
-Sunder does not expose a generic CLR extension catalog or share arbitrary package contract assemblies. App contributions are limited to Host-defined registrations such as views and settings views. Runtime packages expose cross-package behavior through schema-first RPC providers declared in their manifests. Worker V1 targets supply immutable `SunderWorkerProviderRegistration` entries in the options returned to the context-configured `SunderWorker.RunAsync` overload.
+Sunder does not expose a generic CLR extension catalog or share arbitrary package contract assemblies. App contributions are limited to Host-defined registrations such as views and settings views. Runtime packages expose cross-package behavior through schema-first RPC providers declared in their manifests. Worker V2 targets supply immutable `SunderWorkerProviderRegistration` entries in the options returned to the context-configured `SunderWorker.RunAsync` overload.
 
 RPC discovery returns Host-stamped owner and activation metadata. Endpoint references bind to one exact provider activation and never retarget a same-id replacement. Invocations and subscriptions hold provider leases, link cancellation to caller and generation retirement, and prevent provider disposal while work remains active.
 

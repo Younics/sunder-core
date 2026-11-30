@@ -39,7 +39,7 @@ internal sealed class PackageSecretsSerializer
         if (PackageStorageJson.TryReadStringDictionary(root, out _))
         {
             throw new PackageStorageNotSupportedException(
-                "Legacy plaintext package secrets are not supported in the Runtime V1 state root.");
+                "Legacy plaintext package secrets are not supported in the Runtime V2 state root.");
         }
 
         if (allowFailureMarker && StorageFailureMarker.IsMarker(root))

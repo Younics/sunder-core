@@ -1180,7 +1180,7 @@ public sealed class SunderPackageArchiveInstallerTests
                     "core.v1",
                     SunderSdkCapabilities.DockerEnvironmentV1,
                     "rpc.v1",
-                    "worker-protocol.v1",
+                    "worker-protocol.v2",
                 ]
                 : null);
         if (corruptHash)

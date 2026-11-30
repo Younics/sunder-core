@@ -5,7 +5,7 @@ namespace Sunder.Runtime.LocalState;
 public static class RuntimeLocalState
 {
     public const string StateRootEnvironmentVariable = "SUNDER_RUNTIME_STATE_ROOT";
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const string Product = "Sunder";
     public const string Api = "sunder.runtime.local-state";
     public const string SchemaFileName = "schema.json";
@@ -16,7 +16,7 @@ public static class RuntimeLocalState
         WriteIndented = true,
     };
 
-    public static string GetV1RootPath()
+    public static string GetRootPath()
     {
         var configuredRoot = Environment.GetEnvironmentVariable(StateRootEnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(configuredRoot))
@@ -37,16 +37,16 @@ public static class RuntimeLocalState
 
         return Path.Combine(
             localApplicationData,
-            RuntimeV1StateDescriptor.RootProductDirectory,
-            RuntimeV1StateDescriptor.RootRuntimeDirectory,
-            RuntimeV1StateDescriptor.RootVersionDirectory);
+            RuntimeStateDescriptor.RootProductDirectory,
+            RuntimeStateDescriptor.RootRuntimeDirectory,
+            RuntimeStateDescriptor.RootVersionDirectory);
     }
 
     public static void EnsureInitialized(
         string? rootPath = null,
         bool deleteStaleSchemaTemporaryFiles = true)
     {
-        var root = Path.GetFullPath(rootPath ?? GetV1RootPath());
+        var root = Path.GetFullPath(rootPath ?? GetRootPath());
         RuntimeOwnedFileSystem.CreateDirectory(root);
         var schemaPath = Path.Combine(root, SchemaFileName);
         if (File.Exists(schemaPath))
@@ -63,7 +63,7 @@ public static class RuntimeLocalState
         if (unexpectedEntries.Length != 0)
         {
             throw new InvalidDataException(
-                "The Runtime V1 state root is non-empty but has no compatible schema metadata. Legacy state is not inferred or migrated.");
+                "The Runtime V2 state root is non-empty but has no compatible schema metadata. Legacy state is not inferred or migrated.");
         }
 
         var temporaryPath = Path.Combine(root, $".{SchemaFileName}.{Guid.NewGuid():N}.tmp");
@@ -96,7 +96,7 @@ public static class RuntimeLocalState
 
     public static void Validate(string? rootPath = null)
     {
-        var root = Path.GetFullPath(rootPath ?? GetV1RootPath());
+        var root = Path.GetFullPath(rootPath ?? GetRootPath());
         if (!Directory.Exists(root))
         {
             return;
@@ -109,7 +109,7 @@ public static class RuntimeLocalState
                 .Any(path => !string.Equals(Path.GetFileName(path), LeaseFileName, StringComparison.Ordinal)
                              && !IsSchemaTemp(path)))
             {
-                throw new InvalidDataException("The Runtime V1 state root has no schema metadata and cannot be reset safely.");
+                throw new InvalidDataException("The Runtime V2 state root has no schema metadata and cannot be reset safely.");
             }
 
             return;
@@ -120,7 +120,7 @@ public static class RuntimeLocalState
 
     public static bool IsLeaseAvailable(string? rootPath = null)
     {
-        var root = Path.GetFullPath(rootPath ?? GetV1RootPath());
+        var root = Path.GetFullPath(rootPath ?? GetRootPath());
         var leasePath = Path.Combine(root, LeaseFileName);
         if (!File.Exists(leasePath))
         {
@@ -182,7 +182,7 @@ public static class RuntimeLocalState
         }
         catch (JsonException exception)
         {
-            throw new InvalidDataException("The Runtime V1 state schema metadata is invalid.", exception);
+            throw new InvalidDataException("The Runtime V2 state schema metadata is invalid.", exception);
         }
 
         if (schema is null
@@ -190,7 +190,7 @@ public static class RuntimeLocalState
             || !string.Equals(schema.Product, Product, StringComparison.Ordinal)
             || !string.Equals(schema.Api, Api, StringComparison.Ordinal))
         {
-            throw new InvalidDataException("The Runtime V1 state schema metadata is incompatible with this Runtime.");
+            throw new InvalidDataException("The Runtime V2 state schema metadata is incompatible with this Runtime.");
         }
     }
 

@@ -120,7 +120,7 @@ These are host transport constraints, not permission to place sensitive data in 
 
 ## Implement Auth
 
-`IPackageAuthHandler` uses the reserved callback id `PackageCallbackHandlerIds.Authentication` (`auth`). Assign the implementation to the dedicated Worker V1 option; because that contract extends `IPackageCallbackHandler`, Runtime also exposes it to callback routing:
+`IPackageAuthHandler` uses the reserved callback id `PackageCallbackHandlerIds.Authentication` (`auth`). Assign the implementation to the dedicated Worker V2 option; because that contract extends `IPackageCallbackHandler`, Runtime also exposes it to callback routing:
 
 ```csharp
 return new SunderWorkerOptions(providers)

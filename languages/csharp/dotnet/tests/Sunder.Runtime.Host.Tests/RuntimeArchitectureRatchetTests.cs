@@ -28,10 +28,10 @@ public sealed class RuntimeArchitectureRatchetTests
             // Recognition is not permission to use every API from a Worker.
             // The independent membership ratchet below requires an explicit
             // classification for every published SDK capability.
-            var worker = SunderSdkCompatibilityProfile.WorkerV1CapabilityClassification[capability];
+            var worker = SunderSdkCompatibilityProfile.WorkerV2CapabilityClassification[capability];
             var key = new SunderPackageTargetKey(worker ? "runtime" : "app", "win-x64");
             string[] capabilities = worker
-                ? [SunderWorkerProtocol.V1Capability, capability]
+                ? [SunderWorkerProtocol.V2Capability, capability]
                 : ["app-bridge.v1", capability];
             var target = new SunderPackageTargetManifest
             {
@@ -46,20 +46,20 @@ public sealed class RuntimeArchitectureRatchetTests
     }
 
     [Fact]
-    public void WorkerV1CompatibilityProfile_ClassifiesEveryPublishedSdkCapability()
+    public void WorkerV2CompatibilityProfile_ClassifiesEveryPublishedSdkCapability()
     {
         var publishedCapabilities = typeof(SunderSdkCapabilities)
             .GetFields(BindingFlags.Public | BindingFlags.Static)
             .Where(static field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
             .Select(static field => (string)field.GetRawConstantValue()!)
             .Append(SunderPackageFormat.ExecutionRuntimeV1Capability)
-            .Append(SunderWorkerProtocol.V1Capability)
+            .Append(SunderWorkerProtocol.V2Capability)
             .Order(StringComparer.Ordinal)
             .ToArray();
 
         Assert.Equal(
             publishedCapabilities,
-            SunderSdkCompatibilityProfile.WorkerV1CapabilityClassification.Keys
+            SunderSdkCompatibilityProfile.WorkerV2CapabilityClassification.Keys
                 .Order(StringComparer.Ordinal));
     }
 
@@ -72,7 +72,7 @@ public sealed class RuntimeArchitectureRatchetTests
         var errors = SunderSdkCompatibilityProfile.Validate(
             "test.package",
             new SunderPackageTargetKey("runtime", "win-x64"),
-            CreateTarget(sdkVersion, [SunderWorkerProtocol.V1Capability]));
+            CreateTarget(sdkVersion, [SunderWorkerProtocol.V2Capability]));
 
         Assert.Contains(errors, error => error.Contains("supported SDK majors [1]", StringComparison.Ordinal));
     }
@@ -86,7 +86,7 @@ public sealed class RuntimeArchitectureRatchetTests
         var errors = SunderSdkCompatibilityProfile.Validate(
             "test.package",
             new SunderPackageTargetKey("runtime", "win-x64"),
-            CreateTarget(sdkVersion, [SunderWorkerProtocol.V1Capability]));
+            CreateTarget(sdkVersion, [SunderWorkerProtocol.V2Capability]));
 
         Assert.Empty(errors);
     }
@@ -497,6 +497,7 @@ public sealed class RuntimeArchitectureRatchetTests
                      "RuntimePackageOperationService",
                      "PackageRuntimeOperation",
                      "PackageRuntimeStream",
+                     "sunder.worker.v1",
                      "sunder.worker.v3",
                      "worker.content-discard",
                      "UsesStagedLifecycle",

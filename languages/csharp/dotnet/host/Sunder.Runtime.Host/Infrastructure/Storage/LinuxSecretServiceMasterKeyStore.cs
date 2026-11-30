@@ -4,7 +4,7 @@ namespace Sunder.Runtime.Host.Infrastructure.Storage;
 
 internal sealed class LinuxSecretServiceMasterKeyStore : IExternalMasterKeyStore
 {
-    private const string Attribute = RuntimeV1StateDescriptor.LinuxMasterKeyAttribute;
+    private const string Attribute = RuntimeStateDescriptor.LinuxMasterKeyAttribute;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string? _secretToolPath;
@@ -74,7 +74,7 @@ internal sealed class LinuxSecretServiceMasterKeyStore : IExternalMasterKeyStore
             try
             {
                 return Run(
-                    ["store", "--label=Sunder Runtime V1 package storage master key", Attribute, identifier],
+                    ["store", "--label=Sunder Runtime V2 package storage master key", Attribute, identifier],
                     encodedKey + Environment.NewLine).ExitCode == 0;
             }
             catch (Exception exception) when (PackageStorageExceptionClassifier.IsProviderFailure(exception))

@@ -20,7 +20,7 @@ Present null or malformed origins remain invalid; absence alone denotes local se
 
 ## Ordinary .NET Development
 
-Use `<Project Sdk="Sunder.Package.Build/1.1.0">` (it includes `Microsoft.NET.Sdk`).
+Use `<Project Sdk="Sunder.Package.Build/1.2.0">` (it includes `Microsoft.NET.Sdk`).
 `dotnet restore`, Build's normal restore prepass and solution restore fill missing
 evidence for each canonical project's existing lock. Direct source-target imports
 use the same restore hook. A Build `PackageReference` alone cannot provide this

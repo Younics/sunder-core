@@ -228,7 +228,7 @@ def module_inputs(work=None):
 
 
 def official_inputs(work, rid, scope="all"):
-    fixture = DOTNET / "tests/Sunder.Package.Build.TestFixtures/WorkerV1Executable/WorkerV1Executable.csproj"
+    fixture = DOTNET / "tests/Sunder.Package.Build.TestFixtures/WorkerV2Executable/WorkerV2Executable.csproj"
     archive = work / "native-worker.sunderpkg"
     run("dotnet", "msbuild", fixture, "-t:PackSunderPackage", "-p:Configuration=Release", "-p:RuntimeIdentifier=" + rid,
         "-p:SunderPackageOutputPath=" + str(archive))

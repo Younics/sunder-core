@@ -18,15 +18,14 @@ internal sealed class PackageStoreCoordinator
         InstalledPackageStore store,
         SunderPackageArchiveInstaller archiveInstaller,
         IPackageStoreFaultInjector? faultInjector = null,
-        PackageLifecyclePolicyCache? packagePolicies = null,
-        ILogger<PackageStoreCoordinator>? logger = null)
+        PackageLifecyclePolicyCache? packagePolicies = null)
     {
         _paths = paths;
         _store = store;
         _packagePolicies = packagePolicies;
         _stages = new PackageStoreStageManager(store, archiveInstaller, packagePolicies);
         _transactions = new PackageStoreTransactionManager(paths, store, faultInjector, packagePolicies);
-        _recovery = new PackageStoreRecovery(paths, store, _transactions, logger);
+        _recovery = new PackageStoreRecovery(paths, store, _transactions);
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -264,11 +263,6 @@ internal sealed class PackageStoreCoordinator
 
     internal Task<IReadOnlyList<string>> CompleteCutoverAsync(string stageId) =>
         _transactions.CompleteCutoverAsync(stageId);
-
-    internal Task PrepareStorageActivationAsync(
-        string stageId,
-        IReadOnlyList<string> packageIds) =>
-        _transactions.PrepareStorageActivationAsync(stageId, packageIds);
 
     internal async Task<PackageStoreTransactionJournal?> GetPendingRuntimeCutoverAsync(
         CancellationToken cancellationToken) =>

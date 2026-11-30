@@ -40,7 +40,7 @@ internal static partial class ExecutionRuntimeFixture
         var published = await RegistryArtifactFixture.CreateAsync(fixture.Paths.RootPath,
             original.PackageId, origin, original.PackageId, original.Version, version, typeof(ExecutionRuntimeFixture).Assembly.Location,
             runtimeIdentifiers: [PackageTargetSelection.GetCurrentRuntimeIdentifier()], roles: ["runtime"],
-            runtimeRequiredHostCapabilities: ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1",
+            runtimeRequiredHostCapabilities: ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2",
                 SunderSdkCapabilities.DockerEnvironmentV1]);
         var authority = ActivePolicyTestContext.Allowed(new("", [], [], null));
         var plan = new RegistryResolveInstallPlanResponse(true, [published.PlanItem], [], [], [], [], fingerprint,

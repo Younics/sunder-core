@@ -106,7 +106,7 @@ service/worker/browser subset, not this .NET API surface.
 
 ## Package Shape
 
-A Sunder package is one universal archive with shared content and exact App/Runtime RID targets. An App target may expose one App module; a Runtime target is a Worker V1 module launched by its exact bound execution runtime in an independently supervised process. A shared-only package may contain descriptor bundles without executable targets.
+A Sunder package is one universal archive with shared content and exact App/Runtime RID targets. An App target may expose one App module; a Runtime target is a Worker V2 module launched by its exact bound execution runtime in an independently supervised process. A shared-only package may contain descriptor bundles without executable targets.
 
 Typical package projects:
 
@@ -294,7 +294,7 @@ Runtime applies the declared rewrites atomically under the document lock, retain
 App development tools can inject `IPackageDevelopmentService` for activation-owned
 development-folder sessions and `IPackageLogNavigationService` for explicit navigation
 to package-filtered logs. Both require a published App activation and are rejected in
-Worker V1.
+Worker V2.
 
 `PackageDevelopmentStatus` exposes independent SDK-owned readiness observations:
 

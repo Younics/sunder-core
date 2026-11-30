@@ -2,16 +2,16 @@ using System.Collections.Frozen;
 
 namespace Sunder.Runtime.LocalState;
 
-public sealed record RuntimeV1StateCategoryDescriptor(string Id, IReadOnlyList<string> RelativePaths)
+public sealed record RuntimeStateCategoryDescriptor(string Id, IReadOnlyList<string> RelativePaths)
 {
     public IReadOnlyList<string> RelativePaths { get; } = Array.AsReadOnly(RelativePaths.ToArray());
 }
 
-public static class RuntimeV1StateDescriptor
+public static class RuntimeStateDescriptor
 {
     public const string RootProductDirectory = "Sunder";
     public const string RootRuntimeDirectory = "runtime";
-    public const string RootVersionDirectory = "v1";
+    public const string RootVersionDirectory = "v2";
     public const string CatalogDirectory = "catalog";
     public const string InstalledPackageCatalogFile = "catalog/installed-packages.json";
     public const string RpcPermissionFile = "catalog/rpc-permissions.json";
@@ -51,10 +51,10 @@ public static class RuntimeV1StateDescriptor
     public const string RegistryCredentialFile = "credentials.enc.json";
     public const string PackageSecretsKeyFile = "secrets.json.key";
     public const string RegistryCredentialsKeyFile = "credentials.enc.json.key";
-    public const string MacOsMasterKeyService = "io.sunder.runtime.v1.package-storage.master-key";
-    public const string LinuxMasterKeyAttribute = "sunder-runtime-v1-master-key";
+    public const string MacOsMasterKeyService = "io.sunder.runtime.v2.package-storage.master-key";
+    public const string LinuxMasterKeyAttribute = "sunder-runtime-v2-master-key";
 
-    public static IReadOnlyList<RuntimeV1StateCategoryDescriptor> ResetCategories { get; } = Array.AsReadOnly<RuntimeV1StateCategoryDescriptor>(
+    public static IReadOnlyList<RuntimeStateCategoryDescriptor> ResetCategories { get; } = Array.AsReadOnly<RuntimeStateCategoryDescriptor>(
     [
         new("installed-catalog-and-payloads", [InstalledPackageCatalogFile, InstalledDirectory, PackagePolicyDirectory]),
         new("package-transactions-and-derived-state", [StagingDirectory, TransactionsDirectory, TombstonesDirectory]),
@@ -74,7 +74,7 @@ public static class RuntimeV1StateDescriptor
         new("runtime-connection", [ConnectionFile, ConnectionLockFile]),
     ]);
 
-    public static RuntimeV1StateCategoryDescriptor StartupCacheResetCategory { get; } = new(
+    public static RuntimeStateCategoryDescriptor StartupCacheResetCategory { get; } = new(
         "startup-cache",
         [PackageUiSnapshotCacheDirectory, PackageProjectionCacheDirectory, ExecutionRuntimeHealthDirectory]);
 

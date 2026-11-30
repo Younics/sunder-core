@@ -224,7 +224,7 @@ internal sealed class WorkerPackageRoleLocalWorkspace : IPackageRoleLocalWorkspa
             || PathsEqual(canonicalPath, environment.PackageDataPath))
         {
             throw new WorkerProtocolException(
-                "Worker V1 content, temporary, and persistent workspace roots must be distinct.");
+                "Worker V2 content, temporary, and persistent workspace roots must be distinct.");
         }
         if (Interlocked.CompareExchange(ref _workspaceRootPath, canonicalPath, null) is not null)
         {

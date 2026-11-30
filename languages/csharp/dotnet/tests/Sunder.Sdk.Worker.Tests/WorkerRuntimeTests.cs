@@ -305,7 +305,7 @@ public sealed class WorkerRuntimeTests
     public async Task Worker_EnforcesExactPackageAndCallerSemanticVersionLengthBoundaries()
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         var boundary = corpus.RootElement.GetProperty("semanticVersionBoundary");
         var prefix = boundary.GetProperty("prefix").GetString()!;
         var suffixCharacter = Assert.Single(boundary.GetProperty("suffixCharacter").GetString()!);

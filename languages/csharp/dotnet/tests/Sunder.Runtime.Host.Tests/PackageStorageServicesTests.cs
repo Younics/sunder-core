@@ -1590,7 +1590,7 @@ public sealed class PackageStorageServicesTests
             var serviceOption = Assert.Single(
                 invocation.Arguments.Select((argument, index) => (argument, index)),
                 item => item.argument == "-s");
-            Assert.Equal("io.sunder.runtime.v1.package-storage.master-key", invocation.Arguments[serviceOption.index + 1]);
+            Assert.Equal("io.sunder.runtime.v2.package-storage.master-key", invocation.Arguments[serviceOption.index + 1]);
         });
         var addInvocations = runner.Invocations
             .Where(invocation => invocation.Arguments[0] == "add-generic-password")

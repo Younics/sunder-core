@@ -17,7 +17,7 @@ public static class RuntimeConnectionInfoStore
     private const UnixFileMode PrivateFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
     public static string GetDefaultPath()
-        => Path.Combine(RuntimeLocalState.GetV1RootPath(), RuntimeV1StateDescriptor.ConnectionFile);
+        => Path.Combine(RuntimeLocalState.GetRootPath(), RuntimeStateDescriptor.ConnectionFile);
 
     public static RuntimeConnectionInfo? Load(string? path = null)
     {

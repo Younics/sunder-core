@@ -12,10 +12,10 @@ using Sunder.Sdk.Worker.Tests.TestSupport;
 
 namespace Sunder.Sdk.Worker.Tests;
 
-public sealed class WorkerV1PackageDataTests
+public sealed class WorkerV2PackageDataTests
 {
     [Fact]
-    public async Task WorkerV1_AdvertisesCanonicalSettingsSchema()
+    public async Task WorkerV2_AdvertisesCanonicalSettingsSchema()
     {
         var schema = CreateSettingsSchema();
         await using var worker = CreateWorker(_ => new SunderWorkerOptions(
@@ -40,7 +40,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_SettingsAndStateUseStrictInlineEnvelopes()
+    public async Task WorkerV2_SettingsAndStateUseStrictInlineEnvelopes()
     {
         string? effective = null;
         string? stored = "sentinel";
@@ -106,7 +106,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_SecretsUseStrictNonEnumerableEnvelopes()
+    public async Task WorkerV2_SecretsUseStrictNonEnumerableEnvelopes()
     {
         string? missing = "sentinel";
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
@@ -141,7 +141,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_FilesUsePayloadsBeyondDataValueLimit()
+    public async Task WorkerV2_FilesUsePayloadsBeyondDataValueLimit()
     {
         var expected = Enumerable.Range(0, 1024 * 1024 + 1)
             .Select(static index => (byte)(index % 251))
@@ -226,7 +226,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_LoggingUsesIndependentBoundedCallsAndDrainsShutdownLogs()
+    public async Task WorkerV2_LoggingUsesIndependentBoundedCallsAndDrainsShutdownLogs()
     {
         SunderRpcException? loggingLimit = null;
         await using var worker = CreateWorker(
@@ -356,7 +356,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_NonNullLoggingResultFaultsProtocol()
+    public async Task WorkerV2_NonNullLoggingResultFaultsProtocol()
     {
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])
@@ -384,7 +384,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_LargeStateValueUsesBoundedPayloadHandles()
+    public async Task WorkerV2_LargeStateValueUsesBoundedPayloadHandles()
     {
         var expected = new string('x', 70 * 1024);
         string? returned = null;
@@ -480,7 +480,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_CommittedMutationWinsCancellationRace()
+    public async Task WorkerV2_CommittedMutationWinsCancellationRace()
     {
         using var cancellation = new CancellationTokenSource();
         var completed = false;
@@ -516,7 +516,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownContinuesReadingUntilPendingMutationTerminates()
+    public async Task WorkerV2_ShutdownContinuesReadingUntilPendingMutationTerminates()
     {
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])
@@ -561,7 +561,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownWaitsForCrossedPayloadResultRelease()
+    public async Task WorkerV2_ShutdownWaitsForCrossedPayloadResultRelease()
     {
         using var callCancellation = new CancellationTokenSource();
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
@@ -634,7 +634,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownCannotOvertakeDeliveredPayloadResult()
+    public async Task WorkerV2_ShutdownCannotOvertakeDeliveredPayloadResult()
     {
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])
@@ -688,7 +688,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownCannotDeleteDeliveredUploadAllocation()
+    public async Task WorkerV2_ShutdownCannotDeleteDeliveredUploadAllocation()
     {
         var value = new string('x', 70 * 1024);
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
@@ -768,7 +768,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsOversizedInlineHostResult()
+    public async Task WorkerV2_RejectsOversizedInlineHostResult()
     {
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])
@@ -791,7 +791,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public void WorkerV1_InlineKeyArrayEnforcesExactWireByteBoundary()
+    public void WorkerV2_InlineKeyArrayEnforcesExactWireByteBoundary()
     {
         var keys = Enumerable.Repeat("a", 16_383).ToArray();
         keys[^1] = "aaaa";
@@ -809,7 +809,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_LocalPackageDataValidationIsSynchronousAndWritesNoFrame()
+    public async Task WorkerV2_LocalPackageDataValidationIsSynchronousAndWritesNoFrame()
     {
         SunderWorkerContext? context = null;
         await using var worker = CreateWorker(value =>
@@ -862,7 +862,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_HostPackageDataErrorsPreserveTranslationMappingsAndPassThrough()
+    public async Task WorkerV2_HostPackageDataErrorsPreserveTranslationMappingsAndPassThrough()
     {
         SunderWorkerContext? context = null;
         await using var worker = CreateWorker(value =>
@@ -915,7 +915,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_MigrationPreparationUsesLocalValidationWithoutTranslatingHostErrors()
+    public async Task WorkerV2_MigrationPreparationUsesLocalValidationWithoutTranslatingHostErrors()
     {
         Exception? hostFailure = null;
         await using var worker = CreateWorker(value => new SunderWorkerOptions(
@@ -979,7 +979,7 @@ public sealed class WorkerV1PackageDataTests
     }
 
     [Fact]
-    public async Task WorkerV1_PayloadOutsideTemporaryPayloadDirectoryFaultsProtocol()
+    public async Task WorkerV2_PayloadOutsideTemporaryPayloadDirectoryFaultsProtocol()
     {
         await using var worker = CreateWorker(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])

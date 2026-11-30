@@ -38,7 +38,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             NullLogger<RuntimePackageRecoveryCoordinator>.Instance);
         const string packageId = "startup.counted.package";
         const string ownerToken = "owner-token-role-retention-retention";
-        var folder = CreateRolePackage(fixture.Paths.RootPath, packageId, workerMode: "v1-retained-recovery");
+        var folder = CreateRolePackage(fixture.Paths.RootPath, packageId, workerMode: "v2-retained-recovery");
         try
         {
             await fixture.Host.LoadInstalledPackagesAsync();

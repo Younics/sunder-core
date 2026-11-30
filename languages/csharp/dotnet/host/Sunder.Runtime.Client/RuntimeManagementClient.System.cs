@@ -27,19 +27,19 @@ public sealed partial class RuntimeManagementClient
             },
             token);
 
-    public Task<RuntimeV1ResetResult> DrainAndResetLocalStateAsync(
+    public Task<RuntimeResetResult> DrainAndResetLocalStateAsync(
         RuntimeResetChallengeResponse challenge,
         TimeSpan leaseWait,
         CancellationToken token = default)
         => DrainAndResetAsync(challenge, leaseWait, startupCacheOnly: false, token);
 
-    public Task<RuntimeV1ResetResult> DrainAndResetStartupCacheAsync(
+    public Task<RuntimeResetResult> DrainAndResetStartupCacheAsync(
         RuntimeResetChallengeResponse challenge,
         TimeSpan leaseWait,
         CancellationToken token = default)
         => DrainAndResetAsync(challenge, leaseWait, startupCacheOnly: true, token);
 
-    private async Task<RuntimeV1ResetResult> DrainAndResetAsync(
+    private async Task<RuntimeResetResult> DrainAndResetAsync(
         RuntimeResetChallengeResponse challenge,
         TimeSpan leaseWait,
         bool startupCacheOnly,
@@ -74,11 +74,11 @@ public sealed partial class RuntimeManagementClient
                 },
                 token)
             .ConfigureAwait(false);
-        var expectedCategories = RuntimeV1StateDescriptor.ResetCategories
+        var expectedCategories = RuntimeStateDescriptor.ResetCategories
             .Select(static category => category.Id)
             .ToArray();
         var expectedResultCategories = startupCacheOnly
-            ? [RuntimeV1StateDescriptor.StartupCacheResetCategory.Id]
+            ? [RuntimeStateDescriptor.StartupCacheResetCategory.Id]
             : expectedCategories;
         if (!drained.Categories.SequenceEqual(expectedCategories, StringComparer.Ordinal)
             || !drained.HostExecutedReset
@@ -111,12 +111,7 @@ public sealed partial class RuntimeManagementClient
             Path.GetFullPath(Path.Combine(root, drained.ReceiptRelativePath)));
 
         _ = leaseWait;
-        return new RuntimeV1ResetResult(
-            drained.CategoryResults.Select(static category => new RuntimeV1ResetCategoryResult(
-                category.Category,
-                category.Status,
-                category.RelativePaths)).ToArray(),
-            drained.ReceiptRelativePath);
+        return new RuntimeResetResult(drained.CategoryResults, drained.ReceiptRelativePath);
     }
 
     private static bool IsContainedRelativePath(string root, string relativePath)

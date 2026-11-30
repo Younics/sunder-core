@@ -38,14 +38,6 @@ internal sealed class PendingPackageSessionPublication(
     internal bool PreviousAuthorityCannotBeRestored =>
         DurablePackageStoreCommitted || PackageStoreOutcomeIndeterminate;
 
-    internal bool CandidateStartRequested
-    {
-        get
-        {
-            lock (_gate) return _candidateStartTask is not null;
-        }
-    }
-
     internal Task GetOrStartCandidate(Func<Task> start)
     {
         lock (_gate)
@@ -139,7 +131,6 @@ internal sealed class PackageSessionPublisher(
         string? committedStoreTransactionId = null,
         Func<Task>? candidateGenerationCommitted = null,
         Func<Task>? previousWorkersQuiesced = null,
-        Func<CancellationToken, Task>? storageActivationPreparing = null,
         IReadOnlyCollection<string>? retainWorkersExcept = null,
         bool unplannedWithdrawal = false)
     {
@@ -173,8 +164,7 @@ internal sealed class PackageSessionPublisher(
             publication,
             cancellationToken,
             candidateGenerationCommitted,
-            previousWorkersQuiesced,
-            storageActivationPreparing);
+            previousWorkersQuiesced);
     }
 
     public async Task<PendingPackageSessionPublication> BeginPublishAsync(
@@ -271,8 +261,7 @@ internal sealed class PackageSessionPublisher(
         PendingPackageSessionPublication pending,
         CancellationToken cancellationToken = default,
         Func<Task>? candidateGenerationCommitted = null,
-        Func<Task>? previousWorkersQuiesced = null,
-        Func<CancellationToken, Task>? storageActivationPreparing = null)
+        Func<Task>? previousWorkersQuiesced = null)
     {
         using var appFence = pending.AppAdmissionFence;
         var candidate = pending.Candidate;
@@ -282,23 +271,6 @@ internal sealed class PackageSessionPublisher(
             pending.Publication.CandidateGeneration);
         try
         {
-            var previousSession = pending.Publication.PreviousSession;
-            var storageActivationStarted = false;
-            if (!candidate.RequiresPackageStoreCommit
-                && !pending.CandidateStartRequested
-                && previousSession.SharesPersistentWorkspaceWith(candidate.Session))
-            {
-                await QuiescePreviousWorkersAsync(pending.Publication)
-                    .ConfigureAwait(false);
-                if (storageActivationPreparing is not null)
-                {
-                    await storageActivationPreparing(cancellationToken).ConfigureAwait(false);
-                }
-                await candidate.Session.BeginStorageActivationTransactionAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                storageActivationStarted = true;
-            }
-
             await StartCandidateAsync(pending, cancellationToken).ConfigureAwait(false);
             if (candidate.RequiresPackageStoreCommit && !pending.DurablePackageStoreCommitted)
             {
@@ -333,16 +305,6 @@ internal sealed class PackageSessionPublisher(
                     {
                         await previousWorkersQuiesced().ConfigureAwait(false);
                     }
-                    if (!storageActivationStarted)
-                    {
-                        if (storageActivationPreparing is not null)
-                        {
-                            await storageActivationPreparing(cancellationToken).ConfigureAwait(false);
-                        }
-                        await candidate.Session.BeginStorageActivationTransactionAsync(cancellationToken)
-                            .ConfigureAwait(false);
-                        storageActivationStarted = true;
-                    }
                 },
                 cancellationToken);
             var snapshotPublicationStarted = Stopwatch.GetTimestamp();
@@ -368,7 +330,6 @@ internal sealed class PackageSessionPublisher(
                 "Published package session snapshot for generation {SessionGeneration} in {ElapsedMilliseconds} ms",
                 publication.Stamp.SessionGeneration,
                 Stopwatch.GetElapsedTime(snapshotPublicationStarted).TotalMilliseconds);
-            await candidate.Session.CompleteStorageMigrationsAsync(logger).ConfigureAwait(false);
             logger.LogInformation(
                 "Published package session generation {SessionGeneration} with {ActivePackageCount} active package(s) in {ElapsedMilliseconds} ms",
                 publication.Stamp.SessionGeneration,
@@ -387,10 +348,6 @@ internal sealed class PackageSessionPublisher(
                 "Package session publication for generation {SessionGeneration} failed after {ElapsedMilliseconds} ms; starting failure recovery",
                 pending.Publication.CandidateGeneration,
                 Stopwatch.GetElapsedTime(publicationStarted).TotalMilliseconds);
-            if (pending.Publication.Committed)
-            {
-                await candidate.Session.CompleteStorageMigrationsAsync(logger).ConfigureAwait(false);
-            }
             rpcCatalog?.DiscardCandidateSession(candidate.Session);
             if (pending.Publication.Committed)
             {
@@ -442,21 +399,6 @@ internal sealed class PackageSessionPublisher(
                 throw new AggregateException(
                     "Package session publication failed and candidate rollback did not complete cleanly.",
                     failures);
-            }
-            if (exception is PackageStorageRollbackException)
-            {
-                var abandonmentFailure = await AbandonPreviousSessionAsync(
-                    pending.Publication,
-                    [$"Package storage rollback failed during candidate publication: {exception.Message}"],
-                    "package storage rollback failure").ConfigureAwait(false);
-                if (abandonmentFailure is not null)
-                {
-                    throw new AggregateException(
-                        "Package session publication failed, storage rollback was incomplete, and Runtime unavailability cleanup failed.",
-                        exception,
-                        abandonmentFailure);
-                }
-                throw;
             }
             var recoveryFailure = await RecoverOrRestorePreviousSessionAsync(
                 pending.Publication,
@@ -759,8 +701,6 @@ internal sealed class PackageSessionPublisher(
             publication.CandidateGeneration);
         List<Exception>? failures = null;
         var workersQuiesced = false;
-        var callsDrained = false;
-        var disposed = false;
         try
         {
             await session.QuiesceWorkersAsync(
@@ -775,7 +715,6 @@ internal sealed class PackageSessionPublisher(
         try
         {
             await sessions.WaitForDiscardedCandidateDrainAsync(publication);
-            callsDrained = true;
         }
         catch (Exception exception)
         {
@@ -785,29 +724,11 @@ internal sealed class PackageSessionPublisher(
         try
         {
             await session.DisposeAsync(_lifecyclePolicy.PackageWorkerCleanupTimeout);
-            disposed = true;
         }
         catch (Exception exception)
         {
-            logger.LogCritical(exception, "Failed to dispose a rejected candidate session before storage rollback");
+            logger.LogCritical(exception, "Failed to dispose a rejected candidate session");
             (failures ??= []).Add(exception);
-        }
-        if (callsDrained && disposed)
-        {
-            try
-            {
-                await session.RollbackStorageMigrationsAsync(logger);
-            }
-            catch (Exception exception)
-            {
-                logger.LogCritical(exception, "Failed to roll back package storage for a rejected candidate session");
-                (failures ??= []).Add(exception);
-            }
-        }
-        else if (callsDrained)
-        {
-            session.RegisterPostDisposalCleanup(
-                RollbackStorageAfterDisposalAsync(session, "rejected candidate"));
         }
         var rollbackFailureCount = (failures?.Count ?? 0) + (workersQuiesced ? 0 : 1);
         if (rollbackFailureCount == 0)
@@ -884,8 +805,6 @@ internal sealed class PackageSessionPublisher(
                 await previousSession.RebuildQuiescedWorkersAsync(
                     logger,
                     _lifecyclePolicy.PackageWorkerCleanupTimeout).ConfigureAwait(false);
-                await previousSession.BeginStorageActivationTransactionAsync(CancellationToken.None)
-                    .ConfigureAwait(false);
                 if (rpcReadiness is not null)
                 {
                     previousSession.RequiredProviderPlan = rpcReadiness.Plan(previousSession);
@@ -913,7 +832,6 @@ internal sealed class PackageSessionPublisher(
                     generationCommitted: null,
                     cancellationToken: CancellationToken.None).ConfigureAwait(false);
                 previousSession.PublishCommittedRuntimeGeneration(PublishRecovery);
-                await previousSession.CompleteStorageMigrationsAsync(logger).ConfigureAwait(false);
             }
             else
             {
@@ -951,7 +869,6 @@ internal sealed class PackageSessionPublisher(
                 Stopwatch.GetElapsedTime(recoveryStarted).TotalMilliseconds);
             if (publication.RecoveryCommitted)
             {
-                await previousSession.CompleteStorageMigrationsAsync(logger).ConfigureAwait(false);
                 logger.LogError(
                     recoveryFailure,
                     "Recovered package workers became active, but publishing the recovery snapshot did not complete after {ElapsedMilliseconds} ms",
@@ -959,8 +876,6 @@ internal sealed class PackageSessionPublisher(
                 return null;
             }
             rpcCatalog?.DiscardCandidateSession(previousSession);
-            var callsDrained = false;
-            var disposed = false;
             try
             {
                 await previousSession.QuiesceWorkersAsync(
@@ -974,7 +889,6 @@ internal sealed class PackageSessionPublisher(
             try
             {
                 await sessions.WaitForRecoveryPackageCallsAsync(publication).ConfigureAwait(false);
-                callsDrained = true;
             }
             catch (Exception drainFailure)
             {
@@ -984,27 +898,10 @@ internal sealed class PackageSessionPublisher(
             {
                 await previousSession.DisposeAsync(_lifecyclePolicy.PackageWorkerCleanupTimeout)
                     .ConfigureAwait(false);
-                disposed = true;
             }
             catch (Exception cleanupFailure)
             {
                 recoveryFailure = new AggregateException(recoveryFailure, cleanupFailure);
-            }
-            if (callsDrained && disposed)
-            {
-                try
-                {
-                    await previousSession.RollbackStorageMigrationsAsync(logger).ConfigureAwait(false);
-                }
-                catch (Exception rollbackFailure)
-                {
-                    recoveryFailure = new AggregateException(recoveryFailure, rollbackFailure);
-                }
-            }
-            else if (callsDrained)
-            {
-                previousSession.RegisterPostDisposalCleanup(
-                    RollbackStorageAfterDisposalAsync(previousSession, "failed recovery"));
             }
             var unavailableFailure = await AbandonPreviousSessionAfterFailedRecoveryAsync(
                 publication,
@@ -1141,30 +1038,6 @@ internal sealed class PackageSessionPublisher(
                 Stopwatch.GetElapsedTime(abandonmentStarted).TotalMilliseconds);
         }
         return failure;
-    }
-
-    private async Task RollbackStorageAfterDisposalAsync(
-        ActivePackageSession session,
-        string operation)
-    {
-        var rollbackStarted = Stopwatch.GetTimestamp();
-        try
-        {
-            await session.WaitForDisposalCompletionAsync().ConfigureAwait(false);
-            await session.RollbackStorageMigrationsAsync(logger).ConfigureAwait(false);
-            logger.LogInformation(
-                "Completed deferred package storage rollback after {Operation} disposal in {ElapsedMilliseconds} ms",
-                operation,
-                Stopwatch.GetElapsedTime(rollbackStarted).TotalMilliseconds);
-        }
-        catch (Exception exception)
-        {
-            logger.LogCritical(
-                exception,
-                "Deferred package storage rollback failed after {Operation} disposal in {ElapsedMilliseconds} ms",
-                operation,
-                Stopwatch.GetElapsedTime(rollbackStarted).TotalMilliseconds);
-        }
     }
 
     private IReadOnlyList<string> DrainingFaultDiagnostics(

@@ -40,7 +40,7 @@ public sealed partial class DevPackageOwnerLeaseTests
     public async Task UnrelatedOwnerAddRemoveRetainsLiveWorkerAndBirthAuthorityUntilItsActualOwnerReleases()
     {
         var fixture = CreateFixture();
-        var maker = CreateRolePackage(fixture.Paths.RootPath, "startup.counted.package", workerMode: "v1-publication-discovery");
+        var maker = CreateRolePackage(fixture.Paths.RootPath, "startup.counted.package", workerMode: "v2-publication-discovery");
         var target = CreatePackageLayout(fixture.Paths.RootPath, "target", "target.package", "1.0.0").InstallPath;
         const string makerToken = "owner-token-maker-maker-maker-maker";
         const string targetToken = "owner-token-target-target-target-target";

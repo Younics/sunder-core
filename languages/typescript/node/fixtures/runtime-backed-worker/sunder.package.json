@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "sunder.node.runtimebacked",
   "name": "Sunder Runtime-backed Node Worker",
-  "summary": "Runtime-backed Node Worker V1 lifecycle and RPC CI fixture.",
+  "summary": "Runtime-backed Node Worker V2 lifecycle and RPC CI fixture.",
   "version": "1.0.0",
   "workerCapabilities": [],
   "services": { "module": "src/services.ts" },

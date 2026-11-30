@@ -395,7 +395,7 @@ rather than silently omitted.
 
 ### Framework, RID and preview selection
 
-Worker V1 requires `net10.0`. The current single-project build uses that framework
+Worker V2 requires `net10.0`. The current single-project build uses that framework
 for both roles and rejects unsupported frameworks before role compilation. A project
 with `TargetFrameworks` must explicitly select `TargetFramework` for Pack or preview.
 A platform-qualified App framework paired with a separate Worker framework remains

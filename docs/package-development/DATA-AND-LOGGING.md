@@ -122,7 +122,7 @@ termination, emergency security revocation, or expired settlement budgets.
 
 ### Migrating Legacy Keys
 
-Worker V1 runs declared state and secret migrations automatically before activation.
+Worker V2 runs declared state and secret migrations automatically before activation.
 In a canonical single-project package, declare one migration-plan provider:
 
 ```csharp
@@ -181,7 +181,7 @@ return new SunderWorkerOptions(providers)
 };
 ```
 
-`OnBeforeStorageMigrations` receives the exact committed activation and session generation plus read-only `GetStateValueAsync`, `ContainsStateKeyAsync`, and `ListStateKeysAsync` operations. It runs after every process commits but before any declared migration or activation callback. Normal state access, all mutations, settings, files, secrets, and RPC remain unavailable during this barrier.
+`OnBeforeStorageMigrations` receives the exact committed activation and session generation plus read-only `GetStateValueAsync`, `ContainsStateKeyAsync`, and `ListStateKeysAsync` operations. The Host calls it only for Workers with declared state or secret migrations, after generation commit and before any migration or activation callback. Normal state access, all mutations, settings, files, secrets, and RPC remain unavailable during this barrier.
 
 `OpaqueId` extracts the exact non-empty text between the legacy prefix and suffix, then derives the destination with `PackageStorageKeyFactory`. `Exact` handles fixed legacy keys. Rules and matching use ordinal comparison. `DynamicCleanup` is reserved for bounded package-owned key grammars where deleted entities or crash leftovers cannot be enumerated from live metadata. Its key-only resolver must return `NoMatch` for anything outside that grammar, `Delete` for recognized obsolete entries, or `Rewrite` for a current destination.
 
@@ -193,11 +193,11 @@ Use `RoleLocalWorkspace` only when an API needs a real local path:
 var databasePath = context.Storage.RoleLocalWorkspace.GetLocalPath("db/items.sqlite");
 ```
 
-App and Runtime workspace roots are different. A Runtime worker receives one stable workspace capability during configuration, but its root and path resolution remain unavailable until activation; first resolve paths from `OnActivated`, `ISunderWorkerLifecycleService.ActivateAsync`, or later active work. The Host binds the canonical root through the private Worker control plane only after the previous generation has stopped and rollback snapshots exist. The root persists, but the capability belongs to the current activation and package code must not dispose it. A returned path is lexical authorization only; packages remain responsible for links they create or pass to third-party filesystem APIs.
+App and Runtime workspace roots are different. A Runtime worker receives one stable workspace capability during configuration, but its root and path resolution remain unavailable until activation; first resolve paths from `OnActivated`, `ISunderWorkerLifecycleService.ActivateAsync`, or later active work. The Host binds the canonical root through the private Worker control plane after retiring calls drain and the previous writer stops. The same files remain in place across restarts, including after failed activation. The capability belongs to the current activation and package code must not dispose it. A returned path is lexical authorization only; packages remain responsible for links they create or pass to third-party filesystem APIs.
 
 ## Settings
 
-Worker V1 advertises at most one schema through its immutable options:
+Worker V2 advertises at most one schema through its immutable options:
 
 ```csharp
 return new SunderWorkerOptions(providers)
@@ -268,7 +268,7 @@ await context.Logging.Events.InformationAsync(
     cancellationToken);
 ```
 
-Runtime writes separate daily `runtime-YYYY-MM-DD.log` and `events-YYYY-MM-DD.log` files and retains seven days by default. Logging is thread-safe and best effort: an I/O failure disables that writer rather than failing package activation or execution. Worker V1 routes both logging APIs through a dedicated bounded Host-call lane, drains lifecycle logs before shutdown acknowledgement, and bounds each entry to 64 scalar attributes and five exception entries. Packages should still avoid high-volume loops.
+Runtime writes separate daily `runtime-YYYY-MM-DD.log` and `events-YYYY-MM-DD.log` files and retains seven days by default. Logging is thread-safe and best effort: an I/O failure disables that writer rather than failing package activation or execution. Worker V2 routes both logging APIs through a dedicated bounded Host-call lane, drains lifecycle logs before shutdown acknowledgement, and bounds each entry to 64 scalar attributes and five exception entries. Packages should still avoid high-volume loops.
 
 Runtime structured attribute values are redacted when the attribute key contains a normalized sensitive fragment such as `apikey`, `authorization`, `cookie`, `password`, `refresh`, `secret`, or `token`. This heuristic does not sanitize messages, exception text/stack traces, event names, categories, or unknown sensitive keys. Never rely on it as a secret boundary.
 

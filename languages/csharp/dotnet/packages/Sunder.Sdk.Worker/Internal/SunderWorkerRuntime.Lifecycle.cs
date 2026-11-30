@@ -515,8 +515,10 @@ internal sealed partial class SunderWorkerRuntime
         var workspaceRootPath = WorkerJson.RequiredString(root, "workspaceRootPath", 4096);
         lock (Gate)
         {
-            if (_phase != RuntimePhase.StorageMigrationsPrepared
-                || _sessionGeneration != sessionGeneration)
+            var ready = _phase == RuntimePhase.StorageMigrationsPrepared
+                || _phase == RuntimePhase.Committed && Configuration.StateMigrations.Count == 0
+                                                    && Configuration.SecretMigrations.Count == 0;
+            if (!ready || _sessionGeneration != sessionGeneration)
             {
                 throw new WorkerProtocolException("host.activate is duplicate or out of order.");
             }

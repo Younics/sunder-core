@@ -166,6 +166,7 @@ type public sealed class Sunder.Runtime.Contracts.DevPackageOwnerReleaseResult :
 type public sealed class Sunder.Runtime.Contracts.DevPackageOwnerReleaseStageRequest : System.IEquatable<Sunder.Runtime.Contracts.DevPackageOwnerReleaseStageRequest>
   method public .ctor(System.Guid RuntimeInstanceId, System.String OwnerToken, System.Int64 Revision, System.String MutationId)
   property System.Int64 Revision { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<System.Guid> AwaitingAppActivations { public get; public init; }
   property System.Guid RuntimeInstanceId { public get; public init; }
   property System.String MutationId { public get; public init; }
   property System.String OwnerToken { public get; public init; }
@@ -2447,6 +2448,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
   field public const System.String DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1"
+  field public const System.String DevPackageOwnerReleasePreflightV1 = "dev-package-owner-release-preflight.v1"
   field public const System.String OfficialRuntimeDownloadsV1 = "official-runtime-downloads.v1"
   field public const System.String PackageInstallResumptionV1 = "package-install-resumption.v1"
   field public const System.String PackageRuntimeRecoveryV1 = "package-runtime-recovery.v1"

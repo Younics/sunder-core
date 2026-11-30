@@ -453,7 +453,9 @@ class WorkerRuntime {
     only(root, "type", "sessionGeneration", "workspaceRootPath");
     const sessionGeneration = integerValue(root, "sessionGeneration");
     const workspaceRootPath = stringValue(root, "workspaceRootPath", 4096);
-    if (this.#phase !== "storage-migrations-prepared" || sessionGeneration !== this.#sessionGeneration) {
+    const prepared = this.#phase === "storage-migrations-prepared"
+      || (this.#phase === "committed" && !this.#options!.stateMigrations.length && !this.#options!.secretMigrations.length);
+    if (!prepared || sessionGeneration !== this.#sessionGeneration) {
       throw new ProtocolError("host.activate is duplicate or out of order.");
     }
     this.#environment.workspace.bind(workspaceRootPath, [
@@ -2564,7 +2566,7 @@ function captureEnvironment(): WorkerEnvironment {
   const identities = [content.rootPath, temporary.rootPath]
     .map((path) => process.platform === "win32" ? path.toLowerCase() : path);
   if (new Set(identities).size !== identities.length) {
-    throw new Error("Worker V1 content and temporary roots must be distinct.");
+    throw new Error("Worker V2 content and temporary roots must be distinct.");
   }
   return Object.freeze({
     protocol,
@@ -2654,7 +2656,7 @@ function bindableLocalPath(): BindableWorkerLocalPath {
       }
       const identity = process.platform === "win32" ? canonicalPath.toLowerCase() : canonicalPath;
       if (excludedRoots.some((path) => (process.platform === "win32" ? path.toLowerCase() : path) === identity)) {
-        throw new ProtocolError("Worker V1 content, temporary, and persistent workspace roots must be distinct.");
+        throw new ProtocolError("Worker V2 content, temporary, and persistent workspace roots must be distinct.");
       }
       boundRoot = canonicalPath;
     },
@@ -3858,7 +3860,7 @@ function resourceProfile(value: JsonValue | undefined, expectedHash: string): Wo
     || profile.objectMembers <= 0 || profile.objectMembers > 131_072
     || profile.inlineDecodedBytes <= 0 || profile.inlineDecodedBytes > 8 * 1024 * 1024
     || profile.contentReferenceBytes <= 0 || profile.contentReferenceBytes > 512 * 1024 * 1024) {
-    throw new ProtocolError("Host resourceProfile exceeds Worker V1 protocol ceilings.");
+    throw new ProtocolError("Host resourceProfile exceeds Worker V2 protocol ceilings.");
   }
   const normalized: WorkerResourceProfile = Object.freeze({ ...profile, version: 1 });
   const actualHash = computeWorkerResourceProfileHash(normalized);

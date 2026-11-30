@@ -241,7 +241,7 @@ internal static class PackageTargetValidator
 
         RequireRuntimeCapability(target, seen, SunderPackageFormat.ExecutionRuntimeV1Capability, errors, prefix);
         RequireRuntimeCapability(target, seen, SunderPackageFormat.RpcV1Capability, errors, prefix);
-        RequireRuntimeCapability(target, seen, SunderPackageFormat.WorkerProtocolV1Capability, errors, prefix);
+        RequireRuntimeCapability(target, seen, SunderPackageFormat.WorkerProtocolV2Capability, errors, prefix);
         foreach (var capability in seen.Where(static capability =>
                      capability.StartsWith("rpc.", StringComparison.Ordinal)
                      && capability != SunderPackageFormat.RpcV1Capability
@@ -254,7 +254,7 @@ internal static class PackageTargetValidator
         }
         foreach (var capability in seen.Where(static capability =>
                      capability.StartsWith("worker-protocol.", StringComparison.Ordinal)
-                     && capability != SunderPackageFormat.WorkerProtocolV1Capability))
+                     && capability != SunderPackageFormat.WorkerProtocolV2Capability))
         {
             errors.Add(
                 $"{prefix} Runtime target '{DisplayKey(target)}' cannot require unsupported worker protocol capability '{capability}'.");

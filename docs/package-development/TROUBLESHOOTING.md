@@ -75,9 +75,9 @@ An App package runs in-process, so a UI-thread deadlock, infinite loop, native c
 
 ### Runtime Package Is Restarting
 
-An exact Worker V1 activation fault disables that activation, retires its endpoints, and schedules a bounded package-only restart. Runtime waits 250 ms, 500 ms, 1 second, 2 seconds, and 4 seconds across failures in a rolling one-minute window; the sixth failure suspends recovery. Healthy package workers and endpoint identities remain in place, but calls from the retired session generation terminate and stream clients must reconnect. Old endpoints stay stale, so clients must rediscover the recovered provider rather than retrying an old endpoint. Runtime and App publish restart, success, and suspension notifications automatically.
+An exact Worker V2 activation fault disables that activation, retires its endpoints, and schedules a bounded package-only restart. Runtime waits 250 ms, 500 ms, 1 second, 2 seconds, and 4 seconds across failures in a rolling one-minute window; the sixth failure suspends recovery. Healthy package workers and endpoint identities remain in place, but calls from the retired session generation terminate and stream clients must reconnect. Old endpoints stay stale, so clients must rediscover the recovered provider rather than retrying an old endpoint. Runtime and App publish restart, success, and suspension notifications automatically.
 
-If worker cleanup, authority drain, or storage rollback cannot be proven safe, Runtime does not overlap another worker with the quarantined activation. A storage-integrity rollback failure fences Runtime lifecycle operations and requests a supervised Runtime restart.
+If Worker cleanup or authority drain cannot be proven, Runtime withholds ownership from a replacement. When a replacement starts, it opens the same workspace; package-owned durable operations must tolerate interruption and retry.
 
 ### Theme Resource Is Missing
 

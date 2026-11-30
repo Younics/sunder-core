@@ -140,8 +140,8 @@ internal interface ICliRuntimeSystemClient : ICliRuntimeClientRole
 internal interface ICliRuntimeResetClient : ICliRuntimeClientRole
 {
     Task<RuntimeResetChallengeResponse> PrepareResetAsync(CancellationToken token);
-    Task<RuntimeV1ResetResult> DrainAndResetLocalStateAsync(RuntimeResetChallengeResponse challenge, CancellationToken token);
-    Task<RuntimeV1ResetResult> DrainAndResetStartupCacheAsync(RuntimeResetChallengeResponse challenge, CancellationToken token);
+    Task<RuntimeResetResult> DrainAndResetLocalStateAsync(RuntimeResetChallengeResponse challenge, CancellationToken token);
+    Task<RuntimeResetResult> DrainAndResetStartupCacheAsync(RuntimeResetChallengeResponse challenge, CancellationToken token);
 }
 
 internal interface ICliRuntimePackageClient : ICliRuntimeClientRole
@@ -284,11 +284,11 @@ internal sealed class CliRuntimeClient : ICliRuntimeClient
 
     public Task<SystemStatusResponse> GetSystemStatusAsync(CancellationToken token) => _client.GetSystemStatusAsync(token);
     public Task<RuntimeResetChallengeResponse> PrepareResetAsync(CancellationToken token) => _client.PrepareResetAsync(token);
-    public Task<RuntimeV1ResetResult> DrainAndResetLocalStateAsync(
+    public Task<RuntimeResetResult> DrainAndResetLocalStateAsync(
         RuntimeResetChallengeResponse challenge,
         CancellationToken token)
         => _client.DrainAndResetLocalStateAsync(challenge, _resetLeaseWait, token);
-    public Task<RuntimeV1ResetResult> DrainAndResetStartupCacheAsync(
+    public Task<RuntimeResetResult> DrainAndResetStartupCacheAsync(
         RuntimeResetChallengeResponse challenge,
         CancellationToken token)
         => _client.DrainAndResetStartupCacheAsync(challenge, _resetLeaseWait, token);

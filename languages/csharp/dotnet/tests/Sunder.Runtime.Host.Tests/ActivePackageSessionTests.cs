@@ -4,6 +4,7 @@ using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
+using Sunder.Runtime.LocalState;
 using Sunder.Sdk.Abstractions;
 using Sunder.Runtime.Host.Infrastructure.Storage;
 using Xunit;
@@ -1656,7 +1657,7 @@ public sealed class ActivePackageSessionTests
     }
 
     [Fact]
-    public async Task PackageSessionPublisher_ActivationFailureRollsBackStateSettingsSecretsAndJournalsAcrossPackages()
+    public async Task PackageSessionPublisher_ActivationFailureKeepsOwnedWritesAndPerPackageMigrationCompletions()
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-migration-transaction-tests", Guid.NewGuid().ToString("N"));
         var dataRoot = Path.Combine(root, "package-data");
@@ -1697,10 +1698,10 @@ public sealed class ActivePackageSessionTests
 
             Assert.Equal(0, owner.Generation);
             Assert.Empty(owner.GetSnapshot().ActivePackages);
-            await AssertLegacyStorageAsync(firstContext, "first");
-            await AssertLegacyStorageAsync(secondContext, "second");
-            Assert.False(await firstContext.MigrationJournal.IsCompletedAsync(statePlan));
-            Assert.False(await firstContext.MigrationJournal.IsCompletedAsync(secretPlan));
+            await AssertMigratedStorageAsync(firstContext, "first");
+            await AssertMigratedStorageAsync(secondContext, "second");
+            Assert.True(await firstContext.MigrationJournal.IsCompletedAsync(statePlan));
+            Assert.True(await firstContext.MigrationJournal.IsCompletedAsync(secretPlan));
             Assert.False(await secondContext.MigrationJournal.IsCompletedAsync(statePlan));
             Assert.False(await secondContext.MigrationJournal.IsCompletedAsync(secretPlan));
 
@@ -1737,47 +1738,17 @@ public sealed class ActivePackageSessionTests
     }
 
     [Fact]
-    public async Task PackageStorageActivationTransaction_FileSnapshotFailureRestoresWorkspace()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "sunder-storage-snapshot-tests", Guid.NewGuid().ToString("N"));
-        var workspace = Path.Combine(root, "package-data", "workspace");
-        Directory.CreateDirectory(workspace);
-        var baselinePath = Path.Combine(workspace, "baseline.txt");
-        await File.WriteAllTextAsync(baselinePath, "stable");
-        var package = CreateWorkspacePackage(
-                root,
-                "1.0.0",
-                new WorkspaceProbeWorker(new WorkspaceActivationProbe(workspace), candidate: true))
-            with
-            {
-                FileStore = new UnsupportedPackageFileStore(),
-            };
-        try
-        {
-            await package.SecretsStore.SetSecretAsync("preserved.secret", "preserved-value");
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                PackageStorageActivationTransaction.BeginAsync([package], CancellationToken.None));
-
-            Assert.Equal("stable", await File.ReadAllTextAsync(baselinePath));
-            Assert.Equal(
-                "preserved-value",
-                await package.SecretsStore.GetSecretAsync("preserved.secret"));
-            Assert.Empty(WorkspaceActivationBackups(workspace));
-        }
-        finally
-        {
-            TryDeleteDirectory(root);
-        }
-    }
-
-    [Fact]
-    public async Task PackageSessionPublisher_SharedWorkspaceFailureRestoresWorkspaceAndRebuildsPreviousGeneration()
+    public async Task PackageSessionPublisher_OwnedFailurePreservesWorkspaceAndRestartsPreviousVersion()
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-workspace-recovery-tests", Guid.NewGuid().ToString("N"));
         var workspace = Path.Combine(root, "package-data", "workspace");
-        Directory.CreateDirectory(workspace);
+        RuntimeOwnedFileSystem.CreateDirectory(workspace);
         var baselinePath = Path.Combine(workspace, "baseline.txt");
-        await File.WriteAllTextAsync(baselinePath, "stable");
+        using (var baseline = RuntimeOwnedFileSystem.CreateFile(baselinePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.None))
+        {
+            baseline.Write("stable"u8);
+        }
+        var baselineIdentity = RuntimeOwnedFileSystem.GetMutableRegularFileIdentity(workspace, baselinePath);
         var probe = new WorkspaceActivationProbe(workspace);
         var owner = new RuntimeSessionOwner(
             NullLogger<RuntimeSessionOwner>.Instance,
@@ -1812,6 +1783,7 @@ public sealed class ActivePackageSessionTests
                 expectedGeneration: 0,
                 CancellationToken.None);
 
+            Assert.Equal(baselineIdentity, RuntimeOwnedFileSystem.GetMutableRegularFileIdentity(workspace, baselinePath));
             await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(
                 candidateSession,
                 owner.Sources.Snapshot(),
@@ -1826,8 +1798,9 @@ public sealed class ActivePackageSessionTests
             Assert.Equal(1, probe.CandidateStartCount);
             Assert.Equal(1, probe.CandidateStopCount);
             Assert.Equal(2, probe.RecoveredLeaseGeneration);
+            Assert.Equal(baselineIdentity, RuntimeOwnedFileSystem.GetMutableRegularFileIdentity(workspace, baselinePath));
             Assert.Equal("stable", await File.ReadAllTextAsync(baselinePath));
-            Assert.False(File.Exists(Path.Combine(workspace, "candidate.txt")));
+            Assert.True(File.Exists(Path.Combine(workspace, "candidate.txt")));
             Assert.Empty(WorkspaceActivationBackups(workspace));
             Assert.Equal(2, owner.Generation);
             Assert.Equal("workspace.package", Assert.Single(owner.GetSnapshot().ActivePackages).PackageId);
@@ -1846,7 +1819,7 @@ public sealed class ActivePackageSessionTests
     }
 
     [Fact]
-    public async Task PackageSessionPublisher_SharedWorkspaceRollbackWaitsForPostStartCandidateExit()
+    public async Task PackageSessionPublisher_SharedWorkspaceHandoffWaitsForRejectedOwnerExit()
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-workspace-recovery-tests", Guid.NewGuid().ToString("N"));
         var workspace = Path.Combine(root, "package-data", "workspace");
@@ -1883,9 +1856,7 @@ public sealed class ActivePackageSessionTests
             "2.0.0",
             new WorkspaceProbeWorker(
                 probe,
-                candidate: true,
-                failOnStart: false,
-                failOnCommit: true)));
+                candidate: true)));
         try
         {
             await publisher.PublishAsync(
@@ -1919,7 +1890,7 @@ public sealed class ActivePackageSessionTests
             Assert.Equal(1, probe.PreviousStopCount);
             Assert.Equal(1, probe.CandidateStopCount);
             Assert.Equal("stable", await File.ReadAllTextAsync(baselinePath));
-            Assert.False(File.Exists(Path.Combine(workspace, "candidate.txt")));
+            Assert.True(File.Exists(Path.Combine(workspace, "candidate.txt")));
             Assert.Empty(WorkspaceActivationBackups(workspace));
             using var lease = owner.State.AcquireLease();
             Assert.Same(previousSession, lease.Session);
@@ -1990,7 +1961,7 @@ public sealed class ActivePackageSessionTests
             Assert.Equal(2, probe.PreviousDisposeCount);
             Assert.Equal(1, probe.CandidateDisposeCount);
             Assert.Equal("stable", await File.ReadAllTextAsync(baselinePath));
-            Assert.False(File.Exists(Path.Combine(workspace, "candidate.txt")));
+            Assert.True(File.Exists(Path.Combine(workspace, "candidate.txt")));
             Assert.Empty(WorkspaceActivationBackups(workspace));
             Assert.Equal(2, owner.Generation);
             Assert.Empty(owner.GetSnapshot().ActivePackages);
@@ -3167,20 +3138,6 @@ public sealed class ActivePackageSessionTests
         await context.Storage.Files.WriteAsync("legacy.file", System.Text.Encoding.UTF8.GetBytes(value + "-file"));
     }
 
-    private static async Task AssertLegacyStorageAsync(RuntimePackageDataResources context, string value)
-    {
-        Assert.Equal(value + "-state", await context.Storage.State.GetValueAsync("legacy.state"));
-        Assert.Null(await context.Storage.State.GetValueAsync("current.state"));
-        Assert.Equal(value + "-setting", await context.Storage.SettingsStore.GetValueAsync("legacy.setting"));
-        Assert.Null(await context.Storage.SettingsStore.GetValueAsync("current.setting"));
-        Assert.Equal(value + "-secret", await context.Secrets.GetSecretAsync("legacy.secret"));
-        Assert.Null(await context.Secrets.GetSecretAsync("current.secret"));
-        Assert.Equal(
-            value + "-file",
-            System.Text.Encoding.UTF8.GetString((await context.Storage.Files.ReadAsync("legacy.file"))!));
-        Assert.Null(await context.Storage.Files.ReadAsync("current.file"));
-    }
-
     private static async Task AssertMigratedStorageAsync(RuntimePackageDataResources context, string value)
     {
         Assert.Null(await context.Storage.State.GetValueAsync("legacy.state"));
@@ -3390,22 +3347,8 @@ public sealed class ActivePackageSessionTests
             CancellationToken cancellationToken = default)
         {
             _generation = generation;
-            return Task.CompletedTask;
-        }
-
-        public override Task PrepareStorageMigrationsAsync(
-            RuntimePackageGeneration generation,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Assert.Equal(_generation, generation);
-            Assert.Throws<RuntimeUnavailableException>(() => sessions.AcquireLease());
-            using var activationLease = sessions.AcquirePackageActivationLease(
-                "process.package",
-                generation);
             Prepared = true;
-            ObservedGeneration = activationLease.Generation;
-            ObservedProviderCount = catalog.GetSnapshot().Providers.Count;
+            Assert.Throws<RuntimeUnavailableException>(() => sessions.AcquireLease());
             return Task.CompletedTask;
         }
 
@@ -3413,6 +3356,10 @@ public sealed class ActivePackageSessionTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Assert.True(Prepared);
+            Assert.Throws<RuntimeUnavailableException>(() => sessions.AcquireLease());
+            using var activationLease = sessions.AcquirePackageActivationLease("process.package", _generation!);
+            ObservedGeneration = activationLease.Generation;
+            ObservedProviderCount = catalog.GetSnapshot().Providers.Count;
             Assert.Empty(catalog.GetSnapshot().Providers);
             Activated = true;
             return Task.CompletedTask;
@@ -3478,8 +3425,6 @@ public sealed class ActivePackageSessionTests
 
     private sealed class BarrierObservingProcessParticipant(ProcessPreparationBarrier barrier) : TestRuntimePackageWorker
     {
-        private RuntimePackageGeneration? _generation;
-
         public bool Activated { get; private set; }
 
         public override Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -3491,16 +3436,6 @@ public sealed class ActivePackageSessionTests
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _generation = generation;
-            return Task.CompletedTask;
-        }
-
-        public override Task PrepareStorageMigrationsAsync(
-            RuntimePackageGeneration generation,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Assert.Equal(_generation, generation);
             barrier.Prepared();
             return Task.CompletedTask;
         }
@@ -3816,21 +3751,6 @@ public sealed class ActivePackageSessionTests
         }
     }
 
-    private sealed class UnsupportedPackageFileStore : IPackageFileStore
-    {
-        public Task<byte[]?> ReadAsync(string relativePath, CancellationToken cancellationToken = default)
-            => Task.FromResult<byte[]?>(null);
-
-        public Task WriteAsync(
-            string relativePath,
-            ReadOnlyMemory<byte> contents,
-            CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task DeleteAsync(string relativePath, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-    }
-
     private sealed class WorkspaceActivationProbe(string workspacePath)
     {
         private readonly object _gate = new();
@@ -3919,9 +3839,7 @@ public sealed class ActivePackageSessionTests
     private sealed class WorkspaceProbeWorker(
         WorkspaceActivationProbe probe,
         bool candidate,
-        PackageSessionState? sessions = null,
-        bool failOnStart = true,
-        bool failOnCommit = false) : TestRuntimePackageWorker
+        PackageSessionState? sessions = null) : TestRuntimePackageWorker
     {
         private readonly TaskCompletionSource _completion = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -3931,37 +3849,24 @@ public sealed class ActivePackageSessionTests
 
         public override string WorkspaceRootPath => probe.WorkspacePath;
 
-        public override Task StartAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            probe.Start(candidate);
-            if (candidate)
-            {
-                File.WriteAllText(Path.Combine(probe.WorkspacePath, "candidate.txt"), "candidate");
-                if (failOnStart)
-                {
-                    throw new InvalidOperationException("Candidate workspace startup failed.");
-                }
-            }
-            return Task.CompletedTask;
-        }
-
         public override Task CommitGenerationAsync(
             RuntimePackageGeneration generation,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             _generation = generation;
-            if (candidate && failOnCommit)
-            {
-                throw new InvalidOperationException("Candidate workspace generation commit failed.");
-            }
             return Task.CompletedTask;
         }
 
         public override Task ActivateGenerationAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            probe.Start(candidate);
+            if (candidate)
+            {
+                File.WriteAllText(Path.Combine(probe.WorkspacePath, "candidate.txt"), "candidate");
+                throw new InvalidOperationException("Candidate failed after taking ownership.");
+            }
             if (!candidate && probe.PreviousStartCount > 1 && sessions is not null)
             {
                 using var lease = sessions.AcquirePackageActivationLease(

@@ -102,7 +102,7 @@ public sealed class PackageBuildManifestTests
         task.SdkCapabilities =
         [
             new MSBuildTaskItem(SunderSdkCapabilities.CallbacksV1),
-            new MSBuildTaskItem("worker-protocol.v1"),
+            new MSBuildTaskItem("worker-protocol.v2"),
         ];
         task.ReferencePaths =
         [

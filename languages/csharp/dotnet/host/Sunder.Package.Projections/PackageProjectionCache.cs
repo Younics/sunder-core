@@ -26,7 +26,7 @@ public sealed class PackageProjectionCache
         string? executionRuntimeLeaseRootPath = null)
     {
         _layout = new PackageProjectionLayout(
-            runtimeStateRootPath ?? RuntimeLocalState.GetV1RootPath(),
+            runtimeStateRootPath ?? RuntimeLocalState.GetRootPath(),
             executionRuntimeLeaseRootPath);
         _options = options ?? new PackageProjectionCacheOptions();
         _processes = processes ?? new SystemPackageProjectionProcessIdentityProvider();

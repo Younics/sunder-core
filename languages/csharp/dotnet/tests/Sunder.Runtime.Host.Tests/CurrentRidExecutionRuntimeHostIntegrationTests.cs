@@ -359,7 +359,7 @@ public sealed class CurrentRidNodeRuntimeHostIntegrationTests(
 
 internal static class CurrentRidRuntimeHostTestSupport
 {
-    private const string PackageDataValue = "shared Worker V1 package data";
+    private const string PackageDataValue = "shared Worker V2 package data";
 
     public static RuntimePackageSessionTestHost CreateHost(
         RuntimePackagePaths paths,
@@ -410,7 +410,7 @@ internal static class CurrentRidRuntimeHostTestSupport
             "bin", ResolveConfiguration(), "net10.0",
             PackageTargetSelection.GetCurrentRuntimeIdentifier(),
             "sunder-dev");
-        Assert.True(Directory.Exists(path), $"Thin .NET Worker V1 package does not exist: {path}");
+        Assert.True(Directory.Exists(path), $"Thin .NET Worker V2 package does not exist: {path}");
         return path;
     }
 
@@ -438,7 +438,7 @@ internal static class CurrentRidRuntimeHostTestSupport
             nodeRoot,
             TimeSpan.FromMinutes(2));
         var output = Path.Combine(projectRoot, "dist", "sunder-dev");
-        Assert.True(Directory.Exists(output), $"Thin Node Worker V1 package was not generated: {output}");
+        Assert.True(Directory.Exists(output), $"Thin Node Worker V2 package was not generated: {output}");
         return new(nodeRoot, output);
     }
 
@@ -452,7 +452,7 @@ internal static class CurrentRidRuntimeHostTestSupport
         CopyDirectory(sourceRoot, destinationRoot);
         var manifestPath = Path.Combine(destinationRoot, "manifest", "sunder-package.json");
         var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))?.AsObject()
-                       ?? throw new InvalidDataException("Thin Worker V1 package manifest was empty.");
+                       ?? throw new InvalidDataException("Thin Worker V2 package manifest was empty.");
         var originalId = manifest["id"]!.GetValue<string>();
         foreach (var bundle in manifest["contractBundles"]?.AsArray() ?? new JsonArray())
         {

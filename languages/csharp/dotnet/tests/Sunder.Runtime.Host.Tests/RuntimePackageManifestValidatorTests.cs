@@ -24,17 +24,17 @@ public sealed class RuntimePackageManifestValidatorTests
 
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("old.package", RuntimeTargetKey, CreateTarget(), profiles));
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("new.package", RuntimeTargetKey,
-            CreateTarget(sdkVersion: "2.3.1", capabilities: ["worker-protocol.v1", "future.v1"]), profiles));
+            CreateTarget(sdkVersion: "2.3.1", capabilities: ["worker-protocol.v2", "future.v1"]), profiles));
         Assert.NotEmpty(SunderSdkCompatibilityProfile.Validate("mixed.package", RuntimeTargetKey,
-            CreateTarget(capabilities: ["worker-protocol.v1", "future.v1"]), profiles));
-        var split = current with { HostCapabilities = new HashSet<string> { "worker-protocol.v1", "future.v1" } };
+            CreateTarget(capabilities: ["worker-protocol.v2", "future.v1"]), profiles));
+        var split = current with { HostCapabilities = new HashSet<string> { "worker-protocol.v2", "future.v1" } };
         Assert.NotEmpty(SunderSdkCompatibilityProfile.Validate("split.package", RuntimeTargetKey,
-            CreateTarget(capabilities: ["worker-protocol.v1", "rpc.v1", "future.v1"]), [current, split]));
+            CreateTarget(capabilities: ["worker-protocol.v2", "rpc.v1", "future.v1"]), [current, split]));
         // Retirement is explicit: removing the old profile stops admitting its
         // targets; it does not reinterpret them as the newer SDK line.
         Assert.NotEmpty(SunderSdkCompatibilityProfile.Validate("retired.package", RuntimeTargetKey, CreateTarget(), [next]));
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("current.package", RuntimeTargetKey,
-            CreateTarget(sdkVersion: "2.3.1", capabilities: ["worker-protocol.v1", "future.v1"]), [next]));
+            CreateTarget(sdkVersion: "2.3.1", capabilities: ["worker-protocol.v2", "future.v1"]), [next]));
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed class RuntimePackageManifestValidatorTests
         {
             HostCapabilities = current.HostCapabilities.Where(value => value != SunderSdkCapabilities.RpcConsumerRequirementsV1).ToHashSet(StringComparer.Ordinal),
         };
-        var target = CreateTarget(capabilities: ["worker-protocol.v1", SunderSdkCapabilities.RpcConsumerRequirementsV1]);
+        var target = CreateTarget(capabilities: ["worker-protocol.v2", SunderSdkCapabilities.RpcConsumerRequirementsV1]);
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("consumer.package", RuntimeTargetKey, target, [current]));
         Assert.NotEmpty(SunderSdkCompatibilityProfile.Validate("consumer.package", RuntimeTargetKey, target, [older]));
     }
@@ -104,7 +104,7 @@ public sealed class RuntimePackageManifestValidatorTests
             RuntimeTargetKey,
             CreateTarget(capabilities:
             [
-                "worker-protocol.v1",
+                "worker-protocol.v2",
                 SunderSdkCapabilities.RpcV1,
             ]));
 
@@ -122,7 +122,7 @@ public sealed class RuntimePackageManifestValidatorTests
         var errors = SunderSdkCompatibilityProfile.Validate(
             "test.package",
             RuntimeTargetKey,
-            CreateTarget(capabilities: ["worker-protocol.v1", capability]));
+            CreateTarget(capabilities: ["worker-protocol.v2", capability]));
 
         Assert.Contains(errors, error => error.Contains($"Host capability '{capability}'", StringComparison.Ordinal));
     }
@@ -145,7 +145,7 @@ public sealed class RuntimePackageManifestValidatorTests
                     SunderSdkCapabilities.SecretsV1,
                     SunderSdkCapabilities.LoggingV1,
                     SunderSdkCapabilities.RpcV1,
-                    SunderWorkerProtocol.V1Capability,
+                    SunderWorkerProtocol.V2Capability,
                 ]));
 
         Assert.Empty(errors);
@@ -171,7 +171,7 @@ public sealed class RuntimePackageManifestValidatorTests
                 CreateTarget(
                     capabilities:
                     [
-                        SunderWorkerProtocol.V1Capability,
+                        SunderWorkerProtocol.V2Capability,
                         capability,
                     ]));
 
@@ -182,14 +182,14 @@ public sealed class RuntimePackageManifestValidatorTests
     }
 
     [Fact]
-    public void Validate_WhenManagedTargetRequiresWorkerProtocolV1_RejectsBeforeActivation()
+    public void Validate_WhenManagedTargetRequiresWorkerProtocolV2_RejectsBeforeActivation()
     {
         var errors = SunderSdkCompatibilityProfile.Validate(
             "test.package",
             RuntimeTargetKey,
             CreateTarget(
                 kind: "dotnet",
-                capabilities: ["worker-protocol.v1"]));
+                capabilities: ["worker-protocol.v2"]));
 
         Assert.Contains(errors, error => error.Contains("no supported SDK/protocol profile", StringComparison.Ordinal));
     }
@@ -478,7 +478,7 @@ public sealed class RuntimePackageManifestValidatorTests
             SdkVersion = sdkVersion,
             AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
             RequiredHostCapabilities = capabilities ?? (role == SunderPackageFormat.RuntimeHostRole
-                ? ["core.v1", "rpc.v1", "worker-protocol.v1"]
+                ? ["core.v1", "rpc.v1", "worker-protocol.v2"]
                 : ["app-bridge.v1", "core.v1"]),
         };
 

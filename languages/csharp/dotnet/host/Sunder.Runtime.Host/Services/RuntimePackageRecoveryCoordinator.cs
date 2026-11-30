@@ -65,8 +65,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
     private readonly ILogger<RuntimePackageRecoveryCoordinator> _logger;
     private readonly Func<string, TimeSpan, CancellationToken, Task> _delayAsync;
     private readonly Func<CancellationToken, Task>? _beforeRecoverySuccess;
-    private readonly Func<PackageStorageActivationTransaction, Task> _rollbackAsync;
-    private readonly Action? _requestHostStop;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly CancellationTokenRegistration _hostStoppingRegistration;
     private readonly object _stateGate = new();
@@ -77,7 +75,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
     private readonly Queue<RecoveryHistoryKey> _failureHistoryOrder = [];
     private readonly List<QuarantinedRecovery> _quarantinedRecoveries = [];
     private Task _readerTask = Task.CompletedTask;
-    private int _integrityFailureSignaled;
     private bool _started;
     private bool _disposed;
 
@@ -104,9 +101,7 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             logger,
             (_, delay, cancellationToken) => Task.Delay(delay, timeProvider, cancellationToken),
             hostLifetime?.ApplicationStopping ?? CancellationToken.None,
-            beforeRecoverySuccess: null,
-            rollbackAsync: null,
-            requestHostStop: hostLifetime is null ? null : hostLifetime.StopApplication)
+            beforeRecoverySuccess: null)
     {
     }
 
@@ -122,9 +117,7 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
         ILogger<RuntimePackageRecoveryCoordinator> logger,
         Func<string, TimeSpan, CancellationToken, Task> delayAsync,
         CancellationToken hostStopping = default,
-        Func<CancellationToken, Task>? beforeRecoverySuccess = null,
-        Func<PackageStorageActivationTransaction, Task>? rollbackAsync = null,
-        Action? requestHostStop = null)
+        Func<CancellationToken, Task>? beforeRecoverySuccess = null)
     {
         _queue = queue;
         _sessions = sessions;
@@ -137,8 +130,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
         _logger = logger;
         _delayAsync = delayAsync;
         _beforeRecoverySuccess = beforeRecoverySuccess;
-        _rollbackAsync = rollbackAsync ?? (storage => storage.RollbackAsync(_logger));
-        _requestHostStop = requestHostStop;
         _hostStoppingRegistration = hostStopping.Register(static state =>
             ((CancellationTokenSource)state!).Cancel(), _shutdown);
     }
@@ -362,7 +353,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
         CancellationToken operationToken)
     {
         ActiveLoadedPackage? replacement = null;
-        PackageStorageActivationTransaction? storage = null;
         try
         {
             operationToken.ThrowIfCancellationRequested();
@@ -381,19 +371,14 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                 _sessions.Generation,
                 request.PackageId,
                 success: null,
-                $"Restarting package '{request.PackageId}' after its Worker V1 activation failed.");
+                $"Restarting package '{request.PackageId}' after its Worker V2 activation failed.");
             operationToken.ThrowIfCancellationRequested();
             replacement = request.RecoveryFactory();
             ValidateReplacement(request, replacement);
             replacement = replacement with { Source = request.Source };
-            storage = await PackageStorageActivationTransaction.BeginAsync(
-                    [replacement],
-                    operationToken)
-                .ConfigureAwait(false);
             replacement = await ActivateReplacementAsync(
                     request,
                     replacement,
-                    storage,
                     operationToken)
                 .ConfigureAwait(false);
             operationToken.ThrowIfCancellationRequested();
@@ -409,8 +394,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                     : new RecoveryAuthorityStaleException();
             }
 
-            await storage.CompleteAsync(_logger).ConfigureAwait(false);
-            storage = null;
             var committedReplacement = replacement;
             replacement = null;
             if (!request.Session.StartRecoveredRuntimeGenerationMonitoring(
@@ -450,13 +433,10 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             var rejection = await RejectReplacementUnderGateAsync(
                     request,
                     replacement,
-                    storage,
                     CloseRecoveryAuthority(request, replacement),
                     "restart was suspended because shutdown interrupted replacement cleanup")
                 .ConfigureAwait(false);
-            return rejection.IntegrityFailure
-                ? RecoveryAttemptResult.Stop
-                : rejection.Safe
+            return rejection.Safe
                 ? RecoveryAttemptResult.Stop
                 : RecoveryAttemptResult.Suspend(
                     _sessions.Generation,
@@ -472,13 +452,10 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             var rejection = await RejectReplacementUnderGateAsync(
                     request,
                     replacement,
-                    storage,
                     CloseRecoveryAuthority(request, replacement),
                     "restart was suspended because dependency-wait cleanup could not be proven")
                 .ConfigureAwait(false);
-            return rejection.IntegrityFailure
-                ? RecoveryAttemptResult.Stop
-                : rejection.Safe
+            return rejection.Safe
                 ? RecoveryAttemptResult.WaitForDependency
                 : RecoveryAttemptResult.Suspend(
                     _sessions.Generation,
@@ -494,13 +471,10 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             var rejection = await RejectReplacementUnderGateAsync(
                     request,
                     replacement,
-                    storage,
                     CloseRecoveryAuthority(request, replacement),
                     "restart was suspended because stale replacement cleanup could not be proven")
                 .ConfigureAwait(false);
-            return rejection.IntegrityFailure
-                ? RecoveryAttemptResult.Stop
-                : rejection.Safe
+            return rejection.Safe
                 ? RecoveryAttemptResult.Stop
                 : RecoveryAttemptResult.Suspend(
                     _sessions.Generation,
@@ -522,13 +496,10 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                 var staleRejection = await RejectReplacementUnderGateAsync(
                         request,
                         replacement,
-                        storage,
                         authorityDrain,
                         "restart was suspended because stale replacement cleanup could not be proven")
                     .ConfigureAwait(false);
-                return staleRejection.IntegrityFailure
-                    ? RecoveryAttemptResult.Stop
-                    : staleRejection.Safe
+                return staleRejection.Safe
                     ? RecoveryAttemptResult.Stop
                     : RecoveryAttemptResult.Suspend(
                         _sessions.Generation,
@@ -542,14 +513,9 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                 var rejection = await RejectReplacementUnderGateAsync(
                         request,
                         replacement,
-                        storage,
                         authorityDrain,
                         "restart was suspended because rejected replacement cleanup could not be proven")
                     .ConfigureAwait(false);
-                if (rejection.IntegrityFailure)
-                {
-                    return RecoveryAttemptResult.Stop;
-                }
                 if (!rejection.Safe)
                 {
                     return RecoveryAttemptResult.Suspend(
@@ -560,7 +526,7 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             }
             _logger.LogWarning(
                 exception,
-                "Package {PackageId} Worker V1 recovery failed with rolling failure count {FailureCount}",
+                "Package {PackageId} Worker V2 recovery failed with rolling failure count {FailureCount}",
                 request.PackageId,
                 failureCount);
             return failureCount >= _policy.SuspensionFailureCount
@@ -595,7 +561,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
     private async Task<ActiveLoadedPackage> ActivateReplacementAsync(
         RuntimePackageRecoveryRequest request,
         ActiveLoadedPackage replacement,
-        PackageStorageActivationTransaction storage,
         CancellationToken cancellationToken)
     {
         var validation = _sessions.State.BeginPackageRecoveryActivation(request, replacement);
@@ -631,11 +596,9 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
         {
             await replacement.Worker.CommitGenerationAsync(generation, activation.Token)
                 .ConfigureAwait(false);
-            await replacement.Worker.PrepareStorageMigrationsAsync(generation, activation.Token)
+            await replacement.PrepareDeclaredMigrationsAsync(generation, activation.Token)
                 .ConfigureAwait(false);
-            await storage.ValidateMigrationPlansAsync(activation.Token).ConfigureAwait(false);
-            await replacement.Worker.ActivateGenerationAsync(activation.Token).ConfigureAwait(false);
-            await storage.WriteCompletionsAsync(activation.Token).ConfigureAwait(false);
+            await replacement.StartOwnedWorkerAsync(activation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (
             activationTimeout.IsCancellationRequested
@@ -695,7 +658,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
     private async Task<RecoveryRejectionResult> RejectReplacementUnderGateAsync(
         RuntimePackageRecoveryRequest request,
         ActiveLoadedPackage replacement,
-        PackageStorageActivationTransaction? storage,
         Task authorityDrain,
         string suspensionReason)
     {
@@ -715,7 +677,6 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                 new PendingRecoveryQuarantine(
                     request.PackageId,
                     replacement,
-                    storage,
                     authorityDrain,
                     CleanupCompletion: null));
         }
@@ -747,21 +708,8 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
                 new PendingRecoveryQuarantine(
                     request.PackageId,
                     replacement,
-                    storage,
                     authorityDrain,
                     exception.CleanupCompletion));
-        }
-        if (storage is not null)
-        {
-            try
-            {
-                await _rollbackAsync(storage).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                SignalRuntimeIntegrityFailure(request.PackageId, exception);
-                return RecoveryRejectionResult.RuntimeIntegrityFailure;
-            }
         }
         return RecoveryRejectionResult.Completed;
     }
@@ -827,71 +775,11 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
             return;
         }
 
-        try
+        lock (_stateGate)
         {
-            if (quarantine.Pending.Storage is not null)
-            {
-                await _rollbackAsync(quarantine.Pending.Storage).ConfigureAwait(false);
-            }
+            _quarantinedRecoveries.Remove(quarantine);
         }
-        catch (Exception exception)
-        {
-            SignalRuntimeIntegrityFailure(quarantine.Pending.PackageId, exception);
-        }
-        finally
-        {
-            lock (_stateGate)
-            {
-                _quarantinedRecoveries.Remove(quarantine);
-            }
-            await quarantine.Operation.DisposeAsync().ConfigureAwait(false);
-        }
-    }
-
-    private void SignalRuntimeIntegrityFailure(string packageId, Exception exception)
-    {
-        if (Interlocked.Exchange(ref _integrityFailureSignaled, 1) != 0)
-        {
-            return;
-        }
-
-        _logger.LogCritical(
-            exception,
-            "Recovery storage rollback for package {PackageId} failed; Runtime integrity is uncertain and host shutdown was requested",
-            packageId);
-        try
-        {
-            _operationGate.FenceForIntegrityFailure();
-        }
-        catch (Exception fenceException)
-        {
-            _logger.LogCritical(
-                fenceException,
-                "Failed to fence Runtime lifecycle operations after a storage rollback failure");
-        }
-        try
-        {
-            _shutdown.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-        catch (Exception cancellationException)
-        {
-            _logger.LogCritical(
-                cancellationException,
-                "Failed to cancel package recovery after a storage rollback failure");
-        }
-        try
-        {
-            _requestHostStop?.Invoke();
-        }
-        catch (Exception stopException)
-        {
-            _logger.LogCritical(
-                stopException,
-                "Failed to request Runtime host shutdown after a storage rollback failure");
-        }
+        await quarantine.Operation.DisposeAsync().ConfigureAwait(false);
     }
 
     private async Task ObserveQuarantinesDuringShutdownAsync(CancellationToken cancellationToken)
@@ -1102,22 +990,19 @@ internal sealed class RuntimePackageRecoveryCoordinator : IHostedService, IAsync
 
     private sealed record RecoveryRejectionResult(
         bool Safe,
-        bool IntegrityFailure,
         string? Message,
         PendingRecoveryQuarantine? Quarantine)
     {
-        public static RecoveryRejectionResult Completed { get; } = new(true, false, null, null);
-        public static RecoveryRejectionResult RuntimeIntegrityFailure { get; } = new(false, true, null, null);
+        public static RecoveryRejectionResult Completed { get; } = new(true, null, null);
         public static RecoveryRejectionResult Unsafe(
             string message,
             PendingRecoveryQuarantine? quarantine = null)
-            => new(false, false, message, quarantine);
+            => new(false, message, quarantine);
     }
 
     private sealed record PendingRecoveryQuarantine(
         string PackageId,
         ActiveLoadedPackage Replacement,
-        PackageStorageActivationTransaction? Storage,
         Task AuthorityDrain,
         Task? CleanupCompletion);
 

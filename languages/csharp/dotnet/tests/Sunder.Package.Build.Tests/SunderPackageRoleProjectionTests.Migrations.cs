@@ -60,7 +60,7 @@ public sealed partial class SunderPackageRoleProjectionTests
             ((System.Collections.IList)migrationType.GetProperty("Rules")!.GetValue(null)!).Clear();
             Assert.Single(options.StateMigrations);
             // This emitter-level test only forwards the preparation context. The real
-            // read-only Host barrier is exercised by WorkerV1RuntimeTests.
+            // read-only Host barrier is exercised by WorkerV2RuntimeTests.
             var context = (SunderWorkerMigrationPreparationContext)RuntimeHelpers.GetUninitializedObject(
                 typeof(SunderWorkerMigrationPreparationContext));
             try

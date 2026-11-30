@@ -100,14 +100,6 @@ internal sealed class PackageStorageMigrationJournal
         }, cancellationToken);
     }
 
-    internal Task<AtomicFileSnapshot> CaptureSnapshotAsync(CancellationToken cancellationToken = default)
-        => _document.CaptureSnapshotAsync(cancellationToken);
-
-    internal Task RestoreSnapshotAsync(
-        AtomicFileSnapshot snapshot,
-        CancellationToken cancellationToken = default)
-        => _document.RestoreSnapshotAsync(snapshot, cancellationToken);
-
     private static MigrationJournalDocument Load(AtomicFileTransaction transaction)
     {
         var contents = transaction.Read();

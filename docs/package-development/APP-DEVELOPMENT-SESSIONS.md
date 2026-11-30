@@ -48,7 +48,7 @@ public interface IPackageLogNavigationService
 
 The inferred capabilities are `package-development.v1` and
 `package-log-navigation.v1`. Both are App-only; Worker constructor composition and
-the Host's Worker V1 compatibility profile reject them. Public SDK contracts have
+the Host's Worker V2 compatibility profile reject them. Public SDK contracts have
 no dependency on App or Host implementations. Package registrations cannot replace
 these services.
 
@@ -63,7 +63,7 @@ require `package-development-log-queries.v1`. An older App that only implements
 The query capability is managed App-only and rejected for Worker and web targets.
 Scoped view inspection/input infer `package-development-views.v1`.
 Publication-triggered services infer `app-activation-services.v1`. These additions are currently for managed
-.NET App targets only, not Worker V1 or Node/web targets. Both a supporting Host
+.NET App targets only, not Worker V2 or Node/web targets. Both a supporting Host
 and a supporting App implementation are required: the Host checks the authenticated
 App's implemented capabilities before granting the exact target's load permit.
 An older App request without that metadata cannot load a target requiring them.
@@ -235,7 +235,7 @@ replaces its Worker, as do changed source/runtime/grant identities. Dependency
 replacements invalidate dependent retention too.
 
 A retained Worker keeps its activation ID, activation epoch, process, in-memory
-jobs, workspace, and original immutable Worker V1 activation-generation stamp.
+jobs, workspace, and original immutable Worker V2 activation-generation stamp.
 The current Runtime graph has a separate publication generation. Fresh RPC
 catalog entries belong to that current publication, with new exact endpoint
 references; old call scopes/endpoints still retire. Host package-data access checks
@@ -371,7 +371,7 @@ or establishes a job outcome. Preserve the original admission until there is
 trusted no-Start evidence, an exact terminal job result or exact Host cleanup.
 
 Legacy neutral error DTO defaults and serialization remain unchanged; omitted or
-duplicate wire flags simply cannot authenticate this App proof. Genuine Worker V1
+duplicate wire flags simply cannot authenticate this App proof. Genuine Worker V2
 transport decisions retain their existing metadata without becoming App
 observation authority.
 

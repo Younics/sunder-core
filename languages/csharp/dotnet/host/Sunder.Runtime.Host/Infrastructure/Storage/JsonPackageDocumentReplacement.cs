@@ -2,15 +2,6 @@ namespace Sunder.Runtime.Host.Infrastructure.Storage;
 
 internal sealed partial class JsonPackageKeyValueStore
 {
-    internal Task<AtomicFileSnapshot> CaptureMigrationSnapshotAsync(
-        CancellationToken cancellationToken = default)
-        => _document.CaptureSnapshotAsync(cancellationToken);
-
-    internal Task RestoreMigrationSnapshotAsync(
-        AtomicFileSnapshot snapshot,
-        CancellationToken cancellationToken = default)
-        => _document.RestoreSnapshotAsync(snapshot, cancellationToken);
-
     internal Task ReplaceValuesAsync(
         IReadOnlyDictionary<string, string> values,
         CancellationToken cancellationToken = default)
@@ -48,15 +39,6 @@ internal sealed partial class JsonPackageKeyValueStore
 
 internal sealed partial class JsonPackageSecretsStore
 {
-    internal Task<AtomicFileSnapshot> CaptureMigrationSnapshotAsync(
-        CancellationToken cancellationToken = default)
-        => _document.CaptureSnapshotAsync(cancellationToken);
-
-    internal Task RestoreMigrationSnapshotAsync(
-        AtomicFileSnapshot snapshot,
-        CancellationToken cancellationToken = default)
-        => _document.RestoreSnapshotAsync(snapshot, cancellationToken);
-
     internal Task ReplaceValuesAsync(
         IReadOnlyDictionary<string, string> values,
         CancellationToken cancellationToken = default)

@@ -9,7 +9,7 @@
                       ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Sunder.Runtime.Host.InteropWorker\Sunder.Runtime.Host.InteropWorker.csproj"
                       ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\WorkerV1Executable\WorkerV1Executable.csproj"
+    <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\WorkerV2Executable\WorkerV2Executable.csproj"
                        ReferenceOutputAssembly="false" OutputItemType="_WorkerSdkTargetPath" />
   </ItemGroup>
 
@@ -31,8 +31,8 @@
     <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="SyntheticExecutionRuntimeLauncher.cs" />
     <None Include="SyntheticExecutionRuntimeLauncher.cs" />
-    <None Include="..\..\..\..\..\specs\worker\v1\conformance\corpus.json"
-          Link="WorkerV1Conformance\corpus.json"
+    <None Include="..\..\..\..\..\specs\worker\v2\conformance\corpus.json"
+          Link="WorkerV2Conformance\corpus.json"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

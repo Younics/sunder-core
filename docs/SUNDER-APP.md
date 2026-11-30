@@ -33,17 +33,17 @@ Cleanup stages record bounded phase/duration diagnostics. An actual policy denia
 or loss of proof still enforces the original fixed five-second watchdog deadline;
 neither normal cleanup nor repeated Quit requests renew a denied session's grace.
 
-## Local State V1
+## Local state
 
-Persistent local state uses explicit, destructive V1 boundaries under the current user's local application data directory:
+The Runtime and App own separate profiles under the current user's local application data directory:
 
-- `Sunder/runtime/v1` owns the installed catalog and payloads, transactions/tombstones, package state/files/secrets/logs, uploads, persistent immutable package UI snapshot objects under `cache`, Registry credentials, Runtime lease, and Runtime connection document.
+- `Sunder/runtime/v2` owns the installed catalog and payloads, transactions/tombstones, package state/files/secrets/logs, uploads, persistent immutable package UI snapshot objects under `cache`, Registry credentials, Runtime lease, and Runtime connection document.
 - `Sunder/app/v1` owns shell/UI state, notifications and update settings, local Stack library data, package workspaces, validated package content under `package-content-cache`, image caches, and App logs.
 - Runtime and App package snapshot/session materialization uses explicitly named `V1` temporary roots.
 
-Each persistent V1 root contains `schema.json` with product identity `Sunder`, schema version `1`, and its Runtime or App local-state API identity. A fresh empty root is initialized with an atomic create. A non-empty V1 root with missing, malformed, or incompatible metadata is rejected; no legacy root is inferred, scanned, or migrated.
+Each profile's `schema.json` identifies the product `Sunder` and the owning API. The Runtime expects schema `2`; the App expects schema `1`. A fresh empty root is initialized with an atomic create. A non-empty root with missing, malformed, or incompatible metadata is rejected. Startup never imports a previous profile.
 
-Package and Registry secrets use Runtime-V1-specific DPAPI entropy and macOS Keychain/Linux Secret Service namespaces. Existing unversioned filesystem data and old credential items remain untouched.
+Package and Registry secrets use Runtime-V2-specific DPAPI entropy and macOS Keychain/Linux Secret Service namespaces.
 
 ### Package browser ownership
 
@@ -239,7 +239,7 @@ When `--dev-package` is used:
 2. Runtime boots its installed package set independently of App startup arguments.
 3. After connecting to the warm Runtime, the App acquires an invocation-owned dev lease and atomically replaces that owner's complete folder/watch set before fetching its initial package snapshot.
 4. The runtime host shadow-materializes and validates the selected Runtime package content.
-5. The runtime host activates each selected Runtime target by loading a managed module or starting a supervised worker process, including exact Worker V1 targets, and reports active descriptors.
+5. The runtime host activates each selected Runtime target by loading a managed module or starting a supervised worker process, including exact Worker V2 targets, and reports active descriptors.
 6. The app downloads generation-scoped package UI snapshots without inspecting the dev directories.
 7. The app activates app-side package modules and registers package UI contributions.
 
@@ -336,7 +336,7 @@ Current package UI actions include:
 - inspect package readiness and faults
 - inspect exact execution-runtime compatibility and repair an unhealthy runtime
 
-Registry browsing uses remote Registry APIs. Local installed state always comes from `Sunder.Runtime.Host`. Marketplace search and version details remain historical inspection calls. Install, update, Stack preview, and dependency resolution delegate to Runtime, which supplies its own bounded Manifest V1 and Worker V1 Registry compatibility profile with the current exact RID; the App does not author or override that profile.
+Registry browsing uses remote Registry APIs. Local installed state always comes from `Sunder.Runtime.Host`. Marketplace search and version details remain historical inspection calls. Install, update, Stack preview, and dependency resolution delegate to Runtime, which supplies its own bounded Manifest V1 and Worker V2 Registry compatibility profile with the current exact RID; the App does not author or override that profile.
 
 Current unmanaged packages retain their explicit provenance, including `Unknown`; Sunder never guesses that local bytes came from the configured Registry. Select **Adopt source & update** to explicitly bind an unmanaged package to that Registry's `latest` tag. Dependency planning may replace related packages together, but source adoption remains explicit.
 

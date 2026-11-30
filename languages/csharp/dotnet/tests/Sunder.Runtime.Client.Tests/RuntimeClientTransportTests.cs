@@ -360,7 +360,7 @@ public sealed class RuntimeClientTransportTests
             ResolvePhysicalDirectory(Path.GetTempPath()),
             $"sunder-bound-reset-{Guid.NewGuid():N}");
         RuntimeLocalState.EnsureInitialized(root);
-        var retainedPath = Path.Combine(root, RuntimeV1StateDescriptor.PackageUiSnapshotCacheDirectory, "keep.json");
+        var retainedPath = Path.Combine(root, RuntimeStateDescriptor.PackageUiSnapshotCacheDirectory, "keep.json");
         Directory.CreateDirectory(Path.GetDirectoryName(retainedPath)!);
         File.WriteAllText(retainedPath, "keep");
         var receiptPath = Path.Combine(root, "reset-receipts", "test.json");
@@ -368,14 +368,14 @@ public sealed class RuntimeClientTransportTests
         File.WriteAllText(receiptPath, "{}");
         RuntimeResetConfirmRequest? confirmation = null;
         var response = new RuntimeResetDrainResponse(
-            RuntimeV1StateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
+            RuntimeStateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
         {
             CategoryResults =
             [
                 new RuntimeResetCategoryResult(
-                    RuntimeV1StateDescriptor.StartupCacheResetCategory.Id,
+                    RuntimeStateDescriptor.StartupCacheResetCategory.Id,
                     "already-empty",
-                    RuntimeV1StateDescriptor.StartupCacheResetCategory.RelativePaths),
+                    RuntimeStateDescriptor.StartupCacheResetCategory.RelativePaths),
             ],
             HostExecutedReset = true,
             ReceiptRelativePath = "reset-receipts/test.json",
@@ -430,9 +430,9 @@ public sealed class RuntimeClientTransportTests
     public async Task BoundReset_RejectsMalformedReturnedRootWithoutDeletion()
     {
         var response = new RuntimeResetDrainResponse(
-            RuntimeV1StateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
+            RuntimeStateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
         {
-            CategoryResults = RuntimeV1StateDescriptor.ResetCategories.Select(static category =>
+            CategoryResults = RuntimeStateDescriptor.ResetCategories.Select(static category =>
                 new RuntimeResetCategoryResult(category.Id, "already-empty", category.RelativePaths)).ToArray(),
             HostExecutedReset = true,
             ReceiptRelativePath = "reset-receipts/test.json",

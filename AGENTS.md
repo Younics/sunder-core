@@ -22,7 +22,7 @@ This repository contains the public Sunder core projects: the desktop app, local
 - `languages/csharp/dotnet/packages/Sunder.Package.Templates` -- `dotnet new sunder-package` template.
 - `languages/csharp/dotnet/libraries/Sunder.Package.Format` -- shared package archive inspection and validation used by core and private Registry code.
 - `languages/csharp/dotnet/libraries/Sunder.Registry.Contracts` -- public Registry API DTO contracts used by app, CLI, Registry web, and Registry server.
-- `languages/typescript/node` -- TypeScript SDK, runtime-backed Node package tooling, templates, and Worker V1 fixtures.
+- `languages/typescript/node` -- TypeScript SDK, runtime-backed Node package tooling, templates, and Worker V2 fixtures.
 
 ## Boundaries
 

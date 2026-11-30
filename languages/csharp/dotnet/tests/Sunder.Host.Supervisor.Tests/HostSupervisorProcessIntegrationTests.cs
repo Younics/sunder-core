@@ -129,7 +129,7 @@ public sealed class HostSupervisorProcessIntegrationTests
                 TimeSpan.Zero,
                 timeout.Token);
             Assert.Equal(
-                RuntimeV1StateDescriptor.ResetCategories.Select(static category => category.Id),
+                RuntimeStateDescriptor.ResetCategories.Select(static category => category.Id),
                 reset.Categories.Select(static category => category.Category));
             Assert.True(reset.Success, JsonSerializer.Serialize(reset.Categories));
             Assert.False(File.Exists(staleTransfer));

@@ -10,7 +10,7 @@ internal sealed class PackageStoreTransactionManager(
     IPackageStoreFaultInjector? faultInjector,
     PackageLifecyclePolicyCache? packagePolicies = null)
 {
-    internal const int JournalSchemaVersion = 4;
+    internal const int JournalSchemaVersion = 5;
     private readonly PackageStoreJournalFileSystem _fileSystem = new(paths, faultInjector);
 
     internal async Task PrepareAsync(
@@ -75,101 +75,6 @@ internal sealed class PackageStoreTransactionManager(
             await WriteJournalAsync(journalPath, journal with { RequiresRuntimePublication = true })
                 .ConfigureAwait(false);
         }
-    }
-
-    internal async Task PrepareStorageActivationAsync(
-        string transactionId,
-        IReadOnlyList<string> packageIds)
-    {
-        var transactionDirectory = GetTransactionDirectory(transactionId);
-        var journalPath = GetJournalPath(transactionDirectory);
-        ValidateTransactionPaths(transactionDirectory, journalPath);
-        var journal = await ReadJournalAsync(journalPath).ConfigureAwait(false);
-        ValidateJournalIdentity(journal, transactionId, transactionDirectory);
-        if (!journal.RequiresRuntimePublication
-            || journal.CutoverPhase < PackageStoreCutoverPhase.OldGenerationStopped
-            || journal.CutoverPhase >= PackageStoreCutoverPhase.Completed)
-        {
-            throw new InvalidOperationException(
-                $"Package store transaction '{transactionId}' cannot prepare package storage at cutover phase '{journal.CutoverPhase}'.");
-        }
-        if (journal.StorageSnapshots.Count > 0)
-        {
-            journal = await RestoreStorageActivationAsync(journal, journalPath).ConfigureAwait(false);
-        }
-
-        var storageRoot = Path.Combine(transactionDirectory, "storage");
-        PackageStorePathGuard.EnsureSafe(storageRoot, transactionDirectory);
-        if (Directory.Exists(storageRoot))
-        {
-            Directory.Delete(storageRoot, recursive: true);
-            DurableJsonDocument.SyncDirectory(transactionDirectory);
-        }
-        Directory.CreateDirectory(storageRoot);
-        var snapshots = new List<PackageStoreStorageSnapshot>();
-        var index = 0;
-        var desiredPackageIds = journal.DesiredPackages
-            .Select(static package => package.PackageId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var packageId in packageIds.Where(desiredPackageIds.Contains)
-                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                     .Order(StringComparer.OrdinalIgnoreCase))
-        {
-            var packageRoot = LocalPackageStorageContext.GetPackageRootPath(
-                packageId,
-                paths.PackageDataRootPath);
-            foreach (var (kind, directoryName) in new[]
-                     {
-                         (PackageStoreStorageSnapshotKind.Data, "data"),
-                         (PackageStoreStorageSnapshotKind.Workspace, "workspace"),
-                         (PackageStoreStorageSnapshotKind.Files, "files"),
-                     })
-            {
-                var targetPath = Path.Combine(packageRoot, directoryName);
-                PackageStorePathGuard.EnsureSafe(targetPath, paths.PackageDataRootPath);
-                var snapshotPath = Path.Combine(storageRoot, (index++).ToString("D4"));
-                PackageStorePathGuard.EnsureSafe(snapshotPath, storageRoot);
-                var existed = Directory.Exists(targetPath);
-                if (existed)
-                {
-                    PackageStoreFileSystem.CopyDirectoryDurable(targetPath, snapshotPath);
-                }
-                snapshots.Add(new PackageStoreStorageSnapshot(
-                    packageId,
-                    kind,
-                    targetPath,
-                    snapshotPath,
-                    existed));
-            }
-        }
-
-        journal = journal with { StorageSnapshots = Array.AsReadOnly(snapshots.ToArray()) };
-        await WriteJournalAsync(journalPath, journal).ConfigureAwait(false);
-    }
-
-    internal async Task<PackageStoreTransactionJournal> RestoreStorageActivationAsync(
-        PackageStoreTransactionJournal journal,
-        string journalPath)
-    {
-        if (journal.StorageSnapshots.Count == 0)
-        {
-            return journal;
-        }
-        ValidateStorageSnapshots(journal, Path.GetDirectoryName(journalPath)!);
-        foreach (var snapshot in journal.StorageSnapshots.Reverse())
-        {
-            PackageStoreFileSystem.RestoreDirectorySnapshot(snapshot);
-        }
-
-        journal = journal with { StorageSnapshots = [] };
-        await WriteJournalAsync(journalPath, journal).ConfigureAwait(false);
-        var storageRoot = Path.Combine(Path.GetDirectoryName(journalPath)!, "storage");
-        if (Directory.Exists(storageRoot))
-        {
-            Directory.Delete(storageRoot, recursive: true);
-            DurableJsonDocument.SyncDirectory(Path.GetDirectoryName(journalPath)!);
-        }
-        return journal;
     }
 
     internal async Task<PackageStoreCommitResult> CommitAsync(
@@ -375,7 +280,6 @@ internal sealed class PackageStoreTransactionManager(
         journal = journal with
         {
             CutoverPhase = PackageStoreCutoverPhase.Completed,
-            StorageSnapshots = [],
         };
         await WriteJournalAsync(journalPath, journal).ConfigureAwait(false);
         if (journal.Phase == PackageStoreTransactionPhase.Completed)
@@ -526,8 +430,7 @@ internal sealed class PackageStoreTransactionManager(
             PackageStoreTransactionPhase.Prepared,
             stage.PreviousPackages,
             stage.DesiredPackages,
-            actions,
-            StorageSnapshots: []);
+            actions);
     }
 
     private void ValidateCommitJournal(
@@ -548,51 +451,6 @@ internal sealed class PackageStoreTransactionManager(
         }
     }
 
-    private void ValidateStorageSnapshots(
-        PackageStoreTransactionJournal journal,
-        string transactionDirectory)
-    {
-        var storageRoot = Path.Combine(transactionDirectory, "storage");
-        var desiredPackageIds = journal.DesiredPackages
-            .Select(static package => package.PackageId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var targets = new HashSet<string>(PathComparer);
-        foreach (var snapshot in journal.StorageSnapshots)
-        {
-            if (string.IsNullOrWhiteSpace(snapshot.PackageId)
-                || !desiredPackageIds.Contains(snapshot.PackageId)
-                || !Enum.IsDefined(snapshot.Kind)
-                || !targets.Add(snapshot.TargetPath))
-            {
-                throw new InvalidDataException(
-                    $"Package store transaction '{journal.TransactionId}' has invalid package storage evidence.");
-            }
-            var packageRoot = LocalPackageStorageContext.GetPackageRootPath(
-                snapshot.PackageId,
-                paths.PackageDataRootPath);
-            var directoryName = snapshot.Kind switch
-            {
-                PackageStoreStorageSnapshotKind.Data => "data",
-                PackageStoreStorageSnapshotKind.Workspace => "workspace",
-                PackageStoreStorageSnapshotKind.Files => "files",
-                _ => throw new InvalidDataException(
-                    $"Package store transaction '{journal.TransactionId}' has invalid package storage evidence."),
-            };
-            if (!string.Equals(
-                    snapshot.TargetPath,
-                    Path.Combine(packageRoot, directoryName),
-                    PathComparison)
-                || !string.Equals(Path.GetDirectoryName(snapshot.SnapshotPath), storageRoot, PathComparison)
-                || snapshot.Existed && !Directory.Exists(snapshot.SnapshotPath))
-            {
-                throw new InvalidDataException(
-                    $"Package store transaction '{journal.TransactionId}' has invalid package storage evidence.");
-            }
-            PackageStorePathGuard.EnsureSafe(snapshot.TargetPath, paths.PackageDataRootPath);
-            PackageStorePathGuard.EnsureSafe(snapshot.SnapshotPath, storageRoot);
-        }
-    }
-
     private void ValidateJournalIdentity(
         PackageStoreTransactionJournal journal,
         string transactionId,
@@ -606,7 +464,6 @@ internal sealed class PackageStoreTransactionManager(
             || journal.PreviousPackages is null
             || journal.DesiredPackages is null
             || journal.Actions is null
-            || journal.StorageSnapshots is null
             || !string.Equals(
                 transactionDirectory,
                 Path.Combine(paths.TransactionRootPath, transactionId),

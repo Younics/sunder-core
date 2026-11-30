@@ -66,12 +66,12 @@ internal sealed class RuntimeResetCommandHandler(
         if (!result.Success)
         {
             output.Error(
-                "Runtime V1 reset was partial. Re-run the command after resolving locked files or credential-provider access.",
+                "Runtime V2 reset was partial. Re-run the command after resolving locked files or credential-provider access.",
                 "runtime.reset.partial");
             return CliExitCodes.Failure;
         }
 
-        output.Success($"Runtime V1 reset complete: {reset} reset, {alreadyEmpty} already empty.");
+        output.Success($"Runtime V2 reset complete: {reset} reset, {alreadyEmpty} already empty.");
         return CliExitCodes.Success;
     }
 }

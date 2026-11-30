@@ -9,7 +9,7 @@ internal sealed class WindowsDpapiMasterKeyProtector(
     IWindowsDataProtection dataProtection) : IOsMasterKeyProtector
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes(
-        "Sunder.Runtime.V1.PackageSecrets.MasterKey");
+        "Sunder.Runtime.V2.PackageSecrets.MasterKey");
 
     public string Scheme => MasterKeyProtectionSchemes.Dpapi;
 

@@ -6,8 +6,7 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed class PackageStoreRecovery(
     RuntimePackagePaths paths,
     InstalledPackageStore store,
-    PackageStoreTransactionManager transactions,
-    ILogger? logger = null)
+    PackageStoreTransactionManager transactions)
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RootGates = new(PathComparer);
 
@@ -185,10 +184,6 @@ internal sealed class PackageStoreRecovery(
                 await PackageStoreTransactionManager.WriteJournalAsync(journalPath, journal);
             }
             await transactions.ReconcileRuntimePolicyAsync(journal).ConfigureAwait(false);
-            if (journal.CutoverPhase < PackageStoreCutoverPhase.Completed)
-            {
-                journal = await transactions.RestoreStorageActivationAsync(journal, journalPath);
-            }
             if (journal.Phase != PackageStoreTransactionPhase.Completed)
             {
                 journal = await transactions.CleanupCommittedAsync(journal, journalPath);
@@ -246,36 +241,6 @@ internal sealed class PackageStoreRecovery(
             PackageStoreFileSystem.TryDeleteDirectory(path);
         }
 
-        foreach (var packageDataDirectory in PackageStoreFileSystem.EnumerateDirectories(paths.PackageDataRootPath))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            PackageStorePathGuard.EnsureSafe(packageDataDirectory, paths.PackageDataRootPath);
-            var committedBackups = await PackageStorageActivationJournal.RecoverAsync(
-                packageDataDirectory,
-                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
-                cancellationToken).ConfigureAwait(false);
-            var activationBackups = new[]
-            {
-                ".workspace.sunder-activation-*",
-                ".files.sunder-activation-*",
-            }.SelectMany(pattern => Directory.EnumerateDirectories(
-                packageDataDirectory,
-                pattern,
-                SearchOption.TopDirectoryOnly)).Where(path => !committedBackups.Contains(path)).ToArray();
-            if (activationBackups.Length > 0)
-            {
-                foreach (var backupPath in activationBackups)
-                {
-                    PackageStorePathGuard.EnsureSafe(backupPath, paths.PackageDataRootPath);
-                }
-                throw new PackageStorageActivationRecoveryException(
-                    Path.GetFileName(packageDataDirectory),
-                    $"Package data directory '{packageDataDirectory}' contains an unjournaled storage activation backup. " +
-                    "The backup was preserved because startup cannot determine whether activation committed or requires rollback. " +
-                    "Explicit storage recovery is required before retrying startup; do not delete or restore the backup blindly.");
-            }
-        }
-
         var installedPackages = await store.ListAsync(cancellationToken);
         var authoritativePaths = installedPackages.Select(package => package.InstallPath).ToHashSet(PathComparer);
         foreach (var packageDirectory in PackageStoreFileSystem.EnumerateDirectories(paths.InstalledRootPath))
@@ -315,7 +280,6 @@ internal sealed class PackageStoreRecovery(
             || journal.PreviousPackages is null
             || journal.DesiredPackages is null
             || journal.Actions is null
-            || journal.StorageSnapshots is null
             || !string.Equals(
                 transactionDirectory,
                 Path.Combine(paths.TransactionRootPath, journal.TransactionId),
@@ -327,9 +291,7 @@ internal sealed class PackageStoreRecovery(
         if ((journal.CutoverPhase < PackageStoreCutoverPhase.DurableCommitStarted
                 && journal.Phase != PackageStoreTransactionPhase.Prepared
             || journal.CutoverPhase >= PackageStoreCutoverPhase.DurableCommitted
-                && journal.Phase < PackageStoreTransactionPhase.CatalogCommitted
-            || journal.CutoverPhase == PackageStoreCutoverPhase.Completed
-                && journal.StorageSnapshots.Count != 0)
+                && journal.Phase < PackageStoreTransactionPhase.CatalogCommitted)
             || journal.CutoverPhase >= PackageStoreCutoverPhase.DurableCommitted
                 && journal.Phase == PackageStoreTransactionPhase.RolledBack)
         {
@@ -380,48 +342,6 @@ internal sealed class PackageStoreRecovery(
             }
         }
 
-        var storageRoot = Path.Combine(transactionDirectory, "storage");
-        var storageTargets = new HashSet<string>(PathComparer);
-        var desiredPackageIds = journal.DesiredPackages
-            .Select(static package => package.PackageId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var snapshot in journal.StorageSnapshots)
-        {
-            if (string.IsNullOrWhiteSpace(snapshot.TargetPath)
-                || string.IsNullOrWhiteSpace(snapshot.SnapshotPath)
-                || string.IsNullOrWhiteSpace(snapshot.PackageId)
-                || !Enum.IsDefined(snapshot.Kind)
-                || !desiredPackageIds.Contains(snapshot.PackageId)
-                || !storageTargets.Add(snapshot.TargetPath))
-            {
-                throw InvalidJournal(transactionDirectory);
-            }
-            var packageRoot = Sunder.Runtime.Host.Infrastructure.Storage.LocalPackageStorageContext.GetPackageRootPath(
-                snapshot.PackageId,
-                paths.PackageDataRootPath);
-            var expectedDirectoryName = snapshot.Kind switch
-            {
-                PackageStoreStorageSnapshotKind.Data => "data",
-                PackageStoreStorageSnapshotKind.Workspace => "workspace",
-                PackageStoreStorageSnapshotKind.Files => "files",
-                _ => throw InvalidJournal(transactionDirectory),
-            };
-            if (!string.Equals(
-                    snapshot.TargetPath,
-                    Path.Combine(packageRoot, expectedDirectoryName),
-                    PathComparison)
-                || !string.Equals(Path.GetDirectoryName(snapshot.SnapshotPath), storageRoot, PathComparison))
-            {
-                throw InvalidJournal(transactionDirectory);
-            }
-            PackageStorePathGuard.EnsureSafe(snapshot.TargetPath, paths.PackageDataRootPath);
-            PackageStorePathGuard.EnsureSafe(snapshot.SnapshotPath, storageRoot);
-            if (snapshot.Existed && !Directory.Exists(snapshot.SnapshotPath))
-            {
-                throw new InvalidDataException(
-                    $"Package transaction '{journal.TransactionId}' is missing a durable package storage snapshot.");
-            }
-        }
     }
 
     private static InvalidDataException InvalidJournal(string transactionDirectory) =>

@@ -69,8 +69,6 @@ internal sealed class RuntimeStartupDiagnosticReporter
     }
 
     internal static RuntimeStartupDiagnostic CreateDiagnostic(Exception exception)
-        => new(exception is PackageStorageActivationRecoveryException
-                ? PackageStorageActivationRecoveryException.Code
-                : "runtime.v1.internal",
+        => new("runtime.v1.internal",
             exception.Message.Length > 2048 ? exception.Message[..2048] : exception.Message);
 }

@@ -12,7 +12,7 @@ internal sealed partial class CliCommandParser
         AddRuntimeLifecycleCommand(runtime, "stop", RuntimeLifecycleAction.Stop);
         AddRuntimeLifecycleCommand(runtime, "restart", RuntimeLifecycleAction.Restart);
 
-        var reset = Leaf(runtime, "reset", "Drain the Runtime and delete validated local Runtime V1 state.");
+        var reset = Leaf(runtime, "reset", "Drain the Runtime and delete validated local Runtime V2 state.");
         var yes = Flag("--yes", "Confirm the destructive reset.");
         var resetScope = ValueOption(
             "--scope",

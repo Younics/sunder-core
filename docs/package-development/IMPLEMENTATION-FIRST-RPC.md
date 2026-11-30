@@ -12,7 +12,7 @@
 > **Compatible Installation decision:** Explicitly selected by the user on 2026-09-11.
 >
 > **Applies to:** Sunder SDK `1.0.0`, package manifest V1, RPC descriptor V1,
-> Worker protocol V1, TypeScript 6.0.3, and ES2023.
+> Worker protocol V2, TypeScript 6.0.3, and ES2023.
 
 **Current ordinary-service authoring:** [Ordinary C# services](ORDINARY-SERVICES.md) and the
 [shared handoff](../../specs/rpc/v1/authoring/GENERATED-SERVICE-HANDOFF.md) supersede

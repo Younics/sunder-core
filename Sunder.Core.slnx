@@ -53,7 +53,7 @@
     <Project Path="languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/MissingSdkDependency/MissingSdkDependency.csproj" />
     <Project Path="languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/SourceReferencePackage/SourceReferencePackage.csproj" />
     <Project Path="languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/SourceReferenceSdk/SourceReferenceSdk.csproj" />
-    <Project Path="languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/WorkerV1Executable/WorkerV1Executable.csproj" />
+    <Project Path="languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/WorkerV2Executable/WorkerV2Executable.csproj" />
   </Folder>
   <Folder Name="/Templates/">
     <Project Path="languages/csharp/dotnet/packages/Sunder.Package.Templates/Sunder.Package.Templates.csproj" />

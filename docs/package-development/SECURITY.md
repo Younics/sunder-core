@@ -6,7 +6,7 @@ Installing a Sunder package is a code-trust decision. V1 validates package integ
 
 ## Execution Trust
 
-Runtime targets execute only as supervised Worker V1 child processes; App modules execute inside `Sunder.App`. Every process runs with the current desktop user's operating-system permissions. Worker isolation contains lifecycle and failures but is not an operating-system sandbox. Package code can use normal platform APIs to access resources available to that user, including files, network, processes, and user credentials outside Sunder.
+Runtime targets execute only as supervised Worker V2 child processes; App modules execute inside `Sunder.App`. Every process runs with the current desktop user's operating-system permissions. Worker isolation contains lifecycle and failures but is not an operating-system sandbox. Package code can use normal platform APIs to access resources available to that user, including files, network, processes, and user credentials outside Sunder.
 
 Process supervision, App load contexts, separate role lifetimes, path validation, and package-scoped APIs improve lifecycle and integrity. They are **not** a security boundary. Native libraries are supported and execute with the same permissions.
 

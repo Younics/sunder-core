@@ -386,9 +386,9 @@
     "manifestVersion": 1,
     "roles": ["app", "runtime"],
     "runtimeKind": "worker",
-    "workerProtocol": "sunder.worker.v1",
-    "workerCapability": "worker-protocol.v1",
-    "workerProtocolVersion": 1,
+    "workerProtocol": "sunder.worker.v2",
+    "workerCapability": "worker-protocol.v2",
+    "workerProtocolVersion": 2,
     "runtimeRequiresExactRid": true,
     "appHasNoWorkerAuthority": true,
     "runtimeHasNoAppAuthority": true

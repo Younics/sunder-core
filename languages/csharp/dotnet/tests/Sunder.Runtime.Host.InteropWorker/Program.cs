@@ -120,7 +120,7 @@ static async Task RunInteropAsync(
         : (bool?)null;
     if (unary.GetProperty("message").GetString() != expectedUnary
         || !events.SequenceEqual(expectedStream)
-        || data.GetProperty("message").GetString() != "shared Worker V1 package data"
+        || data.GetProperty("message").GetString() != "shared Worker V2 package data"
         || faultCode != "example.rejected"
         || faultReason != "conformance rejection"
         || faultRetryable is not false)
@@ -179,7 +179,7 @@ sealed class InteropRpcHandler : ISunderRpcServiceHandler, ISunderRpcDeclaredErr
         }
         return ValueTask.FromResult(JsonSerializer.SerializeToElement(new
         {
-            message = methodId == "data" ? "shared Worker V1 package data" : "native .NET unary",
+            message = methodId == "data" ? "shared Worker V2 package data" : "native .NET unary",
         }));
     }
 

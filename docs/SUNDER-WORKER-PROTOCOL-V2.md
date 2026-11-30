@@ -1,25 +1,25 @@
-# Sunder Worker Protocol V1
+# Sunder Worker Protocol V2
 
 This document defines the clean-break isolated Runtime protocol selected by the exact Host capability
-`worker-protocol.v1`. Its wire identity is `sunder.worker.v1` with protocol version `1`.
+`worker-protocol.v2`. Its wire identity is `sunder.worker.v2` with protocol version `2`.
 
-Worker V1 is the isolated Runtime boundary. A package's framework-dependent module
+Worker V2 is the isolated Runtime boundary. A package's framework-dependent module
 runs in a supervised process and registers contributions through its Worker SDK. Neither the Host nor the child process
 loads, discovers, or adapts `ISunderRuntimePackageModule`.
 
 ## Evolution
 
-- Every Manifest V1 Runtime target has exact kind `worker` and requires `worker-protocol.v1`.
-- `dotnet`, `process`, Worker V3, and a Runtime target without that exact ordinal capability are invalid.
+- Every Manifest V1 Runtime target has exact kind `worker` and requires `worker-protocol.v2`.
+- `dotnet`, `process`, a missing Worker capability, or any additional Worker protocol version is invalid.
 - The Host selects the protocol before process launch and sets `SUNDER_WORKER_PROTOCOL` to the selected wire identity.
 - `host.hello` and `worker.ready` must bind the same exact identity and version.
 - There is no in-band negotiation, probing, downgrade, or fallback after launch.
-- A Host without V1 support rejects the target during compatibility validation before starting its executable.
-- Current .NET and Node tooling emit `worker-protocol.v1`.
+- A Host without V2 support rejects the target during compatibility validation before starting its executable.
+- Current .NET and Node tooling emit `worker-protocol.v2`.
 
 ## Transport
 
-V1 uses a standard-stream transport with fail-closed framing rules:
+V2 uses a standard-stream transport with fail-closed framing rules:
 
 - standard input is Host-to-worker protocol traffic;
 - standard output is worker-to-Host protocol traffic;
@@ -64,9 +64,10 @@ scaling uses a fixed 64 MiB reference scale rather than the mutable Standard pre
 
 ## Composition And Lifecycle
 
-Composition and non-destructive candidate preparation finish while the previous generation remains active. Persistent
-workspace access and destructive activation work remain closed until the previous generation has drained and the Host
-has established rollback snapshots. V1 therefore has five distinct barriers.
+Candidates prepare without a writable workspace or ordinary Host calls. Before granting a new writer ownership,
+the Host closes admission, drains the retiring generation's calls, and proves the previous Worker stopped.
+Unchanged Workers retained across publication keep their ownership. The Host never enumerates, copies, or restores
+the persistent workspace for startup, reload, update, or recovery.
 
 1. `host.hello` / `worker.ready`
    - The worker validates the exact sanitized process environment.
@@ -80,22 +81,18 @@ has established rollback snapshots. V1 therefore has five distinct barriers.
    - The Host supplies the exact activation id and reserved candidate session generation. This fence is not public yet.
    - A .NET worker awaits every lifecycle service's generation commit in registration order, then invokes its optional generation-commit callback; inbound dispatch remains closed.
    - Retrying that exact commit is idempotent; a different commit is fatal.
-4. `host.prepare-storage-migrations` / `worker.storage-migrations-prepared`
-   - The Host supplies the exact committed activation id and session generation after every process participant has committed.
+4. `host.prepare-storage-migrations` / `worker.storage-migrations-prepared` (only for Workers with declared plans)
+   - After generation commit and writer retirement, the Host supplies the exact committed activation id and session generation.
    - The worker invokes its optional pre-migration callback with a generation-fenced read-only state surface.
    - Only `worker.state-get`, `worker.state-list`, and required transport-payload cleanup are admitted. Settings,
      state mutation, files, secrets, RPC, callbacks, auth, and provider dispatch remain closed.
-   - The Host awaits preparation from every process participant before activating any participant or running any
-     declared storage migration.
+   - The Host validates the declared plans and awaits their preparation before sending any activation grant.
 5. `host.activate` / `worker.activated`
-      - The Host has verified a hidden candidate RPC graph while public catalog visibility and external lease admission remain closed.
-      - The Host supplies the canonical persistent `workspaceRootPath`; the worker binds its stable workspace capability exactly once. Workspace paths are unavailable during configuration, candidate start, generation commit, and storage-migration preparation.
-      - The worker opens ordinary worker-originated Host calls; Host data and dependency RPC resolve only against the exact candidate generation.
-     - Declared storage migrations run before lifecycle-service and option-level activation callbacks.
-     - A .NET worker awaits every lifecycle service's activation in registration order and then its option-level activation callback.
-     - The acknowledgement is sent only after declared migrations and all activation work complete successfully.
-    - After every worker acknowledges, the Host atomically publishes package and UI snapshot authority, promotes the
-      candidate provider endpoints, emits `SessionGenerationChanged`, and opens external lease admission.
+   - The Host has verified the candidate RPC graph. The candidate is still hidden from the public catalog and external callers.
+   - The Host supplies `workspaceRootPath`; the Worker binds it exactly once. Configuration, candidate start, generation commit, and migration preparation have no workspace path.
+   - Ordinary Worker-originated Host calls and dependency RPC now resolve against the exact candidate generation. A failed owner's committed writes remain in place.
+   - Declared storage migrations run before lifecycle-service and option-level activation callbacks. A .NET Worker awaits each lifecycle service in registration order, then its option-level activation callback, before acknowledging.
+   - After every Worker acknowledges, the Host publishes the package and UI snapshot, promotes the candidate provider endpoints, emits `SessionGenerationChanged`, and opens external admission.
 
 Host-mediated logging has a separate lifecycle lane and may be used by candidate, generation, activation, active,
 and shutdown callbacks. The worker drains that lane before acknowledging shutdown.
@@ -275,7 +272,7 @@ receives a call-local `resource-exhausted` `host.error` (`rpc.worker.call-limit`
 `not-dispatched` / `safe`; malformed envelopes, forged parent ids, duplicate ids, and protocol violations remain faults.
 Host advertises this admission/outcome support with the sanitized process variable
 `SUNDER_WORKER_OPERATIONAL_OUTCOMES_V1=1`. Without that advertisement, a new SDK retains the original combined
-worker-to-Host admission count and legacy provider-failure normalization so an older strict V1 Host never receives
+worker-to-Host admission count and legacy provider-failure normalization so a Host without the operational-outcomes extension never receives
 an unknown operational outcome or more calls than its original combined bound permits.
 An SDK recognizing that advertisement acknowledges it with optional
 `worker.ready.contributions.operationalOutcomesV1: true`. The property must be absent or true.
@@ -303,7 +300,7 @@ message suffix may identify the limit, queue accounting, operation, and sanitize
 includes request data, secrets, paths, call-scope ids, or raw endpoint references. This diagnostic is not
 `SunderRpcError.Details` and does not add a wire property.
 
-For V1, every authenticated `host.error.error` object contains exactly `kind`, `code`, `message`,
+For V2, every authenticated `host.error.error` object contains exactly `kind`, `code`, `message`,
 `dispatchState`, and `retrySafety`. `dispatchState` is `not-dispatched` or `possibly-dispatched`, and
 `retrySafety` is `safe` or `unsafe`.
 
@@ -341,7 +338,7 @@ resource-producing result still releases the returned scope or handle before nor
 
 ### Settings, State, Files, Secrets, And Transport Payloads
 
-V1 settings and state calls expose the existing `IPackageSettings` and `IPackageKeyValueStore` contracts. The normal
+V2 settings and state calls expose the existing `IPackageSettings` and `IPackageKeyValueStore` contracts. The normal
 surfaces are valid only during activation and active operation. During migration preparation, the dedicated read-only
 context may issue only `worker.state-get` and `worker.state-list`; the Host binds those requests to the exact generation
 from the enclosing barrier. Requests never carry package or generation identity and use these exact envelopes:
@@ -380,15 +377,15 @@ Settings, state, and secret values are limited to 1,048,576 UTF-8 bytes, while f
 16,777,216 bytes. A complete serialized state key list that exceeds the 1,048,576-byte data-payload bound returns
 `resource-exhausted`; callers should use a narrower prefix when possible.
 
-Declared migrations run automatically after every worker completes migration preparation and before the activation
+Declared migrations run automatically after plan preparation and before the activation
 callback. The Host accepts them only while the exact generation is activating, rejects undeclared, changed, duplicate,
 or incomplete plans, and revalidates a dynamic physical-key snapshot inside the storage transaction before mutation.
 The Host derives a stable migration id from the exact package version and store, hashes the canonical declared plan,
-and records completion only after every package activates. A completed exact id/hash is skipped on retry, while a later
-package version runs independently even when intermediate versions were skipped. Before migration starts, the Host
-backs up state, secrets, and completion journals for every package in the candidate; any migration or activation
-failure fences and stops all candidate workers before restoring every package and store. `worker.activated` is invalid
-until every declared store migration completes.
+and records completion for each Worker that acknowledges activation. A completed exact id/hash is skipped on retry.
+An interruption before completion is recorded can repeat the migration: a declared transformation must be repeatable
+against the current store. Failure closes admission and retires the candidate. Owned writes remain in place for the
+next owner, including writes made before a failed readiness acknowledgement. A Worker without a plan needs no
+migration journal operation. `worker.activated` is invalid until every declared store migration completes.
 
 For worker-to-Host payloads, `worker.payload-allocate` carries `id` and the exact byte `length`. Its result contains
 the Host-issued `handleId`, contained `filePath`, and echoed `length`. After writing the file, the worker references
@@ -425,12 +422,12 @@ are awaitable. Conventional `ILogger` calls are detached and failure-isolated, b
 before lifecycle shutdown acknowledgement. Logging is accepted from the completed `worker.ready` barrier through the
 shutdown callback; malformed logging envelopes remain protocol violations.
 
-Before a provider-fault `worker.error`, the .NET V1 worker attempts a `worker.provider-fault-diagnostic` call carrying
+Before a provider-fault `worker.error`, the .NET V2 worker attempts a `worker.provider-fault-diagnostic` call carrying
 only `id`, `invocationId`, `providerId`, `serviceId`, `methodId`, a 256-character exception `exceptionType`, and the
 lowercase SHA-256 `exceptionFingerprint` of that bounded type. The Host verifies the invocation and provider/method
 identity against its active call, recomputes the fingerprint, and durably writes a Host-authored package event before
 returning JSON `null`. Exception messages, stacks, payloads, stderr, settings, and secrets are never diagnostic fields;
-V1 stderr is drained without forwarding its contents to Host logging. Diagnostic sink failure is isolated and the
+Worker stderr is drained without forwarding its contents to Host logging. Diagnostic sink failure is isolated and the
 original generic provider-fault error remains terminal. A diagnostic cannot authenticate another error kind, and a
 non-provider terminal error after an accepted diagnostic is a protocol violation.
 
@@ -454,20 +451,20 @@ The Host remains authoritative for all cross-process effects:
 A worker-supplied identity or generation is only an echoed fence. It never grants authority. Settings, state, files,
 and secrets use Host-mediated requests even for local workers so validation, atomicity, recovery, and App/worker
 consistency remain centralized. Host ownership of callbacks, auth, storage migration, or generation-fault policy does
-not imply that those reserved surfaces are exposed by Worker V1.
+not imply that those reserved surfaces are exposed by Worker V2.
 
 ## Local Paths
 
 Package content and an activation-owned temporary directory are supplied in the sanitized launch environment. The
 Host supplies the canonical role-local workspace only through the private `host.activate` control envelope, after
-the previous generation has stopped and rollback snapshots exist. The worker context retains one stable workspace
+the previous writer has stopped and its calls have drained. The worker context retains one stable workspace
 capability object, but its root and path resolution fail closed before that activation-time binding. Canonical
-settings, state, and secret document paths are not capability APIs and are not exposed to a V1 worker. A future
+settings, state, and secret document paths are not capability APIs and are not exposed to a V2 worker. A future
 non-local transport may omit local path capabilities without changing the mediated APIs.
 
 ## Package Authoring
 
-`Sunder.Sdk.Worker` exposes a V1 entry point that creates a worker context and an immutable options object. The
+`Sunder.Sdk.Worker` exposes a V2 entry point that creates a worker context and an immutable options object. The
 context supplies Host-mediated services, including RPC. Options contain RPC provider registrations, an optional
 settings schema, callback/auth handlers, and lifecycle callbacks. Package code retains ordinary service and handler
 classes behind an executable `Program`.
@@ -478,7 +475,7 @@ before `worker.shutdown-ack`.
 
 ## Implementation Status
 
-Implemented: exact V1 selection, immutable RPC providers and optional settings schema, staged lifecycle callbacks,
+Implemented: exact V2 selection, immutable RPC providers and optional settings schema, staged lifecycle callbacks,
 Host-to-worker unary and server-stream RPC, worker-originated RPC scopes and content authority, settings, state,
 files, secrets, logging, callbacks/auth, dynamic storage-key migration, generation-fault reporting, and transport
 payloads. Package-scoped Runtime operations and streams are intentionally absent; owner RPC replaces them.

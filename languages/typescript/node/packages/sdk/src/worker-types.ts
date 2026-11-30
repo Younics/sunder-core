@@ -152,7 +152,7 @@ export type WorkerStorageMigrationRuleWire =
   | Readonly<{ kind: "dynamic-cleanup" }>;
 export interface WorkerStorageMigrationPlanWire { readonly store: "state" | "secrets"; readonly rules: readonly WorkerStorageMigrationRuleWire[] }
 export type HostEnvelope =
-  | Readonly<{ type: "host.hello"; protocol: typeof SUNDER_WORKER_PROTOCOL; protocolVersion: 1; challenge: string; packageId: string; packageVersion: string; activationId: string; sessionId: string; providers: readonly ProviderWireIdentity[]; resourceProfile: WorkerResourceProfile; resourceProfileHash: string }>
+  | Readonly<{ type: "host.hello"; protocol: typeof SUNDER_WORKER_PROTOCOL; protocolVersion: 2; challenge: string; packageId: string; packageVersion: string; activationId: string; sessionId: string; providers: readonly ProviderWireIdentity[]; resourceProfile: WorkerResourceProfile; resourceProfileHash: string }>
   | Readonly<{ type: "host.start-candidate" }>
   | Readonly<{ type: "host.commit-generation"; activationId: string; sessionGeneration: number }>
   | Readonly<{ type: "host.prepare-storage-migrations"; activationId: string; sessionGeneration: number }>

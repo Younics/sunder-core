@@ -3,7 +3,7 @@ using Sunder.Sdk.Rpc;
 
 namespace Sunder.App.Services;
 
-// Optional App transport only. Do not extend ISunderRpcClient or Worker V1 messages.
+// Optional App transport only. Do not extend ISunderRpcClient or Worker V2 messages.
 internal interface IAppWorkerExecutionObservationClient
 {
     ValueTask<PackageWorkerExecutionReference> CaptureWorkerExecutionAsync(

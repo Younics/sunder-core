@@ -177,7 +177,7 @@ public sealed class RuntimeApiBoundaryTests
         Assert.DoesNotContain(root, json, StringComparison.OrdinalIgnoreCase);
         var leaseRoot = Path.Combine(
             stateRoot,
-            RuntimeV1StateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar),
+            RuntimeStateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar),
             "leases");
         Assert.Single(Directory.EnumerateFiles(leaseRoot, "*.json", SearchOption.AllDirectories));
 
@@ -200,7 +200,7 @@ public sealed class RuntimeApiBoundaryTests
         var second = Assert.Single(store.CreateSnapshots([targetSource], generation: 3));
         var leaseRoot = Path.Combine(
             stateRoot,
-            RuntimeV1StateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar),
+            RuntimeStateDescriptor.PackageProjectionCacheDirectory.Replace('/', Path.DirectorySeparatorChar),
             "leases");
 
         Assert.Equal(first.SnapshotId, second.SnapshotId);

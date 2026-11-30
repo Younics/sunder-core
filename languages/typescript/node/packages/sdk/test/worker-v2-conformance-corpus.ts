@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { JsonValue } from "../src/types";
 
-export interface WorkerV1ConformanceCorpus {
+export interface WorkerV2ConformanceCorpus {
   readonly formatVersion: number;
   readonly protocol: {
     readonly identity: string;
@@ -85,7 +85,7 @@ interface RpcCase {
   readonly request: JsonValue;
 }
 
-export const workerV1ConformanceCorpus = JSON.parse(readFileSync(resolve(
+export const workerV2ConformanceCorpus = JSON.parse(readFileSync(resolve(
   __dirname,
-  "../../../../../../../specs/worker/v1/conformance/corpus.json",
-), "utf8")) as WorkerV1ConformanceCorpus;
+  "../../../../../../../specs/worker/v2/conformance/corpus.json",
+), "utf8")) as WorkerV2ConformanceCorpus;

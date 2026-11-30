@@ -709,7 +709,7 @@ public sealed class PackageAggregationTests
     }
 
     [Fact]
-    public void AggregateTask_RejectsOldWorkerV3CapabilityLeaf()
+    public void AggregateTask_RejectsMixedWorkerCapabilityLeaf()
     {
         var root = CreateTempDirectory();
         var leaf = CreateProcessLeaf(
@@ -721,7 +721,7 @@ public sealed class PackageAggregationTests
             requiredHostCapabilities:
             [
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
                 "worker-protocol.v3",
             ]);
         var project = Path.Combine(root, "aggregate-project");
@@ -838,7 +838,7 @@ public sealed class PackageAggregationTests
                     TargetFramework = "node24",
                     SdkVersion = "1.0.0",
                     RequiredHostCapabilities = requiredHostCapabilities
-                        ?? ["execution-runtime.v1", "rpc.v1", "worker-protocol.v1"],
+                        ?? ["execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
                     ExecutionRuntime = kind == SunderPackageFormat.WorkerTargetKind
                         ? new SunderPackageExecutionRuntimeManifest
                         {

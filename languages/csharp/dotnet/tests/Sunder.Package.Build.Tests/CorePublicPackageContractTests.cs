@@ -150,9 +150,9 @@ public sealed class CorePublicPackageContractTests
         Assert.Equal(SunderPackageFormat.CurrentManifestVersion, expected.ManifestVersion);
         Assert.Equal([SunderPackageFormat.AppHostRole, SunderPackageFormat.RuntimeHostRole], expected.Roles);
         Assert.Equal(SunderPackageFormat.WorkerTargetKind, expected.RuntimeKind);
-        Assert.Equal("sunder.worker.v1", expected.WorkerProtocol);
-        Assert.Equal("worker-protocol.v1", expected.WorkerCapability);
-        Assert.Equal(1, expected.WorkerProtocolVersion);
+        Assert.Equal("sunder.worker.v2", expected.WorkerProtocol);
+        Assert.Equal("worker-protocol.v2", expected.WorkerCapability);
+        Assert.Equal(2, expected.WorkerProtocolVersion);
         Assert.True(expected.RuntimeRequiresExactRid);
         Assert.True(expected.AppHasNoWorkerAuthority);
         Assert.True(expected.RuntimeHasNoAppAuthority);

@@ -2,8 +2,8 @@ import type { JsonValue, RpcCallOptions, RpcInvoker } from "./core";
 
 export type { JsonObject, JsonPrimitive, JsonValue, RpcCallOptions, RpcInvoker } from "./core";
 
-export const SUNDER_WORKER_PROTOCOL = "sunder.worker.v1" as const;
-export const SUNDER_WORKER_PROTOCOL_VERSION = 1 as const;
+export const SUNDER_WORKER_PROTOCOL = "sunder.worker.v2" as const;
+export const SUNDER_WORKER_PROTOCOL_VERSION = 2 as const;
 
 export interface WorkerLimits {
   maxFrameBytes: number;

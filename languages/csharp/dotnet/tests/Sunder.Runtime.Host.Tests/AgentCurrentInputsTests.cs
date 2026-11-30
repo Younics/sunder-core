@@ -127,6 +127,9 @@ public sealed class AgentCurrentInputsTests
         var inputs = AgentCurrentInputs.Load(Root());
         var observed = JsonNode.Parse(File.ReadAllBytes(Path.Combine(Root(), "packages.json")))!;
         inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(observed));
+        observed["releaseVersion"] = "0.0.0-invalid";
+        Assert.Throws<InvalidDataException>(() => inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(observed)));
+        observed["releaseVersion"] = inputs.PackageVersionFor(AgentCurrentInputs.AgentId);
         var maker = observed["packages"]!.AsArray().Single(package => package!["key"]!.GetValue<string>() == "agent-builder")!;
         maker["packageId"] = "younics.ai.agent.builder";
         Assert.Throws<InvalidDataException>(() => inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(observed)));

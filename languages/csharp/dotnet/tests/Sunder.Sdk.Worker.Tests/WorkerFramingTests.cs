@@ -357,7 +357,7 @@ public sealed class WorkerFramingTests
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(
             AppContext.BaseDirectory,
-            "WorkerV1Conformance",
+            "WorkerV2Conformance",
             "transport-vectors.json")));
         Assert.Equal(1, corpus.RootElement.GetProperty("formatVersion").GetInt32());
         var index = 0;

@@ -6,7 +6,7 @@ import { initializePackageState } from "./services.js";
 const NODE_CALLER_PACKAGE_ID = "sunder.interop.node.caller";
 const DOTNET_PROVIDER_PACKAGE_ID = "test.worker.interop";
 const NODE_TO_DOTNET_STATE_KEY = "interop.node-to-dotnet";
-const PACKAGE_DATA_VALUE = "shared Worker V1 package data";
+const PACKAGE_DATA_VALUE = "shared Worker V2 package data";
 
 export function configure(workerContext: WorkerContext): Omit<WorkerOptions, "providers"> {
   initializePackageState(workerContext);

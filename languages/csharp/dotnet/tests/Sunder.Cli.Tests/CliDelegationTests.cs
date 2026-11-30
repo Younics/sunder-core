@@ -731,7 +731,7 @@ public sealed class CliDelegationTests
                         SunderSdkCapabilities.DockerEnvironmentV1,
                         "execution-runtime.v1",
                         "rpc.v1",
-                        "worker-protocol.v1",
+                        "worker-protocol.v2",
                     ],
                 },
             ],

@@ -11,7 +11,7 @@ Package tests should cover package-owned behavior at the narrowest boundary, the
 | Pure unit | DTO validation, schema construction, parsing, domain logic, and cancellation. |
 | Handler/service | RPC provider, server-stream, callback/auth, Stack, and Worker lifecycle behavior using small test implementations of SDK interfaces. |
 | App view model | State transitions and commands without constructing the Sunder shell. Keep most UI behavior outside the control. |
-| Compiled package | Worker V1, generated Protocol bindings, App module registration, Avalonia XAML, and SDK member names still compile. |
+| Compiled package | Worker V2, generated Protocol bindings, App module registration, Avalonia XAML, and SDK member names still compile. |
 | Artifact | `PackSunderPackage` emits one `.sunderpkg` and the exact archive passes `sunder dev package validate`. |
 | Host smoke | The package activates as a development package; primary App-to-Runtime behavior and unload/reload work. |
 

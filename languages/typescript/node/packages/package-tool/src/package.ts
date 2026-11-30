@@ -851,7 +851,7 @@ function workerTargetCapabilities(config: SunderNodePackageConfig): readonly str
     "core.v1",
     "execution-runtime.v1",
     "rpc.v1",
-    "worker-protocol.v1",
+    "worker-protocol.v2",
     ...config.workerCapabilities,
   ].sort(ordinal);
 }

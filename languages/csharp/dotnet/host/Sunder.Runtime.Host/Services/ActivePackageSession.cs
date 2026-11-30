@@ -47,6 +47,26 @@ internal sealed record ActiveLoadedPackage(
 
     public IPackageCallbackHandler? GetCallbackHandler(string callbackHandlerId)
         => Worker.GetCallbackHandler(callbackHandlerId);
+
+    internal async Task PrepareDeclaredMigrationsAsync(RuntimePackageGeneration generation, CancellationToken token)
+    {
+        var plans = Worker.StorageMigrationPlans;
+        if (plans.Count == 0) return;
+        await Worker.PrepareStorageMigrationsAsync(generation, token).ConfigureAwait(false);
+        await GetMigrationJournal().ValidateAsync(plans, token).ConfigureAwait(false);
+    }
+
+    internal async Task StartOwnedWorkerAsync(CancellationToken token)
+    {
+        await Worker.ActivateGenerationAsync(token).ConfigureAwait(false);
+        var plans = Worker.StorageMigrationPlans;
+        if (plans.Count != 0)
+            await GetMigrationJournal().CommitAsync(plans, token).ConfigureAwait(false);
+    }
+
+    private PackageStorageMigrationJournal GetMigrationJournal()
+        => MigrationJournal ?? Worker.StorageMigrationJournal ?? throw new InvalidOperationException(
+            $"Package '{Descriptor.PackageId}' declared storage migrations without a Host journal.");
 }
 
 internal sealed record DrainingPackageRecoveryCandidate(
@@ -68,9 +88,7 @@ internal sealed partial class ActivePackageSession
     private readonly HashSet<IRuntimePackageWorker> _committedRuntimeWorkers =
         new(ReferenceEqualityComparer.Instance);
     private Exception? _runtimeGenerationFaultBeforePublication;
-    private PackageStorageActivationTransaction? _storageActivationTransaction;
     private Task? _disposalTask;
-    private Task _postDisposalCleanupTask = Task.CompletedTask;
 
     public ActivePackageSession(
         string? sessionFolder,
@@ -368,21 +386,6 @@ internal sealed partial class ActivePackageSession
 
     public IReadOnlyDictionary<string, ActiveLoadedPackage> LoadedPackageMap => _loadedPackageMap;
 
-    public bool SharesPersistentWorkspaceWith(ActivePackageSession candidate)
-    {
-        var activeWorkspaces = _loadedPackageMap.Values
-            .Select(static package => package.Worker.WorkspaceRootPath)
-            .Where(static path => !string.IsNullOrWhiteSpace(path))
-            .Select(static path => Path.GetFullPath(path!))
-            .ToHashSet(PathComparer);
-        return candidate._loadedPackageMap.Values
-            .Where(package => !candidate.IsContinuingWorker(package.Worker))
-            .Select(static package => package.Worker.WorkspaceRootPath)
-            .Where(static path => !string.IsNullOrWhiteSpace(path))
-            .Select(static path => Path.GetFullPath(path!))
-            .Any(activeWorkspaces.Contains);
-    }
-
     public async Task QuiesceWorkersAsync(
         ILogger logger,
         TimeSpan warningTimeout)
@@ -415,21 +418,6 @@ internal sealed partial class ActivePackageSession
             lifecycleOperations = LifecycleOperationsToDrain();
         }
         await Task.WhenAll(lifecycleOperations.Select(ObserveAsync)).ConfigureAwait(false);
-    }
-
-    internal ActiveLoadedPackage[] PackagesActivatingStorage()
-        => _loadedPackageMap.Values.Where(package => !IsContinuingWorker(package.Worker)).ToArray();
-
-    public async Task BeginStorageActivationTransactionAsync(
-        CancellationToken cancellationToken = default)
-    {
-        if (_storageActivationTransaction is not null)
-        {
-            throw new InvalidOperationException("The package storage activation transaction is already active.");
-        }
-        _storageActivationTransaction = await PackageStorageActivationTransaction.BeginAsync(
-            PackagesActivatingStorage(),
-            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CommitRuntimeGenerationAsync(
@@ -535,47 +523,15 @@ internal sealed partial class ActivePackageSession
                                     "The committed Runtime session generation is unavailable.");
         var workers = _loadedPackageMap.Values
             .Where(package => !IsContinuingWorker(package.Worker))
-            .Select(package => (
-                package.Worker,
-                Generation: new RuntimePackageGeneration(
-                    package.RuntimeActivationId,
-                    sessionGeneration)))
             .ToArray();
-        foreach (var worker in workers)
+        foreach (var package in workers)
         {
-            await worker.Worker.PrepareStorageMigrationsAsync(
-                    worker.Generation,
-                    cancellationToken)
+            await package.PrepareDeclaredMigrationsAsync(
+                new RuntimePackageGeneration(package.RuntimeActivationId, sessionGeneration), cancellationToken)
                 .ConfigureAwait(false);
         }
-        _storageActivationTransaction ??= await PackageStorageActivationTransaction.BeginAsync(
-            PackagesActivatingStorage(),
-            cancellationToken).ConfigureAwait(false);
-        await _storageActivationTransaction.ValidateMigrationPlansAsync(cancellationToken)
+        await Task.WhenAll(workers.Select(package => package.StartOwnedWorkerAsync(cancellationToken)))
             .ConfigureAwait(false);
-        await Task.WhenAll(workers.Select(
-                worker => worker.Worker.ActivateGenerationAsync(cancellationToken)))
-            .ConfigureAwait(false);
-        await _storageActivationTransaction.WriteCompletionsAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    public async Task CompleteStorageMigrationsAsync(ILogger logger)
-    {
-        var transaction = Interlocked.Exchange(ref _storageActivationTransaction, null);
-        if (transaction is not null)
-        {
-            await transaction.CompleteAsync(logger).ConfigureAwait(false);
-        }
-    }
-
-    public async Task RollbackStorageMigrationsAsync(ILogger logger)
-    {
-        var transaction = Interlocked.Exchange(ref _storageActivationTransaction, null);
-        if (transaction is not null)
-        {
-            await transaction.RollbackAsync(logger).ConfigureAwait(false);
-        }
     }
 
     public async Task<IReadOnlyList<DrainingPackageRecoveryCandidate>> ApplyDrainingFaultsAsync(
@@ -657,7 +613,6 @@ internal sealed partial class ActivePackageSession
             _startupGeneration = null;
         }
         _workersStarted = false;
-        _storageActivationTransaction = null;
     }
 
     public void PublishCommittedRuntimeGeneration(Action publish)
@@ -1157,35 +1112,18 @@ internal sealed partial class ActivePackageSession
     public Task DisposeAsync()
         => DisposeAsync(DefaultCleanupTimeout);
 
-    internal Task WaitForDisposalCompletionAsync()
-        => GetOrStartDisposal();
-
-    internal void RegisterPostDisposalCleanup(Task cleanup)
-    {
-        ArgumentNullException.ThrowIfNull(cleanup);
-        lock (_lifecycleSync)
-        {
-            _postDisposalCleanupTask = _postDisposalCleanupTask.IsCompletedSuccessfully
-                ? cleanup
-                : Task.WhenAll(_postDisposalCleanupTask, cleanup);
-        }
-    }
-
     public async Task DisposeAsync(TimeSpan cleanupTimeout, CancellationToken cancellationToken = default)
     {
         var cleanup = GetOrStartDisposal();
-        Task operation = cleanup;
         try
         {
             await cleanup.WaitAsync(cleanupTimeout, cancellationToken);
-            lock (_lifecycleSync) operation = _postDisposalCleanupTask;
-            await operation.WaitAsync(cleanupTimeout, cancellationToken);
         }
         catch
         {
-            if (!operation.IsCompleted)
+            if (!cleanup.IsCompleted)
             {
-                _ = ObserveAsync(operation);
+                _ = ObserveAsync(cleanup);
             }
             throw;
         }

@@ -60,7 +60,7 @@ internal sealed record WorkerEnvironment(
         if (PathsEqual(contentPath, temporaryPath))
         {
             throw new InvalidOperationException(
-                "Worker V1 content and temporary roots must be distinct.");
+                "Worker V2 content and temporary roots must be distinct.");
         }
 
         return new WorkerEnvironment(

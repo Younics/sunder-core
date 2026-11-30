@@ -101,7 +101,7 @@ C# local builds regenerate their handoff automatically. Outputs without that han
 and Registry-backed imports require another explicit preparation.
 Ordinary Build/Rebuild, generation, and Pack do not call this preparation endpoint.
 
-The receipt lives under the Runtime V1 root at
+The receipt lives under the Runtime V2 root at
 `cache/development-import-authority/v1/<manifest-sha256>.json`. Repeated successful
 preparation preserves identical receipt bytes and timestamps. Startup-cache cleanup
 preserves these receipts; a full Runtime reset includes them in the existing cache

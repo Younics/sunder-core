@@ -26,7 +26,7 @@ internal sealed class ExecutionRuntimeManagementState(RuntimePackagePaths paths,
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _writeFailed;
     internal event Action<bool>? AutomaticUpdatesChanged;
-    internal string FilePath => Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.ExecutionRuntimeManagementFile);
+    internal string FilePath => Path.Combine(paths.RootPath, RuntimeStateDescriptor.ExecutionRuntimeManagementFile);
 
     public Task<ExecutionRuntimeManagementDocument> ReadAsync(CancellationToken token)
         => ChangeAsync(static state => state, token);

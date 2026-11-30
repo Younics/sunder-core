@@ -348,16 +348,16 @@ internal static class PackageTargetBuilder
             log.LogError("A C# worker target requires PublishTrimmed 'false'.");
         }
         if (worker.RequiredHostCapabilities?.Contains(
-                SunderPackageFormat.WorkerProtocolV1Capability,
+                SunderPackageFormat.WorkerProtocolV2Capability,
                 StringComparer.Ordinal) != true)
         {
             log.LogError(
-                $"A C# worker target must use the Worker V1 API and infer Host capability '{SunderPackageFormat.WorkerProtocolV1Capability}'.");
+                $"A C# worker target must use the Worker V2 API and infer Host capability '{SunderPackageFormat.WorkerProtocolV2Capability}'.");
         }
         foreach (var capability in (worker.RequiredHostCapabilities ?? [])
                      .Where(static capability => capability is not null
                                                   && capability.StartsWith("worker-protocol.", StringComparison.Ordinal)
-                                                   && capability != SunderPackageFormat.WorkerProtocolV1Capability))
+                                                   && capability != SunderPackageFormat.WorkerProtocolV2Capability))
         {
             log.LogError(
                 $"A C# worker target cannot use unsupported worker protocol capability '{capability}'.");
