@@ -260,7 +260,7 @@ internal sealed class AppPackageHostedViewFacade(
                     var view = GetOrCreateView(viewId);
                     if (view is null)
                     {
-                        return true;
+                        return false;
                     }
 
                     try

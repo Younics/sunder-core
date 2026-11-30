@@ -78,6 +78,10 @@ internal sealed class HostedPackageViewBoundary : Panel,
         => OnNavigationPresentedAsync(new(id, parameters), token);
 
     public Control? HostedView => _hostedView;
+    internal event Action<HostedPackageViewBoundary>? Released;
+    internal bool IsReleased => _released;
+    internal bool TryAttach(Control expected)
+        => ReferenceEquals(_hostedView, expected) && ReferenceEquals(EnsureContentAttached(), expected);
 
     internal string PackageId => _packageId;
 
@@ -225,6 +229,8 @@ internal sealed class HostedPackageViewBoundary : Panel,
         {
             AppSessionLog.WriteError("Failed to release a hosted package view boundary.", ex);
         }
+        Released?.Invoke(this);
+        Released = null;
     }
 
     public void Dispose()

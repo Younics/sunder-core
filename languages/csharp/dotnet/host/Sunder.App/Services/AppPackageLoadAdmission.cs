@@ -29,6 +29,14 @@ internal sealed class AppPackageLoadAdmission(Guid activationId, string? permitI
                 throw new InvalidOperationException("Development-owner cleanup has an activation dependency cycle.");
     }
 
+    internal static IReadOnlyList<Guid> AwaitingDevelopmentRelease(Guid ownerId)
+    {
+        var awaiting = new HashSet<Guid> { ownerId };
+        for (var node = Cleanup.Value; node is not null; node = node.Parent)
+            if (node.Active) awaiting.Add(node.ActivationId);
+        return awaiting.ToArray();
+    }
+
     internal IDisposable EnterCleanup()
     {
         RequireOutsideCleanup(ActivationId);

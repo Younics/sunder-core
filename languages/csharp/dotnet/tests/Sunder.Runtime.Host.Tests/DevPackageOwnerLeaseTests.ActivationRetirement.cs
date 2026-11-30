@@ -175,10 +175,22 @@ public sealed partial class DevPackageOwnerLeaseTests
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web);
         try
         {
+            var installed = new[] { "installed.maker", "installed.chat" }.Select(id =>
+            {
+                var record = CreatePackageLayout(fixture.Paths.RootPath, "installed", id, "1.0.0");
+                return record with { Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
+                    ActivePolicyTestContext.Origin + "/", id, RequestedVersion: record.Version, SourceIdentity: record.ContentIdentity) };
+            }).ToArray();
+            await fixture.Store.WriteAsync(installed);
+            await policy.RefreshAsync(installed.Select(InstalledPackagePolicyRecord.Subject).ToArray());
             await fixture.Host.LoadInstalledPackagesAsync();
             await fixture.Host.ReplaceDevPackageOwnerAsync("first", Mutation(fixture.Host.RuntimeInstanceId, token, "load", 1, folder, false));
             await fixture.Host.ReplaceDevPackageOwnerAsync("second", Mutation(fixture.Host.RuntimeInstanceId, secondToken, "load", 1, folder, false));
-            var (session, permit, caller) = await OpenTrackedAppAsync(fixture.Host);
+            var (session, permit, caller) = await OpenTrackedAppAsync(fixture.Host, packageId: "startup.counted.package");
+            var survivorPermits = new List<RuntimeAppPackageLoadPermitResult>();
+            foreach (var sibling in installed)
+                survivorPermits.Add((await OpenTrackedAppAsync(fixture.Host, session, sibling.PackageId)).Permit);
+            var survivorWorkers = installed.ToDictionary(item => item.PackageId, item => fixture.Host.ActiveSession.LoadedPackageMap[item.PackageId].Worker);
             var policies = fixture.Host.AppPolicies!;
             var worker = fixture.Host.ActiveSession.LoadedPackageMap["startup.counted.package"].Worker;
             var generation = fixture.Host.SessionGeneration;
@@ -188,17 +200,34 @@ public sealed partial class DevPackageOwnerLeaseTests
             Assert.Equal(generation, kept.Snapshot.SessionGeneration);
             Assert.False(worker.GenerationCompletion.IsCompleted);
             Assert.Single((await fixture.Host.RpcBroker.DiscoverAppAsync(caller.SessionId, "example.rpc", default)).Providers);
-            var stage = await fixture.Host.StageOwnerReleaseAsync("second", new(fixture.Host.RuntimeInstanceId, secondToken, 1, "release"));
+            var blocked = await Assert.ThrowsAsync<RuntimeConflictException>(() => fixture.Host.StageOwnerReleaseAsync("second",
+                new(fixture.Host.RuntimeInstanceId, secondToken, 1, "would-retire-caller") { AwaitingAppActivations = [permit.AppActivationId!.Value] }));
+            Assert.Contains(permit.Package.PackageId, blocked.Message);
+            Assert.Empty((await policies.HeartbeatAsync(session, new(123, null), default)).Retirements);
+            Assert.True(fixture.Host.ContainsDevPackageOwner("second"));
+            var release = new DevPackageOwnerReleaseStageRequest(fixture.Host.RuntimeInstanceId, secondToken, 1, "release")
+                { AwaitingAppActivations = [survivorPermits[0].AppActivationId!.Value] };
+            var stage = await fixture.Host.StageOwnerReleaseAsync("second", release);
+            await Assert.ThrowsAsync<RuntimeConflictException>(() => fixture.Host.StageOwnerReleaseAsync("second",
+                release with { AwaitingAppActivations = [] }));
             Assert.Equal(permit.AppActivationId, Assert.Single(stage.Retirements).AppActivationId);
             Assert.False(worker.GenerationCompletion.IsCompleted);
             await Assert.ThrowsAsync<RuntimeAuthenticationException>(() => fixture.Host.CommitPackageLifecycleStageAsync(stage.StageId!));
             var retirement = new RuntimeAppActivationRetirementRequest(session, permit.AppActivationId!.Value, permit.PermitId!);
             Assert.Equal("retired", (await policies.RetireActivationAsync(retirement, new(123, null), default)).State);
             var result = await fixture.Host.CommitOwnerReleaseAsync("second", new(fixture.Host.RuntimeInstanceId, secondToken, stage.StageId!));
-            Assert.Empty(result.Snapshot.ActivePackages);
+            Assert.Equal(survivorWorkers.Keys.Order(), result.Snapshot.ActivePackages.Select(package => package.PackageId).Order());
+            foreach (var (id, survivor) in survivorWorkers)
+                Assert.Same(survivor, fixture.Host.ActiveSession.LoadedPackageMap[id].Worker);
+            foreach (var survivor in survivorPermits)
+            {
+                var source = fixture.Host.ActiveSession.LoadedPackageMap[survivor.Package.PackageId].Source;
+                var target = PackageTargetSelection.ToDescriptor(source.Manifest!.Targets!.Single(value => value!.Role == "app")!);
+                Assert.NotNull(policies.RequireCallerPermit(new(123, null), source, survivor.AppActivationId!.Value, survivor.PermitId, target));
+            }
             Assert.True(worker.GenerationCompletion.IsCompleted);
             Assert.False((await policies.HeartbeatAsync(session, new(123, null), default)).ShutdownRequired);
-            Assert.Single((await policies.GetStatusAsync(session.SessionId, new(123, null), default)).LoadedPackages);
+            Assert.Equal(3, (await policies.GetStatusAsync(session.SessionId, new(123, null), default)).LoadedPackages.Count);
             Assert.Equal(0, process.Terminations);
             Assert.Equal(result, await fixture.Host.CommitOwnerReleaseAsync("second", new(fixture.Host.RuntimeInstanceId, secondToken, stage.StageId!)));
             await Assert.ThrowsAsync<RuntimeAuthenticationException>(() => fixture.Host.CommitOwnerReleaseAsync("second", new(fixture.Host.RuntimeInstanceId, token, stage.StageId!)));
@@ -569,7 +598,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         return folder;
     }
 
-    private static async Task<(RuntimeAppPolicySessionRequest Session, RuntimeAppPackageLoadPermitResult Permit, RuntimeRpcAppSessionDescriptor Caller)> OpenTrackedAppAsync(RuntimePackageSessionTestHost host, RuntimeAppPolicySessionRequest? existingSession = null)
+    private static async Task<(RuntimeAppPolicySessionRequest Session, RuntimeAppPackageLoadPermitResult Permit, RuntimeRpcAppSessionDescriptor Caller)> OpenTrackedAppAsync(RuntimePackageSessionTestHost host, RuntimeAppPolicySessionRequest? existingSession = null, string? packageId = null)
     {
         var policies = host.AppPolicies!;
         var identity = new RuntimeAppProcessIdentity(123, "birth", new('a', 64), "test", Guid.NewGuid(), host.RuntimeInstanceId);
@@ -579,8 +608,8 @@ public sealed partial class DevPackageOwnerLeaseTests
             var opened = await policies.OpenAsync(new(identity), new(123, null), default);
             session = new(opened.SessionId, identity.AppGenerationId, host.RuntimeInstanceId);
         }
-        var snapshot = Assert.Single(host.GetActivePackageUiSnapshots());
-        var source = host.GetActiveRuntimePackageSources().Single();
+        var snapshot = Assert.Single(host.GetActivePackageUiSnapshots(), item => packageId is null || item.PackageId == packageId);
+        var source = host.GetActiveRuntimePackageSources().Single(item => item.PackageId == snapshot.PackageId);
         var target = PackageTargetSelection.ToDescriptor(source.Manifest!.Targets!.Single(value => value!.Role == "app")!);
         var activation = Guid.NewGuid();
         var permit = await policies.PermitAsync(new(session, snapshot.PolicySubject!) { SnapshotId = snapshot.SnapshotId, AppActivationId = activation, AppTarget = target }, new(123, null), default);

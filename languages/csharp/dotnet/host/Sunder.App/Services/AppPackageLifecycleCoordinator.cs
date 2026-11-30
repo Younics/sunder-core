@@ -144,7 +144,7 @@ public sealed class AppPackageLifecycleCoordinator
         var effectiveRetryPackageIds = retryDisabledPackageIds is null
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(retryDisabledPackageIds, StringComparer.OrdinalIgnoreCase);
-        var forceDisabledPackageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var forceDisabledPackageIds = _packageViewHostService.UnprovenRetirementPackages.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var quarantineContext = _packageViewHostService.CaptureCandidateQuarantineContext(
             retryDisabledPackageIds);
         while (true)

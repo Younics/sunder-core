@@ -730,8 +730,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _tasks.Observe(_packageViewHostService.InvalidateViewAsync(viewId).AsTask(), "retiring a removed package web view");
     }
 
-    public void MovePackageView(string viewId, RailPlacement placement, int? targetIndex) =>
+    public void MovePackageView(string viewId, RailPlacement placement, int? targetIndex)
+    {
+        if (_viewsById.TryGetValue(viewId, out var view) && view.Placement != placement && GetPanel(placement).HasHostedView)
+        {
+            var control = _packageViewHostService.GetOrCreateView(viewId);
+            if (control is null || ShellPanelContentPresenter.RetainPackageView(
+                    _packageViewHostService, GetPanel(view.Placement), view, control)?.TryAttach(control) != true)
+                return;
+        }
         _hotbarCoordinator.MoveView(viewId, placement, targetIndex);
+    }
 
     private void RebuildRailCollections(bool createHostedViews = true) =>
         RebuildRailCollectionsForLifecycle(createHostedViews, null);
@@ -745,7 +754,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             _shellLayout.GetSlots(),
             createHostedViews,
             stabilizedViewIds,
-            stabilizedViewIds?.Where(_packageViewHostService.IsViewActivationRetained).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            stabilizedViewIds?.Where(id => _packageViewHostService.IsViewActivationRetained(id)
+                && _viewsById.TryGetValue(id, out var view)
+                && _packageViewHostService.IsAttachedPackageView(id, GetPanel(view.Placement).HostedView))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
         );
         _packageViewPreloader.RetainHotbarViews();
         NotifyLayoutStateChanged();
@@ -848,7 +860,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             control =>
             {
                 if (_disposed
-                    || control is null
                     || _packageViewHostService.CurrentGenerationId != generationId
                     || !_viewsById.TryGetValue(viewId, out var packageView)
                     || packageView.Placement != placement
@@ -861,20 +872,15 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 }
 
                 var panel = GetPanel(placement);
-                if (panel.GetRetainedView(viewId) is null)
+                if (control is null)
                 {
-                    var boundary = _packageViewHostService.CreateHostedViewBoundary(
-                        packageView.PackageId,
-                        viewId,
-                        control);
-                    if (boundary is not null)
-                    {
-                        panel.RetainHostedView(viewId, boundary);
-                    }
+                    if (panel.HostedView is null) panel.ShowViewUnavailable();
+                    return false;
                 }
-
+                var boundary = ShellPanelContentPresenter.RetainPackageView(_packageViewHostService, panel, packageView, control);
+                if (boundary?.TryAttach(control) != true) return false;
                 ApplyPanelContent(placement, viewId, createHostedView: true);
-                return panel.HostedView is not null;
+                return ReferenceEquals(panel.HostedView, boundary);
             },
             cancellationToken).ConfigureAwait(false);
     }

@@ -6,7 +6,7 @@ namespace Sunder.App.Services;
 
 internal interface IAppPackageDevelopmentBackend
 {
-    IDevPackageOwnerSession CreateOwner(string ownerPrefix);
+    IDevPackageOwnerSession CreateOwner(Guid activationId);
     Task<string> PrepareAsync(string folder, CancellationToken token);
     Task<RuntimePackageSnapshot> GetSnapshotAsync(CancellationToken token);
     Task<bool> IsInstalledAsync(string packageId, CancellationToken token);
@@ -72,7 +72,7 @@ internal sealed partial class AppPackageDevelopmentService : IPackageDevelopment
 
     private readonly IAppPackageDevelopmentBackend? _backend;
     private readonly AppPackageGenerationPublication _publication;
-    private readonly string _ownerPrefix;
+    private readonly Guid _activationId;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationTokenRegistration _revocation;
@@ -85,7 +85,7 @@ internal sealed partial class AppPackageDevelopmentService : IPackageDevelopment
     {
         _backend = backend;
         _publication = publication;
-        _ownerPrefix = $"app-development-{activationId:N}";
+        _activationId = activationId;
         // Fence and cancel operations at unpublication, but keep accepted owner leases
         // until the package container has drained its jobs. Releasing here races the
         // owning view-model's asynchronous stop acknowledgement during DI disposal.
@@ -117,7 +117,7 @@ internal sealed partial class AppPackageDevelopmentService : IPackageDevelopment
             operation.Token.ThrowIfCancellationRequested();
             if (!_logPackages.Contains(packageId) && _logPackages.Count >= 128)
                 throw new InvalidOperationException("This App activation has reached its development diagnostic scope limit.");
-            var session = new Session(this, Backend.CreateOwner(_ownerPrefix), folder, packageId, watch);
+            var session = new Session(this, Backend.CreateOwner(_activationId), folder, packageId, watch);
             _sessions[folder] = session;
             try
             {

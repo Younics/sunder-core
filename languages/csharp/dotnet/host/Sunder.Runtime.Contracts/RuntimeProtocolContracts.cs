@@ -17,6 +17,7 @@ public static class RuntimeProtocolFeatures
     public const string AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1";
     public const string PackageStageStatusV1 = "package-stage-status.v1";
     public const string DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1";
+    public const string DevPackageOwnerReleasePreflightV1 = "dev-package-owner-release-preflight.v1";
     public const string DevPackageImportsV1 = "dev-package-imports.v1";
     public const string TargetAwarePackageSnapshotsV1 = "target-aware-package-snapshots.v1";
     public const string StartupDiagnosticsV1 = "startup-diagnostics.v1";

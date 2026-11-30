@@ -43,7 +43,8 @@ public sealed partial class DevPackageOwnerSessionTests
     public async Task LostCommitResponseRetriesExactControlIdentityWithoutRepeatingLocalCleanup()
     {
         var client = new OwnerClient(Guid.NewGuid()) { LoseFirstCommitResponse = true };
-        await using var session = CreateSession(client);
+        var ownerActivation = Guid.NewGuid();
+        await using var session = CreateSession(client, options: new() { GetAwaitingAppActivations = () => [ownerActivation] });
         await session.AcquireAsync(["dev-a"], true);
         var cleaned = 0;
         Task Retire(PackageLifecycleStageResult stage, CancellationToken token) { cleaned++; return Task.CompletedTask; }
@@ -55,6 +56,7 @@ public sealed partial class DevPackageOwnerSessionTests
         Assert.Equal(2, client.Commits.Count);
         Assert.Equal(client.Commits[0], client.Commits[1]);
         Assert.Equal(client.ReleaseStages[0], client.ReleaseStages[1]);
+        Assert.Equal(ownerActivation, Assert.Single(client.ReleaseStages[0].AwaitingAppActivations));
         Assert.Equal(2, client.Mutations.Count); // Initial owner plus one acknowledged watch withdrawal.
         Assert.Empty(client.Releases);
     }

@@ -5,7 +5,20 @@ namespace Sunder.App.Services;
 public sealed partial class PackageViewHostService
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _availabilityNotices = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _unprovenRetirements = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> _unprovenRetirements = new();
+    internal IReadOnlyCollection<string> UnprovenRetirementPackages => _unprovenRetirements.Values.ToArray();
+
+    private void ReportUnprovenRetirement(RuntimeAppActivationRetirementRequirement requirement, Exception error)
+    {
+        var packageId = requirement.Package.PackageId;
+        var displayName = CurrentGeneration.ActivePackages.FirstOrDefault(item => item.PackageId == packageId)?.DisplayName ?? packageId;
+        var message = $"{displayName} could not finish closing. Its views are unavailable for this App session. Other packages remain available. See the package’s developer logs for details.";
+        AppSessionLog.WriteError($"Stage '{requirement.StageId}': App activation '{requirement.AppActivationId}' remains quarantined without a retirement acknowledgement.",
+            error, developerLogScope: DeveloperLogEntryScope.Package, developerLogSource: packageId);
+        var notice = _faultNoticeCoordinator.Register(new(packageId, displayName, ContentHash: null, GenerationId: requirement.AppActivationId),
+            AppPackageFaultNoticeKind.Package, null, $"{displayName}: cleanup incomplete", message, requirement.AppActivationId.ToString("N"), deferNotification: false);
+        if (notice.ShouldPublishImmediately) notice.Incident.Publish();
+    }
 
     internal async Task RetireRequestedActivationsAsync(
         IReadOnlyList<RuntimeAppActivationRetirementRequirement> requirements,
@@ -33,23 +46,12 @@ public sealed partial class PackageViewHostService
                         if (notice.ShouldPublishImmediately) notice.Incident.Publish();
                     }
                 }, token).ConfigureAwait(false);
-            var acknowledged = true;
-            foreach (var requirement in stage.DistinctBy(item => item.AppActivationId))
+            try { await RetireActivationsAsync(stage.ToArray(), token).ConfigureAwait(false); }
+            catch (AppPackageActivationCleanupUnprovenException)
             {
-                if (_unprovenRetirements.ContainsKey(requirement.AppActivationId)) { acknowledged = false; continue; }
-                try { await RetireActivationsAsync([requirement], token).ConfigureAwait(false); }
-                catch (AppPackageActivationCleanupUnprovenException error)
-                {
-                    acknowledged = false;
-                    // The memoized local drain is terminal, not another retryable
-                    // Host acknowledgement. Keep it fenced without replaying
-                    // package disposal or superseding unrelated candidates forever.
-                    if (_unprovenRetirements.TryAdd(requirement.AppActivationId, 0))
-                        AppSessionLog.WriteError($"App activation '{requirement.AppActivationId}' remains quarantined without a retirement acknowledgement.", error,
-                            developerLogScope: DeveloperLogEntryScope.Package, developerLogSource: requirement.Package.PackageId);
-                }
+                // The affected activation stays isolated. Healthy siblings still
+                // need the authoritative snapshot, including after a discarded stage.
             }
-            if (!acknowledged) continue;
             // Other Apps may still owe this stage an acknowledgement. The shell owns
             // its terminal-status wait; it must not block later retirement requests.
             if (!string.IsNullOrWhiteSpace(stage.Key)) developerServices?.QueueRetirementReconciliation(stage.Key);

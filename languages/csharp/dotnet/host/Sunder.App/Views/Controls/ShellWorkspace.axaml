@@ -48,7 +48,13 @@
                 Classes="workspace-shell-panel">
           <Border Classes="shell-panel-content-clip">
             <Grid>
-              <controls:ShellWelcomePanel IsVisible="{Binding MiddlePanel.ShowFallbackLines}" />
+              <Grid IsVisible="{Binding MiddlePanel.ShowFallbackLines}">
+                <controls:ShellWelcomePanel IsVisible="{Binding !MiddlePanel.IsDockVisible}" />
+                <StackPanel Margin="16" Spacing="6" IsVisible="{Binding MiddlePanel.IsDockVisible}">
+                  <TextBlock Classes="panel-header-text" Text="{Binding MiddlePanel.Title}" />
+                  <TextBlock Classes="workspace-state-text" TextWrapping="Wrap" Text="{Binding MiddlePanel.Summary}" />
+                </StackPanel>
+              </Grid>
               <ItemsControl HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                              IsVisible="{Binding MiddlePanel.HasLayoutHostedView}"

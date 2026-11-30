@@ -32,6 +32,7 @@ public interface IDevPackageOwnerSession : IAsyncDisposable
 public sealed class DevPackageOwnerSessionOptions
 {
     public TimeSpan ReleaseTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    internal Func<IReadOnlyList<Guid>>? GetAwaitingAppActivations { get; init; }
 
     public TimeSpan ReloadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 

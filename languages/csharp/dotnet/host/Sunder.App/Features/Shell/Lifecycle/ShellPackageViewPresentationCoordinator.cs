@@ -5,6 +5,7 @@ using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
+using Sunder.App.Views.Controls;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Features.Shell.Lifecycle;
@@ -410,7 +411,6 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
             }
 
             LogPresentationStage(viewId, "selection acknowledgement", requestedAt);
-            LogPresentationStage(viewId, "state/geometry commit", requestedAt);
 
             if (usesNavigationPreparation)
             {
@@ -439,14 +439,15 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
                                 () => IsCurrentRequest(request, viewId));
                     },
                     cancellationToken);
-                if (navigationPrepared)
+                if (navigationPrepared && await HasAttachedViewAsync(request, viewId))
                 {
                     LogPresentationStage(viewId, "prepared navigation", requestedAt);
                     AppSessionLog.WriteInfo(
-                        $"Package view '{viewId}' presented in {Stopwatch.GetElapsedTime(requestedAt).TotalMilliseconds:0.0} ms.",
+                        $"Package view '{viewId}' presented in {Stopwatch.GetElapsedTime(requestedAt).TotalMilliseconds:0.0} ms (pane={request.Placement}, control=attached).",
                         visibleInDeveloperLog: false);
+                    return true;
                 }
-                return navigationPrepared;
+                return false;
             }
 
             var constructionStartedAt = Stopwatch.GetTimestamp();
@@ -471,35 +472,19 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
                             }
 
                             var panel = _getPanel(request.Placement);
-                            var retainedBoundary = panel.GetRetainedView(viewId);
-                            if (control is not null && retainedBoundary is null)
+                            if (control is null)
                             {
-                                var boundary = _packageViewHostService.CreateHostedViewBoundary(
-                                    packageView.PackageId,
-                                    viewId,
-                                    control);
-                                if (boundary is not null)
-                                {
-                                    retainedBoundary = panel.RetainHostedView(viewId, boundary);
-                                }
-                            }
-
-                            if (control is not null && retainedBoundary is null)
-                            {
+                                if (panel.HostedView is null && panel.ActiveViewId == viewId) panel.ShowViewUnavailable();
+                                AppSessionLog.WriteInfo($"Package view '{viewId}' unavailable (pane={request.Placement}, control=missing).");
                                 return false;
                             }
-
-                            if (!CommitPackageViewState(
-                                    request,
-                                    viewId,
-                                    retainedBoundary,
-                                    control is null))
+                            var boundary = ShellPanelContentPresenter.RetainPackageView(_packageViewHostService, panel, packageView, control);
+                            if (!CommitPackageViewState(request, viewId, boundary, control))
                             {
                                 return false;
                             }
                             LogPresentationStage(viewId, "attachment", requestedAt);
-                            return control is null
-                                || ReferenceEquals(panel.HostedView, retainedBoundary);
+                            return true;
                         },
                         operationCancellation);
                 },
@@ -548,17 +533,8 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         }
 
         var panel = _getPanel(request.Placement);
-        if (panel.GetRetainedView(viewId) is null)
-        {
-            var boundary = _packageViewHostService.CreateHostedViewBoundary(
-                packageView.PackageId,
-                viewId,
-                control);
-            if (boundary is not null)
-            {
-                panel.RetainHostedView(viewId, boundary);
-            }
-        }
+        var boundary = ShellPanelContentPresenter.RetainPackageView(_packageViewHostService, panel, packageView, control);
+        if (boundary?.TryAttach(control) != true) return false;
 
         var snapshotLease = _acquirePackageViewTransitionSnapshot?.Invoke();
         if (_navigationStages.Remove(request.Placement, out var previousStage))
@@ -597,17 +573,8 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         }
 
         var panel = _getPanel(request.Placement);
-        var retainedBoundary = panel.GetRetainedView(viewId);
-        if (retainedBoundary is null)
-        {
-            return false;
-        }
-
-        if (!CommitPackageViewState(
-                request,
-                viewId,
-                retainedBoundary,
-                allowMissingHostedView: false))
+        var retainedBoundary = panel.GetRetainedView(viewId) as HostedPackageViewBoundary;
+        if (!CommitPackageViewState(request, viewId, retainedBoundary, control))
         {
             return false;
         }
@@ -622,10 +589,11 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
     private bool CommitPackageViewState(
         ViewPresentationRequest request,
         string viewId,
-        object? retainedBoundary,
-        bool allowMissingHostedView)
+        HostedPackageViewBoundary? retainedBoundary,
+        Control control)
     {
-        if (!IsCurrentRequest(request, viewId))
+        if (!IsCurrentRequest(request, viewId) || retainedBoundary is null
+            || !_packageViewHostService.IsCurrentBoundary(retainedBoundary, control) || !retainedBoundary.TryAttach(control))
         {
             return false;
         }
@@ -649,11 +617,16 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         var previousViewId = ShellSelectionState.GetSelectedViewId(
             _shellState,
             request.Placement);
+        var panel = _getPanel(request.Placement);
+        _applyPanelContent(request.Placement, viewId, true);
+        if (!ReferenceEquals(panel.HostedView, retainedBoundary))
+        {
+            _applyPanelContent(request.Placement, previousViewId, true);
+            return false;
+        }
         _selectionPresenter.Select(bar, request.Placement, selected);
         ShellSelectionState.SetSelectedViewId(_shellState, request.Placement, viewId);
-        var panel = _getPanel(request.Placement);
         panel.SetDockVisible(true);
-        _applyPanelContent(request.Placement, viewId, true);
         _notifyLayoutStateChanged();
         _persistShellState();
         if (!string.IsNullOrWhiteSpace(previousViewId)
@@ -662,9 +635,7 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
             QueueViewNavigationCancellation(previousViewId);
         }
 
-        return allowMissingHostedView
-            || retainedBoundary is not null
-            && ReferenceEquals(panel.HostedView, retainedBoundary);
+        return true;
     }
 
     private void CompleteNavigationStage(
@@ -718,12 +689,20 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
             return false;
         }
 
+        if (!await HasAttachedViewAsync(request, viewId)) return false;
         LogPresentationStage(viewId, "navigation", requestedAt);
         AppSessionLog.WriteInfo(
-            $"Package view '{viewId}' presented in {Stopwatch.GetElapsedTime(requestedAt).TotalMilliseconds:0.0} ms.",
+            $"Package view '{viewId}' presented in {Stopwatch.GetElapsedTime(requestedAt).TotalMilliseconds:0.0} ms (pane={request.Placement}, control=attached).",
             visibleInDeveloperLog: false);
         return true;
     }
+
+    private Task<bool> HasAttachedViewAsync(ViewPresentationRequest request, string viewId) => _uiDispatcher.InvokeAsync(() =>
+    {
+        var panel = _getPanel(request.Placement);
+        return IsCurrentRequest(request, viewId) && panel.ActiveViewId == viewId
+            && _packageViewHostService.IsAttachedPackageView(viewId, panel.HostedView);
+    }, request.CancellationToken);
 
     private async Task<bool> NotifyViewNavigatedForPresentationAsync(
         string viewId,

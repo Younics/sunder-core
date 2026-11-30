@@ -776,7 +776,7 @@ public sealed partial class PackageViewHostServiceTests
         internal Func<string, RuntimePackageStamp, string> AppStatus { get; set; } = (_, _) => "Pending";
         internal int Releases;
         internal bool Installed { get; init; }
-        public IDevPackageOwnerSession CreateOwner(string ownerPrefix) => new Owner(this);
+        public IDevPackageOwnerSession CreateOwner(Guid activationId) => new Owner(this);
         public Task<string> PrepareAsync(string folder, CancellationToken token) => Task.FromResult("project");
         public Task<RuntimePackageSnapshot> GetSnapshotAsync(CancellationToken token) => Task.FromResult(Snapshot);
         public Task<bool> IsInstalledAsync(string packageId, CancellationToken token) => Task.FromResult(Installed);

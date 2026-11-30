@@ -123,6 +123,33 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
+    public async Task ReleasedBoundaryIsEvictedAndMissingViewCannotReplaceAnotherPanesWorkingSelection()
+    {
+        var host = CreateRegisteredPackageViewHostService(("agent", "agent.chat"), ("agent", "agent.workspaces"));
+        using var harness = CreateHarness(CreateTempDirectory(), new ThrowingRuntimeApiClientFactory(), host, host);
+        var shell = harness.ViewModel;
+        Assert.True(await shell.OpenPackageViewPanelAsync("agent.chat"));
+        Assert.True(await shell.OpenPackageViewPanelAsync("agent.workspaces"));
+        var chat = Assert.IsType<HostedPackageViewBoundary>(shell.MiddlePanel.HostedView);
+        var workspaces = Assert.IsType<HostedPackageViewBoundary>(shell.RightTopPanel.HostedView);
+        workspaces.Release();
+        Assert.Null(shell.RightTopPanel.GetRetainedView("agent.workspaces"));
+        Assert.True(shell.RightTopPanel.ShowFallbackLines);
+        Assert.Contains("unavailable", shell.RightTopPanel.Summary);
+        Assert.True(await shell.OpenPackageViewPanelAsync("agent.workspaces"));
+        var replacement = Assert.IsType<HostedPackageViewBoundary>(shell.RightTopPanel.HostedView);
+        Assert.NotSame(workspaces, replacement);
+        Assert.Same(replacement.HostedView, Assert.Single(replacement.Children));
+        Assert.False(await shell.OpenPackageViewPanelAsync("agent.subsessions"));
+        shell.MovePackageView("agent.subsessions", RailPlacement.Middle, 0);
+        Assert.Equal("agent.chat", shell.MiddlePanel.ActiveViewId);
+        Assert.Equal("agent.workspaces", shell.RightTopPanel.ActiveViewId);
+        Assert.Same(replacement, shell.RightTopPanel.HostedView);
+        Assert.Same(chat, shell.MiddlePanel.HostedView);
+        Assert.Same(chat.HostedView, Assert.Single(chat.Children));
+    }
+
+    [Fact]
     public async Task OpenPackageViewPanelAsync_AddsHiddenViewToHotbarAndOpensPanel()
     {
         using var harness = CreateHarness();
@@ -473,7 +500,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task HotbarSelection_PreparesEagerlyRetainedViewBeforeCommittingActivationAndNavigation()
+    public Task HotbarSelection_PreparesEagerlyRetainedViewBeforeCommittingActivationAndNavigation() => HeadlessAppCollection.Session.Dispatch(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -547,7 +574,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.False(harness.ViewModel.RightTopPanel.HasHostedView);
         Assert.Same(retainedView, harness.ViewModel.RightTopPanel.GetRetainedView("agent.workspaces"));
         await navigationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    }
+    }, default);
 
     [Fact]
     public async Task PreparedRetainedSideView_ReactivatesAfterDeferredPreparation()
@@ -588,7 +615,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task RapidSamePlacementSwitch_OnlyLatestViewAttachesAndNavigates()
+    public Task RapidSamePlacementSwitch_OnlyLatestViewAttachesAndNavigates() => HeadlessAppCollection.Session.Dispatch(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageViewHostService = CreateRegisteredPackageViewHostService(
@@ -625,7 +652,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.Contains(
             harness.ViewModel.RightTopPanel.HostedViews,
             view => view.ViewId == "agent.workspaces" && !view.IsActive);
-    }
+    }, default);
 
     [Fact]
     public async Task SamePlacementSupersession_CancelsPriorRequestBeforeLatestWorkStarts()
@@ -875,7 +902,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task DeferredPresentation_OnlyLatestRequestNavigatesWithItsParameters()
+    public Task DeferredPresentation_OnlyLatestRequestNavigatesWithItsParameters() => HeadlessAppCollection.Session.Dispatch(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -926,7 +953,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.True(await latestOpen.WaitAsync(TimeSpan.FromSeconds(2)));
         await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("latest", probe.Context?.Parameters["request"]);
-    }
+    }, default);
 
     [Fact]
     public async Task ClosePackageViewPanelAsync_ClosesPanelWithoutRemovingHotbarItem()
@@ -1100,7 +1127,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task ReloadPackageViewAsync_DoesNotSupersedeLaterParameterizedOpen()
+    public Task ReloadPackageViewAsync_DoesNotSupersedeLaterParameterizedOpen() => HeadlessAppCollection.Session.Dispatch(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -1146,7 +1173,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.False(await reload.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.True(await latestOpen.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal("latest", probe.Context?.Parameters["request"]);
-    }
+    }, default);
 
     [Fact]
     public void GetMainMenuItems_IncludesCommandGlyphsAndHotbarState()
@@ -2357,7 +2384,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     public void MovePackageView_WhenSelectedMiddleViewMovesOut_SelectsFirstRemainingMiddleView()
     {
         var rootPath = CreateTempDirectory();
-        var packageViewHostService = CreateRegisteredPackageViewHostService();
+        var packageViewHostService = CreateRegisteredPackageViewHostService(("agent", "agent.chat"), ("agent", "agent.workspaces"));
         using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
@@ -2804,7 +2831,8 @@ public sealed partial class MainWindowViewModelShellViewTests
     )
     {
         var rootPath = CreateTempDirectory();
-        var packageViewHostService = CreatePackageViewHostService();
+        var packageViewHostService = CreateRegisteredPackageViewHostService(
+            ("agent", "agent.chat"), ("agent", "agent.workspaces"), ("agent", "agent.subsessions"));
         return CreateHarness(
             rootPath,
             runtimeApiClientFactory ?? new ThrowingRuntimeApiClientFactory(),

@@ -10,6 +10,8 @@ internal sealed partial class DevPackageOwnerLeaseService
         DevPackageOwnerReleaseStageRequest request, CancellationToken token)
     {
         ValidateOwnerId(ownerId); ValidateToken(request.OwnerToken); ValidateRuntimeInstance(request.RuntimeInstanceId); ValidateMutationId(request.MutationId);
+        if (request.AwaitingAppActivations.Count > 128 || request.AwaitingAppActivations.Contains(Guid.Empty))
+            throw new RuntimePackageValidationException("The development-owner release has an invalid App activation wait list.");
         await _gate.WaitAsync(token);
         try
         {
@@ -19,16 +21,17 @@ internal sealed partial class DevPackageOwnerLeaseService
             if (previous is not null)
             {
                 Authenticate(previous.Owner, request.OwnerToken);
-                if (previous.Owner.Revision != request.Revision) throw new RuntimeConflictException("Owner release mutation was already used with another revision.");
+                if (previous.Owner.Revision != request.Revision || !previous.AwaitingAppActivations.SequenceEqual(request.AwaitingAppActivations))
+                    throw new RuntimeConflictException("Owner release mutation was already used with another revision or App activation wait list.");
                 return previous.Stage;
             }
             var lease = GetAuthenticated(ownerId, request.OwnerToken);
             if (lease.Revision != request.Revision || lease.ExpiresAtUtc <= now || !IsClientProcessAlive(lease))
                 throw new RuntimeConflictException("Owner release targets a stale or expired lease.");
             if (_releaseStages.Count >= 32) throw new RuntimeUnavailableException("The Runtime owner release stage limit was reached.");
-            var stage = await _sessions.StageOwnerReleaseAsync(ownerId, token);
+            var stage = await _sessions.StageOwnerReleaseAsync(ownerId, request.AwaitingAppActivations, token);
             if (!stage.Success) throw new RuntimeConflictException("Owner release preparation failed.");
-            _releaseStages.Add(stage.StageId!, new(lease, request.MutationId, stage, now + _policy.PendingStageLifetime));
+            _releaseStages.Add(stage.StageId!, new(lease, request.MutationId, stage, now + _policy.PendingStageLifetime, request.AwaitingAppActivations));
             return stage;
         }
         finally { _gate.Release(); }
@@ -62,7 +65,7 @@ internal sealed partial class DevPackageOwnerLeaseService
         finally { _gate.Release(); }
     }
 
-    private sealed record ReleaseStage(OwnerLease Owner, string MutationId, PackageLifecycleStageResult Stage, DateTimeOffset ExpiresAtUtc)
+    private sealed record ReleaseStage(OwnerLease Owner, string MutationId, PackageLifecycleStageResult Stage, DateTimeOffset ExpiresAtUtc, IReadOnlyList<Guid> AwaitingAppActivations)
     {
         internal DevPackageOwnerReleaseResult? Result { get; init; }
     }

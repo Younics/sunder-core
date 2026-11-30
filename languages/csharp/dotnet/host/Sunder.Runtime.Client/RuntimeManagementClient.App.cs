@@ -419,7 +419,9 @@ public sealed partial class RuntimeManagementClient
         };
         request.Options.Set(
             RuntimeAuthenticatedHttpMessageHandler.RequiredFeaturesKey,
-            new[] { RuntimeProtocolFeatures.DevPackageOwnerLeasesV1 });
+            payload is DevPackageOwnerReleaseStageRequest { AwaitingAppActivations.Count: > 0 }
+                ? new[] { RuntimeProtocolFeatures.DevPackageOwnerLeasesV1, RuntimeProtocolFeatures.DevPackageOwnerReleasePreflightV1 }
+                : new[] { RuntimeProtocolFeatures.DevPackageOwnerLeasesV1 });
         return request;
     }
 

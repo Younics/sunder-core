@@ -488,9 +488,9 @@ public sealed partial class AppPackageDevelopmentServiceTests
         internal Func<string, string, PackageDevelopmentRevision, CancellationToken, Task<AppDevelopmentViewBinding>>? OpenView { get; set; }
         internal int Preparations { get; private set; }
         internal TaskCompletionSource Acquiring { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public IDevPackageOwnerSession CreateOwner(string ownerPrefix)
+        public IDevPackageOwnerSession CreateOwner(Guid activationId)
         {
-            Assert.StartsWith("app-development-", ownerPrefix);
+            Assert.NotEqual(Guid.Empty, activationId);
             var owner = new Owner(this);
             Owners.Add(owner);
             return owner;
