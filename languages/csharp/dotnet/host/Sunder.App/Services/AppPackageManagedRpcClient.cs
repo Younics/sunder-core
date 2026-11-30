@@ -27,9 +27,9 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
         }
     }
     private ISunderRpcClient Current
-        => GetClient(allowCleanupObservation: false);
+        => GetClient(catalogObservation: false);
 
-    private ISunderRpcClient GetClient(bool allowCleanupObservation)
+    private ISunderRpcClient GetClient(bool catalogObservation)
     {
         lock (_retirements)
         {
@@ -38,8 +38,10 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             // Generated bindings have a pre-existing, flow-suppressed catalog observer.
             // It may refresh metadata for this exact retiring client, never dispatch
             // business work or borrow another activation's cleanup authority.
-            if (allowCleanupObservation && _cleanupObservation is { IsActive: true } observation) return observation.Client;
-            publication.RequireRuntimeAccess("rpc");
+            if (catalogObservation && _cleanupObservation is { IsActive: true } observation) return observation.Client;
+            // Candidate navigation uses the same SDK observer. Only catalog reads can
+            // accompany preparation without inheriting the selected view's call context.
+            publication.RequireRuntimeAccess("rpc", catalogObservation);
             return _current;
         }
     }
@@ -98,12 +100,12 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
     public ValueTask<ISunderRpcCallScope> CreateCallScopeAsync(SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
         => Current.CreateCallScopeAsync(options, cancellationToken);
     public ValueTask<SunderRpcProviderSnapshot?> GetProviderAsync(SunderRpcEndpointReference endpoint, CancellationToken cancellationToken = default)
-        => ReadMetadataAsync(GetClient(allowCleanupObservation: true),
+        => ReadMetadataAsync(GetClient(catalogObservation: true),
             (client, token) => client.GetProviderAsync(endpoint, token), cancellationToken);
     public ValueTask<bool> TryReportInvariantViolationAsync(SunderRpcEndpointReference endpoint, Exception exception, CancellationToken cancellationToken = default)
         => Current.TryReportInvariantViolationAsync(endpoint, exception, cancellationToken);
     public ValueTask<SunderRpcCatalogSnapshot> DiscoverAsync(string contractId, CancellationToken cancellationToken = default)
-        => ReadMetadataAsync(GetClient(allowCleanupObservation: true),
+        => ReadMetadataAsync(GetClient(catalogObservation: true),
             (client, token) => client.DiscoverAsync(contractId, token), cancellationToken);
 
     private async ValueTask<T> ReadMetadataAsync<T>(ISunderRpcClient client,
@@ -118,7 +120,7 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             // wait for an imagined future handoff, fabricate cached metadata, or
             // retarget an exact cleanup scope. GetClient rechecks publication and
             // original cleanup authority, using the caller's unchanged token.
-            var replacement = GetClient(allowCleanupObservation: true);
+            var replacement = GetClient(catalogObservation: true);
             if (ReferenceEquals(client, replacement) || replacement is AppPackageCleanupRpcClient) throw;
             return await read(replacement, token).ConfigureAwait(false);
         }
@@ -135,7 +137,7 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
                 or { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.app-session.retired" }),
         };
     public IAsyncEnumerable<SunderRpcCatalogEvent> WatchAsync(long afterRevision, long afterSequence, CancellationToken cancellationToken = default)
-        => GetClient(allowCleanupObservation: true).WatchAsync(afterRevision, afterSequence, cancellationToken);
+        => GetClient(catalogObservation: true).WatchAsync(afterRevision, afterSequence, cancellationToken);
     public ValueTask<JsonElement> InvokeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
         => Current.InvokeAsync(endpoint, serviceId, methodId, request, options, cancellationToken);
     public IAsyncEnumerable<JsonElement> SubscribeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)

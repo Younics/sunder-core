@@ -151,6 +151,33 @@ public sealed class PackageUpdateStartupCheckServiceTests
     }
 
     [Fact]
+    public async Task LateDiscoveryCannotRestoreBulkEligibilityAfterCatalogChange()
+    {
+        using var queue = new BackgroundTaskQueueService(maxParallelism: 1);
+        var package = CreateInstalledPackage("agent", "1.0.0");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stale = new TaskCompletionSource<IReadOnlyList<RuntimePackageUpdateObservation>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RuntimePackageUpdateObservation observation = new(package.PackageId, package.Version, package.InstalledAtUtc, package.Provenance,
+            "1.1.0", true, "Update available.");
+        var runtime = new FakeRuntimeApiClient([package])
+        {
+            Discovery = () => started.TrySetResult() ? stale.Task
+                : Task.FromResult<IReadOnlyList<RuntimePackageUpdateObservation>?>([observation with { AvailableVersion = null, BulkEligible = false }]),
+        };
+        var notifications = CreateNotificationCenter();
+        var checks = CreateService(queue, runtime, new(), notifications);
+        var observed = new List<bool>();
+        checks.ResultsChanged += () => observed.Add(Assert.Single(checks.ForInstalled([package])).BulkEligible);
+        checks.EnqueueStartupCheck();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        checks.CatalogChanged();
+        stale.SetResult([observation]);
+        await WaitForConditionAsync(() => queue.ListTasks().All(task => task.IsTerminal));
+        Assert.Equal([false], observed);
+        Assert.Empty(notifications.ListNotifications());
+    }
+
+    [Fact]
     public async Task EnqueueStartupCheck_WhenPlanFails_DoesNotReportUpdates()
     {
         var queue = new BackgroundTaskQueueService(maxParallelism: 1);
@@ -273,6 +300,9 @@ public sealed class PackageUpdateStartupCheckServiceTests
         public bool ThrowOnResolveUpdates { get; set; }
 
         public List<RuntimeRegistryPackageBatchRequest> PlanRequests { get; } = [];
+        public Func<Task<IReadOnlyList<RuntimePackageUpdateObservation>?>>? Discovery { get; init; }
+        public Task<IReadOnlyList<RuntimePackageUpdateObservation>?> DiscoverPackageUpdatesAsync(CancellationToken token)
+            => Discovery?.Invoke() ?? Task.FromResult<IReadOnlyList<RuntimePackageUpdateObservation>?>(null);
 
         public Task<RuntimeRegistryResolveInstallPlanResponse> ResolveRegistryPackagePlanAsync(RuntimeRegistryPackageBatchRequest request, CancellationToken cancellationToken = default)
         {

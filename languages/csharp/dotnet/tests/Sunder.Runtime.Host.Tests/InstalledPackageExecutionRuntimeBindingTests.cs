@@ -11,7 +11,7 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class InstalledPackageExecutionRuntimeBindingTests
 {
     [Fact]
-    public async Task SchemaOne_RoundTripsEveryImmutableBindingFieldAndHasOneBindingAuthority()
+    public async Task LegacyCatalogMigration_RoundTripsEveryImmutableBindingFieldAndHasOneBindingAuthority()
     {
         using var temp = TemporaryDirectoryScope.Create("official-installed-bindings");
         var paths = new RuntimePackagePaths(temp.RootPath);
@@ -19,11 +19,17 @@ public sealed class InstalledPackageExecutionRuntimeBindingTests
         var package = InstalledPackageStoreTests.CreatePackage(paths, "bound.package") with { ExecutionRuntimeBindings = [binding] };
         var store = new InstalledPackageStore(paths);
         await store.WriteAsync([package]);
+        var legacy = JsonNode.Parse(await File.ReadAllTextAsync(paths.StateFilePath))!;
+        legacy["schemaVersion"] = 1;
+        await File.WriteAllTextAsync(paths.StateFilePath, legacy.ToJsonString());
         var persisted = Assert.Single(await store.ListAsync());
         Assert.Equal(binding, Assert.Single(persisted.ExecutionRuntimeBindings));
         Assert.Throws<NotSupportedException>(() => ((IList<InstalledPackageExecutionRuntimeBindingRecord>)persisted.ExecutionRuntimeBindings).Add(binding));
+        Assert.Equal(legacy.ToJsonString(), await File.ReadAllTextAsync(paths.StateFilePath));
+        await store.WriteAsync([persisted]);
         var json = JsonNode.Parse(await File.ReadAllTextAsync(paths.StateFilePath))!;
-        Assert.Equal(1, json["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(2, json["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(binding, Assert.Single((await store.ListAsync()).Single().ExecutionRuntimeBindings));
         Assert.Equal(["installedArtifact", "requirement", "resolvedAtUtc", "rid", "role", "runtime"],
             json["packages"]![0]!["executionRuntimeBindings"]![0]!.AsObject().Select(value => value.Key).Order(StringComparer.Ordinal));
         Assert.False(Directory.Exists(paths.ExecutionRuntimeStoreRootPath));

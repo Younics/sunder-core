@@ -34,6 +34,26 @@ public sealed partial class AppProcessPolicySupervisorTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PublicationWaitPreservesTheRequestedActivationAndCancellation(bool cancel, bool stale)
+    {
+        await using var fixture = new Fixture();
+        using var stop = new CancellationTokenSource();
+        var id = Guid.NewGuid();
+        fixture.Connection.PublicationPending = true;
+        fixture.Connection.WrongIdentity = stale;
+        fixture.Connection.BeforePermit = () => { if (cancel) stop.Cancel(); };
+        var load = fixture.Supervisor.AcquireLoadAsync(Snapshot(), id, stop.Token);
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load);
+        else if (stale) await Assert.ThrowsAsync<InvalidOperationException>(() => load);
+        else Assert.Equal(id, (await load).ActivationId);
+        Assert.Equal(cancel ? 1 : 2, fixture.Connection.Permits);
+        Assert.Equal(id, fixture.Connection.LastPermit!.AppActivationId);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ImplementedObservationCapabilitiesAreSentOnlyForTheNewManagedAppTargets(bool observations)
@@ -543,6 +563,7 @@ public sealed partial class AppProcessPolicySupervisorTests
         internal bool WrongIdentity;
         internal bool Development;
         internal bool DevelopmentPlatformLease;
+        internal bool PublicationPending;
         internal Action? BeforePermit;
         internal Func<Task>? DuringOpen;
         internal Func<RuntimeAppPackageLoadPermitRequest, CancellationToken, Task>? DuringPermit;
@@ -574,6 +595,8 @@ public sealed partial class AppProcessPolicySupervisorTests
             Permits++;
             LastPermit = request;
             BeforePermit?.Invoke();
+            if (PublicationPending && Permits == 1)
+                return new(false, RuntimeAppPackageLoadPermitResult.PublicationPending, null, request.Session, request.Package, null) { AppActivationId = request.AppActivationId };
             if (DuringPermit is { } work) await work(request, token).ConfigureAwait(false);
             return new RuntimeAppPackageLoadPermitResult(true, null, new('d', 32), request.Session,
                 WrongIdentity ? request.Package with { Version = "2.0.0" } : request.Package,

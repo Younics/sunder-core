@@ -435,6 +435,38 @@ public sealed class RuntimeAppWebRpcClientTests
     }
 
     [Fact]
+    public async Task CandidateNavigation_GeneratedBindingCanObserveWithoutSharingInvocationAuthority()
+    {
+        var raw = new CleanupProbeClient();
+        var publication = new AppPackageGenerationPublication();
+        await using var client = new AppPackageManagedRpcClient(raw, (_, _) => throw new InvalidOperationException("No reopen."), publication);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        raw.Observation = Observe;
+        await using var bindings = new SunderRpcServiceBindingLifetime(client);
+        using (publication.BeginRuntimePreparation())
+        {
+            await bindings.DiscoverAsync("test.contract").AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await client.InvokeAsync(new("exact"), "service", "snapshot", default);
+        }
+        Assert.Single(raw.InvokeOptions);
+        Assert.Throws<InvalidOperationException>(() => client.DiscoverAsync("test.contract"));
+        publication.Publish();
+        Assert.Equal(1, (await bindings.DiscoverAsync("test.contract")).Revision);
+
+        async IAsyncEnumerable<SunderRpcCatalogEvent> Observe([EnumeratorCancellation] CancellationToken token)
+        {
+            Assert.False(publication.IsRuntimeAvailable);
+            Assert.Null(await client.GetProviderAsync(new("exact"), token));
+            Assert.Throws<InvalidOperationException>(() => client.CreateCallScopeAsync());
+            Assert.Throws<InvalidOperationException>(() => client.InvokeAsync(new("exact"), "service", "method", default));
+            observed.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            yield break;
+        }
+    }
+
+    [Fact]
     public async Task CleanupAuthority_AllowsExactOwnerObservationRecoveryWithoutAmbientBusinessAuthority()
     {
         var raw = new CleanupProbeClient();

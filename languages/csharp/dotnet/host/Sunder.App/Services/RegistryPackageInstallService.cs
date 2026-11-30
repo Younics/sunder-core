@@ -42,22 +42,34 @@ public sealed class RegistryPackageInstallService : IDisposable
 
     public void Dispose() { if (_ownsQueue) _queue.Dispose(); }
 
-    internal Task<PreparedRegistryPackageInstallation?> PreparePackageAsync(string packageId, string? version, string? tag,
-        bool allowDowngrade, bool reinstall, IRegistryClient registry, IRuntimeRegistryPackageClient client, CancellationToken token, string? displayedVersion = null)
+    internal async Task<PreparedRegistryPackageInstallation?> PreparePackageAsync(string packageId, string? version, string? tag,
+        bool allowDowngrade, bool reinstall, IRegistryClient registry, IRuntimeRegistryPackageClient client, CancellationToken token,
+        string? displayedVersion = null, InstalledPackageDescriptor? current = null)
     {
-        var batch = new RuntimeRegistryPackageBatchRequest(registry.RegistryUrl.AbsoluteUri,
-            [new(packageId, version, [], version is null ? tag ?? "latest" : null)], AllowDowngrade: allowDowngrade, Reinstall: reinstall);
-        return PrepareAsync(client, async cancellation =>
+        var selectedTag = version is null ? tag ?? "latest" : null;
+        var keepRange = selectedTag is not null && selectedTag == current?.Provenance.RequestedTag;
+        var change = new RuntimeRegistryPackageChangeRequest(packageId, version, [], selectedTag, keepRange ? current?.Provenance.VersionRange : null);
+        var batch = new RuntimeRegistryPackageBatchRequest(registry.RegistryUrl.AbsoluteUri, [change],
+            IncludePrerelease: current?.Provenance.IncludePrerelease == true, AllowDowngrade: allowDowngrade, Reinstall: reinstall)
+        { ReviewDependents = displayedVersion is not null && await SupportsReviewedUpdatesAsync(client, token) };
+        return await PrepareAsync(client, async cancellation =>
             {
                 var preview = await PreviewBatchAsync(client, batch, cancellation).ConfigureAwait(false);
-                if (displayedVersion is not null && !preview.Plan.Items.Any(item => item.PackageId == packageId && item.Version == displayedVersion))
+                if (displayedVersion is not null && !preview.Plan.Items.Any(item => item.PackageId == packageId
+                    && item.Version == displayedVersion && item.CurrentVersion == current?.Version))
                     throw PackageInstallationApproval.Changed();
-                return preview;
+                if (!batch.ReviewDependents && displayedVersion is not null && !reinstall && preview.Plan.Items.Any(item =>
+                        item.PackageId == packageId && item.Version == item.CurrentVersion && item.ActionKind != RegistryPackageActionKinds.Keep))
+                    throw new InvalidOperationException("Update the Runtime Host to change tracking without reinstalling this package.");
+                var tracking = selectedTag is not null ? $"Follow the '{selectedTag}' tag" : $"Pin version {version}";
+                return displayedVersion is null ? preview : preview with { Plan = preview.Plan with
+                { Warnings = [.. preview.Plan.Warnings, $"{packageId}: {tracking} at {registry.RegistryUrl}."] } };
             },
-            (preview, ready, cancellation) => client.InstallRegistryPackageAsync(new(registry.RegistryUrl.AbsoluteUri, packageId, version,
-                version is null ? tag ?? "latest" : null, AllowDowngrade: allowDowngrade, Reinstall: reinstall,
+            (preview, ready, cancellation) => client.InstallRegistryPackageAsync(new(batch.RegistryOrigin, packageId, version,
+                selectedTag, VersionRange: change.VersionRange, IncludePrerelease: batch.IncludePrerelease, AllowDowngrade: allowDowngrade, Reinstall: reinstall,
                 CapabilityConsents: preview.Plan.RequiredCapabilityConsents, ExpectedResolutionFingerprint: preview.Plan.ResolutionFingerprint)
-             { RuntimePrerequisiteExpectation = ready }, cancellation), token, reinstall ? null : new HashSet<string>(StringComparer.Ordinal) { packageId });
+             { RuntimePrerequisiteExpectation = ready, ReviewDependents = batch.ReviewDependents }, cancellation), token,
+            reinstall ? null : new HashSet<string>(StringComparer.Ordinal) { packageId }, batch.ReviewDependents);
     }
 
     internal Task<PreparedRegistryPackageInstallation?> PrepareBatchAsync(IReadOnlyList<SunderStackPackageRequirement> packages,
@@ -79,31 +91,54 @@ public sealed class RegistryPackageInstallService : IDisposable
              }, cancellation), token, request.Packages.Select(change => change.PackageId).ToHashSet(StringComparer.Ordinal));
     }
 
-    internal Task<PreparedRegistryPackageInstallation?> PrepareUpdateAsync(string? packageId, IRuntimeRegistryPackageClient client, CancellationToken token,
-        RuntimeRegistryPinUpdate? pinUpdate = null, string? selectedVersion = null)
+    internal async Task<PreparedRegistryPackageInstallation?> PrepareUpdateAsync(string? packageId, IRuntimeRegistryPackageClient client, CancellationToken token,
+        string? selectedVersion = null)
     {
         // Keep one backend update transaction, including multi-origin/package batches.
-        var request = new RuntimeRegistryUpdateRequest(PackageId: packageId, DryRun: true) { PinUpdate = pinUpdate };
-        return PrepareAsync(client, async cancellation =>
+        var request = new RuntimeRegistryUpdateRequest(PackageId: packageId, DryRun: true)
+        { ReviewDependents = await SupportsReviewedUpdatesAsync(client, token) };
+        return await PrepareAsync(client, async cancellation =>
         {
             var result = await client.UpdateRegistryPackagesAsync(request, cancellation).ConfigureAwait(false);
             RequireSuccessfulPreview(result);
             var plan = FromPreview(result);
             if (selectedVersion is not null && !plan.Items.Any(item => item.PackageId == packageId
-                && item.Version == selectedVersion && item.ActionKind == RegistryPackageActionKinds.PackageUpdate
-                && (pinUpdate is null || pinUpdate.CurrentVersion == item.CurrentVersion)))
+                && item.Version == selectedVersion && item.ActionKind == RegistryPackageActionKinds.PackageUpdate))
                 throw PackageInstallationApproval.Changed();
             var runtimes = result.RuntimePrerequisites
                 ?? throw new InvalidOperationException("The update preview did not include runtime readiness. Refresh the installation preview.");
             ValidateExpectations(result.PlanExpectations, plan.Items.Count != 0);
-            return new(plan, runtimes, result.PlanExpectations);
+            var preview = new RegistryInstallationPreview(plan, runtimes, result.PlanExpectations);
+            if (packageId is not null) return preview;
+            return preview with
+            {
+                ConfirmationPlan = plan with
+                {
+                    Items = plan.Items.Where(item => item.ActionKind != RegistryPackageActionKinds.Keep).ToArray(),
+                    Warnings = request.ReviewDependents ? plan.Warnings : LegacyBulkReviewWarnings(result),
+                },
+            };
         }, (preview, ready, cancellation) => client.UpdateRegistryPackagesAsync(request with
         {
             DryRun = false,
             CapabilityConsents = preview.Plan.RequiredCapabilityConsents,
             ExpectedPlans = preview.ExpectedPlans,
             RuntimePrerequisiteExpectation = ready,
-        }, cancellation), token);
+        }, cancellation), token, requireReviewedPlan: request.ReviewDependents);
+    }
+
+    private static async Task<bool> SupportsReviewedUpdatesAsync(IRuntimeRegistryPackageClient client, CancellationToken token)
+        => client is IRuntimeHandshakeClient connection && (await connection.GetRuntimeHandshakeAsync(token).ConfigureAwait(false))
+             .SupportedFeatures.Contains(RuntimeProtocolFeatures.ReviewedPackageUpdatesV1, StringComparer.Ordinal);
+
+    private static IReadOnlyList<string> LegacyBulkReviewWarnings(RuntimeRegistryPackageChangeResult result)
+    {
+        // Older Hosts mix root-selection notices with plan impact. Only remove their
+        // known notices for IDs the Host actually marked as skipped.
+        var skipped = result.SkippedPackageIds.ToHashSet(StringComparer.Ordinal);
+        return result.Warnings.Where(warning => warning.Split('\'', 3) is not [var prefix, var id, _]
+            || prefix is not ("Skipped package " or "Skipped unmanaged package " or "Skipped resolver-managed dependency ")
+            || !skipped.Contains(id)).ToArray();
     }
 
     internal Task<PreparedRegistryPackageInstallation?> PrepareAdoptionAsync(string packageId, Uri origin,
@@ -132,16 +167,16 @@ public sealed class RegistryPackageInstallService : IDisposable
     private async Task<PreparedRegistryPackageInstallation?> PrepareAsync(IRuntimeRegistryPackageClient client,
         Func<CancellationToken, Task<RegistryInstallationPreview>> preview,
         Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
-        CancellationToken token, IReadOnlySet<string>? requestedPackages = null)
+        CancellationToken token, IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false)
     {
         var selected = await preview(token).ConfigureAwait(false);
         ValidateRuntimePreview(selected.Runtimes);
-        var review = await RegistryPackageChangePreflight.CreateAsync(selected.Plan, client, token, selected.ExpectedPlans,
+        var review = await RegistryPackageChangePreflight.CreateAsync(selected.ConfirmationPlan ?? selected.Plan, client, token, selected.ExpectedPlans,
             selected.Runtimes).ConfigureAwait(false);
         if (_confirmation is null) throw new InvalidOperationException("Package confirmation is unavailable. Open Packages to review the installation.");
         if (!await _confirmation(review, token).WaitAsync(token).ConfigureAwait(false)) return null;
         token.ThrowIfCancellationRequested();
-        return new(client, selected, preview, apply, requestedPackages);
+        return new(client, selected, preview, apply, requestedPackages, requireReviewedPlan);
     }
 
     private static async Task<RegistryInstallationPreview> PreviewBatchAsync(IRuntimeRegistryPackageClient client,

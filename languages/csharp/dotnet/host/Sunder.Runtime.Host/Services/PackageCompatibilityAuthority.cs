@@ -15,6 +15,7 @@ internal sealed record InstalledPackageCompatibilityRecord(RegistryPackageVersio
     {
         RegistryActivePolicyClient.Require(Package == InstalledPackagePolicyRecord.Subject(package)
             && RegistryOrigin == RegistryActivePolicyClient.Origin(RegistryOrigin)
+            && (package.Provenance.RegistryOrigin is null || RegistryOrigin == RegistryActivePolicyClient.Origin(package.Provenance.RegistryOrigin))
             && Resolution.PackagePolicy.Revision > 0 && RegistryActivePolicyClient.Hash(Resolution.PackagePolicy.Fingerprint)
             && Resolution.RestoreProvenance.Count <= 128 && Resolution.Requirements.Count <= 4096 && Resolution.OptionalPackages.Count <= 4096,
             "Installed compatibility evidence is invalid.");
@@ -50,7 +51,7 @@ internal static class PackageCompatibilityAuthority
         => (source.Manifest?.DependsOn ?? []).Where(dependency => dependency.Presence != "optional" || !Omitted(source, dependency.PackageId!))
             .Select(dependency => new PackageDependencyDescriptor(dependency.PackageId!, dependency.VersionRange!)).ToArray();
 
-    internal static void ValidateGraph(IReadOnlyList<RuntimePackageSource> sources)
+    internal static void ValidateGraph(IReadOnlyList<RuntimePackageSource> sources, Action<string, string, string>? reportBlocker = null)
     {
         var graph = sources.ToDictionary(source => source.PackageId, StringComparer.Ordinal);
         foreach (var source in sources)
@@ -67,13 +68,20 @@ internal static class PackageCompatibilityAuthority
             {
                 var expected = new RegistryPackageVersionIdentity(source.PackageId, manifest.Version!, source.RegistryPolicyContentIdentity ?? source.ContentIdentity!);
                 Require(evidence!.Package == expected, "Compatibility evidence names different package content.");
+                // Earlier Registries recorded the same package decision once per API/provider branch.
+                var branches = evidence.Resolution.OptionalPackages.Where(value => value.ConsumerPackageId == source.PackageId).Distinct().ToArray();
+                Require(branches.DistinctBy(value => value.PackageId).Count() == branches.Length
+                    && branches.All(value => (manifest.DependsOn ?? []).Any(edge => edge.PackageId == value.PackageId && edge.Presence == "optional")
+                        && (value is { Disposition: "omitted", SelectedPackage: null }
+                            || value.Disposition == "included" && value.SelectedPackage?.PackageId == value.PackageId)),
+                    "An optional package decision differs from the consumer manifest.");
             }
             var provenance = development?.Inventories ?? evidence!.Resolution.RestoreProvenance.Select(DevelopmentPackageImport.FromRegistry).ToArray();
             foreach (var dependency in manifest.DependsOn ?? [])
             {
                 if (dependency.Presence == "optional" && Omitted(source, dependency.PackageId!)) continue;
-                Require(graph.TryGetValue(dependency.PackageId!, out var target), $"Required dependency '{dependency.PackageId}' is absent.");
-                Require(PackageVersionRange.IsSatisfiedBy(target!.Manifest!.Version!, dependency.VersionRange!), $"Dependency '{dependency.PackageId}' is outside its reviewed range.");
+                if (!graph.TryGetValue(dependency.PackageId!, out var target)) Blocked(dependency.PackageId!, $"Required dependency '{dependency.PackageId}' is absent.");
+                else if (!PackageVersionRange.IsSatisfiedBy(target.Manifest!.Version!, dependency.VersionRange!)) Blocked(dependency.PackageId!, $"Dependency '{dependency.PackageId}' is outside its reviewed range.");
             }
             var artifacts = (manifest.PackageArtifactImports ?? []).OfType<SunderPackageArtifactImportManifest>().ToDictionary(value => value.PackageId!, StringComparer.Ordinal);
             var inventories = new Dictionary<string, RegistryPackagePublicApiInventoryV1>(StringComparer.Ordinal);
@@ -108,8 +116,8 @@ internal static class PackageCompatibilityAuthority
             {
                 var dependency = (manifest.DependsOn ?? []).Single(value => value.PackageId == artifact.PackageId);
                 if (dependency.Presence == "optional" && Omitted(source, artifact.PackageId!)) continue;
-                Require(graph.TryGetValue(artifact.PackageId!, out var selected) && InRange(selected!.Manifest!.Version!, artifact),
-                    $"Included artifact '{artifact.PackageId}' violates its reviewed range/prerelease policy.");
+                if (!graph.TryGetValue(artifact.PackageId!, out var selected) || !InRange(selected.Manifest!.Version!, artifact))
+                    Blocked(artifact.PackageId!, $"Included artifact '{artifact.PackageId}' violates its reviewed range/prerelease policy.");
             }
             foreach (var platform in development is null ? PackagePolicyAdmission.Platforms(manifest) : [])
                 Require(evidence!.Resolution.PlatformCatalogs.Any(value => value.Catalog == platform && value.Disposition == "Allowed" && value.LifecycleState == "Supported"),
@@ -123,16 +131,22 @@ internal static class PackageCompatibilityAuthority
                     && imported.SelectedAuthorityRelease == original.SelectedAuthorityRelease && imported.SelectedAuthorityContentIdentity == original.SelectedAuthorityContentIdentity,
                     "Imported contract differs from its complete restore inventory.");
                 if (omitted) return;
-                Require(graph.TryGetValue(selectedId, out var selected) && InRange(selected!.Manifest!.Version!, artifacts[selectedId]), "Selected package is absent or out of range.");
-                Require(SatisfiesImport(source, selected!, original),
-                    "The installed selected package does not satisfy the imported consumer surface.");
+                if (!graph.TryGetValue(selectedId, out var selected) || !InRange(selected.Manifest!.Version!, artifacts[selectedId]))
+                    Blocked(selectedId, "Selected package is absent or out of range.");
+                else if (!SatisfiesImport(source, selected, original))
+                    Blocked(selectedId, "The installed selected package does not satisfy the imported consumer surface.");
                 if (original.AuthorityKind == "package")
                 {
-                    Require(artifacts.TryGetValue(original.AuthorityId, out var review) && graph.TryGetValue(original.AuthorityId, out var authority)
-                        && InRange(authority!.Manifest!.Version!, review!)
-                        && SatisfiesImport(source, authority, original, requireOwned: true),
-                        "The ultimate package authority lacks a reviewed in-range compatible owned contract.");
+                    Require(artifacts.ContainsKey(original.AuthorityId), "The package authority lacks a reviewed import.");
+                    if (!graph.TryGetValue(original.AuthorityId, out var authority) || !InRange(authority.Manifest!.Version!, artifacts[original.AuthorityId])
+                        || !SatisfiesImport(source, authority, original, requireOwned: true))
+                        Blocked(original.AuthorityId, "The ultimate package authority lacks a reviewed in-range compatible owned contract.");
                 }
+            }
+            void Blocked(string dependency, string reason)
+            {
+                if (reportBlocker is null) Require(false, reason);
+                else reportBlocker(source.PackageId, dependency, PackagePolicyErrorCodes.ContractAuthorityReleaseConflict + ": " + reason);
             }
         }
     }
@@ -270,9 +284,14 @@ internal static class PackageCompatibilityAuthority
 
     internal static bool DevelopmentUseEnabled(RuntimePackageSource source, string role, string contractId, string version)
     {
-        if (source.Kind != PackageSourceKind.Dev) return true;
+        if (source.Kind != PackageSourceKind.Dev && source.Compatibility is null) return true;
         var selections = (source.Manifest?.PackageApiImports ?? []).OfType<SunderPackageApiImportManifest>()
             .Where(value => (value.UseRefs ?? []).Any(reference => reference?.Role == role && reference.ContractId == contractId && reference.ContractVersion == version)).ToArray();
         return selections.Length == 0 || selections.Any(value => !Omitted(source, value.PackageId!));
     }
+
+    internal static bool ProviderEnabled(RuntimePackageSource source, string role, string providerId)
+        => !(source.Manifest?.ProviderImports ?? []).OfType<SunderPackageProviderImportManifest>().Any(import =>
+            import.Presence == "optional" && (import.ProviderRefs ?? []).Any(reference => reference?.Role == role && reference.ProviderId == providerId)
+            && Omitted(source, import.PackageId!));
 }

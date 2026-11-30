@@ -170,6 +170,8 @@ public sealed record RuntimeAppPackageLoadPermitResult(
     [property: JsonRequired] RuntimePackagePolicySubject Package,
     [property: JsonRequired] RuntimePolicyLeaseStatus? Lease)
 {
+    public const string PublicationPending = "runtime.v1.app-publication-pending";
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Development { get; init; }
 

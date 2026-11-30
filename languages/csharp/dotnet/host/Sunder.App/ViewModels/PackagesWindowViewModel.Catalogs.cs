@@ -505,9 +505,9 @@ public sealed partial class PackagesWindowViewModel
         }
 
         ClearWarnings();
-        if (item is { IsYanked: true })
+        if (release is { IsYanked: true })
         {
-            AddWarningLine("Selected version is yanked and cannot be installed from the registry.");
+            AddWarningLine($"Version {release.Version} was yanked and cannot be selected for installation.");
         }
 
         if (!string.IsNullOrWhiteSpace(item?.DeprecatedMessage))
@@ -557,7 +557,12 @@ public sealed partial class PackagesWindowViewModel
                     $"Registry details for '{package.PackageId}' version '{version.Version}' were unavailable or mismatched.");
             }
 
-            ApplyDeviceRelease(details);
+            if (details.IsYanked)
+            {
+                Marketplace.Versions.Remove(version);
+                ApplyMarketplaceVersionSelection(null, details);
+            }
+            else ApplyDeviceRelease(details);
             request.Complete();
             NotifyCommandStateChanged();
         }

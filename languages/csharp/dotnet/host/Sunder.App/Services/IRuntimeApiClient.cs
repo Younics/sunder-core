@@ -18,9 +18,13 @@ public interface IRuntimeEventClient : IRuntimeClient
     IAsyncEnumerable<RuntimeEventDescriptor> StreamRuntimeEventsAsync(long afterSequenceId, CancellationToken cancellationToken = default);
 }
 
-public interface IRuntimeDevPackageOwnerClient : IRuntimeClient
+public interface IRuntimeHandshakeClient : IRuntimeClient
 {
     Task<RuntimeHandshakeResponse> GetRuntimeHandshakeAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IRuntimeDevPackageOwnerClient : IRuntimeHandshakeClient
+{
     Task<DevPackageOwnerLeaseResponse> ReplaceDevPackageOwnerAsync(string ownerId, DevPackageOwnerMutationRequest request, CancellationToken cancellationToken = default);
     Task<DevPackageOwnerLeaseResponse> HeartbeatDevPackageOwnerAsync(string ownerId, DevPackageOwnerHeartbeatRequest request, CancellationToken cancellationToken = default);
     Task ReleaseDevPackageOwnerAsync(string ownerId, DevPackageOwnerReleaseRequest request, CancellationToken cancellationToken = default);
@@ -160,6 +164,7 @@ public interface IRuntimePackageChangeClient :
 
 public interface IRuntimePackageUpdateClient : IRuntimeClient
 {
+    Task<IReadOnlyList<RuntimePackageUpdateObservation>?> DiscoverPackageUpdatesAsync(CancellationToken token);
     Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledPackagesAsync(CancellationToken cancellationToken = default);
     Task<RuntimeRegistryResolveInstallPlanResponse> ResolveRegistryPackagePlanAsync(RuntimeRegistryPackageBatchRequest request, CancellationToken cancellationToken = default);
 }

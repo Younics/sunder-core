@@ -16,6 +16,7 @@ public sealed partial class RegistryPackageVersionItemViewModel : ViewModelBase
     {
         Version = version.Version;
         IsYanked = version.IsYanked;
+        IsLatest = version.Version == latestVersion;
         DeprecatedMessage = version.DeprecatedMessage;
         PublishedAtText = version.PublishedAtUtc.ToLocalTime().ToString("g");
         StatusText = ToStatusText(version, latestVersion);
@@ -25,6 +26,7 @@ public sealed partial class RegistryPackageVersionItemViewModel : ViewModelBase
     public string Version { get; }
 
     public bool IsYanked { get; }
+    public bool IsLatest { get; }
 
     public string? DeprecatedMessage { get; }
 

@@ -36,7 +36,7 @@
       <Style Selector="controls|BackgroundTaskMonitor#PackageTasks">
         <Setter Property="Grid.Row" Value="1" />
         <Setter Property="Grid.Column" Value="0" />
-        <Setter Property="Grid.ColumnSpan" Value="2" />
+        <Setter Property="Grid.ColumnSpan" Value="3" />
       </Style>
     </ContainerQuery>
   </Window.Styles>
@@ -97,18 +97,12 @@
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock Text="Installed" />
                     <Border Classes="notification-unread-pill"
-                            IsVisible="{Binding ShowUpdateAllPackages}">
+                            IsVisible="{Binding HasBulkUpdates}">
                       <TextBlock Text="{Binding BulkUpdateCount}" />
                     </Border>
                   </StackPanel>
                 </Button>
               </StackPanel>
-              <Button
-                      Classes="primary-action compact-action"
-                      Command="{Binding UpdateAllPackagesCommand}"
-                      Content="Update All"
-                      IsEnabled="{Binding CanUpdateAllPackages}"
-                      IsVisible="{Binding ShowHeaderUpdateAllPackages}" />
             </WrapPanel>
 
             <StackPanel Grid.Row="1"
@@ -244,9 +238,11 @@
         </Border>
         </Grid>
     <Border Grid.Row="3" Classes="window-footer" Container.Name="PackagesFooter" Container.Sizing="Width">
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
         <Button Classes="secondary-action" HorizontalAlignment="Left" Command="{Binding InstallPackageCommand}" Content="Install from disk" />
         <controls:BackgroundTaskMonitor x:Name="PackageTasks" HorizontalAlignment="Right" DataContext="{Binding PackageProcesses}" />
+        <Button Grid.Column="2" Classes="primary-action" HorizontalAlignment="Right" Content="Update All"
+                Command="{Binding UpdateAllPackagesCommand}" IsVisible="{Binding ShowUpdateAllPackages}" />
       </Grid>
     </Border>
   </Grid>

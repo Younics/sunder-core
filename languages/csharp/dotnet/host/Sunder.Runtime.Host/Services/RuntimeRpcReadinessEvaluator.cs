@@ -13,7 +13,8 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
 
     internal static IReadOnlyList<RuntimeRequiredProviderPredicate> AppPredicates(RuntimePackageSource source)
         => (source.Manifest?.UsesContracts ?? []).OfType<SunderPackageContractUseManifest>().Where(use => use.Role == SunderPackageFormat.AppHostRole && use.Required == true
-            && InstalledPackageProjection.IncludesRole(source, use.Role))
+            && InstalledPackageProjection.IncludesRole(source, use.Role)
+            && (source.Kind == PackageSourceKind.Dev || PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)))
             .OrderBy(use => use.ContractId, StringComparer.Ordinal).ThenBy(use => use.ContractVersion, StringComparer.Ordinal)
             .Select(use => new RuntimeRequiredProviderPredicate(source.PackageId, use.Role!, new(use.ContractId!, use.ContractVersion!,
                 source.Manifest!.ContractBundles!.Single(bundle => bundle!.ContractId == use.ContractId && bundle.Version == use.ContractVersion)!.DescriptorSha256!, use.AbiSha256!),

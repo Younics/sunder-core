@@ -8,6 +8,7 @@ internal sealed partial class AppPackageGenerationPublication
     private readonly object _syncRoot = new();
     private readonly List<Action> _bufferedActions = [];
     private readonly AsyncLocal<RuntimePreparationAuthority?> _runtimePreparation = new();
+    private int _activePreparations;
     private readonly CancellationTokenSource _revocation = new();
     private PublicationState _state;
     private int _dataMutations;
@@ -186,6 +187,7 @@ internal sealed partial class AppPackageGenerationPublication
                 throw new InvalidOperationException(
                     "Runtime preparation authority is only available to a pending App generation.");
             }
+            _activePreparations++;
         }
 
         var previous = _runtimePreparation.Value;
@@ -269,13 +271,13 @@ internal sealed partial class AppPackageGenerationPublication
         }
     }
 
-    public CancellationToken RequireRuntimeAccess(string capability)
+    public CancellationToken RequireRuntimeAccess(string capability, bool catalogObservation = false)
     {
         lock (_syncRoot)
         {
             if (_state == PublicationState.Published
                 || _state == PublicationState.Pending
-                && _runtimePreparation.Value is { IsActive: true })
+                && (_runtimePreparation.Value is { IsActive: true } || catalogObservation && _activePreparations > 0))
             {
                 return _revocation.Token;
             }
@@ -289,7 +291,11 @@ internal sealed partial class AppPackageGenerationPublication
         RuntimePreparationAuthority authority,
         RuntimePreparationAuthority? previous)
     {
-        authority.Revoke();
+        lock (_syncRoot)
+        {
+            authority.Revoke();
+            _activePreparations--;
+        }
         if (ReferenceEquals(_runtimePreparation.Value, authority))
         {
             _runtimePreparation.Value = previous;

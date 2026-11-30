@@ -95,8 +95,9 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
     public string OperationHint { get; }
     public string? Summary { get; }
 
-    public bool NeedsAttention => IsFailed || StatusText is "Needs configuration" or "Degraded";
-    public string AttentionSummary => IsFailed ? "Package could not continue" : StatusText == "Needs configuration"
+    public bool NeedsAttention => IsFailed || StatusText is "Needs configuration" or "Degraded" or "Dependency blocked";
+    public string AttentionSummary => IsFailed ? "Package could not continue" : StatusText == "Dependency blocked"
+        ? "Disabled because of an incompatible dependency" : StatusText == "Needs configuration"
         ? "Configuration needed" : "Some package features are unavailable";
     public bool ShowHistoricalError => !NeedsAttention && !string.IsNullOrWhiteSpace(LastError);
 
@@ -148,7 +149,7 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
             sessionPackage?.Views.Count ?? 0,
             sessionPackage?.LastError,
             sessionPackage?.FailureOrigin,
-            installedPackage is { IsEnabled: false },
+            installedPackage is { IsEnabled: false, DependencyBlockReason: null, PolicyErrorCode: null },
             installedPackage is { IsEnabled: true },
             installedPackage is not null,
             installedPackage is not null
@@ -174,6 +175,7 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
 
     private static string ToStatusText(SessionPackageDescriptor? sessionPackage, InstalledPackageDescriptor? installedPackage)
     {
+        if (installedPackage?.DependencyBlockReason is not null) return "Dependency blocked";
         if (sessionPackage is not null)
         {
             if (sessionPackage.IsEnabled)
@@ -222,6 +224,7 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
 
     private static string ToOperationHint(InstalledPackageDescriptor? installedPackage, RegistryPackageUpdate? update)
     {
+        if (installedPackage?.DependencyBlockReason is { } reason) return reason;
         if (installedPackage is null)
         {
             return "Dev packages are managed by the current app launch arguments.";

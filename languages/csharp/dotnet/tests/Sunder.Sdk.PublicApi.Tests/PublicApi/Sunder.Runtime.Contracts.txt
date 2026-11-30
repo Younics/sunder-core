@@ -325,6 +325,7 @@ type public sealed class Sunder.Runtime.Contracts.InstalledPackageDescriptor : S
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageTargetExecutionRuntimeBinding> ExecutionRuntimeBindings { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<System.String> GrantedSensitiveCapabilities { public get; public init; }
   property System.DateTimeOffset InstalledAtUtc { public get; public init; }
+  property System.String? DependencyBlockReason { public get; public init; }
   property System.String Name { public get; public init; }
   property System.String PackageId { public get; public init; }
   property System.String? PolicyErrorCode { public get; public init; }
@@ -1302,6 +1303,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeAppPackageLoadPermitReq
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeAppPackageLoadPermitRequest? left, Sunder.Runtime.Contracts.RuntimeAppPackageLoadPermitRequest? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeAppPackageLoadPermitResult : System.IEquatable<Sunder.Runtime.Contracts.RuntimeAppPackageLoadPermitResult>
   method public .ctor(System.Boolean Allowed, System.String? ErrorCode, System.String? PermitId, Sunder.Runtime.Contracts.RuntimeAppPolicySessionRequest Session, Sunder.Runtime.Contracts.RuntimePackagePolicySubject Package, Sunder.Runtime.Contracts.RuntimePolicyLeaseStatus? Lease)
+  field public const System.String PublicationPending = "runtime.v1.app-publication-pending"
   property System.Boolean Allowed { public get; public init; }
   property System.Boolean Development { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeAppPolicySessionRequest Session { public get; public init; }
@@ -2219,6 +2221,23 @@ type public sealed class Sunder.Runtime.Contracts.RuntimePackageStamp : System.I
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimePackageStamp? left, Sunder.Runtime.Contracts.RuntimePackageStamp? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimePackageStamp? left, Sunder.Runtime.Contracts.RuntimePackageStamp? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimePackageUpdateObservation : System.IEquatable<Sunder.Runtime.Contracts.RuntimePackageUpdateObservation>
+  method public .ctor(System.String PackageId, System.String CurrentVersion, System.DateTimeOffset InstalledAtUtc, Sunder.Runtime.Contracts.InstalledPackageProvenance Provenance, System.String? AvailableVersion, System.Boolean BulkEligible, System.String Reason)
+  property System.Boolean BulkEligible { public get; public init; }
+  property Sunder.Runtime.Contracts.InstalledPackageProvenance Provenance { public get; public init; }
+  property System.DateTimeOffset InstalledAtUtc { public get; public init; }
+  property System.String? AvailableVersion { public get; public init; }
+  property System.String CurrentVersion { public get; public init; }
+  property System.String PackageId { public get; public init; }
+  property System.String Reason { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimePackageUpdateObservation <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String CurrentVersion, out System.DateTimeOffset InstalledAtUtc, out Sunder.Runtime.Contracts.InstalledPackageProvenance Provenance, out System.String? AvailableVersion, out System.Boolean BulkEligible, out System.String Reason)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimePackageUpdateObservation? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimePackageUpdateObservation? left, Sunder.Runtime.Contracts.RuntimePackageUpdateObservation? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimePackageUpdateObservation? left, Sunder.Runtime.Contracts.RuntimePackageUpdateObservation? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimePackageUploadRetention : System.IEquatable<Sunder.Runtime.Contracts.RuntimePackageUploadRetention>
   method public .ctor(Sunder.Runtime.Contracts.RuntimePackageUploadRetentionHandle Handle, System.DateTimeOffset ExpiresAtUtc, System.DateTimeOffset MaximumExpiresAtUtc)
   property Sunder.Runtime.Contracts.RuntimePackageUploadRetentionHandle Handle { public get; public init; }
@@ -2433,6 +2452,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String PackageRuntimeRecoveryV1 = "package-runtime-recovery.v1"
   field public const System.String PackageSessionDrainingV1 = "package-session-draining.v1"
   field public const System.String PackageStageStatusV1 = "package-stage-status.v1"
+  field public const System.String ReviewedPackageUpdatesV1 = "reviewed-package-updates.v1"
   field public const System.String RpcPermissionsV1 = "rpc-permissions.v1"
   field public const System.String RuntimeResourcePolicyV1 = "runtime-resource-policy.v1"
   field public const System.String SchemaFirstRpcV1 = "schema-first-rpc.v1"
@@ -2579,6 +2599,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageBatchReq
   property System.Boolean AllowDowngrade { public get; public init; }
   property System.Boolean IncludePrerelease { public get; public init; }
   property System.Boolean Reinstall { public get; public init; }
+  property System.Boolean ReviewDependents { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent> CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageChangeRequest> Packages { public get; }
@@ -2617,6 +2638,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageChangeRe
   property Sunder.Runtime.Contracts.RuntimePackageStamp? CommittedStamp { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeRegistryErrorCode ErrorCode { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent> RequiredCapabilityConsents { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimePackageUpdateObservation>? UpdateObservations { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageInstallPlanConflict> Conflicts { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageInstallPlanItem> PlanItems { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackagePlanExpectation> PlanExpectations { public get; public init; }
@@ -2759,6 +2781,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageRequest 
   property System.Boolean IncludePrerelease { public get; public init; }
   property System.Boolean Reinstall { public get; public init; }
   property System.Boolean Required { public get; public init; }
+  property System.Boolean ReviewDependents { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent>? CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageTargetRequest>? DesiredTargets { public get; public init; }
@@ -2824,6 +2847,20 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageWebView 
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeRegistryPackageWebView? left, Sunder.Runtime.Contracts.RuntimeRegistryPackageWebView? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeRegistryPackageWebView? left, Sunder.Runtime.Contracts.RuntimeRegistryPackageWebView? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate : System.IEquatable<Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate>
+  method public .ctor(System.String PackageId, System.String RegistryOrigin, System.String CurrentVersion, System.String Version)
+  property System.String CurrentVersion { public get; public init; }
+  property System.String PackageId { public get; public init; }
+  property System.String RegistryOrigin { public get; public init; }
+  property System.String Version { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String RegistryOrigin, out System.String CurrentVersion, out System.String Version)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? left, Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? left, Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPublishRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeRegistryPublishRequest>
   method public .ctor(System.String RegistryOrigin, System.String UploadId, System.Boolean SetLatest = true)
   property System.Boolean SetLatest { public get; public init; }
@@ -2908,9 +2945,12 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryStarRequest : S
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeRegistryStarRequest? left, Sunder.Runtime.Contracts.RuntimeRegistryStarRequest? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryUpdateRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeRegistryUpdateRequest>
   method public .ctor(System.String? RegistryOrigin = null, System.String? PackageId = null, System.Boolean IncludePrerelease = false, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageTargetRequest>? DesiredTargets = null, System.Boolean DryRun = false, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent>? CapabilityConsents = null, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackagePlanExpectation>? ExpectedPlans = null)
+  property System.Boolean DiscoverUpdates { public get; public init; }
   property System.Boolean DryRun { public get; public init; }
   property System.Boolean IncludePrerelease { public get; public init; }
+  property System.Boolean ReviewDependents { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeRegistryPinUpdate? PinUpdate { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent>? CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackagePlanExpectation> ExpectedPlans { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageTargetRequest>? DesiredTargets { public get; public init; }

@@ -28,6 +28,7 @@ public static class RuntimeProtocolFeatures
     public const string PackageRuntimeRecoveryV1 = "package-runtime-recovery.v1";
     public const string OfficialRuntimeDownloadsV1 = "official-runtime-downloads.v1";
     public const string PackageInstallResumptionV1 = "package-install-resumption.v1";
+    public const string ReviewedPackageUpdatesV1 = "reviewed-package-updates.v1";
 }
 
 public sealed record RuntimeProductVersionDiagnostics(

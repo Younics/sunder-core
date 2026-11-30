@@ -98,7 +98,7 @@ internal sealed partial class ProcessRuntimeWorker
             call.Cancelled = true;
             call.Completion.TrySetCanceled(cancellationToken);
         }
-        TryQueueEnvelope(new
+        _ = SendCallControlAsync(new
         {
             type = "host.contribution-cancel",
             id = call.Id,

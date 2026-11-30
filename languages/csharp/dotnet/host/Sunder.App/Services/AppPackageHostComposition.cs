@@ -171,22 +171,10 @@ internal sealed partial class AppPackageHostComposition : IDisposable
 
     internal AppPackageGenerationPublication.DataHandoff BeginDataHandoff() => _publication.BeginDataHandoff();
 
-    public IDisposable BeginRuntimePreparation()
+    public IDisposable? BeginRuntimePreparation(string? packageId)
     {
-        var scopes = new List<IDisposable>();
-        try
-        {
-            if (!_publication.IsPublished) scopes.Add(_publication.BeginRuntimePreparation());
-            foreach (var owner in _retained.Values.Distinct())
-                if (!owner.ServicesPublished) scopes.Add(owner.BeginRuntimePreparation());
-            return new PreparationScopes(scopes);
-        }
-        catch { new PreparationScopes(scopes).Dispose(); throw; }
-    }
-
-    private sealed class PreparationScopes(List<IDisposable> scopes) : IDisposable
-    {
-        public void Dispose() { for (var index = scopes.Count - 1; index >= 0; index--) scopes[index].Dispose(); }
+        var owner = packageId is not null && _retained.TryGetValue(packageId, out var activation) ? activation : this;
+        return owner.ServicesPublished ? null : owner._publication.BeginRuntimePreparation();
     }
 
     public IReadOnlyList<Task> BeginGenerationRetirement()

@@ -19,97 +19,119 @@ public sealed class PackageUpdateStartupCheckService(
     private readonly IPackageNotificationService _notificationService = notificationService;
     private readonly Func<Uri, IRegistryPackageBrowseClient> _createRegistryClient = createRegistryClient ?? (origin => new RegistryApiClient(origin));
     internal event Action? ResultsChanged;
-    private sealed record Observation(InstalledPackageProvenance Provenance, DateTimeOffset InstalledAt, RegistryPackageUpdate Update);
-    private volatile Observation[] _results = [];
+    private volatile RuntimePackageUpdateObservation[] _results = [];
+    private long _lastCheckTicks;
+    private long _catalogRevision;
+    private readonly object _enqueueGate = new();
+    internal string? LastError { get; private set; }
 
-    internal IReadOnlyList<RegistryPackageUpdate> ForInstalled(IReadOnlyList<InstalledPackageDescriptor> packages)
-        => _results.Where(entry => packages.Any(package => package.PackageId == entry.Update.PackageId
-            && package.Version == entry.Update.CurrentVersion && package.Provenance == entry.Provenance
-            && package.InstalledAtUtc == entry.InstalledAt)).Select(entry => entry.Update).ToArray();
+    internal IReadOnlyList<RuntimePackageUpdateObservation> ForInstalled(IReadOnlyList<InstalledPackageDescriptor> packages)
+        => _results.Where(entry => packages.Any(package => package.PackageId == entry.PackageId
+            && package.Version == entry.CurrentVersion && package.Provenance == entry.Provenance
+            && package.InstalledAtUtc == entry.InstalledAtUtc)).ToArray();
+
+    internal void CheckOnOpen()
+    {
+        if (DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastCheckTicks) > TimeSpan.FromMinutes(2).Ticks)
+            EnqueueCheck(notify: false);
+    }
 
     public BackgroundTaskSnapshot EnqueueStartupCheck()
         => EnqueueCheck(notify: true);
 
     internal BackgroundTaskSnapshot EnqueueCheck(bool notify)
-        => _backgroundTasks.Enqueue(new BackgroundTaskRequest(
-            "Check package updates",
-            GroupKey,
-            BackgroundTaskIndicator.Hidden,
-            BackgroundTaskConcurrencyMode.SequentialWithinGroup,
-            CanCancel: false,
-            context => CheckForPackageUpdatesAsync(context, notify),
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        => EnqueueCheck(notify, invalidate: false);
+
+    internal void CatalogChanged() => EnqueueCheck(notify: false, invalidate: true);
+
+    private BackgroundTaskSnapshot EnqueueCheck(bool notify, bool invalidate)
+    {
+        lock (_enqueueGate)
+        {
+            var active = _backgroundTasks.ListTasks(GroupKey).Where(task => task.IsActive).ToArray();
+            if (invalidate)
             {
-                [SourceMetadataKey] = bool.TrueString,
-            }));
+                _catalogRevision++;
+                _results = [];
+                Interlocked.Exchange(ref _lastCheckTicks, 0);
+            }
+            // A running observation can precede a commit. Queue one successor;
+            // multiple changes before it starts are covered by the same fresh read.
+            var coalesced = active.FirstOrDefault(task => !invalidate || task.State == BackgroundTaskState.Queued);
+            return coalesced ?? _backgroundTasks.Enqueue(new BackgroundTaskRequest(
+                "Check package updates",
+                GroupKey,
+                BackgroundTaskIndicator.Hidden,
+                BackgroundTaskConcurrencyMode.SequentialWithinGroup,
+                CanCancel: false,
+                context => CheckForPackageUpdatesAsync(context, notify),
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [SourceMetadataKey] = bool.TrueString,
+                }));
+        }
+    }
 
     private async Task CheckForPackageUpdatesAsync(BackgroundTaskContext context, bool notify)
     {
+        long revision;
+        lock (_enqueueGate) revision = _catalogRevision;
         try
         {
             context.ReportProgress(0, "Checking installed packages...");
             using var runtimeApiClient = _runtimeApiClientFactory.CreateClient<IRuntimePackageUpdateClient>();
-            var installedPackages = await runtimeApiClient.GetInstalledPackagesAsync(context.CancellationToken).ConfigureAwait(false);
-            if (installedPackages.Count == 0)
+            var host = await runtimeApiClient.DiscoverPackageUpdatesAsync(context.CancellationToken).ConfigureAwait(false);
+            var results = host ?? await CheckLegacyHostAsync(runtimeApiClient, context.CancellationToken).ConfigureAwait(false);
+            lock (_enqueueGate)
             {
-                _results = [];
-                ResultsChanged?.Invoke();
-                context.ReportProgress(100, "No installed packages.");
-                return;
+                if (revision != _catalogRevision) return;
+                _results = results.ToArray();
+                LastError = null;
+                Interlocked.Exchange(ref _lastCheckTicks, DateTime.UtcNow.Ticks);
             }
-
-            context.ReportProgress(35, "Resolving package updates...");
-            var updates = new List<Observation>();
-            await foreach (var request in InstalledPackageUpdateRequestBuilder.BuildAsync(installedPackages, _createRegistryClient, context.CancellationToken).ConfigureAwait(false))
-            {
-                var requestedPackageIds = request.Packages
-                    .Select(package => package.PackageId)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var plan = await runtimeApiClient.ResolveRegistryPackagePlanAsync(
-                    request,
-                    context.CancellationToken).ConfigureAwait(false);
-                if (!plan.Success)
-                {
-                    context.ReportProgress(100, "Package update check failed.");
-                    return;
-                }
-                foreach (var item in plan.Items.Where(item => item.ActionKind == RegistryPackageActionKinds.PackageUpdate
-                             && requestedPackageIds.Contains(item.PackageId) && item.Version is not null && item.Version != item.CurrentVersion))
-                {
-                    var installed = installedPackages.FirstOrDefault(package => package.PackageId == item.PackageId && package.Version == item.CurrentVersion);
-                    if (installed is not null)
-                        updates.Add(new(installed.Provenance, installed.InstalledAtUtc,
-                            new(item.PackageId, installed.Version, item.Version!, item.DeprecatedMessage, [])));
-                }
-            }
-
-            _results = updates.ToArray();
             ResultsChanged?.Invoke();
-            var updateCount = updates.Count;
+            var updateCount = results.Count(item => item.AvailableVersion is not null);
             if (notify && updateCount > 0)
             {
                 await _notificationService.PublishAsync(
-                    new PackageNotificationRequest(
-                        "Package updates available",
-                        FormatUpdateNotificationMessage(updateCount),
-                        PackageNotificationDisplayMode.ToastAndTray,
-                        PackageNotificationSeverity.Information),
-                    context.CancellationToken).ConfigureAwait(false);
+                    new PackageNotificationRequest("Package updates available", FormatUpdateNotificationMessage(updateCount),
+                        PackageNotificationDisplayMode.ToastAndTray, PackageNotificationSeverity.Information), context.CancellationToken).ConfigureAwait(false);
             }
-
-            context.ReportProgress(100, updateCount == 0
-                ? "Installed packages are up to date."
-                : $"{updateCount} package update(s) available.");
+            context.ReportProgress(100, results.Count == 0 ? "No installed packages." : $"{updateCount} update(s) available. See individual packages for details.");
         }
-        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             AppSessionLog.WriteError("Sunder startup package update check failed.", ex);
-            context.ReportProgress(100, "Package update check failed.");
+            lock (_enqueueGate)
+            {
+                if (revision != _catalogRevision) return;
+                LastError = $"Could not check for updates: {ex.Message}";
+                _results = [];
+            }
+            ResultsChanged?.Invoke();
+            context.ReportProgress(100, LastError);
         }
+    }
+
+    private async Task<IReadOnlyList<RuntimePackageUpdateObservation>> CheckLegacyHostAsync(IRuntimePackageUpdateClient client, CancellationToken token)
+    {
+        var installedPackages = await client.GetInstalledPackagesAsync(token).ConfigureAwait(false);
+        var observations = new List<RuntimePackageUpdateObservation>();
+        await foreach (var request in InstalledPackageUpdateRequestBuilder.BuildAsync(installedPackages, _createRegistryClient, token).ConfigureAwait(false))
+        {
+            var plan = await client.ResolveRegistryPackagePlanAsync(request, token).ConfigureAwait(false);
+            foreach (var root in request.Packages)
+            {
+                var package = installedPackages.Single(item => item.PackageId == root.PackageId);
+                var target = plan.Success ? plan.Items.FirstOrDefault(item => item.PackageId == root.PackageId && item.CurrentVersion == package.Version
+                    && item.ActionKind == RegistryPackageActionKinds.PackageUpdate && item.Version != package.Version)?.Version : null;
+                observations.Add(new(package.PackageId, package.Version, package.InstalledAtUtc, package.Provenance, target,
+                    target is not null && package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag,
+                    plan.Success ? target is null ? "Up to date." : "Update available." : "Could not check for updates."));
+            }
+        }
+        return observations;
     }
 
     private static string FormatUpdateNotificationMessage(int updateCount)

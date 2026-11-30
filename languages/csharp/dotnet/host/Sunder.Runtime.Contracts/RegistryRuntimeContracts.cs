@@ -80,6 +80,8 @@ public sealed record RuntimeRegistryPackageRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     string? ExpectedResolutionFingerprint = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReviewDependents { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
 }
@@ -101,6 +103,8 @@ public sealed record RuntimeRegistryPackageBatchRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     string? ExpectedResolutionFingerprint = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReviewDependents { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
 
@@ -126,6 +130,10 @@ public sealed record RuntimeRegistryUpdateRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     IReadOnlyList<RuntimeRegistryPackagePlanExpectation>? ExpectedPlans = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReviewDependents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DiscoverUpdates { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
 
@@ -298,6 +306,13 @@ public sealed record RuntimeRegistryPackageChangeResult(
     IReadOnlyList<RuntimeRegistryPackageInstallPlanItem> PlanItems,
     IReadOnlyList<PackageCapabilityConsent>? RequiredCapabilityConsents = null)
 {
+    private IReadOnlyList<RuntimePackageUpdateObservation>? _updateObservations;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RuntimePackageUpdateObservation>? UpdateObservations
+    {
+        get => _updateObservations;
+        init => _updateObservations = value is null ? null : RuntimeContractCollections.FreezeBounded(value, RuntimeExecutionRuntimeManagementLimits.MaximumItems);
+    }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisitePlan? RuntimePrerequisites { get; init; }
 
@@ -338,6 +353,9 @@ public sealed record RuntimeRegistryPackageChangeResult(
         init => _skippedPackageIds = RuntimeContractCollections.FreezeBounded(value, RuntimeExecutionRuntimeManagementLimits.MaximumItems);
     }
 }
+
+public sealed record RuntimePackageUpdateObservation(string PackageId, string CurrentVersion, DateTimeOffset InstalledAtUtc,
+    InstalledPackageProvenance Provenance, string? AvailableVersion, bool BulkEligible, string Reason);
 
 public sealed record RuntimeRegistryStarRequest(string RegistryOrigin, string ResourceId, bool Starred);
 

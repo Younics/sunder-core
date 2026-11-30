@@ -2,6 +2,8 @@ using Sunder.App.Services;
 using Sunder.Registry.Contracts;
 using Sunder.Package.Format;
 using Sunder.Sdk.Compatibility;
+using Sunder.Sdk.Packaging;
+using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.ViewModels;
 
@@ -27,7 +29,7 @@ public sealed class PackageCapabilityConsentViewModel
                 item.ActionKind == RegistryPackageActionKinds.PackageUpdate && item.CurrentVersion is not null
                     ? $"{item.CurrentVersion} → {item.Version}"
                     : item.Version ?? item.CurrentVersion ?? "Version unavailable",
-                FormatAction(item.ActionKind)))
+                 FormatAction(item)))
              .ToArray();
         var changed = preflight.Plan.Items.Where(item => item.ActionKind != RegistryPackageActionKinds.Keep).ToArray();
         ReviewTitle = changed.Length == 1 ? $"{changed[0].PackageId} {changed[0].Version ?? changed[0].CurrentVersion}" : "Review package changes";
@@ -103,14 +105,16 @@ public sealed class PackageCapabilityConsentViewModel
 
     private static string ExactBytes(long? size) => size is null ? "Size unavailable" : $"{size:N0} bytes";
 
-    private static string FormatAction(string action)
-        => action switch
+    private static string FormatAction(RuntimeRegistryPackageInstallPlanItem item)
+        => item.ActionKind switch
         {
             RegistryPackageActionKinds.PackageInstall => "Install",
+            RegistryPackageActionKinds.PackageUpdate when SemanticVersion.TryParse(item.CurrentVersion, out var current)
+                && SemanticVersion.TryParse(item.Version, out var selected) && selected.ComparePrecedenceTo(current) < 0 => "Downgrade",
             RegistryPackageActionKinds.PackageUpdate => "Update",
             RegistryPackageActionKinds.PackageRemove => "Remove",
             RegistryPackageActionKinds.Keep => "Keep",
-            _ => action,
+            _ => item.ActionKind,
         };
 }
 

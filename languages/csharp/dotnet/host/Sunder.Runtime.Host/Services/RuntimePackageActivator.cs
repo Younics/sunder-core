@@ -144,7 +144,7 @@ internal sealed class RuntimePackageActivator(
                 RpcContracts = package.RpcContracts
                                ?? new Dictionary<string, SunderRpcContractDescriptor>(StringComparer.Ordinal),
                 RpcContractUses = (package.Source.Manifest?.UsesContracts ?? [])
-                    .Where(static use => use is not null)
+                    .Where(use => use is not null && PackageCompatibilityAuthority.DevelopmentUseEnabled(package.Source, use.Role!, use.ContractId!, use.ContractVersion!))
                     .Select(static use => use!)
                     .ToArray(),
                 RpcManifestSha256 = package.ManifestSha256 ?? string.Empty,
@@ -234,6 +234,7 @@ internal sealed class RuntimePackageActivator(
                                                    StringComparison.Ordinal))
                      .Select(static provider => provider!))
         {
+            if (!PackageCompatibilityAuthority.ProviderEnabled(package.Source, declaration.Role!, declaration.ProviderId!)) continue;
             if (!contracts.TryGetValue(
                     PackageSessionPreparer.ContractKey(declaration.ContractId!, declaration.ContractVersion!),
                     out var contract)

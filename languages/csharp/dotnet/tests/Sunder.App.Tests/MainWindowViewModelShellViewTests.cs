@@ -1569,8 +1569,10 @@ public sealed partial class MainWindowViewModelShellViewTests
         );
     }
 
-    [Fact]
-    public async Task ApplyPackageLifecycleSnapshotAsync_StabilizesSelectedCandidateBeforeVisibleCommit()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApplyPackageLifecycleSnapshotAsync_StabilizesSelectedCandidateBeforeVisibleCommit(bool acceptsNavigation)
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -1601,6 +1603,8 @@ public sealed partial class MainWindowViewModelShellViewTests
             navigationGatePath
         );
         File.WriteAllText(Path.Combine(packageSourceFolder, "replacement-content"), string.Empty);
+        File.WriteAllText(Path.Combine(packageSourceFolder, ShellLifecycleTestPackageModule.PrepareChatFileName),
+            acceptsNavigation.ToString());
         var replacementSource = RuntimeContractTestData.Snapshot(
             "agent",
             PackageSourceKind.Dev,
@@ -1629,6 +1633,14 @@ public sealed partial class MainWindowViewModelShellViewTests
             );
 
             File.WriteAllText(navigationGatePath + ".release", string.Empty);
+            if (!acceptsNavigation)
+            {
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => apply);
+                Assert.Contains("rejected navigation", failure.Message);
+                Assert.Same(originalBoundary, harness.ViewModel.MiddlePanel.HostedView);
+                Assert.Same(originalView, packageViewHostService.GetOrCreateView("agent.chat"));
+                return;
+            }
             await apply.WaitAsync(TimeSpan.FromSeconds(5));
             await packageViewHostService
                 .WaitForRetirementsAsync()
@@ -1639,6 +1651,8 @@ public sealed partial class MainWindowViewModelShellViewTests
             );
             Assert.NotSame(originalBoundary, replacementBoundary);
             Assert.NotSame(originalView, replacementBoundary.HostedView);
+            var replacement = Assert.IsAssignableFrom<Control>(replacementBoundary.HostedView);
+            Assert.Equal(true, replacement.GetType().GetProperty(nameof(ShellLifecyclePreparedChatView.Presented))!.GetValue(replacement));
             Assert.True(
                 Assert.IsType<bool>(
                     originalView
@@ -3777,6 +3791,7 @@ public sealed class ShellLifecycleTestPackageModule : ISunderAppPackageModule, S
     public const string ActivationGatePathFileName = "activation-gate-path";
 
     public const string NavigationGatePathFileName = "navigation-gate-path";
+    public const string PrepareChatFileName = "prepare-chat";
 
     public const string NavigationActivityPathFileName = "navigation-activity-path";
 
@@ -3839,9 +3854,9 @@ public sealed class ShellLifecycleTestPackageModule : ISunderAppPackageModule, S
         }
         if (!HasMarker(SkipViewMarkerFileName))
         {
-            registry.RegisterPackageView<ShellLifecycleThreadAffinedPackageView>(
-                new PackageViewRegistration("agent.chat", "Chat", iconAssetPath: "icon.png")
-            );
+            var chat = new PackageViewRegistration("agent.chat", "Chat", iconAssetPath: "icon.png");
+            if (HasMarker(PrepareChatFileName)) registry.RegisterPackageView<ShellLifecyclePreparedChatView>(chat);
+            else registry.RegisterPackageView<ShellLifecycleThreadAffinedPackageView>(chat);
             registry.RegisterPackageView<ShellLifecycleThreadAffinedPackageView>(
                 new PackageViewRegistration(
                     "agent.workspaces",
@@ -3928,7 +3943,25 @@ public sealed class ShellLifecycleThrowingOwnedService : IDisposable
         => throw new InvalidOperationException("Test package service disposal failed.");
 }
 
-public sealed class ShellLifecycleThreadAffinedPackageView
+public sealed class ShellLifecyclePreparedChatView(ISunderRpcClient runtime, IServiceProvider services)
+    : ShellLifecycleThreadAffinedPackageView(runtime, services), IPackageViewNavigationPreparationTarget
+{
+    public bool Presented { get; private set; }
+
+    public async ValueTask<bool> PrepareNavigationAsync(PackageViewNavigationContext context, CancellationToken cancellationToken)
+    {
+        await OnNavigatedToAsync(context, cancellationToken);
+        return bool.Parse(File.ReadAllText(Path.Combine(ContentRootPath, ShellLifecycleTestPackageModule.PrepareChatFileName)));
+    }
+
+    public ValueTask OnNavigationPresentedAsync(PackageViewNavigationContext context, CancellationToken cancellationToken)
+    {
+        Presented = true;
+        return ValueTask.CompletedTask;
+    }
+}
+
+public class ShellLifecycleThreadAffinedPackageView
     : Control,
         IDisposable,
         IPackageViewNavigationTarget
