@@ -19,6 +19,37 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed class ExecutionRuntimeStoreTests
 {
+    [WindowsTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WindowsPreparedRootMoveHandlesTemporaryAndPersistentReaders(bool keepReaderOpen)
+    {
+        using var temp = TemporaryDirectoryScope.Create("sunder-root-move");
+        var staged = temp.CreateDirectory("staging", "root");
+        var destination = Path.Combine(temp.CreateDirectory("roots"), "published");
+        var launcher = Path.Combine(staged, "node.exe");
+        File.WriteAllText(launcher, "runtime bytes");
+
+        Task move;
+        using (File.OpenRead(launcher))
+        {
+            move = ExecutionRuntimeRootFileSystem.MovePreparedRootAsync(staged, destination);
+            Assert.False(move.IsCompleted);
+            Assert.False(Directory.Exists(destination));
+            if (keepReaderOpen)
+            {
+                await Assert.ThrowsAsync<IOException>(() => move.WaitAsync(TimeSpan.FromSeconds(15)));
+                Assert.False(Directory.Exists(destination));
+                Assert.Equal("runtime bytes", File.ReadAllText(launcher));
+                return;
+            }
+        }
+
+        await move.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.False(Directory.Exists(staged));
+        Assert.Equal("runtime bytes", File.ReadAllText(Path.Combine(destination, "node.exe")));
+    }
+
     [WindowsFact]
     [SupportedOSPlatform("windows")]
     public void WindowsSealedTreeBecomesWritableWithoutChangingOwner()

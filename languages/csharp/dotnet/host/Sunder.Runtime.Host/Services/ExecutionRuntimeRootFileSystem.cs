@@ -21,6 +21,28 @@ internal static class ExecutionRuntimeRootFileSystem
     internal static void PrepareForPublication(string rootPath, string launcherPath)
         => SealCore(rootPath, launcherPath, sealRoot: false);
 
+    internal static async Task MovePreparedRootAsync(string stagedRootPath, string destinationPath)
+    {
+        const int maxRetries = 6;
+        var delay = TimeSpan.FromMilliseconds(50);
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                Directory.Move(stagedRootPath, destinationPath);
+                return;
+            }
+            catch (IOException error) when (OperatingSystem.IsWindows() && retry < maxRetries
+                && (error.HResult & 0xffff) is 5 or 32 or 33 && !Path.Exists(destinationPath))
+            {
+                // Windows can report access denied or a sharing/lock violation while a
+                // reader still holds the just-probed executable. Retry only the rename.
+                await Task.Delay(delay).ConfigureAwait(false);
+                delay += delay;
+            }
+        }
+    }
+
     internal static void Seal(string rootPath, string launcherPath)
         => SealCore(rootPath, launcherPath, sealRoot: true);
 

@@ -1970,7 +1970,8 @@ internal sealed partial class ExecutionRuntimeStore : IExecutionRuntimeRetention
                 RuntimeOwnedFileSystem.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
                 try
                 {
-                    Directory.Move(stagedRootPath, destinationPath);
+                    await ExecutionRuntimeRootFileSystem.MovePreparedRootAsync(stagedRootPath, destinationPath)
+                        .ConfigureAwait(false);
                 }
                 catch (IOException) when (Directory.Exists(destinationPath))
                 {
