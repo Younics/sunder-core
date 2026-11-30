@@ -82,8 +82,8 @@ artifacts and `rehearsal.json`; publication uses the hosted selected-release flo
   publisher identity. Main pushes and manual release runs select independent SDK,
   App, Host and CLI versions before installing toolchains.
 - PR/merge-queue validation compares authored versions with the base commit and
-  uses read-only jobs. Weekly schedules validate `all`; manual `mode: validate`
-  accepts a scope. The policy maps releases to existing components and consumers.
+  uses read-only jobs. Manual `mode: validate` accepts a scope, defaulting to `all`.
+  The policy maps releases to existing components and consumers.
 - No new versions means no component tests, builds, packaging, signing or publication.
   Tooling/configuration changes can select repository checks independently.
 - Native releases reserve tags, drafts and their original run before packaging.

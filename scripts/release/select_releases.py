@@ -89,7 +89,7 @@ def select(mode, scope):
     source = c.sha(os.environ["GITHUB_SHA"], 40)
     payload = c.decode(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
     publish = event == "push" or event == "workflow_dispatch" and mode == "release"
-    c.require(event in ("push", "workflow_dispatch", "pull_request", "merge_group", "schedule"), "Unsupported selection event")
+    c.require(event in ("push", "workflow_dispatch", "pull_request", "merge_group"), "Unsupported selection event")
     current = packages.packages(ROOT)
     native_rows = []
     recover = False
@@ -120,9 +120,9 @@ def select(mode, scope):
             scopes = [owner for owner, paths in checks.items() if any(path.startswith(paths) for path in changed)]
             validation = requirements(rows, components, scopes=scopes, tooling=tooling_changed(changed))
         else:
-            c.require(event == "schedule" or mode == "validate", "Manual validation requires validate mode")
+            c.require(mode == "validate", "Manual validation requires validate mode")
             rows = [dict(row, selected=False, latest=None) for row in current]
-            validation = requirements(rows, [], scopes=["all" if event == "schedule" else scope])
+            validation = requirements(rows, [], scopes=[scope])
         sdk_plan = dict(schemaVersion=1, artifactSourceCommit=source, packages=rows)
         c.write_new(ROOT / "artifacts" / sdk.PLAN, sdk_plan)
     c.write_new(native.SELECTION, dict(schemaVersion=1, components=native_rows))

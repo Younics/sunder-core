@@ -111,8 +111,8 @@ class ReleaseSelectionTests(unittest.TestCase):
 
     def test_pr_merge_queue_and_explicit_validation_use_read_only_event_selection(self):
         for event, mode, scope in (("pull_request", "validate", "all"), ("merge_group", "validate", "all"),
-                                    ("schedule", "validate", "cli"), ("workflow_dispatch", "validate", "cli")):
-            with self.subTest(event=event), tempfile.TemporaryDirectory() as temporary:
+                                    ("workflow_dispatch", "validate", "all"), ("workflow_dispatch", "validate", "cli")):
+            with self.subTest(event=event, scope=scope), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary); (root / "artifacts").mkdir()
                 payload = root / "event.json"
                 payload.write_text(json.dumps(dict(pull_request=dict(base=dict(sha=BASE)), merge_group=dict(base_sha=BASE))))
@@ -141,7 +141,7 @@ class ReleaseSelectionTests(unittest.TestCase):
                     self.assertEqual(BASE, result["compatibility_base"])
                 else:
                     self.assertFalse(selected["candidatePackages"])
-                    self.assertEqual({"npm", "dotnet", "host", "cli", "app", "repository"} if event == "schedule" else {"cli", "repository"},
+                    self.assertEqual({"npm", "dotnet", "host", "cli", "app", "repository"} if scope == "all" else {"cli", "repository"},
                                      set(selected["components"]))
 
     def test_final_summary_rejects_skipped_or_missing_selected_publication(self):
