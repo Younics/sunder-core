@@ -111,19 +111,34 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
         }
     }
 
-    IDevPackageOwnerSession IAppPackageDevelopmentBackend.CreateOwner(string ownerPrefix)
-        => new Sunder.Runtime.Client.DevPackageOwnerSession(transport, ownerPrefix,
+    IDevPackageOwnerSession IAppPackageDevelopmentBackend.CreateOwner(Guid activationId)
+        => new Sunder.Runtime.Client.DevPackageOwnerSession(transport, $"app-development-{activationId:N}",
             (operation, error) => AppSessionLog.WriteError($"Development owner {operation} failed.", error),
-            new DevPackageOwnerSessionOptions { ReleaseTimeout = AppShutdownBudgets.DevPackageOwnerRelease });
+            new DevPackageOwnerSessionOptions
+            {
+                ReleaseTimeout = AppShutdownBudgets.DevPackageOwnerRelease,
+                GetAwaitingAppActivations = () => AppPackageLoadAdmission.AwaitingDevelopmentRelease(activationId),
+            });
 
     async Task IAppPackageDevelopmentBackend.ReleaseOwnerAsync(IDevPackageOwnerSession owner, CancellationToken token)
     {
         var packageHost = _packageHost ?? throw new InvalidOperationException("Development-owner retirement requires the owning App shell.");
-        var snapshot = await owner.ReleaseStagedAsync(async (stage, cancellation) =>
+        string? stageId = null;
+        RuntimePackageSnapshot? snapshot;
+        try
         {
-            if (!stage.Success) throw new InvalidOperationException(string.Join(" | ", stage.Errors));
-            await packageHost.RetireActivationsAsync(stage.Retirements, cancellation).ConfigureAwait(false);
-        }, token).ConfigureAwait(false);
+            snapshot = await owner.ReleaseStagedAsync(async (stage, cancellation) =>
+            {
+                stageId = stage.StageId;
+                if (!stage.Success) throw new InvalidOperationException(string.Join(" | ", stage.Errors));
+                await packageHost.RetireActivationsAsync(stage.Retirements, cancellation).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (stageId is not null) ((IAppPackageDevelopmentBackend)this).QueueRetirementReconciliation(stageId);
+            throw;
+        }
         if (!packageHost.IsStopping && _launcher is { } launcher)
         {
             using var client = clients.CreateClient<IRuntimeShellClient>();

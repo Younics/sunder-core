@@ -13,6 +13,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.AtomicPackageSnapshotV1,
         RuntimeProtocolFeatures.PackageStageStatusV1,
         RuntimeProtocolFeatures.DevPackageOwnerLeasesV1,
+        RuntimeProtocolFeatures.DevPackageOwnerReleasePreflightV1,
         RuntimeProtocolFeatures.DevPackageImportsV1,
         RuntimeProtocolFeatures.TargetAwarePackageSnapshotsV1,
         RuntimeProtocolFeatures.StartupDiagnosticsV1,

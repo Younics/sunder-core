@@ -1,7 +1,7 @@
 namespace Sunder.App.Services;
 
-internal sealed class AppPackageActivationCleanupUnprovenException(string packageId)
-    : Exception($"App activation '{packageId}' has unproven local cleanup. Its original resources and development ownership remain quarantined; retirement has not been acknowledged.");
+internal sealed class AppPackageActivationCleanupUnprovenException(string packageId, Exception? cause = null)
+    : Exception($"App activation '{packageId}' has unproven local cleanup. Its original resources and development ownership remain quarantined; retirement has not been acknowledged.", cause);
 
 internal sealed partial class AppPackageHostComposition
 {

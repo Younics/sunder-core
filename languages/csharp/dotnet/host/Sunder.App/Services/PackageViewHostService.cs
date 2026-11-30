@@ -382,7 +382,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
     internal bool IsPackageAppUiQuarantined(string packageId)
     {
         ThrowIfDisposed();
-        return CurrentGeneration.State.IsPackageDisabled(packageId);
+        return CurrentGeneration.State.IsPackageDisabled(packageId) || _unprovenRetirements.Values.Contains(packageId);
     }
 
     internal string GetAppReadiness(string packageId, RuntimePackageStamp stamp, string? activationFingerprint = null,
@@ -390,7 +390,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
     {
         var generation = CurrentGeneration;
         if (generation.RuntimeStamp != stamp || !generation.Composition.ServicesPublished) return "Pending";
-        if (generation.State.IsPackageDisabled(packageId)) return "Quarantined";
+        if (IsPackageAppUiQuarantined(packageId)) return "Quarantined";
         var handle = generation.State.GetLoadedPackage(packageId);
         return handle is null || activationFingerprint is not null && handle.Source.ActivationFingerprint != activationFingerprint
             || sourceContentIdentity is not null && handle.Source.SourceContentIdentity != sourceContentIdentity
@@ -759,10 +759,28 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             requireReplacement);
     }
 
-    internal Control? CreateHostedViewBoundary(string packageId, string viewId, Control? hostedView)
+    private static AppPackageGeneration? ViewActivation(AppPackageGeneration generation, string packageId) => generation.ActivationGroups.SingleOrDefault(group =>
+        group.OwnedActivationIds.Contains(packageId, StringComparer.OrdinalIgnoreCase));
+
+    internal bool IsCurrentBoundary(HostedPackageViewBoundary boundary, Control? control)
+    {
+        var activation = ViewActivation(CurrentGeneration, boundary.PackageId);
+        return !boundary.IsReleased && activation?.RetirementFenced != true
+            && activation?.Composition.ActivationOwnerId == boundary.ActivationOwnerId
+            && ReferenceEquals(boundary.HostedView, control);
+    }
+
+    internal bool IsAttachedPackageView(string viewId, object? hostedView)
+        => hostedView is HostedPackageViewBoundary { HostedView: { } control } boundary
+            && boundary.ViewId == viewId && IsCurrentBoundary(boundary, control) && boundary.Children.Contains(control)
+            && ReferenceEquals(CurrentGeneration.ViewRegistry.GetCachedPackageView(boundary.PackageId, viewId), control);
+
+    internal HostedPackageViewBoundary? CreateHostedViewBoundary(string packageId, string viewId, Control? hostedView)
     {
         ThrowIfDisposed();
         var generation = CurrentGeneration;
+        var activation = ViewActivation(generation, packageId);
+        if (activation?.RetirementFenced == true) return null;
         var packageQuarantined = generation.State.IsPackageDisabled(packageId);
         var viewQuarantined = generation.Composition.ViewFacade.IsViewQuarantined(
             packageId,
@@ -793,8 +811,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
                 UnregisterBoundary(generationId, releasedBoundary);
             })
         {
-            ActivationOwnerId = generation.ActivationGroups.SingleOrDefault(group =>
-                group.OwnedActivationIds.Contains(packageId, StringComparer.OrdinalIgnoreCase))?.Composition.ActivationOwnerId,
+            ActivationOwnerId = activation?.Composition.ActivationOwnerId,
         };
         RegisterBoundary(generationId, boundary);
         if (packageQuarantined)
@@ -1346,8 +1363,9 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             var retained = _boundariesByGeneration.Values.SelectMany(entries => entries)
                 .Select(reference => reference.TryGetTarget(out var boundary) ? boundary : null)
                 .OfType<HostedPackageViewBoundary>()
-                .Where(boundary => generation.Composition.IsRetainedPackage(boundary.PackageId)
-                    && ReferenceEquals(boundary.HostedView, generation.Composition.ViewFacade.GetOrCreateView(boundary.ViewId)))
+                .Where(boundary => !boundary.IsReleased && boundary.HostedView is { } view
+                    && generation.Composition.IsRetainedPackage(boundary.PackageId)
+                    && ReferenceEquals(view, generation.ViewRegistry.GetCachedPackageView(boundary.PackageId, boundary.ViewId)))
                 .Distinct().Select(boundary => new WeakReference<HostedPackageViewBoundary>(boundary)).ToArray();
             if (retained.Length != 0)
             {

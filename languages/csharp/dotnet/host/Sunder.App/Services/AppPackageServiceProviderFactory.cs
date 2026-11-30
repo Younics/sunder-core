@@ -13,7 +13,7 @@ internal sealed class AppPackageServiceProviderFactory(
     NotificationCenterService? notificationCenter,
     BackgroundTaskQueueService backgroundTaskQueue,
     AppPackageGenerationPublication publication,
-    Guid? ownerId = null,
+    Guid ownerId,
     IAppPackageDevelopmentBackend? developerServices = null)
 {
     internal AppPackageGenerationPublication Publication => publication;
@@ -32,7 +32,7 @@ internal sealed class AppPackageServiceProviderFactory(
         services.AddSingleton(rpcClient);
         services.AddSingleton<IPackageShellViewService>(shellViewService ?? DisabledPackageShellViewService.Instance);
         services.AddSingleton<IPackageSettingsNavigationService>(settingsNavigationService ?? NullPackageSettingsNavigationService.Instance);
-        services.AddSingleton(_ => new AppPackageDevelopmentService(developerServices, publication, Guid.NewGuid()));
+        services.AddSingleton(_ => new AppPackageDevelopmentService(developerServices, publication, ownerId));
         services.AddSingleton<IPackageDevelopmentService>(provider => provider.GetRequiredService<AppPackageDevelopmentService>());
         services.AddSingleton<IPackageLogNavigationService>(provider => provider.GetRequiredService<AppPackageDevelopmentService>());
         services.AddSingleton<IPackageAppStateUpdates>(new AppPackageStateUpdates(publication));

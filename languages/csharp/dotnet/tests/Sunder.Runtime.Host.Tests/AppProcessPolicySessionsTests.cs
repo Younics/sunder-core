@@ -36,8 +36,11 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.Equal("valid", permit.Lease!.State);
         Assert.Equal(Origin, Assert.Single(fixture.Sessions.CapturePolicySubjects()).Origin);
         fixture.Sessions.RequireLoaded(fixture.Peer, fixture.Snapshots.Source);
+        fixture.Sessions.RequireLoaded(fixture.Peer, fixture.Snapshots.Source with { RegistryPolicyOrigin = Origin + ":443/" });
         Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireLoaded(fixture.Peer,
             fixture.Snapshots.Source with { RegistryPolicyOrigin = "https://another.example/" }));
+        Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireLoaded(fixture.Peer,
+            fixture.Snapshots.Source with { RegistryPolicyOrigin = Origin + ":8443/" }));
         using var reopened = fixture.CreateSessions(new RuntimeProtocolDescriptor());
         await reopened.InitializeAsync(default);
         Assert.Equal(ActivePolicyTestContext.Package, Assert.Single(Assert.Single(reopened.CapturePolicySubjects()).Packages));

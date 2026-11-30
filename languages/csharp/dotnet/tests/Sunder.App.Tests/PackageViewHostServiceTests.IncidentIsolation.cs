@@ -120,32 +120,56 @@ public sealed partial class PackageViewHostServiceTests
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, CreateAppPackageSource(temporary.RootPath, "agent")) with
             { PolicySubject = new("agent", "1.0.0", new('b', 64)) };
         var policy = new ExactRetentionPolicy(source);
+        var sibling = CreateActivePackage("project") with { Views = [] };
+        var siblingSource = RuntimeContractTestData.Snapshot("project", PackageSourceKind.Dev, CreateAppPackageSource(temporary.GetPath("project"), "project"))
+            with { PolicySubject = new("project", "1.0.0", new('c', 64)), ActivationFingerprint = new('d', 64) };
+        policy.AdditionalSources.Add("project", siblingSource);
+        var notices = new NotificationCenterService(temporary.GetPath("notifications.json"));
         using var handler = new RetentionRpcHandler(policy);
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy, notificationCenter: notices,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
-        await host.ApplyPackageDeltaAsync([CreateActiveAgentPackage()], [source]);
+        await host.ApplyPackageDeltaAsync([CreateActiveAgentPackage(), sibling], [source, siblingSource]);
+        var healthy = RetentionGeneration(host).State.GetLoadedPackage("project")!;
         var owner = Assert.Single(RetentionGeneration(host).ActivationGroups, group => group.OwnedActivationIds.Contains("agent"));
         var handle = owner.State.GetLoadedPackage("agent")!;
-        var failing = new FailedRetirementLifetime(handle.TargetLifetime!);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failing = new FailedRetirementLifetime(handle.TargetLifetime!, release.Task);
         owner.State.SetLoadedPackage("agent", handle with { TargetLifetime = failing });
         var admission = handle.LoadAdmission!;
         var requirement = new RuntimeAppActivationRetirementRequirement("test-policy", admission.ActivationId, admission.PermitId!, source.PolicySubject!)
             { StageId = "terminal-cleanup-stage" };
-        await host.RetireRequestedActivationsAsync([requirement], null, default);
+        var siblingAdmission = healthy.LoadAdmission!;
+        var siblingRequirement = new RuntimeAppActivationRetirementRequirement("test-policy", siblingAdmission.ActivationId,
+            siblingAdmission.PermitId!, siblingSource.PolicySubject!) { StageId = requirement.StageId };
+        var backend = new AppPackageRetirementReconciliationTests.RecordingBackend();
+        var direct = Assert.ThrowsAsync<AppPackageActivationCleanupUnprovenException>(() => host.RetireActivationsAsync([requirement, siblingRequirement], default));
+        await failing.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var heartbeat = host.RetireRequestedActivationsAsync([requirement, siblingRequirement], backend, default);
+        release.SetResult();
+        await Task.WhenAll(direct, heartbeat);
+        Assert.Equal(requirement.StageId, Assert.Single(backend.Queued));
         await host.RetireRequestedActivationsAsync([requirement], null, default);
         Assert.Equal(1, failing.Disposals);
-        Assert.Empty(policy.RetiredActivationIds);
+        Assert.Equal(siblingAdmission.ActivationId, Assert.Single(policy.RetiredActivationIds));
         Assert.False(owner.Composition.ServicesPublished);
+        Assert.Contains("cleanup incomplete", Assert.Single(notices.ListNotifications()).Title);
+        await host.ApplyPackageDeltaAsync([CreateActiveAgentPackage(), sibling], [source, siblingSource]);
+        Assert.True(host.IsPackageAppUiQuarantined("agent"));
+        Assert.Null(RetentionGeneration(host).State.GetLoadedPackage("agent"));
+        Assert.NotEqual(siblingAdmission.ActivationId, RetentionGeneration(host).State.GetLoadedPackage("project")!.LoadAdmission!.ActivationId);
     }, untilProcessExit: true);
 
-    private sealed class FailedRetirementLifetime(IAsyncDisposable inner) : IAsyncDisposable
+    private sealed class FailedRetirementLifetime(IAsyncDisposable inner, Task? release = null) : IAsyncDisposable
     {
         internal int Disposals;
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async ValueTask DisposeAsync()
         {
             Disposals++;
+            Entered.TrySetResult();
+            if (release is not null) await release.ConfigureAwait(false);
             await inner.DisposeAsync();
             throw new IOException("The original owner release was not acknowledged.");
         }

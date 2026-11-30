@@ -272,13 +272,13 @@ public sealed class AppPackageRetirementReconciliationTests
         public void SetRetirementHandler(Func<IReadOnlyList<RuntimeAppActivationRetirementRequirement>, CancellationToken, Task> handler) => Handler = handler;
     }
 
-    private sealed class RecordingBackend : IAppPackageDevelopmentBackend
+    internal sealed class RecordingBackend : IAppPackageDevelopmentBackend
     {
         internal List<string> Queued { get; } = [];
         internal List<Guid> Unavailable { get; } = [];
         public void QueueRetirementReconciliation(string stageId) => Queued.Add(stageId);
         public void QueueAvailabilityReconciliation(Guid activationId) => Unavailable.Add(activationId);
-        public IDevPackageOwnerSession CreateOwner(string ownerPrefix) => throw new NotSupportedException();
+        public IDevPackageOwnerSession CreateOwner(Guid activationId) => throw new NotSupportedException();
         public Task<string> PrepareAsync(string folder, CancellationToken token) => throw new NotSupportedException();
         public Task<RuntimePackageSnapshot> GetSnapshotAsync(CancellationToken token) => throw new NotSupportedException();
         public Task<bool> IsInstalledAsync(string packageId, CancellationToken token) => throw new NotSupportedException();

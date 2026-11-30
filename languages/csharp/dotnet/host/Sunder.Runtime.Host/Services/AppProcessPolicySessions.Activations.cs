@@ -164,14 +164,15 @@ internal sealed partial class AppProcessPolicySessions
         => loaded.RequiredProviders.Count == 0 || readiness is not null && readiness.AppPredicatesSatisfied(candidate,
             loaded.Package.Version, loaded.Development, loaded.ManifestSha256, loaded.RequiredProviders, loaded.OwnerOnlyContracts);
 
-    private static bool SourceRetained(ActivePackageSession candidate, AppPolicyLoadedPackage loaded)
-        => candidate.TryGetPackageSource(loaded.Package.PackageId, out var source) && source is not null
-            && PackageUiSnapshotStore.PolicySubject(source) == loaded.Package && (source.Kind == PackageSourceKind.Dev) == loaded.Development
-            && (source.RegistryPolicyOrigin is null || source.RegistryPolicyOrigin == loaded.RegistryOrigin);
+    private bool SourceRetained(ActivePackageSession candidate, AppPolicyLoadedPackage loaded)
+        => candidate.TryGetPackageSource(loaded.Package.PackageId, out var source) && source is not null && MatchesLoadedSource(source, loaded);
 
-    internal IReadOnlyList<RuntimeAppActivationRetirementRequirement> RegisterRetirementStage(string stageId, ActivePackageSession candidate, bool sourceWithdrawal = false)
+    internal IReadOnlyList<RuntimeAppActivationRetirementRequirement> RegisterRetirementStage(string stageId, ActivePackageSession candidate)
+        => RegisterRetirementStage(stageId, RetirementRequirements(candidate));
+
+    internal IReadOnlyList<RuntimeAppActivationRetirementRequirement> RegisterRetirementStage(string stageId, IReadOnlyList<RuntimeAppActivationRetirementRequirement> requirements)
     {
-        var requests = RetirementRequirements(candidate, sourceWithdrawal).Select(value => value with { StageId = stageId }).ToArray();
+        var requests = requirements.Select(value => value with { StageId = stageId }).ToArray();
         if (requests.Length == 0) ForgetRetirementStage(stageId);
         else _pendingRetirements[stageId] = requests;
         return requests;

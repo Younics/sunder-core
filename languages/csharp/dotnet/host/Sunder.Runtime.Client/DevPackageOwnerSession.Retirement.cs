@@ -43,13 +43,13 @@ public sealed partial class DevPackageOwnerSession
                     folders.Select(folder => folder with { Watch = false }).ToArray());
                 // Publish release intent before I/O, so a rejected heartbeat
                 // cannot recreate this owner while the quieting reply is lost.
-                lock (_syncRoot) _pendingRelease = new(instance, OwnerToken, quiet.Revision, Guid.NewGuid().ToString("N"));
+                lock (_syncRoot) _pendingRelease = CreateReleaseRequest(instance, quiet.Revision);
                 SetPendingMutation(quiet);
                 var observed = await client.ReplaceDevPackageOwnerAsync(OwnerId, quiet, cleanup.Token).ConfigureAwait(false);
                 CommitMutation(quiet, observed);
                 lease = observed;
             }
-            lock (_syncRoot) _pendingRelease ??= new(instance, OwnerToken, lease.Revision, Guid.NewGuid().ToString("N"));
+            lock (_syncRoot) _pendingRelease ??= CreateReleaseRequest(instance, lease.Revision);
             if (_pendingRelease.RuntimeInstanceId != instance || _pendingRelease.Revision != lease.Revision)
                 throw new InvalidOperationException("The pending development owner release belongs to another lease revision.");
             var stage = await client.StageDevPackageOwnerReleaseAsync(OwnerId, _pendingRelease, cleanup.Token).ConfigureAwait(false);
@@ -105,6 +105,12 @@ public sealed partial class DevPackageOwnerSession
             if (entered) _mutationGate.Release();
         }
     }
+
+    private DevPackageOwnerReleaseStageRequest CreateReleaseRequest(Guid instance, long revision)
+        => new(instance, OwnerToken, revision, Guid.NewGuid().ToString("N"))
+        {
+            AwaitingAppActivations = _options.GetAwaitingAppActivations?.Invoke() ?? [],
+        };
 
     private void DetachReleasedHeartbeat()
     {

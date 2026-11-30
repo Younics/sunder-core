@@ -216,19 +216,24 @@ internal sealed class AppPackageGenerationBuilder(
                     hasCommittedGeneration: false);
             }
 
-            var replacements = preparedPackages.Where(package => (package.Package.HostRoles & PackageHostRoles.App) != 0
+            // A snapshot may arrive between the local fence and the exact Host
+            // acknowledgement. Other packages can publish during this interval.
+            var predecessors = currentGeneration.ActivationGroups.Concat(getActivationOwners?.Invoke() ?? []).Distinct().ToArray();
+            var awaitingRetirement = predecessors.Where(group => group.RetirementFenced)
+                .SelectMany(group => group.ActivePackages.Where(package => !group.Composition.HasAcknowledgedRetirement(package.PackageId)))
+                .Select(package => package.PackageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var replacements = preparedPackages.Where(package => !awaitingRetirement.Contains(package.Package.PackageId)
+                    && (package.Package.HostRoles & PackageHostRoles.App) != 0
                     && !state.IsPackageDisabled(package.Package.PackageId))
                 .Select(package => package.Package.PackageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            await candidate.PrepareDataHandoffsAsync(currentGeneration.ActivationGroups.Concat(getActivationOwners?.Invoke() ?? []),
-                replacements, cancellationToken).ConfigureAwait(false);
+            await candidate.PrepareDataHandoffsAsync(predecessors, replacements, cancellationToken).ConfigureAwait(false);
             var preparedByPackageId = preparedPackages.ToDictionary(
                 static package => package.Package.PackageId,
                 StringComparer.OrdinalIgnoreCase);
             foreach (var package in activePackages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if ((package.HostRoles & PackageHostRoles.App) == 0
-                    || state.IsPackageDisabled(package.PackageId)
+                if (!replacements.Contains(package.PackageId)
                     || !preparedByPackageId.TryGetValue(package.PackageId, out var preparedPackage))
                 {
                     continue;

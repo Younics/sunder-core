@@ -47,7 +47,17 @@ public sealed record DevPackageOwnerReleaseRequest(
     string OwnerToken);
 
 public sealed record DevPackageOwnerReleaseStageRequest(
-    Guid RuntimeInstanceId, string OwnerToken, long Revision, string MutationId);
+    Guid RuntimeInstanceId, string OwnerToken, long Revision, string MutationId)
+{
+    private IReadOnlyList<Guid> _awaitingAppActivations = [];
+
+    /// <summary>Reject the entire stage if retiring an activation that awaits this release would deadlock it.</summary>
+    public IReadOnlyList<Guid> AwaitingAppActivations
+    {
+        get => _awaitingAppActivations;
+        init => _awaitingAppActivations = RuntimeContractCollections.Freeze(value);
+    }
+}
 
 public sealed record DevPackageOwnerReleaseCommitRequest(
     Guid RuntimeInstanceId, string OwnerToken, string StageId);

@@ -5,9 +5,15 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed partial class PackageSessionLifecycleService
 {
     private PackageLifecycleStageResult RegisterPreparedStage(PreparedPackageSession candidate,
-        IReadOnlyList<string> impacted, string? releaseOwnerId = null, bool sourcesOnly = false, string? reloadOwnerId = null)
+        IReadOnlyList<string> impacted, string? releaseOwnerId = null, bool sourcesOnly = false, string? reloadOwnerId = null,
+        IReadOnlyList<Guid>? awaitingAppActivations = null)
     {
         var stageId = candidate.StageId!;
+        var retirements = sourcesOnly ? [] : _appPolicies?.RetirementRequirements(candidate.Session, candidate.AppSourceWithdrawal) ?? [];
+        // A heartbeat can deliver a registered stage before the initiating App
+        // receives its response. Reject a cycle before publishing any requirement.
+        if (awaitingAppActivations is { Count: > 0 } && retirements.FirstOrDefault(item => awaitingAppActivations.Contains(item.AppActivationId)) is { } blocked)
+            throw new RuntimeConflictException($"Cannot unload: '{blocked.Package.PackageId}' must remain active to finish releasing this development owner.");
         var now = _timeProvider.GetUtcNow();
         var expires = now + _lifecyclePolicy.PendingStageLifetime;
         _stages.Add(stageId, new(candidate, impacted, candidate.BaseGeneration, now, expires)
@@ -18,11 +24,11 @@ internal sealed partial class PackageSessionLifecycleService
             candidate.Warnings, candidate.Errors, impacted)
         {
             BaseStamp = _sessions.Stamp,
-            Retirements = sourcesOnly ? [] : _appPolicies?.RegisterRetirementStage(stageId, candidate.Session, candidate.AppSourceWithdrawal) ?? [],
+            Retirements = _appPolicies?.RegisterRetirementStage(stageId, retirements) ?? [],
         };
     }
 
-    internal async Task<PackageLifecycleStageResult> StageOwnerReleaseAsync(string ownerId, CancellationToken token)
+    internal async Task<PackageLifecycleStageResult> StageOwnerReleaseAsync(string ownerId, IReadOnlyList<Guid> awaitingAppActivations, CancellationToken token)
     {
         await using var operation = await _gate.EnterAsync(token);
         await SweepStagesCoreAsync(_timeProvider.GetUtcNow());
@@ -46,7 +52,7 @@ internal sealed partial class PackageSessionLifecycleService
                 loaded.Session.GetActivePackages(), loaded.Session.GetActivePackageSources(), []);
             var candidate = _publisher.Prepare(loaded.Session, sources, loaded.Warnings.Concat(loaded.Errors).ToArray(), [], generation, stageId, retainWorkersExcept: [])
                 with { AppSourceWithdrawal = true };
-            return RegisterPreparedStage(candidate, impacted, ownerId);
+            return RegisterPreparedStage(candidate, impacted, ownerId, awaitingAppActivations: awaitingAppActivations);
         }
         catch { await loaded.Session.DisposeAsync(); throw; }
     }

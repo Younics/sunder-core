@@ -59,13 +59,13 @@ public sealed partial class ShellPanelViewModel : ViewModelBase
         var retainedView = HostedViews.FirstOrDefault(view => string.Equals(view.ViewId, viewId, StringComparison.OrdinalIgnoreCase));
         if (retainedView is null)
         {
-            retainedView = new ShellHostedViewViewModel(viewId, hostedView);
-            HostedViews.Add(retainedView);
+            retainedView = AddHostedView(viewId, hostedView);
         }
         else if (!ReferenceEquals(retainedView.View, hostedView))
         {
-            HostedPackageViewBoundary.ReleaseHostedView(retainedView.View);
-            retainedView.View = hostedView;
+            RemoveHostedView(viewId);
+            retainedView = AddHostedView(viewId, hostedView);
+            ActiveViewId = viewId;
         }
 
         foreach (var view in HostedViews)
@@ -84,8 +84,7 @@ public sealed partial class ShellPanelViewModel : ViewModelBase
             string.Equals(view.ViewId, viewId, StringComparison.OrdinalIgnoreCase));
         if (retainedView is null)
         {
-            retainedView = new ShellHostedViewViewModel(viewId, hostedView);
-            HostedViews.Add(retainedView);
+            AddHostedView(viewId, hostedView);
             OnPropertyChanged(nameof(HasLayoutHostedView));
             return hostedView;
         }
@@ -157,6 +156,33 @@ public sealed partial class ShellPanelViewModel : ViewModelBase
     public object? GetRetainedView(string viewId)
         => HostedViews.FirstOrDefault(view => string.Equals(view.ViewId, viewId, StringComparison.OrdinalIgnoreCase))?.View;
 
+    private ShellHostedViewViewModel AddHostedView(string viewId, object hostedView)
+    {
+        var retained = new ShellHostedViewViewModel(viewId, hostedView);
+        if (hostedView is HostedPackageViewBoundary boundary) boundary.Released += OnBoundaryReleased;
+        HostedViews.Add(retained);
+        return retained;
+    }
+
+    private void OnBoundaryReleased(HostedPackageViewBoundary boundary)
+    {
+        if (!ReferenceEquals(GetRetainedView(boundary.ViewId), boundary)) return;
+        var active = ReferenceEquals(HostedView, boundary);
+        RemoveHostedView(boundary.ViewId);
+        if (active)
+        {
+            ActiveViewId = boundary.ViewId;
+            ShowViewUnavailable();
+        }
+    }
+
+    internal void ShowViewUnavailable()
+    {
+        Title = "VIEW UNAVAILABLE";
+        Summary = "This package view is unavailable. Select another view or check the package’s developer logs.";
+        Lines.Clear();
+    }
+
     public void RemoveHostedView(string viewId)
     {
         var retainedView = HostedViews.FirstOrDefault(view => string.Equals(view.ViewId, viewId, StringComparison.OrdinalIgnoreCase));
@@ -167,6 +193,7 @@ public sealed partial class ShellPanelViewModel : ViewModelBase
 
         var wasActive = retainedView.IsActive || ReferenceEquals(_hostedView, retainedView.View);
         HostedViews.Remove(retainedView);
+        if (retainedView.View is HostedPackageViewBoundary boundary) boundary.Released -= OnBoundaryReleased;
         HostedPackageViewBoundary.ReleaseHostedView(retainedView.View);
         if (wasActive)
         {

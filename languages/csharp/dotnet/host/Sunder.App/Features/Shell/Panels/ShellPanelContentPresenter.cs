@@ -1,7 +1,9 @@
+using Avalonia.Controls;
 using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
+using Sunder.App.Views.Controls;
 
 namespace Sunder.App.Features.Shell.Panels;
 
@@ -45,12 +47,18 @@ internal sealed class ShellPanelContentPresenter(
             return;
         }
 
-        var hostedView = panel.GetRetainedView(viewId)
-            ?? packageViewHostService.CreateHostedViewBoundary(
-                packageView.PackageId,
-                viewId,
-                packageViewHostService.GetOrCreateView(viewId));
+        var control = packageViewHostService.GetOrCreateView(viewId);
+        var hostedView = RetainPackageView(packageViewHostService, panel, packageView, control);
+        if (hostedView is { IsFaulted: false } && (control is null || !hostedView.TryAttach(control)))
+        {
+            hostedView = null;
+        }
         panel.SetActiveView(viewId, hostedView);
+        if (hostedView is null)
+        {
+            panel.ShowViewUnavailable();
+            return;
+        }
 
         if (placement != RailPlacement.Middle)
         {
@@ -58,6 +66,18 @@ internal sealed class ShellPanelContentPresenter(
         }
 
         AddStartupLines(panel.Lines, noIssuesMessage: "Runtime composition completed without package load warnings.");
+    }
+
+    internal static HostedPackageViewBoundary? RetainPackageView(PackageViewHostService host, ShellPanelViewModel panel,
+        ShellPackageView view, Control? control)
+    {
+        if (panel.GetRetainedView(view.ViewId) is HostedPackageViewBoundary retained)
+        {
+            if (host.IsCurrentBoundary(retained, control)) return retained;
+            panel.RemoveHostedView(view.ViewId);
+        }
+        var boundary = host.CreateHostedViewBoundary(view.PackageId, view.ViewId, control);
+        return boundary is null ? null : panel.RetainHostedView(view.ViewId, boundary) as HostedPackageViewBoundary;
     }
 
     public void RefreshMetadata(
@@ -69,7 +89,7 @@ internal sealed class ShellPanelContentPresenter(
         ApplyPackageMetadata(panel, placement, packageView);
         if (panel.HostedView is null)
         {
-            panel.Lines.Add("Package view is preparing.");
+            panel.ShowViewUnavailable();
         }
         else if (placement == RailPlacement.Middle)
         {

@@ -71,6 +71,19 @@ public sealed class RuntimeClientTransportTests
     }
 
     [Fact]
+    public async Task OlderHostCannotReceiveAReleaseStageThatRequiresAppCyclePreflight()
+    {
+        var handshake = CreateHandshake();
+        handshake = handshake with { SupportedFeatures = [.. handshake.SupportedFeatures, RuntimeProtocolFeatures.DevPackageOwnerLeasesV1] };
+        var handler = new RecordingHandler(_ => Json(handshake));
+        using var client = new RuntimeManagementClient(() => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret"), handler);
+        var request = new DevPackageOwnerReleaseStageRequest(handshake.RuntimeInstanceId, "owner-token", 1, "release")
+            { AwaitingAppActivations = [Guid.NewGuid()] };
+        await Assert.ThrowsAsync<RuntimeProtocolException>(() => client.StageDevPackageOwnerReleaseAsync("maker", request));
+        Assert.Equal(["/api/handshake"], handler.Paths);
+    }
+
+    [Fact]
     public async Task AppCallScopeOpen_ReturnsTypedRpcErrorResult()
     {
         var expected = new RuntimeRpcErrorDescriptor(

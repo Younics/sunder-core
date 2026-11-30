@@ -9,7 +9,10 @@ public sealed partial class PackageViewHostService
 
     // Retirement authority must outlive presentation replacement and GC. Keep
     // the actual owner until its exact local drain and Host ack are proven.
-    private sealed record ActivationRegistration(AppPackageGeneration Group, Task Ready);
+    private sealed record ActivationRegistration(AppPackageGeneration Group, Task Ready)
+    {
+        internal SemaphoreSlim RetirementGate { get; } = new(1, 1);
+    }
 
     private void RegisterActivation(AppPackageGeneration group, Task ready)
     {
@@ -29,41 +32,80 @@ public sealed partial class PackageViewHostService
     // re-entering presentation publication. Host commit remains the graph authority.
     internal async Task RetireActivationsAsync(IReadOnlyList<RuntimeAppActivationRetirementRequirement> requirements, CancellationToken token)
     {
-        foreach (var requirement in requirements.Where(_packagePolicy.OwnsRetirement).DistinctBy(item => item.AppActivationId))
+        var local = requirements.Where(_packagePolicy.OwnsRetirement).DistinctBy(item => item.AppActivationId).ToArray();
+        foreach (var requirement in local)
+            AppPackageLoadAdmission.RequireOutsideCleanup(requirement.AppActivationId);
+
+        AppPackageActivationCleanupUnprovenException? failure = null;
+        foreach (var requirement in local)
         {
             token.ThrowIfCancellationRequested();
             if (_packagePolicy.HasRetiredActivation(requirement)) continue;
+            _activations.TryGetValue(requirement.AppActivationId, out var registration);
             if (_cooperativelyRetired.TryGetValue(requirement.AppActivationId, out var retiredPackage))
             {
                 if (retiredPackage != requirement.Package.PackageId) throw new InvalidDataException("Retirement package identity differs.");
                 continue;
             }
-            AppPackageLoadAdmission.RequireOutsideCleanup(requirement.AppActivationId);
-            if (!_activations.TryGetValue(requirement.AppActivationId, out var registration))
+            if (registration is null)
                 throw new InvalidOperationException("The requested App activation has no local retirement proof.");
-            await registration.Ready.WaitAsync(token).ConfigureAwait(false);
-            if (_packagePolicy.HasRetiredActivation(requirement)) continue;
-            var group = registration.Group;
-            if (group.ActivePackages.Count != 1 || group.ActivePackages[0].PackageId != requirement.Package.PackageId)
+            if (registration.Group.ActivePackages is not [var owner] || owner.PackageId != requirement.Package.PackageId)
                 throw new InvalidOperationException("The requested App activation has no matching local owner.");
-
-            using var stateHandoff = group.Composition.BeginDataHandoff();
-            await stateHandoff.Drained.WaitAsync(AppShutdownBudgets.GenerationRetirement, token).ConfigureAwait(false);
-            await _uiDispatcher.InvokeAsync(() => _generationPublisher.FenceActivationForRetirement(group, () =>
+            await registration.RetirementGate.WaitAsync(token).ConfigureAwait(false);
+            try
             {
-                foreach (var boundary in SnapshotActivationBoundaries(requirement.AppActivationId))
+                if (_cooperativelyRetired.ContainsKey(requirement.AppActivationId)) continue;
+                if (_unprovenRetirements.ContainsKey(requirement.AppActivationId))
                 {
-                    boundary.Release();
-                    if (boundary.CleanupOutcome != AppPackageUiCleanupOutcome.Proven)
-                        throw new InvalidOperationException("The package view could not be detached for activation retirement.");
+                    failure ??= new(requirement.Package.PackageId);
+                    continue;
                 }
-            }), token).ConfigureAwait(false);
-            stateHandoff.Commit();
-            await group.Composition.ViewFacade.CancelPackageViewOperationsAsync(requirement.Package.PackageId).WaitAsync(token).ConfigureAwait(false);
-            await group.Composition.RetireForOwnerReleaseAsync(requirement.Package.PackageId, token).ConfigureAwait(false);
-            _cooperativelyRetired.TryAdd(requirement.AppActivationId, requirement.Package.PackageId);
-            _activations.TryRemove(requirement.AppActivationId, out _);
+                await registration.Ready.WaitAsync(token).ConfigureAwait(false);
+                if (_packagePolicy.HasRetiredActivation(requirement)) continue;
+                await RetireActivationAsync(registration.Group, requirement, token).ConfigureAwait(false);
+                _cooperativelyRetired.TryAdd(requirement.AppActivationId, requirement.Package.PackageId);
+                _activations.TryRemove(requirement.AppActivationId, out _);
+                AppSessionLog.WriteInfo($"Retired App activation '{requirement.AppActivationId}' for '{owner.PackageId}' "
+                    + $"({(requirement.StageId is { } stageId ? $"package stage '{stageId}'" : "required provider unavailable")}, cleanup and Host acknowledgement confirmed).",
+                    visibleInDeveloperLog: false);
+            }
+            catch (AppPackageActivationCleanupUnprovenException error)
+            {
+                failure ??= error;
+                if (_unprovenRetirements.TryAdd(requirement.AppActivationId, requirement.Package.PackageId))
+                    await _uiDispatcher.InvokeAsync(() => ReportUnprovenRetirement(requirement, error)).ConfigureAwait(false);
+            }
+            finally { registration.RetirementGate.Release(); }
         }
+        if (failure is not null) throw failure;
+    }
+
+    private async Task RetireActivationAsync(AppPackageGeneration group, RuntimeAppActivationRetirementRequirement requirement, CancellationToken token)
+    {
+        var packageId = requirement.Package.PackageId;
+        using var stateHandoff = group.Composition.BeginDataHandoff();
+        try { await stateHandoff.Drained.WaitAsync(AppShutdownBudgets.GenerationRetirement, token).ConfigureAwait(false); }
+        catch (Exception error) when (stateHandoff.Drained.IsFaulted && AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            // A completed but unacknowledged write cannot be handed to a replacement.
+            await FenceAndDetachAsync().ConfigureAwait(false);
+            throw new AppPackageActivationCleanupUnprovenException(packageId, error);
+        }
+        await FenceAndDetachAsync().ConfigureAwait(false);
+        stateHandoff.Commit();
+        await group.Composition.ViewFacade.CancelPackageViewOperationsAsync(packageId).WaitAsync(token).ConfigureAwait(false);
+        await group.Composition.RetireForOwnerReleaseAsync(packageId, token).ConfigureAwait(false);
+
+        Task FenceAndDetachAsync() => _uiDispatcher.InvokeAsync(() => _generationPublisher.FenceActivationForRetirement(group, () =>
+        {
+            bool detached = true;
+            foreach (var boundary in SnapshotActivationBoundaries(requirement.AppActivationId))
+            {
+                boundary.Release();
+                detached &= boundary.CleanupOutcome == AppPackageUiCleanupOutcome.Proven;
+            }
+            if (!detached) throw new AppPackageActivationCleanupUnprovenException(packageId);
+        }), token);
     }
 
     private Sunder.App.Views.Controls.HostedPackageViewBoundary[] SnapshotActivationBoundaries(Guid activationId)

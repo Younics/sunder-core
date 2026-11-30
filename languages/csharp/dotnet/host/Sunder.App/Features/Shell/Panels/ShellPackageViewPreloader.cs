@@ -175,20 +175,6 @@ internal sealed class ShellPackageViewPreloader(
         var panel = getSlots()
             .First(slot => slot.Placement == packageView.Placement)
             .Panel;
-        if (panel.GetRetainedView(viewId) is not null)
-        {
-            return true;
-        }
-
-        var boundary = packageViewHostService.CreateHostedViewBoundary(
-            packageView.PackageId,
-            viewId,
-            control);
-        if (boundary is not null)
-        {
-            panel.RetainHostedView(viewId, boundary);
-            return true;
-        }
-        return false;
+        return ShellPanelContentPresenter.RetainPackageView(packageViewHostService, panel, packageView, control)?.HostedView == control;
     }
 }
