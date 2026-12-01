@@ -108,7 +108,7 @@ internal sealed partial class PackageLifecyclePolicyCache(RuntimePackagePaths pa
 
     internal async Task LoadKnownOriginsAsync(CancellationToken token, bool checkpointClock = true)
     {
-        var root = Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory);
+        var root = Path.Combine(paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory);
         PackageStorePathGuard.EnsureSafe(root, paths.RootPath);
         if (!Directory.Exists(root)) return;
         var files = Directory.EnumerateFiles(root, "*.json").Take(257).ToArray();
@@ -395,7 +395,7 @@ internal sealed partial class PackageLifecyclePolicyCache(RuntimePackagePaths pa
     internal string FilePath(string origin)
     {
         origin = RegistryActivePolicyClient.Origin(origin);
-        var root = Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory);
+        var root = Path.Combine(paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory);
         PackageStorePathGuard.EnsureSafe(root, paths.RootPath);
         Directory.CreateDirectory(root);
         PackageStorePathGuard.EnsureSafe(root, paths.RootPath);

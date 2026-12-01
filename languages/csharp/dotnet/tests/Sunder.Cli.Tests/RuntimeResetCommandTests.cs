@@ -43,7 +43,7 @@ public sealed class RuntimeResetCommandTests
                 Assert.Equal("one-time", challenge.Challenge);
                 calls.Add("drain");
                 calls.Add("startup-cache");
-                return Task.FromResult(new RuntimeV1ResetResult([
+                return Task.FromResult(new RuntimeResetResult([
                     new("startup-cache", "reset", ["cache/package-projections/r1"]),
                 ]));
             },
@@ -77,7 +77,7 @@ public sealed class RuntimeResetCommandTests
                 Assert.Equal("one-time", challenge.Challenge);
                 calls.Add("drain");
                 calls.Add("delete");
-                return Task.FromResult(new RuntimeV1ResetResult([
+                return Task.FromResult(new RuntimeResetResult([
                     new("installed-catalog-and-payloads", "reset", ["catalog/installed-packages.json", "installed"]),
                     new("package-transactions-and-derived-state", "reset", ["staging", "transactions"]),
                     new("uploads-and-snapshots", "reset"),
@@ -130,7 +130,7 @@ public sealed class RuntimeResetCommandTests
     {
         var runtime = new FakeRuntimeClient
         {
-            LocalReset = (_, _) => Task.FromResult(new RuntimeV1ResetResult([
+            LocalReset = (_, _) => Task.FromResult(new RuntimeResetResult([
                 new("installed-catalog-and-payloads", "reset"),
                 new("package-transactions-and-derived-state", "partial"),
                 new("uploads-and-snapshots", "already-empty"),

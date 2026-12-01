@@ -19,7 +19,7 @@ internal sealed class PackageStateSerializer
         if (PackageStorageJson.TryReadStringDictionary(root, out _))
         {
             throw new PackageStorageNotSupportedException(
-                "Legacy package state is not supported in the Runtime V1 state root.");
+                "Legacy package state is not supported in the Runtime V2 state root.");
         }
 
         if (StorageFailureMarker.IsMarker(root))

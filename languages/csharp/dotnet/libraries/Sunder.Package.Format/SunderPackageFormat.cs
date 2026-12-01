@@ -18,7 +18,7 @@ public static class SunderPackageFormat
     internal const string RpcConsumerRequirementsV1Capability = "rpc.consumer-requirements.v1";
     internal const string RpcExtendedDeadlineV1Capability = "rpc.extended-deadline.v1";
     internal const string RpcCallOwnershipV1Capability = "rpc.call-ownership.v1";
-    internal const string WorkerProtocolV1Capability = "worker-protocol.v1";
+    public const string WorkerProtocolV2Capability = "worker-protocol.v2";
     public const string DotNetExecutionRuntimeId = "sunder.runtime.dotnet";
     public const string NodeExecutionRuntimeId = "sunder.runtime.node";
     public const string DotNetWorkerModuleAbi = "sunder.dotnet-worker-module.v1";

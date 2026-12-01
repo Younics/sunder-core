@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "protocol": {
-    "identity": "sunder.worker.v1",
-    "version": 1
+    "identity": "sunder.worker.v2",
+    "version": 2
   },
   "operationalOutcomes": [
     {
@@ -172,9 +172,9 @@
     "rejectedSuffixLength": 251
   },
   "lifecycle": {
-    "challenge": "worker-v1-conformance",
+    "challenge": "worker-v2-conformance",
     "sessionGeneration": 1,
-    "shutdownId": "worker-v1-conformance-shutdown",
+    "shutdownId": "worker-v2-conformance-shutdown",
     "shutdownReason": "conformance-complete"
   },
   "rpc": {
@@ -184,41 +184,41 @@
       "undeclared-domain": []
     },
     "unary": {
-      "id": "worker-v1-conformance-unary",
+      "id": "worker-v2-conformance-unary",
       "methodId": "echo",
       "request": {
-        "message": "shared Worker V1 corpus"
+        "message": "shared Worker V2 corpus"
       },
       "result": {
         "accepted": true,
         "request": {
-          "message": "shared Worker V1 corpus"
+          "message": "shared Worker V2 corpus"
         }
       }
     },
     "stream": {
-      "id": "worker-v1-conformance-stream",
+      "id": "worker-v2-conformance-stream",
       "methodId": "watch",
       "request": {
-        "message": "shared Worker V1 stream"
+        "message": "shared Worker V2 stream"
       },
       "events": [
         {
           "sequence": 1,
           "request": {
-            "message": "shared Worker V1 stream"
+            "message": "shared Worker V2 stream"
           }
         },
         {
           "sequence": 2,
           "request": {
-            "message": "shared Worker V1 stream"
+            "message": "shared Worker V2 stream"
           }
         }
       ]
     },
     "domainFault": {
-      "id": "worker-v1-conformance-domain-fault",
+      "id": "worker-v2-conformance-domain-fault",
       "methodId": "domain",
       "request": {
         "message": "reject from shared corpus"
@@ -234,7 +234,7 @@
       }
     },
     "undeclaredDomainFault": {
-      "id": "worker-v1-conformance-undeclared-domain-fault",
+      "id": "worker-v2-conformance-undeclared-domain-fault",
       "methodId": "undeclared-domain",
       "request": {
         "message": "hide undeclared domain error"
@@ -324,8 +324,8 @@
     ]
   },
   "packageData": {
-    "key": "worker-v1.conformance.value",
-    "value": "shared Worker V1 package data"
+    "key": "worker-v2.conformance.value",
+    "value": "shared Worker V2 package data"
   },
   "interop": {
     "contractId": "example.messages",

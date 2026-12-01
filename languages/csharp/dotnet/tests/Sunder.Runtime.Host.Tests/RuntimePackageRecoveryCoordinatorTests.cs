@@ -553,14 +553,14 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
     }
 
     [Fact]
-    public async Task PublicationFailure_RevokesAuthorityCleansWorkerThenRollsBackStorage()
+    public async Task PublicationFailure_RevokesAuthorityCleansWorkerAndPreservesOwnedWrites()
     {
         var delays = new ControlledRecoveryDelay();
         var initialWorker = new RecoveryWorker();
         var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var replacementWorker = new RecoveryWorker();
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
+        replacementWorker.OnActivateAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
             replacementWorker.StateStore).SetValueAsync("value", "mutated");
         replacementWorker.OnStopAsync = _ =>
         {
@@ -594,7 +594,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
         var secondBackoff = await delays.NextAsync("failed.package");
 
         Assert.Equal(TimeSpan.FromMilliseconds(500), secondBackoff.Delay);
-        Assert.Equal("baseline", await harness.GetStateAsync("failed.package", "value"));
+        Assert.Equal("mutated", await harness.GetStateAsync("failed.package", "value"));
         Assert.Equal(1, replacementWorker.StopCount);
         Assert.Equal(1, replacementWorker.DisposeCount);
         Assert.Equal(2, harness.Owner.Generation);
@@ -620,89 +620,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
     }
 
     [Fact]
-    public async Task SynchronousRollbackFailure_FencesRecoveryRequestsHostStopAndReleasesGate()
-    {
-        var delays = new ControlledRecoveryDelay();
-        var replacementWorker = new RecoveryWorker();
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
-            replacementWorker.StateStore).SetValueAsync("value", "candidate-write");
-        var initialWorker = new RecoveryWorker();
-        var otherWorker = new RecoveryWorker();
-        var rollbackCalls = 0;
-        var hostStopCalls = 0;
-        var hostStopRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var harness = await RecoveryHarness.CreateAsync(
-            [
-                new PackagePlan(
-                    "failed.package",
-                    "failed.provider",
-                    initialWorker,
-                    () => replacementWorker),
-                new PackagePlan(
-                    "other.package",
-                    "other.provider",
-                    otherWorker,
-                    static () => new RecoveryWorker()),
-            ],
-            delays.DelayAsync,
-            packageRecoveryPublication: () => throw new InvalidOperationException("publication failed"),
-            rollbackAsync: _ =>
-            {
-                Interlocked.Increment(ref rollbackCalls);
-                throw new IOException("injected rollback failure");
-            },
-            requestHostStop: () =>
-            {
-                Interlocked.Increment(ref hostStopCalls);
-                hostStopRequested.TrySetResult();
-            });
-        await harness.SetStateAsync("failed.package", "value", "baseline");
-        initialWorker.Fail(new InvalidOperationException("initial failure"));
-        var backoff = await delays.NextAsync("failed.package");
-
-        backoff.Release();
-        await hostStopRequested.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await WaitUntilAsync(() => replacementWorker.DisposeCount == 1);
-
-        Assert.Equal(1, Volatile.Read(ref rollbackCalls));
-        Assert.Equal(1, Volatile.Read(ref hostStopCalls));
-        Assert.Equal(1, replacementWorker.StopCount);
-        Assert.Equal(1, replacementWorker.DisposeCount);
-        Assert.Equal(0, harness.Coordinator.QuarantinedRecoveryCount);
-        Assert.Equal("candidate-write", await harness.GetStateAsync("failed.package", "value"));
-        Assert.Equal(1, harness.GetFactoryCount("failed.package"));
-        Assert.False(delays.HasPending("failed.package"));
-        await Assert.ThrowsAsync<RuntimeOperationRejectedException>(async () =>
-            await harness.OperationGate.EnterAsync());
-
-        harness.FailPackage("other.package", new InvalidOperationException("failure after integrity fence"));
-        await Task.Delay(100);
-        Assert.Equal(0, harness.GetFactoryCount("other.package"));
-        Assert.DoesNotContain(
-            harness.Events.GetSnapshot().Events,
-            runtimeEvent => runtimeEvent.Kind == RuntimeEventKind.PackageRecoveryStarted
-                            && runtimeEvent.PackageIds.Contains(
-                                "other.package",
-                                StringComparer.OrdinalIgnoreCase));
-        Assert.DoesNotContain(
-            harness.Events.GetSnapshot().Events,
-            runtimeEvent => runtimeEvent.Kind == RuntimeEventKind.PackageRecoverySucceeded
-                            && runtimeEvent.PackageIds.Contains(
-                                "failed.package",
-                                StringComparer.OrdinalIgnoreCase));
-
-        var shutdownCleanupCalled = false;
-        await harness.OperationGate.ShutdownAsync(() =>
-        {
-            shutdownCleanupCalled = true;
-            return Task.CompletedTask;
-        }).WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.True(shutdownCleanupCalled);
-        Assert.Equal(1, Volatile.Read(ref hostStopCalls));
-    }
-
-    [Fact]
-    public async Task CandidateCalls_DrainInsideOperationGateBeforeCleanupRollbackAndRetry()
+    public async Task CandidateCalls_DrainInsideOperationGateBeforeCleanupAndRetry()
     {
         var delays = new ControlledRecoveryDelay();
         var initialWorker = new RecoveryWorker();
@@ -712,10 +630,10 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
         RuntimeRpcPackageActivation? candidate = null;
         var callsAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         RecoveryHarness? harness = null;
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
-            replacementWorker.StateStore).SetValueAsync("value", "worker-write");
-        replacementWorker.OnCommit = generation =>
+        replacementWorker.OnActivateAsync = async _ =>
         {
+            var generation = replacementWorker.CommittedGeneration!;
+            await Assert.IsType<JsonPackageKeyValueStore>(replacementWorker.StateStore).SetValueAsync("value", "worker-write");
             Assert.True(harness!.Catalog.TryGetPackage(
                 "failed.package",
                 generation.ActivationId,
@@ -764,12 +682,12 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
             Assert.Equal(TimeSpan.FromMilliseconds(500), secondBackoff.Delay);
             Assert.Equal(1, replacementWorker.StopCount);
             Assert.Equal(1, replacementWorker.DisposeCount);
-            Assert.Equal("baseline", await harness.GetStateAsync("failed.package", "value"));
+            Assert.Equal("candidate-call-write", await harness.GetStateAsync("failed.package", "value"));
         }
     }
 
     [Fact]
-    public async Task CandidateAuthorityTimeout_HoldsOperationGateUntilCleanupAndRollbackComplete()
+    public async Task CandidateAuthorityTimeout_HoldsOperationGateUntilCleanupCompletes()
     {
         var delays = new ControlledRecoveryDelay();
         var initialWorker = new RecoveryWorker();
@@ -781,7 +699,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
         RuntimeRpcPackageActivation? candidate = null;
         var callsAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         RecoveryHarness? harness = null;
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
+        replacementWorker.OnActivateAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
             replacementWorker.StateStore).SetValueAsync("value", "candidate-write");
         replacementWorker.OnDisposeAsync = async () =>
         {
@@ -848,107 +766,9 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
 
             Assert.Equal(1, replacementWorker.StopCount);
             Assert.Equal(1, replacementWorker.DisposeCount);
-            Assert.Equal("baseline", await harness.GetStateAsync("failed.package", "value"));
-            Assert.Equal(1, harness.GetFactoryCount("failed.package"));
-            Assert.False(delays.HasPending("failed.package"));
-        }
-    }
-
-    [Fact]
-    public async Task DeferredRollbackFailure_RemovesQuarantineRequestsHostStopAndReleasesGate()
-    {
-        var delays = new ControlledRecoveryDelay();
-        var initialWorker = new RecoveryWorker();
-        var replacementWorker = new RecoveryWorker();
-        PackageSessionLease? dataLease = null;
-        RuntimeRpcActivationLease? rpcLease = null;
-        RuntimeRpcPackageActivation? candidate = null;
-        var callsAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var rollbackCalls = 0;
-        var hostStopCalls = 0;
-        var hostStopRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        RecoveryHarness? harness = null;
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
-            replacementWorker.StateStore).SetValueAsync("value", "candidate-write");
-        replacementWorker.OnCommit = generation =>
-        {
-            Assert.True(harness!.Catalog.TryGetPackage(
-                "failed.package",
-                generation.ActivationId,
-                out candidate));
-            Assert.True(candidate!.TryAcquireCaller(4, out rpcLease));
-            dataLease = harness.Owner.State.AcquirePackageActivationLease(
-                "failed.package",
-                generation);
-            callsAcquired.TrySetResult();
-        };
-        harness = await RecoveryHarness.CreateAsync(
-            [new PackagePlan(
-                "failed.package",
-                "failed.provider",
-                initialWorker,
-                () => replacementWorker)],
-            delays.DelayAsync,
-            cleanupTimeout: TimeSpan.FromMilliseconds(40),
-            packageRecoveryPublication: () => throw new InvalidOperationException("publication failed"),
-            rollbackAsync: _ =>
-            {
-                Interlocked.Increment(ref rollbackCalls);
-                return Task.FromException(new IOException("injected deferred rollback failure"));
-            },
-            requestHostStop: () =>
-            {
-                Interlocked.Increment(ref hostStopCalls);
-                hostStopRequested.TrySetResult();
-            });
-        await using (harness)
-        {
-            await harness.SetStateAsync("failed.package", "value", "baseline");
-            initialWorker.Fail(new InvalidOperationException("initial failure"));
-            var backoff = await delays.NextAsync("failed.package");
-
-            backoff.Release();
-            await callsAcquired.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            await WaitForEventAsync(
-                harness.Events,
-                RuntimeEventKind.PackageRecoverySuspended,
-                "failed.package");
-            Assert.Equal(1, harness.Coordinator.QuarantinedRecoveryCount);
-            var competingOperation = harness.OperationGate.EnterAsync().AsTask();
-            await Task.Delay(50);
-            Assert.False(competingOperation.IsCompleted);
-
-            dataLease!.Dispose();
-            rpcLease!.Dispose();
-            await hostStopRequested.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            await WaitUntilAsync(() => harness.Coordinator.QuarantinedRecoveryCount == 0);
-
-            var competingFailure = await Record.ExceptionAsync(async () =>
-                await competingOperation.WaitAsync(TimeSpan.FromSeconds(2)));
-            Assert.True(
-                competingFailure is OperationCanceledException or InvalidOperationException,
-                $"Unexpected competing operation result: {competingFailure}");
-            Assert.Equal(1, Volatile.Read(ref rollbackCalls));
-            Assert.Equal(1, Volatile.Read(ref hostStopCalls));
-            Assert.Equal(1, replacementWorker.StopCount);
-            Assert.Equal(1, replacementWorker.DisposeCount);
             Assert.Equal("candidate-write", await harness.GetStateAsync("failed.package", "value"));
             Assert.Equal(1, harness.GetFactoryCount("failed.package"));
             Assert.False(delays.HasPending("failed.package"));
-            Assert.DoesNotContain(
-                harness.Events.GetSnapshot().Events,
-                runtimeEvent => runtimeEvent.Kind == RuntimeEventKind.PackageRecoverySucceeded);
-            await Assert.ThrowsAsync<RuntimeOperationRejectedException>(async () =>
-                await harness.OperationGate.EnterAsync());
-
-            var shutdownCleanupCalled = false;
-            await harness.OperationGate.ShutdownAsync(() =>
-            {
-                shutdownCleanupCalled = true;
-                return Task.CompletedTask;
-            }).WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.True(shutdownCleanupCalled);
-            Assert.Equal(1, Volatile.Read(ref hostStopCalls));
         }
     }
 
@@ -982,20 +802,18 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
     }
 
     [Fact]
-    public async Task DependencyFailureAtPublication_CleansReplacementBeforeStorageRollbackAndWait()
+    public async Task DependencyFailureAtPublication_CleansReplacementBeforeWaiting()
     {
         var delays = new ControlledRecoveryDelay();
         RecoveryHarness? harness = null;
         var dependencyWorker = new RecoveryWorker();
         var replacementWorker = new RecoveryWorker();
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
-            replacementWorker.StateStore).SetValueAsync("value", "mutated");
-        replacementWorker.OnActivateAsync = _ =>
+        replacementWorker.OnActivateAsync = async _ =>
         {
+            await Assert.IsType<JsonPackageKeyValueStore>(replacementWorker.StateStore).SetValueAsync("value", "mutated");
             harness!.FailPackage(
                 "dependency.package",
                 new InvalidOperationException("dependency failed before publication"));
-            return Task.CompletedTask;
         };
         harness = await RecoveryHarness.CreateAsync(
             [
@@ -1022,7 +840,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
             _ = await delays.NextAsync("dependency.package");
             _ = await delays.NextAsync("dependent.package");
 
-            Assert.Equal("baseline", await harness.GetStateAsync("dependent.package", "value"));
+            Assert.Equal("mutated", await harness.GetStateAsync("dependent.package", "value"));
             Assert.Equal(1, replacementWorker.StopCount);
             Assert.Equal(1, replacementWorker.DisposeCount);
             Assert.Equal(1, harness.Owner.State.GetSessionPackage("dependent.package")!.FailureCount);
@@ -1134,7 +952,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
             OnStopAsync = _ => never.Task,
             OnDisposeAsync = () => new ValueTask(never.Task),
         };
-        replacementWorker.OnStartAsync = async _ =>
+        replacementWorker.OnActivateAsync = async _ =>
         {
             await Assert.IsType<JsonPackageKeyValueStore>(replacementWorker.StateStore)
                 .SetValueAsync("value", "candidate-write");
@@ -1174,7 +992,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
 
         Assert.Equal(1, replacementWorker.StopCount);
         Assert.Equal(1, replacementWorker.DisposeCount);
-        Assert.Equal("baseline", await harness.GetStateAsync("failed.package", "value"));
+        Assert.Equal("candidate-write", await harness.GetStateAsync("failed.package", "value"));
     }
 
     [Fact]
@@ -1186,7 +1004,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
             OnStopAsync = _ => releaseCleanup.Task,
             OnDisposeAsync = () => new ValueTask(releaseCleanup.Task),
         };
-        replacementWorker.OnStartAsync = async _ =>
+        replacementWorker.OnActivateAsync = async _ =>
         {
             await Assert.IsType<JsonPackageKeyValueStore>(replacementWorker.StateStore)
                 .SetValueAsync("value", "candidate-write");
@@ -1220,11 +1038,8 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
         Assert.Equal(1, harness.GetFactoryCount("failed.package"));
 
         releaseCleanup.TrySetResult();
-        await WaitUntilAsync(async () =>
-            string.Equals(
-                await harness.GetStateAsync("failed.package", "value"),
-                "baseline",
-                StringComparison.Ordinal));
+        await harness.OperationGate.ShutdownAsync(static () => Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("candidate-write", await harness.GetStateAsync("failed.package", "value"));
 
         Assert.Equal(1, replacementWorker.StopCount);
         Assert.Equal(1, replacementWorker.DisposeCount);
@@ -1313,13 +1128,13 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
     }
 
     [Fact]
-    public async Task ShutdownAfterActivationBeforeCommit_DiscardsCandidateAndRollsBackStorage()
+    public async Task ShutdownAfterActivationBeforeCommit_DiscardsCandidateAndKeepsOwnedWrites()
     {
         using var hostStopping = new CancellationTokenSource();
         var delays = new ControlledRecoveryDelay();
         var replacementWorker = new RecoveryWorker();
         var cancellationReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        replacementWorker.OnStartAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
+        replacementWorker.OnActivateAsync = async _ => await Assert.IsType<JsonPackageKeyValueStore>(
             replacementWorker.StateStore).SetValueAsync("value", "mutated");
         replacementWorker.OnGenerationCompletionRead = () =>
         {
@@ -1343,7 +1158,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
         await cancellationReached.Task.WaitAsync(TimeSpan.FromSeconds(2));
         await harness.Coordinator.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3));
 
-        Assert.Equal("baseline", await harness.GetStateAsync("failed.package", "value"));
+        Assert.Equal("mutated", await harness.GetStateAsync("failed.package", "value"));
         Assert.Equal(1, replacementWorker.StopCount);
         Assert.Equal(1, replacementWorker.DisposeCount);
         Assert.Empty(harness.Catalog.GetSnapshot().Providers);
@@ -1505,8 +1320,6 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
             CancellationToken hostStopping = default,
             Action? packageRecoveryPublication = null,
             Func<CancellationToken, Task>? beforeRecoverySuccess = null,
-            Func<PackageStorageActivationTransaction, Task>? rollbackAsync = null,
-            Action? requestHostStop = null,
             bool enableReadiness = false)
         {
             var root = Path.Combine(
@@ -1555,9 +1368,7 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
                 NullLogger<RuntimePackageRecoveryCoordinator>.Instance,
                 delayAsync,
                 hostStopping,
-                beforeRecoverySuccess,
-                rollbackAsync,
-                requestHostStop);
+                beforeRecoverySuccess);
             var harness = new RecoveryHarness(
                 root,
                 owner,

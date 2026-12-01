@@ -35,17 +35,17 @@ public sealed class RuntimeResetAcceptanceTests
         File.WriteAllText(paths.RpcPermissionFilePath, "capability-decisions");
         WriteSentinel(userFile, "user-file");
         CreateExecutionRuntimeDerivedState(paths);
-        var policySentinel = Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.PackagePolicyDirectory, new string('a', 64) + ".json");
+        var policySentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory, new string('a', 64) + ".json");
         WriteSentinel(policySentinel, "disposable-policy");
-        var supervisionSentinel = Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory, new string('b', 32) + ".json");
+        var supervisionSentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory, new string('b', 32) + ".json");
         WriteSentinel(supervisionSentinel, "retained-loaded-process-evidence");
 
         var previousStateRoot = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT");
-        RuntimeV1ResetResult reset;
+        RuntimeResetResult reset;
         try
         {
             Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
-            reset = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero);
+            reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero);
         }
         finally
         {
@@ -56,15 +56,15 @@ public sealed class RuntimeResetAcceptanceTests
         var runtimeReset = Assert.Single(reset.Categories, category => category.Category == "execution-runtime-derived-state");
         Assert.Equal(
             [
-                RuntimeV1StateDescriptor.ExecutionRuntimeArtifactsDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeRootsDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeReceiptsDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeHealthDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeStagingDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeTransactionsDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeQuarantineDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeLeasesDirectory,
-                RuntimeV1StateDescriptor.ExecutionRuntimeTombstonesDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeArtifactsDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeRootsDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeStagingDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeTransactionsDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeQuarantineDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory,
+                RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory,
             ],
             runtimeReset.RelativePaths);
         Assert.False(Directory.EnumerateFileSystemEntries(paths.ExecutionRuntimeStoreRootPath).Any());
@@ -94,9 +94,9 @@ public sealed class RuntimeResetAcceptanceTests
                 "core.v1",
                 "execution-runtime.v1",
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
             ]);
-        File.WriteAllText(Path.Combine(sourceRoot, "payload", "shared", "mode.txt"), "v1-package-data");
+        File.WriteAllText(Path.Combine(sourceRoot, "payload", "shared", "mode.txt"), "v2-package-data");
         CanonicalPackageTestBuilder.WriteContentIndex(sourceRoot);
         var archivePath = await CanonicalPackageTestBuilder.CreateArchiveAsync(sourceRoot);
         var paths = new RuntimePackagePaths(runtimeRoot);
@@ -150,7 +150,7 @@ public sealed class RuntimeResetAcceptanceTests
             CreateExecutionRuntimeDerivedState(paths);
 
             Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
-            var reset = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero);
+            var reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero);
 
             Assert.True(reset.Success);
             Assert.Contains(
@@ -359,7 +359,7 @@ public sealed class RuntimeResetAcceptanceTests
 
     private static async Task<JsonDocument> WaitForWorkerStatusAsync(ProcessRuntimeWorker worker)
     {
-        var path = Path.Combine(worker.WorkerTemporaryPath, "v1-package-data.json");
+        var path = Path.Combine(worker.WorkerTemporaryPath, "v2-package-data.json");
         var signal = FileSignal.WaitForAsync(
             path,
             TimeSpan.FromSeconds(10),

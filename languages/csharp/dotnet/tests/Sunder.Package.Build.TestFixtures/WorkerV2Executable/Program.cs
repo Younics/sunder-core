@@ -7,7 +7,7 @@ using Sunder.Sdk.Settings;
 using Sunder.Sdk.Storage;
 using Sunder.Sdk.Worker;
 
-[assembly: SunderPackage(Id = "test.worker.v1.executable", Name = "Worker V1 Executable Fixture")]
+[assembly: SunderPackage(Id = "test.worker.v1.executable", Name = "Worker V2 Executable Fixture")]
 
 await SunderWorker.RunAsync(context => new SunderWorkerOptions([])
 {

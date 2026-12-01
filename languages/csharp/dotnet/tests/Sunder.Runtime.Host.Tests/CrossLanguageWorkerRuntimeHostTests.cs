@@ -222,7 +222,7 @@ public sealed class CrossLanguageWorkerRuntimeHostTests(
 
     private static JsonDocument ReadCorpus()
         => JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
 
     private static string GetInteropWorkerDevPackage()
     {

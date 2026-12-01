@@ -30,14 +30,14 @@ separate genuine compatibility purposes.
 - App Runtime and Registry composite interfaces remain active composition boundaries.
 - Archive V1, content-index V1, projection V1, Stack V1, `sunder.rpc.values.v1`, and `.v1` capability names identify current contracts; their suffix does not mark obsolete compatibility.
 - Runtime package authoring uses one canonical unsuffixed Library project. Core
-  generates isolated exact-RID Worker V1 and optional App roles. Current topology,
+  generates isolated exact-RID Worker V2 and optional App roles. Current topology,
   dependency and artifact checks reject authored split roles and Protocol helpers.
 - Current unmanaged packages may use the explicit Registry source-adoption operation. Core does not infer provenance or scan historical layouts.
 - C# RPC generation preserves public declarations by default. `SunderRpcCSharpGenerator` accepts explicit `Public` or `Internal` accessibility, and packaged `Sunder.Package.Build` exposes the same exact values through `SunderRpcBinding` `Accessibility` metadata. Internal mode uniformly covers every top-level generated declaration; invalid values fail closed before output replacement.
 
 ## Completed Cutovers
 
-- TypeScript package tooling and SDK consumers emit Manifest V1, Worker Protocol V1, RPC descriptor V1, and runtime-backed CommonJS modules without Node executable or SEA tooling bytes.
+- TypeScript package tooling and SDK consumers emit Manifest V1, Worker Protocol V2, RPC descriptor V1, and runtime-backed CommonJS modules without Node executable or SEA tooling bytes.
 - .NET package builds emit framework-dependent managed modules without AppHost, runtime-pack, symbol, or generated XML documentation bytes.
 
 ## Ownership Boundaries
@@ -51,12 +51,12 @@ separate genuine compatibility purposes.
 
 ## Package Policy
 
-The current readers accept only archive 1, content index 1, package manifest 1, projection 1, Worker Protocol V1, RPC descriptor V1, and Stack schema/index/reader 1. Node authoring project schema 2 emits only Manifest V1 runtime-backed modules. Direct tests reject old and future values, and Stack metadata uses duplicate-property-rejecting JSON parsing.
+The current readers accept only archive 1, content index 1, package manifest 1, projection 1, Worker Protocol V2, RPC descriptor V1, and Stack schema/index/reader 1. Node authoring project schema 2 emits only Manifest V1 runtime-backed modules. Direct tests reject old and future values, and Stack metadata uses duplicate-property-rejecting JSON parsing.
 
 Runtime-package payloads exclude symbol files, apphosts, language-runtime/framework-pack bytes, and generated XML documentation companions; explicitly authored XML content remains eligible. `.sunderpkg` has no package-level signature contract; canonical content identity and immutable Registry provenance remain the integrity boundary.
 
 ## Persistence Policy
 
-Runtime and App V1 state roots reject incompatible or unmarked roots instead of inferring historical layouts. Installed packages, RPC permissions, package transactions, package state, encrypted secrets, storage migration records, Runtime resource policy, Host lifecycle, Host identity, and Host payload descriptors fail closed on incompatible data.
+Runtime V2 and App V1 state roots reject incompatible or unmarked roots instead of inferring historical layouts. Installed packages, RPC permissions, package transactions, package state, encrypted secrets, storage migration records, Runtime resource policy, Host lifecycle, Host identity, and Host payload descriptors fail closed on incompatible data.
 
 The local Stack index is schema 1. Malformed, old, and future indexes are preserved and reported as corruption rather than presented as an empty library. Notification and update-setting documents are intentionally unversioned disposable preferences: malformed files are quarantined and recreated. An incompatible shell layout resets layout fields while preserving theme and preferred Runtime URL.

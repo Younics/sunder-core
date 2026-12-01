@@ -91,7 +91,7 @@ public sealed class PackageInformationLayoutTests
     [Fact]
     public async Task NarrowPackageWindowUsesListDetailNavigationAndRestoresItsWideSidebar()
     {
-        await HeadlessAppCollection.Session.Dispatch(async () =>
+        await HeadlessAppCollection.DispatchAsync(async () =>
         {
             var window = new PackagesWindow { Width = 1200, Height = 760 };
             window.Show();
@@ -119,6 +119,6 @@ public sealed class PackageInformationLayoutTests
                 Assert.Equal(wide, grid.ColumnDefinitions[0].Width);
             }
             finally { window.CloseForShutdown(); }
-        }, default);
+        });
     }
 }

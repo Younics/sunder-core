@@ -3,7 +3,7 @@
 Advanced lifecycle and explicit Worker integration reference. For generated
 package projects, start with the [Worker tutorial](../../languages/csharp/dotnet/packages/Sunder.Sdk.Worker/README.md).
 
-`Sunder.Sdk.Worker` hosts a standalone .NET Runtime worker using the staged `sunder.worker.v1` lifecycle.
+`Sunder.Sdk.Worker` hosts a standalone .NET Runtime worker using the staged `sunder.worker.v2` lifecycle.
 
 For normal package authoring, use `dotnet new sunder-package`. One authored project
 contains services and optional views; build tooling generates the Worker entry point,
@@ -40,7 +40,7 @@ point is the managed `.dll` loaded by the exact bound execution runtime:
   <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sunder.Sdk.Worker" Version="1.0.0" />
+  <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
   <PackageReference Include="Sunder.Package.Build" Version="1.0.0" PrivateAssets="all" />
   <SunderPackageTarget Include="runtime/$(RuntimeIdentifier)"
                        Role="runtime"
@@ -89,7 +89,7 @@ This requirement belongs to the Worker target; declaring it on an App target fai
 
 ## Worker lifecycle
 
-The context-configured `SunderWorker.RunAsync` entry point infers the exact `worker-protocol.v1` Host requirement:
+The context-configured `SunderWorker.RunAsync` entry point infers the exact `worker-protocol.v2` Host requirement:
 
 ```csharp
 using Microsoft.Extensions.Logging;
@@ -170,8 +170,8 @@ path, including activation-only generated packages. A bounded cleanup timeout le
 unfinished package resources to process containment; it never authorizes disposing
 dependencies under live handlers or acknowledging successful shutdown.
 
-Configuration completes before the immutable contribution catalog is advertised. Candidate preparation is non-destructive. Generation commit is idempotent for one exact Host-assigned generation. `OnBeforeStorageMigrations` exposes only generation-fenced read-only state; the Host prepares every worker before running declared migrations. The stable `RoleLocalWorkspace` capability is present during configuration, but its root and path resolution fail closed until the Host binds it immediately before activation. Activation completes before the worker acknowledges publication readiness, so provider dispatch cannot race package initialization.
+Configuration completes before the immutable contribution catalog is advertised. Candidate preparation is non-destructive. Generation commit is idempotent for one exact Host-assigned generation. The Host calls `OnBeforeStorageMigrations` only for Workers with declared state or secret migrations. The callback exposes generation-fenced, read-only state. The stable `RoleLocalWorkspace` capability is present during configuration, but its root and path resolution fail closed until the Host binds it immediately before activation. Activation completes before the worker acknowledges publication readiness, so provider dispatch cannot race package initialization.
 
 `SunderWorkerContext.Settings`, `State`, `Files`, `Secrets`, and `Logging` implement the canonical SDK interfaces through Host-mediated validation, persistence, encryption, redaction, and log routing. String data over 65,536 UTF-8 bytes and all file contents use bounded, Host-issued temporary payload handles rather than increasing the control-frame limit. String values and secrets remain limited to 1 MiB; files remain limited to 16 MiB. Logging uses a dedicated bounded lane so ordinary RPC saturation cannot block lifecycle logs. The settings schema is immutable after `worker.ready`, and the Host stamps package identity when projecting it to the App.
 
-Worker V1 is selected before launch and never falls back to another protocol. The complete protocol and Host-authority boundary is specified in [Sunder Worker Protocol V1](../SUNDER-WORKER-PROTOCOL-V1.md).
+Worker V2 is selected before launch and never falls back to another protocol. The complete protocol and Host-authority boundary is specified in [Sunder Worker Protocol V2](../SUNDER-WORKER-PROTOCOL-V2.md).

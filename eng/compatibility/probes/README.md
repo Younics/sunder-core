@@ -13,7 +13,7 @@ NuGet/npm cache merely because its version string matches.
 
 ## .NET Worker and App
 
-`dotnet-worker/` is an advanced Worker V1 executable fixture with an explicit
+`dotnet-worker/` is an advanced Worker V2 executable fixture with an explicit
 private RPC descriptor. `app/` is a managed App module/view fixture. Each references
 the actual NuGet SDK/Build packages and uses the ordinary build/package targets.
 

@@ -25,7 +25,7 @@ public sealed class PackageWorkerManifestTests
         task.UseAppHost = false;
         task.PublishSingleFile = false;
         task.PublishTrimmed = false;
-        task.SdkCapabilities = [new MSBuildTaskItem("worker-protocol.v1")];
+        task.SdkCapabilities = [new MSBuildTaskItem("worker-protocol.v2")];
 
         Assert.True(task.Execute(), string.Join(Environment.NewLine, buildEngine.Errors));
         Assert.True(task.HasWorkerTarget);
@@ -51,8 +51,10 @@ public sealed class PackageWorkerManifestTests
             error.Contains("official managed module 'lib/ManifestPackage.dll'", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void GenerateManifest_RejectsOldWorkerV3Capability()
+    [Theory]
+    [InlineData("worker-protocol.v1")]
+    [InlineData("worker-protocol.v3")]
+    public void GenerateManifest_RejectsMixedWorkerCapabilities(string unsupported)
     {
         var manifestPath = Path.Combine(CreateTempDirectory(), "sunder-package.json");
         var buildEngine = new TestBuildEngine();
@@ -60,15 +62,15 @@ public sealed class PackageWorkerManifestTests
         ConfigureWorkerTask(task, "linux-x64");
         task.SdkCapabilities =
         [
-            new MSBuildTaskItem("worker-protocol.v1"),
-            new MSBuildTaskItem("worker-protocol.v3"),
+            new MSBuildTaskItem("worker-protocol.v2"),
+            new MSBuildTaskItem(unsupported),
         ];
 
         Assert.False(task.Execute());
         Assert.Contains(
             buildEngine.Errors,
             error => error.Contains(
-                "cannot use unsupported worker protocol capability 'worker-protocol.v3'",
+                $"cannot use unsupported worker protocol capability '{unsupported}'",
                 StringComparison.Ordinal));
     }
 
@@ -112,7 +114,7 @@ public sealed class PackageWorkerManifestTests
     }
 
     [Fact]
-    public async Task WorkerV1ExecutableFixture_InfersExactProtocolCapability()
+    public async Task WorkerV2ExecutableFixture_InfersExactProtocolCapability()
     {
         var root = Path.Combine(
             FindRepositoryRoot(),
@@ -121,7 +123,7 @@ public sealed class PackageWorkerManifestTests
             "dotnet",
             "tests",
             "Sunder.Package.Build.TestFixtures",
-            "WorkerV1Executable",
+            "WorkerV2Executable",
             "bin",
             ResolveConfiguration(),
             "net10.0",
@@ -150,16 +152,16 @@ public sealed class PackageWorkerManifestTests
                 SunderSdkCapabilities.SettingsV1,
                 SunderSdkCapabilities.StorageKeyMigrationV1,
                 SunderSdkCapabilities.StorageV1,
-                "worker-protocol.v1",
+                "worker-protocol.v2",
             ],
             target.RequiredHostCapabilities);
-        const string moduleName = "WorkerV1Executable.dll";
+        const string moduleName = "WorkerV2Executable.dll";
         Assert.Equal($"lib/{moduleName}", target.EntryPoint);
         Assert.True(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", moduleName)));
-        Assert.True(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV1Executable.runtimeconfig.json")));
-        Assert.True(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV1Executable.deps.json")));
-        Assert.False(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV1Executable")));
-        Assert.False(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV1Executable.exe")));
+        Assert.True(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV2Executable.runtimeconfig.json")));
+        Assert.True(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV2Executable.deps.json")));
+        Assert.False(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV2Executable")));
+        Assert.False(File.Exists(Path.Combine(root, "payload", "runtime", target.Rid!, "lib", "WorkerV2Executable.exe")));
         Assert.False(Directory.EnumerateFiles(
             Path.Combine(root, "payload", "runtime", target.Rid!, "lib"),
             "*.pdb",

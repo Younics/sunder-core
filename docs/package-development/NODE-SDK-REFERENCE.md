@@ -439,8 +439,9 @@ Export an optional `configure(context)` from the service module, returning
 `WorkerContext` retains Host-mediated settings, state, files, secrets, structured
 logging, callbacks/auth, persistent role-local workspace and exact-generation faults.
 `PackageStorageKeyMigration` retains exact, opaque-ID, JSON-identity and bounded
-cleanup rules. The pre-migration callback receives read-only state for its exact
-generation; normal package data becomes available on activation.
+cleanup rules. The Host calls `onBeforeStorageMigrations` only when the Worker
+declares state or secret migrations. It receives read-only state for its exact
+generation; normal package data and the workspace path become available on activation.
 
 Invocation content registration/opening is authority-bound. Discard opened content
 when finished; the Host also revokes it at the invocation/scope terminal boundary.

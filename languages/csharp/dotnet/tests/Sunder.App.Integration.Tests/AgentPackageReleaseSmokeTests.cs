@@ -67,7 +67,7 @@ public sealed class AgentPackageReleaseSmokeTests
         start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         await using var process = CapturedProcess.Start(start, 256 * 1024);
         await process.WaitForOutputAsync(output => output.Contains("agent-family-app: materialized-and-activated", StringComparison.Ordinal), TimeSpan.FromSeconds(90), deadline.Token);
-        var policyRoot = Path.Combine(host.Paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory);
+        var policyRoot = Path.Combine(host.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory);
         using (var proof = JsonDocument.Parse(await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(policyRoot, "*.json")), deadline.Token)))
         {
             Assert.Equal(process.Id, proof.RootElement.GetProperty("process").GetProperty("processId").GetInt32());

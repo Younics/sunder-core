@@ -451,7 +451,6 @@ internal sealed partial class InstalledPackageLifecycleService
         {
             Func<Task>? generationCommitted = null;
             Func<Task>? previousWorkersStopped = null;
-            Func<CancellationToken, Task>? storageActivationPreparing = null;
             if (pendingRuntimeCutover is { } pending)
             {
                 generationCommitted = () => _storeCoordinator.AdvanceCutoverPhaseAsync(
@@ -460,9 +459,6 @@ internal sealed partial class InstalledPackageLifecycleService
                 previousWorkersStopped = () => _storeCoordinator.AdvanceCutoverPhaseAsync(
                     pending.TransactionId,
                     PackageStoreCutoverPhase.OldGenerationStopped);
-                storageActivationPreparing = _ => _storeCoordinator.PrepareStorageActivationAsync(
-                    pending.TransactionId,
-                    loaded.Session.LoadedPackageMap.Keys.ToArray());
             }
             var publication = await _publisher.PublishAsync(
                 loaded.Session,
@@ -473,8 +469,7 @@ internal sealed partial class InstalledPackageLifecycleService
                 operationToken,
                 committedStoreTransactionId: pendingRuntimeCutover?.TransactionId,
                 candidateGenerationCommitted: generationCommitted,
-                previousWorkersQuiesced: previousWorkersStopped,
-                storageActivationPreparing: storageActivationPreparing);
+                previousWorkersQuiesced: previousWorkersStopped);
             warnings.AddRange(publication.CleanupWarnings);
             var impacted = currentPackages.Select(package => package.PackageId)
                 .Concat(packages.Select(package => package.PackageId))
@@ -1043,10 +1038,7 @@ internal sealed partial class InstalledPackageLifecycleService
                         PackageStoreCutoverPhase.OldGenerationStopped).ConfigureAwait(false);
                     _faultInjector?.Hit(
                         InstalledPackageLifecycleFaultPoint.PreviousWorkersQuiescedBeforeStorageActivation);
-                },
-                storageActivationPreparing: _ => _storeCoordinator.PrepareStorageActivationAsync(
-                    stageId,
-                    stage.Candidate!.Session.PackagesActivatingStorage().Select(package => package.Descriptor.PackageId).ToArray()));
+                });
             publication = null;
             var publicationCutoverWarnings = await _storeCoordinator.CompleteCutoverAsync(stageId)
                 .ConfigureAwait(false);

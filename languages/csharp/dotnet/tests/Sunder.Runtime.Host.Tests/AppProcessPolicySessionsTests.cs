@@ -94,7 +94,7 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.True(permit.Allowed);
         var status = await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default);
         Assert.Single(status.LoadedPackages);
-        var directory = Path.Combine(fixture.Policy.Paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory);
+        var directory = Path.Combine(fixture.Policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory);
         var path = Assert.Single(Directory.EnumerateFiles(directory, "*.json"));
         fixture.Process.State = processState switch
         {
@@ -186,7 +186,7 @@ public sealed partial class AppProcessPolicySessionsTests
             (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.OpenAsync(new(replacement), new(457, null), default))).Code);
         fixture.Process.State = AppPolicyProcessState.ExitProven;
         await fixture.Sessions.EnforceAsync(default);
-        Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Policy.Paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory), "*.json"));
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory), "*.json"));
     }
 
     [Fact]

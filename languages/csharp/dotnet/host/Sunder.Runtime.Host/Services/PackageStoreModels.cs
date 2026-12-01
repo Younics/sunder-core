@@ -163,20 +163,6 @@ internal sealed record PackageStoreJournalAction(
     PackageStoreJournalActionProgress Progress = PackageStoreJournalActionProgress.Pending,
     PackageStoreJournalRollbackProgress RollbackProgress = PackageStoreJournalRollbackProgress.None);
 
-internal enum PackageStoreStorageSnapshotKind
-{
-    Data,
-    Workspace,
-    Files,
-}
-
-internal sealed record PackageStoreStorageSnapshot(
-    string PackageId,
-    PackageStoreStorageSnapshotKind Kind,
-    string TargetPath,
-    string SnapshotPath,
-    bool Existed);
-
 internal sealed record PackageStoreTransactionJournal(
     int SchemaVersion,
     string TransactionId,
@@ -186,7 +172,6 @@ internal sealed record PackageStoreTransactionJournal(
     IReadOnlyList<InstalledPackageRecord> PreviousPackages,
     IReadOnlyList<InstalledPackageRecord> DesiredPackages,
     IReadOnlyList<PackageStoreJournalAction> Actions,
-    IReadOnlyList<PackageStoreStorageSnapshot> StorageSnapshots,
     IReadOnlyList<string>? Reserved = null);
 
 internal sealed record PendingStoreStage(

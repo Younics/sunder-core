@@ -247,7 +247,7 @@ function validateConfig(value: unknown): ResolvedNodePackageConfig {
   ).map((item, index) => {
     const capability = text(item, `workerCapabilities[${index}]`, 128);
     if (!SUPPORTED_WORKER_CAPABILITIES.includes(capability as WorkerCapability)) {
-      throw new Error(`workerCapabilities[${index}] '${capability}' is not implemented by the TypeScript Worker V1 SDK.`);
+      throw new Error(`workerCapabilities[${index}] '${capability}' is not implemented by the TypeScript Worker V2 SDK.`);
     }
     return capability as WorkerCapability;
   });

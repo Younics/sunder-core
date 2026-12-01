@@ -407,7 +407,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     private void EnsureAvailable() { if (!_initialized || _failed) throw Required(); }
     private string Root()
     {
-        var root = Path.Combine(paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory);
+        var root = Path.Combine(paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory);
         PackageStorePathGuard.EnsureSafe(root, paths.RootPath); Directory.CreateDirectory(root); return root;
     }
     private string PathFor(string id) => Guid.TryParseExact(id, "N", out _) ? Path.Combine(Root(), id + ".json") : throw Required();

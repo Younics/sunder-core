@@ -6,13 +6,13 @@ using Xunit;
 
 namespace Sunder.Runtime.Host.Tests;
 
-public sealed class RuntimeV1CutoverTests
+public sealed class RuntimeProfileCutoverTests
 {
     [Fact]
-    public void Default_layout_places_every_runtime_category_under_one_v1_root()
+    public void Default_layout_places_every_runtime_category_under_one_v2_root()
     {
         var paths = new RuntimePackagePaths();
-        var root = Path.GetFullPath(RuntimeLocalState.GetV1RootPath());
+        var root = Path.GetFullPath(RuntimeLocalState.GetRootPath());
 
         Assert.Equal(root, paths.RootPath);
         Assert.All(new[]
@@ -30,7 +30,7 @@ public sealed class RuntimeV1CutoverTests
             paths.ConnectionInfoFilePath,
             RuntimeConnectionInfoStore.GetDefaultPath(),
         }, path => Assert.StartsWith(root + Path.DirectorySeparatorChar, Path.GetFullPath(path), StringComparison.Ordinal));
-        Assert.EndsWith(Path.Combine("runtime", "v1", "connection.json"), RuntimeConnectionInfoStore.GetDefaultPath(), StringComparison.Ordinal);
+        Assert.EndsWith(Path.Combine("runtime", "v2", "connection.json"), RuntimeConnectionInfoStore.GetDefaultPath(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -57,10 +57,10 @@ public sealed class RuntimeV1CutoverTests
     }
 
     [Fact]
-    public void Credential_provider_namespace_is_runtime_v1_specific()
+    public void Credential_provider_namespace_is_runtime_v2_specific()
     {
         Assert.Equal(
-            "io.sunder.runtime.v1.package-storage.master-key",
+            "io.sunder.runtime.v2.package-storage.master-key",
             MacOsKeychainMasterKeyStore.Service);
     }
 
@@ -89,11 +89,11 @@ public sealed class RuntimeV1CutoverTests
     [Fact]
     public void Local_state_descriptor_collections_are_frozen()
     {
-        var category = RuntimeV1StateDescriptor.ResetCategories[0];
+        var category = RuntimeStateDescriptor.ResetCategories[0];
 
         Assert.Throws<NotSupportedException>(() =>
             ((IList<string>)category.RelativePaths)[0] = "mutated");
         Assert.Throws<NotSupportedException>(() =>
-            ((ICollection<string>)RuntimeV1StateDescriptor.KnownRootEntries).Add("mutated"));
+            ((ICollection<string>)RuntimeStateDescriptor.KnownRootEntries).Add("mutated"));
     }
 }

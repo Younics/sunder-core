@@ -11,10 +11,10 @@ using Sunder.Sdk.Worker.Tests.TestSupport;
 
 namespace Sunder.Sdk.Worker.Tests;
 
-public sealed class WorkerV1RuntimeTests
+public sealed class WorkerV2RuntimeTests
 {
     [Fact]
-    public async Task WorkerV1_ComposesThenStartsCommitsActivatesInvokesAndShutsDown()
+    public async Task WorkerV2_ComposesThenStartsCommitsActivatesInvokesAndShutsDown()
     {
         var lifecycle = new List<string>();
         var handler = new TestRpcHandler
@@ -92,7 +92,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ContextExposesHostStampedIdentityAndDistinctOwnedRoots()
+    public async Task WorkerV2_ContextExposesHostStampedIdentityAndDistinctOwnedRoots()
     {
         SunderWorkerContext? context = null;
         await using var worker = new WorkerHarness(candidate =>
@@ -136,7 +136,7 @@ public sealed class WorkerV1RuntimeTests
     [InlineData("temporary-root")]
     [InlineData("file")]
     [InlineData("link")]
-    public async Task WorkerV1_ActivateRejectsInvalidWorkspaceBinding(string scenario)
+    public async Task WorkerV2_ActivateRejectsInvalidWorkspaceBinding(string scenario)
     {
         await using var worker = new WorkerHarness(
             _ => new SunderWorkerOptions([WorkerHarness.Registration(new TestRpcHandler())]));
@@ -169,7 +169,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_PreparesExactGenerationWithReadOnlyStateBeforeActivation()
+    public async Task WorkerV2_PreparesExactGenerationWithReadOnlyStateBeforeActivation()
     {
         var preparationCompleted = false;
         await using var worker = new WorkerHarness(context => new SunderWorkerOptions(
@@ -253,7 +253,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_DeclaresAndCompletesStorageMigrationsBeforeActivationCallback()
+    public async Task WorkerV2_DeclaresAndCompletesStorageMigrationsBeforeActivationCallback()
     {
         var activated = false;
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
@@ -351,7 +351,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CompositionPreparesCommitsActivatesShutsDownAndDisposesInOrder()
+    public async Task WorkerV2_CompositionPreparesCommitsActivatesShutsDownAndDisposesInOrder()
     {
         var events = new List<string>();
         var services = new RecordingServiceProvider(events);
@@ -421,7 +421,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CompositionShutsDownPreparedDiscardedCandidateWithoutCommitOrActivation()
+    public async Task WorkerV2_CompositionShutsDownPreparedDiscardedCandidateWithoutCommitOrActivation()
     {
         var events = new List<string>();
         var composition = new SunderWorkerComposition(
@@ -447,7 +447,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CompositionActivationCompletesBeforeAcknowledgement()
+    public async Task WorkerV2_CompositionActivationCompletesBeforeAcknowledgement()
     {
         var events = new List<string>();
         var lifecycle = new BlockingActivationLifecycleService("blocking", events);
@@ -479,7 +479,7 @@ public sealed class WorkerV1RuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_CompositionGenerationFaultFaultsSupervisedWorker(bool hostShutdownFirst)
+    public async Task WorkerV2_CompositionGenerationFaultFaultsSupervisedWorker(bool hostShutdownFirst)
     {
         var events = new List<string>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -566,7 +566,7 @@ public sealed class WorkerV1RuntimeTests
     [InlineData("migration", true)]
     [InlineData("activation", true)]
     [InlineData("activation", false)]
-    public async Task WorkerV1_StartupFailureRunsTheShutdownOwnerExactlyOnce(string stage, bool withComposition)
+    public async Task WorkerV2_StartupFailureRunsTheShutdownOwnerExactlyOnce(string stage, bool withComposition)
     {
         var events = new List<string>();
         var shutdownCount = 0;
@@ -622,7 +622,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_FaultDrainTimeoutDoesNotDisposeDependenciesUnderNoncooperativeWork()
+    public async Task WorkerV2_FaultDrainTimeoutDoesNotDisposeDependenciesUnderNoncooperativeWork()
     {
         var events = new List<string>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -665,7 +665,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_LifecycleAndShutdownFailuresRetainBothCausesAndDisposeOnce()
+    public async Task WorkerV2_LifecycleAndShutdownFailuresRetainBothCausesAndDisposeOnce()
     {
         var events = new List<string>();
         var lifecycle = new RecordingMonitoredLifecycleService("faulting", events);
@@ -688,7 +688,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallerCancellationDoesNotEraseShutdownFailure()
+    public async Task WorkerV2_CallerCancellationDoesNotEraseShutdownFailure()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
@@ -710,7 +710,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_SynchronousActivationPrefixDoesNotBlockShutdownOrHideItsDrain()
+    public async Task WorkerV2_SynchronousActivationPrefixDoesNotBlockShutdownOrHideItsDrain()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -748,7 +748,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallerAbortRejectsShutdownLoggingWithoutStrandingAnOutboundCall()
+    public async Task WorkerV2_CallerAbortRejectsShutdownLoggingWithoutStrandingAnOutboundCall()
     {
         SunderWorkerContext? context = null;
         var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -773,7 +773,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CompositionPublishesDisposalBeforeReentrantServiceCleanup()
+    public async Task WorkerV2_CompositionPublishesDisposalBeforeReentrantServiceCleanup()
     {
         var events = new List<string>();
         Task? reentrant = null;
@@ -795,7 +795,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ReportsOnlyOneBoundedFaultForItsActiveGeneration()
+    public async Task WorkerV2_ReportsOnlyOneBoundedFaultForItsActiveGeneration()
     {
         SunderWorkerContext? context = null;
         await using var worker = new WorkerHarness(candidate =>
@@ -828,7 +828,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsControlGenerationOutsideJavaScriptSafeIntegerRange()
+    public async Task WorkerV2_RejectsControlGenerationOutsideJavaScriptSafeIntegerRange()
     {
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())]));
@@ -854,7 +854,7 @@ public sealed class WorkerV1RuntimeTests
     [InlineData("cancel")]
     [InlineData("cancel-after-churn")]
     [InlineData("invoke-with-live-callback-id")]
-    public async Task WorkerV1_CallbackCatalogAndCancellationAreExactGenerationBound(string scenario)
+    public async Task WorkerV2_CallbackCatalogAndCancellationAreExactGenerationBound(string scenario)
     {
         var handler = new BlockingCallbackHandler();
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
@@ -947,7 +947,7 @@ public sealed class WorkerV1RuntimeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task WorkerV1_ProviderFaultEmitsOnlySafeDiagnosticBeforeGenericError(
+    public async Task WorkerV2_ProviderFaultEmitsOnlySafeDiagnosticBeforeGenericError(
         bool diagnosticAccepted)
     {
         const string secret = "provider-secret=must-never-persist";
@@ -1029,8 +1029,9 @@ public sealed class WorkerV1RuntimeTests
 
     [Theory]
     [InlineData("sunder.worker.unknown", 99)]
+    [InlineData("sunder.worker.v1", 1)]
     [InlineData("sunder.worker.v3", 3)]
-    public async Task WorkerV1_RejectsNonV1HelloWithoutFallback(string protocol, int protocolVersion)
+    public async Task WorkerV2_RejectsOtherHelloProtocolsWithoutFallback(string protocol, int protocolVersion)
     {
         var configured = false;
         await using var worker = new WorkerHarness(_ =>
@@ -1067,7 +1068,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_AcceptsHigherSessionGenerationForSameSurvivingActivation()
+    public async Task WorkerV2_AcceptsHigherSessionGenerationForSameSurvivingActivation()
     {
         var handler = new TestRpcHandler
         {
@@ -1091,7 +1092,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsProviderGenerationBelowInitialCommitBeforeEnteringHandler()
+    public async Task WorkerV2_RejectsProviderGenerationBelowInitialCommitBeforeEnteringHandler()
     {
         var handlerEntryCount = 0;
         var handler = new TestRpcHandler
@@ -1121,7 +1122,7 @@ public sealed class WorkerV1RuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_ActivationCanCallHostBeforeAcknowledgingReadiness(bool rpcExtendedDeadlineV1)
+    public async Task WorkerV2_ActivationCanCallHostBeforeAcknowledgingReadiness(bool rpcExtendedDeadlineV1)
     {
         SunderRpcCatalogSnapshot? discovered = null;
         await using var worker = new WorkerHarness(context => new SunderWorkerOptions(
@@ -1175,7 +1176,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ProviderSynchronousPrefixCannotBlockNestedHostResponse()
+    public async Task WorkerV2_ProviderSynchronousPrefixCannotBlockNestedHostResponse()
     {
         SunderWorkerContext? context = null;
         var handler = new TestRpcHandler
@@ -1225,7 +1226,7 @@ public sealed class WorkerV1RuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_NestedInvocationEmitsLineageOnlyWhenCapabilityIsDeclared(
+    public async Task WorkerV2_NestedInvocationEmitsLineageOnlyWhenCapabilityIsDeclared(
         bool rpcExtendedDeadlineV1)
     {
         SunderWorkerContext? context = null;
@@ -1277,7 +1278,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_OptedInNestedScopeAndSubscribeCarryParentInvocationId()
+    public async Task WorkerV2_OptedInNestedScopeAndSubscribeCarryParentInvocationId()
     {
         SunderWorkerContext? context = null;
         var handler = new TestRpcHandler
@@ -1353,7 +1354,7 @@ public sealed class WorkerV1RuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_ShutdownInterruptsPendingCandidateOrCommitCallback(bool duringCommit)
+    public async Task WorkerV2_ShutdownInterruptsPendingCandidateOrCommitCallback(bool duringCommit)
     {
         var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
@@ -1403,7 +1404,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ExactCommitRetryIsIdempotentWhileCallbackRuns()
+    public async Task WorkerV2_ExactCommitRetryIsIdempotentWhileCallbackRuns()
     {
         var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseCallback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1459,7 +1460,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallScopeRoutesRpcAndClosesOnce()
+    public async Task WorkerV2_CallScopeRoutesRpcAndClosesOnce()
     {
         var requestedDeadline = DateTimeOffset.UtcNow.AddMinutes(2);
         var clampedDeadline = requestedDeadline.AddSeconds(-5);
@@ -1636,7 +1637,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallScopeRegistersOpensAndReleasesContent()
+    public async Task WorkerV2_CallScopeRegistersOpensAndReleasesContent()
     {
         const string content = "scope-content";
         string? opened = null;
@@ -1737,7 +1738,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallScopeRejectsDuplicateHostScopeId()
+    public async Task WorkerV2_CallScopeRejectsDuplicateHostScopeId()
     {
         await using var worker = new WorkerHarness(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])
@@ -1775,7 +1776,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CancelledScopeOpenReleasesCrossedHostResult()
+    public async Task WorkerV2_CancelledScopeOpenReleasesCrossedHostResult()
     {
         using var scopeCancellation = new CancellationTokenSource();
         var cancelled = false;
@@ -1865,7 +1866,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CancelledContentOpenReleasesCrossedHostHandle()
+    public async Task WorkerV2_CancelledContentOpenReleasesCrossedHostHandle()
     {
         using var openCancellation = new CancellationTokenSource();
         var allowScopeClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1973,7 +1974,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_CrossedScopeOpenRetainsCapacityUntilScopeCloseTerminates()
+    public async Task WorkerV2_CrossedScopeOpenRetainsCapacityUntilScopeCloseTerminates()
     {
         var attemptSecondOpen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondOpenAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2104,7 +2105,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ScopeCloseWaitsForCrossedHandleRelease()
+    public async Task WorkerV2_ScopeCloseWaitsForCrossedHandleRelease()
     {
         using var openCancellation = new CancellationTokenSource();
         await using var worker = new WorkerHarness(context => new SunderWorkerOptions(
@@ -2209,7 +2210,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ScopeCloseUsesControlLaneWhenRpcLaneIsFull()
+    public async Task WorkerV2_ScopeCloseUsesControlLaneWhenRpcLaneIsFull()
     {
         var limits = WorkerLimits.Default with { MaximumOutboundCalls = 1 };
         var discoverCancelled = false;
@@ -2298,7 +2299,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_ScopeDeadlineRevokesOpenContentStream()
+    public async Task WorkerV2_ScopeDeadlineRevokesOpenContentStream()
     {
         var streamReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseActivation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2380,7 +2381,7 @@ public sealed class WorkerV1RuntimeTests
     }
 
     [Fact]
-    public async Task WorkerV1_MalformedHostContentHandleFaultsRuntime()
+    public async Task WorkerV2_MalformedHostContentHandleFaultsRuntime()
     {
         await using var worker = new WorkerHarness(context => new SunderWorkerOptions(
             [WorkerHarness.Registration(new TestRpcHandler())])

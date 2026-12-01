@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Sunder.App.Tests;
 
-public sealed class LocalStateV1Tests
+public sealed class LocalStateTests
 {
     [Fact]
     public void AppStateRoot_UsesExplicitOverride()
@@ -48,10 +48,10 @@ public sealed class LocalStateV1Tests
         });
 
     [Fact]
-    public void Fresh_runtime_and_app_roots_initialize_schema_one_atomically()
+    public void Fresh_runtime_and_app_roots_initialize_their_current_schemas_atomically()
     {
         var root = CreateTempDirectory();
-        var runtimeRoot = Path.Combine(root, "runtime", "v1");
+        var runtimeRoot = Path.Combine(root, "runtime", "v2");
         var appRoot = Path.Combine(root, "app", "v1");
 
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
@@ -82,9 +82,9 @@ public sealed class LocalStateV1Tests
 
             // Reset has its own first-use root, lease and receipt publication
             // paths. Elevated Windows tokens must author the user owner there too.
-            var resetRoot = Path.Combine(root, "reset", "v1");
-            var receiptDirectory = Path.Combine(resetRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory);
-            var reset = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, resetRoot, afterStarted: () =>
+            var resetRoot = Path.Combine(root, "reset", "v2");
+            var receiptDirectory = Path.Combine(resetRoot, RuntimeStateDescriptor.ResetReceiptDirectory);
+            var reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, resetRoot, afterStarted: () =>
             {
                 var startedReceipt = Assert.Single(Directory.EnumerateFiles(receiptDirectory, "*.json"));
                 Assert.Equal(user, new FileInfo(startedReceipt).GetAccessControl().GetOwner(typeof(SecurityIdentifier)));
@@ -107,7 +107,7 @@ public sealed class LocalStateV1Tests
             AssertCompletedReceipt(resetRoot, reset.ReceiptRelativePath);
             var receiptSecurity = new DirectoryInfo(receiptDirectory).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All);
             var receiptBytes = File.ReadAllBytes(resetReceipt);
-            Assert.True((await RuntimeV1StateReset.ResetStartupCacheAsync(TimeSpan.Zero, resetRoot)).Success);
+            Assert.True((await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero, resetRoot)).Success);
             Assert.Equal(receiptBytes, File.ReadAllBytes(resetReceipt));
             Assert.Equal(receiptSecurity, new DirectoryInfo(receiptDirectory).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All));
 
@@ -120,7 +120,7 @@ public sealed class LocalStateV1Tests
             if (!user.Equals(new DirectoryInfo(existing).GetAccessControl().GetOwner(typeof(SecurityIdentifier))))
             {
                 Assert.Throws<InvalidDataException>(() => RuntimeOwnedFileSystem.ValidateMutableDirectory(existing, existing));
-                var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, existing));
+                var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero, existing));
                 Assert.Contains("not owned by the current Windows user", rejected.Message, StringComparison.Ordinal);
                 Assert.Equal(before, new DirectoryInfo(existing).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All));
                 Assert.Empty(Directory.EnumerateFileSystemEntries(existing));
@@ -132,13 +132,13 @@ public sealed class LocalStateV1Tests
             Assert.Equal(fileBefore, new FileInfo(existingFile).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All));
             Assert.Equal("preserved", File.ReadAllText(existingFile));
 
-            foreach (var entry in new[] { RuntimeLocalState.LeaseFileName, RuntimeV1StateDescriptor.ResetReceiptDirectory })
+            foreach (var entry in new[] { RuntimeLocalState.LeaseFileName, RuntimeStateDescriptor.ResetReceiptDirectory })
             {
                 var foreignRoot = Path.Combine(root, $"foreign-{entry}");
                 RuntimeLocalState.EnsureInitialized(foreignRoot);
                 var foreignPath = Path.Combine(foreignRoot, entry);
                 FileSystemSecurity security;
-                if (entry == RuntimeV1StateDescriptor.ResetReceiptDirectory)
+                if (entry == RuntimeStateDescriptor.ResetReceiptDirectory)
                 {
                     Directory.CreateDirectory(foreignPath);
                     security = new DirectoryInfo(foreignPath).GetAccessControl();
@@ -151,16 +151,16 @@ public sealed class LocalStateV1Tests
                 if (!user.Equals(security.GetOwner(typeof(SecurityIdentifier))))
                 {
                     var sddl = security.GetSecurityDescriptorSddlForm(AccessControlSections.All);
-                    var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, foreignRoot));
+                    var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero, foreignRoot));
                     Assert.Contains("not owned by the current Windows user", rejected.Message, StringComparison.Ordinal);
-                    var after = entry == RuntimeV1StateDescriptor.ResetReceiptDirectory
+                    var after = entry == RuntimeStateDescriptor.ResetReceiptDirectory
                         ? (FileSystemSecurity)new DirectoryInfo(foreignPath).GetAccessControl()
                         : new FileInfo(foreignPath).GetAccessControl();
                     Assert.Equal(sddl, after.GetSecurityDescriptorSddlForm(AccessControlSections.All));
                     if (entry == RuntimeLocalState.LeaseFileName)
                     {
                         Assert.Equal("preserved-lease", File.ReadAllText(foreignPath));
-                        Assert.False(Directory.Exists(Path.Combine(foreignRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory)));
+                        Assert.False(Directory.Exists(Path.Combine(foreignRoot, RuntimeStateDescriptor.ResetReceiptDirectory)));
                     }
                     else
                     {
@@ -179,7 +179,7 @@ public sealed class LocalStateV1Tests
     {
         var root = CreateTempDirectory();
         var runtimeRoot = Path.Combine(root, "runtime");
-        var tombstones = Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ExecutionRuntimeTombstonesDirectory);
+        var tombstones = Path.Combine(runtimeRoot, RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory);
         var marks = Path.Combine(tombstones, "marks");
         var nested = Path.Combine(marks, "nested");
         var mark = Path.Combine(nested, "mark.json");
@@ -215,7 +215,7 @@ public sealed class LocalStateV1Tests
             File.SetAttributes(mark, File.GetAttributes(mark) | FileAttributes.ReadOnly);
             var rootIdentity = RuntimeOwnedFileSystem.GetMutableDirectoryIdentity(runtimeRoot);
 
-            var reset = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+            var reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
             Assert.True(reset.Success, JsonSerializer.Serialize(reset.Categories));
             Assert.False(Directory.Exists(tombstones));
@@ -246,7 +246,7 @@ public sealed class LocalStateV1Tests
     public void Nonempty_roots_without_compatible_metadata_are_rejected_without_touching_legacy_data()
     {
         var root = CreateTempDirectory();
-        var runtimeRoot = Path.Combine(root, "runtime", "v1");
+        var runtimeRoot = Path.Combine(root, "runtime", "v2");
         var appRoot = Path.Combine(root, "app", "v1");
         Directory.CreateDirectory(runtimeRoot);
         Directory.CreateDirectory(appRoot);
@@ -259,30 +259,30 @@ public sealed class LocalStateV1Tests
         Assert.Equal("legacy-app", File.ReadAllText(Path.Combine(appRoot, "legacy.json")));
     }
 
-    [Fact]
-    public async Task Incompatible_metadata_blocks_startup_and_reset_without_deletion()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Incompatible_metadata_blocks_startup_and_reset_without_deletion(int schemaVersion)
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var schemaPath = Path.Combine(runtimeRoot, "schema.json");
-        File.WriteAllText(schemaPath, """
-            {"product":"Sunder","api":"sunder.runtime.local-state","schemaVersion":2}
-            """);
+        File.WriteAllText(schemaPath, JsonSerializer.Serialize(new { product = "Sunder", api = "sunder.runtime.local-state", schemaVersion }));
         var markerPath = Path.Combine(runtimeRoot, "catalog", "installed-packages.json");
         Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
         File.WriteAllText(markerPath, "keep");
 
         Assert.Throws<InvalidDataException>(() => RuntimeLocalState.EnsureInitialized(runtimeRoot));
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
         Assert.Equal("keep", File.ReadAllText(markerPath));
     }
 
     [Fact]
-    public async Task Reset_deletes_only_derived_v1_paths_preserves_user_state_and_is_idempotent()
+    public async Task Reset_deletes_only_derived_paths_preserves_user_state_and_is_idempotent()
     {
         var root = CreateTempDirectory();
-        var runtimeRoot = Path.Combine(root, "runtime", "v1");
+        var runtimeRoot = Path.Combine(root, "runtime", "v2");
         var legacyRoot = Path.Combine(root, "runtime", "packages");
         const string stageId = "11111111111111111111111111111111";
         const string orphanId = "22222222222222222222222222222222";
@@ -332,8 +332,8 @@ public sealed class LocalStateV1Tests
         Directory.CreateDirectory(legacyRoot);
         File.WriteAllText(Path.Combine(legacyRoot, "installed-packages.json"), "legacy");
 
-        var first = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
-        var second = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var first = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var second = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
         Assert.True(first.Success);
         Assert.True(second.Success);
@@ -375,7 +375,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Startup_cache_reset_deletes_only_reviewed_cache_revisions()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var installed = Path.Combine(runtimeRoot, "installed", "demo", "1.0.0", "payload");
         var packageData = Path.Combine(runtimeRoot, "package-data", "demo", "data", "settings.json");
@@ -419,8 +419,8 @@ public sealed class LocalStateV1Tests
             Assert.True(Directory.Exists(projection.RootPath));
         }
 
-        var first = await RuntimeV1StateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot);
-        var second = await RuntimeV1StateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot);
+        var first = await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot);
+        var second = await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot);
 
         Assert.True(first.Success);
         Assert.True(second.Success);
@@ -435,10 +435,10 @@ public sealed class LocalStateV1Tests
         Assert.False(Directory.Exists(projectionCache.RootPath));
         var coordinationPath = Path.Combine(
             runtimeRoot,
-            RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile.Replace('/', Path.DirectorySeparatorChar));
+            RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(coordinationPath));
         Assert.DoesNotContain(
-            RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile,
+            RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
             resetPaths);
         Assert.All(
             new[] { installed, packageData, executionRuntime, credential, transfer },
@@ -452,7 +452,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Startup_cache_reset_refuses_a_live_projection_lease()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         var sourceRoot = Path.Combine(CreateTempDirectory(), "projection-source");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         Directory.CreateDirectory(sourceRoot);
@@ -477,7 +477,7 @@ public sealed class LocalStateV1Tests
             new PackageProjectionOwner("test", Guid.NewGuid(), "demo", "generation"));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => RuntimeV1StateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Contains("live App or Runtime lease", exception.Message, StringComparison.Ordinal);
         Assert.True(Directory.Exists(projection.RootPath));
@@ -486,7 +486,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_refuses_unknown_root_entries_before_deleting_known_state()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         Directory.CreateDirectory(Path.Combine(runtimeRoot, "catalog"));
         var catalogPath = Path.Combine(runtimeRoot, "catalog", "installed-packages.json");
@@ -497,7 +497,7 @@ public sealed class LocalStateV1Tests
         File.WriteAllText(unknownPath, "keep");
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Contains("unclassified", exception.Message, StringComparison.Ordinal);
         Assert.Equal("state", File.ReadAllText(catalogPath));
@@ -510,18 +510,18 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_refuses_noncanonical_root_entry_casing_without_mutation()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var noncanonicalPath = Path.Combine(runtimeRoot, "CACHE");
         Directory.CreateDirectory(noncanonicalPath);
         File.WriteAllText(Path.Combine(noncanonicalPath, "keep"), "keep");
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("keep", File.ReadAllText(Path.Combine(noncanonicalPath, "keep")));
         Assert.False(File.Exists(Path.Combine(runtimeRoot, RuntimeLocalState.LeaseFileName)));
-        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory)));
+        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory)));
     }
 
     [Theory]
@@ -537,7 +537,7 @@ public sealed class LocalStateV1Tests
     [InlineData("cache/package-projections/r999", true)]
     public async Task Reset_refuses_unknown_nested_names_without_mutation(string relativePath, bool directory)
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         Directory.CreateDirectory(Path.Combine(runtimeRoot, "catalog"));
         var catalogPath = Path.Combine(runtimeRoot, "catalog", "installed-packages.json");
@@ -552,7 +552,7 @@ public sealed class LocalStateV1Tests
         File.WriteAllText(staleSchemaTemp, "stale");
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("state", File.ReadAllText(catalogPath));
         Assert.True(Path.Exists(unknownPath));
@@ -573,7 +573,7 @@ public sealed class LocalStateV1Tests
         Directory.CreateSymbolicLink(link, target);
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, link));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, link));
 
         Assert.Contains("symbolic link or reparse-point", exception.Message, StringComparison.Ordinal);
         Assert.Equal("stale", File.ReadAllText(staleSchemaTemp));
@@ -586,7 +586,7 @@ public sealed class LocalStateV1Tests
     {
         var root = CreateTempDirectory();
         var targetAncestor = Path.Combine(root, "target");
-        var targetRoot = Path.Combine(targetAncestor, "runtime", "v1");
+        var targetRoot = Path.Combine(targetAncestor, "runtime", "v2");
         var linkAncestor = Path.Combine(root, "runtime-link");
         RuntimeLocalState.EnsureInitialized(targetRoot);
         var staleSchemaTemp = Path.Combine(targetRoot, ".schema.json.interrupted.tmp");
@@ -594,9 +594,9 @@ public sealed class LocalStateV1Tests
         Directory.CreateSymbolicLink(linkAncestor, targetAncestor);
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(
+            () => RuntimeStateReset.ResetAsync(
                 TimeSpan.Zero,
-                Path.Combine(linkAncestor, "runtime", "v1")));
+                Path.Combine(linkAncestor, "runtime", "v2")));
 
         Assert.Contains(linkAncestor, exception.Message, StringComparison.Ordinal);
         Assert.Equal("stale", File.ReadAllText(staleSchemaTemp));
@@ -614,9 +614,9 @@ public sealed class LocalStateV1Tests
         Directory.CreateSymbolicLink(linkAncestor, targetAncestor);
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(
+            () => RuntimeStateReset.ResetAsync(
                 TimeSpan.Zero,
-                Path.Combine(linkAncestor, "runtime", "v1")));
+                Path.Combine(linkAncestor, "runtime", "v2")));
 
         Assert.Contains(linkAncestor, exception.Message, StringComparison.Ordinal);
         Assert.Empty(Directory.EnumerateFileSystemEntries(targetAncestor));
@@ -638,7 +638,7 @@ public sealed class LocalStateV1Tests
             var marker = Path.Combine(physicalRoot, ".schema.json.interrupted.tmp");
             File.WriteAllText(marker, "stale");
 
-            var result = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, aliasRoot);
+            var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, aliasRoot);
             Assert.True(result.Success);
             Assert.False(File.Exists(marker));
         }
@@ -652,7 +652,7 @@ public sealed class LocalStateV1Tests
     public async Task Reset_refuses_reparse_root_entry_without_mutating_target()
     {
         var root = CreateTempDirectory();
-        var runtimeRoot = Path.Combine(root, "runtime", "v1");
+        var runtimeRoot = Path.Combine(root, "runtime", "v2");
         var outside = Path.Combine(root, "outside");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         Directory.CreateDirectory(outside);
@@ -661,7 +661,7 @@ public sealed class LocalStateV1Tests
         Directory.CreateSymbolicLink(Path.Combine(runtimeRoot, "installed"), outside);
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("keep", File.ReadAllText(marker));
         Assert.False(File.Exists(Path.Combine(runtimeRoot, "runtime.lock")));
@@ -672,7 +672,7 @@ public sealed class LocalStateV1Tests
     public async Task Reset_refuses_nested_reparse_point_without_mutating_target()
     {
         var root = CreateTempDirectory();
-        var runtimeRoot = Path.Combine(root, "runtime", "v1");
+        var runtimeRoot = Path.Combine(root, "runtime", "v2");
         var outside = Path.Combine(root, "outside");
         var installedVersion = Path.Combine(runtimeRoot, "installed", "demo", "1.0.0");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
@@ -683,21 +683,21 @@ public sealed class LocalStateV1Tests
         Directory.CreateSymbolicLink(Path.Combine(installedVersion, "linked-payload"), outside);
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("keep", File.ReadAllText(marker));
         Assert.True(Directory.Exists(installedVersion));
         Assert.False(File.Exists(Path.Combine(runtimeRoot, RuntimeLocalState.LeaseFileName)));
-        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory)));
+        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory)));
     }
 
     [Fact]
     public async Task Reset_initializes_existing_empty_root_and_writes_completed_receipt()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         Directory.CreateDirectory(runtimeRoot);
 
-        var result = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
         Assert.True(result.Success);
         Assert.All(result.Categories, category => Assert.Equal("already-empty", category.Status));
@@ -710,10 +710,10 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_initializes_nonexistent_root_and_writes_completed_receipt()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         Assert.False(Path.Exists(runtimeRoot));
 
-        var result = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
         Assert.True(result.Success);
         AssertSchema(Path.Combine(runtimeRoot, "schema.json"), "sunder.runtime.local-state");
@@ -729,7 +729,7 @@ public sealed class LocalStateV1Tests
         const string catalogTempName = "installed-packages.json.tmp-22222222222222222222222222222222";
         const string journalTempName = "journal.json.tmp-33333333333333333333333333333333";
         const string schemaTempName = ".schema.json.interrupted.tmp";
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var catalogTemp = Path.Combine(runtimeRoot, "catalog", catalogTempName);
         Directory.CreateDirectory(Path.GetDirectoryName(catalogTemp)!);
@@ -740,7 +740,7 @@ public sealed class LocalStateV1Tests
         var schemaTemp = Path.Combine(runtimeRoot, schemaTempName);
         File.WriteAllText(schemaTemp, "schema-temp");
 
-        var result = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
         var resetPaths = result.Categories.SelectMany(category => category.RelativePaths ?? []).ToArray();
         Assert.True(result.Success);
@@ -757,7 +757,7 @@ public sealed class LocalStateV1Tests
     public async Task Reset_refuses_rpc_permission_crash_temporary_without_mutation()
     {
         const string temporaryName = "rpc-permissions.json.tmp-11111111111111111111111111111111";
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var temporaryPath = Path.Combine(runtimeRoot, "catalog", temporaryName);
         Directory.CreateDirectory(Path.GetDirectoryName(temporaryPath)!);
@@ -766,7 +766,7 @@ public sealed class LocalStateV1Tests
         File.WriteAllText(staleSchemaTemp, "stale");
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("keep", File.ReadAllText(temporaryPath));
         Assert.Equal("stale", File.ReadAllText(staleSchemaTemp));
@@ -777,7 +777,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_rejects_locked_runtime_root()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         await using var lease = new FileStream(
             Path.Combine(runtimeRoot, RuntimeLocalState.LeaseFileName),
@@ -786,19 +786,19 @@ public sealed class LocalStateV1Tests
             FileShare.None);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
         Assert.True(File.Exists(Path.Combine(runtimeRoot, "schema.json")));
     }
 
     [Fact]
     public async Task Reset_pre_cancelled_does_not_create_runtime_root()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "missing", "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "missing", "runtime", "v2");
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot, cancellation.Token));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot, cancellation.Token));
 
         Assert.False(Directory.Exists(runtimeRoot));
     }
@@ -806,7 +806,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_preserves_credentials_without_interpreting_key_files()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var credentials = Path.Combine(runtimeRoot, "credentials");
         Directory.CreateDirectory(credentials);
@@ -815,7 +815,7 @@ public sealed class LocalStateV1Tests
         var keyPath = Path.Combine(registryCredentials, "credentials.enc.json.key");
         File.WriteAllText(keyPath, "not-json");
 
-        var result = await RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
+        var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot);
 
         Assert.True(result.Success);
         Assert.Equal("not-json", File.ReadAllText(keyPath));
@@ -824,7 +824,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_refuses_hard_linked_deletion_file_before_receipt()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var preservedPath = Path.Combine(runtimeRoot, "package-data", "demo", "files", "keep.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(preservedPath)!);
@@ -847,7 +847,7 @@ public sealed class LocalStateV1Tests
         }
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => RuntimeV1StateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
+            () => RuntimeStateReset.ResetAsync(TimeSpan.Zero, runtimeRoot));
 
         Assert.Equal("keep", File.ReadAllText(preservedPath));
         Assert.Equal("keep", File.ReadAllText(transferPath));
@@ -855,7 +855,7 @@ public sealed class LocalStateV1Tests
         {
             Assert.Equal(preservedMode, File.GetUnixFileMode(preservedPath));
         }
-        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory)));
+        Assert.False(Directory.Exists(Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory)));
     }
 
     [UnixFact]
@@ -870,16 +870,16 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_terminalizes_receipt_when_post_start_work_fails()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
 
-        await Assert.ThrowsAsync<IOException>(() => RuntimeV1StateReset.ResetAsync(
+        await Assert.ThrowsAsync<IOException>(() => RuntimeStateReset.ResetAsync(
             TimeSpan.Zero,
             runtimeRoot,
             afterStarted: () => throw new IOException("Injected post-start failure.")));
 
         var receiptPath = Assert.Single(Directory.EnumerateFiles(
-            Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory),
+            Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory),
             "*.json"));
         using var receipt = JsonDocument.Parse(File.ReadAllText(receiptPath));
         Assert.Equal("partial", receipt.RootElement.GetProperty("status").GetString());
@@ -892,13 +892,13 @@ public sealed class LocalStateV1Tests
     [UnixFact]
     public async Task Reset_refuses_replaced_bound_root_after_started_receipt()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         var movedRoot = runtimeRoot + "-moved";
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var expectedIdentity = RuntimeOwnedFileSystem.GetMutableDirectoryIdentity(runtimeRoot);
         var replacementTransfer = Path.Combine(runtimeRoot, "transfers", $"{Guid.NewGuid():N}.download");
 
-        await Assert.ThrowsAsync<AggregateException>(() => RuntimeV1StateReset.ResetAsync(
+        await Assert.ThrowsAsync<AggregateException>(() => RuntimeStateReset.ResetAsync(
             TimeSpan.Zero,
             runtimeRoot,
             afterStarted: () =>
@@ -912,7 +912,7 @@ public sealed class LocalStateV1Tests
 
         Assert.Equal("replacement", File.ReadAllText(replacementTransfer));
         var startedReceipt = Assert.Single(Directory.EnumerateFiles(
-            Path.Combine(movedRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory),
+            Path.Combine(movedRoot, RuntimeStateDescriptor.ResetReceiptDirectory),
             "*.json"));
         using var receipt = JsonDocument.Parse(File.ReadAllText(startedReceipt));
         Assert.Equal("started", receipt.RootElement.GetProperty("status").GetString());
@@ -921,7 +921,7 @@ public sealed class LocalStateV1Tests
     [Fact]
     public async Task Reset_refuses_replaced_planned_subtree_after_started_receipt()
     {
-        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v1");
+        var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");
         RuntimeLocalState.EnsureInitialized(runtimeRoot);
         var versionRoot = Path.Combine(runtimeRoot, "installed", "demo", "1.0.0");
         Directory.CreateDirectory(versionRoot);
@@ -932,7 +932,7 @@ public sealed class LocalStateV1Tests
         File.WriteAllText(preservedMarker, "keep");
         var movedVersionRoot = Path.Combine(runtimeRoot, "package-data", "demo", "original-version");
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeV1StateReset.ResetAsync(
+        await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(
             TimeSpan.Zero,
             runtimeRoot,
             afterStarted: () =>
@@ -944,7 +944,7 @@ public sealed class LocalStateV1Tests
         Assert.Equal("keep", File.ReadAllText(Path.Combine(versionRoot, "keep.txt")));
         Assert.Equal("delete", File.ReadAllText(Path.Combine(movedVersionRoot, "delete.txt")));
         var receiptPath = Assert.Single(Directory.EnumerateFiles(
-            Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory),
+            Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory),
             "*.json"));
         using var receipt = JsonDocument.Parse(File.ReadAllText(receiptPath));
         Assert.Equal("partial", receipt.RootElement.GetProperty("status").GetString());
@@ -955,7 +955,7 @@ public sealed class LocalStateV1Tests
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         Assert.Equal("Sunder", document.RootElement.GetProperty("product").GetString());
         Assert.Equal(api, document.RootElement.GetProperty("api").GetString());
-        Assert.Equal(1, document.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(api == RuntimeLocalState.Api ? 2 : 1, document.RootElement.GetProperty("schemaVersion").GetInt32());
     }
 
     private static void AssertCompletedReceipt(string runtimeRoot, string relativePath)
@@ -988,7 +988,7 @@ public sealed class LocalStateV1Tests
     {
         var path = Path.Combine(
             ResolvePhysicalDirectory(Path.GetTempPath()),
-            "SunderLocalStateV1Tests",
+            "SunderLocalStateTests",
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;

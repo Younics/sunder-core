@@ -60,7 +60,7 @@ test("dev output uses the canonical runtime-backed Node module shape without lau
     assert.ok(target.requiredHostCapabilities.includes("core.v1"));
     assert.ok(target.requiredHostCapabilities.includes("execution-runtime.v1"));
     assert.ok(target.requiredHostCapabilities.includes("rpc.v1"));
-    assert.ok(target.requiredHostCapabilities.includes("worker-protocol.v1"));
+    assert.ok(target.requiredHostCapabilities.includes("worker-protocol.v2"));
     const metadataPath = `${devRoot}.sunder-node-dev.json`;
     assert.equal(await exists(metadataPath), false);
     const contract = (await prepareProject(root)).contracts[0]!;
@@ -156,7 +156,7 @@ test("worker capabilities are explicit, closed, canonical, and stamped on every 
       "settings.v1",
       "storage.key-migration.v1",
       "storage.v1",
-      "worker-protocol.v1",
+      "worker-protocol.v2",
     ]);
 
     await writeFile(configPath, `${JSON.stringify({ ...baseline, workerCapabilities: ["auth.v1"] }, null, 2)}\n`, "utf8");
@@ -178,7 +178,7 @@ test("worker capabilities are explicit, closed, canonical, and stamped on every 
   }
 });
 
-test("aggregation accepts only Manifest V1 runtime-backed Worker leaves with exact Worker V1 capabilities", async () => {
+test("aggregation accepts only Manifest V1 runtime-backed Worker leaves with exact Worker V2 capabilities", async () => {
   const root = await createFixture();
   try {
     const configPath = resolve(root, "sunder.package.json");
@@ -226,7 +226,7 @@ test("aggregation accepts only Manifest V1 runtime-backed Worker leaves with exa
         { name: "missing core.v1", remove: "core.v1" },
         { name: "missing execution-runtime.v1", remove: "execution-runtime.v1" },
         { name: "missing rpc.v1", remove: "rpc.v1" },
-        { name: "missing worker-protocol.v1", remove: "worker-protocol.v1" },
+        { name: "missing worker-protocol.v2", remove: "worker-protocol.v2" },
         { name: "missing truthful feature capability", remove: "logging.v1" },
       ].map(({ name, remove }) => ({
         name,
@@ -273,7 +273,7 @@ test("aggregation accepts only Manifest V1 runtime-backed Worker leaves with exa
       "execution-runtime.v1",
       "logging.v1",
       "rpc.v1",
-      "worker-protocol.v1",
+      "worker-protocol.v2",
     ]);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -302,7 +302,7 @@ test("target leaves are AggregateSunderPackageTask-compatible thin runtime-backe
       "core.v1",
       "execution-runtime.v1",
       "rpc.v1",
-      "worker-protocol.v1",
+      "worker-protocol.v2",
     ]);
     assert.equal(target.entryPoint, "bin/worker.cjs");
     assert.deepEqual(target.executionRuntime, {
@@ -599,12 +599,12 @@ test("public package tooling contains no embedded Node or SEA production surface
     assert.equal(await exists(resolve(packageRoot, "dist", `${moduleName}.js.map`)), false);
   }
   const createPackage = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", "package.json"), "utf8")) as PackageJson;
-  assert.equal(toolPackage.dependencies?.["@younics/sunder-sdk"], ">=1.0.0 <2.0.0");
-  assert.equal(createPackage.dependencies?.["@younics/sunder-sdk"], ">=1.0.0 <2.0.0");
+  assert.equal(toolPackage.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
+  assert.equal(createPackage.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
   for (const template of ["template", "template-react-node"]) {
     const value = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "package.json"), "utf8")) as PackageJson;
-    assert.equal(value.dependencies?.["@younics/sunder-sdk"], ">=1.0.0 <2.0.0");
-    assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.0.0 <2.0.0");
+    assert.equal(value.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
+    assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.1.0 <2.0.0");
     const config = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "sunder.package.json"), "utf8")) as {
       readonly workerCapabilities: readonly string[];
     };
@@ -614,7 +614,7 @@ test("public package tooling contains no embedded Node or SEA production surface
     readonly summary: string;
     readonly workerCapabilities: readonly string[];
   };
-  assert.match(moduleFixture.summary, /runtime-backed Node Worker V1/iu);
+  assert.match(moduleFixture.summary, /runtime-backed Node Worker V2/iu);
   assert.deepEqual(moduleFixture.workerCapabilities, []);
 });
 
@@ -2526,7 +2526,7 @@ async function createFixture(): Promise<string> {
     schemaVersion: 3,
     id: "test.node.package",
     name: "Test Node Package",
-    summary: "Runtime-backed Node Worker V1 package test fixture.",
+    summary: "Runtime-backed Node Worker V2 package test fixture.",
     version: "1.0.0",
     services: {module:"src/worker.ts"},
     workerCapabilities: [],

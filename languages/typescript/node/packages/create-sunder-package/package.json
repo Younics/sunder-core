@@ -1,6 +1,6 @@
 {
   "name": "@younics/create-sunder-package",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Create a Sunder extension with Node services, optional React UI, TypeScript or JavaScript, and ready-to-use build scripts and tests.",
   "keywords": ["sunder", "create", "scaffold", "typescript", "javascript", "react"],
   "license": "GPL-3.0-only",
@@ -39,6 +39,6 @@
     "test": "npm run typecheck && npm run build && node -e \"require('node:fs').rmSync('dist-test', { recursive: true, force: true })\" && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
   },
   "dependencies": {
-    "@younics/sunder-sdk": ">=1.0.0 <2.0.0"
+    "@younics/sunder-sdk": ">=1.1.0 <2.0.0"
   }
 }

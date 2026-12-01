@@ -2,7 +2,7 @@
 
 Detailed generation, API selection, contract evolution, and packaging reference.
 Start with the [Node build-and-package tutorial](../../languages/typescript/node/packages/package-tool/README.md).
-The tool builds thin Node 24 Worker V1 packages and optional Vite web App targets.
+The tool builds thin Node 24 Worker V2 packages and optional Vite web App targets.
 It emits one bundled CommonJS `bin/worker.cjs`, never a Node executable or runtime
 distribution. The Host launches it with `sunder.runtime.node`, range
 `>=24.18.1 <25.0.0`, ABI `sunder.node-worker-module.v1`.

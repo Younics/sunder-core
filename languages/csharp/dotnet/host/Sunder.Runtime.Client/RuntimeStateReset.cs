@@ -5,23 +5,19 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Sunder.Package.Projections;
+using Sunder.Runtime.Contracts;
 using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Client;
 
-public sealed record RuntimeV1ResetCategoryResult(
-    string Category,
-    string Status,
-    IReadOnlyList<string>? RelativePaths = null);
-
-public sealed record RuntimeV1ResetResult(
-    IReadOnlyList<RuntimeV1ResetCategoryResult> Categories,
+public sealed record RuntimeResetResult(
+    IReadOnlyList<RuntimeResetCategoryResult> Categories,
     string? ReceiptRelativePath = null)
 {
     public bool Success => Categories.All(result => result.Status is "reset" or "already-empty");
 }
 
-public static class RuntimeV1StateReset
+public static class RuntimeStateReset
 {
     private const string ReceiptFormat = "sunder.runtime-local-reset-receipt";
     private const int ReceiptSchemaVersion = 1;
@@ -41,29 +37,29 @@ public static class RuntimeV1StateReset
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
 
-    public static Task<RuntimeV1ResetResult> ResetAsync(
+    public static Task<RuntimeResetResult> ResetAsync(
         TimeSpan leaseWait,
         CancellationToken cancellationToken = default)
         => ResetCoreAsync(
             leaseWait,
             cancellationToken,
-            RuntimeLocalState.GetV1RootPath(),
+            RuntimeLocalState.GetRootPath(),
             startupCacheOnly: false,
             afterStarted: null,
             expectedRootIdentity: null);
 
-    public static Task<RuntimeV1ResetResult> ResetStartupCacheAsync(
+    public static Task<RuntimeResetResult> ResetStartupCacheAsync(
         TimeSpan leaseWait,
         CancellationToken cancellationToken = default)
         => ResetCoreAsync(
             leaseWait,
             cancellationToken,
-            RuntimeLocalState.GetV1RootPath(),
+            RuntimeLocalState.GetRootPath(),
             startupCacheOnly: true,
             afterStarted: null,
             expectedRootIdentity: null);
 
-    internal static Task<RuntimeV1ResetResult> ResetAsync(
+    internal static Task<RuntimeResetResult> ResetAsync(
         TimeSpan leaseWait,
         string rootPath,
         CancellationToken cancellationToken = default,
@@ -77,7 +73,7 @@ public static class RuntimeV1StateReset
             afterStarted,
             expectedRootIdentity);
 
-    internal static Task<RuntimeV1ResetResult> ResetStartupCacheAsync(
+    internal static Task<RuntimeResetResult> ResetStartupCacheAsync(
         TimeSpan leaseWait,
         string rootPath,
         CancellationToken cancellationToken = default,
@@ -91,7 +87,7 @@ public static class RuntimeV1StateReset
             afterStarted,
             expectedRootIdentity);
 
-    private static async Task<RuntimeV1ResetResult> ResetCoreAsync(
+    private static async Task<RuntimeResetResult> ResetCoreAsync(
         TimeSpan leaseWait,
         CancellationToken cancellationToken,
         string rootPath,
@@ -100,7 +96,7 @@ public static class RuntimeV1StateReset
         string? expectedRootIdentity)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var policy = new RuntimeV1ResetPolicyOptions();
+        var policy = new RuntimeResetPolicyOptions();
         var timeProvider = TimeProvider.System;
         var root = Path.GetFullPath(rootPath);
         ValidateRootAncestorChain(root);
@@ -109,11 +105,11 @@ public static class RuntimeV1StateReset
             if (expectedRootIdentity is not null)
             {
                 throw new InvalidDataException(
-                    "The Host-bound Runtime V1 state root no longer exists.");
+                    "The Host-bound Runtime V2 state root no longer exists.");
             }
             if (Path.Exists(root))
             {
-                throw new InvalidDataException("The Runtime V1 state root must be a directory.");
+                throw new InvalidDataException("The Runtime V2 state root must be a directory.");
             }
 
             CreateRootDirectory(root);
@@ -144,24 +140,24 @@ public static class RuntimeV1StateReset
         var receiptId = Guid.NewGuid().ToString("N");
         var startedAtUtc = timeProvider.GetUtcNow();
         var receiptRelativePath = Path.Combine(
-            RuntimeV1StateDescriptor.ResetReceiptDirectory,
+            RuntimeStateDescriptor.ResetReceiptDirectory,
             $"{startedAtUtc:yyyyMMddTHHmmssfffffffZ}-{receiptId}.json");
         var receiptPath = ContainedPath(root, receiptRelativePath);
-        var results = new List<RuntimeV1ResetCategoryResult>();
+        var results = new List<RuntimeResetCategoryResult>();
         var startedReceiptPublished = false;
         try
         {
             RuntimeOwnedFileSystem.ValidateMutableDirectoryIdentity(root, rootIdentity);
             WriteReceipt(
                 receiptPath,
-                new RuntimeV1ResetReceipt(
+                new RuntimeResetReceipt(
                     ReceiptFormat,
                     ReceiptSchemaVersion,
                     receiptId,
                     "started",
                     startedAtUtc,
                     null,
-                    planned.Select(static category => new RuntimeV1ResetReceiptCategory(
+                    planned.Select(static category => new RuntimeResetReceiptCategory(
                         category.Descriptor.Id,
                         "planned",
                         category.RelativePaths)).ToArray(),
@@ -188,7 +184,7 @@ public static class RuntimeV1StateReset
                     timeProvider.GetUtcNow(),
                     results,
                     GetPreservedPaths(startupCacheOnly)));
-            return new RuntimeV1ResetResult(results, NormalizeRelativePath(receiptRelativePath));
+            return new RuntimeResetResult(results, NormalizeRelativePath(receiptRelativePath));
         }
         catch (Exception resetException)
         {
@@ -200,7 +196,7 @@ public static class RuntimeV1StateReset
             var partialResults = planned.Select(category =>
                 attempted.TryGetValue(category.Descriptor.Id, out var result)
                     ? result
-                    : new RuntimeV1ResetCategoryResult(
+                    : new RuntimeResetCategoryResult(
                         category.Descriptor.Id,
                         "partial",
                         category.RelativePaths)).ToArray();
@@ -220,7 +216,7 @@ public static class RuntimeV1StateReset
             catch (Exception receiptException)
             {
                 throw new AggregateException(
-                    "Runtime V1 reset failed and its terminal partial receipt could not be published.",
+                    "Runtime V2 reset failed and its terminal partial receipt could not be published.",
                     resetException,
                     receiptException);
             }
@@ -228,12 +224,12 @@ public static class RuntimeV1StateReset
         }
     }
 
-    private static RuntimeV1ResetReceipt CreateTerminalReceipt(
+    private static RuntimeResetReceipt CreateTerminalReceipt(
         string receiptId,
         string status,
         DateTimeOffset startedAtUtc,
         DateTimeOffset completedAtUtc,
-        IReadOnlyList<RuntimeV1ResetCategoryResult> results,
+        IReadOnlyList<RuntimeResetCategoryResult> results,
         IReadOnlyList<string> preservedPaths)
         => new(
             ReceiptFormat,
@@ -242,7 +238,7 @@ public static class RuntimeV1StateReset
             status,
             startedAtUtc,
             completedAtUtc,
-            results.Select(static category => new RuntimeV1ResetReceiptCategory(
+            results.Select(static category => new RuntimeResetReceiptCategory(
                 category.Category,
                 category.Status,
                 category.RelativePaths ?? [])).ToArray(),
@@ -250,41 +246,41 @@ public static class RuntimeV1StateReset
 
     private static IReadOnlyList<string> PreservedPaths { get; } =
     [
-        RuntimeV1StateDescriptor.PackageDataDirectory,
-        RuntimeV1StateDescriptor.CredentialsDirectory,
-        RuntimeV1StateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.PackageDataDirectory,
+        RuntimeStateDescriptor.CredentialsDirectory,
+        RuntimeStateDescriptor.RpcPermissionFile,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
-        RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile,
-        RuntimeV1StateDescriptor.ResetReceiptDirectory,
+        RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
+        RuntimeStateDescriptor.ResetReceiptDirectory,
     ];
 
     private static IReadOnlyList<string> StartupCachePreservedPaths { get; } =
     [
-        RuntimeV1StateDescriptor.CatalogDirectory,
-        RuntimeV1StateDescriptor.InstalledDirectory,
-        RuntimeV1StateDescriptor.StagingDirectory,
-        RuntimeV1StateDescriptor.TransactionsDirectory,
-        RuntimeV1StateDescriptor.TombstonesDirectory,
-        RuntimeV1StateDescriptor.PackageDataDirectory,
-        RuntimeV1StateDescriptor.TransfersDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeArtifactsDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeRootsDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeReceiptsDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeStagingDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeTransactionsDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeQuarantineDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeLeasesDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeTombstonesDirectory,
-        RuntimeV1StateDescriptor.ExecutionRuntimeManagementDirectory,
-        RuntimeV1StateDescriptor.CredentialsDirectory,
-        RuntimeV1StateDescriptor.ConnectionFile,
-        RuntimeV1StateDescriptor.ConnectionLockFile,
-        RuntimeV1StateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.CatalogDirectory,
+        RuntimeStateDescriptor.InstalledDirectory,
+        RuntimeStateDescriptor.StagingDirectory,
+        RuntimeStateDescriptor.TransactionsDirectory,
+        RuntimeStateDescriptor.TombstonesDirectory,
+        RuntimeStateDescriptor.PackageDataDirectory,
+        RuntimeStateDescriptor.TransfersDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeArtifactsDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeRootsDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeStagingDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeTransactionsDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeQuarantineDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory,
+        RuntimeStateDescriptor.ExecutionRuntimeManagementDirectory,
+        RuntimeStateDescriptor.CredentialsDirectory,
+        RuntimeStateDescriptor.ConnectionFile,
+        RuntimeStateDescriptor.ConnectionLockFile,
+        RuntimeStateDescriptor.RpcPermissionFile,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
-        RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile,
-        RuntimeV1StateDescriptor.ResetReceiptDirectory,
+        RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
+        RuntimeStateDescriptor.ResetReceiptDirectory,
     ];
 
     private static IReadOnlyList<string> GetPreservedPaths(bool startupCacheOnly)
@@ -293,7 +289,7 @@ public static class RuntimeV1StateReset
     private static async Task<FileStream> AcquireLeaseAsync(
         string leasePath,
         TimeSpan wait,
-        RuntimeV1ResetPolicyOptions policy,
+        RuntimeResetPolicyOptions policy,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -316,7 +312,7 @@ public static class RuntimeV1StateReset
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                throw new InvalidOperationException("The Runtime V1 state is locked. Stop the Runtime and retry the reset.", exception);
+                throw new InvalidOperationException("The Runtime V2 state is locked. Stop the Runtime and retry the reset.", exception);
             }
         }
     }
@@ -325,7 +321,7 @@ public static class RuntimeV1StateReset
     {
         if (IsReparsePoint(root))
         {
-            throw new InvalidDataException("The Runtime V1 state root cannot be reset through a symbolic link or reparse point.");
+            throw new InvalidDataException("The Runtime V2 state root cannot be reset through a symbolic link or reparse point.");
         }
 
         foreach (var entry in Directory.EnumerateFileSystemEntries(root))
@@ -338,16 +334,16 @@ public static class RuntimeV1StateReset
             if (name is null || !ContainsKnownRootEntry(name) && !IsSchemaTemporaryFile(name))
             {
                 throw new InvalidDataException(
-                    $"The Runtime V1 state root contains an unclassified entry and was not changed: {name ?? entry}.");
+                    $"The Runtime V2 state root contains an unclassified entry and was not changed: {name ?? entry}.");
             }
 
             ValidateRootEntryType(root, entry, name);
         }
 
         RuntimeLocalState.Validate(root);
-        IReadOnlyList<RuntimeV1StateCategoryDescriptor> categories = startupCacheOnly
-            ? [RuntimeV1StateDescriptor.StartupCacheResetCategory]
-            : RuntimeV1StateDescriptor.ResetCategories;
+        IReadOnlyList<RuntimeStateCategoryDescriptor> categories = startupCacheOnly
+            ? [RuntimeStateDescriptor.StartupCacheResetCategory]
+            : RuntimeStateDescriptor.ResetCategories;
         return categories
             .Select(category => PlanCategory(root, category))
             .ToArray();
@@ -355,21 +351,21 @@ public static class RuntimeV1StateReset
 
     private static void ValidateRootEntryType(string root, string path, string name)
     {
-        var shouldBeDirectory = name is RuntimeV1StateDescriptor.CatalogDirectory
-            or RuntimeV1StateDescriptor.InstalledDirectory
-            or RuntimeV1StateDescriptor.StagingDirectory
-            or RuntimeV1StateDescriptor.TransactionsDirectory
-            or RuntimeV1StateDescriptor.TombstonesDirectory
-            or RuntimeV1StateDescriptor.PackageDataDirectory
-            or RuntimeV1StateDescriptor.TransfersDirectory
-            or RuntimeV1StateDescriptor.CacheDirectory
-            or RuntimeV1StateDescriptor.ExecutionRuntimesDirectory
-            or RuntimeV1StateDescriptor.CredentialsDirectory
-            or RuntimeV1StateDescriptor.ResetReceiptDirectory;
+        var shouldBeDirectory = name is RuntimeStateDescriptor.CatalogDirectory
+            or RuntimeStateDescriptor.InstalledDirectory
+            or RuntimeStateDescriptor.StagingDirectory
+            or RuntimeStateDescriptor.TransactionsDirectory
+            or RuntimeStateDescriptor.TombstonesDirectory
+            or RuntimeStateDescriptor.PackageDataDirectory
+            or RuntimeStateDescriptor.TransfersDirectory
+            or RuntimeStateDescriptor.CacheDirectory
+            or RuntimeStateDescriptor.ExecutionRuntimesDirectory
+            or RuntimeStateDescriptor.CredentialsDirectory
+            or RuntimeStateDescriptor.ResetReceiptDirectory;
         if (shouldBeDirectory)
         {
             ValidateDirectory(root, path);
-            if (name == RuntimeV1StateDescriptor.ResetReceiptDirectory)
+            if (name == RuntimeStateDescriptor.ResetReceiptDirectory)
             {
                 RuntimeOwnedFileSystem.ValidateMutableDirectory(root, path);
             }
@@ -386,7 +382,7 @@ public static class RuntimeV1StateReset
 
     private static PlannedResetCategory PlanCategory(
         string root,
-        RuntimeV1StateCategoryDescriptor descriptor)
+        RuntimeStateCategoryDescriptor descriptor)
     {
         var relativePaths = new List<string>();
         switch (descriptor.Id)
@@ -397,7 +393,7 @@ public static class RuntimeV1StateReset
                 break;
             case "package-transactions-and-derived-state":
                 PlanSchemaTemporaryFiles(root, relativePaths);
-                PlanGuidDirectories(root, RuntimeV1StateDescriptor.StagingDirectory, relativePaths);
+                PlanGuidDirectories(root, RuntimeStateDescriptor.StagingDirectory, relativePaths);
                 PlanTransactions(root, relativePaths);
                 PlanTombstones(root, relativePaths);
                 break;
@@ -461,10 +457,10 @@ public static class RuntimeV1StateReset
 
     private static void PlanExecutionRuntimes(
         string root,
-        RuntimeV1StateCategoryDescriptor descriptor,
+        RuntimeStateCategoryDescriptor descriptor,
         ICollection<string> relativePaths)
     {
-        var storeRoot = ContainedPath(root, RuntimeV1StateDescriptor.ExecutionRuntimesDirectory);
+        var storeRoot = ContainedPath(root, RuntimeStateDescriptor.ExecutionRuntimesDirectory);
         if (!Directory.Exists(storeRoot))
         {
             return;
@@ -497,7 +493,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanCatalog(string root, ICollection<string> relativePaths)
     {
-        var catalog = ContainedPath(root, RuntimeV1StateDescriptor.CatalogDirectory);
+        var catalog = ContainedPath(root, RuntimeStateDescriptor.CatalogDirectory);
         if (!Directory.Exists(catalog))
         {
             return;
@@ -507,13 +503,13 @@ public static class RuntimeV1StateReset
         {
             ValidateNotReparsePoint(root, entry);
             var name = Path.GetFileName(entry);
-            if (name == Path.GetFileName(RuntimeV1StateDescriptor.AppPolicySessionsDirectory))
+            if (name == Path.GetFileName(RuntimeStateDescriptor.AppPolicySessionsDirectory))
             {
                 // Preserve loaded-process evidence across a data-safe reset.
                 ValidateDirectory(root, entry);
                 continue;
             }
-            if (name == Path.GetFileName(RuntimeV1StateDescriptor.PackagePolicyDirectory))
+            if (name == Path.GetFileName(RuntimeStateDescriptor.PackagePolicyDirectory))
             {
                 ValidateDirectory(root, entry);
                 foreach (var policyFile in Directory.EnumerateFileSystemEntries(entry))
@@ -548,7 +544,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanInstalled(string root, ICollection<string> relativePaths)
     {
-        var installedRoot = ContainedPath(root, RuntimeV1StateDescriptor.InstalledDirectory);
+        var installedRoot = ContainedPath(root, RuntimeStateDescriptor.InstalledDirectory);
         if (!Directory.Exists(installedRoot))
         {
             return;
@@ -600,7 +596,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanTransactions(string root, ICollection<string> relativePaths)
     {
-        var transactionsRoot = ContainedPath(root, RuntimeV1StateDescriptor.TransactionsDirectory);
+        var transactionsRoot = ContainedPath(root, RuntimeStateDescriptor.TransactionsDirectory);
         if (!Directory.Exists(transactionsRoot))
         {
             return;
@@ -654,7 +650,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanTombstones(string root, ICollection<string> relativePaths)
     {
-        var tombstonesRoot = ContainedPath(root, RuntimeV1StateDescriptor.TombstonesDirectory);
+        var tombstonesRoot = ContainedPath(root, RuntimeStateDescriptor.TombstonesDirectory);
         if (!Directory.Exists(tombstonesRoot))
         {
             return;
@@ -675,7 +671,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanTransfers(string root, ICollection<string> relativePaths)
     {
-        var transfersRoot = ContainedPath(root, RuntimeV1StateDescriptor.TransfersDirectory);
+        var transfersRoot = ContainedPath(root, RuntimeStateDescriptor.TransfersDirectory);
         if (!Directory.Exists(transfersRoot))
         {
             return;
@@ -695,7 +691,7 @@ public static class RuntimeV1StateReset
 
     private static void PlanCache(string root, ICollection<string> relativePaths)
     {
-        var cacheRoot = ContainedPath(root, RuntimeV1StateDescriptor.CacheDirectory);
+        var cacheRoot = ContainedPath(root, RuntimeStateDescriptor.CacheDirectory);
         if (!Directory.Exists(cacheRoot))
         {
             return;
@@ -721,18 +717,18 @@ public static class RuntimeV1StateReset
             "r1",
             "package projection",
             relativePaths,
-            Path.GetFileName(RuntimeV1StateDescriptor.PackageProjectionCacheCoordinationFile));
+            Path.GetFileName(RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile));
     }
 
     private static void PlanStartupRuntimeHealth(string root, ICollection<string> relativePaths)
     {
-        var path = ContainedPath(root, RuntimeV1StateDescriptor.ExecutionRuntimeHealthDirectory);
+        var path = ContainedPath(root, RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory);
         if (!Directory.Exists(path))
         {
             return;
         }
         ValidateDeletionTree(root, path);
-        relativePaths.Add(NormalizeRelativePath(RuntimeV1StateDescriptor.ExecutionRuntimeHealthDirectory));
+        relativePaths.Add(NormalizeRelativePath(RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory));
     }
 
     private static void PlanCacheRevision(
@@ -847,9 +843,9 @@ public static class RuntimeV1StateReset
     }
 
     private static InvalidDataException UnsafePath(string root, string path, string reason)
-        => new($"The Runtime V1 reset path '{RelativePath(root, path)}' {reason}; no state was changed.");
+        => new($"The Runtime V2 reset path '{RelativePath(root, path)}' {reason}; no state was changed.");
 
-    private static RuntimeV1ResetCategoryResult ResetCategory(
+    private static RuntimeResetCategoryResult ResetCategory(
         string root,
         string rootIdentity,
         PlannedResetCategory category)
@@ -897,7 +893,7 @@ public static class RuntimeV1StateReset
             }
         }
 
-        return new RuntimeV1ResetCategoryResult(
+        return new RuntimeResetCategoryResult(
             category.Descriptor.Id,
             failed ? "partial" : category.RelativePaths.Count == 0 ? "already-empty" : "reset",
             category.RelativePaths);
@@ -1062,11 +1058,11 @@ public static class RuntimeV1StateReset
         }
     }
 
-    private static void WriteReceipt(string path, RuntimeV1ResetReceipt receipt)
+    private static void WriteReceipt(string path, RuntimeResetReceipt receipt)
     {
         var directory = Path.GetDirectoryName(path)!;
         var root = Path.GetDirectoryName(directory)
-                   ?? throw new InvalidDataException("The Runtime V1 reset receipt path has no state root.");
+                   ?? throw new InvalidDataException("The Runtime V2 reset receipt path has no state root.");
         var directoryExisted = Directory.Exists(directory);
         RuntimeOwnedFileSystem.ValidateMutableDirectory(root, root);
         if (directoryExisted)
@@ -1077,7 +1073,7 @@ public static class RuntimeV1StateReset
         RuntimeOwnedFileSystem.ValidateMutableDirectory(root, directory);
         if (IsReparsePoint(directory))
         {
-            throw new InvalidDataException("The Runtime V1 reset receipt directory cannot be a symbolic link or reparse point.");
+            throw new InvalidDataException("The Runtime V2 reset receipt directory cannot be a symbolic link or reparse point.");
         }
         if (!directoryExisted)
         {
@@ -1192,13 +1188,13 @@ public static class RuntimeV1StateReset
         {
             if (Path.Exists(current) || IsReparsePoint(current))
             {
-                throw new InvalidDataException($"Runtime V1 state path '{current}' must be a directory and not a reparse point.");
+                throw new InvalidDataException($"Runtime V2 state path '{current}' must be a directory and not a reparse point.");
             }
 
             missingDirectories.Add(current);
             if (Path.GetDirectoryName(current) is null)
             {
-                throw new DirectoryNotFoundException($"Runtime V1 state root '{root}' has no existing ancestor.");
+                throw new DirectoryNotFoundException($"Runtime V2 state root '{root}' has no existing ancestor.");
             }
         }
 
@@ -1213,21 +1209,21 @@ public static class RuntimeV1StateReset
     {
         if (Path.IsPathRooted(relativePath))
         {
-            throw new InvalidOperationException("Reset paths must be fixed relative V1 paths.");
+            throw new InvalidOperationException("Reset paths must be fixed relative Runtime paths.");
         }
 
         var path = Path.GetFullPath(Path.Combine(root, relativePath));
         var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!path.StartsWith(prefix, PathComparison))
         {
-            throw new InvalidOperationException("A Runtime reset path escaped the V1 root.");
+            throw new InvalidOperationException("A Runtime reset path escaped the Runtime root.");
         }
 
         return path;
     }
 
     private static bool ContainsKnownRootEntry(string entry)
-        => RuntimeV1StateDescriptor.KnownRootEntries.Contains(entry);
+        => RuntimeStateDescriptor.KnownRootEntries.Contains(entry);
 
     private static bool IsSchemaTemporaryFile(string name)
         => name.StartsWith($".{RuntimeLocalState.SchemaFileName}.", StringComparison.Ordinal)
@@ -1343,7 +1339,7 @@ public static class RuntimeV1StateReset
         => path.Replace(Path.DirectorySeparatorChar, '/');
 
     private sealed record PlannedResetCategory(
-        RuntimeV1StateCategoryDescriptor Descriptor,
+        RuntimeStateCategoryDescriptor Descriptor,
         IReadOnlyList<PlannedResetPath> Paths)
     {
         public IReadOnlyList<string> RelativePaths { get; } =
@@ -1354,17 +1350,17 @@ public static class RuntimeV1StateReset
         string RelativePath,
         IReadOnlyDictionary<string, string> EntryIdentities);
 
-    private sealed record RuntimeV1ResetReceipt(
+    private sealed record RuntimeResetReceipt(
         string Format,
         int SchemaVersion,
         string ReceiptId,
         string Status,
         DateTimeOffset StartedAtUtc,
         DateTimeOffset? CompletedAtUtc,
-        IReadOnlyList<RuntimeV1ResetReceiptCategory> Categories,
+        IReadOnlyList<RuntimeResetReceiptCategory> Categories,
         IReadOnlyList<string> PreservedPaths);
 
-    private sealed record RuntimeV1ResetReceiptCategory(
+    private sealed record RuntimeResetReceiptCategory(
         string Category,
         string Status,
         IReadOnlyList<string> RelativePaths);

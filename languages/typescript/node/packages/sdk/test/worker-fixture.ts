@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { PackageStorageKeyMigration, PackageStorageKeyMigrationAction, RpcDomainError, RpcError, runWorker, safeStderr, type JsonValue, type PackageStorageKeyMigration as StorageMigration, type RpcClient, type RpcContentReference, type RpcInvocationContext, type WorkerAuthHandler, type WorkerCallbackHandler, type WorkerContext, type WorkerMigrationPreparationContext, type WorkerOptions } from "../src/index";
-import { workerV1ConformanceCorpus, type StorageMigrationRule } from "./worker-v1-conformance-corpus";
+import { workerV2ConformanceCorpus, type StorageMigrationRule } from "./worker-v2-conformance-corpus";
 import {RpcMarshallingContext} from "../src/resources";
 import {SunderContent} from "../src/content";
 // Test-only source generation belongs to the workspace's build tool, never the Worker SDK.
@@ -273,14 +273,14 @@ async function packageData(context: WorkerContext): Promise<void> {
 }
 
 async function conformancePackageData(context: WorkerContext): Promise<void> {
-  const { key, value } = workerV1ConformanceCorpus.packageData;
+  const { key, value } = workerV2ConformanceCorpus.packageData;
   await context.state.set(key, value);
-  if (await context.state.get(key) !== value) throw new Error("Worker V1 conformance state value changed.");
+  if (await context.state.get(key) !== value) throw new Error("Worker V2 conformance state value changed.");
   await context.state.delete(key);
 }
 
 function conformanceMigrations(store: "state" | "secrets"): readonly StorageMigration[] {
-  const plan = workerV1ConformanceCorpus.storageMigrations.plans.find((candidate) => candidate.store === store);
+  const plan = workerV2ConformanceCorpus.storageMigrations.plans.find((candidate) => candidate.store === store);
   return plan?.rules.map(conformanceMigration) ?? [];
 }
 
@@ -313,7 +313,7 @@ function conformanceMigration(rule: StorageMigrationRule): StorageMigration {
       );
     case "dynamic-cleanup":
       return PackageStorageKeyMigration.dynamicCleanup((key) => {
-        const action = workerV1ConformanceCorpus.storageMigrations.dynamicActions.find((candidate) => candidate.key === key);
+        const action = workerV2ConformanceCorpus.storageMigrations.dynamicActions.find((candidate) => candidate.key === key);
         if (action === undefined || action.kind === "no-match") return PackageStorageKeyMigrationAction.noMatch;
         if (action.kind === "delete") return PackageStorageKeyMigrationAction.delete;
         return PackageStorageKeyMigrationAction.rewrite(action.destinationKey!, action.precedence);
@@ -396,14 +396,14 @@ void runWorker((workerContext) => {
     declaredErrors: {
       messages: {
         content: [],
-        domain: workerV1ConformanceCorpus.rpc.declaredErrors.domain ?? [],
+        domain: workerV2ConformanceCorpus.rpc.declaredErrors.domain ?? [],
         "domain-details": ["messages.rejected"],
         echo: [],
         fault: [],
         infrastructure: [],
         oversized: [],
         "release-overflow": [],
-        "undeclared-domain": workerV1ConformanceCorpus.rpc.declaredErrors["undeclared-domain"] ?? [],
+        "undeclared-domain": workerV2ConformanceCorpus.rpc.declaredErrors["undeclared-domain"] ?? [],
         wait: [],
         watch: [],
       },
@@ -464,9 +464,9 @@ void runWorker((workerContext) => {
         }
         if (methodId === "domain") {
           throw new RpcDomainError(
-            workerV1ConformanceCorpus.rpc.domainFault.error.code,
-            workerV1ConformanceCorpus.rpc.domainFault.error.message,
-            workerV1ConformanceCorpus.rpc.domainFault.error.details,
+            workerV2ConformanceCorpus.rpc.domainFault.error.code,
+            workerV2ConformanceCorpus.rpc.domainFault.error.message,
+            workerV2ConformanceCorpus.rpc.domainFault.error.details,
           );
         }
         if (methodId === "domain-details") {
@@ -474,8 +474,8 @@ void runWorker((workerContext) => {
         }
         if (methodId === "undeclared-domain") {
           throw new RpcDomainError(
-            workerV1ConformanceCorpus.rpc.undeclaredDomainFault.thrownError.code,
-            workerV1ConformanceCorpus.rpc.undeclaredDomainFault.thrownError.message,
+            workerV2ConformanceCorpus.rpc.undeclaredDomainFault.thrownError.code,
+            workerV2ConformanceCorpus.rpc.undeclaredDomainFault.thrownError.message,
           );
         }
         if (methodId === "infrastructure") {

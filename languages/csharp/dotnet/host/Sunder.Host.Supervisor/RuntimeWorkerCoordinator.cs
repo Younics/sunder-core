@@ -66,7 +66,7 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
     {
         _runtimeHostPath = string.IsNullOrWhiteSpace(runtimeHostPath) ? null : Path.GetFullPath(runtimeHostPath);
         _connectionInfoPath = Path.GetFullPath(connectionInfoPath);
-        _runtimeStateRoot = Path.GetFullPath(runtimeStateRoot ?? RuntimeLocalState.GetV1RootPath());
+        _runtimeStateRoot = Path.GetFullPath(runtimeStateRoot ?? RuntimeLocalState.GetRootPath());
         RuntimeOwnedFileSystem.ValidateNoReparsePointAncestors(_runtimeStateRoot);
         _startupTimeout = startupTimeout;
         _runtimeLeaseTimeoutTicks = startupTimeout.Ticks;
@@ -217,7 +217,7 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
         }
     }
 
-    internal async Task<(RuntimeV1ResetResult Result, string RootIdentity)> ResetRuntimeStateAsync(
+    internal async Task<(RuntimeResetResult Result, string RootIdentity)> ResetRuntimeStateAsync(
         bool startupCacheOnly,
         CancellationToken cancellationToken = default,
         Action? afterStarted = null)
@@ -250,14 +250,14 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
                 var rootIdentity = GetRuntimeStateRootIdentity();
                 SetResetRequired(required: true);
                 var result = startupCacheOnly
-                    ? await RuntimeV1StateReset.ResetStartupCacheAsync(
+                    ? await RuntimeStateReset.ResetStartupCacheAsync(
                             TimeSpan.Zero,
                             _runtimeStateRoot,
                             cancellationToken,
                             afterStarted,
                             rootIdentity)
                         .ConfigureAwait(false)
-                    : await RuntimeV1StateReset.ResetAsync(
+                    : await RuntimeStateReset.ResetAsync(
                             TimeSpan.Zero,
                             _runtimeStateRoot,
                             cancellationToken,

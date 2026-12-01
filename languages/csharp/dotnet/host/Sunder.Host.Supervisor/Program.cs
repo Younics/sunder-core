@@ -33,7 +33,7 @@ if (string.IsNullOrWhiteSpace(externalToken))
 var configuredConnectionPath = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_CONNECTION_FILE");
 Environment.SetEnvironmentVariable("SUNDER_RUNTIME_CONNECTION_FILE", null);
 var hostStateRoot = options.HostStateRoot ?? HostStatePaths.GetDefaultRootPath();
-var runtimeStateRoot = options.RuntimeStateRoot ?? RuntimeLocalState.GetV1RootPath();
+var runtimeStateRoot = options.RuntimeStateRoot ?? RuntimeLocalState.GetRootPath();
 var externalConnectionPath = string.IsNullOrWhiteSpace(configuredConnectionPath)
     ? Path.Combine(hostStateRoot, "connection", "host.json")
     : Path.GetFullPath(configuredConnectionPath);
@@ -216,7 +216,7 @@ app.MapPost("/api/v1/system/reset/drain", async (
 
     var executed = await worker.ResetRuntimeStateAsync(request.StartupCacheOnly, cancellationToken);
     return Results.Ok(new RuntimeResetDrainResponse(
-        RuntimeV1StateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
+        RuntimeStateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
     {
         CategoryResults = executed.Result.Categories.Select(static category => new RuntimeResetCategoryResult(
             category.Category,

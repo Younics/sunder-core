@@ -101,7 +101,7 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
         "contributions.v1",
         "execution-runtime.v1",
         "rpc.v1",
-        "worker-protocol.v1"
+        "worker-protocol.v2"
       ],
       "executionRuntime": {
         "id": "sunder.runtime.dotnet",
@@ -169,7 +169,7 @@ Each target is keyed by exact `(role, rid)` and contains its own activation and 
 
 An exact target key may appear only once. Payload layers without a matching declared role or target are invalid.
 
-Every Runtime target must require `execution-runtime.v1`, `rpc.v1` and `worker-protocol.v1`. Its entry point is a module loaded by the exact bound execution runtime in an independently supervised process. A C# worker entry point is the official managed `.dll` directly under `lib/`; a Node worker entry point is a `.cjs` module. Package apphosts, directly executable entry points, legacy protocol capabilities, and generic `dotnet` or `process` capabilities are rejected rather than launched, upgraded, or interpreted as aliases.
+Every Runtime target must require `execution-runtime.v1`, `rpc.v1` and `worker-protocol.v2`. Its entry point is a module loaded by the exact bound execution runtime in an independently supervised process. A C# worker entry point is the official managed `.dll` directly under `lib/`; a Node worker entry point is a `.cjs` module. Package apphosts, directly executable entry points, legacy protocol capabilities, and generic `dotnet` or `process` capabilities are rejected rather than launched, upgraded, or interpreted as aliases.
 
 Managed App targets require `app-bridge.v1`; web App targets require `web-bridge.v1`.
 Each target must fit one complete Host implementation profile, including its SDK
@@ -276,7 +276,7 @@ Registry publication and Host admission validate imported groups and optional br
 
 ## App And Worker Activation
 
-Managed App targets expose at most one public, top-level, non-abstract, non-generic `ISunderAppPackageModule` with a public parameterless constructor. The App creates its own load context, service provider, and activation lifetime. A Runtime target is a module launched through its exact execution-runtime recipe in an independently supervised process that speaks `sunder.worker.v1`; Runtime never loads an `ISunderRuntimePackageModule` or builds package-owned Runtime DI in the Host process.
+Managed App targets expose at most one public, top-level, non-abstract, non-generic `ISunderAppPackageModule` with a public parameterless constructor. The App creates its own load context, service provider, and activation lifetime. A Runtime target is a module launched through its exact execution-runtime recipe in an independently supervised process that speaks `sunder.worker.v2`; Runtime never loads an `ISunderRuntimePackageModule` or builds package-owned Runtime DI in the Host process.
 
 Workers advertise an immutable contribution catalog containing RPC providers, an optional settings schema, callbacks/auth, and migration plans. Package-local composition and lifecycle are owned inside the worker. App modules register shell-facing contributions such as Avalonia views. App-to-Runtime behavior uses owner RPC with generated package-local bindings; App and Runtime do not exchange object instances or local filesystem paths.
 
@@ -315,7 +315,7 @@ without rewriting it. Qualified prebuilt fan-in uses `SunderPackageUsePrebuiltLe
 `BuildProjectReferences=false` and exact reviewed role-input selection without a
 restore/build/generation fallback. See [prebuilt inputs](package-development/PREBUILT-ROLE-INPUTS.md).
 
-TypeScript Worker V1 packages use bundled CommonJS modules with `.cjs` entry points; `--template react-node` adds a Vite/React web App target. `@younics/sunder-package-tool` emits exact-RID Manifest V1 target records bound to the separately trusted Node 24 execution runtime, then factors byte-identical module payloads into the shared Runtime layer during aggregation.
+TypeScript Worker V2 packages use bundled CommonJS modules with `.cjs` entry points; `--template react-node` adds a Vite/React web App target. `@younics/sunder-package-tool` emits exact-RID Manifest V1 target records bound to the separately trusted Node 24 execution runtime, then factors byte-identical module payloads into the shared Runtime layer during aggregation.
 
 Node ordinary services and reviewed package/provider/platform selections produce the
 same canonical authority/import groups, including explicit optional dependency intent.

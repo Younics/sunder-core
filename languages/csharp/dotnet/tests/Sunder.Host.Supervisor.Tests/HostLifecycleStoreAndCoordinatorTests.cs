@@ -425,7 +425,7 @@ public sealed partial class HostSupervisorFoundationTests
                     afterStarted: () => throw new IOException("Injected post-start reset failure.")));
                 Assert.Equal("Injected post-start reset failure.", failure.Message);
                 var receiptPath = Assert.Single(Directory.EnumerateFiles(
-                    Path.Combine(runtimeRoot, RuntimeV1StateDescriptor.ResetReceiptDirectory), "*.json"));
+                    Path.Combine(runtimeRoot, RuntimeStateDescriptor.ResetReceiptDirectory), "*.json"));
                 Assert.Equal("partial", JsonNode.Parse(await File.ReadAllTextAsync(receiptPath))!["status"]!.GetValue<string>());
 
                 var status = coordinator.GetStatus();
@@ -562,23 +562,13 @@ public sealed partial class HostSupervisorFoundationTests
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RuntimeWorkerCoordinator_ReportsTypedPreListenRuntimeFailure(bool storageActivationFailure)
+    [Fact]
+    public async Task RuntimeWorkerCoordinator_ReportsTypedPreListenRuntimeFailure()
     {
         var root = CreateTempDirectory();
         var runtimeStateRoot = Path.Combine(root, "runtime");
         Directory.CreateDirectory(runtimeStateRoot);
         var evidencePath = Path.Combine(runtimeStateRoot, "unexpected-state");
-        if (storageActivationFailure)
-        {
-            RuntimeLocalState.EnsureInitialized(runtimeStateRoot);
-            var backup = Path.Combine(runtimeStateRoot, "package-data", "test.package",
-                ".workspace.sunder-activation-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(backup);
-            evidencePath = Path.Combine(backup, "preserved.txt");
-        }
         await File.WriteAllTextAsync(evidencePath, "preserve");
         try
         {
@@ -594,18 +584,8 @@ public sealed partial class HostSupervisorFoundationTests
             var exception = await Assert.ThrowsAsync<RuntimeWorkerStartupException>(() =>
                 coordinator.ReconcileStartupAsync(CancellationToken.None));
 
-            Assert.Equal(storageActivationFailure
-                ? "runtime.storage-activation-recovery-required" : "runtime.v1.internal", exception.Code);
-            if (storageActivationFailure)
-            {
-                Assert.Contains("test.package", exception.Message, StringComparison.Ordinal);
-                Assert.Contains("Explicit storage recovery", exception.Message, StringComparison.Ordinal);
-            }
-            else
-            {
-                Assert.Equal("The Runtime V1 state root has no schema metadata and cannot be reset safely.",
-                    exception.Message);
-            }
+            Assert.Equal("runtime.v1.internal", exception.Code);
+            Assert.Equal("The Runtime V2 state root has no schema metadata and cannot be reset safely.", exception.Message);
             Assert.Equal(exception.Code, coordinator.GetStatus().FailureCode);
             Assert.Equal(exception.Message, coordinator.GetStatus().FailureMessage);
             Assert.Equal("preserve", await File.ReadAllTextAsync(evidencePath));

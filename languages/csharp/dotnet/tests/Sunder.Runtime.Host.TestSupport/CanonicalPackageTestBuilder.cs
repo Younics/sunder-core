@@ -303,7 +303,7 @@ internal static class CanonicalPackageTestBuilder
         string runtimeTargetKind)
     {
         var capabilities = requiredHostCapabilities
-                           ?? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"];
+                           ?? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"];
         if (runtimeTargetKind != SunderPackageFormat.WorkerTargetKind
             || capabilities.Contains(SunderPackageFormat.ExecutionRuntimeV1Capability, StringComparer.Ordinal))
         {

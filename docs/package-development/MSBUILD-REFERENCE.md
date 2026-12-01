@@ -21,13 +21,13 @@ library generates isolated Worker/App outputs, composition and one development t
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.1.0">
+<Project Sdk="Sunder.Package.Build/1.2.0">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.0.2" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
   </ItemGroup>
 </Project>
 ```
@@ -568,7 +568,7 @@ source, role plans and reviewed locks. Explicit targets replace inferred targets
 </ItemGroup>
 ```
 
-An isolated .NET worker declares exactly one `runtime/<RID>` target with `Kind="worker"` per framework-dependent build. It requires `TargetFramework=net10.0`, `OutputType=Exe`, `SelfContained=false`, `UseAppHost=false`, `PublishSingleFile=false`, `PublishTrimmed=false`, and use of the Worker V1 API so capability inference finds `worker-protocol.v1`. The manifest entry point is the official managed module `lib/$(TargetName).dll`, accompanied by its canonical `.runtimeconfig.json`, `.deps.json`, and package-owned managed/native dependencies. Runtime packs, apphosts, shared-framework binaries, symbols, XML documentation, and SDK/toolchain assets are not package payload. The module cannot be renamed or factored into a shared aggregate layer. Every Runtime target also receives `rpc.v1`, carries the SDK-version-matched baseline, and binds `sunder.runtime.dotnet >=10.0.0 <11.0.0` with module ABI `sunder.dotnet-worker-module.v1`. Aggregate the six exact-RID leaves for a universal package.
+An isolated .NET worker declares exactly one `runtime/<RID>` target with `Kind="worker"` per framework-dependent build. It requires `TargetFramework=net10.0`, `OutputType=Exe`, `SelfContained=false`, `UseAppHost=false`, `PublishSingleFile=false`, `PublishTrimmed=false`, and use of the Worker V2 API so capability inference finds `worker-protocol.v2`. The manifest entry point is the official managed module `lib/$(TargetName).dll`, accompanied by its canonical `.runtimeconfig.json`, `.deps.json`, and package-owned managed/native dependencies. Runtime packs, apphosts, shared-framework binaries, symbols, XML documentation, and SDK/toolchain assets are not package payload. The module cannot be renamed or factored into a shared aggregate layer. Every Runtime target also receives `rpc.v1`, carries the SDK-version-matched baseline, and binds `sunder.runtime.dotnet >=10.0.0 <11.0.0` with module ABI `sunder.dotnet-worker-module.v1`. Aggregate the six exact-RID leaves for a universal package.
 
 For platform signing, append a project target to `SunderPackageWorkerSigningTargets`. That target receives a private copied instance of the Worker publish closure, after generated XML documentation companions are removed, as `@(SunderPackageWorkerSigningFile)` and the official managed-module relative path as `$(SunderPackageWorkerEntryPointRelativePath)`. It runs after `ComputeFilesToPublish` without exposing NuGet or runtime-pack cache files to mutation, and before Sunder copies, indexes, and validates the leaf. Sign applicable supplied files in place and fail closed; later byte changes fail pack validation because packing never regenerates the established content index. Platform binary signatures do not constitute a Sunder package signature or publisher attestation.
 

@@ -151,12 +151,12 @@ public sealed class RegistryContractGoldenTests
     [Fact]
     public void CompatibilityProfile_IsImmutableAndPublishesBounds()
     {
-        var capabilities = new List<string> { "rpc.v1", "worker-protocol.v1" };
+        var capabilities = new List<string> { "rpc.v1", "worker-protocol.v2" };
         var profiles = new List<RegistrySupportedPackageProfile> { new("runtime", "worker", [1], [1], capabilities, []) };
         var profile = new RegistryClientCompatibilityProfile(profiles, "win-x64");
         capabilities.Clear();
         profiles.Clear();
-        Assert.Equal(["rpc.v1", "worker-protocol.v1"], Assert.Single(profile.Profiles).HostCapabilities);
+        Assert.Equal(["rpc.v1", "worker-protocol.v2"], Assert.Single(profile.Profiles).HostCapabilities);
         Assert.Equal(8, RegistryClientCompatibilityProfile.MaximumProfiles);
         Assert.Equal(8, RegistryClientCompatibilityProfile.MaximumManifestVersions);
         Assert.Equal(8, RegistryClientCompatibilityProfile.MaximumSdkMajors);
@@ -262,14 +262,14 @@ public sealed class RegistryContractGoldenTests
 
     private static RegistryClientCompatibilityProfile Compatibility()
         => new([new("runtime", "worker", [1], [1],
-            ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"], [])], "win-x64");
+            ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"], [])], "win-x64");
 
     private static RegistryExecutionRuntimeRequirement Requirement()
         => new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
 
     private static RegistryPackageTarget Target()
         => new("runtime", "win-x64", "worker", "bin/sample-worker.dll", "net10.0", "1.0.0",
-            ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"], ExecutionRuntime: Requirement());
+            ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"], ExecutionRuntime: Requirement());
 
     private static RegistryResolveInstallPlanResponse Plan()
         => new(true,

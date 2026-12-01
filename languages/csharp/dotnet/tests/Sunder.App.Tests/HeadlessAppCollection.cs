@@ -17,6 +17,15 @@ public sealed class HeadlessAppCollection
     // Reuse Avalonia's assembly session; each Dispatch still creates and disposes its own application scope.
     internal static HeadlessUnitTestSession Session =>
         HeadlessUnitTestSession.GetOrStartForAssembly(typeof(HeadlessAppCollection).Assembly);
+
+    // Dispatch has an async result overload, but no Func<Task> overload. Keep the
+    // application scope alive until every continuation and assertion finishes.
+    internal static Task DispatchAsync(Func<Task> action) =>
+        Session.Dispatch<bool>(async () =>
+        {
+            await action();
+            return true;
+        }, default);
 }
 
 [Collection(HeadlessAppCollection.Name)]
@@ -28,11 +37,12 @@ public sealed class HeadlessAppLifecycleTests
         Assert.Null(Application.Current);
         var first = await HeadlessAppCollection.Session.Dispatch(() => Assert.IsType<HeadlessTestApplication>(Application.Current), default);
         Assert.Null(Application.Current);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => HeadlessAppCollection.Session.Dispatch(() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HeadlessAppCollection.DispatchAsync(async () =>
         {
+            await Task.Yield();
             Assert.NotNull(Application.Current);
             throw new InvalidOperationException("Synthetic dispatch failure.");
-        }, default));
+        }));
         Assert.Null(Application.Current);
         await HeadlessAppCollection.Session.Dispatch(() =>
         {

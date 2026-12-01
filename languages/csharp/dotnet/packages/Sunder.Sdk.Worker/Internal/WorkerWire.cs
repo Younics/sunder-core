@@ -62,7 +62,7 @@ internal static class WorkerWire
             || profile.InlineDecodedBytes > 8 * 1024 * 1024
             || profile.ContentReferenceBytes > 512 * 1024 * 1024)
         {
-            throw new WorkerProtocolException("Host resourceProfile exceeds Worker V1 protocol ceilings.");
+            throw new WorkerProtocolException("Host resourceProfile exceeds Worker V2 protocol ceilings.");
         }
         var actualHash = ComputeResourceProfileHash(profile);
         if (!string.Equals(actualHash, expectedHash, StringComparison.Ordinal))

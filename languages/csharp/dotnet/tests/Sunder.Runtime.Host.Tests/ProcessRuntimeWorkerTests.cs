@@ -58,7 +58,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     public void WorkerProtocolIntegerReader_ExecutesSharedSafeIntegerTokenCorpus()
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         foreach (var fixture in corpus.RootElement.GetProperty("safeIntegerTokens").EnumerateArray())
         {
             var token = fixture.GetProperty("token").GetString()!;
@@ -179,7 +179,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             Assert.Equal(256, prepared.Version.Length);
             Assert.Equal(SunderPackageFormat.WorkerTargetKind, prepared.SelectedTarget?.Kind);
             Assert.Contains(
-                SunderWorkerProtocol.V1Capability,
+                SunderWorkerProtocol.V2Capability,
                 prepared.SelectedTarget?.RequiredHostCapabilities ?? []);
 
             var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-data"));
@@ -348,9 +348,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_CannotAcknowledgeBeforeDeclaredStorageMigrationsComplete()
+    public async Task WorkerV2_CannotAcknowledgeBeforeDeclaredStorageMigrationsComplete()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-skip-declared-migration");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-skip-declared-migration");
 
         await Assert.ThrowsAnyAsync<Exception>(() => fixture.StartAndActivateAsync());
         await Assert.ThrowsAsync<SunderWorkerProtocolException>(async () =>
@@ -358,9 +358,25 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MigrationPreparationAdmitsOnlyHostMediatedStateReads()
+    public async Task WorkerV2_PublicationWithoutDeclaredMigrationsSkipsPreparationAndJournal()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-migration-preparation-state");
+        await using var fixture = await WorkerFixture.CreateAsync(
+            "v2-migration-preparation-state", enforcePackageSessionLease: true);
+        Assert.Empty(fixture.Worker.StorageMigrationPlans);
+        var journal = Path.Combine(fixture.Context.Storage.DataRootPath, "storage-migrations.json");
+        await File.WriteAllTextAsync(journal, "unused journal");
+
+        await fixture.PublishCandidateSessionAsync();
+
+        Assert.Equal(1, fixture.Owner.Generation);
+        Assert.False(File.Exists(Path.Combine(fixture.Worker.WorkerTemporaryPath, "v2-migration-preparation-state.json")));
+        Assert.Equal("unused journal", await File.ReadAllTextAsync(journal));
+    }
+
+    [Fact]
+    public async Task WorkerV2_MigrationPreparationAdmitsOnlyHostMediatedStateReads()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync("v2-migration-preparation-state");
         await fixture.Context.Storage.State.SetValueAsync("legacy.value", "stored");
         await fixture.Worker.StartAsync();
         var generation = new RuntimePackageGeneration(fixture.ActivationId, 1);
@@ -368,7 +384,7 @@ public sealed partial class ProcessRuntimeWorkerTests
 
         await fixture.Worker.PrepareStorageMigrationsAsync(generation);
 
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-migration-preparation-state.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-migration-preparation-state.json");
         Assert.Equal("stored", status.RootElement.GetProperty("stateValue").GetString());
         Assert.Equal(
             ["legacy.value"],
@@ -378,10 +394,10 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_RecoveryCandidateUsesPackageDataUntilExactAuthorityIsRevoked()
+    public async Task WorkerV2_RecoveryCandidateUsesPackageDataUntilExactAuthorityIsRevoked()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-recovery-candidate-package-data",
+            "v2-recovery-candidate-package-data",
             enforcePackageSessionLease: true);
         await fixture.Context.Storage.State.SetValueAsync("legacy.value", "candidate-value");
         var (request, candidate) = await fixture.BeginRecoveryCandidateAsync();
@@ -394,7 +410,7 @@ public sealed partial class ProcessRuntimeWorkerTests
         await fixture.Worker.PrepareStorageMigrationsAsync(generation);
 
         using (var candidateStatus = await fixture.WaitForWorkerStatusAsync(
-                   "v1-migration-preparation-state.json"))
+                   "v2-migration-preparation-state.json"))
         {
             Assert.Equal(
                 "candidate-value",
@@ -408,7 +424,7 @@ public sealed partial class ProcessRuntimeWorkerTests
         await fixture.RevokeRecoveryCandidateAsync(request, candidate);
         await fixture.Worker.ActivateGenerationAsync();
 
-        using var staleStatus = await fixture.WaitForWorkerStatusAsync("v1-stale-package-data.json");
+        using var staleStatus = await fixture.WaitForWorkerStatusAsync("v2-stale-package-data.json");
         Assert.Equal("unavailable", staleStatus.RootElement.GetProperty("kind").GetString());
         Assert.Equal(
             "worker.activation.unavailable",
@@ -418,9 +434,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MigrationPreparationRejectsStateMutation()
+    public async Task WorkerV2_MigrationPreparationRejectsStateMutation()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-migration-preparation-mutation");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-migration-preparation-mutation");
         await fixture.Worker.StartAsync();
         var generation = new RuntimePackageGeneration(fixture.ActivationId, 1);
         await fixture.Worker.CommitGenerationAsync(generation);
@@ -434,7 +450,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MigrationPreparationRequiresExactCommittedGeneration()
+    public async Task WorkerV2_MigrationPreparationRequiresExactCommittedGeneration()
     {
         await using var fixture = await WorkerFixture.CreateAsync("normal");
         await fixture.Worker.StartAsync();
@@ -450,10 +466,10 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_FailedActivationRollsBackHostMediatedStateSecretsAndJournal()
+    public async Task FailedOwnedActivationPreservesMediatedStateAndSecrets()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-transaction-migration-fail",
+            "v2-transaction-migration-fail",
             enforcePackageSessionLease: true);
         await fixture.Context.Storage.State.SetValueAsync("legacy.state.v1", "state-value");
         await fixture.Context.Secrets.SetSecretAsync("legacy.secret.v1", "secret-value");
@@ -461,10 +477,10 @@ public sealed partial class ProcessRuntimeWorkerTests
         await Assert.ThrowsAnyAsync<Exception>(() => fixture.PublishCandidateSessionAsync());
 
         Assert.Equal(0, fixture.Owner.Generation);
-        Assert.Equal("state-value", await fixture.Context.Storage.State.GetValueAsync("legacy.state.v1"));
-        Assert.Null(await fixture.Context.Storage.State.GetValueAsync("state.current.v1"));
-        Assert.Equal("secret-value", await fixture.Context.Secrets.GetSecretAsync("legacy.secret.v1"));
-        Assert.Null(await fixture.Context.Secrets.GetSecretAsync("secret.current.v1"));
+        Assert.Null(await fixture.Context.Storage.State.GetValueAsync("legacy.state.v1"));
+        Assert.Equal("state-value", await fixture.Context.Storage.State.GetValueAsync("state.current.v1"));
+        Assert.Null(await fixture.Context.Secrets.GetSecretAsync("legacy.secret.v1"));
+        Assert.Equal("secret-value", await fixture.Context.Secrets.GetSecretAsync("secret.current.v1"));
         foreach (var plan in fixture.Worker.StorageMigrationPlans)
         {
             Assert.False(await fixture.Context.MigrationJournal.IsCompletedAsync(plan));
@@ -472,10 +488,10 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_SuccessfulActivationCommitsCanonicalMigrationJournal()
+    public async Task WorkerV2_SuccessfulActivationCommitsCanonicalMigrationJournal()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-transaction-migration",
+            "v2-transaction-migration",
             enforcePackageSessionLease: true);
         await fixture.Context.Storage.State.SetValueAsync("legacy.state.v1", "state-value");
         await fixture.Context.Secrets.SetSecretAsync("legacy.secret.v1", "secret-value");
@@ -497,7 +513,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MigrationJournalSkipsCompletedVersionAndRunsAfterVersionJump()
+    public async Task WorkerV2_MigrationJournalSkipsCompletedVersionAndRunsAfterVersionJump()
     {
         var sharedDataRoot = Path.Combine(
             Path.GetTempPath(),
@@ -506,7 +522,7 @@ public sealed partial class ProcessRuntimeWorkerTests
         try
         {
             await using (var first = await WorkerFixture.CreateAsync(
-                             "v1-transaction-migration",
+                             "v2-transaction-migration",
                              enforcePackageSessionLease: true,
                              packageDataRoot: sharedDataRoot))
             {
@@ -516,7 +532,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             }
 
             await using (var sameVersion = await WorkerFixture.CreateAsync(
-                             "v1-transaction-migration",
+                             "v2-transaction-migration",
                              enforcePackageSessionLease: true,
                              packageDataRoot: sharedDataRoot))
             {
@@ -539,7 +555,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             }
 
             await using (var jumpedVersion = await WorkerFixture.CreateAsync(
-                             "v1-transaction-migration",
+                             "v2-transaction-migration",
                              enforcePackageSessionLease: true,
                              packageVersion: "3.0.0",
                              packageDataRoot: sharedDataRoot))
@@ -856,7 +872,7 @@ public sealed partial class ProcessRuntimeWorkerTests
         }
         Assert.True(failure.IsHostAuthenticated);
         Assert.Equal(kind, failure.Error.Kind);
-        using var corpus = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+        using var corpus = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         var expected = Assert.Single(corpus.RootElement.GetProperty("operationalOutcomes").EnumerateArray(),
             item => item.GetProperty("code").GetString() == outcome);
         Assert.Equal(expected.GetProperty("hostCode").GetString(), failure.Error.Code);
@@ -889,7 +905,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_HostAdmissionPressureIsCallLocalAndObservationsLeaveFiniteHeadroom()
+    public async Task WorkerV2_HostAdmissionPressureIsCallLocalAndObservationsLeaveFiniteHeadroom()
     {
         await using var fixture = await WorkerFixture.CreateAsync("admission-probe", new RuntimeProcessPolicyOptions
         {
@@ -923,7 +939,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_HostToProviderObservationsSplitOnlyAfterExactWorkerAcknowledgement(bool negotiated)
+    public async Task WorkerV2_HostToProviderObservationsSplitOnlyAfterExactWorkerAcknowledgement(bool negotiated)
     {
         await using var fixture = await WorkerFixture.CreateAsync(negotiated ? "normal" : "legacy-budgets", new RuntimeProcessPolicyOptions
         {
@@ -968,7 +984,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_AdmissionPressureDoesNotHideMalformedRequestEnvelopes()
+    public async Task WorkerV2_AdmissionPressureDoesNotHideMalformedRequestEnvelopes()
     {
         await using var fixture = await WorkerFixture.CreateAsync("admission-malformed", new RuntimeProcessPolicyOptions
         {
@@ -1005,7 +1021,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ComposesStartsCommitsActivatesInvokesAndShutsDown()
+    public async Task WorkerV2_ComposesStartsCommitsActivatesInvokesAndShutsDown()
     {
         await using var fixture = await WorkerFixture.CreateAsync("normal");
         await fixture.StartAndActivateAsync();
@@ -1024,13 +1040,13 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ProviderFaultPersistsOnlySafeIdentityAndCorrelatesBrokerFailure()
+    public async Task WorkerV2_ProviderFaultPersistsOnlySafeIdentityAndCorrelatesBrokerFailure()
     {
         const string secret = "provider-secret=must-never-persist";
         const string exceptionType = "SecretBearingProviderException";
         var logger = new CapturingLogger();
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-provider-fault",
+            "v2-provider-fault",
             logger: logger);
         var activation = await fixture.PublishBrokerSessionAsync();
 
@@ -1093,28 +1109,29 @@ public sealed partial class ProcessRuntimeWorkerTests
 
     [Theory]
     [InlineData("protocol-mismatch")]
+    [InlineData("protocol-v1-mismatch")]
     [InlineData("protocol-v3-mismatch")]
-    public async Task WorkerV1_WhenReadyBindsNonV1_FailsWithoutFallback(string mode)
+    public async Task WorkerV2_WhenReadyBindsAnotherProtocol_FailsWithoutFallback(string mode)
     {
         await Assert.ThrowsAnyAsync<Exception>(async () =>
             await WorkerFixture.CreateAsync(mode));
     }
 
     [Fact]
-    public async Task WorkerV1_LoggingIsAdmittedAtomicallyWithReady()
+    public async Task WorkerV2_LoggingIsAdmittedAtomicallyWithReady()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-ready-logging");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-ready-logging");
 
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-ready-logging.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-ready-logging.json");
         Assert.True(status.RootElement.GetProperty("accepted").GetBoolean());
         Assert.False(fixture.Worker.GenerationCompletion.IsCompleted);
     }
 
     [Fact]
-    public async Task WorkerV1_SettingsStateSchemaAndPayloadsUseHostAuthority()
+    public async Task WorkerV2_SettingsStateSchemaAndPayloadsUseHostAuthority()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-package-data",
+            "v2-package-data",
             enforcePackageSessionLease: true);
 
         Assert.NotNull(fixture.Worker.SettingsSchema);
@@ -1125,7 +1142,7 @@ public sealed partial class ProcessRuntimeWorkerTests
 
         await fixture.PublishBrokerSessionAsync();
         await fixture.WaitForActivationAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-package-data.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-package-data.json");
         var root = status.RootElement;
         Assert.Equal("true", root.GetProperty("effective").GetString());
         Assert.True(root.GetProperty("storedWasNull").GetBoolean());
@@ -1147,15 +1164,15 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_FilesAndSecretsUseHostAuthority()
+    public async Task WorkerV2_FilesAndSecretsUseHostAuthority()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-files-secrets",
+            "v2-files-secrets",
             enforcePackageSessionLease: true);
 
         await fixture.PublishBrokerSessionAsync();
         await fixture.WaitForActivationAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-files-secrets.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-files-secrets.json");
         Assert.True(status.RootElement.GetProperty("secretWasMissing").GetBoolean());
         Assert.True(status.RootElement.GetProperty("secretRoundTripped").GetBoolean());
         Assert.True(status.RootElement.GetProperty("fileRoundTripped").GetBoolean());
@@ -1168,13 +1185,13 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_LoggingUsesHostSinksAndDrainsShutdown()
+    public async Task WorkerV2_LoggingUsesHostSinksAndDrainsShutdown()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-logging");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-logging");
 
         await fixture.PublishBrokerSessionAsync();
         await fixture.WaitForActivationAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-logging.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-logging.json");
         Assert.True(status.RootElement.GetProperty("accepted").GetBoolean());
 
         var eventsPath = Assert.Single(Directory.GetFiles(
@@ -1209,9 +1226,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MalformedShutdownLoggingFaultsProtocol()
+    public async Task WorkerV2_MalformedShutdownLoggingFaultsProtocol()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-malformed-shutdown-logging");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-malformed-shutdown-logging");
         await fixture.StartAndActivateAsync();
         await fixture.WaitForActivationAsync();
 
@@ -1222,16 +1239,16 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_InvalidSettingsSchemaFailsComposition()
+    public async Task WorkerV2_InvalidSettingsSchemaFailsComposition()
     {
         await Assert.ThrowsAnyAsync<Exception>(async () =>
-            await WorkerFixture.CreateAsync("v1-invalid-settings-schema"));
+            await WorkerFixture.CreateAsync("v2-invalid-settings-schema"));
     }
 
     [Theory]
     [InlineData(false, "candidate-hang")]
     [InlineData(true, "commit-hang")]
-    public async Task WorkerV1_StopCompletesInterruptedLifecycleWaiter(bool duringCommit, string mode)
+    public async Task WorkerV2_StopCompletesInterruptedLifecycleWaiter(bool duringCommit, string mode)
     {
         await using var fixture = await WorkerFixture.CreateAsync(mode);
         if (duringCommit) await fixture.Worker.StartAsync();
@@ -1250,7 +1267,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Theory]
     [InlineData(false, "candidate-shutdown-hang")]
     [InlineData(true, "commit-shutdown-hang")]
-    public async Task WorkerV1_ForcedStopCompletesInterruptedLifecycleWaiter(bool duringCommit, string mode)
+    public async Task WorkerV2_ForcedStopCompletesInterruptedLifecycleWaiter(bool duringCommit, string mode)
     {
         var policy = new RuntimeProcessPolicyOptions
         {
@@ -1273,7 +1290,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Theory]
     [InlineData(false, "migration-preparation-hang")]
     [InlineData(true, "migration-preparation-shutdown-hang")]
-    public async Task WorkerV1_StopCompletesInterruptedMigrationPreparationWaiter(
+    public async Task WorkerV2_StopCompletesInterruptedMigrationPreparationWaiter(
         bool forceShutdown,
         string mode)
     {
@@ -1293,24 +1310,24 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsOversizedInlinePackageDataValue()
+    public async Task WorkerV2_RejectsOversizedInlinePackageDataValue()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-oversized-inline");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-oversized-inline");
         var fault = await AssertActivationProtocolFaultAsync(fixture);
         Assert.Equal("Process worker inline package-data value exceeds the inline transport limit.", fault.Message);
         Assert.Null(await fixture.Context.Storage.State.GetValueAsync("state.value"));
     }
 
     [Fact]
-    public async Task WorkerV1_StaleActivationConsumesSubmittedUploadHandle()
+    public async Task WorkerV2_StaleActivationConsumesSubmittedUploadHandle()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-stale-package-data",
+            "v2-stale-package-data",
             enforcePackageSessionLease: true);
         await fixture.StartAndActivateAsync();
         await fixture.WaitForActivationAsync();
 
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-stale-package-data.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-stale-package-data.json");
         Assert.Equal("unavailable", status.RootElement.GetProperty("kind").GetString());
         Assert.Equal("worker.activation.unavailable", status.RootElement.GetProperty("code").GetString());
         Assert.True(status.RootElement.GetProperty("uploadConsumed").GetBoolean());
@@ -1318,10 +1335,10 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_StaleActivationStillValidatesSubmittedUploadIntegrity()
+    public async Task WorkerV2_StaleActivationStillValidatesSubmittedUploadIntegrity()
     {
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-stale-malformed-payload",
+            "v2-stale-malformed-payload",
             enforcePackageSessionLease: true);
         var fault = await AssertActivationProtocolFaultAsync(fixture);
         Assert.Equal("Process worker package-data payload hash does not match its descriptor.", fault.Message);
@@ -1362,12 +1379,12 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownAcknowledgementWaitsForWorkerCallCleanup()
+    public async Task WorkerV2_ShutdownAcknowledgementWaitsForWorkerCallCleanup()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-shutdown-worker-call");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-shutdown-worker-call");
         await fixture.StartAndActivateAsync();
         await fixture.WaitForActivationAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-shutdown-worker-call.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-shutdown-worker-call.json");
         Assert.True(status.RootElement.GetProperty("started").GetBoolean());
 
         await fixture.Worker.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
@@ -1376,10 +1393,10 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Theory]
-    [InlineData("v1-shutdown-buffered-get-provider")]
-    [InlineData("v1-shutdown-buffered-discover")]
-    [InlineData("v1-shutdown-buffered-scoped-discover")]
-    public async Task WorkerV1_CallFrameCrossingActiveShutdownIsCancelledWithoutFault(string mode)
+    [InlineData("v2-shutdown-buffered-get-provider")]
+    [InlineData("v2-shutdown-buffered-discover")]
+    [InlineData("v2-shutdown-buffered-scoped-discover")]
+    public async Task WorkerV2_CallFrameCrossingActiveShutdownIsCancelledWithoutFault(string mode)
     {
         await using var fixture = await WorkerFixture.CreateAsync(mode);
         _ = await fixture.PublishBrokerSessionAsync();
@@ -1392,9 +1409,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallFrameCrossingShutdownStillRequiresValidEnvelope()
+    public async Task WorkerV2_CallFrameCrossingShutdownStillRequiresValidEnvelope()
     {
-        const string mode = "v1-shutdown-buffered-invalid-discover";
+        const string mode = "v2-shutdown-buffered-invalid-discover";
         await using var fixture = await WorkerFixture.CreateAsync(mode);
         await fixture.StartAndActivateAsync();
         await fixture.WaitForActivationAsync();
@@ -1489,9 +1506,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownFromReadyDoesNotGrantBufferedOrdinaryCallAuthority()
+    public async Task WorkerV2_ShutdownFromReadyDoesNotGrantBufferedOrdinaryCallAuthority()
     {
-        const string mode = "v1-ready-buffered-discover";
+        const string mode = "v2-ready-buffered-discover";
         await using var fixture = await WorkerFixture.CreateAsync(mode);
         using var status = await fixture.WaitForWorkerStatusAsync($"{mode}.json");
         Assert.True(status.RootElement.GetProperty("started").GetBoolean());
@@ -1533,7 +1550,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Fact]
     public async Task RuntimePackageActivator_ProjectsWorkerSettingsSchemaWithHostIdentity()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-package-data");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-package-data");
         var result = await fixture.ActivatePreparedPackageAsync();
         Assert.True(result.Success, result.SessionPackage.LastError);
         var loaded = Assert.IsType<ActiveLoadedPackage>(result.LoadedPackage);
@@ -1632,7 +1649,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsMismatchedEffectiveResourceProfileHash()
+    public async Task WorkerV2_RejectsMismatchedEffectiveResourceProfileHash()
     {
         var exception = await Assert.ThrowsAnyAsync<ProcessRuntimeWorkerException>(async () =>
             await WorkerFixture.CreateAsync("resource-profile-mismatch"));
@@ -1641,7 +1658,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_OversizedRequestIsNotDispatchedAndDoesNotFaultProcess()
+    public async Task WorkerV2_OversizedRequestIsNotDispatchedAndDoesNotFaultProcess()
     {
         var policy = new RuntimeProcessPolicyOptions
         {
@@ -1675,7 +1692,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ProviderDispatchWaitsForActivationAcknowledgement()
+    public async Task WorkerV2_ProviderDispatchWaitsForActivationAcknowledgement()
     {
         await using var fixture = await WorkerFixture.CreateAsync("activation-hang");
         await fixture.Worker.StartAsync();
@@ -1703,7 +1720,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ActivationWaitersRespectOutstandingHostCallLimit()
+    public async Task WorkerV2_ActivationWaitersRespectOutstandingHostCallLimit()
     {
         var policy = new RuntimeProcessPolicyOptions { MaxOutstandingHostCalls = 1 };
         await using var fixture = await WorkerFixture.CreateAsync(
@@ -1742,7 +1759,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_PendingProviderDispatchContinuesAfterActivationAcknowledgement()
+    public async Task WorkerV2_PendingProviderDispatchContinuesAfterActivationAcknowledgement()
     {
         var logger = new CapturingLogger();
         await using var fixture = await WorkerFixture.CreateAsync("activation-delay", logger: logger);
@@ -1781,11 +1798,11 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerV1_ReportedGenerationFaultFaultsOnlyItsExactGenerationCompletion(bool hostShutdownFirst)
+    public async Task WorkerV2_ReportedGenerationFaultFaultsOnlyItsExactGenerationCompletion(bool hostShutdownFirst)
     {
         var logger = new CapturingLogger();
         await using var fixture = await WorkerFixture.CreateAsync(
-            hostShutdownFirst ? "v1-generation-fault-on-shutdown" : "v1-generation-fault", logger: logger);
+            hostShutdownFirst ? "v2-generation-fault-on-shutdown" : "v2-generation-fault", logger: logger);
         ProcessRuntimeGenerationFaultException? activationFault = null;
         try
         {
@@ -1820,9 +1837,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_MismatchedCallbackIdentityFaultsExactGeneration()
+    public async Task WorkerV2_MismatchedCallbackIdentityFaultsExactGeneration()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-callback-mismatch");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-callback-mismatch");
         await fixture.StartAndActivateAsync();
         var callback = fixture.Worker.CallbackHandlers["fixture.callback"];
 
@@ -1835,7 +1852,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_CanCallHostWhileActivationIsInitializing()
+    public async Task WorkerV2_CanCallHostWhileActivationIsInitializing()
     {
         await using var fixture = await WorkerFixture.CreateAsync("activation-host-call");
 
@@ -1854,12 +1871,12 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_InvariantReportRoundTripsHostDecision()
+    public async Task WorkerV2_InvariantReportRoundTripsHostDecision()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-invariant-report");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-invariant-report");
 
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-invariant-report.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-invariant-report.json");
 
         Assert.Equal("host.result", status.RootElement.GetProperty("responseType").GetString());
         Assert.False(status.RootElement.GetProperty("accepted").GetBoolean());
@@ -1868,12 +1885,12 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallerScopeRoundTripsRpcAndContentAuthority()
+    public async Task WorkerV2_CallerScopeRoundTripsRpcAndContentAuthority()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-scope-roundtrip");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-scope-roundtrip");
 
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-roundtrip.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-roundtrip.json");
 
         Assert.Equal("caller-payload-processed", status.RootElement.GetProperty("content").GetString());
         Assert.Equal("process.test", status.RootElement.GetProperty("callerPackageId").GetString());
@@ -1884,12 +1901,12 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownRevokesLeakedCallerScopeAndContent()
+    public async Task WorkerV2_ShutdownRevokesLeakedCallerScopeAndContent()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-scope-leak");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-scope-leak");
 
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-leak.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-leak.json");
         Assert.False(string.IsNullOrWhiteSpace(status.RootElement.GetProperty("scopeId").GetString()));
         Assert.Equal(1, fixture.WorkerCallScopeCount());
         Assert.NotEmpty(fixture.TransferFiles());
@@ -1901,17 +1918,17 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ShutdownDeadlineDoesNotWaitForBlockingScopeCallback()
+    public async Task WorkerV2_ShutdownDeadlineDoesNotWaitForBlockingScopeCallback()
     {
         var policy = new RuntimeProcessPolicyOptions
         {
             ShutdownTimeout = TimeSpan.FromMilliseconds(150),
         };
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-scope-leak",
+            "v2-scope-leak",
             policy);
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-leak.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-leak.json");
         using var releaseCallback = new ManualResetEventSlim();
         using var callbackStarted = new ManualResetEventSlim();
         using var registration = fixture.WorkerCallScopeRevocationToken().Register(() =>
@@ -1934,30 +1951,30 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_CallerScopeUsesInstalledPackagePermissions()
+    public async Task WorkerV2_CallerScopeUsesInstalledPackagePermissions()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-scope-permission-denied");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-scope-permission-denied");
 
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-permission-denied.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-permission-denied.json");
 
         Assert.Equal("permission-denied", status.RootElement.GetProperty("kind").GetString());
         Assert.Equal("rpc.permission.denied", status.RootElement.GetProperty("code").GetString());
     }
 
     [Fact]
-    public async Task WorkerV1_BoundsMaterializedCallerScopeHandles()
+    public async Task WorkerV2_BoundsMaterializedCallerScopeHandles()
     {
         var policy = new RuntimeProcessPolicyOptions
         {
             MaxMaterializedWorkerContentHandles = 1,
         };
         await using var fixture = await WorkerFixture.CreateAsync(
-            "v1-scope-handle-limit",
+            "v2-scope-handle-limit",
             policy);
 
         await fixture.PublishBrokerSessionAsync();
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-handle-limit.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-handle-limit.json");
 
         Assert.Equal("resource-exhausted", status.RootElement.GetProperty("handleLimitKind").GetString());
         Assert.Equal(
@@ -1967,9 +1984,9 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_RejectsUnknownCallerScope()
+    public async Task WorkerV2_RejectsUnknownCallerScope()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-unknown-scope");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-unknown-scope");
         try
         {
             await fixture.StartAndActivateAsync();
@@ -2030,7 +2047,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ContentReleaseUsesControlLaneWhenObservationLaneIsFull()
+    public async Task WorkerV2_ContentReleaseUsesControlLaneWhenObservationLaneIsFull()
     {
         var policy = new RuntimeProcessPolicyOptions
         {
@@ -2298,12 +2315,12 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_ReceivesDistinctCanonicalContentTemporaryAndWorkspaceRoots()
+    public async Task WorkerV2_ReceivesDistinctCanonicalContentTemporaryAndWorkspaceRoots()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v1-environment");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-environment");
         await fixture.StartAndActivateAsync();
 
-        using var status = await fixture.WaitForWorkerStatusAsync("v1-environment.json");
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-environment.json");
         var root = status.RootElement;
         Assert.Equal(Path.GetFullPath(fixture.Prepared.ShadowFolder), root.GetProperty("contentRoot").GetString());
         Assert.Equal(fixture.Worker.WorkerTemporaryPath, root.GetProperty("temporaryRoot").GetString());
@@ -2674,15 +2691,15 @@ public sealed partial class ProcessRuntimeWorkerTests
     [Theory]
     [InlineData("normal")]
     [InlineData("shutdown-final-generation-fault")]
-    [InlineData("v1-scope-close-before-shutdown")]
-    public async Task WorkerV1_ShutdownReadsBufferedTerminalFrameAfterPayloadExit(string mode)
+    [InlineData("v2-scope-close-before-shutdown")]
+    public async Task WorkerV2_ShutdownReadsBufferedTerminalFrameAfterPayloadExit(string mode)
     {
         var runtimeLease = new ShutdownTestProcessLease();
         await using var fixture = await WorkerFixture.CreateAsync(
             mode,
             new RuntimeProcessPolicyOptions { ShutdownTimeout = TimeSpan.FromSeconds(15) },
             executionRuntimeLease: runtimeLease);
-        var pendingHostCall = mode == "v1-scope-close-before-shutdown";
+        var pendingHostCall = mode == "v2-scope-close-before-shutdown";
         var scopeCloseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseScopeClose = new ManualResetEventSlim();
         using var deadline = new CancellationTokenSource();
@@ -2692,7 +2709,7 @@ public sealed partial class ProcessRuntimeWorkerTests
             if (pendingHostCall)
             {
                 await fixture.PublishBrokerSessionAsync();
-                using var status = await fixture.WaitForWorkerStatusAsync("v1-scope-leak.json");
+                using var status = await fixture.WaitForWorkerStatusAsync("v2-scope-leak.json");
                 scopeRegistration = fixture.WorkerCallScopeRevocationToken().Register(() =>
                 {
                     scopeCloseStarted.SetResult();
@@ -2754,7 +2771,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV1_TerminalUnacknowledgedExitDoesNotReleaseRootsWithoutContainmentProof()
+    public async Task WorkerV2_TerminalUnacknowledgedExitDoesNotReleaseRootsWithoutContainmentProof()
     {
         var runtimeLease = new ShutdownTestProcessLease { RejectFirstDrain = true };
         await using var fixture = await WorkerFixture.CreateAsync(
@@ -3001,7 +3018,7 @@ public sealed partial class ProcessRuntimeWorkerTests
                 SdkVersion = "1.1.0",
                 RequiredHostCapabilities =
                 [
-                    "core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1",
+                    "core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2",
                     .. extendedDeadline ? new[] { "rpc.extended-deadline.v1" } : [],
                     .. callOwnership ? new[] { SunderSdkCapabilities.RpcCallOwnershipV1 } : [],
                 ],
@@ -3405,7 +3422,7 @@ public sealed partial class ProcessRuntimeWorkerTests
                 [],
                 [],
                 _owner.Generation);
-            if (!string.Equals(_mode, "v1-scope-permission-denied", StringComparison.Ordinal))
+            if (!string.Equals(_mode, "v2-scope-permission-denied", StringComparison.Ordinal))
             {
                 foreach (var action in new[]
                          {
@@ -3621,7 +3638,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     private static string GetMaximumSemanticVersion()
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         var boundary = corpus.RootElement.GetProperty("semanticVersionBoundary");
         var prefix = boundary.GetProperty("prefix").GetString()!;
         var suffixCharacter = Assert.Single(boundary.GetProperty("suffixCharacter").GetString()!);

@@ -327,7 +327,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             ThrowIfFaulted();
             if (_state != WorkerState.Ready)
             {
-                throw new InvalidOperationException("The V1 process Runtime worker candidate can only be started once after composition.");
+                throw new InvalidOperationException("The process Runtime worker candidate can only be started once after composition.");
             }
             _state = WorkerState.CandidateStarting;
         }
@@ -342,7 +342,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 ThrowIfFaulted();
                 if (_state != WorkerState.CandidateStarted)
                 {
-                    throw new InvalidOperationException("The V1 process worker did not enter the candidate-started state.");
+                    throw new InvalidOperationException("The V2 process worker did not enter the candidate-started state.");
                 }
             }
             _package.StartupTrace?.CompleteCandidate("succeeded");
@@ -395,7 +395,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             }
             else
             {
-                throw new InvalidOperationException("The V1 process worker is not ready to commit this Runtime generation.");
+                throw new InvalidOperationException("The V2 process worker is not ready to commit this Runtime generation.");
             }
         }
 
@@ -414,7 +414,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             ThrowIfFaulted();
             if (_state != WorkerState.Committed || _sessionGeneration != generation.SessionGeneration)
             {
-                throw new InvalidOperationException("The V1 process worker did not commit the requested Runtime generation.");
+                throw new InvalidOperationException("The V2 process worker did not commit the requested Runtime generation.");
             }
         }
     }
@@ -454,7 +454,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             else
             {
                 throw new InvalidOperationException(
-                    "The V1 process worker is not ready to prepare storage migrations for this generation.");
+                    "The V2 process worker is not ready to prepare storage migrations for this generation.");
             }
         }
 
@@ -475,7 +475,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 || _sessionGeneration != generation.SessionGeneration)
             {
                 throw new InvalidOperationException(
-                    "The V1 process worker did not prepare storage migrations for the requested Runtime generation.");
+                    "The V2 process worker did not prepare storage migrations for the requested Runtime generation.");
             }
         }
     }
@@ -496,7 +496,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             {
                 generation = _sessionGeneration.Value;
             }
-            else if (_state == WorkerState.StorageMigrationsPrepared
+            else if ((_state == WorkerState.StorageMigrationsPrepared
+                      || _state == WorkerState.Committed && _storageMigrationPlans.Count == 0)
                      && _sessionGeneration is not null)
             {
                 generation = _sessionGeneration.Value;
@@ -1465,7 +1466,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         }
         _activated.TrySetResult();
         _logger.LogInformation(
-            "Worker V1 activation acknowledged for package {PackageId}, activation {ActivationId}, generation {SessionGeneration}",
+            "Worker V2 activation acknowledged for package {PackageId}, activation {ActivationId}, generation {SessionGeneration}",
             _package.PackageId,
             _activationId,
             envelope.SessionGeneration);
@@ -3149,7 +3150,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 {
                     _activationDispatched.TrySetResult();
                     _logger.LogInformation(
-                        "Worker V1 activation dispatched for package {PackageId}, activation {ActivationId}, generation {SessionGeneration}",
+                        "Worker V2 activation dispatched for package {PackageId}, activation {ActivationId}, generation {SessionGeneration}",
                         _package.PackageId,
                         _activationId,
                         _sessionGeneration);

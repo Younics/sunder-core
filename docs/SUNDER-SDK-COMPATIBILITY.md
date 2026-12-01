@@ -33,19 +33,19 @@ The current App and Runtime use protocol revision `1`. RPC V1 clients require th
 - `sdkVersion`: required exact strict SemVer identifying the project-resolved SDK; its major is checked against implemented support.
 - `requiredHostCapabilities`: granular Host requirements for one exact target, inferred from authored SDK usage or declared by non-.NET tooling.
 - Managed App targets also declare `targetFramework`, the resolved `avaloniaVersion`, and `app-bridge.v1`. App implements explicit target frameworks and supports an Avalonia requirement only within the same major and at least the required version.
-- Web App targets require `web-bridge.v1`; Worker targets require `worker-protocol.v1`. These capability names identify independent implementation boundaries.
+- Web App targets require `web-bridge.v1`; Worker targets require `worker-protocol.v2`. These capability names identify independent implementation boundaries.
 
-Every Manifest V1 Runtime target requires `worker-protocol.v1` and selects exact wire identity `sunder.worker.v1` before process launch. Missing V1 capability, Worker V3, `dotnet`, and `process` fail compatibility validation; there is no probing, downgrade, or handshake fallback.
+Every Manifest V1 Runtime target requires `worker-protocol.v2` and selects exact wire identity `sunder.worker.v2` before process launch. A missing, V1-only, or mixed Worker protocol declaration, or a `dotnet` or `process` target, fails validation. There is no handshake fallback.
 
 Installed package catalogs accept only current schema 5 records with complete provenance, capability grants, content identity, and inventory. Older catalogs and package layouts are rejected without migration or rewrite. `Unknown` remains valid explicit provenance for current unmanaged packages, and those packages can adopt a Registry source through the normal source-adoption operation.
 
 SDK-backed targets contain distinct versioned capability ids. SDK-baseline tokens
 are removed. Every Runtime target additionally requires `rpc.v1`,
-`execution-runtime.v1` and `worker-protocol.v1`. Missing, malformed, mismatched or
+`execution-runtime.v1` and `worker-protocol.v2`. Missing, malformed, mismatched or
 unsupported metadata is rejected before target code runs.
 
 Developer packages own their release versions and dependency ranges. Current Node
-templates select `>=1.0.0 <2.0.0`; generation resolves the project's SDK rather than
+templates select `>=1.1.0 <2.0.0`; generation resolves the project's SDK rather than
 stamping the tooling process's SDK. Platform catalog releases are also independent:
 new selections default to stable `>=1.0.0`, explicit ranges are supported, restore
 preserves exact pins and update preserves the reviewed range unless overridden.
@@ -362,7 +362,7 @@ Current SDK capabilities are:
 | `callbacks.v1` | generic callback sessions |
 | `auth.v1` | auth status/disconnect integration |
 | `theming.v1` | semantic Sunder theme keys |
-| `worker-protocol.v1` | mandatory isolated Runtime worker lifecycle and canonical RPC V1 identities |
+| `worker-protocol.v2` | mandatory isolated Runtime worker lifecycle and canonical RPC V1 identities |
 
 `Sunder.Package.Build` infers target requirements from type/member/property/event `SunderSdkCapability` metadata annotations in the actual resolved `Sunder.Sdk*` assemblies. It scans the target assembly and authored project-reference outputs, including compiler-generated async/iterator/lambda bodies, but does not classify arbitrary copy-local dependencies as package-authored code. It resolves constant assembly-qualified reflection declarations, detects Sunder resources in source/compiled Avalonia XAML, and closes capability dependencies such as `auth.v1` requiring `callbacks.v1`. Stack provider registration and client-only use of `StackContributorRpcClient` both infer `stacks.rpc.v1`. Inference is fail-closed: unreadable metadata, unresolved IL tokens, or unclassified dynamic SDK access produce diagnostics rather than an incomplete requirement set.
 
@@ -372,7 +372,7 @@ App implementation: its exact load-permit admission checks the authenticated App
 implemented observation capabilities before package code loads. Older App requests
 omit this additive metadata and are refused for targets requiring the additions;
 ordinary older targets retain their original request shape. These capabilities are not
-implemented by Worker V1 or Node/web targets. Reading only the original development
+implemented by Worker V2 or Node/web targets. Reading only the original development
 status members does not infer the member-gated revision capability. See
 [App observations](package-development/APP-DEVELOPMENT-SESSIONS.md).
 

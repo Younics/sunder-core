@@ -30,7 +30,7 @@ The package standard is language-, framework-, and build-tool neutral. Sunder cu
 
 | Preset | Canonical target |
 | --- | --- |
-| Framework-dependent .NET Worker Runtime | exact-RID `runtime` / `worker` using `Sunder.Sdk.Worker` and `sunder.worker.v1` |
+| Framework-dependent .NET Worker Runtime | exact-RID `runtime` / `worker` using `Sunder.Sdk.Worker` and `sunder.worker.v2` |
 | Avalonia App | `app` / `avalonia` |
 | Node worker Runtime | exact-RID `runtime` / `worker` target records using a shared CommonJS module and the bound Node 24 execution runtime |
 | Static web App | `app` / `web`; framework-agnostic, with React/Vite as one template |
@@ -81,7 +81,7 @@ Neither token acquisition nor rendering grants permission or performs discovery.
 
 ### Advanced .NET Worker Protocol
 
-Every Manifest V1 Runtime target uses Worker V1. Canonical service tooling generates
+Every Manifest V1 Runtime target uses Worker V2. Canonical service tooling generates
 its bootstrap; the following is the underlying explicit Worker composition API:
 
 ```csharp
@@ -89,12 +89,12 @@ await SunderWorker.RunAsync(
     context => new SunderWorkerOptions(providers));
 ```
 
-Using the context-configured `SunderWorker.RunAsync` overload causes `Sunder.Package.Build` to infer the exact `worker-protocol.v1` target
-capability; the Host then selects `sunder.worker.v1` before launch. Use only the V1 surfaces documented in
-[Sunder Worker Protocol V1](SUNDER-WORKER-PROTOCOL-V1.md). C# authoring must declare one exact-RID
+Using the context-configured `SunderWorker.RunAsync` overload causes `Sunder.Package.Build` to infer the exact `worker-protocol.v2` target
+capability; the Host then selects `sunder.worker.v2` before launch. Use only the V1 surfaces documented in
+[Sunder Worker Protocol V2](SUNDER-WORKER-PROTOCOL-V2.md). C# authoring must declare one exact-RID
 `worker` target per framework-dependent module leaf. `dotnet`, `process`, Worker V3, and generic Runtime RIDs are invalid.
 
-The Node SDK uses Worker V1 and strict keyed RPC descriptor V1 beneath ordinary
+The Node SDK uses Worker V2 and strict keyed RPC descriptor V1 beneath ordinary
 service authoring. `@younics/sunder-package-tool` emits thin CommonJS modules whose exact-RID
 target records bind `sunder.runtime.node` 24.x and `sunder.node-worker-module.v1`;
 Node executable bytes remain in separately trusted execution-runtime artifacts.
@@ -103,7 +103,7 @@ Its surface remains intentionally narrower than the .NET SDK family.
 ## Architecture In One Minute
 
 - One universal archive carries package-wide metadata, shared content, and exact App/Runtime RID targets.
-- Runtime target code always runs as an exact-RID Worker V1 child process. Runtime roles own persistent package data, headless work, settings schemas, auth handlers, and RPC providers.
+- Runtime target code always runs as an exact-RID Worker V2 child process. Runtime roles own persistent package data, headless work, settings schemas, auth handlers, and RPC providers.
 - App target code runs separately in `Sunder.App` and owns Avalonia or web views and shell-facing behavior.
 - Each selected App target receives its own module activation and each Runtime target receives its own supervised worker-process activation.
 - App talks to its own Runtime role through owner RPC; objects and local paths never cross the process boundary.
@@ -119,4 +119,4 @@ Its surface remains intentionally narrower than the .NET SDK family.
 
 ## Drift Protection
 
-The repository's [compiled quickstart package](../languages/csharp/dotnet/samples/Sunder.Package.Quickstart/) exercises a Worker V1 managed module, owner RPC, generated bindings, state, settings, logging, an Avalonia App module, navigation, warmup, and theme APIs used by these guides. It is part of `Sunder.Core.slnx`, so the normal CI build compiles its exact current-RID Worker leaf and composed App/Runtime package directly from the canonical project. Template CI separately generates, builds, and packs universal six-RID Worker, Avalonia, Stack, and package-dependency variants; Node CI covers Worker/web leaves, six RID-neutral module target records, and universal package validation through the .NET inspector.
+The repository's [compiled quickstart package](../languages/csharp/dotnet/samples/Sunder.Package.Quickstart/) exercises a Worker V2 managed module, owner RPC, generated bindings, state, settings, logging, an Avalonia App module, navigation, warmup, and theme APIs used by these guides. It is part of `Sunder.Core.slnx`, so the normal CI build compiles its exact current-RID Worker leaf and composed App/Runtime package directly from the canonical project. Template CI separately generates, builds, and packs universal six-RID Worker, Avalonia, Stack, and package-dependency variants; Node CI covers Worker/web leaves, six RID-neutral module target records, and universal package validation through the .NET inspector.

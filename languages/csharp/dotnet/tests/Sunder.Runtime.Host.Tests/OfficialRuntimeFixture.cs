@@ -179,7 +179,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
                 "core.v1",
                 "execution-runtime.v1",
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
             ],
             ExecutionRuntime = new SunderPackageExecutionRuntimeManifest
             {
@@ -514,7 +514,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
               environmentNames: Object.keys(process.env),
               processorArchitecture: process.env.PROCESSOR_ARCHITECTURE ?? null
             };
-            fs.writeFileSync(path.join(temp, 'v1-environment.json'), JSON.stringify(status));
+            fs.writeFileSync(path.join(temp, 'v2-environment.json'), JSON.stringify(status));
             write({ type: 'worker.activated', sessionGeneration: message.sessionGeneration });
           } else if (message.type === 'host.shutdown') {
             write({ type: 'worker.shutdown-ack', shutdownId: message.shutdownId });

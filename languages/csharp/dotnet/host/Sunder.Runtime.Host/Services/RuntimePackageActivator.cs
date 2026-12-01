@@ -56,7 +56,7 @@ internal sealed class RuntimePackageActivator(
             if (packageSessionState is null)
             {
                 throw new InvalidOperationException(
-                    $"Package '{package.PackageId}' V1 worker Runtime target requires active-session authority.");
+                    $"Package '{package.PackageId}' V2 worker Runtime target requires active-session authority.");
             }
             var activationId = Guid.NewGuid();
             await rpcBroker.RequirePackagePolicyAsync(package, cancellationToken).ConfigureAwait(false);

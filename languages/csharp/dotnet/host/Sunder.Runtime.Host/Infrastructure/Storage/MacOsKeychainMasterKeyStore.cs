@@ -7,7 +7,7 @@ internal sealed class MacOsKeychainMasterKeyStore : IExternalMasterKeyStore
     private const string SecurityPath = "/usr/bin/security";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
 
-    internal const string Service = RuntimeV1StateDescriptor.MacOsMasterKeyService;
+    internal const string Service = RuntimeStateDescriptor.MacOsMasterKeyService;
 
     private readonly ICredentialCommandRunner _commandRunner;
     private readonly string _securityPath;

@@ -66,7 +66,7 @@ source already contains a contributor. See [platform imports](PLATFORM-CONTRACT-
 Mark the partial contributor class with
 `[SunderServiceProvider(typeof(IPackageStackContributor), ProviderId = "my.company.package.stack")]`
 from `Sunder.Sdk.Services`.
-Register its generated provider from Worker V1:
+Register its generated provider from Worker V2:
 
 ```csharp
 var contributor = new MyStackContributor();

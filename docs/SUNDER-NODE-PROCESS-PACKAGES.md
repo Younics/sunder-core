@@ -20,7 +20,7 @@ These are authoring presets, not a closed package model. The canonical format pe
 
 | Package | Included subset |
 | --- | --- |
-| `@younics/sunder-sdk` | `defineService`, source-typed semantic options, managed `context.api(token)`, Worker V1 package APIs and advanced descriptor/wire APIs. Browser ownership is in `/browser`; the optional `/react` adapter supplies `ApiProvider`/`useApi`. |
+| `@younics/sunder-sdk` | `defineService`, source-typed semantic options, managed `context.api(token)`, Worker V2 package APIs and advanced descriptor/wire APIs. Browser ownership is in `/browser`; the optional `/react` adapter supplies `ApiProvider`/`useApi`. |
 | `@younics/sunder-package-tool` | TS/checked-JS service analysis, generated `#sunder/api` runtime/types, public lifecycle and exact imports, development output, exact-RID Worker/web leaves, managed smoke and package aggregation. |
 | `@younics/create-sunder-package` | `node` and `react-node` presets in TS or genuine JS/JSX. |
 
@@ -144,7 +144,7 @@ The Host projects only the selected exact-RID package target, validates every pa
 
 ## Worker Protocol
 
-Runtime and Worker use exact wire identity `sunder.worker.v1`. Stdin/stdout carry strict UTF-8 JSON with Content-Length framing. Stdout is protocol-only; stderr is bounded diagnostic logging. Protocol limits cover headers, frames, JSON depth, outstanding calls, remembered IDs, write queues, stream queues, startup, activation acknowledgement, cancellation drain, and shutdown.
+Runtime and Worker use exact wire identity `sunder.worker.v2`. Stdin/stdout carry strict UTF-8 JSON with Content-Length framing. Stdout is protocol-only; stderr is bounded diagnostic logging. Protocol limits cover headers, frames, JSON depth, outstanding calls, remembered IDs, write queues, stream queues, startup, activation acknowledgement, cancellation drain, and shutdown.
 
 The Host challenges the Worker with exact package, activation, session, generation, and protocol identity. The ready response must bind that challenge and advertise exactly the providers declared in the package manifest. Host-to-Worker unary and server-stream calls use strict keyed RPC descriptor V1. Worker-to-Host calls are stamped by the Host with the activation's caller identity; caller identity supplied by Worker code is rejected.
 

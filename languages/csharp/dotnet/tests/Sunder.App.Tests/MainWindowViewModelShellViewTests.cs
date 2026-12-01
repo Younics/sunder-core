@@ -500,7 +500,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public Task HotbarSelection_PreparesEagerlyRetainedViewBeforeCommittingActivationAndNavigation() => HeadlessAppCollection.Session.Dispatch(async () =>
+    public Task HotbarSelection_PreparesEagerlyRetainedViewBeforeCommittingActivationAndNavigation() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -574,7 +574,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.False(harness.ViewModel.RightTopPanel.HasHostedView);
         Assert.Same(retainedView, harness.ViewModel.RightTopPanel.GetRetainedView("agent.workspaces"));
         await navigationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    }, default);
+    });
 
     [Fact]
     public async Task PreparedRetainedSideView_ReactivatesAfterDeferredPreparation()
@@ -615,7 +615,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public Task RapidSamePlacementSwitch_OnlyLatestViewAttachesAndNavigates() => HeadlessAppCollection.Session.Dispatch(async () =>
+    public Task RapidSamePlacementSwitch_OnlyLatestViewAttachesAndNavigates() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageViewHostService = CreateRegisteredPackageViewHostService(
@@ -652,7 +652,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.Contains(
             harness.ViewModel.RightTopPanel.HostedViews,
             view => view.ViewId == "agent.workspaces" && !view.IsActive);
-    }, default);
+    });
 
     [Fact]
     public async Task SamePlacementSupersession_CancelsPriorRequestBeforeLatestWorkStarts()
@@ -902,7 +902,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public Task DeferredPresentation_OnlyLatestRequestNavigatesWithItsParameters() => HeadlessAppCollection.Session.Dispatch(async () =>
+    public Task DeferredPresentation_OnlyLatestRequestNavigatesWithItsParameters() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -953,7 +953,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.True(await latestOpen.WaitAsync(TimeSpan.FromSeconds(2)));
         await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("latest", probe.Context?.Parameters["request"]);
-    }, default);
+    });
 
     [Fact]
     public async Task ClosePackageViewPanelAsync_ClosesPanelWithoutRemovingHotbarItem()
@@ -1127,7 +1127,7 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public Task ReloadPackageViewAsync_DoesNotSupersedeLaterParameterizedOpen() => HeadlessAppCollection.Session.Dispatch(async () =>
+    public Task ReloadPackageViewAsync_DoesNotSupersedeLaterParameterizedOpen() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var probe = new InitialNavigationProbe();
@@ -1173,7 +1173,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.False(await reload.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.True(await latestOpen.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal("latest", probe.Context?.Parameters["request"]);
-    }, default);
+    });
 
     [Fact]
     public void GetMainMenuItems_IncludesCommandGlyphsAndHotbarState()
@@ -1599,8 +1599,10 @@ public sealed partial class MainWindowViewModelShellViewTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ApplyPackageLifecycleSnapshotAsync_StabilizesSelectedCandidateBeforeVisibleCommit(bool acceptsNavigation)
+    public Task ApplyPackageLifecycleSnapshotAsync_StabilizesSelectedCandidateBeforeVisibleCommit(bool acceptsNavigation)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
+        var uiThreadId = Environment.CurrentManagedThreadId;
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
         var navigationGatePath = Path.Combine(rootPath, "navigation-gate");
@@ -1610,13 +1612,15 @@ public sealed partial class MainWindowViewModelShellViewTests
             PackageSourceKind.Dev,
             packageSourceFolder
         );
-        var packageViewHostService = CreatePackageViewHostService();
+        var dispatcher = AvaloniaUiDispatcher.Instance;
+        var packageViewHostService = CreatePackageViewHostService(dispatcher);
         await packageViewHostService.ApplyPackageDeltaAsync([package], [firstSource]);
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: dispatcher
         );
         var originalBoundary = Assert.IsType<HostedPackageViewBoundary>(
             harness.ViewModel.MiddlePanel.HostedView
@@ -1638,11 +1642,12 @@ public sealed partial class MainWindowViewModelShellViewTests
             packageSourceFolder
         );
 
-        var apply = harness.ViewModel.ApplyPackageLifecycleSnapshotAsync(
+        // A snapshot may arrive off-thread; both generations' controls still belong to the shell.
+        var apply = Task.Run(() => harness.ViewModel.ApplyPackageLifecycleSnapshotAsync(
             CreateRuntimeSnapshot([package], [replacementSource], generation: 2),
             [replacementSource],
             ["agent"]
-        );
+        ));
         try
         {
             await WaitForConditionAsync(() => File.Exists(navigationGatePath + ".started"));
@@ -1679,6 +1684,8 @@ public sealed partial class MainWindowViewModelShellViewTests
             Assert.NotSame(originalBoundary, replacementBoundary);
             Assert.NotSame(originalView, replacementBoundary.HostedView);
             var replacement = Assert.IsAssignableFrom<Control>(replacementBoundary.HostedView);
+            Assert.Equal(uiThreadId, replacement.GetType()
+                .GetProperty(nameof(ShellLifecycleThreadAffinedPackageView.OwnerThreadId))!.GetValue(replacement));
             Assert.Equal(true, replacement.GetType().GetProperty(nameof(ShellLifecyclePreparedChatView.Presented))!.GetValue(replacement));
             Assert.True(
                 Assert.IsType<bool>(
@@ -1688,12 +1695,14 @@ public sealed partial class MainWindowViewModelShellViewTests
                         ?.GetValue(originalView)
                 )
             );
+            Assert.Equal(uiThreadId, originalView.GetType()
+                .GetProperty(nameof(ShellLifecycleThreadAffinedPackageView.DisposeThreadId))!.GetValue(originalView));
         }
         finally
         {
             File.WriteAllText(navigationGatePath + ".release", string.Empty);
         }
-    }
+    });
 
     [Fact]
     public async Task ApplyPackageLifecycleSnapshotAsync_CancellationDuringAuxiliaryRefreshPreservesCommittedShellSuccess()
@@ -3064,7 +3073,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             onSelect
         );
 
-    private static PackageViewHostService CreatePackageViewHostService() =>
+    private static PackageViewHostService CreatePackageViewHostService(IUiDispatcher? uiDispatcher = null) =>
         TestAppPackageHost.Create(
             new AppPackageViewRegistry(),
             [],
@@ -3072,7 +3081,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             [],
             sessionFolder: null,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: new ImmediateUiDispatcher()
+            uiDispatcher: uiDispatcher ?? new ImmediateUiDispatcher()
         );
 
     private static PackageViewHostService CreateRegisteredPackageViewHostService(
@@ -3204,7 +3213,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         RuntimePackageSnapshot? runtimeSnapshot = null,
         IReadOnlyList<PackageUiSnapshotDescriptor>? packageSources = null,
         bool preserveStateForRestart = false
-    ) : IDisposable
+    ) : IDisposable, IAsyncDisposable
     {
         public MainWindowViewModel ViewModel { get; } = viewModel;
 
@@ -3216,10 +3225,15 @@ public sealed partial class MainWindowViewModelShellViewTests
 
         public TestPackageViewStagingSurface StagingSurface { get; } = stagingSurface;
 
-        public void Dispose()
+        public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        public async ValueTask DisposeAsync()
         {
             ViewModel.Dispose();
-            packageViewHostService?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (packageViewHostService is not null)
+            {
+                await packageViewHostService.DisposeAsync().ConfigureAwait(false);
+            }
             try
             {
                 if (!preserveStateForRestart && Directory.Exists(rootPath))

@@ -22,7 +22,7 @@ export async function exerciseOwnedWorker(root: string, dev = false, contractVer
   const workspace = resolve(root, "workspace");
   await mkdir(temporary, { recursive: true }); await mkdir(workspace, { recursive: true });
   const child = spawn(process.execPath, [runtimeModule ?? resolve(target, "payload/runtime", dev ? "shared" : currentRid(), "bin/worker.cjs")], {
-    env: { SUNDER_WORKER_PROTOCOL: "sunder.worker.v1", SUNDER_PACKAGE_ID: manifest.id, SUNDER_PACKAGE_VERSION: manifest.version,
+    env: { SUNDER_WORKER_PROTOCOL: "sunder.worker.v2", SUNDER_PACKAGE_ID: manifest.id, SUNDER_PACKAGE_VERSION: manifest.version,
       SUNDER_ACTIVATION_ID: identity.activationId, SUNDER_SESSION_ID: identity.sessionId, SUNDER_PACKAGE_CONTENT_ROOT: target, SUNDER_WORKER_TEMP_ROOT: temporary },
     stdio: "pipe",
   });
@@ -50,7 +50,7 @@ export async function exerciseOwnedWorker(root: string, dev = false, contractVer
     serviceId: scaffold ? "messages" : "echo", methodId, request, context: { callerPackageId: manifest.id, callerPackageVersion: manifest.version, deadlineUtc: formatUtcTimestamp(new Date(Date.now() + 30_000)), callDepth: 1,
       provider: { ...identity, sessionId: undefined, ...providers[0], activationEpoch: 1, sessionGeneration: 1, endpointReference: "rpc1_owned", catalogRevision: 1, state: "active", faultCode: null } } } as JsonValue);
   try {
-    send({ type: "host.hello", protocol: "sunder.worker.v1", protocolVersion: 1, challenge: "owned", ...identity, providers,
+    send({ type: "host.hello", protocol: "sunder.worker.v2", protocolVersion: 2, challenge: "owned", ...identity, providers,
       resourceProfile: profile, resourceProfileHash: createHash("sha256").update(JSON.stringify(profile)).digest("hex") });
     const ready = await next();
     assert.equal(ready.type, "worker.ready", stderr);

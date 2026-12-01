@@ -414,7 +414,7 @@ public sealed class RuntimeRpcRequiredProviderTests
             else Assert.Empty(status.Retirements);
             Assert.Equal(source.PackageId, Assert.Single(status.LoadedPackages).PackageId);
             var persistedPath = Directory.EnumerateFiles(Path.Combine(policy.Paths.RootPath,
-                Sunder.Runtime.LocalState.RuntimeV1StateDescriptor.AppPolicySessionsDirectory), "*.json").Single();
+                Sunder.Runtime.LocalState.RuntimeStateDescriptor.AppPolicySessionsDirectory), "*.json").Single();
             var record = JsonSerializer.Deserialize<AppPolicySessionFile>(File.ReadAllText(persistedPath),
                 new JsonSerializerOptions(RegistryActivePolicyClient.Json) { IncludeFields = true })!;
             Assert.Null(record.Cause);

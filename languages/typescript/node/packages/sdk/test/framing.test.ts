@@ -9,7 +9,7 @@ import {
   encodeFrame,
   hasCanonicalNonNegativeIntegerToken,
 } from "../src/framing";
-import { workerV1ConformanceCorpus } from "./worker-v1-conformance-corpus";
+import { workerV2ConformanceCorpus } from "./worker-v2-conformance-corpus";
 
 test("Content-Length framing round trips across adversarial chunk boundaries", () => {
   const frame = encodeFrame({ type: "worker.result", id: "a", value: { text: "snowman \u2603" } });
@@ -64,7 +64,7 @@ test("framing rejects excessive JSON depth and partial terminal frames", () => {
 });
 
 test("framing preserves the shared safe-integer token spellings", () => {
-  for (const fixture of workerV1ConformanceCorpus.safeIntegerTokens) {
+  for (const fixture of workerV2ConformanceCorpus.safeIntegerTokens) {
     const body = Buffer.from(`{"value":${fixture.token}}`, "utf8");
     const frame = Buffer.concat([
       Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"),
@@ -263,7 +263,7 @@ interface TransportVector {
 }
 
 async function verifySharedTransportVectors(mutateFirstExpectation: boolean): Promise<void> {
-  const path = resolve(__dirname, "../../../../../../../specs/worker/v1/conformance/transport-vectors.json");
+  const path = resolve(__dirname, "../../../../../../../specs/worker/v2/conformance/transport-vectors.json");
   const corpus = JSON.parse(await readFile(path, "utf8")) as {
     readonly formatVersion: number;
     readonly vectors: readonly TransportVector[];

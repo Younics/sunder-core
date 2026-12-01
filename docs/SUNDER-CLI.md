@@ -94,13 +94,13 @@ Show Host and Runtime status. This remains useful while Runtime is stopped:
 sunder runtime status
 ```
 
-Deliberately drain the Runtime and delete validated Runtime V1 state:
+Deliberately drain the Runtime and delete validated Runtime V2 state:
 
 ```powershell
 sunder runtime reset --yes
 ```
 
-Reset is rejected without `--yes`. It acquires a one-time authenticated challenge from the default local Host. The Host durably stops Runtime, retains lifecycle ownership while it holds the exclusive state lease, validates the exact V1 root identity, and operates only on fixed V1 categories. It never scans legacy roots. The response contains bounded category summaries; the durable receipt contains detailed paths. Partial reset results retain schema/key metadata and are safe to retry.
+Reset is rejected without `--yes`. It acquires a one-time authenticated challenge from the default local Host. The Host durably stops Runtime, retains lifecycle ownership while it holds the exclusive state lease, validates the exact V2 root identity, and operates only on fixed reset categories. It never scans legacy roots. The response contains bounded category summaries; the durable receipt contains detailed paths. Partial reset results retain schema/key metadata and are safe to retry.
 
 Manage official .NET/Node runtimes used by package Workers:
 
@@ -160,7 +160,7 @@ sunder package install younics.ai.agent --tag beta
 sunder package install younics.ai.agent --version 2.0.0
 ```
 
-The CLI sends the user's exact/tag selection to Runtime rather than resolving installable artifacts itself. Runtime adds its bounded Manifest V1 and Worker V1 compatibility profile, including the complete supported Worker capability set and current exact RID, to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
+The CLI sends the user's exact/tag selection to Runtime rather than resolving installable artifacts itself. Runtime adds its bounded Manifest V1 and Worker V2 compatibility profile, including the complete supported Worker capability set and current exact RID, to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
 
 Install a local archive, with explicit downgrade/reinstall consent when needed:
 
@@ -212,7 +212,7 @@ sunder package uninstall younics.ai.agent --yes
 sunder package uninstall younics.ai.agent --yes --cascade
 ```
 
-Exactly one of `--dry-run` and `--yes` is required. If dependents must also be removed, apply is rejected without `--cascade`. Runtime binds apply to a confirmation token for the displayed package set/reload impact, rejects a stale plan, and retains package data in V1.
+Exactly one of `--dry-run` and `--yes` is required. If dependents must also be removed, apply is rejected without `--cascade`. Runtime binds apply to a confirmation token for the displayed package set/reload impact, rejects a stale plan, and retains package data.
 
 Inspect and change only configuration fields declared by the package schema:
 

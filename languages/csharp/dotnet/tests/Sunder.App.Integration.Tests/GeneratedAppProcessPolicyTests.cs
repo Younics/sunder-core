@@ -121,7 +121,7 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
                 new AppPolicyProcessController(), NullLogger<AppProcessPolicySessions>.Instance);
             await recovery.InitializeAsync(default);
             Assert.Empty(recovery.CapturePolicySubjects());
-            Assert.Empty(Directory.EnumerateFiles(Path.Combine(policy.Paths.RootPath, RuntimeV1StateDescriptor.AppPolicySessionsDirectory), "*.json"));
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory), "*.json"));
         }
         finally
         {

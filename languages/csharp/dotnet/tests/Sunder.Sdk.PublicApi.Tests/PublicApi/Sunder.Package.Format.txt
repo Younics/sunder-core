@@ -228,6 +228,7 @@ type public static class Sunder.Package.Format.SunderPackageFormat
   field public const System.String SharedPayloadRoot = "payload/shared/"
   field public const System.String SubscribeContractAction = "subscribe"
   field public const System.String WebTargetKind = "web"
+  field public const System.String WorkerProtocolV2Capability = "worker-protocol.v2"
   field public const System.String WorkerTargetKind = "worker"
   property System.Collections.Generic.IReadOnlyList<System.String> SupportedRuntimeIdentifiers { public static get; }
   method public static System.Boolean IsAllowedArchivePath(System.String path)

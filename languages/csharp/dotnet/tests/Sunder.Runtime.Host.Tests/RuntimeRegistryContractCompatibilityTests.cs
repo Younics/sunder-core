@@ -85,7 +85,7 @@ public sealed class RuntimeRegistryContractCompatibilityTests
                     "lib/Test.Worker.dll",
                     "net10.0",
                     "1.1.0",
-                    ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"],
+                    ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
                     [],
                     new RegistryExecutionRuntimeRequirement(
                         SunderPackageFormat.DotNetExecutionRuntimeId,
@@ -173,12 +173,12 @@ public sealed class RuntimeRegistryContractCompatibilityTests
         Assert.Equal([SunderPackageFormat.CurrentManifestVersion], profile.ManifestVersions);
         Assert.Equal(SunderPackageFormat.WorkerTargetKind, profile.Kind);
         Assert.Equal(
-            SunderSdkCompatibilityProfile.WorkerV1CapabilityClassification
+            SunderSdkCompatibilityProfile.WorkerV2CapabilityClassification
                 .Where(static capability => capability.Value)
                 .Select(static capability => capability.Key)
                 .Order(StringComparer.Ordinal),
             profile.HostCapabilities);
-        Assert.Contains(SunderWorkerProtocol.V1Capability, profile.HostCapabilities);
+        Assert.Contains(SunderWorkerProtocol.V2Capability, profile.HostCapabilities);
         Assert.Equal([1], profile.SdkMajors);
         Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), compatibility.Rid);
     }

@@ -514,7 +514,7 @@ internal sealed partial class ProcessRuntimeWorker
                                               || !PackageStorageValidation.IsValidValue(key)))
                 {
                     throw new InvalidOperationException(
-                        "The package physical-key snapshot exceeds Worker V1 migration bounds.");
+                        "The package physical-key snapshot exceeds Worker V2 migration bounds.");
                 }
                 QueueEnvelope(new
                 {

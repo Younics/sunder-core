@@ -63,7 +63,7 @@ public sealed partial class OfficialProcessRuntimeTests(
             var package = fixture.CreatePackage(
                 kind,
                 kind == SyntheticRuntimeKind.DotNet ? "official.dotnet.recipe" : "official.node.recipe",
-                "v1-environment");
+                "v2-environment");
             var activated = await fixture.CreateWorkerAsync(package);
             try
             {
@@ -111,7 +111,7 @@ public sealed partial class OfficialProcessRuntimeTests(
                 await ActivateAsync(activated);
                 using var status = await WaitForWorkerStatusAsync(
                     activated.Worker,
-                    "v1-environment.json");
+                    "v2-environment.json");
                 var statusRoot = status.RootElement;
                 WorkerEnvironmentAssertions.AssertObservedChild(statusRoot);
                 Assert.Equal(Path.GetFullPath(package.ShadowFolder), statusRoot.GetProperty("contentRoot").GetString());

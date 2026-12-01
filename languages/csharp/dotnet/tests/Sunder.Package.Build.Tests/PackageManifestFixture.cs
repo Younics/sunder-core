@@ -67,7 +67,7 @@ internal static class PackageManifestFixture
         task.PublishSingleFile = false;
         task.PublishTrimmed = false;
         task.SdkCapabilities = task.SdkCapabilities
-            .Append(new MSBuildTaskItem("worker-protocol.v1"))
+            .Append(new MSBuildTaskItem("worker-protocol.v2"))
             .ToArray();
     }
 

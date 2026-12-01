@@ -72,7 +72,7 @@ dotnet msbuild .\MyPackage\MyPackage.csproj -t:PackSunderPackage -p:Configuratio
 sunder dev package validate .\MyPackage\bin\Release\net10.0\MyPackage.1.0.0.sunderpkg
 ```
 
-Runtime authoring is Worker-only. The canonical V1 package model uses module entry points launched by exact bound execution runtimes. The TypeScript preset emits a thin CommonJS Worker V1 module bound to the separately trusted Node 24 runtime. Avalonia and framework-agnostic web App modules remain role-isolated, in-process extensions of `Sunder.App`, with React/Vite as one web template. The package format is not tied to those presets, and future worker toolchains can participate when they emit the canonical archive and use a Host-supported target, protocol, and module ABI.
+Runtime authoring is Worker-only. The canonical V1 package model uses module entry points launched by exact bound execution runtimes. The TypeScript preset emits a thin CommonJS Worker V2 module bound to the separately trusted Node 24 runtime. Avalonia and framework-agnostic web App modules remain role-isolated, in-process extensions of `Sunder.App`, with React/Vite as one web template. The package format is not tied to those presets, and future worker toolchains can participate when they emit the canonical archive and use a Host-supported target, protocol, and module ABI.
 
 ## Architecture
 

@@ -129,7 +129,7 @@ internal sealed class AgentCurrentInputs
 
     internal void ValidatePackageInventory(JsonElement actual)
     {
-        Require(actual.GetProperty("schemaVersion").GetInt32() == 1 && actual.GetProperty("releaseVersion").GetString() == Expected.PackageVersion,
+        Require(actual.GetProperty("schemaVersion").GetInt32() == 1 && actual.GetProperty("releaseVersion").GetString() == PackageVersionFor(AgentId),
             "Observed current package inventory version differs.");
         var packages = actual.GetProperty("packages").EnumerateArray().ToArray();
         SameSet(packages.Select(p => p.GetProperty("packageId").GetString()!), Packages.Select(p => p.PackageId), "current package inventory");

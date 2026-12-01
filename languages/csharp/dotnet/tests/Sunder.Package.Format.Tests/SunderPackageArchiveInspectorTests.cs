@@ -531,7 +531,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 capability,
                 "execution-runtime.v1",
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
             ]);
         var archivePath = CreatePackageArchive(
             root,
@@ -548,11 +548,11 @@ public sealed partial class SunderPackageArchiveInspectorTests
     [Theory]
     [InlineData("execution-runtime.v1")]
     [InlineData("rpc.v1")]
-    [InlineData("worker-protocol.v1")]
+    [InlineData("worker-protocol.v2")]
     public async Task ExtractAndValidateAsync_RejectsWorkerMissingMandatoryCapability(string capability)
     {
         var root = CreateTempDirectory();
-        var capabilities = new[] { "core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1" }
+        var capabilities = new[] { "core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2" }
             .Where(value => !string.Equals(value, capability, StringComparison.Ordinal))
             .ToArray();
         var target = CreateTarget(
@@ -581,7 +581,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
     {
         var root = CreateTempDirectory();
         var target = CreateTarget("runtime", "linux-x64", "worker", "bin/worker", sdkVersion: "1.0.0",
-            requiredHostCapabilities: ["core.v1", "execution-runtime.v1", "rpc.v1", "sdk-baseline-1-1.v1", "worker-protocol.v1"]);
+            requiredHostCapabilities: ["core.v1", "execution-runtime.v1", "rpc.v1", "sdk-baseline-1-1.v1", "worker-protocol.v2"]);
         var archivePath = CreatePackageArchive(
             root,
             CreateManifest([target]),
@@ -638,7 +638,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 "core.v1",
                 "execution-runtime.v1",
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
                 capability,
             ]);
         var archivePath = CreatePackageArchive(
@@ -2375,7 +2375,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 : null,
             AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
             RequiredHostCapabilities = requiredHostCapabilities ?? (role == SunderPackageFormat.RuntimeHostRole
-                ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v1"]
+                ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"]
                 : [kind == "web" ? "web-bridge.v1" : "app-bridge.v1", "core.v1"]),
             ExecutionRuntime = role == SunderPackageFormat.RuntimeHostRole && includeExecutionRuntime
                 ? executionRuntime ?? (targetFramework == "net10.0"

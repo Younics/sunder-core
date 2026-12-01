@@ -30,10 +30,10 @@ public sealed class PrimaryPackageIntegrationTests
             "dotnet",
             "tests",
             "Sunder.Package.Build.TestFixtures",
-            "WorkerV1Executable");
-        var project = Path.Combine(fixtureDirectory, "WorkerV1Executable.csproj");
+            "WorkerV2Executable");
+        var project = Path.Combine(fixtureDirectory, "WorkerV2Executable.csproj");
         var sharedRoot = Path.Combine(fixtureDirectory, "bin", ResolveConfiguration(), "net10.0", RuntimeInformation.RuntimeIdentifier);
-        var sharedFiles = new[] { "WorkerV1Executable.runtimeconfig.json", "WorkerV1Executable.deps.json" }
+        var sharedFiles = new[] { "WorkerV2Executable.runtimeconfig.json", "WorkerV2Executable.deps.json" }
             .ToDictionary(name => Path.Combine(sharedRoot, name), name => File.ReadAllBytes(Path.Combine(sharedRoot, name)));
         // Build and Clean must never consume the test project's shared fixture outputs.
         var configuration = "PrimaryIntegration-" + Guid.NewGuid().ToString("N");
@@ -102,8 +102,8 @@ public sealed class PrimaryPackageIntegrationTests
                 path.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith(".mdb", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(universalPaths, static path =>
-                path.EndsWith("/WorkerV1Executable", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith("/WorkerV1Executable.exe", StringComparison.OrdinalIgnoreCase));
+                path.EndsWith("/WorkerV2Executable", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/WorkerV2Executable.exe", StringComparison.OrdinalIgnoreCase));
             foreach (var target in universalValidation.Manifest.Targets!)
             {
                 var key = new SunderPackageTargetKey(target!.Role!, target.Rid!);
@@ -114,9 +114,9 @@ public sealed class PrimaryPackageIntegrationTests
                 var logicalPaths = projection.Files
                     .Select(static file => file.LogicalPath.ToString())
                     .ToHashSet(StringComparer.Ordinal);
-                Assert.Contains("lib/WorkerV1Executable.dll", logicalPaths);
-                Assert.Contains("lib/WorkerV1Executable.runtimeconfig.json", logicalPaths);
-                Assert.Contains("lib/WorkerV1Executable.deps.json", logicalPaths);
+                Assert.Contains("lib/WorkerV2Executable.dll", logicalPaths);
+                Assert.Contains("lib/WorkerV2Executable.runtimeconfig.json", logicalPaths);
+                Assert.Contains("lib/WorkerV2Executable.deps.json", logicalPaths);
                 Assert.Contains("lib/Sunder.Sdk.Worker.dll", logicalPaths);
                 Assert.Contains("lib/Microsoft.Extensions.DependencyInjection.Abstractions.dll", logicalPaths);
                 Assert.Contains("lib/Microsoft.Extensions.Logging.Abstractions.dll", logicalPaths);

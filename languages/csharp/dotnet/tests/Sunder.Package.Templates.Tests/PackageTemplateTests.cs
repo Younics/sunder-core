@@ -489,7 +489,7 @@ public sealed partial class PackageTemplateTests
                         if (target.GetProperty("role").GetString() == "runtime")
                         {
                             Assert.Equal("worker", target.GetProperty("kind").GetString());
-                            Assert.Contains("worker-protocol.v1", capabilities);
+                            Assert.Contains("worker-protocol.v2", capabilities);
                             Assert.DoesNotContain("worker-protocol.v3", capabilities);
                             Assert.DoesNotContain(capabilities, value => value!.StartsWith("sdk-baseline-", StringComparison.Ordinal));
                         }
@@ -858,7 +858,7 @@ public sealed partial class PackageTemplateTests
                 "execution-runtime.v1",
                 "packaging.v1",
                 "rpc.v1",
-                "worker-protocol.v1",
+                "worker-protocol.v2",
             ],
             "app" when shapeName == "AvaloniaNoDefaultView" =>
             [

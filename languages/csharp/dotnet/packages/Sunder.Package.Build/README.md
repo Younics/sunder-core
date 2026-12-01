@@ -27,13 +27,13 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.1.0">
+<Project Sdk="Sunder.Package.Build/1.2.0">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.0.2" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
   </ItemGroup>
 </Project>
 ```

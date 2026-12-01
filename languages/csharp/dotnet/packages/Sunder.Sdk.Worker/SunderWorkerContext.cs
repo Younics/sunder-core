@@ -5,9 +5,9 @@ using Sunder.Sdk.Rpc;
 
 namespace Sunder.Sdk.Worker;
 
-/// <summary>Provides Host-mediated services for one V1 worker activation.</summary>
+/// <summary>Provides Host-mediated services for one V2 worker activation.</summary>
 [SunderSdkCapability(SunderSdkCapabilities.RpcV1)]
-[SunderSdkCapability(SunderWorkerCapabilities.ProtocolV1)]
+[SunderSdkCapability(SunderWorkerCapabilities.ProtocolV2)]
 public sealed class SunderWorkerContext : IPackageContext
 {
     internal SunderWorkerContext(Internal.WorkerRpcClient client)

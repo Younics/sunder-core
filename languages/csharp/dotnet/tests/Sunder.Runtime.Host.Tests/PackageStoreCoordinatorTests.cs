@@ -331,7 +331,7 @@ public sealed class PackageStoreCoordinatorTests
 
         var stage = Assert.IsType<PackageStorePreparedStage>(preparation.Stage);
         var journal = ReadJournal(fixture.Paths, stage.StageId);
-        Assert.Equal(4, journal.SchemaVersion);
+        Assert.Equal(5, journal.SchemaVersion);
         Assert.Equal(PackageStoreCutoverPhase.Prepared, journal.CutoverPhase);
         Assert.Equal(PackageStoreTransactionPhase.Prepared, journal.Phase);
         Assert.False(journal.RequiresRuntimePublication);
@@ -445,7 +445,6 @@ public sealed class PackageStoreCoordinatorTests
         Assert.Equal(PackageStoreTransactionPhase.CleanupPending, ReadJournal(fixture.Paths, stageId).Phase);
         await coordinator.AdvanceCutoverPhaseAsync(stageId, PackageStoreCutoverPhase.GenerationCommitAcknowledged);
         await coordinator.AdvanceCutoverPhaseAsync(stageId, PackageStoreCutoverPhase.OldGenerationStopped);
-        await coordinator.PrepareStorageActivationAsync(stageId, ["test.package"]);
         await File.WriteAllTextAsync(statePath, "published");
 
         Assert.Empty(await coordinator.CompleteCutoverAsync(stageId));
@@ -453,7 +452,6 @@ public sealed class PackageStoreCoordinatorTests
         var completed = ReadJournal(fixture.Paths, stageId);
         Assert.Equal(PackageStoreCutoverPhase.Completed, completed.CutoverPhase);
         Assert.Equal(PackageStoreTransactionPhase.CleanupPending, completed.Phase);
-        Assert.Empty(completed.StorageSnapshots);
         Assert.Equal("published", await File.ReadAllTextAsync(statePath));
 
         var laterArchive = CreatePackageArchive(fixture.Root, "test.later", "1.0.0");
@@ -496,7 +494,7 @@ public sealed class PackageStoreCoordinatorTests
     }
 
     [Fact]
-    public async Task DurableStorageSnapshots_RestorePackageDataBeforeRecoveredActivation()
+    public async Task DurableInstallRecoveryPreservesOwnedPackageWrites()
     {
         var fixture = await CreateFixtureAsync();
         var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0");
@@ -533,11 +531,6 @@ public sealed class PackageStoreCoordinatorTests
         await File.WriteAllTextAsync(Path.Combine(dataPath, "state.json"), "before-state");
         await File.WriteAllTextAsync(Path.Combine(workspacePath, "workspace.txt"), "before-workspace");
         await File.WriteAllTextAsync(Path.Combine(filesPath, "package-file.txt"), "before-file");
-        await fixture.Coordinator.PrepareStorageActivationAsync(stageId, ["test.package", "dev.overlay"]);
-        var storageSnapshots = ReadJournal(fixture.Paths, stageId).StorageSnapshots;
-        Assert.Equal(3, storageSnapshots.Count);
-        Assert.All(storageSnapshots, snapshot => Assert.Equal("test.package", snapshot.PackageId));
-
         await File.WriteAllTextAsync(Path.Combine(dataPath, "state.json"), "after-state");
         await File.WriteAllTextAsync(Path.Combine(dataPath, "created.json"), "created");
         await File.WriteAllTextAsync(Path.Combine(workspacePath, "workspace.txt"), "after-workspace");
@@ -546,50 +539,14 @@ public sealed class PackageStoreCoordinatorTests
         var recovery = CreateCoordinator(fixture.Paths, fixture.Store);
         await recovery.InitializeAsync();
 
-        Assert.Equal("before-state", await File.ReadAllTextAsync(Path.Combine(dataPath, "state.json")));
-        Assert.False(File.Exists(Path.Combine(dataPath, "created.json")));
+        Assert.Equal("after-state", await File.ReadAllTextAsync(Path.Combine(dataPath, "state.json")));
+        Assert.True(File.Exists(Path.Combine(dataPath, "created.json")));
         Assert.Equal(
-            "before-workspace",
+            "after-workspace",
             await File.ReadAllTextAsync(Path.Combine(workspacePath, "workspace.txt")));
-        Assert.Equal("before-file", await File.ReadAllTextAsync(Path.Combine(filesPath, "package-file.txt")));
-        Assert.Empty(ReadJournal(fixture.Paths, stageId).StorageSnapshots);
+        Assert.Equal("after-file", await File.ReadAllTextAsync(Path.Combine(filesPath, "package-file.txt")));
         Assert.Empty(await recovery.CompleteRecoveredCutoversAsync(CancellationToken.None));
         Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.TransactionRootPath));
-    }
-
-    [Fact]
-    public async Task Recovery_RejectsStorageSnapshotTargetNotBoundToDesiredPackageDirectory()
-    {
-        var fixture = await CreateFixtureAsync();
-        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0");
-        var preparation = await fixture.Coordinator.PrepareStageAsync([
-            new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive),
-        ]);
-        var stageId = Assert.IsType<string>(preparation.Stage?.StageId);
-        var transactionDirectory = Path.Combine(fixture.Paths.TransactionRootPath, stageId);
-        var journalPath = Path.Combine(transactionDirectory, "journal.json");
-        var journal = ReadJournal(fixture.Paths, stageId) with
-        {
-            StorageSnapshots =
-            [
-                new PackageStoreStorageSnapshot(
-                    "test.package",
-                    PackageStoreStorageSnapshotKind.Data,
-                    fixture.Paths.PackageDataRootPath,
-                    Path.Combine(transactionDirectory, "storage", "0000"),
-                    Existed: false),
-            ],
-        };
-        Directory.CreateDirectory(fixture.Paths.PackageDataRootPath);
-        var sentinel = Path.Combine(fixture.Paths.PackageDataRootPath, "sentinel.txt");
-        await File.WriteAllTextAsync(sentinel, "preserve");
-        await PackageStoreTransactionManager.WriteJournalAsync(journalPath, journal);
-
-        await Assert.ThrowsAsync<InvalidDataException>(
-            () => CreateCoordinator(fixture.Paths, fixture.Store).InitializeAsync());
-
-        Assert.Equal("preserve", await File.ReadAllTextAsync(sentinel));
-        Assert.True(File.Exists(journalPath));
     }
 
     [UnixTheory]
@@ -1128,8 +1085,7 @@ public sealed class PackageStoreCoordinatorTests
                 null,
                 outsidePath,
                 null,
-                Path.Combine(paths.TombstoneRootPath, "unsafe"))],
-            StorageSnapshots: []);
+                Path.Combine(paths.TombstoneRootPath, "unsafe"))]);
         await DurableJsonDocument.WriteAsync(
             Path.Combine(transactionDirectory, "journal.json"),
             journal,
@@ -1142,7 +1098,7 @@ public sealed class PackageStoreCoordinatorTests
     }
 
     [Fact]
-    public async Task Recovery_WhenUnjournaledActivationBackupsExist_FailsClosedAndPreservesEvidence()
+    public async Task Recovery_DoesNotInspectOrRemovePrivatePackageData()
     {
         var root = CreateTempDirectory();
         var paths = new RuntimePackagePaths(Path.Combine(root, "store"));
@@ -1154,14 +1110,8 @@ public sealed class PackageStoreCoordinatorTests
         await File.WriteAllTextAsync(Path.Combine(workspaceBackup, "workspace.txt"), "preserve-workspace");
         await File.WriteAllTextAsync(Path.Combine(filesBackup, "files.txt"), "preserve-files");
 
-        var failure = await Assert.ThrowsAsync<PackageStorageActivationRecoveryException>(
-            () => CreateCoordinator(paths, new InstalledPackageStore(paths)).InitializeAsync());
+        await CreateCoordinator(paths, new InstalledPackageStore(paths)).InitializeAsync();
 
-        Assert.Contains("unjournaled storage activation backup", failure.Message, StringComparison.Ordinal);
-        var diagnostic = RuntimeStartupDiagnosticReporter.CreateDiagnostic(failure);
-        Assert.Equal(PackageStorageActivationRecoveryException.Code, diagnostic.Code);
-        Assert.Contains("test.package", diagnostic.Message, StringComparison.Ordinal);
-        Assert.Contains("Explicit storage recovery", diagnostic.Message, StringComparison.Ordinal);
         Assert.Equal("preserve-workspace", await File.ReadAllTextAsync(Path.Combine(workspaceBackup, "workspace.txt")));
         Assert.Equal("preserve-files", await File.ReadAllTextAsync(Path.Combine(filesBackup, "files.txt")));
     }
@@ -1176,7 +1126,7 @@ public sealed class PackageStoreCoordinatorTests
         Directory.CreateDirectory(transactionDirectory);
         await File.WriteAllTextAsync(Path.Combine(transactionDirectory, "journal.json"), $$"""
             {
-              "SchemaVersion": 4,
+              "SchemaVersion": {{PackageStoreTransactionManager.JournalSchemaVersion}},
               "TransactionId": "{{transactionId}}",
               "CutoverPhase": 0,
               "RequiresRuntimePublication": false,
@@ -1184,7 +1134,6 @@ public sealed class PackageStoreCoordinatorTests
               "PreviousPackages": [],
               "DesiredPackages": [],
               "Actions": [],
-              "StorageSnapshots": [],
               "RuntimePolicyUpdates": []
             }
             """);

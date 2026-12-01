@@ -3,16 +3,16 @@ using Sunder.Sdk.Worker.Internal;
 
 namespace Sunder.Sdk.Worker;
 
-/// <summary>Runs a standalone .NET worker over the canonical Sunder Worker V1 process protocol.</summary>
+/// <summary>Runs a standalone .NET worker over the canonical Sunder Worker V2 process protocol.</summary>
 public static class SunderWorker
 {
     private const int MaximumDiagnosticCharacters = 4096;
     private static readonly object DiagnosticGate = new();
 
-    /// <summary>Configures and runs a canonical Worker V1 activation until the Host shuts it down.</summary>
+    /// <summary>Configures and runs a canonical Worker V2 activation until the Host shuts it down.</summary>
     /// <remarks>Configuration runs once before the immutable contribution catalog is advertised. Standard output is reserved exclusively for worker protocol frames.</remarks>
     [SunderSdkCapability(SunderSdkCapabilities.RpcV1)]
-    [SunderSdkCapability(SunderWorkerCapabilities.ProtocolV1)]
+    [SunderSdkCapability(SunderWorkerCapabilities.ProtocolV2)]
     public static async Task RunAsync(
         Func<SunderWorkerContext, SunderWorkerOptions> configure,
         CancellationToken cancellationToken = default)
@@ -68,7 +68,7 @@ public static class SunderWorker
             {
                 var context = new SunderWorkerContext(client);
                 var options = configure(context)
-                              ?? throw new InvalidOperationException("Worker V1 configuration returned null options.");
+                              ?? throw new InvalidOperationException("Worker V2 configuration returned null options.");
                 return WorkerRuntimeConfiguration.FromOptions(options, context);
             },
             input,

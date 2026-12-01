@@ -14,7 +14,7 @@ import {
 import { formatUtcTimestamp } from "../src/timestamp";
 import type { JsonValue, WorkerResourceProfile } from "../src/types";
 import { SUNDER_WORKER_LIMITS } from "../src/types";
-import { workerV1ConformanceCorpus } from "./worker-v1-conformance-corpus";
+import { workerV2ConformanceCorpus } from "./worker-v2-conformance-corpus";
 
 const packageIdentity = {
   packageId: "example.package",
@@ -22,7 +22,7 @@ const packageIdentity = {
   activationId: "a".repeat(32),
   sessionId: "b".repeat(32),
 };
-const semanticVersionBoundary = workerV1ConformanceCorpus.semanticVersionBoundary;
+const semanticVersionBoundary = workerV2ConformanceCorpus.semanticVersionBoundary;
 const maximumSemanticVersion = semanticVersionBoundary.prefix
   + semanticVersionBoundary.suffixCharacter.repeat(semanticVersionBoundary.acceptedSuffixLength);
 const overlongSemanticVersion = semanticVersionBoundary.prefix
@@ -44,11 +44,11 @@ const minimumResourceProfile = {
   contentReferenceBytes: 1024 * 1024,
 } as const;
 
-test("Node worker executes the shared Worker V1 conformance corpus", async () => {
-  const corpus = workerV1ConformanceCorpus;
+test("Node worker executes the shared Worker V2 conformance corpus", async () => {
+  const corpus = workerV2ConformanceCorpus;
   assert.equal(corpus.formatVersion, 1);
-  assert.equal(corpus.protocol.identity, "sunder.worker.v1");
-  assert.equal(corpus.protocol.version, 1);
+  assert.equal(corpus.protocol.identity, "sunder.worker.v2");
+  assert.equal(corpus.protocol.version, 2);
   assert.deepEqual(Object.keys(corpus.categories), [
     "shutdown-order",
     "framing",
@@ -630,19 +630,19 @@ test("worker requires the exact closed effective resource profile hash", async (
 });
 
 test("worker rejects every invalid shared safe-integer token spelling", async () => {
-  for (const fixture of workerV1ConformanceCorpus.safeIntegerTokens.filter((item) => !item.valid)) {
+  for (const fixture of workerV2ConformanceCorpus.safeIntegerTokens.filter((item) => !item.valid)) {
     const worker = startWorker();
     try {
       const hello = JSON.stringify({
         type: "host.hello",
-        protocol: "sunder.worker.v1",
-        protocolVersion: 1,
+        protocol: "sunder.worker.v2",
+        protocolVersion: 2,
         challenge: "safe-integer-token",
         ...packageIdentity,
         providers: [provider],
         resourceProfile: minimumResourceProfile,
         resourceProfileHash: computeWorkerResourceProfileHash(minimumResourceProfile),
-      }).replace('"protocolVersion":1', `"protocolVersion":${fixture.token}`);
+      }).replace('"protocolVersion":2', `"protocolVersion":${fixture.token}`);
       sendRaw(worker, hello);
       assert.equal(await exitCode(worker.child), 70, fixture.name);
     } finally {
@@ -1395,7 +1395,7 @@ test("only declared domain errors cross the provider boundary", async (context) 
     assert.deepEqual(await declared.messages.next(), {
       type: "worker.error",
       id: "declared",
-      error: workerV1ConformanceCorpus.rpc.domainFault.error,
+      error: workerV2ConformanceCorpus.rpc.domainFault.error,
     });
     send(declared, { type: "host.shutdown", shutdownId: "declared-stop", reason: "test" });
     assert.equal((await declared.messages.next()).type, "worker.shutdown-ack");
@@ -1919,7 +1919,7 @@ function startWorker(
   const child = spawn(process.execPath, [fixture], {
     stdio: ["pipe", "pipe", "pipe"],
     env: {
-      SUNDER_WORKER_PROTOCOL: "sunder.worker.v1",
+      SUNDER_WORKER_PROTOCOL: "sunder.worker.v2",
       SUNDER_PACKAGE_ID: packageIdentity.packageId,
       SUNDER_PACKAGE_VERSION: packageVersion,
       SUNDER_ACTIVATION_ID: packageIdentity.activationId,
@@ -2008,8 +2008,8 @@ function sendHello(
 ): void {
   send(worker, {
     type: "host.hello",
-    protocol: "sunder.worker.v1",
-    protocolVersion: 1,
+    protocol: "sunder.worker.v2",
+    protocolVersion: 2,
     challenge,
     ...packageIdentity,
     packageVersion: worker.packageVersion,
@@ -2167,7 +2167,7 @@ function object(value: JsonValue | undefined): Readonly<Record<string, JsonValue
 function assertEnvelopePropertySet(envelope: Readonly<Record<string, JsonValue>>): void {
   const type = envelope.type;
   if (typeof type !== "string") assert.fail("Worker envelope type must be a string.");
-  const expected = workerV1ConformanceCorpus.envelopePropertySets[type];
+  const expected = workerV2ConformanceCorpus.envelopePropertySets[type];
   assert.ok(expected !== undefined, `Shared corpus has no property set for '${type}'.`);
   assert.deepEqual(Object.keys(envelope).sort(), [...expected].sort(), `${type} property set changed`);
 }

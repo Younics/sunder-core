@@ -9,9 +9,9 @@ namespace Sunder.Runtime.Host.Services;
 
 internal static class SunderWorkerProtocol
 {
-    public const string V1Capability = "worker-protocol.v1";
-    public const string Name = "sunder.worker.v1";
-    public const int Version = 1;
+    public const string V2Capability = Sunder.Package.Format.SunderPackageFormat.WorkerProtocolV2Capability;
+    public const string Name = "sunder.worker.v2";
+    public const int Version = 2;
     public const long MaximumSafeInteger = 9_007_199_254_740_991;
     public const int EnvelopeReserveBytes = 64 * 1024;
 

@@ -10,7 +10,7 @@ namespace Sunder.Sdk.Worker;
 /// for owned cleanup, including candidates that never activate. Types also implementing
 /// <see cref="ISunderWorkerLifecycleService"/> are activated once through that interface.
 /// </remarks>
-[SunderSdkCapability(SunderWorkerCapabilities.ProtocolV1)]
+[SunderSdkCapability(SunderWorkerCapabilities.ProtocolV2)]
 public interface ISunderWorkerActivationService
 {
     /// <summary>Starts work that must be ready before this Worker advertises publication readiness.</summary>

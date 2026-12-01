@@ -7,7 +7,7 @@ namespace Sunder.Package.Hosting;
 
 public static class PackageHostCompatibility
 {
-    private const string WorkerProtocolV1 = "worker-protocol.v1";
+    private const string WorkerProtocolV2 = "worker-protocol.v2";
     private static readonly HashSet<string> SupportedCapabilities = new(StringComparer.Ordinal)
     {
         SunderSdkCapabilities.DevelopmentToolchainV1,
@@ -52,9 +52,9 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.AuthV1,
         SunderSdkCapabilities.ThemingV1,
         SunderPackageFormat.ExecutionRuntimeV1Capability,
-        WorkerProtocolV1,
+        WorkerProtocolV2,
     };
-    private static readonly IReadOnlyDictionary<string, bool> WorkerV1Capabilities =
+    private static readonly IReadOnlyDictionary<string, bool> WorkerV2Capabilities =
         new Dictionary<string, bool>(StringComparer.Ordinal)
         {
             [SunderSdkCapabilities.DevelopmentToolchainV1] = true,
@@ -99,11 +99,11 @@ public static class PackageHostCompatibility
             [SunderSdkCapabilities.AuthV1] = true,
             [SunderSdkCapabilities.ThemingV1] = false,
             [SunderPackageFormat.ExecutionRuntimeV1Capability] = true,
-            [WorkerProtocolV1] = true,
+            [WorkerProtocolV2] = true,
         };
 
-    public static IReadOnlyDictionary<string, bool> WorkerV1CapabilityClassification
-        => WorkerV1Capabilities;
+    public static IReadOnlyDictionary<string, bool> WorkerV2CapabilityClassification
+        => WorkerV2Capabilities;
 
     private static string Metadata(string name) => typeof(PackageHostCompatibility).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>().Single(value => value.Key == name).Value!;
@@ -111,10 +111,10 @@ public static class PackageHostCompatibility
     public static IReadOnlyList<PackageImplementationProfile> SupportedProfiles { get; } = Array.AsReadOnly<PackageImplementationProfile>(
     [
         new("runtime", "worker", new[] { 1 }.ToFrozenSet(),
-            WorkerV1Capabilities.Where(capability => capability.Value).Select(capability => capability.Key).ToFrozenSet(StringComparer.Ordinal),
+            WorkerV2Capabilities.Where(capability => capability.Value).Select(capability => capability.Key).ToFrozenSet(StringComparer.Ordinal),
             Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
         new("app", "avalonia", new[] { 1 }.ToFrozenSet(),
-            SupportedCapabilities.Except(new[] { WorkerProtocolV1, SunderPackageFormat.ExecutionRuntimeV1Capability,
+            SupportedCapabilities.Except(new[] { WorkerProtocolV2, SunderPackageFormat.ExecutionRuntimeV1Capability,
                 SunderSdkCapabilities.BackgroundServicesV1, SunderSdkCapabilities.RuntimeGenerationsV1, SunderSdkCapabilities.DockerEnvironmentV1 }, StringComparer.Ordinal)
                 .Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),

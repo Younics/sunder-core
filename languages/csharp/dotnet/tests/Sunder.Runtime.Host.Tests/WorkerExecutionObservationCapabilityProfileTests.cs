@@ -28,11 +28,11 @@ public sealed class WorkerExecutionObservationCapabilityProfileTests
         {
             Role = "runtime", Rid = "win-x64", Kind = SunderPackageFormat.WorkerTargetKind, EntryPoint = "Worker.dll",
             TargetFramework = "net10.0", SdkVersion = "1.0.0",
-            RequiredHostCapabilities = [SunderWorkerProtocol.V1Capability, capability],
+            RequiredHostCapabilities = [SunderWorkerProtocol.V2Capability, capability],
         };
         var error = Assert.Single(SunderSdkCompatibilityProfile.Validate("test.package", new("runtime", "win-x64"), worker));
         Assert.Contains("not implemented by 'runtime/worker'", error, StringComparison.Ordinal);
-        Assert.False(SunderSdkCompatibilityProfile.WorkerV1CapabilityClassification[capability]);
+        Assert.False(SunderSdkCompatibilityProfile.WorkerV2CapabilityClassification[capability]);
     }
 
     [Theory]

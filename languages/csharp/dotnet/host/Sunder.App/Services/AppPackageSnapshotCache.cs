@@ -46,7 +46,7 @@ internal sealed class AppPackageSnapshotCache
         _stagingRoot = Path.Combine(_cacheRoot, "staging");
         _quarantineRoot = Path.Combine(_cacheRoot, "quarantine");
         _projectionCache = new PackageProjectionCache(
-            runtimeStateRootPath ?? RuntimeLocalState.GetV1RootPath());
+            runtimeStateRootPath ?? RuntimeLocalState.GetRootPath());
         _hostInstanceId = hostInstanceId is { } instanceId && instanceId != Guid.Empty
             ? instanceId
             : AppProjectionProcessIdentity.HostInstanceId;

@@ -30,7 +30,7 @@ public sealed record PackageImplementationProfile(
         foreach (var capability in target.RequiredHostCapabilities ?? [])
             if (capability is null || !HostCapabilities.Contains(capability))
                 errors.Add($"Host capability '{capability}' is not implemented by '{Role}/{Kind}'.");
-        var protocol = Kind switch { "worker" => "worker-protocol.v1", "avalonia" => "app-bridge.v1", "web" => "web-bridge.v1", _ => null };
+        var protocol = Kind switch { "worker" => "worker-protocol.v2", "avalonia" => "app-bridge.v1", "web" => "web-bridge.v1", _ => null };
         if (protocol is not null && target.RequiredHostCapabilities?.Contains(protocol, StringComparer.Ordinal) != true)
             errors.Add($"The target must require '{protocol}'.");
         return errors;

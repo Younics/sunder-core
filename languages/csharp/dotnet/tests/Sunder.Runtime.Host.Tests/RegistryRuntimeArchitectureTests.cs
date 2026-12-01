@@ -1054,7 +1054,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 var profile = Assert.Single(body.Compatibility.Profiles, value => value.Role == "runtime");
                 Assert.Equal([SunderPackageFormat.CurrentManifestVersion], profile.ManifestVersions);
                 Assert.Equal("worker", profile.Kind);
-                Assert.Contains("worker-protocol.v1", profile.HostCapabilities);
+                Assert.Contains("worker-protocol.v2", profile.HostCapabilities);
                 Assert.Contains("rpc.v1", profile.HostCapabilities);
                 Assert.Equal([1], profile.SdkMajors);
                 Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), body.Compatibility.Rid);
@@ -1824,7 +1824,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
                     SunderSdkCapabilities.CoreV1,
                     SunderSdkCapabilities.DockerEnvironmentV1,
                     SunderSdkCapabilities.RpcV1,
-                    SunderWorkerProtocol.V1Capability,
+                    SunderWorkerProtocol.V2Capability,
                 ]);
             var handler = new DelegateHandler(request => request.Method == HttpMethod.Get
                 ? artifact.CreateResponse(request.RequestUri!)

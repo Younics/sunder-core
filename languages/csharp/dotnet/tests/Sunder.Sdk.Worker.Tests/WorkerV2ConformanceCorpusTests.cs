@@ -8,13 +8,13 @@ using Sunder.Sdk.Worker.Tests.TestSupport;
 
 namespace Sunder.Sdk.Worker.Tests;
 
-public sealed class WorkerV1ConformanceCorpusTests
+public sealed class WorkerV2ConformanceCorpusTests
 {
     [Fact]
-    public async Task DotNetWorker_ExecutesSharedWorkerV1Corpus()
+    public async Task DotNetWorker_ExecutesSharedWorkerV2Corpus()
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         var root = corpus.RootElement;
         Assert.Equal(1, root.GetProperty("formatVersion").GetInt32());
         Assert.Equal(WorkerProtocol.Name, root.GetProperty("protocol").GetProperty("identity").GetString());
@@ -381,7 +381,7 @@ public sealed class WorkerV1ConformanceCorpusTests
     public void SharedEnvelopePropertyOracle_RejectsSeededExtraProperty()
     {
         using var corpus = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(AppContext.BaseDirectory, "WorkerV1Conformance", "corpus.json")));
+            Path.Combine(AppContext.BaseDirectory, "WorkerV2Conformance", "corpus.json")));
         using var mutated = JsonDocument.Parse("""{"type":"worker.result","id":"one","value":null,"seeded":true}""");
 
         Assert.ThrowsAny<Exception>(() => AssertEnvelopePropertySet(

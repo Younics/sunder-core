@@ -15,8 +15,8 @@ export const messages = defineService({
   async data(request: Request, context: ServiceContext): Promise<Response> {
     context.signal.throwIfAborted();
     if (!workerState) throw new Error("Worker package state was not initialized.");
-    const key = "worker-v1.conformance.value";
-    const expected = "shared Worker V1 package data";
+    const key = "worker-v2.conformance.value";
+    const expected = "shared Worker V2 package data";
     await workerState.set(key, expected, { signal: context.signal });
     const value = await workerState.get(key, { signal: context.signal });
     await workerState.delete(key, { signal: context.signal });

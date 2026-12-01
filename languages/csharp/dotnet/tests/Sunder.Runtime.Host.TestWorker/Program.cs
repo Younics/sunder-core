@@ -195,16 +195,21 @@ else if (mode == "protocol-v3-mismatch")
     protocol = "sunder.worker.v3";
     protocolVersion = 3;
 }
+else if (mode == "protocol-v1-mismatch")
+{
+    protocol = "sunder.worker.v1";
+    protocolVersion = 1;
+}
 var settingsSchema = mode switch
 {
-    "v1-package-data" => CreateSettingsSchema(invalid: false),
-    "v1-invalid-settings-schema" => CreateSettingsSchema(invalid: true),
+    "v2-package-data" => CreateSettingsSchema(invalid: false),
+    "v2-invalid-settings-schema" => CreateSettingsSchema(invalid: true),
     _ => null,
 };
 object[] storageMigrations = mode is
-    "v1-skip-declared-migration"
-    or "v1-transaction-migration"
-    or "v1-transaction-migration-fail"
+    "v2-skip-declared-migration"
+    or "v2-transaction-migration"
+    or "v2-transaction-migration-fail"
     ?
     [
         new
@@ -239,7 +244,7 @@ var advertisedContributions = new Dictionary<string, object?>
 {
     ["settingsSchema"] = settingsSchema,
     ["storageMigrations"] = storageMigrations,
-    ["callbackHandlers"] = mode is "v1-callback-mismatch" or "v1-retained-recovery" ? new[] { "fixture.callback" } : Array.Empty<string>(),
+    ["callbackHandlers"] = mode is "v2-callback-mismatch" or "v2-retained-recovery" ? new[] { "fixture.callback" } : Array.Empty<string>(),
     ["authHandler"] = false,
     ["rpcProviders"] = hello.RootElement.GetProperty("providers"),
     ["candidateLifecycle"] = false,
@@ -265,14 +270,14 @@ await WriteFrameAsync(output, new
 (string Id, byte[] Body)? shutdownBufferedWorkerCall = null;
 string? shutdownBufferedWorkerCallScopeId = null;
 long committedSessionGeneration = 0;
-if (mode == "v1-ready-buffered-discover")
+if (mode == "v2-ready-buffered-discover")
 {
     shutdownBufferedWorkerCall = CreateShutdownBufferedWorkerCall(mode);
     await WriteFrameHeaderAsync(output, shutdownBufferedWorkerCall.Value.Body);
     await WriteStatusAsync($"{mode}.json", new { started = true });
 }
 
-if (mode == "v1-ready-logging")
+if (mode == "v2-ready-logging")
 {
     await WriteFrameAsync(output, new
     {
@@ -290,7 +295,7 @@ if (mode == "v1-ready-logging")
     using (await ReadExpectedHostResultAsync(input, "readyLog"))
     {
     }
-    await WriteStatusAsync("v1-ready-logging.json", new { accepted = true });
+    await WriteStatusAsync("v2-ready-logging.json", new { accepted = true });
 }
 
 while (true)
@@ -332,11 +337,11 @@ while (true)
     if (type == "host.prepare-storage-migrations")
     {
         if (mode is "migration-preparation-hang" or "migration-preparation-shutdown-hang") continue;
-        if (mode is "v1-migration-preparation-state" or "v1-recovery-candidate-package-data")
+        if (mode is "v2-migration-preparation-state" or "v2-recovery-candidate-package-data")
         {
             await RunMigrationPreparationStateReadAsync(input, output);
         }
-        else if (mode == "v1-migration-preparation-mutation")
+        else if (mode == "v2-migration-preparation-mutation")
         {
             await WriteFrameAsync(output, new
             {
@@ -355,7 +360,7 @@ while (true)
         });
         continue;
     }
-    if (type == "host.callback-start" && mode is "v1-callback-mismatch" or "v1-retained-recovery")
+    if (type == "host.callback-start" && mode is "v2-callback-mismatch" or "v2-retained-recovery")
     {
         var value = root.GetProperty("value");
         await WriteFrameAsync(output, new
@@ -366,16 +371,16 @@ while (true)
             sessionGeneration = root.GetProperty("sessionGeneration").GetInt64(),
             value = new
             {
-                packageId = mode == "v1-callback-mismatch" ? "wrong.package" : packageId,
+                packageId = mode == "v2-callback-mismatch" ? "wrong.package" : packageId,
                 callbackSessionId = value.GetProperty("callbackSessionId").GetString(),
                 flow = "browser",
                 launchUrl = "https://example.invalid/callback",
-                message = mode == "v1-callback-mismatch" ? "mismatched" : "started",
+                message = mode == "v2-callback-mismatch" ? "mismatched" : "started",
             },
         });
         continue;
     }
-    if (type == "host.callback-complete" && mode == "v1-retained-recovery")
+    if (type == "host.callback-complete" && mode == "v2-retained-recovery")
     {
         await WriteFrameAsync(output, new
         {
@@ -422,7 +427,7 @@ while (true)
                 await Task.Delay(25);
             }
         }
-        if (mode is "v1-transaction-migration" or "v1-transaction-migration-fail")
+        if (mode is "v2-transaction-migration" or "v2-transaction-migration-fail")
         {
             await ApplyExactMigrationAsync(
                 input,
@@ -438,7 +443,7 @@ while (true)
                 "legacy.secret.v1",
                 "secret.current.v1",
                 "transactionSecretMigration");
-            if (mode == "v1-transaction-migration-fail") return 42;
+            if (mode == "v2-transaction-migration-fail") return 42;
         }
         if (mode == "malformed-frame")
         {
@@ -478,7 +483,7 @@ while (true)
                     : null,
             });
         }
-        if (mode == "v1-retained-recovery")
+        if (mode == "v2-retained-recovery")
         {
             // Exercise package-owned work during initial and recovery activation,
             // before publication, with the exact new Worker birth identity.
@@ -501,7 +506,7 @@ while (true)
             {
             }
         }
-        if (mode == "v1-shutdown-buffered-scoped-discover")
+        if (mode == "v2-shutdown-buffered-scoped-discover")
         {
             await WriteFrameAsync(output, new
             {
@@ -522,10 +527,10 @@ while (true)
         });
         if (mode == "unknown-worker-cancel")
             await WriteFrameAsync(output, new { type = "worker.cancel", id = "never-admitted" });
-        if (mode is "v1-shutdown-buffered-get-provider"
-            or "v1-shutdown-buffered-discover"
-            or "v1-shutdown-buffered-scoped-discover"
-            or "v1-shutdown-buffered-invalid-discover")
+        if (mode is "v2-shutdown-buffered-get-provider"
+            or "v2-shutdown-buffered-discover"
+            or "v2-shutdown-buffered-scoped-discover"
+            or "v2-shutdown-buffered-invalid-discover")
         {
             shutdownBufferedWorkerCall = CreateShutdownBufferedWorkerCall(
                 mode,
@@ -534,7 +539,7 @@ while (true)
             await WriteStatusAsync($"{mode}.json", new { started = true });
             continue;
         }
-        if (mode == "v1-generation-fault")
+        if (mode == "v2-generation-fault")
         {
             await WriteFrameAsync(output, new
             {
@@ -546,9 +551,9 @@ while (true)
             });
             continue;
         }
-        if (mode == "v1-environment")
+        if (mode == "v2-environment")
         {
-            await WriteStatusAsync("v1-environment.json", new
+            await WriteStatusAsync("v2-environment.json", new
             {
                 contentRoot = Environment.GetEnvironmentVariable("SUNDER_PACKAGE_CONTENT_ROOT"),
                 temporaryRoot = Environment.GetEnvironmentVariable("SUNDER_WORKER_TEMP_ROOT"),
@@ -563,25 +568,25 @@ while (true)
             });
             continue;
         }
-        if (mode is "v1-scope-roundtrip" or "v1-scope-handle-limit")
+        if (mode is "v2-scope-roundtrip" or "v2-scope-handle-limit")
         {
-            await RunV1ScopeRoundTripAsync(
+            await RunV2ScopeRoundTripAsync(
                 input,
                 output,
-                testHandleLimit: mode == "v1-scope-handle-limit");
+                testHandleLimit: mode == "v2-scope-handle-limit");
             continue;
         }
-        if (mode is "v1-scope-leak" or "v1-scope-close-before-shutdown")
+        if (mode is "v2-scope-leak" or "v2-scope-close-before-shutdown")
         {
-            await RunV1LeakedScopeAsync(input, output, mode == "v1-scope-close-before-shutdown");
+            await RunV2LeakedScopeAsync(input, output, mode == "v2-scope-close-before-shutdown");
             continue;
         }
-        if (mode == "v1-scope-permission-denied")
+        if (mode == "v2-scope-permission-denied")
         {
-            await RunV1DeniedScopeAsync(input, output);
+            await RunV2DeniedScopeAsync(input, output);
             continue;
         }
-        if (mode == "v1-invariant-report")
+        if (mode == "v2-invariant-report")
         {
             await WriteFrameAsync(output, new
             {
@@ -591,37 +596,37 @@ while (true)
                 exceptionMessage = "sanitized invariant failure",
             });
             using var response = await ReadFrameAsync(input);
-            await WriteStatusAsync("v1-invariant-report.json", new
+            await WriteStatusAsync("v2-invariant-report.json", new
             {
                 responseType = response.RootElement.GetProperty("type").GetString(),
                 accepted = response.RootElement.TryGetProperty("value", out var value) && value.GetBoolean(),
             });
             continue;
         }
-        if (mode == "v1-package-data")
+        if (mode == "v2-package-data")
         {
-            await RunV1PackageDataAsync(input, output);
+            await RunV2PackageDataAsync(input, output);
             continue;
         }
-        if (mode == "v1-files-secrets")
+        if (mode == "v2-files-secrets")
         {
-            await RunV1FilesAndSecretsAsync(input, output);
+            await RunV2FilesAndSecretsAsync(input, output);
             continue;
         }
-        if (mode == "v1-logging")
+        if (mode == "v2-logging")
         {
-            await RunV1LoggingAsync(input, output);
+            await RunV2LoggingAsync(input, output);
             continue;
         }
-        if (mode is "v1-stale-package-data" or "v1-stale-malformed-payload" or "v1-recovery-candidate-package-data")
+        if (mode is "v2-stale-package-data" or "v2-stale-malformed-payload" or "v2-recovery-candidate-package-data")
         {
-            await RunV1StalePackageDataAsync(
+            await RunV2StalePackageDataAsync(
                 input,
                 output,
-                malformedPayload: mode == "v1-stale-malformed-payload");
+                malformedPayload: mode == "v2-stale-malformed-payload");
             continue;
         }
-        if (mode == "v1-oversized-inline")
+        if (mode == "v2-oversized-inline")
         {
             await WriteFrameAsync(output, new
             {
@@ -632,7 +637,7 @@ while (true)
             });
             continue;
         }
-        if (mode == "v1-shutdown-worker-call")
+        if (mode == "v2-shutdown-worker-call")
         {
             await WriteFrameAsync(output, new
             {
@@ -641,10 +646,10 @@ while (true)
                 afterRevision = 0,
                 afterSequence = 0,
             });
-            await WriteStatusAsync("v1-shutdown-worker-call.json", new { started = true });
+            await WriteStatusAsync("v2-shutdown-worker-call.json", new { started = true });
             continue;
         }
-        if (mode == "v1-unknown-scope")
+        if (mode == "v2-unknown-scope")
         {
             await WriteFrameAsync(output, new
             {
@@ -891,7 +896,7 @@ while (true)
             using var terminal = await ReadExpectedHostResultAsync(input, "lateCancel1");
             await WriteFrameAsync(output, new { type = "worker.cancel", id = "lateCancel1" });
         }
-        if (mode == "v1-publication-discovery")
+        if (mode == "v2-publication-discovery")
         {
             var callId = "publicationDiscovery" + id;
             await WriteFrameAsync(output, new
@@ -1057,7 +1062,7 @@ while (true)
         }
         else
         {
-            if (mode == "v1-provider-fault")
+            if (mode == "v2-provider-fault")
             {
                 const string secret = "provider-secret=must-never-persist";
                 var exception = new SecretBearingProviderException(secret);
@@ -1209,7 +1214,7 @@ while (true)
             }
             return 0;
         }
-        if (mode is "v1-generation-fault-on-shutdown" or "shutdown-final-generation-fault")
+        if (mode is "v2-generation-fault-on-shutdown" or "shutdown-final-generation-fault")
         {
             await WriteFrameAsync(output, new
             {
@@ -1240,7 +1245,7 @@ while (true)
                 return 67;
             }
         }
-        if (mode == "v1-malformed-shutdown-logging")
+        if (mode == "v2-malformed-shutdown-logging")
         {
             await WriteFrameAsync(output, new
             {
@@ -1263,7 +1268,7 @@ while (true)
             await Task.Delay(Timeout.InfiniteTimeSpan);
             return 0;
         }
-        if (mode is "v1-logging" or "v1-generation-fault" or "v1-generation-fault-on-shutdown")
+        if (mode is "v2-logging" or "v2-generation-fault" or "v2-generation-fault-on-shutdown")
         {
             await WriteFrameAsync(output, new
             {
@@ -1282,7 +1287,7 @@ while (true)
             {
             }
         }
-        if (mode is "v1-generation-fault" or "v1-generation-fault-on-shutdown") return 70;
+        if (mode is "v2-generation-fault" or "v2-generation-fault-on-shutdown") return 70;
         await WriteFrameAsync(output, new
         {
             type = "worker.shutdown-ack",
@@ -1312,7 +1317,7 @@ static bool TryGetGenerationCommitStartedPath(
            && string.Equals(File.ReadAllText(triggerPath).Trim(), packageVersion, StringComparison.Ordinal);
 }
 
-static async Task RunV1StalePackageDataAsync(
+static async Task RunV2StalePackageDataAsync(
     Stream input,
     Stream output,
     bool malformedPayload)
@@ -1347,7 +1352,7 @@ static async Task RunV1StalePackageDataAsync(
     });
     if (malformedPayload) return;
     using var response = await ReadFrameAsync(input);
-    await WriteStatusAsync("v1-stale-package-data.json", new
+    await WriteStatusAsync("v2-stale-package-data.json", new
     {
         kind = response.RootElement.GetProperty("error").GetProperty("kind").GetString(),
         code = response.RootElement.GetProperty("error").GetProperty("code").GetString(),
@@ -1355,7 +1360,7 @@ static async Task RunV1StalePackageDataAsync(
     });
 }
 
-static async Task RunV1FilesAndSecretsAsync(Stream input, Stream output)
+static async Task RunV2FilesAndSecretsAsync(Stream input, Stream output)
 {
     await WriteFrameAsync(output, new
     {
@@ -1472,7 +1477,7 @@ static async Task RunV1FilesAndSecretsAsync(Stream input, Stream output)
     {
     }
 
-    await WriteStatusAsync("v1-files-secrets.json", new
+    await WriteStatusAsync("v2-files-secrets.json", new
     {
         secretWasMissing,
         secretRoundTripped,
@@ -1481,7 +1486,7 @@ static async Task RunV1FilesAndSecretsAsync(Stream input, Stream output)
     });
 }
 
-static async Task RunV1LoggingAsync(Stream input, Stream output)
+static async Task RunV2LoggingAsync(Stream input, Stream output)
 {
     await WriteFrameAsync(output, new
     {
@@ -1536,7 +1541,7 @@ static async Task RunV1LoggingAsync(Stream input, Stream output)
         throw new InvalidDataException("Expected Host logging results.");
     }
 
-    await WriteStatusAsync("v1-logging.json", new { accepted = true });
+    await WriteStatusAsync("v2-logging.json", new { accepted = true });
 }
 
 static async Task ProbeAdmissionAsync(Stream input, Stream output, JsonElement invocation, bool malformed)
@@ -1669,7 +1674,7 @@ static async Task<bool> ReleaseWithSaturatedRpcLaneAsync(
     return !File.Exists(openedPath);
 }
 
-static async Task RunV1ScopeRoundTripAsync(
+static async Task RunV2ScopeRoundTripAsync(
     Stream input,
     Stream output,
     bool testHandleLimit)
@@ -1917,7 +1922,7 @@ static async Task RunV1ScopeRoundTripAsync(
 
     var statusPath = Path.Combine(
         dataPath,
-        testHandleLimit ? "v1-scope-handle-limit.json" : "v1-scope-roundtrip.json");
+        testHandleLimit ? "v2-scope-handle-limit.json" : "v2-scope-roundtrip.json");
     var pendingStatusPath = statusPath + ".pending";
     await File.WriteAllBytesAsync(
         pendingStatusPath,
@@ -1934,7 +1939,7 @@ static async Task RunV1ScopeRoundTripAsync(
     File.Move(pendingStatusPath, statusPath);
 }
 
-static async Task RunV1LeakedScopeAsync(Stream input, Stream output, bool closeBeforeShutdown)
+static async Task RunV2LeakedScopeAsync(Stream input, Stream output, bool closeBeforeShutdown)
 {
     await WriteFrameAsync(output, new
     {
@@ -1989,7 +1994,7 @@ static async Task RunV1LeakedScopeAsync(Stream input, Stream output, bool closeB
     }
     File.Delete(contentPath);
 
-    var statusPath = Path.Combine(dataPath, "v1-scope-leak.json");
+    var statusPath = Path.Combine(dataPath, "v2-scope-leak.json");
     var pendingStatusPath = statusPath + ".pending";
     await File.WriteAllBytesAsync(
         pendingStatusPath,
@@ -2013,7 +2018,7 @@ static async Task RunV1LeakedScopeAsync(Stream input, Stream output, bool closeB
     }
 }
 
-static async Task RunV1DeniedScopeAsync(Stream input, Stream output)
+static async Task RunV2DeniedScopeAsync(Stream input, Stream output)
 {
     await WriteFrameAsync(output, new
     {
@@ -2049,7 +2054,7 @@ static async Task RunV1DeniedScopeAsync(Stream input, Stream output)
     }
 
     var dataPath = WorkerTemporaryPath();
-    var statusPath = Path.Combine(dataPath, "v1-scope-permission-denied.json");
+    var statusPath = Path.Combine(dataPath, "v2-scope-permission-denied.json");
     var pendingStatusPath = statusPath + ".pending";
     await File.WriteAllBytesAsync(
         pendingStatusPath,
@@ -2101,7 +2106,7 @@ static object CreateSettingsSchema(bool invalid)
         },
     };
 
-static async Task RunV1PackageDataAsync(Stream input, Stream output)
+static async Task RunV2PackageDataAsync(Stream input, Stream output)
 {
     await WriteFrameAsync(output, new
     {
@@ -2277,7 +2282,7 @@ static async Task RunV1PackageDataAsync(Stream input, Stream output)
     var downloadReleased = !File.Exists(downloadPath);
 
     var dataPath = WorkerTemporaryPath();
-    var statusPath = Path.Combine(dataPath, "v1-package-data.json");
+    var statusPath = Path.Combine(dataPath, "v2-package-data.json");
     var pendingStatusPath = statusPath + ".pending";
     await File.WriteAllBytesAsync(
         pendingStatusPath,
@@ -2341,7 +2346,7 @@ static async Task RunMigrationPreparationStateReadAsync(Stream input, Stream out
             .ToArray();
     }
 
-    await WriteStatusAsync("v1-migration-preparation-state.json", new { stateValue, keys });
+    await WriteStatusAsync("v2-migration-preparation-state.json", new { stateValue, keys });
 }
 
 static async Task ApplyExactMigrationAsync(
@@ -2438,20 +2443,20 @@ static (string Id, byte[] Body) CreateShutdownBufferedWorkerCall(string mode, st
     const string id = "shutdownBufferedCall";
     object envelope = mode switch
     {
-        "v1-shutdown-buffered-get-provider" => new
+        "v2-shutdown-buffered-get-provider" => new
         {
             type = "worker.get-provider",
             id,
             endpointReference = "rpc1_exact_provider",
         },
-        "v1-shutdown-buffered-invalid-discover" => new
+        "v2-shutdown-buffered-invalid-discover" => new
         {
             type = "worker.discover",
             id,
             contractId = "example.rpc",
             unexpected = true,
         },
-        "v1-shutdown-buffered-scoped-discover" => new
+        "v2-shutdown-buffered-scoped-discover" => new
         {
             type = "worker.discover",
             id,

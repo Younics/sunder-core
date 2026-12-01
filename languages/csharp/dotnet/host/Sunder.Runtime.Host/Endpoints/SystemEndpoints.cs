@@ -77,7 +77,7 @@ internal static class SystemEndpoints
                 });
 
                 return Results.Ok(new RuntimeResetDrainResponse(
-                    RuntimeV1StateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
+                    RuntimeStateDescriptor.ResetCategories.Select(static category => category.Id).ToArray())
                 {
                     RuntimeStateRootPath = paths.RootPath,
                     RuntimeStateRootIdentity = RuntimeOwnedFileSystem.GetMutableDirectoryIdentity(paths.RootPath),

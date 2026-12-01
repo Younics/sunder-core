@@ -1,6 +1,6 @@
 namespace Sunder.Package.Format;
 
-/// <summary>Framework-dependent Worker V1 profiles. Recognition does not grant Host execution support.</summary>
+/// <summary>Framework-dependent Worker V2 profiles. Recognition does not grant Host execution support.</summary>
 internal static class DotNetWorkerProfile
 {
     /// <summary>Recognizes a canonical .NET Worker target and derives its single-major runtime range.</summary>

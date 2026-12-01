@@ -41,10 +41,10 @@ a sixth failure suspends recovery. Missing dependencies pause attempts. Disable,
 uninstall, update, session replacement and shutdown fence stale recovery work.
 Notifications and restart policy are Host-owned.
 
-Replacement cannot overlap uncertain cleanup. Storage rollback waits until Worker
-and RPC authority are inactive; unrecoverable rollback fences Runtime and requests
-supervised restart. Package lifecycle code must allow cancellation/draining before
-disposing services used by in-flight work.
+If the Host cannot prove that the previous writer stopped, it withholds the
+workspace from the replacement. A new owner opens the same workspace and recovers
+its own interrupted transactions. The Host does not copy or rewind package data.
+Lifecycle code must drain in-flight work before disposing the services it uses.
 
 ## Execution Runtime Management
 

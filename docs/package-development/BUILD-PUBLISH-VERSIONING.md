@@ -25,7 +25,7 @@ outputs are generated; service/view declarations are the authored inputs.
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.0.0" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
     <PackageReference Include="Sunder.Package.Build"
                       Version="1.0.0"
                       PrivateAssets="all" />
@@ -143,7 +143,7 @@ The [Sunder Package Standard](../SUNDER-PACKAGE-STANDARD.md) is the normative so
 
 ## Capability Inference
 
-Build tooling scans each C# target assembly and its authored project-reference outputs, including compiler-generated async, iterator, and lambda bodies. It reads capability annotations from the resolved `Sunder.Sdk*` assemblies, closes capability dependencies, and detects Sunder theme resources in source/compiled Avalonia XAML. Every Runtime target is also stamped with `rpc.v1` and must infer `worker-protocol.v1` plus the SDK-version-matched baseline.
+Build tooling scans each C# target assembly and its authored project-reference outputs, including compiler-generated async, iterator, and lambda bodies. It reads capability annotations from the resolved `Sunder.Sdk*` assemblies, closes capability dependencies, and detects Sunder theme resources in source/compiled Avalonia XAML. Every Runtime target is also stamped with `rpc.v1` and must infer `worker-protocol.v2` plus the SDK-version-matched baseline.
 
 Inference fails closed for unreadable metadata, unresolved IL, or unclassified dynamic/reflection access. For a genuine dynamic call site, declare the capability and acknowledge the exact diagnostic location:
 

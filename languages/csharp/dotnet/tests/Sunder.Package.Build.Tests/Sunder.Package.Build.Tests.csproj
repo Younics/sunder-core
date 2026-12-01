@@ -15,7 +15,7 @@
     <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\MissingSdkDependency\MissingSdkDependency.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\SourceReferencePackage\SourceReferencePackage.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\SourceReferenceSdk\SourceReferenceSdk.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\WorkerV1Executable\WorkerV1Executable.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Sunder.Package.Build.TestFixtures\WorkerV2Executable\WorkerV2Executable.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Update="..\Sunder.Package.Build.TestFixtures\**\*.csproj" OutputItemType="_ManifestFixtureTargetPath" />
   </ItemGroup>
 

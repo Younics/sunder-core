@@ -145,7 +145,7 @@ export function parseServiceReferenceLocator(input:unknown):ServiceReferenceLoca
     ||typeof item.endpoint!=="string"||!item.endpoint.trim()||item.endpoint.length>256)throw new TypeError("Invalid locator hash, activation, generation or endpoint.");
   return Object.freeze(Object.fromEntries(fields.map(key=>[key,item[key]]))) as unknown as ServiceReferenceLocator;
 }
-/** Worker V1 snapshots use N-format GUIDs; ordinary V1 values use canonical UUIDs. */
+/** Worker V2 snapshots use N-format GUIDs; ordinary V1 values use canonical UUIDs. */
 export function locatorFromProvider(provider:ApiProvider):ServiceReferenceLocator{
   const id=provider.activationId;const activationId=typeof id==="string"&&/^[0-9a-f]{32}$/u.test(id)?`${id.slice(0,8)}-${id.slice(8,12)}-${id.slice(12,16)}-${id.slice(16,20)}-${id.slice(20)}`:id;
   return parseServiceReferenceLocator({packageId:provider.packageId,packageVersion:provider.packageVersion,providerId:provider.providerId,contractId:provider.contractId,contractVersion:provider.contractVersion,
