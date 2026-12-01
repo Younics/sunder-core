@@ -729,14 +729,21 @@ public sealed partial class PackagesWindowViewModelTests
             sort => Assert.Equal(RegistrySearchSort.Stars, sort));
     }
 
-    [Fact]
-    public async Task ApplyLaunchRequestAsync_WhenPackageDetailsLink_SelectsExactMarketplacePackageWithoutInstalling()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyLaunchRequestAsync_WhenPackageDetailsLink_SelectsExactMarketplacePackageWithoutInstalling(bool pastFirstPage)
     {
+        const string id = "younics.ai.agent";
+        var higherRanked = Enumerable.Range(0, pastFirstPage ? PackagesMarketplaceCatalog.PageSize : 1)
+            .Select(index => CreateRegistryPackage($"{id}.extension{index}"));
         var registryClient = new FakeRegistryApiClient
         {
-            SearchResults = query => string.Equals(query, "younics.ai.agent", StringComparison.OrdinalIgnoreCase)
-                ? [CreateRegistryPackage("younics.ai.agent.tools.files"), CreateRegistryPackage("younics.ai.agent")]
+            SearchResults = query => query == id
+                ? [.. higherRanked, CreateRegistryPackage(id)]
                 : [],
+            Overview = pastFirstPage ? (packageId, _, _, _) => Task.FromResult<RegistryPackageDetails?>(
+                CreateRegistryPackageDetails(packageId, "1.0.0") with { DeviceCompatibility = new(null, "1.0.0") }) : null,
         };
         using var viewModel = CreateViewModel(
             new FakeRuntimeApiClient([]),
@@ -754,6 +761,8 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.Equal("younics.ai.agent", viewModel.SelectedMarketplacePackage?.PackageId);
         Assert.Collection(viewModel.Marketplace.Packages, package => Assert.Equal("younics.ai.agent", package.PackageId));
         Assert.True(viewModel.ShowMarketplaceInstallButton);
+        Assert.Equal(pastFirstPage, viewModel.SelectedMarketplacePackage!.HasNoCompatibleVersion);
+        Assert.Equal(!pastFirstPage, viewModel.CanInstallSelectedMarketplacePackage);
         Assert.Contains("Loaded younics.ai.agent", viewModel.Operations.StatusText, StringComparison.OrdinalIgnoreCase);
         Assert.Collection(registryClient.SearchQueries, query => Assert.Equal("younics.ai.agent", query));
         Assert.Equal(1, registryClient.OverviewCalls);

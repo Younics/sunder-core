@@ -139,7 +139,8 @@ public sealed partial class PackagesWindowViewModel
                 SelectedMarketplaceSortOption?.Sort ?? RegistrySearchSort.Downloads,
                 _installedPackages.Catalog,
                 item => SelectMarketplacePackageAsync(item),
-                cancellationToken);
+                cancellationToken,
+                exactPackageId: exactMatchOnly ? preferredPackageId : null);
             cancellationToken.ThrowIfCancellationRequested();
             if (_disposed || !IsMarketplaceMode || searchVersion != _marketplaceSearchVersion)
             {

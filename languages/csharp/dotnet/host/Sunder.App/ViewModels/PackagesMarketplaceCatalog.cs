@@ -21,7 +21,8 @@ internal sealed class PackagesMarketplaceCatalog(
         PackagesInstalledCatalog installedCatalog,
         Func<RegistryPackageSearchItemViewModel, Task> selectPackageAsync,
         CancellationToken cancellationToken,
-        int skip = 0)
+        int skip = 0,
+        string? exactPackageId = null)
     {
         if (!registryClientProvider.TryCreate(out var registryClient, out var errorMessage))
         {
@@ -32,6 +33,17 @@ internal sealed class PackagesMarketplaceCatalog(
         {
             var query = string.IsNullOrWhiteSpace(searchText) ? null : searchText.Trim();
             var packages = await registryClient.SearchAsync(query, skip, PageSize, sort, cancellationToken);
+            // An exact link can point past a full page of higher-ranked matches.
+            if (exactPackageId is not null && packages.Count == PageSize && !packages.Any(item => item.PackageId == exactPackageId))
+            {
+                var linked = await LoadOverviewAsync(registryClient, exactPackageId, null, cancellationToken);
+                if (linked is not null)
+                {
+                    packages = [new RegistryPackageSummary(linked.PackageId, linked.Name, linked.Summary, linked.LatestVersion,
+                        linked.IconUrl, linked.Versions.Any(row => row.Version == linked.LatestVersion && row.IsYanked),
+                        linked.CreatedAtUtc, linked.UpdatedAtUtc, linked.Stats, linked.Creator) { DeviceCompatibility = linked.DeviceCompatibility }];
+                }
+            }
             cancellationToken.ThrowIfCancellationRequested();
             lock (_overviews)
             {
