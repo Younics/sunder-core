@@ -1076,7 +1076,9 @@ public sealed partial class PackagesWindowViewModelTests
         view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
         await view.SearchMarketplaceCommand.ExecuteAsync(null);
         Assert.False(view.SelectedMarketplacePackage!.HasNoCompatibleVersion);
+        Assert.Equal("1.0.0", view.SelectedMarketplacePackage.RowStatus);
         Assert.False(view.SelectedMarketplaceVersion!.IsLatest);
+        Assert.Null(view.SelectedMarketplaceVersion.CompatibilityNote);
         await view.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
         Assert.Equal("1.0.0", executor.MarketplaceInstallVersion);
         Assert.Null(executor.MarketplaceInstallTag);

@@ -74,7 +74,7 @@ public sealed partial class RegistryPackageSearchItemViewModel : PackageIconItem
             if (HasNoCompatibleVersion) return IsInstalled ? $"{InstalledVersionText} · No compatible version" : "No compatible version";
             if (IsInstalled) return InstalledVersionText;
             if (IsYanked) return "Withdrawn";
-            return DeviceCompatibility?.RecommendedVersion is { } version ? $"{version} · Compatible" : $"{LatestVersionText} · Compatibility unknown";
+            return DeviceCompatibility?.RecommendedVersion ?? $"{LatestVersionText} · Compatibility unknown";
         }
     }
 
