@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Web;
 using Sunder.App.Services;
+using Sunder.Package.Hosting;
 using Sunder.Registry.Contracts;
 using Xunit;
 
@@ -35,7 +38,21 @@ public sealed class RegistryApiClientTests
         Assert.Collection(results, result => Assert.Equal("younics.ai.agent", result.PackageId));
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
-        Assert.Equal(new Uri("https://registry.example/api/v1/packages?skip=10&take=20&sort=downloads&thumbnails=true&query=agent%20package"), request.RequestUri);
+        Assert.Equal("https://registry.example/api/v1/packages", request.RequestUri!.GetLeftPart(UriPartial.Path));
+        var search = HttpUtility.ParseQueryString(request.RequestUri.Query);
+        Assert.Equal(("10", "20", "downloads", "true", "agent package"),
+            (search["skip"], search["take"], search["sort"], search["thumbnails"], search["query"]));
+        var host = PackageHostCompatibility.CreateRegistryProfile(AppPackageTargetEnvironment.CurrentRid);
+        Assert.Equal(host.Rid, search["rid"]);
+        Assert.Equal(host.Profiles.Select(profile => JsonSerializer.Serialize(profile, JsonSerializerOptions.Web)), search.GetValues("profiles"));
+
+        var overviewHandler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var overviewHttp = new HttpClient(overviewHandler);
+        using var overviewClient = new RegistryApiClient(registryClient.RegistryUrl, overviewHttp);
+        await overviewClient.GetPackageOverviewAsync(package.PackageId, "1.0.0", host.Rid, default);
+        var overview = HttpUtility.ParseQueryString(Assert.Single(overviewHandler.Requests).RequestUri!.Query);
+        Assert.Equal(search.GetValues("profiles"), overview.GetValues("profiles"));
+        Assert.Equal((host.Rid, "1.0.0"), (overview["rid"], overview["version"]));
     }
 
     [Fact]

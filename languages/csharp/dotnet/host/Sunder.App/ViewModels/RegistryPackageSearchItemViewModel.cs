@@ -30,6 +30,7 @@ public sealed partial class RegistryPackageSearchItemViewModel : PackageIconItem
         Glyph = ToGlyph(package.Name);
         Summary = package.Summary;
         LatestVersion = package.LatestVersion;
+        DeviceCompatibility = package.DeviceCompatibility;
         IsYanked = package.IsYanked;
         Stats = package.Stats;
         InstalledVersion = installedVersion;
@@ -52,6 +53,12 @@ public sealed partial class RegistryPackageSearchItemViewModel : PackageIconItem
     public bool IsYanked { get; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoCompatibleVersion), nameof(RowStatus))]
+    private RegistryPackageDeviceCompatibility? _deviceCompatibility;
+
+    public bool HasNoCompatibleVersion => DeviceCompatibility is { RecommendedVersion: null };
+
+    [ObservableProperty]
     private RegistryPackageStats? _stats;
 
     public string LatestVersionText => LatestVersion ?? "No latest";
@@ -60,7 +67,16 @@ public sealed partial class RegistryPackageSearchItemViewModel : PackageIconItem
 
     public bool IsInstalled => InstalledVersion is not null;
 
-    public string RowStatus => IsInstalled ? InstalledVersionText : IsYanked ? "Withdrawn" : $"{LatestVersionText} · Not installed";
+    public string RowStatus
+    {
+        get
+        {
+            if (HasNoCompatibleVersion) return IsInstalled ? $"{InstalledVersionText} · No compatible version" : "No compatible version";
+            if (IsInstalled) return InstalledVersionText;
+            if (IsYanked) return "Withdrawn";
+            return DeviceCompatibility?.RecommendedVersion is { } version ? $"{version} · Compatible" : $"{LatestVersionText} · Compatibility unknown";
+        }
+    }
 
     public bool HasUpdate => Update is not null;
 

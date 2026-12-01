@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using Sunder.Package.Hosting;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Client;
 
@@ -80,7 +82,8 @@ public sealed class RegistryApiClient : IRegistryApiClient
     {
         var path = $"{RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Packages)}?skip={skip}&take={Math.Clamp(take, 1, 100)}&sort={FormatSort(sort)}&thumbnails=true";
         if (!string.IsNullOrWhiteSpace(query)) path += $"&query={Uri.EscapeDataString(query.Trim())}";
-        return await GetJsonAsync<IReadOnlyList<RegistryPackageSummary>>(path, cancellationToken) ?? [];
+        return await GetJsonAsync<IReadOnlyList<RegistryPackageSummary>>(
+            $"{path}&{DeviceProfileQuery(AppPackageTargetEnvironment.CurrentRid)}", cancellationToken) ?? [];
     }
 
     public Task<RegistryPackageDetails?> GetPackageAsync(string packageId, CancellationToken cancellationToken = default)
@@ -91,9 +94,17 @@ public sealed class RegistryApiClient : IRegistryApiClient
     public Task<RegistryPackageDetails?> GetPackageOverviewAsync(string packageId, string? version, string rid, CancellationToken cancellationToken)
     {
         var path = RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Package(packageId))
-            + $"?rid={Uri.EscapeDataString(rid)}";
+            + "?" + DeviceProfileQuery(rid);
         if (version is not null) path += $"&version={Uri.EscapeDataString(version)}";
         return GetOrNullAsync<RegistryPackageDetails>(path, cancellationToken);
+    }
+
+    private static string DeviceProfileQuery(string rid)
+    {
+        var device = PackageHostCompatibility.CreateRegistryProfile(rid);
+        var profiles = device.Profiles.Select(profile => RegistryClientCompatibilityProfile.ProfilesQueryParameter
+            + "=" + Uri.EscapeDataString(JsonSerializer.Serialize(profile, JsonOptions)));
+        return RegistryClientCompatibilityProfile.RidQueryParameter + "=" + Uri.EscapeDataString(device.Rid) + "&" + string.Join('&', profiles);
     }
 
     public async Task<IReadOnlyList<RegistryStackSummary>> SearchStacksAsync(string? query, int skip, int take, RegistrySearchSort sort = RegistrySearchSort.Downloads, CancellationToken cancellationToken = default)

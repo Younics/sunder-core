@@ -33,6 +33,11 @@ internal sealed class PackagesMarketplaceCatalog(
             var query = string.IsNullOrWhiteSpace(searchText) ? null : searchText.Trim();
             var packages = await registryClient.SearchAsync(query, skip, PageSize, sort, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            lock (_overviews)
+            {
+                foreach (var package in packages)
+                    InvalidateChangedAssessment(registryClient.RegistryUrl, package.PackageId, package.DeviceCompatibility);
+            }
             var packageItems = MarketplacePackageSearchProjector.Build(
                 packages,
                 installedCatalog.InstalledPackages,
@@ -62,19 +67,20 @@ internal sealed class PackagesMarketplaceCatalog(
             if (package?.SelectedRelease is { } selected)
             {
                 // The selected release can fall outside the Registry's bounded version history.
-                history = history.Where(version => version.Version != selected.Version)
-                    .Append(new(selected.Version, selected.IsYanked, selected.DeprecatedMessage, selected.PublishedAtUtc));
+                history = history.Where(row => row.Version != selected.Version).Append(
+                    new(selected.Version, selected.IsYanked, selected.DeprecatedMessage, selected.PublishedAtUtc)
+                    { DeviceCompatibility = VersionCompatibility(package, selected.Version) });
             }
             var versions = history
                 .Where(version => !version.IsYanked)
                 .OrderByDescending(version => version.Version, RegistryPackageVersionOrdering.Comparer)
-                .Select(version => new RegistryPackageVersionItemViewModel(version, selectVersion, package?.LatestVersion))
+                .Select(version => new RegistryPackageVersionItemViewModel(version, selectVersion, package?.DeviceCompatibility?.LatestTagVersion))
                 .ToArray();
             return PackagesMarketplaceDetailsResult.Succeeded(package, versions);
         }
     }
 
-    public async Task<RegistryPackageDeviceRelease?> LoadVersionDetailsAsync(
+    public async Task<RegistryPackageDetails?> LoadVersionDetailsAsync(
         string packageId,
         string version,
         CancellationToken cancellationToken)
@@ -86,8 +92,7 @@ internal sealed class PackagesMarketplaceCatalog(
 
         using (registryClient)
         {
-            var package = await LoadOverviewAsync(registryClient, packageId, version, cancellationToken).ConfigureAwait(false);
-            return package?.SelectedRelease;
+            return await LoadOverviewAsync(registryClient, packageId, version, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -100,28 +105,49 @@ internal sealed class PackagesMarketplaceCatalog(
             if (_overviews.TryGetValue(key, out var cached) && cached.Expires > DateTimeOffset.UtcNow)
                 return cached.Package;
         }
-        var package = await client.GetPackageOverviewAsync(id, version, rid, token).ConfigureAwait(false);
+        var overview = await client.GetPackageOverviewAsync(id, version, rid, token).ConfigureAwait(false);
+        // Older Hubs return 404 for the whole overview if the selected historical release is unreadable.
+        var package = overview ?? await client.GetPackageAsync(id, token).ConfigureAwait(false);
         if (package is null) return null;
-        var expected = version ?? package.LatestVersion ?? package.Versions.FirstOrDefault()?.Version;
+        var device = package.DeviceCompatibility;
+        var expected = version ?? (device is null ? package.LatestVersion ?? package.Versions.FirstOrDefault()?.Version : device.RecommendedVersion);
+        var inHistory = package.Versions.Any(row => row.Version == expected);
+        if (overview is null && (device is not null || version is not null && !inHistory)) return null;
         var release = package.SelectedRelease;
-        if (expected is not null && release is null)
+        if (overview is not null && device is null && expected is not null && release is null)
         {
             // Registries predating device overviews ignore the rid query. Keep both reads in the same selection.
             var details = await client.GetVersionAsync(id, expected, token).ConfigureAwait(false);
             if (details is not null) release = RegistryPackageDeviceRelease.From(details, rid);
         }
-        if (package.PackageId != id || expected is not null && (release?.PackageId != id || release.Version != expected || release.Rid != rid))
+        var status = expected is null ? null : VersionCompatibility(package, expected);
+        var missingAssessment = device is not null && expected is not null && status is null;
+        var missingRelease = release is null && (status?.IsCompatible == true || device is null && expected is not null && !inHistory);
+        if (package.PackageId != id || missingAssessment || missingRelease
+            || release is not null && (release.PackageId != id || release.Version != expected || release.Rid != rid))
             throw new InvalidDataException($"Registry details for '{id}' version '{expected}' were unavailable or mismatched.");
         package = package with { SelectedRelease = release };
         lock (_overviews)
         {
             token.ThrowIfCancellationRequested();
+            InvalidateChangedAssessment(client.RegistryUrl, id, device);
             _overviews[key] = (DateTimeOffset.UtcNow.AddMinutes(2), package);
-            if (release is not null) _overviews[(client.RegistryUrl, id, release.Version)] = _overviews[key];
             while (_overviews.Count > 32) _overviews.Remove(_overviews.MinBy(entry => entry.Value.Expires).Key);
         }
         return package;
     }
+
+    private void InvalidateChangedAssessment(Uri origin, string id, RegistryPackageDeviceCompatibility? device)
+    {
+        var stale = _overviews.Where(entry => entry.Key.Origin == origin && entry.Key.Id == id
+            && entry.Value.Package.DeviceCompatibility != device).Select(entry => entry.Key).ToArray();
+        foreach (var key in stale) _overviews.Remove(key);
+    }
+
+    internal static RegistryPackageVersionCompatibility? VersionCompatibility(RegistryPackageDetails package, string version)
+        => package.DeviceCompatibility is not { } device ? null
+            : package.Versions.FirstOrDefault(row => row.Version == version)?.DeviceCompatibility
+                ?? (device.RecommendedVersion == version ? new(true) : null);
 }
 
 internal sealed record PackagesMarketplaceSearchResult(

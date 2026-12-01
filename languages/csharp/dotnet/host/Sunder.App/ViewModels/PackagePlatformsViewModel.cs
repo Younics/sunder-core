@@ -36,7 +36,7 @@ public sealed class PackagePlatformsViewModel
                 : string.Join(" · ", supported.Select(PlatformName)),
             SupportsCurrentPlatform = supportsCurrent,
             DevicePlatform = PlatformName(currentRid),
-            SupportLabel = supportsCurrent ? "Supported" : hasDeviceRole ? "Partial support" : "Unsupported",
+            SupportLabel = supportsCurrent ? "Platform supported" : hasDeviceRole ? "Partial platform support" : "Unsupported platform",
             DeviceComponents = Components(groups.Where(group => group.Any(target => target.Rid == currentRid)).Select(group => group.Key), groups.Length),
             DeviceSummary = $"This Sunder installation: {PlatformName(currentRid)} — {deviceStatus}",
             Roles = groups.Select(group => new PackagePlatformRoleViewModel(

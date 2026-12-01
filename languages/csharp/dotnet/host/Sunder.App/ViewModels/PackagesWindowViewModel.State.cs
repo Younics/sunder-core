@@ -319,7 +319,7 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             && installed.Provenance.VersionPolicy is InstalledPackageVersionPolicy.FollowTag or InstalledPackageVersionPolicy.ExplicitVersion
             ? installed : null;
 
-    private bool SelectedReleaseAvailable => ShowMarketplacePackageDetailsContent && Marketplace.SelectedVersion is { IsYanked: false } version
+    private bool SelectedReleaseAvailable => ShowMarketplacePackageDetailsContent && Marketplace.SelectedVersion is { IsYanked: false, DeviceCompatibility.IsCompatible: true } version
         && Marketplace.Release is { IsYanked: false } release && release.Version == version.Version
         && Platforms.SupportsCurrentPlatform == true && !Operations.SelectedPackageHasActiveOperation;
 

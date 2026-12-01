@@ -1,18 +1,13 @@
-using Sunder.Package.Format;
+using Sunder.Package.Hosting;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
-using Sunder.Sdk.Compatibility;
 
 namespace Sunder.Runtime.Host.Services;
 
 internal static class RuntimeRegistryContractMapper
 {
-    public static RegistryClientCompatibilityProfile CompatibilityProfile { get; } = new(
-        SunderSdkCompatibilityProfile.SupportedProfiles.Select(profile => new RegistrySupportedPackageProfile(
-            profile.Role, profile.Kind, [SunderPackageFormat.CurrentManifestVersion], profile.SdkMajors.Order().ToArray(),
-            profile.HostCapabilities.Order(StringComparer.Ordinal).ToArray(), profile.TargetFrameworks.Order(StringComparer.Ordinal).ToArray(),
-            profile.AvaloniaVersion)).ToArray(),
-        PackageTargetSelection.GetCurrentRuntimeIdentifier());
+    public static RegistryClientCompatibilityProfile CompatibilityProfile { get; } =
+        PackageHostCompatibility.CreateRegistryProfile(PackageTargetSelection.GetCurrentRuntimeIdentifier());
 
     public static IReadOnlyList<RegistryPackageChangeRequest> ToRegistry(
         IReadOnlyList<RuntimeRegistryPackageChangeRequest> requests)

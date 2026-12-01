@@ -63,14 +63,16 @@
         <ListBox Classes="package-list" Margin="0,12,0,0" MaxHeight="340" ItemsSource="{Binding Marketplace.Versions}"
                  SelectedItem="{Binding SelectedMarketplaceVersion, Mode=TwoWay}">
           <ListBox.ItemTemplate><DataTemplate x:DataType="vm:RegistryPackageVersionItemViewModel">
-            <Border Classes="package-list-row" Classes.selected="{Binding IsSelected}">
-            <WrapPanel ItemSpacing="10" LineSpacing="4">
-              <TextBlock FontWeight="SemiBold" Text="{Binding Version}" TextWrapping="Wrap" />
-              <Border Classes="package-row-badge" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                <TextBlock Text="{Binding StatusText}" />
-              </Border>
-              <TextBlock Classes="caption" Text="{Binding PublishedAtText}" />
-            </WrapPanel>
+            <Border Classes="package-list-row" Classes.selected="{Binding IsSelected}" Classes.device-incompatible="{Binding IsUnsupported}">
+              <WrapPanel ItemSpacing="10" LineSpacing="4">
+                <TextBlock FontWeight="SemiBold" Text="{Binding Version}" TextWrapping="Wrap" />
+                <Border Classes="package-row-badge" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <TextBlock Text="{Binding StatusText}" />
+                </Border>
+                <TextBlock Classes="caption" Text="{Binding PublishedAtText}" />
+                <TextBlock Classes="caption" Text="{Binding CompatibilityNote}" TextWrapping="Wrap"
+                           IsVisible="{Binding CompatibilityNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </WrapPanel>
             </Border>
           </DataTemplate></ListBox.ItemTemplate>
         </ListBox>

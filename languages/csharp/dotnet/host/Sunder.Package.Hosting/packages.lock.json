@@ -14,6 +14,9 @@
           "Sunder.Sdk": "[1.0.2, )"
         }
       },
+      "sunder.registry.contracts": {
+        "type": "Project"
+      },
       "sunder.sdk": {
         "type": "Project",
         "dependencies": {

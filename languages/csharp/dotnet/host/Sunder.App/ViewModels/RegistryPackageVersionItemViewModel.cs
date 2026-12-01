@@ -17,34 +17,54 @@ public sealed partial class RegistryPackageVersionItemViewModel : ViewModelBase
         Version = version.Version;
         IsYanked = version.IsYanked;
         IsLatest = version.Version == latestVersion;
+        DeviceCompatibility = version.DeviceCompatibility;
         DeprecatedMessage = version.DeprecatedMessage;
         PublishedAtText = version.PublishedAtUtc.ToLocalTime().ToString("g");
-        StatusText = ToStatusText(version, latestVersion);
+        IsPrerelease = SemanticVersion.TryParse(Version, out var parsed) && parsed.Prerelease is not null;
         _onSelect = onSelect;
     }
 
     public string Version { get; }
 
     public bool IsYanked { get; }
-    public bool IsLatest { get; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(FollowLatest))]
+    private bool _isLatest;
+
+    private bool IsPrerelease { get; }
+    public bool FollowLatest => IsLatest && !IsPrerelease;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUnsupported), nameof(CompatibilityNote))]
+    private RegistryPackageVersionCompatibility? _deviceCompatibility;
+
+    public bool IsUnsupported => DeviceCompatibility?.IsCompatible == false;
+    public string? CompatibilityNote => DeviceCompatibility switch
+    {
+        { IsCompatible: true } => null,
+        { Reason: { Length: > 0 } reason } => reason,
+        null => "This Registry did not report device compatibility.",
+        _ => "Incompatible with this Sunder.",
+    };
 
     public string? DeprecatedMessage { get; }
 
     public string PublishedAtText { get; }
 
-    public string StatusText { get; }
+    public string StatusText
+    {
+        get
+        {
+            if (IsYanked) return "Yanked";
+            if (!string.IsNullOrWhiteSpace(DeprecatedMessage)) return "Deprecated";
+            if (IsLatest) return "Latest";
+            return IsPrerelease ? "Prerelease" : string.Empty;
+        }
+    }
 
     [ObservableProperty]
     private bool _isSelected;
 
     [RelayCommand]
     private void Select() => _onSelect(this);
-
-    private static string ToStatusText(RegistryPackageVersionSummary version, string? latestVersion)
-    {
-        if (version.IsYanked) return "Yanked";
-        if (!string.IsNullOrWhiteSpace(version.DeprecatedMessage)) return "Deprecated";
-        if (version.Version == latestVersion) return "Latest";
-        return SemanticVersion.TryParse(version.Version, out var parsed) && parsed.Prerelease is not null ? "Prerelease" : string.Empty;
-    }
 }
