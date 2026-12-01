@@ -19,7 +19,18 @@ public sealed record RegistryPackageSummary(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
     RegistryPackageStats? Stats = null,
-    RegistryUserAttribution? Creator = null);
+    RegistryUserAttribution? Creator = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegistryPackageDeviceCompatibility? DeviceCompatibility { get; init; }
+}
+
+/// <summary>A profiled browse result. A null recommendation means no Listed release matches this device.
+/// The stored latest tag is independent of both the recommendation and legacy latest resolution.</summary>
+public sealed record RegistryPackageDeviceCompatibility(string? RecommendedVersion, string? LatestTagVersion);
+
+/// <summary>Compatibility of the release itself; dependency and local state checks remain part of install planning.</summary>
+public sealed record RegistryPackageVersionCompatibility(bool IsCompatible, string? Reason = null);
 
 public sealed record RegistryPackageSearchResult(
     IReadOnlyList<RegistryPackageSummary> Items,
@@ -47,6 +58,9 @@ public sealed record RegistryPackageDetails(
     /// <summary>Present on a device overview request. Describes the release, not local readiness.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RegistryPackageDeviceRelease? SelectedRelease { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegistryPackageDeviceCompatibility? DeviceCompatibility { get; init; }
 }
 
 public sealed record RegistryPackageDeviceRelease(
@@ -71,7 +85,11 @@ public sealed record RegistryPackageVersionSummary(
     string Version,
     bool IsYanked,
     string? DeprecatedMessage,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset PublishedAtUtc)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegistryPackageVersionCompatibility? DeviceCompatibility { get; init; }
+}
 
 public sealed record RegistryPackageVersionDetails(
     string PackageId,

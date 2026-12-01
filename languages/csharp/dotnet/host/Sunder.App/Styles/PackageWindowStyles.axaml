@@ -39,6 +39,9 @@
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Transparent}" />
   </Style>
 
+  <Style Selector=":is(Control).device-incompatible">
+    <Setter Property="Opacity" Value="0.72" />
+  </Style>
   <Style Selector="Border.package-list-row">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Transparent}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />

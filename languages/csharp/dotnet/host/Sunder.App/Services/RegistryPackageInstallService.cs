@@ -61,9 +61,7 @@ public sealed class RegistryPackageInstallService : IDisposable
                 if (!batch.ReviewDependents && displayedVersion is not null && !reinstall && preview.Plan.Items.Any(item =>
                         item.PackageId == packageId && item.Version == item.CurrentVersion && item.ActionKind != RegistryPackageActionKinds.Keep))
                     throw new InvalidOperationException("Update the Runtime Host to change tracking without reinstalling this package.");
-                var tracking = selectedTag is not null ? $"Follow the '{selectedTag}' tag" : $"Pin version {version}";
-                return displayedVersion is null ? preview : preview with { Plan = preview.Plan with
-                { Warnings = [.. preview.Plan.Warnings, $"{packageId}: {tracking} at {registry.RegistryUrl}."] } };
+                return preview;
             },
             (preview, ready, cancellation) => client.InstallRegistryPackageAsync(new(batch.RegistryOrigin, packageId, version,
                 selectedTag, VersionRange: change.VersionRange, IncludePrerelease: batch.IncludePrerelease, AllowDowngrade: allowDowngrade, Reinstall: reinstall,

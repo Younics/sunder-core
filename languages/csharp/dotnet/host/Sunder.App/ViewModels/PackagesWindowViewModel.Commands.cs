@@ -75,14 +75,14 @@ public sealed partial class PackagesWindowViewModel
             return;
         }
         if (SelectedReleaseInstalled && SelectedManagedPackage is { Provenance: var source }
-            && (release.IsLatest ? source.RequestedTag == "latest" : source.RequestedVersion == release.Version))
+            && (release.FollowLatest ? source.RequestedTag == "latest" : source.RequestedVersion == release.Version))
         {
             Operations.StatusText = "No changes needed.";
             return;
         }
         using var review = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _tasks.Token);
         await _operationCommands.InstallMarketplacePackageAsync(selectedPackage.PackageId, selectedPackage.Name, release.Version,
-            origin, review.Token, followLatest: release.IsLatest, allowDowngrade: SelectedReleaseDirection < 0);
+            origin, review.Token, followLatest: release.FollowLatest, allowDowngrade: SelectedReleaseDirection < 0);
     }
 
     [RelayCommand]
@@ -262,7 +262,7 @@ public sealed partial class PackagesWindowViewModel
     private Task ApplySelectedMarketplaceReleaseAsync()
         => SelectedMarketplacePackage is { } package && SelectedMarketplaceVersion is { } release && TryResolveRegistryUrl(out var origin)
             ? _operationCommands.InstallMarketplacePackageAsync(package.PackageId, package.Name, release.Version, origin, _tasks.Token,
-                followLatest: release.IsLatest, allowDowngrade: SelectedReleaseDirection < 0)
+                followLatest: release.FollowLatest, allowDowngrade: SelectedReleaseDirection < 0)
             : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanUninstallSelectedMarketplacePackage))]

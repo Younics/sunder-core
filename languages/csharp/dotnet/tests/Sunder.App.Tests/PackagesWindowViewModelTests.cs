@@ -729,14 +729,21 @@ public sealed partial class PackagesWindowViewModelTests
             sort => Assert.Equal(RegistrySearchSort.Stars, sort));
     }
 
-    [Fact]
-    public async Task ApplyLaunchRequestAsync_WhenPackageDetailsLink_SelectsExactMarketplacePackageWithoutInstalling()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyLaunchRequestAsync_WhenPackageDetailsLink_SelectsExactMarketplacePackageWithoutInstalling(bool pastFirstPage)
     {
+        const string id = "younics.ai.agent";
+        var higherRanked = Enumerable.Range(0, pastFirstPage ? PackagesMarketplaceCatalog.PageSize : 1)
+            .Select(index => CreateRegistryPackage($"{id}.extension{index}"));
         var registryClient = new FakeRegistryApiClient
         {
-            SearchResults = query => string.Equals(query, "younics.ai.agent", StringComparison.OrdinalIgnoreCase)
-                ? [CreateRegistryPackage("younics.ai.agent.tools.files"), CreateRegistryPackage("younics.ai.agent")]
+            SearchResults = query => query == id
+                ? [.. higherRanked, CreateRegistryPackage(id)]
                 : [],
+            Overview = pastFirstPage ? (packageId, _, _, _) => Task.FromResult<RegistryPackageDetails?>(
+                CreateRegistryPackageDetails(packageId, "1.0.0") with { DeviceCompatibility = new(null, "1.0.0") }) : null,
         };
         using var viewModel = CreateViewModel(
             new FakeRuntimeApiClient([]),
@@ -754,6 +761,8 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.Equal("younics.ai.agent", viewModel.SelectedMarketplacePackage?.PackageId);
         Assert.Collection(viewModel.Marketplace.Packages, package => Assert.Equal("younics.ai.agent", package.PackageId));
         Assert.True(viewModel.ShowMarketplaceInstallButton);
+        Assert.Equal(pastFirstPage, viewModel.SelectedMarketplacePackage!.HasNoCompatibleVersion);
+        Assert.Equal(!pastFirstPage, viewModel.CanInstallSelectedMarketplacePackage);
         Assert.Contains("Loaded younics.ai.agent", viewModel.Operations.StatusText, StringComparison.OrdinalIgnoreCase);
         Assert.Collection(registryClient.SearchQueries, query => Assert.Equal("younics.ai.agent", query));
         Assert.Equal(1, registryClient.OverviewCalls);
@@ -1046,6 +1055,80 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
+    public async Task MarketplaceDeviceCompatibility_InstallsTheFallbackByVersionAndKeepsUnsupportedHistoryInspectable()
+    {
+        const string id = "example.worker";
+        var executor = new FakePackageOperationExecutor();
+        var now = DateTimeOffset.UtcNow;
+        var compatibility = new RegistryPackageDeviceCompatibility("1.0.0", "2.0.0");
+        var registry = new FakeRegistryApiClient
+        {
+            SearchResults = _ => [CreateRegistryPackage(id, "2.0.0") with { DeviceCompatibility = compatibility }],
+            Overview = (_, version, rid, _) => Task.FromResult<RegistryPackageDetails?>(CreateRegistryPackageDetails(id, "2.0.0") with
+            {
+                DeviceCompatibility = compatibility,
+                Versions = [new("2.0.0", false, null, now) { DeviceCompatibility = new(false, "Requires Worker V1.") },
+                    new("1.0.0", false, null, now) { DeviceCompatibility = new(true) }],
+                SelectedRelease = RegistryPackageDeviceRelease.From(CreateRegistryPackageVersionDetails(id, version ?? "1.0.0"), rid),
+            }),
+        };
+        using var view = CreateViewModel(new FakeRuntimeApiClient([]), _ => registry, operationExecutor: executor);
+        view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
+        await view.SearchMarketplaceCommand.ExecuteAsync(null);
+        Assert.False(view.SelectedMarketplacePackage!.HasNoCompatibleVersion);
+        Assert.False(view.SelectedMarketplaceVersion!.IsLatest);
+        await view.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
+        Assert.Equal("1.0.0", executor.MarketplaceInstallVersion);
+        Assert.Null(executor.MarketplaceInstallTag);
+
+        var tagged = view.Marketplace.Versions.Single(row => row.IsLatest);
+        compatibility = compatibility with { LatestTagVersion = null };
+        view.SelectedMarketplaceVersion = tagged;
+        Assert.Same(tagged, view.SelectedMarketplaceVersion);
+        Assert.False(tagged.IsLatest);
+        Assert.Equal("Requires Worker V1.", tagged.CompatibilityNote);
+        Assert.False(view.InstallSelectedMarketplacePackageCommand.CanExecute(null));
+        Assert.False(view.UpdateSelectedMarketplacePackageCommand.CanExecute(null));
+        Assert.Equal("2.0.0", view.Marketplace.Release?.Version);
+        Assert.Equal(2, registry.OverviewCalls);
+        view.SelectedMarketplaceVersion = view.Marketplace.Versions.Single(row => row.Version == "1.0.0");
+        Assert.DoesNotContain(view.Marketplace.Versions, row => row.IsLatest);
+        Assert.True(view.CanInstallSelectedMarketplacePackage);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task MarketplaceWithoutAConfirmedCompatibleVersion_ShowsHistoryWithoutEnablingInstall(bool assessed, bool hasOverview)
+    {
+        const string id = "example.history";
+        var device = assessed ? new RegistryPackageDeviceCompatibility(null, "2.0.0") : null;
+        var registry = new FakeRegistryApiClient
+        {
+            SearchResults = _ => [CreateRegistryPackage(id, "2.0.0") with { DeviceCompatibility = device }],
+            PackageDetails = (_, _) => Task.FromResult<RegistryPackageDetails?>(CreateRegistryPackageDetails(id, "2.0.0")),
+            Overview = (_, _, rid, _) => Task.FromResult<RegistryPackageDetails?>(!hasOverview ? null : CreateRegistryPackageDetails(id, "2.0.0") with
+            {
+                DeviceCompatibility = device,
+                Versions = [new("2.0.0", false, null, DateTimeOffset.UtcNow) { DeviceCompatibility = assessed ? new(false, "Requires Worker V1.") : null }],
+                SelectedRelease = assessed ? null : RegistryPackageDeviceRelease.From(CreateRegistryPackageVersionDetails(id, "2.0.0"), rid),
+            }),
+            VersionDetails = (_, _, _) => throw new InvalidOperationException("Incompatible history must not trigger an exact download lookup."),
+        };
+        using var view = CreateViewModel(new FakeRuntimeApiClient([]), _ => registry);
+        view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
+        await view.SearchMarketplaceCommand.ExecuteAsync(null);
+        Assert.True(view.ShowMarketplacePackageDetailsContent);
+        Assert.False(view.HasMarketplacePackageDetailsError);
+        Assert.Equal(assessed, view.SelectedMarketplacePackage!.HasNoCompatibleVersion);
+        Assert.False(view.CanInstallSelectedMarketplacePackage);
+        view.SelectedMarketplaceVersion = Assert.Single(view.Marketplace.Versions);
+        Assert.NotEmpty(view.SelectedMarketplaceVersion.CompatibilityNote!);
+        Assert.False(view.CanInstallSelectedMarketplacePackage);
+    }
+
+    [Fact]
     public async Task MarketplaceVersionSelection_UsesOneDeviceOverviewAndDefersHostReadinessUntilReview()
     {
         var rid = AppPackageTargetEnvironment.CurrentRid;
@@ -1055,9 +1138,10 @@ public sealed partial class PackagesWindowViewModelTests
             "sunder.dotnet-worker-module.v1");
         var registryClient = new FakeRegistryApiClient
         {
-            SearchResults = _ => [CreateRegistryPackage("younics.ai.agent")],
+            SearchResults = _ => [CreateRegistryPackage("younics.ai.agent") with { DeviceCompatibility = new("1.0.0", "1.0.0") }],
             Overview = (packageId, version, device, _) => Task.FromResult<RegistryPackageDetails?>(
                 CreateRegistryPackageDetails(packageId, "1.0.0") with {
+                    DeviceCompatibility = new("1.0.0", "1.0.0"),
                     Versions = [new("2.0.0", false, null, DateTimeOffset.UtcNow)],
                     SelectedRelease = RegistryPackageDeviceRelease.From(CreateRegistryPackageVersionDetails(
                     packageId, version ?? "1.0.0",
@@ -1930,10 +2014,23 @@ public sealed partial class PackagesWindowViewModelTests
 
         public Func<string, string?, string, CancellationToken, Task<RegistryPackageDetails?>>? Overview { get; init; }
         public int OverviewCalls { get; private set; }
-        public Task<RegistryPackageDetails?> GetPackageOverviewAsync(string id, string? version, string rid, CancellationToken token)
+        public async Task<RegistryPackageDetails?> GetPackageOverviewAsync(string id, string? version, string rid, CancellationToken token)
         {
             OverviewCalls++;
-            return Overview is null ? GetPackageAsync(id, token) : Overview(id, version, rid, token);
+            if (Overview is not null) return await Overview(id, version, rid, token);
+            var package = await GetPackageAsync(id, token);
+            if (package is null) return null;
+            var selected = version ?? package.LatestVersion;
+            var release = selected is null ? null : await VersionDetails(id, selected, token);
+            var history = package.Versions.ToList();
+            if (release is not null && history.All(row => row.Version != release.Version))
+                history.Add(new(release.Version, release.IsYanked, release.DeprecatedMessage, release.PublishedAtUtc));
+            return package with
+            {
+                DeviceCompatibility = new(package.LatestVersion, package.LatestVersion),
+                Versions = history.Select(row => row with { DeviceCompatibility = new(!row.IsYanked) }).ToArray(),
+                SelectedRelease = release is null ? null : RegistryPackageDeviceRelease.From(release, rid),
+            };
         }
 
         public RegistryResolveInstallPlanResponse InstallPlan { get; init; } = new(true, [], [], [], [], []);

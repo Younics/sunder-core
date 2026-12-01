@@ -336,7 +336,9 @@ Current package UI actions include:
 - inspect package readiness and faults
 - inspect exact execution-runtime compatibility and repair an unhealthy runtime
 
-Registry browsing uses remote Registry APIs. Local installed state always comes from `Sunder.Runtime.Host`. Marketplace search and version details remain historical inspection calls. Install, update, Stack preview, and dependency resolution delegate to Runtime, which supplies its own bounded Manifest V1 and Worker V2 Registry compatibility profile with the current exact RID; the App does not author or override that profile.
+Marketplace search and version details send the exact RID and the same complete role profiles that the bundled Host uses for installation. Hub ranks packages with a compatible Listed release first, preserving the chosen sort within each group. Incompatible releases remain inspectable in Versions, with a reason. If the stored `latest` tag is incompatible, the Marketplace offers the best compatible version by exact version. Registries that omit compatibility can still be inspected, but do not enable installation from the Marketplace.
+
+Local installed state, dependency planning and runtime readiness come from `Sunder.Runtime.Host`. Install, update and Stack preview continue to use the Host's own compatibility profile.
 
 Current unmanaged packages retain their explicit provenance, including `Unknown`; Sunder never guesses that local bytes came from the configured Registry. Select **Adopt source & update** to explicitly bind an unmanaged package to that Registry's `latest` tag. Dependency planning may replace related packages together, but source adoption remains explicit.
 

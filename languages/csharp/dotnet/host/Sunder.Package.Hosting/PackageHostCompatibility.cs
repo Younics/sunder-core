@@ -1,4 +1,5 @@
 using Sunder.Package.Format;
+using Sunder.Registry.Contracts;
 using Sunder.Sdk.Compatibility;
 using System.Collections.Frozen;
 using System.Reflection;
@@ -122,6 +123,12 @@ public static class PackageHostCompatibility
             new[] { "core.v1", "views.v1", "web-bridge.v1", "rpc.v1", "rpc.consumer-requirements.v1", "rpc.call-ownership.v1", "rpc.extended-deadline.v1" }.ToFrozenSet(StringComparer.Ordinal),
             Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
     ]);
+
+    public static RegistryClientCompatibilityProfile CreateRegistryProfile(string rid)
+        => new(SupportedProfiles.Select(profile => new RegistrySupportedPackageProfile(
+            profile.Role, profile.Kind, [SunderPackageFormat.CurrentManifestVersion], profile.SdkMajors.Order().ToArray(),
+            profile.HostCapabilities.Order(StringComparer.Ordinal).ToArray(), profile.TargetFrameworks.Order(StringComparer.Ordinal).ToArray(),
+            profile.AvaloniaVersion)).ToArray(), rid);
 
     public static IReadOnlyList<string> Validate(
         string? packageId,

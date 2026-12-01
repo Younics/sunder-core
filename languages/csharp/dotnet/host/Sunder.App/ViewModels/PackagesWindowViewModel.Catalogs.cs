@@ -139,7 +139,8 @@ public sealed partial class PackagesWindowViewModel
                 SelectedMarketplaceSortOption?.Sort ?? RegistrySearchSort.Downloads,
                 _installedPackages.Catalog,
                 item => SelectMarketplacePackageAsync(item),
-                cancellationToken);
+                cancellationToken,
+                exactPackageId: exactMatchOnly ? preferredPackageId : null);
             cancellationToken.ThrowIfCancellationRequested();
             if (_disposed || !IsMarketplaceMode || searchVersion != _marketplaceSearchVersion)
             {
@@ -365,11 +366,13 @@ public sealed partial class PackagesWindowViewModel
                 ? details.Package.Summary?.Trim() ?? string.Empty
                 : details.Profile.ShortDescription.Trim();
             ApplyMarketplaceProfile(details.Profile);
+            item.DeviceCompatibility = details.Package.DeviceCompatibility;
             item.Stats = details.Stats;
             ApplyMarketplaceAttributions(details.Creator, details.Maintainers);
             _marketplace.ReplaceVersions(details.Versions);
             var release = details.Package.SelectedRelease;
-            ApplyMarketplaceVersionSelection(Marketplace.Versions.FirstOrDefault(version => version.Version == release?.Version), release);
+            var inspectedVersion = release?.Version ?? selectedVersion;
+            ApplyMarketplaceVersionSelection(Marketplace.Versions.FirstOrDefault(version => version.Version == inspectedVersion), release);
             CompleteMarketplacePackageDetailsLoad();
             Operations.StatusText = $"Loaded {item.Name}.";
         }
@@ -495,7 +498,7 @@ public sealed partial class PackagesWindowViewModel
 
         Marketplace.SelectedVersion = item;
         OnPropertyChanged(nameof(SelectedMarketplaceVersion));
-        MarketplaceSelectedVersion = item?.Version ?? "Latest";
+        MarketplaceSelectedVersion = item?.Version ?? string.Empty;
         if (item is not null && Marketplace.SelectedPackage is { } selected)
         {
             if (release is not null) ApplyDeviceRelease(release);
@@ -538,7 +541,7 @@ public sealed partial class PackagesWindowViewModel
         using var request = _marketplaceVersionDetailsRequest.Start(_tasks.Token);
         try
         {
-            var details = await Marketplace.Catalog.LoadVersionDetailsAsync(
+            var overview = await Marketplace.Catalog.LoadVersionDetailsAsync(
                 package.PackageId,
                 version.Version,
                 request.Token);
@@ -549,15 +552,27 @@ public sealed partial class PackagesWindowViewModel
                 return;
             }
 
-            if (details is null
+            if (overview is not null)
+            {
+                package.DeviceCompatibility = overview.DeviceCompatibility;
+                var latest = overview.DeviceCompatibility?.LatestTagVersion;
+                foreach (var row in Marketplace.Versions) row.IsLatest = row.Version == latest;
+            }
+            version.DeviceCompatibility = overview is null ? null : PackagesMarketplaceCatalog.VersionCompatibility(overview, version.Version);
+            var details = overview?.SelectedRelease;
+            if (details is null && overview is not null && version.DeviceCompatibility?.IsCompatible != true)
+            {
+                Information = PackageInformationViewModel.Unavailable();
+                Platforms = PackagePlatformsViewModel.Unavailable();
+            }
+            else if (details is null
                 || !string.Equals(details.PackageId, package.PackageId, StringComparison.Ordinal)
                 || !string.Equals(details.Version, version.Version, StringComparison.Ordinal))
             {
                 throw new InvalidDataException(
                     $"Registry details for '{package.PackageId}' version '{version.Version}' were unavailable or mismatched.");
             }
-
-            if (details.IsYanked)
+            else if (details.IsYanked)
             {
                 Marketplace.Versions.Remove(version);
                 ApplyMarketplaceVersionSelection(null, details);

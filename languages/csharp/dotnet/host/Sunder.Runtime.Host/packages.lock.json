@@ -18,6 +18,7 @@
         "type": "Project",
         "dependencies": {
           "Sunder.Package.Format": "[1.0.0, )",
+          "Sunder.Registry.Contracts": "[1.0.0, )",
           "Sunder.Sdk": "[1.0.2, )"
         }
       },

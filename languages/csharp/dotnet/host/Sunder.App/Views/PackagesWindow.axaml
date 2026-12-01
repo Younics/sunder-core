@@ -150,6 +150,7 @@
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:RegistryPackageSearchItemViewModel">
                     <controls:PackageListRow IsSelected="{Binding IsSelected}"
+                                             Classes.device-incompatible="{Binding HasNoCompatibleVersion}"
                                              IconImage="{Binding IconImage}"
                                              HasIconImage="{Binding HasIconImage}"
                                              Glyph="{Binding Glyph}"
