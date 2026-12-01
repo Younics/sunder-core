@@ -228,7 +228,8 @@ public sealed class WorkerV2PackageDataTests
     [Fact]
     public async Task WorkerV2_LoggingUsesIndependentBoundedCallsAndDrainsShutdownLogs()
     {
-        SunderRpcException? loggingLimit = null;
+        var secondWriteRejected = new TaskCompletionSource<SunderRpcException>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         await using var worker = CreateWorker(
             context => new SunderWorkerOptions(
                 [WorkerHarness.Registration(new TestRpcHandler())])
@@ -258,7 +259,7 @@ public sealed class WorkerV2PackageDataTests
                     }
                     catch (SunderRpcException exception)
                     {
-                        loggingLimit = exception;
+                        secondWriteRejected.SetResult(exception);
                     }
                     await eventWrite;
                     context.Logging.LoggerFactory
@@ -297,6 +298,10 @@ public sealed class WorkerV2PackageDataTests
                 [typeof(InvalidOperationException).FullName, typeof(ArgumentException).FullName],
                 structured.RootElement.GetProperty("exceptions").EnumerateArray()
                     .Select(static item => item.GetProperty("type").GetString()));
+            // Acknowledging this write frees the slot that the second write must find occupied.
+            var loggingLimit = await secondWriteRejected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(SunderRpcErrorKind.ResourceExhausted, loggingLimit.Error.Kind);
+            Assert.Equal("rpc.worker.logging-call-limit", loggingLimit.Error.Code);
             await worker.SendAsync(new
             {
                 type = "host.result",
@@ -326,9 +331,6 @@ public sealed class WorkerV2PackageDataTests
             value = new { kind = "inline", value = (string?)null },
         });
         await FinishActivationAsync(worker);
-        Assert.NotNull(loggingLimit);
-        Assert.Equal(SunderRpcErrorKind.ResourceExhausted, loggingLimit.Error.Kind);
-        Assert.Equal("rpc.worker.logging-call-limit", loggingLimit.Error.Code);
 
         await worker.SendAsync(new
         {
