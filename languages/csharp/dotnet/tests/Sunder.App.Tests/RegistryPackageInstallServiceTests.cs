@@ -56,6 +56,23 @@ public sealed class RegistryPackageInstallServiceTests
     }
 
     [Theory]
+    [InlineData(null, "latest", null)]
+    [InlineData("1.0.0", null, "An optional dependency is unavailable.")]
+    public async Task MarketplaceInstallReviewShowsOnlyPlanWarnings(string? version, string? tag, string? warning)
+    {
+        string[] warnings = warning is null ? [] : [warning];
+        var client = new RegistryInstallationTestClient { TransformPreview = plan => plan with { Warnings = warnings } };
+        using var service = new RegistryPackageInstallService((review, _) =>
+        {
+            Assert.Equal(warnings, review.Plan.Warnings);
+            return Task.FromResult(true);
+        });
+
+        Assert.NotNull(await service.PreparePackageAsync("demo", version, tag, false, false, new Registry(), client,
+            CancellationToken.None, displayedVersion: "1.0.0"));
+    }
+
+    [Theory]
     [InlineData("other", "1.0.0")]
     [InlineData("demo", "2.0.0")]
     public async Task MismatchedInitialResolutionDoesNotOpenConsentOrQueue(string resolvedId, string resolvedVersion)
