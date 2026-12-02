@@ -14,7 +14,7 @@ export interface ApiProvider {
 }
 export interface ApiTransport extends RpcInvoker<string> {
   discover(contractId: string, options?: RpcCallOptions): Promise<{ readonly resetRequired: boolean; readonly providers: readonly ApiProvider[];readonly revision?:number;readonly sequence?:number }>;
-  createCallScope?(options?: RpcCallOptions): Promise<ApiTransport & { close(): Promise<void> }>;
+  createCallScope?(options?: RpcCallOptions, receiverOwned?: boolean): Promise<ApiTransport & { close(): Promise<void> }>;
   watch?(afterRevision:number,afterSequence:number,options?:RpcCallOptions):AsyncIterable<{readonly revision:number;readonly sequence:number;readonly kind:string;readonly provider:ApiProvider|null}>;
   readonly content?:ResourceContentAccess;readonly signal?:AbortSignal;readonly deadline?:Date;
   getProvider?(target:string,options?:RpcCallOptions):Promise<ApiProvider|null>;
@@ -108,7 +108,7 @@ export function createApiContext(packageId: string, transport: ApiTransport | ((
   const ownership: { owner: string; generation?: string } = { owner: packageId };
   const retire = (): void => lifetime.abort(parentSignal?.reason);
   if (parentSignal?.aborted) retire(); else parentSignal?.addEventListener("abort", retire, { once: true });
-  const openCore = async (identity: ApiIdentity, options?: RpcCallOptions, enumerationSignal?: AbortSignal) => {
+  const openCore = async (identity: ApiIdentity, options?: RpcCallOptions, enumerationSignal?: AbortSignal, observation = false) => {
     options = snapshotOptions(options);
     if(identity.timeoutSeconds!==undefined){if(!Number.isInteger(identity.timeoutSeconds)||identity.timeoutSeconds<1||identity.timeoutSeconds>2100)throw new TypeError("Invalid generated service timeout.");
       options={...options,deadline:new Date(Math.min(options?.deadline?.getTime()??Infinity,Date.now()+identity.timeoutSeconds*1000))};}
@@ -131,13 +131,20 @@ export function createApiContext(packageId: string, transport: ApiTransport | ((
       if(options?.deadline&&options.deadline.getTime()<=Date.now())throw new Error("Service deadline has expired.");
       const base = await context.transport(linked);
       controller.signal.throwIfAborted();
-      if(base.deadline)linked.deadline=new Date(Math.min(linked.deadline?.getTime()??Infinity,base.deadline.getTime()));
+      // DateTimeOffset.MaxValue on the Host wire means there is no inherited
+      // deadline. Sending it back as a request would select a bounded call.
+      const unbounded = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+      const inherited = base.deadline?.getTime();
+      if (inherited !== undefined && inherited !== unbounded)
+        linked.deadline = new Date(Math.min(linked.deadline?.getTime() ?? Infinity, inherited));
       if (identity.callerOwnedContent && (!("content" in base) || !("close" in base) || typeof base.close !== "function"))
         throw new Error("This service carries content references. Use an explicit caller-owned content scope with createApiContext or Catalogs; its owner closes the scope after consuming the content.");
-      if (base.createCallScope) scope = await base.createCallScope(linked);
+      if (base.createCallScope) scope = await base.createCallScope(linked, observation && !linked.deadline);
       controller.signal.throwIfAborted();
       const selected = scope ?? base;
-      const deadline=Math.min(linked.deadline?.getTime()??Infinity,selected.deadline?.getTime()??Infinity);
+      const scopeDeadline = selected.deadline?.getTime();
+      const deadline = Math.min(linked.deadline?.getTime() ?? Infinity,
+        scopeDeadline === unbounded ? Infinity : scopeDeadline ?? Infinity);
       if(Number.isFinite(deadline))linked.deadline=new Date(deadline);
       const schedule=():void=>{const remaining=deadline-Date.now();if(remaining<=0){controller.abort(new Error("Service deadline has expired."));return;}
         if(Number.isFinite(remaining))timer=setTimeout(schedule,Math.min(remaining,2_147_483_647));};
@@ -183,7 +190,7 @@ export function createApiContext(packageId: string, transport: ApiTransport | ((
       resources.add(marshalling);return { transport: guarded, target, options: {...linked,signal:marshalling.signal}, resources:marshalling, cleanup:()=>marshalling.dispose(),failure };
     } catch (error) { await cleanup().catch(() => {}); throw error; }
   };
-  const open=(identity:ApiIdentity,options?:RpcCallOptions,enumerationSignal?:AbortSignal)=>{const promise=openCore(identity,options,enumerationSignal);opening.add(promise);void promise.finally(()=>opening.delete(promise)).catch(()=>{});return promise;};
+  const open=(identity:ApiIdentity,options?:RpcCallOptions,enumerationSignal?:AbortSignal,observation=false)=>{const promise=openCore(identity,options,enumerationSignal,observation);opening.add(promise);void promise.finally(()=>opening.delete(promise)).catch(()=>{});return promise;};
   const context: ApiBindingContext = Object.freeze({
     signal: lifetime.signal,
     api<T>(token: ApiToken<T>): T {
@@ -207,7 +214,7 @@ export function createApiContext(packageId: string, transport: ApiTransport | ((
         return Object.freeze({
           withCancellation: (signal: AbortSignal) => stream(signal),
           async *[Symbol.asyncIterator](signal = enumerationSignal) {
-            const operation = await open(identity, captured, signal); let failed = false;
+            const operation = await open(identity, captured, signal, true); let failed = false;
             try { operation.options.signal!.throwIfAborted();for await (const value of call(operation.transport, operation.target, operation.options,operation.resources)) { operation.options.signal!.throwIfAborted(); yield value; } }
             catch (error) { failed = true; throw operation.failure(error); }
             finally { await finishCleanup(operation.cleanup, failed); }

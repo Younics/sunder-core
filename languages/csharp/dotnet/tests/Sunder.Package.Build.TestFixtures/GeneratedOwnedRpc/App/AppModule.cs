@@ -14,11 +14,20 @@ public sealed class AppModule : ISunderAppPackageModule, Sunder.App.Bridge.IAppP
         => Sunder.Sdk.Avalonia.Hosting.AppPackageRuntime.CreateAsync(this, host, contributions);
 
     public void ConfigureAppServices(IServiceCollection services, IPackageContext context)
-        => services.AddTransient<DevelopmentCaptureView>();
+    {
+        services.AddTransient<DevelopmentCaptureView>();
+        services.AddSingleton<Sunder.Generated.Packages.Example_Generated_Services.IPackageApi,
+            Sunder.Generated.Packages.Example_Generated_Internal.PackageServices>();
+        services.AddTransient<ReplyView>();
+    }
 
     public void RegisterAppContributions(ISunderAppContributionRegistry registry, IServiceProvider services)
-        => registry.RegisterPackageView<DevelopmentCaptureView>(new PackageViewRegistration("example.generated.developer", "Development capture",
+    {
+        registry.RegisterPackageView<DevelopmentCaptureView>(new PackageViewRegistration("example.generated.developer", "Development capture",
             defaultPlacement: PackageViewPlacement.LeftTop));
+        registry.RegisterPackageView<ReplyView>(new PackageViewRegistration("example.generated.replies", "Replies",
+            defaultPlacement: PackageViewPlacement.Middle, showInHotbarByDefault: false));
+    }
 }
 
 // A real installed consumer: all development authority and image transfer go

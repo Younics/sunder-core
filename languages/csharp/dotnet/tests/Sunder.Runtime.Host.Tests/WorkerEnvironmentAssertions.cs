@@ -15,6 +15,7 @@ internal static class WorkerEnvironmentAssertions
             "SUNDER_PACKAGE_CONTENT_ROOT",
             "SUNDER_PACKAGE_ID",
             "SUNDER_PACKAGE_VERSION",
+            "SUNDER_RPC_RECEIVER_OWNED_SCOPES",
             "SUNDER_SESSION_ID",
             "SUNDER_WORKER_OPERATIONAL_OUTCOMES_V1",
             "SUNDER_WORKER_PROTOCOL",

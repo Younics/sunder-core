@@ -555,6 +555,17 @@ cancellation/deadline/cleanup, and retirement cancels owned work. Wrong-owner,
 cloned or stale tokens fail closed. Dispatched work is never automatically retried
 or rebound. Tokens add no permission or readiness requirement.
 
+An implicit subscription stays open while its caller, provider and permission remain
+active, including across unrelated installs and removals. Unary calls remain bounded.
+A stream with an explicit deadline or a finite parent still ends at that deadline.
+After a genuine disconnect, resume only a watch whose contract defines a cursor or
+fresh snapshot. Do not repeat a possibly dispatched mutation to recover its reply.
+
+Older .NET packages carry private SDK timers. `Sunder.Sdk` 1.0.2 ends a generated
+scope after at most 49.7 days, even if the Host supplies no deadline. Workers built
+with `Sunder.Sdk.Worker` 1.1.0 use finite scopes. Rebuild those packages with the
+updated SDK and bindings for an uninterrupted subscription.
+
 Framework-neutral browser code creates one `createBrowserContext(Self)` per UI
 root and disposes it when that root is removed. React roots pass that owner through
 `ApiProvider`; components call `useApi(Self)` and invoke methods from effects or
@@ -1654,23 +1665,21 @@ inverse lookup. Catalog revocation never rewrites package, descriptor, or catalo
 bytes: it excludes the release and every dependent version from new lock
 resolution and affected restore/publish/install/update/repair operations,
 advances the global package-policy revision/fingerprint once, and remains visible
-through catalog metadata and Host policy synchronization. Revocation therefore does not
+through catalog metadata and explicit Registry acquisition checks. Revocation therefore does not
 make the process unready.
 
-`Sunder.Runtime.Host` durably synchronizes complete active package/platform
-policy every five minutes with at most 30 seconds jitter and a 15-second
-request deadline. It accepts only authenticated, nonce-bound snapshots consistent
-with retained package-policy revisions/fingerprints; PostgreSQL remains authoritative,
-and those client consistency floors do not independently prove absence of database
-rollback. A successful response grants the fixed 24-hour local lease from the
-earlier Host request-start tick on a suspend-aware continuous clock, and failure
-cannot renew it. Once revocation is known, or that lease expires, Runtime
-withdraws affected endpoints/capabilities before further dispatch and stops
-supervised Workers and loaded App processes. Offline restart is allowed only
-while the last-known catalog release remains supported and the lease is provably
-valid. Recovery from a revoked catalog requires a new immutable Core
-catalog release and new dependent package versions, not changed old locks or
-descriptors.
+`Sunder.Runtime.Host` checks package/platform policy on explicit Registry
+acquisitions. It accepts authenticated, nonce-bound snapshots consistent with
+retained policy revisions and fingerprints. A successful response grants a 24-hour
+distribution lease from the request-start continuous-clock tick; failure cannot
+renew it. A revoked catalog requires a new immutable release for Registry distribution.
+
+The Host loads locally installed packages after reboot without waiting for the
+Registry. It verifies installed content, dependency compatibility, enabled state and
+permissions. Distribution lease expiry and subsequent Registry revocation do not
+disable that copy. Users can also approve an unpublished archive's exact source
+content in **Install from Disk**. Neither local trust nor offline activation grants
+publication authority.
 
 ### Implementation Ownership
 
@@ -1689,8 +1698,8 @@ Implementation stays with these owners rather than author-facing SDKs or descrip
   revocation persistence; `Sunder.Registry.Server` owns composition, administrator
   provisioning, service health, and routes; Registry Web exposes only the
   corresponding audited management operations.
-- `Sunder.Runtime.Host` owns durable policy
-  synchronization, cached-policy consistency/lease enforcement, endpoint withdrawal,
+- `Sunder.Runtime.Host` owns distribution-policy checks at acquisition, local
+  installation and content verification, endpoint withdrawal,
   process supervision, readiness evaluation, and exact use/action authorization.
 - `Sunder.Package.Build` and
   `@younics/sunder-package-tool` own baseline commands, exact lock/restore behavior,

@@ -8,6 +8,24 @@ namespace Sunder.Sdk.PublicApi.Tests;
 public sealed partial class SunderServiceResourceTests
 {
     [Fact]
+    public async Task UntimedReceiverHasNoPrivateDeadlineTimerAndStillReleasesOnCancellation()
+    {
+        var clock = new Sunder.Core.TestSupport.ManualTimeProvider();
+        using var caller = new CancellationTokenSource();
+        var scope = new ServiceResourceTestClient.Scope(new(), DateTimeOffset.MaxValue);
+        await using var owner = new SunderRpcResourceOwner(scope, scope.DeadlineUtc,
+            CancellationTokenSource.CreateLinkedTokenSource(caller.Token), _ => { }, clock);
+        owner.ObserveCancellation();
+        Assert.Equal(0, clock.PendingTimerCount);
+        clock.Advance(TimeSpan.FromDays(91));
+        Assert.False(owner.Token.IsCancellationRequested);
+        Assert.Equal(0, scope.Disposals);
+        caller.Cancel();
+        await owner.DisposeAsync();
+        Assert.Equal(1, scope.Disposals);
+    }
+
+    [Fact]
     public async Task LastLeaseRelease_AllowsSynchronousScopeCleanupToDrainConcurrentCancellation()
     {
         using var cancellation = new CancellationTokenSource();

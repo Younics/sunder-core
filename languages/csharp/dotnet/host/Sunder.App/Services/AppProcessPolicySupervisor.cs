@@ -186,7 +186,7 @@ internal sealed partial class AppProcessPolicySupervisor : IAppPackagePolicy, IA
             }
             if (!permit.Allowed || permit.Session != _session || permit.Package != snapshot.PolicySubject || string.IsNullOrWhiteSpace(permit.PermitId)
                 || permit.AppActivationId != activationId
-                || snapshot.SourceKind == PackageSourceKind.Installed && (permit.Development || permit.Lease?.State != RuntimePolicyLeaseStates.Valid)
+                || snapshot.SourceKind == PackageSourceKind.Installed && permit.Development
                 || snapshot.SourceKind == PackageSourceKind.Dev && !permit.Development)
                 throw new InvalidOperationException(permit.ErrorCode ?? PackagePolicyErrorCodes.AppProcessSupervisionRequired);
             if (permit.Lease is not null) ValidateLease(permit.Lease);

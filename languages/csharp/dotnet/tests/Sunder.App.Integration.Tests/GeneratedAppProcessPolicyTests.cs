@@ -26,10 +26,10 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
 {
     [Theory]
     [Trait("Capability", "Process")]
-    [InlineData("policy")]
+    [InlineData("shutdown")]
     [InlineData("forced")]
     [InlineData("host-loss")]
-    public async Task GeneratedAppCallsItsWorkerBeforeNativePolicyEnforcementProvesProcessExit(string failure)
+    public async Task GeneratedAppRunsOfflineUntilLocalShutdownOrHostLoss(string failure)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-native-app-policy");
         using var policy = new ActivePolicyTestContext();
@@ -97,8 +97,15 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             Assert.Equal("native-policy", result.GetProperty("response").GetString());
             Assert.DoesNotContain(result.GetProperty("assemblies").EnumerateArray(), value =>
                 value.GetString()!.Contains("Protocol", StringComparison.Ordinal) || value.GetString() is "ImplementationFirstRpc" or "Sunder.Sdk.Worker");
-            Assert.Single(app.Services.GetRequiredService<AppProcessPolicySessions>().CapturePolicySubjects());
+            var sessions = app.Services.GetRequiredService<AppProcessPolicySessions>();
+            Assert.Equal(snapshot.PolicySubject, Assert.Single(sessions.GetLoadedPackages()));
             Assert.Equal(child.Id, controller.Peer!.ProcessId);
+            policy.Response = request => ActivePolicyTestContext.Allowed(request, 2) with
+            { Packages = [new(identity, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked", [])] };
+            await policy.RefreshAsync(packages: [identity]);
+            var session = new RuntimeAppPolicySessionRequest(result.GetProperty("sessionId").GetString()!,
+                controller.Identity!.AppGenerationId, controller.Identity.RuntimeInstanceId);
+            Assert.False((await sessions.HeartbeatAsync(session, controller.Peer, default)).ShutdownRequired);
 
             if (failure == "host-loss")
             {
@@ -108,19 +115,16 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             else
             {
                 if (failure == "forced") Suspend(child, controller.Peer);
-                policy.Response = request => ActivePolicyTestContext.Allowed(request, 2) with
-                { Packages = [new(identity, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked", [])] };
-                await policy.RefreshAsync(packages: [identity]);
-                await app.Services.GetRequiredService<AppProcessPolicySessions>().EnforceAsync(default);
+                await sessions.ShutdownAsync(session, controller.Peer, default);
             }
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             if (failure == "forced") Assert.True(controller.Terminations > 0);
             if (!stopped) await app.Services.GetRequiredService<AppProcessPolicySessions>().EnforceAsync(default);
             using var recovery = new AppProcessPolicySessions(policy.Paths, new RuntimeProtocolDescriptor(),
-                app.Services.GetRequiredService<IAppPolicySnapshotSource>(), new(policy.Cache), policy.Cache, policy.Clock, TimeProvider.System,
+                app.Services.GetRequiredService<IAppPolicySnapshotSource>(), policy.Clock, TimeProvider.System,
                 new AppPolicyProcessController(), NullLogger<AppProcessPolicySessions>.Instance);
             await recovery.InitializeAsync(default);
-            Assert.Empty(recovery.CapturePolicySubjects());
+            Assert.Empty(recovery.GetLoadedPackages());
             Assert.Empty(Directory.EnumerateFiles(Path.Combine(policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory), "*.json"));
         }
         finally
@@ -178,11 +182,13 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
     private sealed class RecordingProcessController : IAppPolicyProcessController
     {
         internal AppPolicyPeer? Peer;
+        internal RuntimeAppProcessIdentity? Identity;
         internal int Terminations;
         public IAppPolicyProcessHandle Attach(RuntimeAppProcessIdentity identity, AppPolicyPeer peer, bool recovery)
         {
             var handle = new AppPolicyProcessController().Attach(identity, peer, recovery);
             Peer = peer;
+            Identity = identity;
             return new RecordingHandle(handle, this);
         }
         private sealed class RecordingHandle(IAppPolicyProcessHandle inner, RecordingProcessController owner) : IAppPolicyProcessHandle

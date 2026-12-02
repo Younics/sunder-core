@@ -362,7 +362,7 @@ public sealed class RuntimeRpcRequiredProviderTests
         var process = new RequiredProviderProcess();
         var logs = new RecordingLogSink();
         var protocol = new RuntimeProtocolDescriptor();
-        using var sessions = new AppProcessPolicySessions(policy.Paths, protocol, snapshots, new(policy.Cache), policy.Cache,
+        using var sessions = new AppProcessPolicySessions(policy.Paths, protocol, snapshots,
             policy.Clock, policy.Time, process, logs.CreateLogger<AppProcessPolicySessions>(), runtime, readiness);
         var peer = new AppPolicyPeer(123, null);
         var identity = new RuntimeAppProcessIdentity(peer.ProcessId, "birth", new('b', 64), "test", Guid.NewGuid(), protocol.RuntimeInstanceId);

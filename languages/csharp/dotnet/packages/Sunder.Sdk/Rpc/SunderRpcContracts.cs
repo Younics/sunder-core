@@ -737,7 +737,12 @@ internal sealed class UnavailableSunderRpcInvocationAuthority : ISunderRpcInvoca
 /// deadlines and may honor a later deadline only for a target that declares extended-deadline support.
 /// </summary>
 [SunderSdkCapability(SunderSdkCapabilities.RpcV1)]
-public sealed record SunderRpcCallOptions(DateTimeOffset? DeadlineUtc = null);
+public sealed record SunderRpcCallOptions(DateTimeOffset? DeadlineUtc = null)
+{
+    // Generated clients own/dispose this scope. A unary call made in it still
+    // gets the normal call deadline; a subscription follows its receiver's lifetime.
+    internal bool ReceiverOwnedScope { get; init; }
+}
 
 /// <summary>Describes the validated Host resource limits effective for RPC calls.</summary>
 [SunderSdkCapability(SunderSdkCapabilities.RpcV1)]

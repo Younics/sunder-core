@@ -13,8 +13,7 @@ public sealed class LocalPackageInstallConsentViewModel
         string packageIdentity,
         string summary,
         string targetText,
-        bool hasDockerEnvironmentAccess,
-        string? sensitiveCapabilityManifestSha256,
+        PackageCapabilityConsent? capabilityConsent,
         string validationMessage,
         bool isValid)
     {
@@ -23,8 +22,7 @@ public sealed class LocalPackageInstallConsentViewModel
         PackageIdentity = packageIdentity;
         Summary = summary;
         TargetText = targetText;
-        HasDockerEnvironmentAccess = hasDockerEnvironmentAccess;
-        SensitiveCapabilityManifestSha256 = sensitiveCapabilityManifestSha256;
+        CapabilityConsent = capabilityConsent;
         ValidationMessage = validationMessage;
         IsValid = isValid;
     }
@@ -35,8 +33,9 @@ public sealed class LocalPackageInstallConsentViewModel
     public string PackageId => PackageIdentity.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
     public string Summary { get; }
     public string TargetText { get; }
-    public bool HasDockerEnvironmentAccess { get; }
-    public string? SensitiveCapabilityManifestSha256 { get; }
+    internal PackageCapabilityConsent? CapabilityConsent { get; }
+    public bool HasDockerEnvironmentAccess => CapabilityConsent is not null;
+    public string? SensitiveCapabilityManifestSha256 => CapabilityConsent?.ManifestSha256;
     public string ValidationMessage { get; }
     public bool IsValid { get; }
     public bool IsInvalid => !IsValid;
@@ -47,8 +46,7 @@ public sealed class LocalPackageInstallConsentViewModel
     public bool HasRuntimeDownloads => RuntimeDownloads.Count != 0;
 
     internal LocalPackageInstallConsentViewModel WithRuntimes(RuntimePackageRuntimePrerequisitePlan plan)
-        => new(FileName, PackageName, PackageIdentity, Summary, TargetText, HasDockerEnvironmentAccess,
-            SensitiveCapabilityManifestSha256, ValidationMessage, IsValid)
+        => new(FileName, PackageName, PackageIdentity, Summary, TargetText, CapabilityConsent, ValidationMessage, IsValid)
         {
             Information = Information,
             ArchiveDetails = ArchiveDetails,
@@ -67,14 +65,14 @@ public sealed class LocalPackageInstallConsentViewModel
         SunderPackageArchiveValidationResult validation, string? archiveSha256 = null, long? archiveBytes = null)
     {
         var manifest = validation.Manifest!;
-        var deviceRoles = (manifest.Targets ?? []).Where(target => target?.Rid == AppPackageTargetEnvironment.CurrentRid)
-            .Select(target => target!.Role!).ToArray();
+        var deviceTargets = (manifest.Targets ?? []).OfType<SunderPackageTargetManifest>()
+            .Where(target => target.Rid == AppPackageTargetEnvironment.CurrentRid).ToArray();
+        var deviceRoles = deviceTargets.Select(target => target.Role!).ToArray();
         var manifestHash = validation.ContentIndex!.Files!.Single(entry => entry?.Path == SunderPackageFormat.ManifestPath).Sha256;
         var validationMessage = validation.Warnings.Count == 0
             ? "Archive structure and content hashes passed validation."
             : string.Join(Environment.NewLine, validation.Warnings);
-        // A disk install acquires the canonical archive, including targets for other devices.
-        var hasDockerEnvironmentAccess = (manifest.Targets ?? []).Any(target =>
+        var hasDockerEnvironmentAccess = deviceTargets.Any(target =>
             target is { Role: SunderPackageFormat.RuntimeHostRole, Kind: SunderPackageFormat.WorkerTargetKind }
             && target.RequiredHostCapabilities?.Contains(
                 SunderSdkCapabilities.DockerEnvironmentV1,
@@ -85,8 +83,7 @@ public sealed class LocalPackageInstallConsentViewModel
             $"{manifest.Id}  {manifest.Version}",
             manifest.Summary?.Trim() ?? string.Empty,
             PackagePlatformsViewModel.Components(deviceRoles, manifest.Targets?.Count ?? 0),
-            hasDockerEnvironmentAccess,
-            hasDockerEnvironmentAccess ? manifestHash : null,
+            hasDockerEnvironmentAccess ? new(manifest.Id!, manifest.Version!, manifestHash!, [SunderSdkCapabilities.DockerEnvironmentV1]) : null,
             validationMessage,
             isValid: true)
         {
@@ -105,7 +102,6 @@ public sealed class LocalPackageInstallConsentViewModel
             fileName,
             "The selected archive did not pass Sunder package validation.",
             "Invalid archive",
-            false,
             null,
             string.Join(Environment.NewLine, errors),
             isValid: false);

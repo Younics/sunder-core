@@ -12,9 +12,10 @@ namespace Sunder.App.Tests;
 public sealed partial class PackageOperationServiceTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LocalCombinedConsentPrecedesRuntimeAndPackageQueueing(bool cancel)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task LocalCombinedConsentPrecedesRuntimeAndPackageQueueing(bool cancel, bool capabilityAlreadyGranted)
     {
         using var queue = new BackgroundTaskQueueService(maxParallelism: 1);
         var engine = new TestSupport.RuntimeManagementTestClient();
@@ -30,7 +31,12 @@ public sealed partial class PackageOperationServiceTests
             ready = true;
             return Task.FromResult(new RuntimeExecutionRuntimeOperationResult(true, null, "Installed", "install", null, false));
         };
-        var client = new FakeRuntimeApiClient { PrerequisiteClient = engine };
+        const string dockerEnvironment = Sunder.Sdk.Compatibility.SunderSdkCapabilities.DockerEnvironmentV1;
+        var client = new FakeRuntimeApiClient
+        {
+            PrerequisiteClient = engine,
+            GrantedSensitiveCapabilities = capabilityAlreadyGranted ? [dockerEnvironment] : [],
+        };
         var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var consent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var packageConsentCount = 0;
@@ -50,12 +56,12 @@ public sealed partial class PackageOperationServiceTests
             {
                 Id = "agent", Name = "Agent", Version = "1.0.0", UsesContracts = [],
                 Targets = [new() { Role = "runtime", Kind = "worker", Rid = AppPackageTargetEnvironment.CurrentRid,
-                    RequiredHostCapabilities = [Sunder.Sdk.Compatibility.SunderSdkCapabilities.DockerEnvironmentV1] }],
+                    RequiredHostCapabilities = [dockerEnvironment] }],
             }, [], [])
             {
                 ContentIndex = new(1, [new(Sunder.Package.Format.SunderPackageFormat.ManifestPath, new('a', 64), 42)]),
             });
-        var capabilityConsent = new PackageCapabilityConsent("agent", "1.0.0", new('a', 64), [Sunder.Sdk.Compatibility.SunderSdkCapabilities.DockerEnvironmentV1]);
+        var capabilityConsent = new PackageCapabilityConsent("agent", "1.0.0", new('a', 64), [dockerEnvironment]);
         var preparing = service.EnqueueLocalInstallAsync(new PackageArchiveSelection("agent.sunderpkg", "test-hash", false, capabilityConsent, review));
         await shown.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var retained = Assert.Single(client.UploadRetention.Retains);
@@ -82,7 +88,9 @@ public sealed partial class PackageOperationServiceTests
         else
         {
             var stage = Assert.Single(client.StagedRequests);
-            Assert.Equal(capabilityConsent, stage.Mutations[0].CapabilityConsent);
+            Assert.Equal(PackageStoreMutationKind.Upgrade, stage.Mutations[0].Kind);
+            Assert.True(stage.Mutations[0].Reinstall);
+            Assert.Equal(capabilityAlreadyGranted ? null : capabilityConsent, stage.Mutations[0].CapabilityConsent);
             Assert.Equal(TestSupport.RuntimeManagementTestClient.Hash, stage.RuntimePrerequisiteExpectation!.SourceFingerprint);
             Assert.Equal(sources[0].Local!.Mutations[0].UploadId, sources[1].Local!.Mutations[0].UploadId);
             Assert.Equal(sources[1].Local!.Mutations[0].UploadId, stage.Mutations[0].UploadId);
@@ -942,12 +950,13 @@ public sealed partial class PackageOperationServiceTests
         public List<RuntimeRegistrySourceAdoptionRequest> SourceAdoptionRequests { get; } = [];
 
         public PackageUninstallPlan UninstallPlan { get; set; } = CreateUninstallPlan("agent");
+        public IReadOnlyList<string> GrantedSensitiveCapabilities { get; init; } = [];
 
         public Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledPackagesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<InstalledPackageDescriptor>>([new(
                 "agent", "Agent", "1.0.0", PackageHostRoles.Runtime, null, null, true, [], DateTimeOffset.UtcNow, null,
                 Provenance: new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag,
-                    "https://registry.example/", "agent", RequestedTag: "latest"))]);
+                    "https://registry.example/", "agent", RequestedTag: "latest"), GrantedSensitiveCapabilities: GrantedSensitiveCapabilities)]);
 
         public Task<PackageUninstallPlan> GetPackageUninstallPlanAsync(string packageId, CancellationToken cancellationToken = default)
             => Task.FromResult(UninstallPlan);
@@ -1073,6 +1082,7 @@ public sealed partial class PackageOperationServiceTests
                 switch (mutation.Kind)
                 {
                     case PackageStoreMutationKind.Install:
+                    case PackageStoreMutationKind.Upgrade:
                         InstalledPackageIds.Add(GetMutationPackageId(mutation));
                         break;
                     case PackageStoreMutationKind.Enable:

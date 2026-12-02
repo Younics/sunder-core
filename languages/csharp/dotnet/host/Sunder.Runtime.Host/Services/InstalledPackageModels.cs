@@ -34,6 +34,8 @@ internal sealed record InstalledPackageRecord(
     public string? SourcePackageContentIdentity { get; init; }
     [JsonPropertyName("compatibility"), JsonRequired]
     public InstalledPackageCompatibilityRecord? Compatibility { get; init; }
+    [JsonPropertyName("localImports"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DevelopmentImportAuthority? LocalImports { get; init; }
 
     private IReadOnlyList<InstalledPackageTargetRecord>? _acquiredTargets;
     // null requires a complete archive; an empty array is explicit metadata-only

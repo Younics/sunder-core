@@ -432,9 +432,9 @@ lock. Required dependencies must already be available to the session.
 
 Loading and hot reload read retained evidence offline. Payload-only rebuilds can reuse
 it; a changed manifest requires preparation again. Optional omission grants no uses,
-and required-provider readiness is checked independently. Registry-backed platform
-activation requires current retained policy leases; local development evidence has
-no Registry lease or publication identity. See the complete
+and required-provider readiness is checked independently. Registry distribution
+decisions apply when acquiring inputs. Loading verified local inputs does not
+require a current Registry lease. See the complete
 [unpublished-development workflow](package-development/DEVELOPMENT-IMPORTS.md).
 
 ## Development Registry Publication

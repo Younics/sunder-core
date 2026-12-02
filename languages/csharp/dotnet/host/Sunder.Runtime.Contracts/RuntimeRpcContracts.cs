@@ -129,7 +129,11 @@ public sealed record RuntimeRpcAppSessionCloseRequest(string SessionId);
 
 public sealed record RuntimeRpcAppCallScopeOpenRequest(
     string SessionId,
-    DateTimeOffset? DeadlineUtc);
+    DateTimeOffset? DeadlineUtc)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReceiverOwned { get; init; }
+}
 
 public sealed record RuntimeRpcAppCallScopeDescriptor(
     string CallScopeId,

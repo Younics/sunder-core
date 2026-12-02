@@ -40,6 +40,28 @@ test("preaborted calls and retired deferred component owners make no RPC and can
   child = root.fork(); assert.equal(await component.call(), "ok"); assert.equal(await sibling.call(), "ok");
   root.dispose(); await assert.rejects(component.call()); await assert.rejects(sibling.call());
 });
+test("generated streams keep a finite parent deadline and leave an unbounded Host parent untimed", async () => {
+  const unbounded = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+  for (const parent of [unbounded, Date.now() + 60_000]) {
+    const { value, calls } = transport();
+    const owner = createApiContext("example.owner", {
+      ...value, deadline: new Date(parent),
+      async createCallScope(options, receiverOwned) {
+        assert.equal(receiverOwned, parent === unbounded);
+        assert.equal(options?.deadline?.getTime(), parent === unbounded ? undefined : parent);
+        return { ...value, deadline: new Date(parent), async close() {},
+          subscribe(target, service, method, request, dispatch) {
+            assert.equal(dispatch?.deadline?.getTime(), parent === unbounded ? undefined : parent);
+            return value.subscribe(target, service, method, request, dispatch);
+          } };
+      },
+    });
+    try {
+      for await (const event of owner.api(Token).watch()) assert.equal(event, "event");
+      assert.equal(calls.subscribe, 1);
+    } finally { owner.dispose(); }
+  }
+});
 test("selection ambiguity/hash mismatch rejects without invoking or retrying and closes the scope", async () => {
   for (const duplicate of [false, true]) {
     const { value, calls } = transport(); const original = value.discover;

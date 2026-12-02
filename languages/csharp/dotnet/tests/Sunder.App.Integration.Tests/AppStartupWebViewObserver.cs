@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -24,7 +25,8 @@ internal static class StartupHook
 
     public static void Initialize()
     {
-        if (Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW") != "1") return;
+        var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
+        if (mode is not ("1" or "offline")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -32,6 +34,41 @@ internal static class StartupHook
             foreach (var entry in AppSessionLog.Snapshot())
                 Console.Error.WriteLine(entry.Message + Environment.NewLine + entry.ExceptionText);
         };
+        if (mode == "offline")
+        {
+            Require(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) == Environment.GetEnvironmentVariable("HOME"),
+                "The App must use the test-owned home for CLI installation.");
+            const string viewId = "example.generated.replies";
+            Control? first = null;
+            Window.WindowOpenedEvent.AddClassHandler<MainWindow>((window, _) =>
+            {
+                var pane = window.ViewModel!.RightTopPanel;
+                if (pane.ActiveViewId == viewId) first = pane.HostedView as Control;
+            });
+            Window.WindowClosedEvent.AddClassHandler<LoadingWindow>((_, _) =>
+            {
+                var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+                var model = (desktop.MainWindow as MainWindow)?.ViewModel;
+                var pane = model?.RightTopPanel;
+                var restored = first is { IsLoaded: true } && first.IsAttachedToVisualTree()
+                    && pane?.ActiveViewId == viewId && ReferenceEquals(first, pane.HostedView);
+                Dispatcher.UIThread.Post(async () =>
+                {
+                    try
+                    {
+                        Require(restored, "The saved pane was missing or replaced between the first Show and reveal.");
+                        await VerifyReplyAsync(model!, first!);
+                        RequestShutdown(0);
+                    }
+                    catch (Exception error)
+                    {
+                        Console.Error.WriteLine(error);
+                        RequestShutdown(1);
+                    }
+                });
+            });
+            return;
+        }
         Window.WindowOpenedEvent.AddClassHandler<MainWindow>((window, _) =>
         {
             if (Interlocked.Exchange(ref _started, 1) != 0) return;
@@ -51,6 +88,26 @@ internal static class StartupHook
                 }
             });
         });
+    }
+
+    private static async Task VerifyReplyAsync(MainWindowViewModel model, Control original)
+    {
+        const string unrelated = "test.startup.webview.view";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        var reply = original.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Name == "Reply");
+        await UntilAsync(() => !string.IsNullOrEmpty(reply.Text), timeout.Token);
+        Require(reply.Text == "Listening", "The package could not subscribe: " + reply.Text);
+        Console.WriteLine("startup: listening in saved pane");
+        await UntilAsync(() => model.IsViewInHotbar(unrelated), timeout.Token);
+        Console.WriteLine("startup: unrelated view added");
+        await UntilAsync(() => !model.IsViewInHotbar(unrelated), timeout.Token);
+        Require(ReferenceEquals(original, model.RightTopPanel.HostedView) && original.IsEffectivelyVisible,
+            "Publishing unrelated changes replaced or hid the original pane.");
+        var send = original.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Send");
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(() => reply.Text != "Listening", timeout.Token);
+        Require(reply.Text == "Delivered" && reply.IsEffectivelyVisible, "The original view missed the reply: " + reply.Text);
+        Console.WriteLine("startup: original pane received reply");
     }
 
     private static async Task RunAsync(MainWindow window, CancellationToken token)

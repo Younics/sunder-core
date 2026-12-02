@@ -15,7 +15,7 @@ public sealed class LiveRegistryInstallationTests
 {
     [ExternalArtifactFact("SUNDER_REQUIRE_LIVE_INSTALLATION", "SUNDER_LIVE_INSTALLATION_INPUT", "SUNDER_LIVE_INSTALLATION_PHASE")]
     [Trait("Category", "ExternalArtifact")]
-    public async Task RealRegistryTransactionsPreserveReadinessAtomicityAndDurablePolicy()
+    public async Task RealRegistryTransactionsPreserveReadinessAndLocalExecutionAfterWithdrawal()
     {
         var inputPath = Environment.GetEnvironmentVariable("SUNDER_LIVE_INSTALLATION_INPUT")!;
         Assert.InRange(new FileInfo(inputPath).Length, 1, 32_768);
@@ -56,7 +56,8 @@ public sealed class LiveRegistryInstallationTests
                     {
                         var consumer = Assert.Single(records); Assert.Equal(scenario.PackageId, consumer.PackageId); Assert.Empty(consumer.DependsOn);
                         Assert.Equal("omitted", Assert.Single(consumer.Compatibility!.Resolution.OptionalPackages).Disposition);
-                        Assert.NotNull(consumer.Policy);
+                        Assert.Equal(InstalledPackageSourceKind.Registry, consumer.Provenance.SourceKind);
+                        Assert.Null(consumer.Policy);
                     }
                     else
                     {
@@ -79,25 +80,22 @@ public sealed class LiveRegistryInstallationTests
                     var rejected = await changes.InstallAsync(Request("example.install.authority", "2.0.0"), default);
                     Assert.False(rejected.Success); Assert.Equal(before, File.ReadAllBytes(paths.StateFilePath));
                 }
-                if (phase == "denied")
-                {
-                    await provider.GetRequiredService<ActivePackagePolicySynchronizer>().RefreshInstalledAsync(default);
-                    await provider.GetRequiredService<InstalledPackagePolicyCoordinator>().ReconcileAsync(default);
-                }
                 var state = await installed.ListAsync(); var imported = Assert.Single(state, value => value.PackageId == "example.install.consumer");
-                Assert.NotNull(imported.Compatibility); Assert.NotNull(imported.Policy);
+                Assert.NotNull(imported.Compatibility);
                 Assert.Equal("1.0.0", Assert.Single(imported.Compatibility.Resolution.RestoreProvenance).Artifact.Inventory.PackageVersion);
                 if (phase != "install") Assert.Equal("1.1.0", Assert.Single(state, value => value.PackageId == "example.install.authority").Version);
-                if (phase is "denied" or "offline-denied")
+                if (phase == "denied")
                 {
-                    Assert.True(imported.Policy.IsBlocked);
-                    Assert.Equal(PackagePolicyErrorCodes.SecurityBlocked, imported.Policy.ErrorCode);
-                    await lifecycle.LoadInstalledPackagesAsync();
-                    Assert.DoesNotContain(provider.GetRequiredService<PackageSessionState>().GetActivePackageSources(), value => value.PackageId == imported.PackageId);
+                    var before = await File.ReadAllBytesAsync(paths.StateFilePath);
+                    var reacquisition = await changes.InstallAsync(Request(imported.PackageId, imported.Version) with { Reinstall = true }, default);
+                    Assert.False(reacquisition.Success, reacquisition.Message);
+                    Assert.Contains("block", reacquisition.Message, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(before, await File.ReadAllBytesAsync(paths.StateFilePath));
                 }
-                else if (phase == "offline")
+                if (phase is "denied" or "offline" or "offline-denied")
                 {
                     var loaded = await lifecycle.LoadInstalledPackagesAsync(); Assert.True(loaded.Success, string.Join(" | ", loaded.Errors));
+                    Assert.Contains(provider.GetRequiredService<PackageSessionState>().GetActivePackageSources(), value => value.PackageId == imported.PackageId);
                 }
                 if (phase is "offline" or "offline-denied") Assert.Equal(0, network.Requests);
             }
@@ -132,7 +130,7 @@ public sealed class LiveRegistryInstallationTests
         internal int Requests { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.False(offline, "Restarted installed-package loading must consume retained policy without HTTP.");
+            Assert.False(offline, "Restarted installed packages must load from verified local state without HTTP.");
             Requests++; return base.SendAsync(request, token);
         }
     }

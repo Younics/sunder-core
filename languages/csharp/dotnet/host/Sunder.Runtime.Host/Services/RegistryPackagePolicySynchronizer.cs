@@ -3,7 +3,7 @@ using Sunder.Registry.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
 
-/// <summary>Explicit network boundary; activation and RPC admission only read the cache.</summary>
+/// <summary>Fetches distribution decisions for explicit Registry acquisitions.</summary>
 internal sealed class RegistryPackagePolicySynchronizer(RegistryActivePolicyClient client, PackageLifecyclePolicyCache cache) : IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _origins = new(StringComparer.Ordinal);

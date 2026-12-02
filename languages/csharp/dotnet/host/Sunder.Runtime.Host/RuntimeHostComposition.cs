@@ -64,8 +64,6 @@ internal static class RuntimeHostComposition
         services.AddHostedService<ExecutionRuntimeUpdateScheduler>();
         services.AddSingleton<IPolicyContinuousClock, PolicyContinuousClock>();
         services.AddSingleton<PackageLifecyclePolicyCache>();
-        services.AddSingleton<PackagePolicyAdmission>();
-        services.AddSingleton<InstalledPackagePolicyCoordinator>();
         services.AddSingleton<IAppPolicyProcessController, AppPolicyProcessController>();
         services.AddSingleton<AppProcessPolicySessions>();
         services.AddSingleton<IAppPolicySnapshotSource>(provider => provider.GetRequiredService<PackageUiSnapshotStore>());
@@ -74,8 +72,6 @@ internal static class RuntimeHostComposition
         services.AddSingleton<RegistryPackagePolicySynchronizer>();
         services.AddSingleton<DevelopmentImportAuthorityStore>();
         services.AddSingleton<DevelopmentImportAuthorityPreparation>();
-        services.AddSingleton<ActivePackagePolicySynchronizer>();
-        services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<ActivePackagePolicySynchronizer>());
         services.AddSingleton<InstalledPackageStore>();
         services.AddSingleton<SunderPackageArchiveInstaller>();
         services.AddSingleton<PackageStoreCoordinator>();

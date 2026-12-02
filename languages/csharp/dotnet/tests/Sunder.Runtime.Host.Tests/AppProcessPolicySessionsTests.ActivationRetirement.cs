@@ -15,7 +15,7 @@ public sealed partial class AppProcessPolicySessionsTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task RetiredManagedAndWebActivationsRetainLoadedSecurityAndOriginalDenialDeadline(bool development, bool web)
+    public async Task RetiredManagedAndWebActivationsCannotReusePermitsButDoNotTerminateTheProcess(bool development, bool web)
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync(platforms: [Platform]);
@@ -30,19 +30,16 @@ public sealed partial class AppProcessPolicySessionsTests
         await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.PermitAsync(request, fixture.Peer, default));
         Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireCallerPermit(fixture.Peer, fixture.Snapshots.Source!, request.AppActivationId.Value, permit.PermitId, target));
         fixture.Snapshots.Source = null;
-        var subjects = Assert.Single(fixture.Sessions.CapturePolicySubjects());
-        Assert.Equal(Platform, Assert.Single(subjects.Platforms));
-        Assert.Equal(development ? 0 : 1, subjects.Packages.Count);
+        Assert.Equal(request.Package, Assert.Single(fixture.Sessions.GetLoadedPackages()));
         fixture.Policy.Response = sync => Allowed(sync, 2) with
         {
             Packages = sync.Packages.Select(package => new RegistryPackagePolicyDecision(package, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "blocked", [Platform])).ToArray(),
             PlatformCatalogs = sync.PlatformCatalogs.Select(platform => new RegistryPlatformPolicyDecision(platform, "Revoked", "Denied", PackagePolicyErrorCodes.ContractAuthorityRevoked, ObservedAt)).ToArray(),
         };
-        await fixture.Policy.RefreshAsync(packages: subjects.Packages, platforms: subjects.Platforms);
-        Assert.True((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).ShutdownRequired);
-        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.RetireActivationAsync(retired, fixture.Peer, default));
-        fixture.Policy.Clock.Advance(TimeSpan.FromMilliseconds(4999)); await fixture.Sessions.EnforceAsync(default); Assert.Equal(0, fixture.Process.Terminations);
-        fixture.Policy.Clock.Advance(TimeSpan.FromMilliseconds(1)); await fixture.Sessions.EnforceAsync(default); Assert.Equal(1, fixture.Process.Terminations);
+        await fixture.Policy.RefreshAsync(platforms: [Platform]);
+        Assert.False((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).ShutdownRequired);
+        Assert.Equal("retired", (await fixture.Sessions.RetireActivationAsync(retired, fixture.Peer, default)).State);
+        fixture.Policy.Clock.Advance(TimeSpan.FromDays(91)); await fixture.Sessions.EnforceAsync(default); Assert.Equal(0, fixture.Process.Terminations);
         Assert.Single((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).LoadedPackages);
     }
 
@@ -130,7 +127,7 @@ public sealed partial class AppProcessPolicySessionsTests
     }
 
     [Fact]
-    public async Task PublicationFenceBlocksNewPermitsWhilePolicyEnforcementContinues()
+    public async Task PublicationFenceBlocksNewPermitsWithoutTerminatingHealthyProcess()
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync(platforms: [Platform]);
@@ -144,10 +141,10 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.Null(waiting.PermitId);
         Assert.Equal(RuntimeAppPackageLoadPermitResult.PublicationPending, waiting.ErrorCode);
         fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
-        Assert.True((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).ShutdownRequired);
+        Assert.False((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).ShutdownRequired);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
         await fixture.Sessions.EnforceAsync(default);
-        Assert.Equal(1, fixture.Process.Terminations);
+        Assert.Equal(0, fixture.Process.Terminations);
     }
 
     private static PackageTargetDescriptor SetTrackedTarget(Fixture fixture, bool development, bool web)

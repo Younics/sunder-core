@@ -15,26 +15,29 @@ using Xunit;
 namespace Sunder.Runtime.Host.Tests;
 
 [Collection(RuntimeProcessIntegrationCollection.Name)]
-public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
-    OfficialRuntimeFixture executionRuntimes)
-    : IClassFixture<OfficialRuntimeFixture>
+public sealed class CurrentRidDotNetRuntimeHostIntegrationTests : IAsyncLifetime
 {
+    // The rebind test must start before the newer runtime is installed, regardless of test order.
+    private readonly OfficialRuntimeFixture _executionRuntimes = new();
     private const string ProviderPackageId = "test.worker.interop";
     private const string CallerPackageId = "sunder.interop.dotnet.self.caller";
     private const string CallerStateKey = "interop.dotnet-to-dotnet";
+
+    public Task InitializeAsync() => _executionRuntimes.InitializeAsync();
+    public Task DisposeAsync() => _executionRuntimes.DisposeAsync();
 
     [Fact]
     [Trait("Category", "CurrentRidExecutionRuntime")]
     public async Task OfficialCurrentRidDotNetRuntime_LifecycleFaultDrainsRealSdkHandlerBeforeDisposal()
     {
         const string packageId = "sunder.interop.lifecycle";
-        var receipt = await executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var receipt = await _executionRuntimes.EnsureDotNetAsync("10.0.12");
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot("dotnet-lifecycle-fault");
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
         var transfers = new RuntimeContentTransferStore(paths);
         var logs = new RecordingLogSink();
         var host = CurrentRidRuntimeHostTestSupport.CreateHost(paths, new InstalledPackageStore(paths),
-            transfers, executionRuntimes, logs.CreateLogger<RuntimePackageSessionTestHost>());
+            transfers, _executionRuntimes, logs.CreateLogger<RuntimePackageSessionTestHost>());
         try
         {
             var package = CurrentRidRuntimeHostTestSupport.CreatePackageVariant(
@@ -43,7 +46,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             var load = await host.LoadStartupDevPackagesAsync([package]);
             Assert.True(load.Success, string.Join(Environment.NewLine, load.Errors));
             var loaded = host.ActiveSession.LoadedPackageMap[packageId];
-            CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(loaded, receipt, executionRuntimes);
+            CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(loaded, receipt, _executionRuntimes);
             var worker = Assert.IsType<ProcessRuntimeWorker>(loaded.Worker);
             var provider = Assert.Single(host.RpcCatalog.GetSnapshot().Providers);
             var context = new SunderRpcInvocationContext("caller.package", "1.0.0", provider,
@@ -72,7 +75,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
     {
         const string firstRuntimeVersion = "10.0.11";
         const string secondRuntimeVersion = "10.0.12";
-        var firstReceipt = await executionRuntimes.EnsureDotNetAsync(firstRuntimeVersion);
+        var firstReceipt = await _executionRuntimes.EnsureDotNetAsync(firstRuntimeVersion);
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot("dotnet");
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
         var installedStore = new InstalledPackageStore(paths);
@@ -82,7 +85,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             paths,
             installedStore,
             transfers,
-            executionRuntimes,
+            _executionRuntimes,
             logs.CreateLogger<RuntimePackageSessionTestHost>());
         string? archivePath = null;
         var initialized = false;
@@ -106,7 +109,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(
                 host.ActiveSession.LoadedPackageMap[ProviderPackageId],
                 firstReceipt,
-                executionRuntimes);
+                _executionRuntimes);
 
             var callerRoot = CurrentRidRuntimeHostTestSupport.CreatePackageVariant(
                 CurrentRidRuntimeHostTestSupport.GetInteropWorkerDevPackage(),
@@ -122,11 +125,11 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(
                 host.ActiveSession.LoadedPackageMap[ProviderPackageId],
                 firstReceipt,
-                executionRuntimes);
+                _executionRuntimes);
             CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(
                 host.ActiveSession.LoadedPackageMap[CallerPackageId],
                 firstReceipt,
-                executionRuntimes);
+                _executionRuntimes);
             await CurrentRidRuntimeHostTestSupport.AssertInteropSummaryAsync(
                 host,
                 CallerPackageId,
@@ -141,7 +144,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             var oldProcessIds = CurrentRidRuntimeHostTestSupport.GetActiveProcessIds(host);
             Assert.True(await host.DeletePackageStateAsync(CallerPackageId, CallerStateKey));
 
-            var secondReceipt = await executionRuntimes.EnsureDotNetAsync(secondRuntimeVersion);
+            var secondReceipt = await _executionRuntimes.EnsureDotNetAsync(secondRuntimeVersion);
             var desiredBinding = OfficialRuntimeFixture.CreateBinding(secondReceipt);
             var successfulStage = await host.StageExecutionRuntimeRebindAsync(installed, [desiredBinding]);
             Assert.True(successfulStage.Success, string.Join(Environment.NewLine, successfulStage.Errors));
@@ -171,11 +174,11 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests(
             CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(
                 host.ActiveSession.LoadedPackageMap[ProviderPackageId],
                 secondReceipt,
-                executionRuntimes);
+                _executionRuntimes);
             CurrentRidRuntimeHostTestSupport.AssertRuntimeLaunch(
                 host.ActiveSession.LoadedPackageMap[CallerPackageId],
                 secondReceipt,
-                executionRuntimes);
+                _executionRuntimes);
             await CurrentRidRuntimeHostTestSupport.AssertInteropSummaryAsync(
                 host,
                 CallerPackageId,

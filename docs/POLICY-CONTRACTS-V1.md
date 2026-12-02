@@ -61,10 +61,11 @@ never extend the lease. No policy response or range selection creates use grants
 Package identity state is Active, SecurityBlocked or Unknown. Version availability is
 Listed, Yanked, SecurityBlocked or Unknown. Disposition is Allowed, Denied or PolicyRequired.
 Yanked excludes new selection but preserves an existing exact binding and repair; either
-security block is terminal and denies install/update/repair/activation. Platform lifecycle
+security block is terminal for acquisition from that Registry, including install/update/repair. Platform lifecycle
 uses Supported/Revoked/Unknown. Every referenced platform
 dependency receives a complete corresponding platform decision. Terminal denial cannot
-be broadened by later snapshots or offline state.
+be broadened by later acquisition snapshots or offline state. Neither decision controls
+execution of a copy the user already installed.
 
 ## Compatible Installation
 
@@ -105,6 +106,13 @@ reviewed dependencies or public inventory. Active uses, required-provider predic
 runtime bindings and App loading are restricted to acquired roles/targets. The original
 manifest SHA remains the consent and source-metadata fence. Acquisition scope is part
 of the durable installed/journal identity even when shared payload bytes are unchanged.
+
+**Install from Disk** retains the reviewed upload. **Trust and install this build**
+approves that package ID, version and full source content, including unacquired targets.
+Different bytes at the same version require a new review. Local installation verifies
+the archive, compatible import graph and requested capabilities. A missing execution
+runtime is previewed first and downloaded only on confirmation. A local installation
+does not establish Registry publication.
 
 ## Atomic publication policy and Stack revisions
 
@@ -170,9 +178,10 @@ Details. Web and Runtime clients refuse to dispatch when policy metadata is miss
 `RuntimePolicyLeaseStatus` carries the server observation, exact response identity,
 watermark and local continuous-clock evidence. Boot identity, tick frequency, request
 start, deadline/high-water and optional VM generation are kept together. Wall UTC is
-display/audit data only. Required, expired and uncertain-continuity states fail closed.
-The immutable timing contract is 24-hour lease, five-minute refresh with up to 30 seconds
-jitter, 15-second request deadline and retry delay capped at 15 minutes.
+display/audit data only. An explicit Registry acquisition checks current distribution
+policy and fences its transaction against a changed decision. A missing, expired or
+uncertain lease cannot authorize that acquisition. The Host does not refresh leases
+as a condition of running installed packages.
 
 `RuntimePolicyWatermark` contains only Registry origin and package-policy revision/
 fingerprint. The current pre-V1 private policy-cache schema is rebaselined at version 1:
@@ -211,21 +220,21 @@ process-policy controller nor its control-session identifiers.
 
 The load request carries `snapshotId` and copies the snapshot's `policySubject` into
 `package`. This names full published/source package content, not the UI projection hash. A missing,
-retired or mismatched snapshot cannot authorize loading. Production permits carry a
-valid lease; an explicit development permit has `development=true` and a null lease
-unless it requires published platform policy, and cannot authorize an installed package. Recording the same bytes in development
-does not authorize a later installed/origin context.
+retired or mismatched snapshot cannot authorize loading. A current Host issues permits
+with `lease=null`. The installed copy runs from its verified local content, dependencies,
+enabled state and grants, including after reboot or extended offline use. A development
+permit has `development=true` and cannot authorize an installed package. Older Hosts
+can return a valid Registry lease on an installed permit.
 
 Heartbeat loss has a five-second grace; a changed Host instance triggers fail-fast.
 A late response cannot revive an already elapsed grace, including after suspend.
-Security denial/lease
-expiry withdraws endpoints and requests whole-App shutdown; after five seconds the Host
+When local supervision requires whole-App shutdown, after five seconds the Host
 forces termination, allows ten seconds for proven exit and retries every five seconds.
 Replacement code stays denied while exit is unproven. The DTOs distinguish active,
 shutdown-requested, termination-required, exit-proven and closed state. Package APIs
 receive no supervision control or termination override.
 
-Window inactivity is not supervision loss. The App renews policy on a dedicated
+Window inactivity is not supervision loss. The App proves process liveness on a dedicated
 background thread with bounded synchronous local HTTP/1.1 exchanges, independent
 of the UI dispatcher, package RPC, managed timer callbacks and the HTTP connection
 pool's shared worker queue. Credentials, OS-peer identity, Runtime/session identity,
@@ -236,10 +245,10 @@ activity keeps this required supervision eligible while the window is inactive;
 it does not prevent display or system sleep. The independent suspend-aware watchdog
 and the fixed grace above are unchanged, not renewed by scheduling activity alone.
 
-Loaded package/platform subjects remain in Host-owned synchronization after uninstall,
-snapshot retirement or UI generation replacement until process exit is proven. Permit,
-status, heartbeat and App RPC gates recheck the process's loaded policy; one denied
-loaded package blocks further permits and RPC before the periodic enforcement pass.
+Loaded package identities remain in the Host's process record until exit is proven.
+Unrelated acquisition, snapshot retirement, an expired distribution lease or a
+subsequent Registry block does not stop the user's installed copy. Disable or
+Uninstall changes local availability.
 
 Required-provider loss is an availability failure, not a security denial or a reason
 to terminate the desktop. The Host fences only affected tracked App activations and
@@ -247,8 +256,7 @@ returns their exact retirement requirements through heartbeat/status. Their shel
 cleanup and Host acknowledgement remain required, including after the provider has
 recovered; a fenced activation cannot be revived. Legacy untracked callers fail
 package-local availability checks. Unrelated package RPC and permits remain usable.
-Security/package/platform denial and missing process-supervision proof retain the
-independent process-containment rules above.
+Loss of process-supervision proof retains the independent process-containment rules above.
 
 ### Acknowledged App activation retirement
 

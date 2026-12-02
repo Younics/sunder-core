@@ -71,6 +71,7 @@ public sealed class ExecutionRuntimePhaseTelemetryTests
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task OfficialLaunchProcessLeaseHealthAndGarbageCollectionEmitCorrelatedSafeTelemetry()
     {
@@ -78,12 +79,14 @@ public sealed class ExecutionRuntimePhaseTelemetryTests
         var telemetry = new ExecutionRuntimePhaseTelemetry(
             logs.CreateLogger<ExecutionRuntimePhaseTelemetry>());
         var fixture = new OfficialRuntimeFixture(telemetry);
-        await fixture.InitializeAsync();
         try
         {
+            await fixture.InitializeAsync();
+            var receipt = await fixture.EnsureDotNetAsync();
+            Assert.Equal(receipt.Identity, Assert.Single(await fixture.Store.ListReceiptsAsync()).Identity);
             logs.Clear();
             var package = fixture.CreatePackage(
-                SyntheticRuntimeKind.DotNet,
+                receipt,
                 "runtime.telemetry",
                 "normal");
             var activated = await fixture.CreateWorkerAsync(package);
@@ -123,7 +126,7 @@ public sealed class ExecutionRuntimePhaseTelemetryTests
             {
                 var phase = Assert.IsType<string>(entry.Properties["RuntimePhase"]);
                 Assert.Equal(correlationId, RecordedRuntimePhaseAssertions.Completed(entry, phase));
-                RecordedRuntimePhaseAssertions.Identity(entry, fixture.DotNetReceipt.Identity);
+                RecordedRuntimePhaseAssertions.Identity(entry, receipt.Identity);
             }
 
             var health = Assert.Single(correlated, entry => Equals(

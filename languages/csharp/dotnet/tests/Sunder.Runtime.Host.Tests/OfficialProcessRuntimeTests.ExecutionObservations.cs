@@ -13,10 +13,11 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class OfficialProcessRuntimeTests
 {
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task WorkerExecutionObservation_ExactActivatorLeaseIsConfirmedToAppSuccessorWithoutOldProvider()
     {
-        var package = CreateExecutionObservationProviderPackage();
+        var package = CreateExecutionObservationProviderPackage(await fixture.EnsureDotNetAsync());
         using var apps = new RuntimeRpcAppSessionManager(fixture.Owner.State, new());
         var broker = new RuntimeRpcBroker(fixture.Catalog, fixture.Permissions, fixture.Owner.State, fixture.Owner,
             appSessions: apps, contentStore: fixture.Transfers);
@@ -122,9 +123,9 @@ public sealed partial class OfficialProcessRuntimeTests
         }
     }
 
-    private PreparedRuntimePackage CreateExecutionObservationProviderPackage()
+    private PreparedRuntimePackage CreateExecutionObservationProviderPackage(ExecutionRuntimeReceiptV1 receipt)
     {
-        var package = fixture.CreatePackage(SyntheticRuntimeKind.DotNet, "official.observation.owner", "normal");
+        var package = fixture.CreatePackage(receipt, "official.observation.owner", "normal");
         var contract = SunderRpcContractDescriptor.Parse(Encoding.UTF8.GetBytes("""
             {"descriptorVersion":1,"schemaProfile":"sunder.rpc.values.v1","contractId":"official.observation","version":"1.0.0",
              "errors":{},"services":{"messages":{"methods":{"send":{"kind":"unary","idempotency":"idempotent","errors":[],

@@ -22,6 +22,8 @@ internal sealed partial class WorkerRpcClient
                     writer.WriteStartObject();
                     writer.WriteString("type", "worker.scope-open");
                     writer.WriteString("id", id);
+                    if (_environment.ReceiverOwnedScopes && options?.ReceiverOwnedScope == true)
+                        writer.WriteBoolean("receiverOwned", true);
                     WriteDeadline(writer, options);
                     WriteParentInvocationId(writer);
                     writer.WriteEndObject();

@@ -36,6 +36,7 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
 
     internal void ArmDeadline()
     {
+        if (DeadlineUtc == DateTimeOffset.MaxValue) return;
         var dueTime = DeadlineUtc - DateTimeOffset.UtcNow;
         if (dueTime <= TimeSpan.Zero)
         {

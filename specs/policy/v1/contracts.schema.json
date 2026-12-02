@@ -313,7 +313,7 @@
       "type": "object", "additionalProperties": false, "required": ["allowed", "errorCode", "permitId", "session", "package", "lease"],
       "properties": { "allowed": { "type": "boolean" }, "errorCode": { "$ref": "#/$defs/error" }, "permitId": { "anyOf": [{ "$ref": "#/$defs/nonce" }, { "type": "null" }] }, "session": { "$ref": "#/$defs/appSessionRequest" }, "package": { "$ref": "#/$defs/package" }, "lease": { "anyOf": [{ "$ref": "#/$defs/lease" }, { "type": "null" }] }, "development": { "type": "boolean" }, "appActivationId": { "$ref": "#/$defs/guid" } },
       "if": { "properties": { "allowed": { "const": true } } },
-      "then": { "properties": { "errorCode": { "type": "null" }, "permitId": { "$ref": "#/$defs/nonce" } }, "if": { "required": ["development"], "properties": { "development": { "const": true } } }, "then": { "properties": { "lease": { "type": "null" } } }, "else": { "properties": { "lease": { "allOf": [{ "$ref": "#/$defs/lease" }, { "properties": { "state": { "const": "valid" } } }] } } } },
+      "then": { "properties": { "errorCode": { "type": "null" }, "permitId": { "$ref": "#/$defs/nonce" }, "lease": { "anyOf": [{ "type": "null" }, { "type": "object", "properties": { "state": { "const": "valid" } } }] } }, "if": { "required": ["development"], "properties": { "development": { "const": true } } }, "then": { "properties": { "lease": { "type": "null" } } } },
       "else": { "properties": { "errorCode": { "$ref": "#/$defs/errorCode" }, "permitId": { "type": "null" } } }
     },
     "providerSelection": {

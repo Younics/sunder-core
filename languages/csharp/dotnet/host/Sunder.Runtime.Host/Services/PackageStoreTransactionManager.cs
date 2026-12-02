@@ -7,8 +7,7 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed class PackageStoreTransactionManager(
     RuntimePackagePaths paths,
     InstalledPackageStore store,
-    IPackageStoreFaultInjector? faultInjector,
-    PackageLifecyclePolicyCache? packagePolicies = null)
+    IPackageStoreFaultInjector? faultInjector)
 {
     internal const int JournalSchemaVersion = 5;
     private readonly PackageStoreJournalFileSystem _fileSystem = new(paths, faultInjector);
@@ -88,7 +87,6 @@ internal sealed class PackageStoreTransactionManager(
         ValidateTransactionPaths(transactionDirectory, journalPath);
         var journal = await ReadJournalAsync(journalPath).ConfigureAwait(false);
         string? catalogCommitWarning = null;
-        var runtimePolicyReconciled = false;
         try
         {
             ValidateCommitPaths(journal, transactionDirectory, journalPath);
@@ -128,8 +126,6 @@ internal sealed class PackageStoreTransactionManager(
             Hit(PackageStoreFaultPoint.CatalogReplacing);
             await store.WriteAsync(stage.DesiredPackages, CancellationToken.None);
             Hit(PackageStoreFaultPoint.CatalogReplaced);
-            await ReconcilePolicyAsync(journal, hitFaultPoints: true).ConfigureAwait(false);
-            runtimePolicyReconciled = true;
             var committedJournal = journal with
             {
                 CutoverPhase = PackageStoreCutoverPhase.DurableCommitted,
@@ -172,21 +168,6 @@ internal sealed class PackageStoreTransactionManager(
 
                 if (PackageStorePolicy.CatalogsEqual(authoritativeCatalog, journal.DesiredPackages))
                 {
-                    if (!runtimePolicyReconciled)
-                    {
-                        try
-                        {
-                            await ReconcilePolicyAsync(journal, hitFaultPoints: false)
-                                .ConfigureAwait(false);
-                            runtimePolicyReconciled = true;
-                        }
-                        catch (Exception policyException)
-                        {
-                            return Indeterminate(
-                                stage,
-                                $"The desired catalog became authoritative, but execution-runtime policy reconciliation failed: {policyException.Message}");
-                        }
-                    }
                     catalogCommitWarning =
                         $"The catalog write reported an error after the desired catalog became authoritative: {exception.Message}";
                     journal = journal with
@@ -357,13 +338,6 @@ internal sealed class PackageStoreTransactionManager(
         string journalPath) =>
         await _fileSystem.CleanupCommittedAsync(journal, journalPath);
 
-    internal Task ReconcileRuntimePolicyAsync(PackageStoreTransactionJournal journal)
-        => ReconcilePolicyAsync(journal, hitFaultPoints: false);
-
-    internal Task RestorePackagePolicyEvidenceAsync(PackageStoreTransactionJournal journal)
-        => packagePolicies?.RestoreRetainedAsync(journal.PreviousPackages.Concat(journal.DesiredPackages)
-            .SelectMany(package => package.Policy?.Snapshots ?? []), CancellationToken.None) ?? Task.CompletedTask;
-
     internal static Task WriteJournalAsync(string journalPath, PackageStoreTransactionJournal journal) =>
         DurableJsonDocument.WriteAsync(
             journalPath,
@@ -514,20 +488,6 @@ internal sealed class PackageStoreTransactionManager(
     }
 
     private void Hit(PackageStoreFaultPoint point) => faultInjector?.Hit(point);
-
-    private async Task ReconcilePolicyAsync(
-        PackageStoreTransactionJournal journal,
-        bool hitFaultPoints)
-    {
-        var hasPolicy = packagePolicies is not null && journal.DesiredPackages.Any(package => package.Policy?.Snapshots.Count > 0);
-        if (hitFaultPoints && hasPolicy) Hit(PackageStoreFaultPoint.PolicyReconciling);
-        if (packagePolicies is not null)
-            await packagePolicies.RestoreRetainedAsync(journal.DesiredPackages.SelectMany(package => package.Policy?.Snapshots ?? []), CancellationToken.None);
-        if (hitFaultPoints)
-        {
-            Hit(PackageStoreFaultPoint.PolicyReconciled);
-        }
-    }
 
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

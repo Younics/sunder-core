@@ -59,7 +59,6 @@ internal sealed class RuntimePackageActivator(
                     $"Package '{package.PackageId}' V2 worker Runtime target requires active-session authority.");
             }
             var activationId = Guid.NewGuid();
-            await rpcBroker.RequirePackagePolicyAsync(package, cancellationToken).ConfigureAwait(false);
             package.StartupTrace?.BindActivation(activationId);
             package.StartupTrace?.BeginRuntimeBinding();
             launch = await _executionRuntimeLaunchResolver.ResolveAsync(
@@ -188,7 +187,6 @@ internal sealed class RuntimePackageActivator(
         ResolvedExecutionRuntimeLaunch? launch = null;
         try
         {
-            rpcBroker.RequirePackagePolicy(package.Source);
             launch = _executionRuntimeLaunchResolver.ResolveAsync(
                     recoveryPackage,
                     activationId,

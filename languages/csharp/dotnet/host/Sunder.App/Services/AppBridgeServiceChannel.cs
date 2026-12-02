@@ -174,10 +174,20 @@ internal class AppBridgeServiceChannel(
 
     protected virtual async ValueTask<AppBridgeServiceChannel> OpenCoreAsync(string operation, JsonElement a, CancellationToken token) => operation switch
     {
-        "rpc.scope" when rpc is not null => new(rpc: await rpc.CreateCallScopeAsync(Arg<SunderRpcCallOptions?>(a, "options"), token).ConfigureAwait(false), ownsRpc: true),
+        "rpc.scope" when rpc is not null => new(rpc: await rpc.CreateCallScopeAsync(ReadScopeOptions(a), token).ConfigureAwait(false), ownsRpc: true),
         "development.capture" when development is not null => new(content: await development.CaptureViewAsync(Arg<string>(a, "viewId"), Arg<PackageDevelopmentViewQuery>(a, "scope"), Arg<int>(a, "maximumEdge"), token).ConfigureAwait(false)),
         _ => throw Unsupported(operation),
     };
+
+    private static SunderRpcCallOptions? ReadScopeOptions(JsonElement arguments)
+    {
+        var options = Arg<SunderRpcCallOptions?>(arguments, "options");
+        if (options?.DeadlineUtc is not null) return options;
+        // Older App SDKs open an anonymous scope before disclosing the method.
+        // The bridge owns those scopes; each unary dispatch still has its normal limit.
+        var receiverOwned = arguments.TryGetProperty("receiverOwned", out var flag) ? flag.GetBoolean() : options is null;
+        return receiverOwned ? new() { ReceiverOwnedScope = true } : options;
+    }
 
     public async ValueTask<Stream?> OpenReadAsync(string operation, JsonElement a, CancellationToken token)
     {

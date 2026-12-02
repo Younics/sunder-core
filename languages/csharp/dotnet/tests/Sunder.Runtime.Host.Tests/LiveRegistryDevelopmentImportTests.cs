@@ -37,7 +37,7 @@ public sealed class LiveRegistryDevelopmentImportTests
         using var http = new HttpClient(gate) { Timeout = Timeout.InfiniteTimeSpan };
         var registry = new RegistryHttpClient(new Factory(http), new(), TimeProvider.System);
         using var synchronizer = new RegistryPackagePolicySynchronizer(new(registry, clock, TimeProvider.System, policies), policies);
-        var store = new DevelopmentImportAuthorityStore(paths, policies);
+        var store = new DevelopmentImportAuthorityStore(paths);
         var preparation = new DevelopmentImportAuthorityPreparation(registry, store, synchronizer, policies, TimeProvider.System);
         var authority = await Source(input.AuthorityFolder, PackageSourceKind.Installed);
         foreach (var folder in input.Packages)
@@ -61,7 +61,7 @@ public sealed class LiveRegistryDevelopmentImportTests
             PackageCompatibilityAuthority.ValidateGraph(graph.Select(value => value.Source).ToArray());
             Assert.Empty(source.Manifest.UsesContracts!);
             Assert.Single(source.Manifest.ProviderImports!);
-            Assert.Null(source.Compatibility); Assert.Null(source.InstalledPolicy); Assert.Null(source.RegistryPolicyContentIdentity);
+            Assert.Null(source.Compatibility); Assert.Null(source.RegistryPolicyContentIdentity);
             Assert.Throws<InvalidDataException>(() => PackageCompatibilityAuthority.ValidateGraph([source]));
         }
         Assert.Empty(await new InstalledPackageStore(paths).ListAsync());

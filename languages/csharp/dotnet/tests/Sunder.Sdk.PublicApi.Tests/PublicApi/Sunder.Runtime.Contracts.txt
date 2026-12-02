@@ -3133,6 +3133,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeDescript
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeDescriptor? left, Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeDescriptor? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeOpenRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeOpenRequest>
   method public .ctor(System.String SessionId, System.DateTimeOffset? DeadlineUtc)
+  property System.Boolean ReceiverOwned { public get; public init; }
   property System.DateTimeOffset? DeadlineUtc { public get; public init; }
   property System.String SessionId { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimeRpcAppCallScopeOpenRequest <Clone>$()

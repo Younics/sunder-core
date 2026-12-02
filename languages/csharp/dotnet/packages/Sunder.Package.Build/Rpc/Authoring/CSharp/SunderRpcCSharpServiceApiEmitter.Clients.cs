@@ -81,10 +81,15 @@ internal static partial class SunderRpcCSharpServiceApiEmitter
             private int _active;
             private Task? _stop;
             internal ValueTask<SunderRpcMarshallingContext> CreateCallAsync(SunderRpcProviderSnapshot provider, CancellationToken caller,
-                CancellationToken enumeration = default, CancellationToken providerRetirement = default, int timeoutSeconds = 0)
-                => _resources.CreateCallAsync(rpc, provider.Endpoint,
-                    options: timeoutSeconds == 0 ? null : new SunderRpcCallOptions(DateTimeOffset.UtcNow.AddSeconds(timeoutSeconds)),
-                    cancellationToken: caller, enumerationCancellationToken: enumeration, providerRetirementToken: providerRetirement);
+                CancellationToken enumeration = default, CancellationToken providerRetirement = default, int timeoutSeconds = 0,
+                bool subscription = false)
+            {
+                // A unary operation requests the Host's ordinary bounded scope even
+                // without a declared timeout. Only an implicit subscription follows the receiver.
+                SunderRpcCallOptions? options = subscription ? null : new SunderRpcCallOptions();
+                if (timeoutSeconds != 0) options = new SunderRpcCallOptions(DateTimeOffset.UtcNow.AddSeconds(timeoutSeconds));
+                return _resources.CreateCallAsync(rpc, provider.Endpoint, options, caller, enumeration, providerRetirement);
+            }
             internal async ValueTask<T> Query<T>(Func<ISunderRpcClient, CancellationToken, ValueTask<T>> query, CancellationToken token)
             {
                 var retirement = Enter(token);

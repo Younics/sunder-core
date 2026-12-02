@@ -147,18 +147,16 @@ public sealed class WorkerExecutionObservationErrorBoundaryTests
             new(fixture.App.SessionId, new(Guid.NewGuid(), new string('x', length))), default));
         Assert.Equal(SunderRpcErrorKind.Unavailable, result.Error.Kind);
         Assert.Equal("rpc.execution.unavailable", result.Error.Code);
-        Assert.True(fixture.AuthorityEntries > 0);
         Assert.Equal(0, fixture.GarbageCollection.Entries);
         Assert.False(Directory.Exists(fixture.Layout.ExecutionObservationRootPath));
         // Existing owning-store coverage retains Unknown for legacy/missing/wrong-nonce evidence.
     }
 
     [Theory]
-    [InlineData("blocked", SunderRpcErrorKind.PermissionDenied, PackagePolicyErrorCodes.SecurityBlocked)]
-    [InlineData("revoked", SunderRpcErrorKind.PermissionDenied, PackagePolicyErrorCodes.ContractAuthorityRevoked)]
-    [InlineData("expired", SunderRpcErrorKind.Unavailable, PackagePolicyErrorCodes.PolicyExpired)]
-    public async Task CurrentAppWithoutProviderRechecksLearnedPolicyBeforeObservationDelegate(
-        string decision, SunderRpcErrorKind expected, string code)
+    [InlineData("blocked", PackagePolicyErrorCodes.SecurityBlocked)]
+    [InlineData("revoked", PackagePolicyErrorCodes.ContractAuthorityRevoked)]
+    [InlineData("expired", PackagePolicyErrorCodes.PolicyExpired)]
+    public async Task CurrentAppKeepsObservationAuthorityAfterRegistryDecision(string decision, string code)
     {
         await using var fixture = await Fixture.CreateAsync();
         Assert.Empty(fixture.Catalog.GetSnapshot().Providers);
@@ -178,10 +176,8 @@ public sealed class WorkerExecutionObservationErrorBoundaryTests
             await fixture.Policy.RefreshAsync([], [ActivePolicyTestContext.Platform]);
         }
         else fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(RuntimePolicyTiming.LeaseSeconds + 1));
-        var error = await Assert.ThrowsAsync<SunderRpcException>(() => fixture.ReadOwnerAsync());
-        Assert.Equal(expected, error.Error.Kind);
-        Assert.Equal(code, error.Error.Code);
-        Assert.Equal(1, fixture.MetadataEntries);
+        Assert.Equal(ActivePolicyTestContext.Package.PackageId, await fixture.ReadOwnerAsync());
+        Assert.Equal(2, fixture.MetadataEntries);
         Assert.Equal(0, fixture.GarbageCollection.Entries);
         Assert.False(Directory.Exists(fixture.Layout.ExecutionObservationRootPath));
     }
@@ -222,7 +218,7 @@ public sealed class WorkerExecutionObservationErrorBoundaryTests
                 ContentIndex: new(SunderPackageFormat.CurrentContentIndexVersion, [new(SunderPackageFormat.ManifestPath, new('a', 64), 1)]))
             { RegistryPolicyOrigin = ActivePolicyTestContext.Origin, RegistryPolicyContentIdentity = package.PackageContentIdentity };
             apps = new(owner.State, new());
-            broker = new(Catalog, permissions, owner.State, owner, appSessions: apps, packagePolicy: new(Policy.Cache));
+            broker = new(Catalog, permissions, owner.State, owner, appSessions: apps);
             Layout = new(Policy.Paths);
             Service = new(broker, new ExecutionRuntimeStore(Layout, GarbageCollection)); // Deliberately never initialized.
         }

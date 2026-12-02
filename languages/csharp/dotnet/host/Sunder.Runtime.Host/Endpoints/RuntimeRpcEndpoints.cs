@@ -110,7 +110,7 @@ internal static class RuntimeRpcEndpoints
             var scope = context.RequestServices.GetRequiredService<RuntimeRpcBroker>()
                 .CreateAppCallScope(
                     request.SessionId,
-                    new SunderRpcCallOptions(request.DeadlineUtc),
+                    new SunderRpcCallOptions(request.DeadlineUtc) { ReceiverOwnedScope = request.ReceiverOwned },
                     cancellationToken);
             return Results.Ok(new RuntimeRpcAppCallScopeDescriptor(scope.Id, scope.DeadlineUtc));
         }
@@ -264,6 +264,7 @@ internal static class RuntimeRpcEndpoints
     {
         var broker = context.RequestServices.GetRequiredService<RuntimeRpcBroker>();
         response.ContentType = "application/x-ndjson; charset=utf-8";
+        await response.StartAsync(cancellationToken);
         try
         {
             var items = request.CallScopeId is null
@@ -315,6 +316,7 @@ internal static class RuntimeRpcEndpoints
     {
         var broker = context.RequestServices.GetRequiredService<RuntimeRpcBroker>();
         response.ContentType = "application/x-ndjson; charset=utf-8";
+        await response.StartAsync(cancellationToken);
         try
         {
             var items = request.CallScopeId is null

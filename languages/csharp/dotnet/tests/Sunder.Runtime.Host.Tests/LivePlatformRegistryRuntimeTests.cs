@@ -37,10 +37,10 @@ public sealed class LivePlatformRegistryRuntimeTests
         using var http = new HttpClient(gate) { Timeout = Timeout.InfiniteTimeSpan };
         var registry = new RegistryHttpClient(new Factory(http), new(), TimeProvider.System);
         using var synchronize = new RegistryPackagePolicySynchronizer(new(registry, clock, TimeProvider.System, policies), policies);
-        var store = new DevelopmentImportAuthorityStore(paths, policies);
+        var store = new DevelopmentImportAuthorityStore(paths);
         var preparation = new DevelopmentImportAuthorityPreparation(registry, store, synchronize, policies, TimeProvider.System);
         foreach (var packageFolder in folders) await ValidatePackage(packageFolder);
-        if (phase == "offline") await RunNativeStack(paths, store, folders);
+        if (phase is "offline" or "offline-denied") await RunNativeStack(paths, store, folders);
         Assert.Empty(await new InstalledPackageStore(paths).ListAsync());
         if (phase is "offline" or "offline-denied") Assert.Equal(0, gate.Requests);
 
@@ -56,30 +56,26 @@ public sealed class LivePlatformRegistryRuntimeTests
             {
                 var result = await preparation.PrepareAsync(new(packageFolder, origin), default);
                 Assert.Equal(0, result.PackageArtifacts); Assert.Equal(1, result.PlatformCatalogs);
+                Assert.Equal(RuntimePolicyLeaseStates.Valid, policies.PlatformLease(origin, subjects).State);
             }
-            if (phase == "revoked") await synchronize.RefreshAsync([new(origin, [], subjects)], default);
+            var receiptPath = store.PathFor(RuntimeRpcPackageMetadata.GetManifestSha256(validation.ContentIndex!));
+            var receipt = await File.ReadAllBytesAsync(receiptPath);
             if (phase is "revoked" or "offline-denied")
             {
-                var receipt = File.ReadAllBytes(store.PathFor(RuntimeRpcPackageMetadata.GetManifestSha256(validation.ContentIndex!)));
-                Assert.Equal(PackagePolicyErrorCodes.ContractAuthorityRevoked,
-                    (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => store.ResolveAsync(source, default))).Code);
                 if (phase == "revoked")
+                {
+                    await synchronize.RefreshAsync([new(origin, [], subjects)], default);
                     Assert.Equal(PackagePolicyErrorCodes.ContractAuthorityRevoked,
-                        (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => preparation.PrepareAsync(new(packageFolder, origin), default))).Code);
-                Assert.Equal(receipt, File.ReadAllBytes(store.PathFor(RuntimeRpcPackageMetadata.GetManifestSha256(validation.ContentIndex!))));
-                var errors = new List<string>(); var session = Path.Combine(root, "denied-session", phase!, manifest.Version!); Directory.CreateDirectory(session);
-                var prepared = await new PackageSessionPreparer(developmentImports: store).PrepareDevPackageAsync(0, packageFolder, session, errors, default);
-                Assert.Null(prepared); Assert.Contains(errors, error => error.Contains(PackagePolicyErrorCodes.ContractAuthorityRevoked, StringComparison.Ordinal));
+                         (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => preparation.PrepareAsync(new(packageFolder, origin), default))).Code);
+                }
+                await policies.CheckpointClockAsync(origin, default);
+                Assert.Equal(PackagePolicyErrorCodes.ContractAuthorityRevoked,
+                    Assert.Throws<PackagePolicyDeniedException>(() => policies.RequirePlatformActivation(origin, subjects)).Code);
             }
-            else
-            {
-                source = source with { DevelopmentImports = await store.ResolveAsync(source, default) };
-                var retained = Assert.Single(source.DevelopmentImports.Catalogs);
-                Assert.Equal(File.ReadAllBytes(Path.Combine(input.RootElement.GetProperty("csharpOutput").GetString()!, "catalog.json")), Convert.FromBase64String(retained));
-                var admission = new PackagePolicyAdmission(policies); admission.Require(source);
-                var group = Assert.Single(admission.Subjects(source)); Assert.Empty(group.Packages); Assert.Single(group.Platforms);
-                Assert.Equal("valid", policies.PlatformLease(origin, subjects).State);
-            }
+            var imports = await store.ResolveAsync(source, default);
+            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(input.RootElement.GetProperty("csharpOutput").GetString()!, "catalog.json")),
+                Convert.FromBase64String(Assert.Single(imports.Catalogs)));
+            Assert.Equal(receipt, await File.ReadAllBytesAsync(receiptPath));
         }
     }
 

@@ -169,7 +169,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         using var policy = new ActivePolicyTestContext();
         var process = new RetirementProcess();
         var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         const string token = "retirement-owner-token-aaaaaaaaaaaaaaaa";
         const string secondToken = "retirement-owner-token-bbbbbbbbbbbbbbbb";
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web);
@@ -272,7 +272,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         using var policy = new ActivePolicyTestContext();
         var process = new RetirementProcess();
         await using var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths,
-            protocol, snapshots, new(policy.Cache), policy.Cache, policy.Clock, policy.Time, process,
+            protocol, snapshots, policy.Clock, policy.Time, process,
             NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         const string id = "startup.counted.package";
         const string version = "1.0.0";
@@ -356,7 +356,7 @@ public sealed partial class DevPackageOwnerLeaseTests
     {
         using var policy = new ActivePolicyTestContext();
         var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web: true);
         const string token = "retirement-new-permit-race-owner-token";
         try
@@ -383,7 +383,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         var time = new MutableTimeProvider(DateTimeOffset.UtcNow);
         var process = new RetirementProcess();
         var fixture = CreateFixture(timeProvider: time, appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web: true);
         const string token = "retirement-expired-owner-lease-token";
         try
@@ -419,7 +419,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         using var policy = new ActivePolicyTestContext();
         var process = new RetirementProcess();
         var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, process, NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web);
         const string token = "retirement-watch-reload-owner-token";
         try
@@ -468,7 +468,7 @@ public sealed partial class DevPackageOwnerLeaseTests
     {
         using var policy = new ActivePolicyTestContext();
         var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         const string token = "retirement-installed-fallback-owner-token";
         var installed = CreatePackageLayout(fixture.Paths.RootPath, "installed", "startup.counted.package", "0.9.0");
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web: false);

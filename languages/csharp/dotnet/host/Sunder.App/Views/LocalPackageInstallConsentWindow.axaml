@@ -92,11 +92,11 @@
 
     <Border Grid.Row="2" Classes="window-footer">
       <StackPanel Spacing="7">
-        <TextBlock Classes="caption" Text="Installing grants this version’s declared service access, including internal package communication."
+        <TextBlock Classes="caption" Text="Trust this build to run on this device, including offline, with its declared service access. A different build requires a new review."
                    IsVisible="{Binding IsValid}" TextWrapping="Wrap" />
         <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="4">
           <Button Classes="secondary-action" Content="{Binding DismissButtonText}" Click="CancelButton_OnClick" />
-          <Button Classes="primary-action" Content="Approve &amp; Install" IsVisible="{Binding IsValid}" Click="InstallButton_OnClick" />
+          <Button Classes="primary-action" Content="Trust and install this build" IsVisible="{Binding IsValid}" Click="InstallButton_OnClick" />
         </WrapPanel>
       </StackPanel>
     </Border>

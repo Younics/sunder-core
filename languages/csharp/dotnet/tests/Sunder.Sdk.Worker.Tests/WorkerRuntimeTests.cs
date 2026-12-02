@@ -388,6 +388,41 @@ public sealed class WorkerRuntimeTests
         Assert.Contains("resourceProfileHash", failure.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task OnlySubscriptionsOnAnAdvertisingHostRequestAReceiverOwnedScope(bool advertised, bool subscription)
+    {
+        ISunderRpcClient? rpc = null;
+        await using var worker = new WorkerHarness(context =>
+        {
+            rpc = context.Rpc;
+            return new SunderWorkerOptions([WorkerHarness.Registration(new TestRpcHandler())]);
+        }, receiverOwnedScopes: advertised);
+        await worker.HandshakeAndActivateAsync();
+        await using var resources = new SunderRpcResourceLifetime();
+        var opening = resources.CreateCallAsync(rpc!, new("rpc1_example"), subscription ? null : new SunderRpcCallOptions());
+        using var open = await worker.ReadAsync();
+        var frame = open.RootElement;
+        Assert.Equal("worker.scope-open", frame.GetProperty("type").GetString());
+        Assert.Equal(JsonValueKind.Null, frame.GetProperty("deadlineUtc").ValueKind);
+        var receiverOwned = advertised && subscription;
+        Assert.Equal(receiverOwned, frame.TryGetProperty("receiverOwned", out var flag));
+        if (receiverOwned) Assert.True(flag.GetBoolean());
+        var deadline = receiverOwned ? DateTimeOffset.MaxValue : DateTimeOffset.UtcNow.AddMinutes(1);
+        await worker.SendAsync(new { type = "host.result", id = frame.GetProperty("id").GetString(),
+            value = new { scopeId = "reviewed-scope", deadlineUtc = deadline.UtcDateTime.ToString("O") } });
+        var operation = await opening;
+        var closing = operation.DisposeAsync();
+        using var close = await worker.ReadAsync();
+        Assert.Equal("worker.scope-close", close.RootElement.GetProperty("type").GetString());
+        Assert.Equal("reviewed-scope", close.RootElement.GetProperty("scopeId").GetString());
+        await worker.SendAsync(new { type = "host.result", id = close.RootElement.GetProperty("id").GetString(), value = (object?)null });
+        await closing;
+        await worker.ShutdownAsync();
+    }
+
     [Fact]
     public async Task Worker_ExposesValidatedResourceProfileDuringConfigurationAndThroughCallScope()
     {

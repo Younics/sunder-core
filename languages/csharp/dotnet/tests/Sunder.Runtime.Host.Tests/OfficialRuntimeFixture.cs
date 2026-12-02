@@ -11,10 +11,8 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed class OfficialRuntimeFixture : IAsyncLifetime
 {
-    // Historical real releases keep the forward-update case independent of eager cache reuse.
-    // Production selection still resolves the latest eligible release from fresh metadata.
+    // Fixed historical releases make the fixture repeatable across vendor updates.
     private const string BaselineDotNetVersion = "10.0.11";
-    private const string OlderDotNetVersion = "10.0.10";
     private const string CurrentRidNodeVersion = "24.21.0";
     private const string ArchiveCacheVariableName = "SUNDER_OFFICIAL_RUNTIME_ARCHIVE_CACHE";
     private readonly SemaphoreSlim _ensureGate = new(1, 1);
@@ -75,17 +73,10 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     internal RuntimeRpcPermissionStore Permissions { get; }
     internal RuntimeContentTransferStore Transfers { get; }
     internal RuntimeRpcBroker Broker { get; }
-    internal ExecutionRuntimeReceiptV1 DotNetReceipt { get; private set; } = null!;
-    internal ExecutionRuntimeReceiptV1 AlternateDotNetReceipt { get; private set; } = null!;
-    internal ExecutionRuntimeReceiptV1 NodeReceipt { get; private set; } = null!;
-
-    public async Task InitializeAsync()
+    public Task InitializeAsync()
     {
         Directory.CreateDirectory(RootPath);
-        await Store.InitializeAsync();
-        DotNetReceipt = await EnsureDotNetAsync(BaselineDotNetVersion);
-        AlternateDotNetReceipt = await EnsureDotNetAsync(OlderDotNetVersion);
-        NodeReceipt = await EnsureNodeAsync(CurrentRidNodeVersion);
+        return Store.InitializeAsync();
     }
 
     public Task DisposeAsync()
@@ -98,14 +89,11 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    internal Task<ExecutionRuntimeReceiptV1> EnsureDotNetAsync(string version)
-        => EnsureDotNetAsync(version, rid: null);
+    internal Task<ExecutionRuntimeReceiptV1> EnsureDotNetAsync(string version = BaselineDotNetVersion)
+        => EnsureAsync(new(ConfiguredOfficialSourceId.DotNet, version, PackageTargetSelection.GetCurrentRuntimeIdentifier()));
 
-    internal Task<ExecutionRuntimeReceiptV1> EnsureNodeAsync(string version)
-        => EnsureNodeCoreAsync(version);
-
-    internal ExecutionRuntimeReceiptV1 GetReceipt(SyntheticRuntimeKind kind)
-        => kind == SyntheticRuntimeKind.DotNet ? DotNetReceipt : NodeReceipt;
+    internal Task<ExecutionRuntimeReceiptV1> EnsureNodeAsync(string version = CurrentRidNodeVersion)
+        => EnsureAsync(new(ConfiguredOfficialSourceId.Node, version, PackageTargetSelection.GetCurrentRuntimeIdentifier()));
 
     internal string GetRuntimeRoot(ExecutionRuntimeReceiptV1 receipt)
         => Layout.GetContentRootPath(receipt.ContentIdentity);
@@ -126,20 +114,12 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     }
 
     internal PreparedRuntimePackage CreatePackage(
-        SyntheticRuntimeKind kind,
+        ExecutionRuntimeReceiptV1 receipt,
         string packageId,
-        string mode,
-        ExecutionRuntimeReceiptV1? exactReceipt = null)
+        string mode)
     {
-        var receipt = exactReceipt ?? GetReceipt(kind);
-        var expectedRuntimeId = kind == SyntheticRuntimeKind.DotNet
-            ? SunderPackageFormat.DotNetExecutionRuntimeId
-            : SunderPackageFormat.NodeExecutionRuntimeId;
-        if (!string.Equals(receipt.Identity.RuntimeId, expectedRuntimeId, StringComparison.Ordinal))
-        {
-            throw new ArgumentException("The exact runtime receipt does not match the package runtime kind.", nameof(exactReceipt));
-        }
-
+        var isDotNet = receipt.Identity.SourceId == ConfiguredOfficialSourceId.DotNet;
+        var requirement = RequirementFor(receipt.Identity.RuntimeId, receipt.Identity.ModuleAbi);
         var sequence = Interlocked.Increment(ref _packageSequence).ToString("D4");
         var packageRoot = Path.Combine(RootPath, "packages", sequence + "-" + packageId);
         var sourceRoot = Path.Combine(packageRoot, "source");
@@ -148,17 +128,17 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         Directory.CreateDirectory(physicalRoot);
         Directory.CreateDirectory(projectionRoot);
 
-        if (kind == SyntheticRuntimeKind.Node)
-        {
-            WriteNodeWorkerPayload(physicalRoot);
-            WriteNodeWorkerPayload(projectionRoot);
-        }
-        else
+        if (isDotNet)
         {
             TestWorkerFixture.CopyPayload(physicalRoot, receipt.Identity.Rid);
             TestWorkerFixture.CopyPayload(projectionRoot, receipt.Identity.Rid);
         }
-        var entryPointName = kind == SyntheticRuntimeKind.DotNet ? TestWorkerFixture.AssemblyFileName : "worker.cjs";
+        else
+        {
+            WriteNodeWorkerPayload(physicalRoot);
+            WriteNodeWorkerPayload(projectionRoot);
+        }
+        var entryPointName = isDotNet ? TestWorkerFixture.AssemblyFileName : "worker.cjs";
 
         var physicalMode = Path.Combine(physicalRoot, "mode.txt");
         var projectedMode = Path.Combine(projectionRoot, "mode.txt");
@@ -172,7 +152,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             Rid = targetKey.Rid,
             Kind = SunderPackageFormat.WorkerTargetKind,
             EntryPoint = entryPointName,
-            TargetFramework = kind == SyntheticRuntimeKind.DotNet ? "net10.0" : "node24",
+            TargetFramework = isDotNet ? "net10.0" : "node24",
             SdkVersion = "1.1.0",
             RequiredHostCapabilities =
             [
@@ -184,7 +164,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             ExecutionRuntime = new SunderPackageExecutionRuntimeManifest
             {
                 Id = receipt.Identity.RuntimeId,
-                VersionRange = kind == SyntheticRuntimeKind.DotNet ? ">=10.0.0 <11.0.0" : ">=24.18.1 <25.0.0",
+                VersionRange = requirement.VersionRange,
                 ModuleAbi = receipt.Identity.ModuleAbi,
             },
         };
@@ -239,7 +219,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             ExecutionRuntimeBinding = new RuntimePackageExecutionRuntimeBinding(
                 targetKey.Role,
                 targetKey.Rid,
-                RequirementFor(receipt.Identity.RuntimeId, receipt.Identity.ModuleAbi),
+                requirement,
                 receipt.Identity.ToContract(),
                 receipt.InstalledArtifact,
                 DateTimeOffset.UtcNow),
@@ -288,20 +268,6 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         return leases;
     }
 
-    private async Task<ExecutionRuntimeReceiptV1> EnsureDotNetAsync(string version, string? rid)
-    {
-        var targetRid = rid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier();
-        return await EnsureAsync(new RuntimeBuildKey(SyntheticRuntimeKind.DotNet, version, targetRid));
-    }
-
-    private async Task<ExecutionRuntimeReceiptV1> EnsureNodeCoreAsync(string version)
-    {
-        return await EnsureAsync(new RuntimeBuildKey(
-            SyntheticRuntimeKind.Node,
-            version,
-            PackageTargetSelection.GetCurrentRuntimeIdentifier()));
-    }
-
     private async Task<ExecutionRuntimeReceiptV1> EnsureAsync(RuntimeBuildKey key)
     {
         await _ensureGate.WaitAsync();
@@ -329,14 +295,10 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     {
         using var http = new OfficialRuntimeHttpClient(new DefaultHttpClientFactory());
         var resolver = new OfficialRuntimeResolver(http, TimeProvider.System);
-        var runtimeId = key.Kind == SyntheticRuntimeKind.DotNet
-            ? SunderPackageFormat.DotNetExecutionRuntimeId
-            : SunderPackageFormat.NodeExecutionRuntimeId;
-        var moduleAbi = key.Kind == SyntheticRuntimeKind.DotNet
-            ? SunderPackageFormat.DotNetWorkerModuleAbi
-            : SunderPackageFormat.NodeWorkerModuleAbi;
-        var range = key.Kind == SyntheticRuntimeKind.DotNet ? ">=10.0.0 <11.0.0" : ">=24.18.1 <25.0.0";
-        return await resolver.ResolveAsync(new(runtimeId, range, moduleAbi), key.Rid, CancellationToken.None, key.Version);
+        var requirement = key.SourceId == ConfiguredOfficialSourceId.DotNet
+            ? RequirementFor(SunderPackageFormat.DotNetExecutionRuntimeId, SunderPackageFormat.DotNetWorkerModuleAbi)
+            : RequirementFor(SunderPackageFormat.NodeExecutionRuntimeId, SunderPackageFormat.NodeWorkerModuleAbi);
+        return await resolver.ResolveAsync(requirement, key.Rid, CancellationToken.None, key.Version);
     }
 
     private async Task<string> GetVerifiedOfficialArchiveAsync(RuntimeExecutionRuntimeVendorArtifact artifact)
@@ -438,13 +400,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             };
     }
 
-    private sealed record RuntimeBuildKey(
-        SyntheticRuntimeKind Kind,
-        string Version,
-        string Rid)
-    {
-        public string IdentityText => string.Join('-', Kind, Version, Rid).Replace(Path.DirectorySeparatorChar, '-');
-    }
+    private sealed record RuntimeBuildKey(ConfiguredOfficialSourceId SourceId, string Version, string Rid);
 
     private const string NodeWorkerSource = """
         const fs = require('fs');
@@ -528,12 +484,6 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
           output.write(body);
         }
         """;
-}
-
-internal enum SyntheticRuntimeKind
-{
-    DotNet,
-    Node,
 }
 
 internal sealed record ActivatedSyntheticWorker(

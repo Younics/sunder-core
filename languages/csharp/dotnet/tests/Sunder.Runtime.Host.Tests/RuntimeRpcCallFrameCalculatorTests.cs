@@ -59,6 +59,19 @@ public sealed class RuntimeRpcCallFrameCalculatorTests
     }
 
     [Fact]
+    public void ReceiverLifetimeDoesNotExtendUnaryOrInheritedDeadlines()
+    {
+        var options = new SunderRpcCallOptions { ReceiverOwnedScope = true };
+        var deadline = RuntimeRpcCallFrameCalculator.CalculateScopeDeadline(Policy, options, null, Now);
+        Assert.Equal(DateTimeOffset.MaxValue, deadline);
+        Assert.Equal(deadline, RuntimeRpcCallFrameCalculator.CalculateInvocationDeadline(Policy, null, null, Now, false, deadline, subscription: true));
+        Assert.Equal(Now + Policy.DefaultDeadline, RuntimeRpcCallFrameCalculator.CalculateInvocationDeadline(Policy, null, null, Now, false, deadline));
+        var parent = new RuntimeRpcCallFrame(1, Now.AddSeconds(3));
+        Assert.Equal(parent.DeadlineUtc, RuntimeRpcCallFrameCalculator.CalculateScopeDeadline(Policy, options, parent, Now));
+        Assert.Equal(parent.DeadlineUtc, RuntimeRpcCallFrameCalculator.CalculateInvocationDeadline(Policy, null, parent, Now, false, deadline, subscription: true));
+    }
+
+    [Fact]
     public void CalculateScopeDeadline_AppliesDefaultMaximumAndParentPrecedence()
     {
         Assert.Equal(

@@ -66,7 +66,7 @@ public sealed class PackageManifestAdmissionPolicyTests
     }
 
     [Fact]
-    public async Task OptionalDependencyNeedsAuthorityBeforeDevelopmentPreparationSucceeds()
+    public async Task AbsentOptionalDependencyNeedsPreparedEvidenceForDevAndCanBeOmittedOnDiskInstall()
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-optional-dependency-admission-tests");
         var source = temporary.GetPath("source");
@@ -94,11 +94,14 @@ public sealed class PackageManifestAdmissionPolicyTests
         var archivePath = temporary.GetPath("optional.sunderpkg");
         ZipFile.CreateFromDirectory(source, archivePath);
         var paths = new RuntimePackagePaths(temporary.GetPath("store"));
-        var coordinator = new PackageStoreCoordinator(paths, new(paths), new(paths), packagePolicies: new(paths, new PolicyContinuousClock()));
-        var result = await coordinator.PrepareStageAsync([new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archivePath)]);
-        Assert.False(result.Success);
-        Assert.Contains("package.policy-required", result.Failure!.Message!);
-        Assert.False(Directory.Exists(paths.GetInstalledPackagePath("test.package", "1.0.0")));
+        var store = new InstalledPackageStore(paths);
+        var coordinator = new PackageStoreCoordinator(paths, store, new(paths), packagePolicies: new(paths, new PolicyContinuousClock()));
+        var result = await coordinator.ExecuteAsync([new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archivePath)]);
+        Assert.True(result.Success, result.Message);
+        var installed = Assert.Single(await store.ListAsync());
+        Assert.Equal("test.package", installed.PackageId);
+        Assert.True(installed.LocalImports?.IsLocal);
+        Assert.Empty(installed.DependsOn);
     }
 
     [Theory]

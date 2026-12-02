@@ -24,7 +24,7 @@ internal sealed class PackageStoreCoordinator
         _store = store;
         _packagePolicies = packagePolicies;
         _stages = new PackageStoreStageManager(store, archiveInstaller, packagePolicies);
-        _transactions = new PackageStoreTransactionManager(paths, store, faultInjector, packagePolicies);
+        _transactions = new PackageStoreTransactionManager(paths, store, faultInjector);
         _recovery = new PackageStoreRecovery(paths, store, _transactions);
     }
 

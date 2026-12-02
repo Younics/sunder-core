@@ -188,14 +188,12 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
 {
     private readonly IExecutionRuntimeLaunchStore _store;
     private readonly ExecutionRuntimePhaseTelemetry _telemetry;
-    private readonly PackageLifecyclePolicyCache? _activePolicies;
 
     public ExecutionRuntimeLaunchResolver(
         ExecutionRuntimeStore store,
         TimeProvider timeProvider,
-        ExecutionRuntimePhaseTelemetry? telemetry = null,
-        PackageLifecyclePolicyCache? activePolicies = null)
-        : this(new ExecutionRuntimeLaunchStore(store), telemetry, activePolicies)
+        ExecutionRuntimePhaseTelemetry? telemetry = null)
+        : this(new ExecutionRuntimeLaunchStore(store), telemetry)
     {
     }
 
@@ -206,12 +204,10 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
 
     internal ExecutionRuntimeLaunchResolver(
         IExecutionRuntimeLaunchStore store,
-        ExecutionRuntimePhaseTelemetry? telemetry = null,
-        PackageLifecyclePolicyCache? activePolicies = null)
+        ExecutionRuntimePhaseTelemetry? telemetry = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _telemetry = telemetry ?? ExecutionRuntimePhaseTelemetry.Disabled;
-        _activePolicies = activePolicies;
     }
 
     public async Task<ResolvedExecutionRuntimeLaunch> ResolveAsync(
@@ -276,8 +272,6 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
         {
             throw Invalid(package, "execution-runtime receipt does not match its exact committed binding");
         }
-        if (_activePolicies is not null) new PackagePolicyAdmission(_activePolicies).Require(package.Source);
-
         var verification = await _store.VerifyAsync(binding.Identity, deep: false, cancellationToken)
             .ConfigureAwait(false);
         if (!verification.Healthy)

@@ -35,9 +35,8 @@ internal sealed class PackageStoreStageManager(
         var messages = new List<string>();
         var packageMutations = mutations.OfType<PackageStoreMutation>().ToArray();
         var runtimeRebinds = mutations.OfType<PackageExecutionRuntimeRebindMutation>().ToArray();
-        var packagePolicyUpdates = mutations.OfType<PackageLifecyclePolicyUpdateMutation>().ToArray();
         var registryMetadata = mutations.OfType<PackageRegistryMetadataMutation>().ToArray();
-        if (packageMutations.Length + runtimeRebinds.Length + packagePolicyUpdates.Length + registryMetadata.Length != mutations.Count)
+        if (packageMutations.Length + runtimeRebinds.Length + registryMetadata.Length != mutations.Count)
         {
             return new PackageStoreStagePreparation(
                 null,
@@ -143,6 +142,8 @@ internal sealed class PackageStoreStageManager(
                             : mutation.ResolutionPolicy is { } resolution ? new InstalledPackageCompatibilityRecord(
                                 InstalledPackagePolicyRecord.Subject(archive.InstalledRecord), RegistryActivePolicyClient.Origin(mutation.Provenance!.RegistryOrigin!), resolution)
                             : selected?.Compatibility is { } retained && retained.Package == InstalledPackagePolicyRecord.Subject(archive.InstalledRecord) ? retained : null,
+                        LocalImports = selected?.LocalImports is { } imports && mutation.ResolutionPolicy is null
+                            && selected.SourcePackageContentIdentity == archive.InstalledRecord.SourcePackageContentIdentity ? imports : null,
                     },
                 };
 
@@ -305,16 +306,6 @@ internal sealed class PackageStoreStageManager(
                 messages.Add($"Rebound package '{package.Name}' to its resolved execution runtime.");
             }
 
-            foreach (var update in packagePolicyUpdates)
-            {
-                if (!desired.TryGetValue(update.PackageId, out var package) || !mutatedPackageIds.Add(update.PackageId)
-                    || !PackageStorePolicy.CatalogsEqual([package], [update.ExpectedPackage]))
-                    return Fail($"Package policy update for '{update.PackageId}' is stale or duplicated.");
-                update.DesiredPolicy?.Validate(package);
-                desired[update.PackageId] = prospective[update.PackageId] = update.DesiredPolicy?.ApplyTo(package) ?? package with { Policy = null };
-                messages.Add($"Updated package policy evidence for '{package.Name}'.");
-            }
-
             foreach (var update in registryMetadata)
             {
                 var id = update.Expected.PackageId;
@@ -327,33 +318,27 @@ internal sealed class PackageStoreStageManager(
                 messages.Add($"Updated package settings for '{id}'.");
             }
             IReadOnlyList<InstalledPackagePolicyRecord> policyAuthority = [];
-            if (packagePolicies is not null && (packageMutations.Length > 0 || runtimeRebinds.Length > 0 || registryMetadata.Length > 0))
+            // Only a Registry acquisition has a distribution decision to confirm.
+            // A local transaction never reauthorizes the rest of the installed catalog.
+            var registryCandidates = prepared.Values.Select(archive => archive.InstalledRecord)
+                .Where(package => package.Provenance.SourceKind == InstalledPackageSourceKind.Registry).ToArray();
+            if (packagePolicies is not null && registryCandidates.Length > 0)
             {
-                var captured = await packagePolicies.CaptureInstalledAsync(desired.Values.ToArray(), cancellationToken);
-                var required = prepared.Keys.Concat(runtimeRebinds.Select(value => value.PackageId))
-                    .Concat(registryMetadata.Select(value => value.Expected.PackageId))
-                    .Concat(packageMutations.Where(value => value.Kind == PackageStoreMutationKind.Enable).Select(value => value.PackageId!))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var captured = await packagePolicies.CaptureInstalledAsync(registryCandidates, cancellationToken);
                 foreach (var package in captured)
                 {
-                    if (required.Contains(package.PackageId) && package.Policy is { IsBlocked: true } denied) return Fail(denied.ErrorCode!);
-                    desired[package.PackageId] = prospective[package.PackageId] = package;
-                    if (prepared.TryGetValue(package.PackageId, out var archive))
+                    if (package.Policy is not { State: "Allowed", RegistryOrigin: { } origin } policy)
+                        return Fail(package.Policy?.ErrorCode ?? Sunder.Registry.Contracts.PackagePolicyErrorCodes.PolicyRequired);
+                    var authoritative = policy.Snapshots.Single(value => value.Origin == origin).Packages[RegistryActivePolicyClient.PackageKey(policy.Package)];
+                    if (!PackagePolicyAdmission.Platforms(prepared[package.PackageId].Manifest).SequenceEqual(authoritative.Decision.PlatformDependencies))
                     {
-                        if (package.Policy is { State: "Allowed", RegistryOrigin: { } origin } policy)
-                        {
-                            var authoritative = policy.Snapshots.Single(value => value.Origin == origin).Packages[RegistryActivePolicyClient.PackageKey(policy.Package)];
-                            if (!PackagePolicyAdmission.Platforms(archive.Manifest).SequenceEqual(authoritative.Decision.PlatformDependencies))
-                                return Fail("Package platform provenance differs from its authoritative policy.");
-                        }
-                        prepared[package.PackageId] = archive with { InstalledRecord = package };
+                        return Fail("Package platform provenance differs from its authoritative policy.");
                     }
                 }
-                policyAuthority = captured.Where(package => package.Policy is { State: "Allowed" } && (package.IsEnabled || required.Contains(package.PackageId)))
-                    .Select(package => package.Policy!).ToArray();
+                policyAuthority = captured.Select(package => package.Policy!).ToArray();
             }
             var graphSources = new List<RuntimePackageSource>();
-            if (registryMetadata.Length > 0 || desired.Values.Any(package => package.Compatibility is not null || package.DependencySuspension is not null)
+            if (registryMetadata.Length > 0 || desired.Values.Any(package => package.Compatibility is not null || package.LocalImports is not null || package.DependencySuspension is not null)
                 || prepared.Values.Any(archive => PackageCompatibilityAuthority.NeedsEvidence(archive.Manifest)))
             {
                 foreach (var package in desired.Values)
@@ -364,6 +349,17 @@ internal sealed class PackageStoreStageManager(
                         ContentIdentity: package.ContentIdentity, Manifest: manifest,
                         ContentIndex: new(1, package.ContentInventory.Select(value => new SunderPackageContentIndexEntry(value.Path, value.Sha256, value.Size)).ToArray())), package);
                     graphSources.Add(source);
+                }
+                var graph = graphSources.ToDictionary(source => source.PackageId, StringComparer.Ordinal);
+                var enabledSources = graphSources.Where(source => desired[source.PackageId].IsEnabled)
+                    .ToDictionary(source => source.PackageId, StringComparer.Ordinal);
+                for (var index = 0; index < graphSources.Count; index++)
+                {
+                    var source = graphSources[index];
+                    if (desired[source.PackageId].Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+                        || source.Compatibility is not null || !PackageCompatibilityAuthority.NeedsEvidence(source.Manifest!)) continue;
+                    var imports = source.DevelopmentImports ?? await LocalArchiveImportEvidence.ReadAsync(source, graph, archiveInstaller.Paths, cancellationToken);
+                    graphSources[index] = PackageCompatibilityAuthority.ResolveLocalDependencies(source with { DevelopmentImports = imports }, enabledSources);
                 }
                 var remainingBlockers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                 void ReportBlocker(string consumer, string dependency, string message)
@@ -376,8 +372,11 @@ internal sealed class PackageStoreStageManager(
                 PackageCompatibilityAuthority.ValidateGraph(graphSources, ReportBlocker);
                 foreach (var source in graphSources)
                 {
-                    var package = desired[source.PackageId] with { DependsOn = PackageCompatibilityAuthority.EffectiveDependencies(source)
-                        .Select(value => new InstalledPackageDependencyRecord(value.PackageId, value.VersionRange)).ToArray() };
+                    var previous = desired[source.PackageId];
+                    var dependencies = PackageCompatibilityAuthority.EffectiveDependencies(source)
+                        .Select(value => new InstalledPackageDependencyRecord(value.PackageId, value.VersionRange)).ToArray();
+                    if (!previous.DependsOn.SequenceEqual(dependencies)) impacted.Add(source.PackageId);
+                    var package = previous with { LocalImports = source.DevelopmentImports, DependsOn = dependencies };
                     if (package.DependencySuspension is { } suspension)
                     {
                         foreach (var edge in package.DependsOn.Where(edge => suspension.Blockers.Contains(edge.PackageId, StringComparer.Ordinal)))

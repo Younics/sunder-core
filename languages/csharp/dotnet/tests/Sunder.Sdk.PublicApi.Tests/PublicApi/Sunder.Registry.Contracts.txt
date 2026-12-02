@@ -774,6 +774,7 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageDependent : Sy
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageDependent? left, Sunder.Registry.Contracts.RegistryPackageDependent? right)
 type public sealed class Sunder.Registry.Contracts.RegistryPackageDetails : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageDetails>
   method public .ctor(System.String PackageId, System.String Name, System.String? Summary, System.String? LatestVersion, System.String? IconUrl, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageVersionSummary> Versions, System.DateTimeOffset CreatedAtUtc, System.DateTimeOffset UpdatedAtUtc, Sunder.Registry.Contracts.RegistryPackageProfile? Profile = null, Sunder.Registry.Contracts.RegistryPackageStats? Stats = null, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageDependent>? Dependents = null, Sunder.Registry.Contracts.RegistryUserAttribution? Creator = null, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryUserAttribution>? Maintainers = null, System.Int32? TotalVersionCount = null, System.Int32? TotalDependentCount = null)
+  property Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? DeviceCompatibility { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPackageDeviceRelease? SelectedRelease { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPackageProfile? Profile { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPackageStats? Stats { public get; public init; }
@@ -798,6 +799,18 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageDetails : Syst
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryPackageDetails? left, Sunder.Registry.Contracts.RegistryPackageDetails? right)
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageDetails? left, Sunder.Registry.Contracts.RegistryPackageDetails? right)
+type public sealed class Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility>
+  method public .ctor(System.String? RecommendedVersion, System.String? LatestTagVersion)
+  property System.String? LatestTagVersion { public get; public init; }
+  property System.String? RecommendedVersion { public get; public init; }
+  method public Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility <Clone>$()
+  method public System.Void Deconstruct(out System.String? RecommendedVersion, out System.String? LatestTagVersion)
+  method public final virtual System.Boolean Equals(Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? left, Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? right)
+  method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? left, Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? right)
 type public sealed class Sunder.Registry.Contracts.RegistryPackageDeviceRelease : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageDeviceRelease>
   method public .ctor(System.String PackageId, System.String Version, System.String Rid, System.String? Summary, System.Boolean IsYanked, System.String? DeprecatedMessage, System.DateTimeOffset PublishedAtUtc, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageTargetRequest> Platforms, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryExecutionRuntimeRequirement> RuntimeRequirements, Sunder.Registry.Contracts.RegistryPackageInformation? Information, System.String ArchiveSha256, System.Int64 ArchiveSize)
   property System.Boolean IsYanked { public get; public init; }
@@ -1346,6 +1359,7 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageStats : System
 type public sealed class Sunder.Registry.Contracts.RegistryPackageSummary : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageSummary>
   method public .ctor(System.String PackageId, System.String Name, System.String? Summary, System.String? LatestVersion, System.String? IconUrl, System.Boolean IsYanked, System.DateTimeOffset CreatedAtUtc, System.DateTimeOffset UpdatedAtUtc, Sunder.Registry.Contracts.RegistryPackageStats? Stats = null, Sunder.Registry.Contracts.RegistryUserAttribution? Creator = null)
   property System.Boolean IsYanked { public get; public init; }
+  property Sunder.Registry.Contracts.RegistryPackageDeviceCompatibility? DeviceCompatibility { public get; public init; }
   property Sunder.Registry.Contracts.RegistryPackageStats? Stats { public get; public init; }
   property Sunder.Registry.Contracts.RegistryUserAttribution? Creator { public get; public init; }
   property System.DateTimeOffset CreatedAtUtc { public get; public init; }
@@ -1415,6 +1429,18 @@ type public static class Sunder.Registry.Contracts.RegistryPackageVersionAvailab
   field public const System.String SecurityBlocked = "SecurityBlocked"
   field public const System.String Unknown = "Unknown"
   field public const System.String Yanked = "Yanked"
+type public sealed class Sunder.Registry.Contracts.RegistryPackageVersionCompatibility : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageVersionCompatibility>
+  method public .ctor(System.Boolean IsCompatible, System.String? Reason = null)
+  property System.Boolean IsCompatible { public get; public init; }
+  property System.String? Reason { public get; public init; }
+  method public Sunder.Registry.Contracts.RegistryPackageVersionCompatibility <Clone>$()
+  method public System.Void Deconstruct(out System.Boolean IsCompatible, out System.String? Reason)
+  method public final virtual System.Boolean Equals(Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? left, Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? right)
+  method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? left, Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? right)
 type public sealed class Sunder.Registry.Contracts.RegistryPackageVersionDetails : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageVersionDetails>
   method public .ctor(System.String PackageId, System.String Name, System.String? Summary, System.String Version, System.String? Icon, System.Boolean IsYanked, System.String? DeprecatedMessage, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageDependency> DependsOn, Sunder.Registry.Contracts.RegistryPackageCanonicalArtifact CanonicalArtifact, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageTarget> Targets, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageProjectionArtifact> Projections, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageContractBundle> ContractBundles, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageContractUse> UsesContracts, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageProvider> Providers, System.Int32 ManifestFormatVersion, System.Int32 ArchiveFormatVersion, System.DateTimeOffset PublishedAtUtc, System.Collections.Generic.IReadOnlyList<System.String> TrustedArtifactOrigins)
   property System.Boolean IsYanked { public get; public init; }
@@ -1475,6 +1501,7 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageVersionSecurit
 type public sealed class Sunder.Registry.Contracts.RegistryPackageVersionSummary : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageVersionSummary>
   method public .ctor(System.String Version, System.Boolean IsYanked, System.String? DeprecatedMessage, System.DateTimeOffset PublishedAtUtc)
   property System.Boolean IsYanked { public get; public init; }
+  property Sunder.Registry.Contracts.RegistryPackageVersionCompatibility? DeviceCompatibility { public get; public init; }
   property System.DateTimeOffset PublishedAtUtc { public get; public init; }
   property System.String? DeprecatedMessage { public get; public init; }
   property System.String Version { public get; public init; }

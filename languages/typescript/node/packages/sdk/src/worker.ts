@@ -1066,7 +1066,7 @@ class WorkerRuntime {
     const runtime=this;
     return Object.freeze({
       get deadline(){const id=runtime.#currentInvocationId.getStore();const invocation=id?runtime.#hostInvocations.get(id):undefined;return invocation?new Date(invocation.deadline):undefined;},
-      createCallScope: (options?: RpcCallOptions) => this.#createCallScope(options),
+      createCallScope: (options?: RpcCallOptions, receiverOwned = false) => this.#createCallScope(options, receiverOwned),
       getProvider: (endpointReference: string, options?: RpcCallOptions) => this.#getProvider(undefined, endpointReference, options),
       reportInvariantViolation: (endpointReference: string, error: unknown, options?: RpcCallOptions) => (
         this.#reportInvariantViolation(undefined, endpointReference, error, options)
@@ -1092,7 +1092,7 @@ class WorkerRuntime {
     });
   }
 
-  async #createCallScope(options?: RpcCallOptions): Promise<RpcCallScope> {
+  async #createCallScope(options?: RpcCallOptions, receiverOwned = false): Promise<RpcCallScope> {
     options?.signal?.throwIfAborted();
     if (this.#openScopes >= LIMITS.maxCallScopes) {
       throw infrastructureError("resource-exhausted", "rpc.worker.scope-limit", "The worker RPC call-scope limit was reached.");
@@ -1105,6 +1105,7 @@ class WorkerRuntime {
       const value = await this.#unaryClientCall<JsonValue>({
         type: "worker.scope-open",
         deadlineUtc: deadline(options),
+        ...(this.#environment.receiverOwnedScopes && receiverOwned && !options?.deadline ? { receiverOwned: true } : {}),
         ...this.#lineageMetadata(),
       }, options, {
         abandonedResult: async (result) => {
@@ -1124,7 +1125,7 @@ class WorkerRuntime {
         closing: false,
       };
       this.#scopes.set(state.id, state);
-      state.cancelDeadline = scheduleDeadline(state.deadline.getTime(), () => {
+      if (state.deadline.getTime() !== Date.UTC(9999, 11, 31, 23, 59, 59, 999)) state.cancelDeadline = scheduleDeadline(state.deadline.getTime(), () => {
         state.controller.abort(deadlineExceededError());
         void this.#closeScope(state).catch((error: unknown) => this.#fail(error));
       });
@@ -2578,6 +2579,7 @@ function captureEnvironment(): WorkerEnvironment {
     temporary,
     workspace,
     rpcExtendedDeadlineV1,
+    receiverOwnedScopes: optionalEnvironmentFlag("SUNDER_RPC_RECEIVER_OWNED_SCOPES"),
     operationalOutcomesV1,
   });
 }
@@ -3983,6 +3985,7 @@ interface WorkerEnvironment {
   readonly temporary: WorkerLocalPath;
   readonly workspace: BindableWorkerLocalPath;
   readonly rpcExtendedDeadlineV1: boolean;
+  readonly receiverOwnedScopes: boolean;
   readonly operationalOutcomesV1: boolean;
 }
 

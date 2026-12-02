@@ -20,8 +20,12 @@ eligibility comes from conditional test attributes; platform words in test names
 file paths do not restrict portable fake/content tests. It also checks every
 literal workflow `--require-test` and named `--scenario`/`--require-scenario`
 selection against current declarations before expensive CI work starts. Required
-scenario owners live in `eng/test-oracles/ci-scenarios.json`; a removed owner fails
-discovery and new cases beneath that owner are included automatically.
+scenario owners live in `eng/test-oracles/ci-scenarios.json`. Scenarios select by
+primary lane, declared external input, or owning suite. Every selector must match;
+new and renamed cases keep their coverage without a workflow edit. The official
+runtime scenario runs every `CurrentRidExecutionRuntime` case and the prepared
+Worker archive cases on each supported RID. Its fixture installs only the
+exact vendor runtimes a test requests.
 
 ```text
 node scripts/test-oracles/check-core-test-policy.mjs

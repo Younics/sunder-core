@@ -1361,6 +1361,7 @@ public sealed partial class AppWebBridgeTests
           const retiringStream = firstApi.rpc.watch(0, 0, { signal: ownedSignal.signal })[Symbol.asyncIterator]();
           const retiringNext = track(retiringStream.next());
           const queuedStream = firstApi.rpc.watch(0, 0, { signal: ownedSignal.signal })[Symbol.asyncIterator]();
+          invariant(first.timers.size === 1, "Only the pending unary call should have a deadline timer.");
           first.window.__sunderReceive(JSON.stringify({ protocol: "sunder.bridge.v1", version: 1, nonce: configuration.firstNonce,
             requestId: "b_7", type: "event", value: { sequence: 1 }, error: null }));
           let lifetimeAborts = 0;

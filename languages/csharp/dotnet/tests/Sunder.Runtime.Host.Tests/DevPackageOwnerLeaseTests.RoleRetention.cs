@@ -29,10 +29,8 @@ public sealed partial class DevPackageOwnerLeaseTests
         var recoveryQueue = new RuntimePackageRecoveryQueue();
         var launches = new RecordingRoleLaunchResolver();
         var logs = new RecordingLogSink();
-        using var policyContext = new ActivePolicyTestContext();
-        var packagePolicy = new PackagePolicyAdmission(policyContext.Cache);
         var fixture = CreateFixture(lifecyclePolicy, logger: logs.CreateLogger<RuntimePackageSessionTestHost>(), events: events, operationGate: operationGate,
-            recoveryQueue: recoveryQueue, executionRuntimeLaunchResolver: launches, packagePolicy: packagePolicy);
+            recoveryQueue: recoveryQueue, executionRuntimeLaunchResolver: launches);
         var recovery = new RuntimePackageRecoveryCoordinator(recoveryQueue, fixture.Host.SessionOwner, operationGate,
             fixture.Host.RpcCatalog, events, new(), lifecyclePolicy, TimeProvider.System,
             NullLogger<RuntimePackageRecoveryCoordinator>.Instance);
@@ -140,10 +138,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             Assert.True(Directory.Exists(workerFolder));
             Assert.True(File.Exists(originalLaunch.EntryAssemblyPath));
             Assert.True(Directory.Exists(previousSource.EffectiveSnapshotFolder));
-            packagePolicy.Require(originalLaunch.Source);
-            packagePolicy.Require(request.Source);
-            Assert.Equal(JsonSerializer.Serialize(packagePolicy.Subjects(originalLaunch.Source)),
-                JsonSerializer.Serialize(packagePolicy.Subjects(request.Source)));
+            Assert.Equal(originalLaunch.Source.DevelopmentWorkerContentIdentity, request.Source.DevelopmentWorkerContentIdentity);
             recoveryQueue.Enqueue(request);
             await recovery.StartAsync(recoveryDeadline.Token);
             var recoveredSuccessfully = false;

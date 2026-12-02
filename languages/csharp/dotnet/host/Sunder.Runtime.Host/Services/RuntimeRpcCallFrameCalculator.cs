@@ -54,6 +54,8 @@ internal static class RuntimeRpcCallFrameCalculator
         RuntimeRpcCallFrame? parent,
         DateTimeOffset now)
     {
+        if (options is { ReceiverOwnedScope: true, DeadlineUtc: null })
+            return parent?.DeadlineUtc ?? DateTimeOffset.MaxValue;
         var defaultDeadline = now + policy.DefaultDeadline;
         var maximumDeadline = now + policy.MaximumExtendedDeadline;
         var deadline = options?.DeadlineUtc is { } requestedDeadline
@@ -69,13 +71,16 @@ internal static class RuntimeRpcCallFrameCalculator
         RuntimeRpcCallFrame? parent,
         DateTimeOffset now,
         bool targetSupportsExtendedDeadline,
-        DateTimeOffset? scopeDeadline = null)
+        DateTimeOffset? scopeDeadline = null,
+        bool subscription = false)
     {
+        if (subscription && options?.DeadlineUtc is null && (scopeDeadline is null || scopeDeadline == DateTimeOffset.MaxValue))
+            return parent?.DeadlineUtc ?? DateTimeOffset.MaxValue;
         var defaultDeadline = now + policy.DefaultDeadline;
         var maximumDeadline = targetSupportsExtendedDeadline
             ? now + policy.MaximumExtendedDeadline
             : defaultDeadline;
-        var requestedDeadline = options?.DeadlineUtc ?? scopeDeadline;
+        var requestedDeadline = options?.DeadlineUtc ?? (scopeDeadline == DateTimeOffset.MaxValue ? null : scopeDeadline);
         var deadline = requestedDeadline is { } requested
             ? requested < maximumDeadline ? requested : maximumDeadline
             : defaultDeadline;

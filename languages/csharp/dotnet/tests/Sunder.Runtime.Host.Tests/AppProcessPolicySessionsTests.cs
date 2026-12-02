@@ -23,7 +23,7 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class AppProcessPolicySessionsTests
 {
     [Fact]
-    public async Task RegistryInstalledAppPersistsTheSamePolicyOriginUsedForItsLease()
+    public async Task RegistryInstalledAppBindsItsLocalPermitToTheNormalizedSourceOrigin()
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync();
@@ -33,8 +33,8 @@ public sealed partial class AppProcessPolicySessionsTests
         var session = await fixture.OpenAsync();
         var permit = await fixture.Sessions.PermitAsync(fixture.Request(session), fixture.Peer, default);
         Assert.True(permit.Allowed);
-        Assert.Equal("valid", permit.Lease!.State);
-        Assert.Equal(Origin, Assert.Single(fixture.Sessions.CapturePolicySubjects()).Origin);
+        Assert.Null(permit.Lease);
+        Assert.Equal(permit.Package, Assert.Single(fixture.Sessions.GetLoadedPackages()));
         fixture.Sessions.RequireLoaded(fixture.Peer, fixture.Snapshots.Source);
         fixture.Sessions.RequireLoaded(fixture.Peer, fixture.Snapshots.Source with { RegistryPolicyOrigin = Origin + ":443/" });
         Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireLoaded(fixture.Peer,
@@ -43,13 +43,13 @@ public sealed partial class AppProcessPolicySessionsTests
             fixture.Snapshots.Source with { RegistryPolicyOrigin = Origin + ":8443/" }));
         using var reopened = fixture.CreateSessions(new RuntimeProtocolDescriptor());
         await reopened.InitializeAsync(default);
-        Assert.Equal(ActivePolicyTestContext.Package, Assert.Single(Assert.Single(reopened.CapturePolicySubjects()).Packages));
+        Assert.Equal(permit.Package, Assert.Single(reopened.GetLoadedPackages()));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task UnpublishedAppRetainsOnlyItsSelectedRegistryObligations(bool local)
+    public async Task UnpublishedAppDoesNotRequireARegistryLease(bool local)
     {
         using var fixture = new Fixture();
         if (!local) await fixture.Policy.RefreshAsync(packages: [], platforms: [Platform]);
@@ -65,19 +65,12 @@ public sealed partial class AppProcessPolicySessionsTests
         var session = await fixture.OpenAsync();
         var permit = await fixture.Sessions.PermitAsync(fixture.Request(session), fixture.Peer, default);
         Assert.True(permit.Development);
-        if (local)
-        {
-            Assert.Null(permit.Lease); Assert.Empty(fixture.Sessions.CapturePolicySubjects());
-            fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
-            Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
-            Assert.Equal(0, fixture.Process.Terminations); return;
-        }
-        Assert.Equal("valid", permit.Lease!.State);
-        var subjects = Assert.Single(fixture.Sessions.CapturePolicySubjects()); Assert.Empty(subjects.Packages); Assert.Equal(Platform, Assert.Single(subjects.Platforms));
+        Assert.Null(permit.Lease);
+        Assert.Equal(permit.Package, Assert.Single(fixture.Sessions.GetLoadedPackages()));
         fixture.Snapshots.Source = null;
         fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
-        Assert.True((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
-        fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5)); await fixture.Sessions.EnforceAsync(default); Assert.Equal(1, fixture.Process.Terminations);
+        Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
+        fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5)); await fixture.Sessions.EnforceAsync(default); Assert.Equal(0, fixture.Process.Terminations);
     }
 
     [Theory]
@@ -107,7 +100,7 @@ public sealed partial class AppProcessPolicySessionsTests
         await restarted.InitializeAsync(default);
         if (processState == "exited")
         {
-            Assert.Empty(restarted.CapturePolicySubjects());
+            Assert.Empty(restarted.GetLoadedPackages());
             Assert.Empty(Directory.EnumerateFiles(directory));
             fixture.Process.State = AppPolicyProcessState.Alive;
             var replacement = await restarted.OpenAsync(new(fixture.Identity with { RuntimeInstanceId = protocol.RuntimeInstanceId }), fixture.Peer, default);
@@ -117,7 +110,7 @@ public sealed partial class AppProcessPolicySessionsTests
         }
         using var persisted = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
         Assert.Equal(RuntimeAppPolicySessionStates.ShutdownRequested, persisted.RootElement.GetProperty("state").GetString());
-        Assert.Single(restarted.CapturePolicySubjects());
+        Assert.Single(restarted.GetLoadedPackages());
         Assert.True((await restarted.GetStatusAsync(session.SessionId, fixture.Peer, default)).ShutdownRequired);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
         await restarted.EnforceAsync(default);
@@ -160,7 +153,7 @@ public sealed partial class AppProcessPolicySessionsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DenialOrExpiryBlocksNewPermitsAndForcesTheExactProcessAfterGrace(bool expired)
+    public async Task DistributionDenialOrExpiryLeavesLocalProcessAndPermitsLive(bool expired)
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync();
@@ -175,18 +168,9 @@ public sealed partial class AppProcessPolicySessionsTests
         }
         await fixture.Sessions.EnforceAsync(default);
         var status = await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default);
-        Assert.True(status.ShutdownRequired);
-        Assert.Equal(PackagePolicyErrorCodes.AppProcessTerminationRequired, status.ErrorCode);
+        Assert.False(status.ShutdownRequired);
+        Assert.True((await fixture.Sessions.PermitAsync(fixture.Request(session), fixture.Peer, default)).Allowed);
         Assert.Equal(0, fixture.Process.Terminations);
-        fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
-        await fixture.Sessions.EnforceAsync(default);
-        Assert.Equal(1, fixture.Process.Terminations);
-        var replacement = fixture.Identity with { ProcessId = 457, AppGenerationId = Guid.NewGuid() };
-        Assert.Equal(PackagePolicyErrorCodes.AppProcessTerminationRequired,
-            (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.OpenAsync(new(replacement), new(457, null), default))).Code);
-        fixture.Process.State = AppPolicyProcessState.ExitProven;
-        await fixture.Sessions.EnforceAsync(default);
-        Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory), "*.json"));
     }
 
     [Fact]
@@ -202,7 +186,7 @@ public sealed partial class AppProcessPolicySessionsTests
     }
 
     [Fact]
-    public async Task LoadedDenialBlocksAllPermitsAndRpcBeforePeriodicEnforcement()
+    public async Task WithdrawalOfOnePackageDoesNotInterruptAnUnrelatedLocalLoad()
     {
         using var fixture = new Fixture();
         var second = new RegistryPackageVersionIdentity("example.second", "1.0.0", Hash("second"));
@@ -220,26 +204,24 @@ public sealed partial class AppProcessPolicySessionsTests
         };
         await fixture.Policy.RefreshAsync(packages: [ActivePolicyTestContext.Package, second]);
 
-        Assert.Equal(PackagePolicyErrorCodes.AppProcessTerminationRequired,
-            Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireLoaded(fixture.Peer, loadedSource)).Code);
+        fixture.Sessions.RequireLoaded(fixture.Peer, loadedSource);
         var next = fixture.Request(session) with { Package = new(second.PackageId, second.Version, second.PackageContentIdentity) };
-        Assert.Equal(PackagePolicyErrorCodes.AppProcessTerminationRequired,
-            (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.PermitAsync(next, fixture.Peer, default))).Code);
+        Assert.True((await fixture.Sessions.PermitAsync(next, fixture.Peer, default)).Allowed);
         var status = await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default);
-        Assert.True(status.ShutdownRequired);
-        Assert.Equal(ActivePolicyTestContext.Package.PackageId, Assert.Single(status.LoadedPackages).PackageId);
+        Assert.False(status.ShutdownRequired);
+        Assert.Equal(2, status.LoadedPackages.Count);
         Assert.Equal(0, fixture.Process.Terminations);
     }
 
     [Fact]
-    public async Task HeartbeatObservesExpiryWithoutWaitingForTheEnforcementLoop()
+    public async Task HeartbeatKeepsLocalProcessProofAfterThreeMonthsOffline()
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync();
         var session = await fixture.OpenAsync();
         await fixture.Sessions.PermitAsync(fixture.Request(session), fixture.Peer, default);
-        fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
-        Assert.True((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
+        fixture.Policy.Clock.Advance(TimeSpan.FromDays(91));
+        Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
     }
 
     [Theory]
@@ -258,7 +240,7 @@ public sealed partial class AppProcessPolicySessionsTests
     }
 
     [Fact]
-    public async Task LoadedAppSubjectsAndPlatformsRemainInRefreshAfterCatalogAndSnapshotRemoval()
+    public async Task LoadedProcessIdentitySurvivesSnapshotRemovalWithoutAnExecutionPolicyService()
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync(platforms: [Platform]);
@@ -270,13 +252,10 @@ public sealed partial class AppProcessPolicySessionsTests
         services.AddSingleton(fixture.Sessions);
         await using var provider = services.BuildServiceProvider();
         Assert.Empty(await provider.GetRequiredService<InstalledPackageStore>().ListAsync());
-        var subjects = await provider.GetRequiredService<ActivePackagePolicySynchronizer>().CaptureSubjectsAsync(default);
-        var group = Assert.Single(subjects);
-        Assert.Equal(ActivePolicyTestContext.Package, Assert.Single(group.Packages));
-        Assert.Equal(Platform, Assert.Single(group.Platforms));
+        Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
         using var recovered = fixture.CreateSessions(new RuntimeProtocolDescriptor());
         await recovered.InitializeAsync(default);
-        Assert.Equal(Platform, Assert.Single(Assert.Single(recovered.CapturePolicySubjects()).Platforms));
+        Assert.True((await recovered.GetStatusAsync(session.SessionId, fixture.Peer, default)).ShutdownRequired);
     }
 
     [Fact]
@@ -409,7 +388,7 @@ public sealed partial class AppProcessPolicySessionsTests
                 Manifest: new() { Id = ActivePolicyTestContext.Package.PackageId, Version = "1.0.0" }) { RegistryPolicyOrigin = Origin });
             Sessions = CreateSessions(Protocol);
         }
-        internal AppProcessPolicySessions CreateSessions(RuntimeProtocolDescriptor protocol) => new(Policy.Paths, protocol, Snapshots, new(Policy.Cache), Policy.Cache,
+        internal AppProcessPolicySessions CreateSessions(RuntimeProtocolDescriptor protocol) => new(Policy.Paths, protocol, Snapshots,
             Policy.Clock, Policy.Time, new FakeController(Process), NullLogger<AppProcessPolicySessions>.Instance);
         internal Task<RuntimeAppPolicySessionDescriptor> OpenAsync() => Sessions.OpenAsync(new(Identity), Peer, default);
         internal RuntimeAppPolicySessionRequest Session(RuntimeAppPolicySessionDescriptor value) => new(value.SessionId, value.Process.AppGenerationId, value.Process.RuntimeInstanceId);

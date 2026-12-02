@@ -5,6 +5,7 @@ using Sunder.Runtime.Host.Services;
 using Sunder.Sdk.Rpc;
 using Xunit;
 using static Sunder.Runtime.Host.Tests.RuntimeRpcBrokerFixture;
+using static Sunder.Runtime.Host.Tests.RuntimeRpcTestPackages;
 
 namespace Sunder.Runtime.Host.Tests;
 
@@ -16,22 +17,27 @@ public sealed class RuntimeRpcCatalogRetentionTests
     [InlineData(true)]
     public async Task RetainedPublicationKeepsIssuedBindingInflightMutationStreamAndScopeContent(bool reject)
     {
-        await using var fixture = new RpcFixture();
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var fixture = new RpcFixture(timeProvider: clock);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var dispatches = 0;
+        var persisted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SunderRpcContentReference? content = null;
         var handler = new TestHandler
         {
             UnaryWithContext = async (context, _, token) =>
             {
-                Interlocked.Increment(ref dispatches);
+                var reply = Interlocked.Increment(ref dispatches);
                 await using var bytes = new MemoryStream([1, 2, 3]);
                 content = await context.RegisterContentAsync(bytes,
                     new("application/octet-stream", "scope.bin", bytes.Length), token);
                 entered.TrySetResult();
                 await release.Task.WaitAsync(token);
+                var store = fixture.Owner.State.ActiveSession.LoadedPackageMap["provider.package"].StateStore;
+                await store.SetValueAsync($"reply.{reply}", "delivered", token);
+                persisted.SetResult();
                 return JsonSerializer.SerializeToElement(new { accepted = true });
             },
             Stream = (_, token) => Stream(token),
@@ -54,11 +60,10 @@ public sealed class RuntimeRpcCatalogRetentionTests
             active.Caller, callerPackage.ActivationSessionGeneration.Value + 1, callerPackage.Worker));
         Assert.Throws<RuntimeUnavailableException>(() => fixture.Broker.AcquirePublishedPackageDataLease(
             active.Caller, callerPackage.ActivationSessionGeneration.Value, new PublicationWorker()));
-        await using var scope = await client.CreateCallScopeAsync(cancellationToken: deadline.Token);
         var app = await fixture.OpenAppCallerAsync();
         foreach (var action in new[] { "discover", "invoke", "subscribe" })
             await fixture.GrantAsync("caller.package", app.ManifestSha256, action, SunderPackageFormat.AppHostRole);
-        var appState = fixture.Broker.CreateAppCallScope(app.Session.SessionId, null, deadline.Token);
+        var appState = fixture.Broker.CreateAppCallScope(app.Session.SessionId, new() { ReceiverOwnedScope = true }, deadline.Token);
         await using var appScope = new RuntimeRpcCallScope(fixture.Broker, appState);
         await using var appStream = appScope.SubscribeAsync(original.Endpoint, "messages", "watch",
             JsonSerializer.SerializeToElement(new { message = "app stream" }), cancellationToken: deadline.Token).GetAsyncEnumerator(deadline.Token);
@@ -68,15 +73,20 @@ public sealed class RuntimeRpcCatalogRetentionTests
             JsonSerializer.SerializeToElement(new { message = "stream" }), cancellationToken: deadline.Token).GetAsyncEnumerator(deadline.Token);
         Assert.True(await stream.MoveNextAsync());
         var next = stream.MoveNextAsync().AsTask();
+        clock.Advance(TimeSpan.FromDays(91));
+        await using var scope = await client.CreateCallScopeAsync(cancellationToken: deadline.Token);
         var mutation = scope.InvokeAsync(original.Endpoint, "messages", "send",
             JsonSerializer.SerializeToElement(new { message = "mutation" }), cancellationToken: deadline.Token).AsTask();
         await entered.Task.WaitAsync(deadline.Token);
         try
         {
-            for (var i = 0; i < 3; i++)
+            var unrelated = CreatePackage("unrelated.package", Contract(), null, usesContract: false);
+            foreach (var install in new[] { true, false })
             {
                 var before = fixture.Owner.State.ActiveSession;
-                var candidate = before.CreateRetainedRemovalCandidate(before.GetActivePackageSources());
+                var candidate = install
+                    ? CreateSession([.. before.LoadedPackageMap.Values.Select(package => package with { Worker = new PublicationWorker() }), unrelated])
+                    : before.CreateRetainedRemovalCandidate(before.GetActivePackageSources().Where(source => source.PackageId != "unrelated.package").ToArray());
                 await candidate.RetainUnchangedWorkersAsync(before, [], deadline.Token);
                 var publication = await fixture.Owner.PreparePublicationAsync(candidate, fixture.Owner.Generation, deadline.Token);
                 if (reject)
@@ -104,8 +114,12 @@ public sealed class RuntimeRpcCatalogRetentionTests
             Assert.Equal(1, opened.ReadByte());
             release.TrySetResult();
             Assert.True((await mutation.WaitAsync(deadline.Token)).GetProperty("accepted").GetBoolean());
-            Assert.False(await next.WaitAsync(deadline.Token));
-            Assert.False(await appNext.WaitAsync(deadline.Token));
+            Assert.True(await next.WaitAsync(deadline.Token));
+            Assert.True(await appNext.WaitAsync(deadline.Token));
+            Assert.True(appStream.Current.GetProperty("accepted").GetBoolean());
+            var state = fixture.Owner.State.ActiveSession.LoadedPackageMap["provider.package"].StateStore;
+            Assert.Equal("delivered", await state.GetValueAsync("reply.1", deadline.Token));
+            Assert.Null(await state.GetValueAsync("reply.2", deadline.Token));
             Assert.Equal(1, dispatches);
             Assert.True(fixture.Catalog.DeactivatePackage(original.PackageId, original.ActivationId, faulted: false));
             await Assert.ThrowsAsync<SunderRpcException>(async () => await issued.EnsureCurrentAsync(deadline.Token));
@@ -125,7 +139,8 @@ public sealed class RuntimeRpcCatalogRetentionTests
         async IAsyncEnumerable<JsonElement> Stream([EnumeratorCancellation] CancellationToken token)
         {
             yield return JsonSerializer.SerializeToElement(new { accepted = true });
-            await release.Task.WaitAsync(token);
+            await persisted.Task.WaitAsync(token);
+            yield return JsonSerializer.SerializeToElement(new { accepted = true });
         }
     }
 }
