@@ -218,7 +218,10 @@ public sealed class AppStartupProcessTests
                 Console.WriteLine(await File.ReadAllTextAsync(log));
             Assert.DoesNotContain("Cleanup exceeded its 3 second budget while draining shared package browser infrastructure", result.CombinedOutput, StringComparison.Ordinal);
             Assert.Empty(runtime.Services.GetRequiredService<PackageSessionState>().GetActivePackageSources());
-            Assert.Empty(runtime.Services.GetRequiredService<AppProcessPolicySessions>().GetLoadedPackages());
+            // The Runtime releases the loaded-package record when it observes process exit on its next supervision pass.
+            var policySessions = runtime.Services.GetRequiredService<AppProcessPolicySessions>();
+            await policySessions.EnforceAsync(default);
+            Assert.Empty(policySessions.GetLoadedPackages());
             var profileRoot = temporary.GetPath("app-state", "webview-data");
             Assert.True(!Directory.Exists(profileRoot) || !Directory.EnumerateFileSystemEntries(profileRoot).Any(),
                 "Retired native browser profile data survived ordinary App shutdown.");
