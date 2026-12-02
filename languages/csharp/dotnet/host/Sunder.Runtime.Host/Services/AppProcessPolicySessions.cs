@@ -194,7 +194,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             // Loaded security survives snapshot removal. Tracked activation
             // liveness ends only after the independent Host drain acknowledgement.
             if (requiredProviders.Count > 0 && (!snapshots.IsPublished(id)
-                || development && requiredProviders.Any(predicate => !PackageCompatibilityAuthority.DevelopmentUseEnabled(source,
+                || requiredProviders.Any(predicate => !PackageCompatibilityAuthority.DevelopmentUseEnabled(source,
                     predicate.ConsumerRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion))
                 || !PredicatesSatisfied(request.Package.Version, development, manifestHash, requiredProviders, ownerOnly)))
                 throw new RuntimeRequiredProviderException(RpcReadinessErrorCodes.RequiredProviderUnsatisfied, [request.Package.PackageId], requiredProviders);

@@ -240,9 +240,11 @@ internal sealed class PackageSessionPreparer
             else
             {
                 var source = PackagePolicyAdmission.WithProvenance(prepared.Source, package);
+                // An omitted import grants no RPC access, but a required provider must still be present for activation.
                 prepared = prepared with { Source = source, Dependencies = source.PackageDependencies,
                     Activation = prepared.Activation with { RpcContractUses = (prepared.Activation.RpcContractUses ?? [])
-                        .Where(use => use is not null && PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)).ToArray() } };
+                        .Where(use => use is not null && (use.Required == true
+                            || PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!))).ToArray() } };
                 _logger.LogInformation(
                     "Prepared {PackageSourceKind} package {PackageId} in {ElapsedMilliseconds} ms",
                     PackageSourceKind.Installed,

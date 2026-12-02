@@ -149,6 +149,27 @@ public sealed class InstalledPackagePolicyTests
         finally { await host.ShutdownAsync(); }
     }
 
+    [Fact]
+    public async Task DiskInstallRejectsMissingRequiredProviderEvenWhenTheImportedPackageIsOptional()
+    {
+        using var fixture = new DevelopmentImportAuthorityTests.Fixture(optional: true, required: true) { Offline = true };
+        var paths = fixture.Policy.Paths;
+        var store = new InstalledPackageStore(paths);
+        var host = new RuntimePackageSessionTestHost(NullLogger<RuntimePackageSessionTestHost>.Instance, store, new(paths));
+        try
+        {
+            await host.InitializeAsync();
+            var archive = fixture.Temp.GetPath("consumer.sunderpkg");
+            await SunderArchive.WriteDeterministicAsync(fixture.Folder, archive);
+            var denied = await Assert.ThrowsAsync<RuntimeRequiredProviderException>(() => host.InstallPackageFromRuntimePathAsync(archive));
+            Assert.Equal(RpcReadinessErrorCodes.RequiredProviderUnsatisfied, denied.Code);
+            Assert.Equal(fixture.Contract.ContractId, Assert.Single(denied.Predicates).Contract.ContractId);
+            Assert.Empty(await store.ListAsync());
+            Assert.Equal(0, fixture.Requests);
+        }
+        finally { await host.ShutdownAsync(); }
+    }
+
     [Theory]
     [InlineData("revision")]
     [InlineData("clock")]

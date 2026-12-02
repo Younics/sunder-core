@@ -13,8 +13,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
 
     internal static IReadOnlyList<RuntimeRequiredProviderPredicate> AppPredicates(RuntimePackageSource source)
         => (source.Manifest?.UsesContracts ?? []).OfType<SunderPackageContractUseManifest>().Where(use => use.Role == SunderPackageFormat.AppHostRole && use.Required == true
-            && InstalledPackageProjection.IncludesRole(source, use.Role)
-            && (source.Kind == PackageSourceKind.Dev || PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)))
+            && InstalledPackageProjection.IncludesRole(source, use.Role))
             .OrderBy(use => use.ContractId, StringComparer.Ordinal).ThenBy(use => use.ContractVersion, StringComparer.Ordinal)
             .Select(use => new RuntimeRequiredProviderPredicate(source.PackageId, use.Role!, new(use.ContractId!, use.ContractVersion!,
                 source.Manifest!.ContractBundles!.Single(bundle => bundle!.ContractId == use.ContractId && bundle.Version == use.ContractVersion)!.DescriptorSha256!, use.AbiSha256!),
@@ -165,7 +164,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         }
         if (source.Kind == PackageSourceKind.Dev)
         {
-            return PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role, use.ContractId, use.ContractVersion);
+            return true;
         }
 
         var manifestSha256 = GetManifestSha256(source, callerActivation, use.Role);
@@ -207,6 +206,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
     private static bool MatchesSource(RuntimePackageSource source, string role, string id, string version, string? hash,
         string abi, RuntimeRpcProviderRegistration provider)
     {
+        if (!PackageCompatibilityAuthority.DevelopmentUseEnabled(source, role, id, version)) return false;
         var use = source.Manifest?.UsesContracts?.SingleOrDefault(use => use?.Role == role && use.ContractId == id && use.ContractVersion == version);
         if (use?.ConsumerRequirements is null)
             return provider.ContractVersion == version && provider.DescriptorSha256 == hash && provider.Contract.AbiSha256 == abi;

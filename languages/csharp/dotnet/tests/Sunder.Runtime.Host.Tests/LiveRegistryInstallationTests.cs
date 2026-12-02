@@ -15,7 +15,7 @@ public sealed class LiveRegistryInstallationTests
 {
     [ExternalArtifactFact("SUNDER_REQUIRE_LIVE_INSTALLATION", "SUNDER_LIVE_INSTALLATION_INPUT", "SUNDER_LIVE_INSTALLATION_PHASE")]
     [Trait("Category", "ExternalArtifact")]
-    public async Task RealRegistryTransactionsPreserveReadinessAtomicityAndDurablePolicy()
+    public async Task RealRegistryTransactionsPreserveReadinessAndLocalExecutionAfterWithdrawal()
     {
         var inputPath = Environment.GetEnvironmentVariable("SUNDER_LIVE_INSTALLATION_INPUT")!;
         Assert.InRange(new FileInfo(inputPath).Length, 1, 32_768);
@@ -84,6 +84,14 @@ public sealed class LiveRegistryInstallationTests
                 Assert.NotNull(imported.Compatibility);
                 Assert.Equal("1.0.0", Assert.Single(imported.Compatibility.Resolution.RestoreProvenance).Artifact.Inventory.PackageVersion);
                 if (phase != "install") Assert.Equal("1.1.0", Assert.Single(state, value => value.PackageId == "example.install.authority").Version);
+                if (phase == "denied")
+                {
+                    var before = await File.ReadAllBytesAsync(paths.StateFilePath);
+                    var reacquisition = await changes.InstallAsync(Request(imported.PackageId, imported.Version) with { Reinstall = true }, default);
+                    Assert.False(reacquisition.Success, reacquisition.Message);
+                    Assert.Contains("block", reacquisition.Message, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(before, await File.ReadAllBytesAsync(paths.StateFilePath));
+                }
                 if (phase is "denied" or "offline" or "offline-denied")
                 {
                     var loaded = await lifecycle.LoadInstalledPackagesAsync(); Assert.True(loaded.Success, string.Join(" | ", loaded.Errors));
@@ -122,7 +130,7 @@ public sealed class LiveRegistryInstallationTests
         internal int Requests { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.False(offline, "Restarted installed-package loading must consume retained policy without HTTP.");
+            Assert.False(offline, "Restarted installed packages must load from verified local state without HTTP.");
             Requests++; return base.SendAsync(request, token);
         }
     }
