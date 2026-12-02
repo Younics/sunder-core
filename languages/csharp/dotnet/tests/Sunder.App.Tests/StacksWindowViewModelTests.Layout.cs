@@ -36,7 +36,7 @@ public sealed partial class StacksWindowViewModelTests
             window.Show();
             try
             {
-                ManagementWindowAssert.CheckMarketplaceSidebar(window, model.RefreshCommand);
+                ManagementWindowAssert.CheckMarketplaceSidebar(window, window.FindControl<Grid>("StacksContentGrid")!.ColumnDefinitions[0], model.RefreshCommand);
                 model.ShowLocalCommand.Execute(null);
                 await AsyncAssert.WaitForConditionAsync(() => model.HasSelectedLocalDetails);
                 await ManagementWindowAssert.CheckLayoutsAsync(window);

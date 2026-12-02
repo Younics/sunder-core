@@ -67,27 +67,25 @@
                 Padding="16">
           <Grid RowDefinitions="Auto,Auto,*,Auto"
                 RowSpacing="12">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-              <WrapPanel ItemSpacing="8" LineSpacing="4">
-                <Button Classes="secondary-action settings-nav-button"
-                        Classes.selected="{Binding IsMarketplaceMode}"
-                        Command="{Binding ShowMarketplaceCommand}"
-                        Content="Marketplace" />
-                <Button Classes="secondary-action settings-nav-button"
-                        Classes.selected="{Binding IsInstalledMode}"
-                        Command="{Binding ShowInstalledCommand}">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <TextBlock Text="Installed" />
-                    <Border Classes="notification-unread-pill"
-                            IsVisible="{Binding HasBulkUpdates}">
-                      <TextBlock Text="{Binding BulkUpdateCount}" />
-                    </Border>
-                  </StackPanel>
-                </Button>
-              </WrapPanel>
-              <Button Grid.Column="1" Classes="toolbar-icon"
+            <Grid Classes="marketplace-navigation" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+              <Button Classes="secondary-action settings-nav-button"
+                      Classes.selected="{Binding IsMarketplaceMode}"
+                      Command="{Binding ShowMarketplaceCommand}"
+                      Content="Marketplace" />
+              <Button Grid.Column="1" Classes="secondary-action settings-nav-button"
+                      Classes.selected="{Binding IsInstalledMode}"
+                      Command="{Binding ShowInstalledCommand}" HorizontalAlignment="Left">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Installed" TextTrimming="CharacterEllipsis" />
+                  <Border Grid.Column="1" Classes="notification-unread-pill" Margin="6,0,0,0"
+                          IsVisible="{Binding HasBulkUpdates}">
+                    <TextBlock Text="{Binding BulkUpdateCount}" />
+                  </Border>
+                </Grid>
+              </Button>
+              <Button Grid.Column="2" Classes="toolbar-icon"
                       Command="{Binding RefreshCommand}" IsEnabled="{Binding CanRefresh}"
-                      VerticalAlignment="Top" Margin="0,4,0,0" ToolTip.Tip="Refresh packages" AutomationProperties.Name="Refresh packages">
+                      VerticalAlignment="Center" ToolTip.Tip="Refresh packages" AutomationProperties.Name="Refresh packages">
                 <Path Width="15" Height="15" Classes="icon-stroke" Data="{StaticResource Sunder.Icon.Refresh}" />
               </Button>
             </Grid>
