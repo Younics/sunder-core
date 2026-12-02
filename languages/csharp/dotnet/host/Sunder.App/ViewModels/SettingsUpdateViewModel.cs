@@ -1,4 +1,6 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Sunder.App.Services;
 
 namespace Sunder.App.ViewModels;
 
@@ -15,6 +17,9 @@ public sealed partial class SettingsUpdateViewModel : ViewModelBase
     private bool _downloadUpdatesAutomatically;
 
     [ObservableProperty]
+    private string _checkIntervalMinutesText = AppUpdateSettings.DefaultCheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
+
+    [ObservableProperty]
     private string _currentVersionText = "Unknown";
 
     [ObservableProperty]
@@ -28,7 +33,7 @@ public sealed partial class SettingsUpdateViewModel : ViewModelBase
 
     internal void LoadSettings()
     {
-        ApplyState(_coordinator.LoadSettings(), includeDownloadSetting: true);
+        ApplyState(_coordinator.LoadSettings());
     }
 
     internal async Task<string?> CheckForUpdatesAsync()
@@ -40,7 +45,7 @@ public sealed partial class SettingsUpdateViewModel : ViewModelBase
             var result = await _coordinator.CheckForUpdatesAsync();
             if (result.State is not null)
             {
-                ApplyState(result.State, includeDownloadSetting: false);
+                ApplyState(result.State);
             }
 
             StatusText = result.UpdateStatusText;
@@ -53,13 +58,19 @@ public sealed partial class SettingsUpdateViewModel : ViewModelBase
     }
 
     internal async Task<SettingsUpdateSaveResult> SaveSettingsAsync()
-        => await _coordinator.SaveSettingsAsync(DownloadUpdatesAutomatically);
-
-    private void ApplyState(SettingsUpdateState state, bool includeDownloadSetting)
     {
-        if (includeDownloadSetting && state.DownloadUpdatesAutomatically.HasValue)
+        if (!int.TryParse(CheckIntervalMinutesText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes)
+            || minutes is < 1 or > AppUpdateSettings.MaxCheckIntervalMinutes)
+            return new(false, $"Enter a check interval from 1 to {AppUpdateSettings.MaxCheckIntervalMinutes} minutes.");
+        return await _coordinator.SaveSettingsAsync(DownloadUpdatesAutomatically, minutes);
+    }
+
+    private void ApplyState(SettingsUpdateState state)
+    {
+        if (state.Preferences is { } preferences)
         {
-            DownloadUpdatesAutomatically = state.DownloadUpdatesAutomatically.Value;
+            DownloadUpdatesAutomatically = preferences.DownloadUpdatesAutomatically;
+            CheckIntervalMinutesText = preferences.CheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
         }
 
         CurrentVersionText = state.CurrentVersionText;

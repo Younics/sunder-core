@@ -1,10 +1,18 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Sunder.App.Services;
 
-public sealed class AppUpdateSettings
+public sealed record AppUpdateSettings
 {
-    public bool DownloadUpdatesAutomatically { get; set; }
+    public const int DefaultCheckIntervalMinutes = 60;
+    public const int MaxCheckIntervalMinutes = 30 * 24 * 60;
+
+    public bool DownloadUpdatesAutomatically { get; init; }
+    public int CheckIntervalMinutes { get; init; } = DefaultCheckIntervalMinutes;
+
+    [JsonInclude]
+    internal HashSet<string> PromptedVersions { get; init; } = [];
 }
 
 public sealed class AppUpdateSettingsService
@@ -22,19 +30,13 @@ public sealed class AppUpdateSettingsService
     {
         lock (_syncRoot)
         {
-            if (!File.Exists(_settingsFilePath))
-            {
-                return new AppUpdateSettings();
-            }
-
             try
             {
-                return JsonSerializer.Deserialize<AppUpdateSettings>(File.ReadAllText(_settingsFilePath), JsonOptions)
-                    ?? new AppUpdateSettings();
+                return ReadSettings();
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                QuarantineCorruptSettings();
+                AppSessionLog.WriteError("Failed to read Sunder update settings.", ex);
                 return new AppUpdateSettings();
             }
         }
@@ -42,33 +44,64 @@ public sealed class AppUpdateSettingsService
 
     public void Save(AppUpdateSettings settings)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(settings.CheckIntervalMinutes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(settings.CheckIntervalMinutes, AppUpdateSettings.MaxCheckIntervalMinutes);
         lock (_syncRoot)
         {
-            var directory = Path.GetDirectoryName(_settingsFilePath)!;
-            Directory.CreateDirectory(directory);
-
-            var tempFilePath = Path.Combine(directory, $"{Path.GetFileName(_settingsFilePath)}.{Guid.NewGuid():N}.tmp");
-            try
-            {
-                File.WriteAllText(tempFilePath, JsonSerializer.Serialize(settings, JsonOptions));
-                File.Move(tempFilePath, _settingsFilePath, overwrite: true);
-            }
-            catch
-            {
-                TryDeleteTempFile(tempFilePath);
-                throw;
-            }
+            WriteSettings(settings with { PromptedVersions = ReadSettings().PromptedVersions });
         }
     }
 
     public Task SaveAsync(AppUpdateSettings settings, CancellationToken cancellationToken = default)
+        => Task.Run(() => Save(settings), cancellationToken);
+
+    internal bool TryRecordPrompt(string version)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var snapshot = new AppUpdateSettings
+        lock (_syncRoot)
         {
-            DownloadUpdatesAutomatically = settings.DownloadUpdatesAutomatically,
-        };
-        return Task.Run(() => Save(snapshot), cancellationToken);
+            var settings = ReadSettings();
+            if (!settings.PromptedVersions.Add(version)) return false;
+            WriteSettings(settings);
+            return true;
+        }
+    }
+
+    private AppUpdateSettings ReadSettings()
+    {
+        if (!File.Exists(_settingsFilePath)) return new AppUpdateSettings();
+        try
+        {
+            var settings = JsonSerializer.Deserialize<AppUpdateSettings>(File.ReadAllText(_settingsFilePath), JsonOptions)
+                ?? new AppUpdateSettings();
+            return settings with
+            {
+                CheckIntervalMinutes = settings.CheckIntervalMinutes is >= 1 and <= AppUpdateSettings.MaxCheckIntervalMinutes
+                    ? settings.CheckIntervalMinutes : AppUpdateSettings.DefaultCheckIntervalMinutes,
+                PromptedVersions = settings.PromptedVersions ?? [],
+            };
+        }
+        catch (JsonException)
+        {
+            QuarantineCorruptSettings();
+            return new AppUpdateSettings();
+        }
+    }
+
+    private void WriteSettings(AppUpdateSettings settings)
+    {
+        var directory = Path.GetDirectoryName(_settingsFilePath)!;
+        Directory.CreateDirectory(directory);
+        var tempFilePath = Path.Combine(directory, $"{Path.GetFileName(_settingsFilePath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(tempFilePath, JsonSerializer.Serialize(settings, JsonOptions));
+            File.Move(tempFilePath, _settingsFilePath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTempFile(tempFilePath);
+            throw;
+        }
     }
 
     private void QuarantineCorruptSettings()

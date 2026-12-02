@@ -7,7 +7,7 @@ internal sealed class SettingsUpdateCoordinator(SunderUpdateService updateServic
     public SettingsUpdateState LoadSettings()
     {
         var settings = updateService.LoadSettings();
-        return SettingsUpdateState.FromStatus(settings.DownloadUpdatesAutomatically, updateService.GetRuntimeStatus());
+        return SettingsUpdateState.FromStatus(settings, updateService.GetRuntimeStatus());
     }
 
     public async Task<SettingsUpdateCheckResult> CheckForUpdatesAsync()
@@ -26,18 +26,16 @@ internal sealed class SettingsUpdateCoordinator(SunderUpdateService updateServic
         }
     }
 
-    public async Task<SettingsUpdateSaveResult> SaveSettingsAsync(bool downloadUpdatesAutomatically)
+    public async Task<SettingsUpdateSaveResult> SaveSettingsAsync(bool downloadUpdatesAutomatically, int checkIntervalMinutes)
     {
         try
         {
             await updateService.SaveSettingsAsync(new AppUpdateSettings
             {
                 DownloadUpdatesAutomatically = downloadUpdatesAutomatically,
+                CheckIntervalMinutes = checkIntervalMinutes,
             });
-            var message = downloadUpdatesAutomatically
-                ? "Sunder will download app updates in the background and apply them on the next start."
-                : "Automatic app update downloads are disabled.";
-            return new SettingsUpdateSaveResult(true, message);
+            return new SettingsUpdateSaveResult(true, "App update settings saved.");
         }
         catch (Exception ex)
         {
@@ -50,15 +48,15 @@ internal sealed class SettingsUpdateCoordinator(SunderUpdateService updateServic
 }
 
 internal sealed record SettingsUpdateState(
-    bool? DownloadUpdatesAutomatically,
+    AppUpdateSettings? Preferences,
     string CurrentVersionText,
     string SourceText,
     string StatusText,
     bool CanCheckForUpdates)
 {
-    public static SettingsUpdateState FromStatus(bool? downloadUpdatesAutomatically, SunderUpdateRuntimeStatus status)
+    public static SettingsUpdateState FromStatus(AppUpdateSettings? preferences, SunderUpdateRuntimeStatus status)
         => new(
-            downloadUpdatesAutomatically,
+            preferences,
             status.CurrentVersion,
             status.Source,
             status.Message,

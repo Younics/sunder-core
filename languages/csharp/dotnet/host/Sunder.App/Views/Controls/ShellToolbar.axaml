@@ -186,6 +186,13 @@
       <StackPanel Orientation="Horizontal"
                   Spacing="8"
                   VerticalAlignment="Center">
+        <Button Classes="toolbar-icon"
+                IsVisible="{Binding ShowAppUpdateButton}"
+                Command="{Binding ReopenAppUpdatePromptCommand}"
+                ToolTip.Tip="View available Sunder update"
+                AutomationProperties.Name="View available Sunder update">
+          <Path Width="15" Height="15" Classes="icon-stroke" Data="{StaticResource Sunder.Icon.Download}" />
+        </Button>
         <controls:RuntimeStatusButton />
         <controls:NotificationToolbarButton />
       </StackPanel>

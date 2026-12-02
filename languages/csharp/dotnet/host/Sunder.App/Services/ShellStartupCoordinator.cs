@@ -520,6 +520,7 @@ public sealed class ShellStartupCoordinator
                                     runtimeEventSubscription,
                                     settingsNavigationService,
                                     packageViewHostService,
+                                    updateService,
                                     _packageUpdateStartupCheckService,
                                     _uiDispatcher,
                                     developerLog: developerLog,

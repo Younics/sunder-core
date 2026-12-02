@@ -49,23 +49,6 @@
                    VerticalAlignment="Center"
                    Text="Packages" />
       </controls:WindowTitleBar.LeadingContent>
-
-      <controls:WindowTitleBar.TrailingContent>
-        <StackPanel Orientation="Horizontal"
-                    Spacing="12"
-                    VerticalAlignment="Center">
-          <Button Classes="toolbar-icon"
-                  Command="{Binding RefreshCommand}"
-                  VerticalAlignment="Center"
-                  ToolTip.Tip="Refresh packages"
-                  IsEnabled="{Binding CanRefresh}">
-            <Path Width="15"
-                  Height="15"
-                  Classes="icon-stroke"
-                  Data="{StaticResource Sunder.Icon.Refresh}" />
-          </Button>
-        </StackPanel>
-      </controls:WindowTitleBar.TrailingContent>
     </controls:WindowTitleBar>
 
     <Border Grid.Row="1" Classes="review-error" Margin="16,8" IsVisible="{Binding Operations.ShowStatusError}">
@@ -84,9 +67,8 @@
                 Padding="16">
           <Grid RowDefinitions="Auto,Auto,*,Auto"
                 RowSpacing="12">
-            <WrapPanel ItemSpacing="8" LineSpacing="4">
-              <StackPanel Orientation="Horizontal"
-                          Spacing="8">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <WrapPanel ItemSpacing="8" LineSpacing="4">
                 <Button Classes="secondary-action settings-nav-button"
                         Classes.selected="{Binding IsMarketplaceMode}"
                         Command="{Binding ShowMarketplaceCommand}"
@@ -102,8 +84,13 @@
                     </Border>
                   </StackPanel>
                 </Button>
-              </StackPanel>
-            </WrapPanel>
+              </WrapPanel>
+              <Button Grid.Column="1" Classes="toolbar-icon"
+                      Command="{Binding RefreshCommand}" IsEnabled="{Binding CanRefresh}"
+                      VerticalAlignment="Top" Margin="0,4,0,0" ToolTip.Tip="Refresh packages" AutomationProperties.Name="Refresh packages">
+                <Path Width="15" Height="15" Classes="icon-stroke" Data="{StaticResource Sunder.Icon.Refresh}" />
+              </Button>
+            </Grid>
 
             <StackPanel Grid.Row="1"
                         Spacing="8">
@@ -136,7 +123,7 @@
                   </DataTemplate>
                 </controls:SunderComboBox.ItemTemplate>
               </controls:SunderComboBox>
-              <Expander Header="Registry" IsVisible="{Binding IsMarketplaceMode}">
+              <Expander Classes="registry-disclosure" Header="Registry" IsVisible="{Binding IsMarketplaceMode}">
                 <TextBox Text="{Binding RegistryUrlText}" AutomationProperties.Name="Registry URL" PlaceholderText="https://hub.sunderapp.io/" />
               </Expander>
             </StackPanel>

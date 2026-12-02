@@ -140,6 +140,13 @@
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Hover}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
   </Style>
+  <Style Selector="Expander.registry-disclosure /template/ ToggleButton#ExpanderHeader /template/ Border#ExpandCollapseChevronBorder">
+    <!-- Match the sort ComboBox's 16-DIP chevron inset inside the header's 1-DIP border. -->
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
   <Style Selector="Window.management-window ProgressBar">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Accent}" />
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Hover}" />

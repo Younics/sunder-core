@@ -23,7 +23,7 @@
         <TextBlock Classes="welcome-title"
                    Text="Welcome to Sunder" />
         <TextBlock Classes="welcome-subtitle"
-                   Text="Install packages or move package views into the middle bar to shape this workspace around your workflow."
+                   Text="Start with a Stack or move package views into the middle bar to set up your workspace."
                    TextWrapping="Wrap" />
       </StackPanel>
 
@@ -36,8 +36,8 @@
                   Spacing="12"
                   HorizontalAlignment="Center">
         <Button Classes="primary-action"
-                Content="Browse Packages"
-                Command="{Binding OpenPackagesCommand}" />
+                Content="Browse Stacks"
+                Command="{Binding OpenStacksCommand}" />
         <Button Classes="secondary-action"
                 Content="Open Settings"
                 Command="{Binding OpenSettingsCommand}" />

@@ -45,6 +45,14 @@ Each profile's `schema.json` identifies the product `Sunder` and the owning API.
 
 Package and Registry secrets use Runtime-V2-specific DPAPI entropy and macOS Keychain/Linux Secret Service namespaces.
 
+### App updates
+
+Installed Sunder releases check for a new App version after the shell opens and then every 60 minutes.
+Use **Settings → Updates** to change the interval (1 minute to 30 days) or check immediately.
+With manual downloads, each exact version opens the update prompt once. After dismissal, the download
+button immediately left of Runtime status reopens it, including after a restart when the release
+is still available. Automatic downloads stage the update for the next start without interrupting work.
+
 ### Package browser ownership
 
 One App-owned browser manager acquires native views only on presentation demand.
