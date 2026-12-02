@@ -144,6 +144,7 @@ internal sealed class AppPackageActivator(
         var lifetime = serviceProvider.GetRequiredService<AppPackageBridgeLifetime>();
         lifetime.Host = new AppPackageBridgeHost(serviceProvider, packageContext, rpcClient);
         lifetime.Activation = await module.CreateAsync(lifetime.Host, new AppPackageContributionRegistry(viewRegistry, package.PackageId));
+        serviceProviderFactory.Publication.CompleteComposition();
         serviceProviderFactory.Publication.Buffer(() => lifetime.Activation.Start(serviceProviderFactory.Publication.RevocationToken));
     }
 

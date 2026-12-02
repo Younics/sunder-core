@@ -188,7 +188,7 @@ public sealed class RuntimeAppWebRpcClientTests
         using (client.BeginCleanup(expire ? TimeSpan.FromMilliseconds(50) : null))
         {
             Assert.Throws<InvalidOperationException>(() => other.DiscoverAsync("test.contract"));
-            Assert.Throws<InvalidOperationException>(() => publication.RequireRuntimeAccess("storage"));
+            Assert.Throws<InvalidOperationException>(() => { _ = publication.RequireRuntimeAccess("storage"); });
             captured = Task.Run(async () =>
             {
                 await release.Task;
@@ -443,6 +443,8 @@ public sealed class RuntimeAppWebRpcClientTests
         var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         raw.Observation = Observe;
         await using var bindings = new SunderRpcServiceBindingLifetime(client);
+        Assert.Throws<InvalidOperationException>(() => client.DiscoverAsync("test.contract"));
+        publication.CompleteComposition();
         using (publication.BeginRuntimePreparation())
         {
             await bindings.DiscoverAsync("test.contract").AsTask().WaitAsync(TimeSpan.FromSeconds(3));
@@ -450,7 +452,10 @@ public sealed class RuntimeAppWebRpcClientTests
             await client.InvokeAsync(new("exact"), "service", "snapshot", default);
         }
         Assert.Single(raw.InvokeOptions);
-        Assert.Throws<InvalidOperationException>(() => client.DiscoverAsync("test.contract"));
+        var betweenViews = client.DiscoverAsync("test.contract").AsTask();
+        Assert.False(betweenViews.IsCompleted);
+        using (publication.BeginRuntimePreparation())
+            Assert.Equal(1, (await betweenViews.WaitAsync(TimeSpan.FromSeconds(3))).Revision);
         publication.Publish();
         Assert.Equal(1, (await bindings.DiscoverAsync("test.contract")).Revision);
 
@@ -458,12 +463,98 @@ public sealed class RuntimeAppWebRpcClientTests
         {
             Assert.False(publication.IsRuntimeAvailable);
             Assert.Null(await client.GetProviderAsync(new("exact"), token));
-            Assert.Throws<InvalidOperationException>(() => client.CreateCallScopeAsync());
+            using var cancellation = new CancellationTokenSource();
+            var scope = client.CreateCallScopeAsync(cancellationToken: cancellation.Token).AsTask();
+            Assert.False(scope.IsCompleted);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scope);
+            Assert.Empty(raw.Scopes);
             Assert.Throws<InvalidOperationException>(() => client.InvokeAsync(new("exact"), "service", "method", default));
             observed.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             yield break;
         }
+    }
+
+    [Theory]
+    [InlineData("publish", true)]
+    [InlineData("publish", false)]
+    [InlineData("cancel", true)]
+    [InlineData("discard", true)]
+    public async Task ViewSubscriptionStartedOnceWaitsForItsOwnPublication(string outcome, bool loadSnapshot)
+    {
+        var raw = new CleanupProbeClient { Observation = WatchCatalog };
+        var publication = new AppPackageGenerationPublication();
+        await using var client = new AppPackageManagedRpcClient(raw, (_, _) => throw new InvalidOperationException("No reopen."), publication);
+        await using var bindings = new SunderRpcServiceBindingLifetime(client);
+        using var caller = new CancellationTokenSource();
+        publication.CompleteComposition();
+        if (loadSnapshot)
+        {
+            using var preparation = publication.BeginRuntimePreparation();
+            await bindings.DiscoverAsync("test.contract").AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        var reads = raw.MetadataReads;
+        var first = ReadFirstUpdateAsync(caller.Token);
+        Assert.False(first.IsCompleted);
+        Assert.Equal(reads, raw.MetadataReads);
+        Assert.Empty(raw.Scopes);
+        if (outcome == "publish")
+        {
+            publication.Publish();
+            Assert.Equal(1, await first.WaitAsync(TimeSpan.FromSeconds(3)));
+            var scope = Assert.Single(raw.Scopes);
+            Assert.Single(scope.SubscribeOptions);
+            Assert.Equal(1, scope.StreamStarts);
+        }
+        else
+        {
+            if (outcome == "cancel") caller.Cancel(); else publication.Revoke();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(3)));
+            publication.Publish();
+            Assert.Equal(reads, raw.MetadataReads);
+            Assert.Empty(raw.Scopes);
+        }
+
+        async Task<int> ReadFirstUpdateAsync(CancellationToken token)
+        {
+            await bindings.DiscoverAsync("test.contract", token);
+            await using var scope = await client.CreateCallScopeAsync(cancellationToken: token);
+            await using var updates = scope.SubscribeAsync(new("exact"), "messages", "changes", default, cancellationToken: token).GetAsyncEnumerator();
+            Assert.True(await updates.MoveNextAsync());
+            return updates.Current.GetInt32();
+        }
+
+        static async IAsyncEnumerable<SunderRpcCatalogEvent> WatchCatalog([EnumeratorCancellation] CancellationToken token)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            yield break;
+        }
+    }
+
+    [Fact]
+    public async Task PendingStreamHonorsEnumerationCancellationAndScopeDeadlineWithoutDispatch()
+    {
+        var raw = new CleanupProbeClient();
+        var publication = new AppPackageGenerationPublication();
+        await using var client = new AppPackageManagedRpcClient(raw, (_, _) => throw new InvalidOperationException("No reopen."), publication);
+        IAsyncEnumerable<JsonElement> stream;
+        publication.CompleteComposition();
+        using (publication.BeginRuntimePreparation())
+            stream = client.SubscribeAsync(new("exact"), "messages", "changes", default);
+        using var cancellation = new CancellationTokenSource();
+        await using var updates = stream.GetAsyncEnumerator(cancellation.Token);
+        var first = updates.MoveNextAsync().AsTask();
+        Assert.False(first.IsCompleted);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(3)));
+        var error = await Assert.ThrowsAsync<SunderRpcException>(() =>
+            client.CreateCallScopeAsync(new(DateTimeOffset.UtcNow.AddMilliseconds(50))).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(SunderRpcErrorKind.DeadlineExceeded, error.Error.Kind);
+        publication.Publish();
+        Assert.Empty(raw.ScopeOptions);
+        Assert.Empty(raw.SubscribeOptions);
     }
 
     [Fact]
@@ -515,7 +606,7 @@ public sealed class RuntimeAppWebRpcClientTests
                     Assert.Throws<InvalidOperationException>(() => client.TryReportInvariantViolationAsync(new("exact"), new Exception("denied")));
                     Assert.Throws<InvalidOperationException>(() => client.SubscribeAsync(new("exact"), "service", "stream", default));
                     Assert.Throws<InvalidOperationException>(() => other.DiscoverAsync("test.contract"));
-                    Assert.Throws<InvalidOperationException>(() => publication.RequireRuntimeAccess("storage"));
+                    Assert.Throws<InvalidOperationException>(() => { _ = publication.RequireRuntimeAccess("storage"); });
                     Assert.Null(await issuedScope!.GetProviderAsync(new("exact"), token));
                     await Assert.ThrowsAsync<InvalidOperationException>(() => issuedScope.InvokeAsync(new("exact"), "service", "method", default).AsTask());
                     recovered.TrySetResult(token);
