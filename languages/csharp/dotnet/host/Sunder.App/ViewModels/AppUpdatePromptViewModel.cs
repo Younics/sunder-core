@@ -3,13 +3,28 @@ using Sunder.App.Services;
 
 namespace Sunder.App.ViewModels;
 
-internal sealed partial class AppUpdatePromptViewModel(AppUpdatePromptCoordinator updatePromptCoordinator) : ViewModelBase, IDisposable
+internal sealed partial class AppUpdatePromptViewModel : ViewModelBase, IDisposable
 {
+    private readonly SunderUpdateService _updateService;
+    private readonly Action<Action> _runOnUiThread;
     private readonly LatestAsyncRequest _request = new();
+    private SunderUpdateInfo? _availableAppUpdate;
+    private bool _disposed;
+
+    public AppUpdatePromptViewModel(SunderUpdateService updateService, Action<Action> runOnUiThread)
+    {
+        _updateService = updateService;
+        _runOnUiThread = runOnUiThread;
+        _updateService.AvailableUpdateChanged += OnAvailableUpdateChanged;
+        RefreshAvailableUpdate();
+    }
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanInstallAppUpdate))]
     private bool _showUpdatePrompt;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanInstallAppUpdate))]
     private bool _isUpdateActionBusy;
 
     [ObservableProperty]
@@ -18,33 +33,37 @@ internal sealed partial class AppUpdatePromptViewModel(AppUpdatePromptCoordinato
     [ObservableProperty]
     private string _updatePromptStatus = string.Empty;
 
-    private SunderUpdateInfo? _availableAppUpdate;
-
     public bool CanInstallAppUpdate => ShowUpdatePrompt && !IsUpdateActionBusy;
 
-    partial void OnShowUpdatePromptChanged(bool value) => OnPropertyChanged(nameof(CanInstallAppUpdate));
+    public bool ShowAppUpdateButton => _availableAppUpdate is not null && !ShowUpdatePrompt;
 
-    partial void OnIsUpdateActionBusyChanged(bool value) => OnPropertyChanged(nameof(CanInstallAppUpdate));
+    private void OnAvailableUpdateChanged() => _runOnUiThread(RefreshAvailableUpdate);
 
-    public async Task CheckForStartupPromptAsync(Action<Action> runOnUiThread, CancellationToken cancellationToken)
+    private void RefreshAvailableUpdate()
     {
-        using var request = _request.Start(cancellationToken);
-        var update = await updatePromptCoordinator.CheckForStartupPromptAsync(request.Token);
-        if (update is not null && request.IsCurrent)
+        var update = _updateService.AvailableUpdate;
+        if (_disposed || IsUpdateActionBusy || update?.Version == _availableAppUpdate?.Version) return;
+        _availableAppUpdate = update;
+        var open = false;
+        if (update is not null)
         {
-            runOnUiThread(() =>
+            UpdatePromptMessage = $"A new version of Sunder ({update.Version}) is now available to install.";
+            UpdatePromptStatus = "Install now or return to this update from the toolbar.";
+            try
             {
-                if (request.IsCurrent)
-                {
-                    ShowPrompt(update);
-                }
-            });
+                open = _updateService.TryRecordPrompt(update.Version);
+            }
+            catch (Exception ex)
+            {
+                AppSessionLog.WriteError("Failed to remember the Sunder update prompt.", ex);
+            }
         }
+        SetPromptVisible(open);
     }
 
-    public async Task InstallAvailableUpdateAsync(Action<Action> runOnUiThread, CancellationToken cancellationToken)
+    public async Task InstallAvailableUpdateAsync(CancellationToken cancellationToken)
     {
-        if (_availableAppUpdate is null || IsUpdateActionBusy)
+        if (_availableAppUpdate is null || !CanInstallAppUpdate)
         {
             return;
         }
@@ -52,44 +71,53 @@ internal sealed partial class AppUpdatePromptViewModel(AppUpdatePromptCoordinato
         using var request = _request.Start(cancellationToken);
         IsUpdateActionBusy = true;
         UpdatePromptStatus = "Downloading update...";
-        var failureStatus = await updatePromptCoordinator.InstallUpdateAndRestartAsync(
-            _availableAppUpdate,
-            progress => runOnUiThread(() =>
-            {
-                if (request.IsCurrent)
-                {
-                    UpdatePromptStatus = $"Downloading update... {progress}%";
-                }
-            }),
-            request.Token);
-        if (failureStatus is not null && request.IsCurrent)
+        try
         {
-            UpdatePromptStatus = failureStatus;
-            IsUpdateActionBusy = false;
+            await _updateService.DownloadUpdateAndRestartAsync(
+                _availableAppUpdate,
+                progress => _runOnUiThread(() =>
+                {
+                    if (request.IsCurrent && IsUpdateActionBusy)
+                        UpdatePromptStatus = $"Downloading update... {progress}%";
+                }),
+                request.Token);
+        }
+        catch (OperationCanceledException) when (request.Token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppSessionLog.WriteError("Failed to install Sunder app update.", ex);
+            if (request.IsCurrent)
+            {
+                UpdatePromptStatus = $"Update failed: {ex.Message}";
+                IsUpdateActionBusy = false;
+                RefreshAvailableUpdate();
+            }
         }
     }
 
     public void DismissPrompt()
     {
-        if (IsUpdateActionBusy)
-        {
-            return;
-        }
-
-        _availableAppUpdate = null;
-        ShowUpdatePrompt = false;
-        UpdatePromptMessage = string.Empty;
-        UpdatePromptStatus = string.Empty;
+        if (!IsUpdateActionBusy) SetPromptVisible(false);
     }
 
-    private void ShowPrompt(SunderUpdateInfo update)
+    public void ReopenPrompt()
     {
-        _availableAppUpdate = update;
-        UpdatePromptMessage = $"A new version of Sunder ({update.Version}) is now available to install.";
-        UpdatePromptStatus = "Install now or skip until the next app start.";
-        ShowUpdatePrompt = true;
-        IsUpdateActionBusy = false;
+        if (ShowAppUpdateButton) SetPromptVisible(true);
     }
 
-    public void Dispose() => _request.Dispose();
+    private void SetPromptVisible(bool open)
+    {
+        ShowUpdatePrompt = open;
+        OnPropertyChanged(nameof(ShowAppUpdateButton));
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _updateService.AvailableUpdateChanged -= OnAvailableUpdateChanged;
+        _request.Dispose();
+    }
 }

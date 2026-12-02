@@ -3,11 +3,13 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Sunder.App.Services;
 using Sunder.App.Themes;
+using Sunder.App.Views.Controls;
 using Xunit;
 
 namespace Sunder.App.Tests.TestSupport;
@@ -56,6 +58,37 @@ internal static class ManagementWindowAssert
                 }
             }
         }
+    }
+
+    public static void CheckMarketplaceSidebar(Window window, System.Windows.Input.ICommand refreshCommand)
+    {
+        window.UpdateLayout();
+        var controls = window.GetVisualDescendants().OfType<Control>().Where(control => control.IsEffectivelyVisible).ToList();
+        var refresh = controls.OfType<Button>().Single(button => button.Command == refreshCommand);
+        var tabs = controls.OfType<Button>().Where(button => button.Classes.Contains("settings-nav-button")).ToArray();
+        var sort = controls.OfType<SunderComboBox>().Single();
+        var registry = controls.OfType<Expander>().Single(expander => Equals(expander.Header, "Registry"));
+        var sortArrow = sort.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Name == "DropDownGlyph");
+        var registryArrow = registry.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(icon => icon.Name == "ExpandCollapseChevron");
+        var arrowBorder = Assert.IsType<Border>(registryArrow.GetVisualParent());
+        Point Center(Control control) => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        double Right(Control control) => control.TranslatePoint(new Point(control.Bounds.Width, 0), window)!.Value.X;
+        Assert.Equal(2, tabs.Length);
+        Assert.All(tabs, tab =>
+        {
+            Assert.InRange(Math.Abs(Center(tab).Y - Center(refresh).Y), 0, 1);
+            Assert.True(Right(tab) <= Right(refresh) - refresh.Bounds.Width);
+        });
+        Assert.InRange(Math.Abs(Right(refresh) - Right(sort)), 0, 1);
+        Assert.InRange(Math.Abs(Center(sortArrow).X - Center(registryArrow).X), 0, 0.5);
+        window.MouseMove(Center(registryArrow));
+        Assert.True(arrowBorder.IsPointerOver);
+        Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(arrowBorder.Background).Color.A);
+        var header = registry.GetVisualDescendants().OfType<ToggleButton>().Single();
+        Click(window, header);
+        Assert.True(registry.IsExpanded);
+        Assert.True(Assert.IsType<TextBox>(registry.Content).IsEffectivelyVisible);
+        Click(window, header);
     }
 
     public static void Click(Window window, Control control)

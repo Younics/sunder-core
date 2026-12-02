@@ -26,6 +26,33 @@ namespace Sunder.App.Tests;
 public sealed class SettingsWindowLayoutTests
 {
     [Fact]
+    public Task UpdatesIntervalFieldValidatesAndSavesTheEnteredMinutes() => HeadlessAppCollection.DispatchAsync(async () =>
+    {
+        using var temporary = TemporaryDirectoryScope.Create("sunder-update-settings");
+        var store = new AppUpdateSettingsService(temporary.GetPath("update-settings.json"));
+        using var client = new EmptySettingsClient();
+        using var vm = new SettingsWindowViewModel(client, PackageViewHostService.Empty, new CliInstallationService(),
+            new SunderUpdateService(new SunderAppSettings(null, null, null), store));
+        var window = new SettingsWindow { DataContext = vm };
+        window.Show();
+        try
+        {
+            Assert.True(await vm.SelectCoreSectionAsync("updates"));
+            window.UpdateLayout();
+            var interval = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible);
+            Assert.Equal("60", interval.Text);
+            interval.Text = "0";
+            Assert.False(await vm.ApplyAsync());
+            Assert.Contains("minutes", vm.StatusText);
+            Assert.Equal(60, store.Load().CheckIntervalMinutes);
+            interval.Text = "120";
+            Assert.True(await vm.SaveAsync());
+            Assert.Equal(120, store.Load().CheckIntervalMinutes);
+        }
+        finally { window.CloseForShutdown(); }
+    });
+
+    [Fact]
     public async Task AppearanceAndNotificationsHaveWorkingBoundControlsAndPrivacyIsAbsent()
     {
         await HeadlessAppCollection.Session.Dispatch(async () =>

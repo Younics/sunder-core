@@ -90,9 +90,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             packageLifecycleCoordinator ?? packageViewHostService.LifecycleCoordinator;
         var effectiveShellCompositionService =
             shellCompositionService ?? new ShellCompositionService();
-        _appUpdatePrompt = new AppUpdatePromptViewModel(
-            new AppUpdatePromptCoordinator(updateService ?? new SunderUpdateService())
-        );
+        _appUpdatePrompt = new AppUpdatePromptViewModel(updateService ?? new SunderUpdateService(), RunOnUiThread);
         _shellItemFactory = new ShellItemViewModelFactory(packageViewHostService.PackageIconCache);
         _shellState = shellSnapshot.State;
         IsDeveloperMode = developerLog?.IsEnabled == true;

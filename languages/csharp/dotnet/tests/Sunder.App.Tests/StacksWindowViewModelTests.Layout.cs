@@ -32,11 +32,12 @@ public sealed partial class StacksWindowViewModelTests
                     [new("input", agent, "agent", "api-key", "API key", RuntimeStackInputSensitivity.Secret, true)], [], [], []),
             };
             var model = CreateViewModel(temp.RootPath, new FakeRegistryApiClient(), library, runtimeApiClient: runtime);
-            model.ShowLocalCommand.Execute(null);
             var window = new StacksWindow { DataContext = model };
             window.Show();
             try
             {
+                ManagementWindowAssert.CheckMarketplaceSidebar(window, model.RefreshCommand);
+                model.ShowLocalCommand.Execute(null);
                 await AsyncAssert.WaitForConditionAsync(() => model.HasSelectedLocalDetails);
                 await ManagementWindowAssert.CheckLayoutsAsync(window);
                 ManagementWindowAssert.Click(window, window.FindControl<Button>("CompactStackBackButton")!);

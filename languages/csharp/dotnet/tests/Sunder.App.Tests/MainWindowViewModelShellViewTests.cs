@@ -2891,7 +2891,9 @@ public sealed partial class MainWindowViewModelShellViewTests
         IReadOnlyList<PackageUiSnapshotDescriptor>? runtimePackageSources = null,
         ShellState? initialState = null,
         IReadOnlyList<ShellPackageView>? initialViews = null,
-        bool preserveStateForRestart = false
+        bool preserveStateForRestart = false,
+        SunderUpdateService? updateService = null,
+        IWindowLauncher? windowLauncher = null
     )
     {
         var state = initialState ?? new ShellState
@@ -2956,7 +2958,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         );
         var statePath = Path.Combine(rootPath, "shell-state.json");
         var viewModel = new MainWindowViewModel(
-            new TestWindowLauncher(),
+            windowLauncher ?? new TestWindowLauncher(),
             new ShellStateService(statePath),
             snapshot,
             packageViewHostService,
@@ -2966,6 +2968,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             new SystemStatusResponse("Runtime", "1.0.0", true, DateTimeOffset.UtcNow),
             new NotificationCenterService(Path.Combine(rootPath, "notifications.json")),
             shellViewService,
+            updateService: updateService,
             deferInitialHostedViews: deferInitialHostedViews,
             uiDispatcher: uiDispatcher ?? new ImmediateUiDispatcher()
         );
@@ -3250,6 +3253,8 @@ public sealed partial class MainWindowViewModelShellViewTests
 
     private sealed class TestWindowLauncher : IWindowLauncher
     {
+        public int StacksOpened { get; private set; }
+
         public void ShowSettings(IReadOnlyDictionary<string, string?>? parameters = null) { }
 
         public Task<bool> ShowPackageSettingsAsync(
@@ -3260,7 +3265,7 @@ public sealed partial class MainWindowViewModelShellViewTests
 
         public void ShowPackages() { }
 
-        public void ShowStacks() { }
+        public void ShowStacks() => StacksOpened++;
 
         public void ShowDeveloperLogs() { }
 
