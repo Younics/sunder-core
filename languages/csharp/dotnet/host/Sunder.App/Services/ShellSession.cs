@@ -11,6 +11,7 @@ namespace Sunder.App.Services;
 public sealed class ShellSession : IAsyncDisposable
 {
     private readonly AppPackageSettingsNavigationService _settingsNavigationService;
+    private readonly SunderUpdateService _updateService;
     private readonly PackageUpdateStartupCheckService _packageUpdateStartupCheckService;
     private readonly IUiDispatcher _uiDispatcher;
     private readonly InitialWindowReveal _initialWindowReveal;
@@ -32,6 +33,7 @@ public sealed class ShellSession : IAsyncDisposable
         RuntimeEventSubscriptionService? runtimeEventSubscription,
         AppPackageSettingsNavigationService settingsNavigationService,
         PackageViewHostService packageViewHostService,
+        SunderUpdateService updateService,
         PackageUpdateStartupCheckService packageUpdateStartupCheckService,
         IUiDispatcher uiDispatcher,
         InitialWindowReveal? initialWindowReveal = null,
@@ -46,6 +48,7 @@ public sealed class ShellSession : IAsyncDisposable
         RuntimeEventSubscription = runtimeEventSubscription;
         _settingsNavigationService = settingsNavigationService;
         PackageViewHostService = packageViewHostService;
+        _updateService = updateService;
         _packageUpdateStartupCheckService = packageUpdateStartupCheckService;
         _uiDispatcher = uiDispatcher;
         _initialWindowReveal = initialWindowReveal ?? new InitialWindowReveal();
@@ -202,10 +205,7 @@ public sealed class ShellSession : IAsyncDisposable
             cancellationToken => PackageViewHostService.CollectContentCacheGarbageAsync(cancellationToken),
             "cleaning the App package content cache"
         );
-        _tasks.Observe(
-            MainWindowViewModel.CheckForAppUpdatesOnStartupAsync(),
-            "checking for app updates"
-        );
+        _tasks.Run(token => _updateService.RunAutomaticChecksAsync(token), "checking for app updates");
         if (!openCoreShell)
         {
             try

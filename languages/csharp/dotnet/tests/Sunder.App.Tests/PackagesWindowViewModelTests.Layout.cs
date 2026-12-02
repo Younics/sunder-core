@@ -78,6 +78,7 @@ public sealed partial class PackagesWindowViewModelTests
                 Assert.Equal(description, model.SelectedPackageSummary);
                 Assert.Equal(["Creator", "Maintainer"], model.Marketplace.Attributions.Select(person => person.Role));
                 Assert.True(model.PackageProcesses.ShowFooter);
+                ManagementWindowAssert.CheckMarketplaceSidebar(window, window.FindControl<Grid>("PackagesContentGrid")!.ColumnDefinitions[0], model.RefreshCommand);
                 await ManagementWindowAssert.CheckLayoutsAsync(window, () =>
                 {
                     var creator = model.Marketplace.Attributions.First();

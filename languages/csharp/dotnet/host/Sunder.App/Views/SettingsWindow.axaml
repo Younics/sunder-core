@@ -353,16 +353,21 @@
                       <StackPanel Spacing="4">
                         <TextBlock Classes="section-title" Text="Automatic Updates" />
                         <TextBlock Classes="caption"
-                                   Text="Sunder can download new app versions in the background and apply them the next time the app starts."
+                                   Text="Sunder checks for a new app version at startup and at the interval below."
                                    TextWrapping="Wrap" />
                       </StackPanel>
 
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Check interval (minutes)" />
+                        <TextBox Text="{Binding Updates.CheckIntervalMinutesText}" Width="110" HorizontalAlignment="Left"
+                                 AutomationProperties.Name="App update check interval in minutes" />
+                      </StackPanel>
                       <CheckBox Content="Download updates automatically"
                                 IsChecked="{Binding Updates.DownloadUpdatesAutomatically}" />
 
                       <Border Classes="settings-note-card">
                         <TextBlock Classes="muted"
-                                   Text="Automatic downloads never restart the app while you are working. Manual updates can still be installed immediately from the update prompt."
+                                   Text="Automatic downloads apply the next time Sunder starts. With manual downloads, a toolbar button lets you return to a dismissed update."
                                    TextWrapping="Wrap" />
                       </Border>
                     </StackPanel>
