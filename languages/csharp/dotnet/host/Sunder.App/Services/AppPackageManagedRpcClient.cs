@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Rpc;
@@ -12,6 +13,7 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
 {
     private ISunderRpcClient _current = initial;
     private readonly List<Task> _retirements = [];
+    private readonly CancellationTokenSource _closing = new();
     private readonly AsyncLocal<AppPackageRpcCleanupAuthority?> _cleanup = new();
     private AppPackageRpcCleanupAuthority? _cleanupObservation;
     private bool _disposed;
@@ -29,20 +31,21 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
     private ISunderRpcClient Current
         => GetClient(catalogObservation: false);
 
-    private ISunderRpcClient GetClient(bool catalogObservation)
+    private ISunderRpcClient GetClient(bool catalogObservation) => CaptureClient(catalogObservation, allowWait: false).Client;
+
+    private (ISunderRpcClient Client, Task? Wait) CaptureClient(bool catalogObservation, bool allowWait)
     {
         lock (_retirements)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_cleanup.Value is { IsActive: true } cleanup) return cleanup.Client;
+            if (_cleanup.Value is { IsActive: true } cleanup) return (cleanup.Client, null);
             // Generated bindings have a pre-existing, flow-suppressed catalog observer.
             // It may refresh metadata for this exact retiring client, never dispatch
             // business work or borrow another activation's cleanup authority.
-            if (catalogObservation && _cleanupObservation is { IsActive: true } observation) return observation.Client;
+            if (catalogObservation && _cleanupObservation is { IsActive: true } observation) return (observation.Client, null);
             // Candidate navigation uses the same SDK observer. Only catalog reads can
             // accompany preparation without inheriting the selected view's call context.
-            publication.RequireRuntimeAccess("rpc", catalogObservation);
-            return _current;
+            return (_current, publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait));
         }
     }
     internal async Task<AppPackageRpcReplacement> PrepareAsync(PackageUiSnapshotDescriptor source, CancellationToken token)
@@ -98,31 +101,30 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
         }
     }
     public ValueTask<ISunderRpcCallScope> CreateCallScopeAsync(SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
-        => Current.CreateCallScopeAsync(options, cancellationToken);
+        => StartSetupAsync(false, (client, token) => client.CreateCallScopeAsync(options, token), cancellationToken, options);
     public ValueTask<SunderRpcProviderSnapshot?> GetProviderAsync(SunderRpcEndpointReference endpoint, CancellationToken cancellationToken = default)
-        => ReadMetadataAsync(GetClient(catalogObservation: true),
-            (client, token) => client.GetProviderAsync(endpoint, token), cancellationToken);
+        => ReadMetadataAsync((client, token) => client.GetProviderAsync(endpoint, token), cancellationToken);
     public ValueTask<bool> TryReportInvariantViolationAsync(SunderRpcEndpointReference endpoint, Exception exception, CancellationToken cancellationToken = default)
         => Current.TryReportInvariantViolationAsync(endpoint, exception, cancellationToken);
     public ValueTask<SunderRpcCatalogSnapshot> DiscoverAsync(string contractId, CancellationToken cancellationToken = default)
-        => ReadMetadataAsync(GetClient(catalogObservation: true),
-            (client, token) => client.DiscoverAsync(contractId, token), cancellationToken);
+        => ReadMetadataAsync((client, token) => client.DiscoverAsync(contractId, token), cancellationToken);
 
-    private async ValueTask<T> ReadMetadataAsync<T>(ISunderRpcClient client,
-        Func<ISunderRpcClient, CancellationToken, ValueTask<T>> read, CancellationToken token)
+    private ValueTask<T> ReadMetadataAsync<T>(Func<ISunderRpcClient, CancellationToken, ValueTask<T>> read, CancellationToken cancellationToken)
     {
-        try { return await read(client, token).ConfigureAwait(false); }
-        catch (Exception error) when (IsMetadataHandoffFailure(error))
+        return StartSetupAsync(true, Read, cancellationToken);
+
+        async ValueTask<T> Read(ISunderRpcClient client, CancellationToken token)
         {
-            token.ThrowIfCancellationRequested();
-            if (client is AppPackageCleanupRpcClient) throw;
-            // Retry a read only against a proved, committed replacement. Do not
-            // wait for an imagined future handoff, fabricate cached metadata, or
-            // retarget an exact cleanup scope. GetClient rechecks publication and
-            // original cleanup authority, using the caller's unchanged token.
-            var replacement = GetClient(catalogObservation: true);
-            if (ReferenceEquals(client, replacement) || replacement is AppPackageCleanupRpcClient) throw;
-            return await read(replacement, token).ConfigureAwait(false);
+            try { return await read(client, token).ConfigureAwait(false); }
+            catch (Exception error) when (IsMetadataHandoffFailure(error))
+            {
+                token.ThrowIfCancellationRequested();
+                if (client is AppPackageCleanupRpcClient) throw;
+                // Only a failed metadata read can follow an already committed transport replacement.
+                var replacement = GetClient(catalogObservation: true);
+                if (ReferenceEquals(client, replacement) || replacement is AppPackageCleanupRpcClient) throw;
+                return await read(replacement, token).ConfigureAwait(false);
+            }
         }
     }
 
@@ -137,11 +139,74 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
                 or { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.app-session.retired" }),
         };
     public IAsyncEnumerable<SunderRpcCatalogEvent> WatchAsync(long afterRevision, long afterSequence, CancellationToken cancellationToken = default)
-        => GetClient(catalogObservation: true).WatchAsync(afterRevision, afterSequence, cancellationToken);
+        => StartStream(true, (client, token) => client.WatchAsync(afterRevision, afterSequence, token), cancellationToken);
     public ValueTask<JsonElement> InvokeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
         => Current.InvokeAsync(endpoint, serviceId, methodId, request, options, cancellationToken);
     public IAsyncEnumerable<JsonElement> SubscribeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
-        => Current.SubscribeAsync(endpoint, serviceId, methodId, request, options, cancellationToken);
+        => StartStream(false, (client, token) => client.SubscribeAsync(endpoint, serviceId, methodId, request, options, token), cancellationToken, options);
+
+    private ValueTask<T> StartSetupAsync<T>(bool catalogObservation, Func<ISunderRpcClient, CancellationToken, ValueTask<T>> start,
+        CancellationToken token, SunderRpcCallOptions? options = null)
+    {
+        var (client, wait) = CaptureClient(catalogObservation, allowWait: true);
+        return wait is null ? start(client, token) : AfterWaitAsync(wait);
+
+        async ValueTask<T> AfterWaitAsync(Task pending)
+        {
+            await WaitForAccessAsync(pending, catalogObservation, options, token).ConfigureAwait(false);
+            return await start(client, token).ConfigureAwait(false);
+        }
+    }
+
+    private IAsyncEnumerable<T> StartStream<T>(bool catalogObservation, Func<ISunderRpcClient, CancellationToken, IAsyncEnumerable<T>> start,
+        CancellationToken token, SunderRpcCallOptions? options = null)
+    {
+        var (client, wait) = CaptureClient(catalogObservation, allowWait: true);
+        if (wait is null && (client is AppPackageCleanupRpcClient || publication.IsPublished))
+            return start(client, token);
+        return OpenCandidateStreamAsync(token);
+
+        async IAsyncEnumerable<T> OpenCandidateStreamAsync([EnumeratorCancellation] CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            // A stream created during navigation may first be enumerated after preparation ends.
+            var pending = wait ?? publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
+            if (pending is not null)
+                await WaitForAccessAsync(pending, catalogObservation, options, cancellation).ConfigureAwait(false);
+            await foreach (var item in start(client, cancellation).WithCancellation(cancellation).ConfigureAwait(false))
+                yield return item;
+        }
+    }
+
+    private async ValueTask WaitForAccessAsync(Task? pending, bool catalogObservation, SunderRpcCallOptions? options, CancellationToken token)
+    {
+        CancellationToken closing;
+        lock (_retirements)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            closing = _closing.Token;
+        }
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(token, closing);
+        while (true)
+        {
+            stopping.Token.ThrowIfCancellationRequested();
+            var timeout = Timeout.InfiniteTimeSpan;
+            if (options?.DeadlineUtc is { } deadline)
+            {
+                var remaining = deadline - DateTimeOffset.UtcNow;
+                if (remaining <= TimeSpan.Zero) throw new SunderRpcException(new(SunderRpcErrorKind.DeadlineExceeded,
+                    "rpc.call.deadline-exceeded", "The RPC deadline elapsed before App publication."));
+                timeout = TimeSpan.FromMilliseconds(Math.Min(Math.Ceiling(remaining.TotalMilliseconds), uint.MaxValue - 1));
+            }
+            if (pending is null) return;
+            try { await pending.WaitAsync(timeout, stopping.Token).ConfigureAwait(false); }
+            catch (TimeoutException) { continue; }
+            // A wakeup is not authority. Recheck only this publication; a later
+            // cleanup scope or transport replacement cannot admit this pending setup.
+            pending = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         Task[] tasks;
@@ -154,6 +219,8 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             tasks = _retirements.Append(DisposeClientAsync(_current)).ToArray();
             _retirements.Clear();
         }
+        _closing.Cancel();
+        _closing.Dispose();
         await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 }

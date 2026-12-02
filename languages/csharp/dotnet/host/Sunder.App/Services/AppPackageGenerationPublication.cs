@@ -9,6 +9,8 @@ internal sealed partial class AppPackageGenerationPublication
     private readonly List<Action> _bufferedActions = [];
     private readonly AsyncLocal<RuntimePreparationAuthority?> _runtimePreparation = new();
     private int _activePreparations;
+    private bool _compositionComplete;
+    private TaskCompletionSource? _runtimeAccessChanged;
     private readonly CancellationTokenSource _revocation = new();
     private PublicationState _state;
     private int _dataMutations;
@@ -176,6 +178,11 @@ internal sealed partial class AppPackageGenerationPublication
         }
     }
 
+    internal void CompleteComposition()
+    {
+        lock (_syncRoot) _compositionComplete = true;
+    }
+
     public IDisposable BeginRuntimePreparation()
     {
         lock (_syncRoot)
@@ -188,6 +195,10 @@ internal sealed partial class AppPackageGenerationPublication
                     "Runtime preparation authority is only available to a pending App generation.");
             }
             _activePreparations++;
+            // The SDK's catalog observer may already be waiting between two staged
+            // views. Let it recheck its existing preparation access before either view publishes.
+            _runtimeAccessChanged?.TrySetResult();
+            _runtimeAccessChanged = null;
         }
 
         var previous = _runtimePreparation.Value;
@@ -227,6 +238,8 @@ internal sealed partial class AppPackageGenerationPublication
             }
 
             _state = PublicationState.Published;
+            _runtimeAccessChanged?.TrySetResult();
+            _runtimeAccessChanged = null;
             actions = _bufferedActions.ToArray();
             _bufferedActions.Clear();
         }
@@ -247,6 +260,8 @@ internal sealed partial class AppPackageGenerationPublication
             }
 
             _state = PublicationState.Revoked;
+            _runtimeAccessChanged?.TrySetCanceled(_revocation.Token);
+            _runtimeAccessChanged = null;
             _bufferedActions.Clear();
         }
 
@@ -271,7 +286,7 @@ internal sealed partial class AppPackageGenerationPublication
         }
     }
 
-    public CancellationToken RequireRuntimeAccess(string capability, bool catalogObservation = false)
+    internal Task? RequireRuntimeAccess(string capability, bool catalogObservation = false, bool allowWait = false)
     {
         lock (_syncRoot)
         {
@@ -279,8 +294,13 @@ internal sealed partial class AppPackageGenerationPublication
                 || _state == PublicationState.Pending
                 && (_runtimePreparation.Value is { IsActive: true } || catalogObservation && _activePreparations > 0))
             {
-                return _revocation.Token;
+                return null;
             }
+
+            // Registration itself cannot wait on its own publication. Once composed,
+            // even a view that didn't need a preparation callback can start observing.
+            if (allowWait && _compositionComplete && _state == PublicationState.Pending)
+                return (_runtimeAccessChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
         }
 
         throw new InvalidOperationException(
