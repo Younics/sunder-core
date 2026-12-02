@@ -60,7 +60,7 @@ internal static class ManagementWindowAssert
         }
     }
 
-    public static void CheckMarketplaceSidebar(Window window, System.Windows.Input.ICommand refreshCommand)
+    public static void CheckMarketplaceSidebar(Window window, ColumnDefinition sidebar, System.Windows.Input.ICommand refreshCommand)
     {
         window.UpdateLayout();
         var controls = window.GetVisualDescendants().OfType<Control>().Where(control => control.IsEffectivelyVisible).ToList();
@@ -74,13 +74,20 @@ internal static class ManagementWindowAssert
         Point Center(Control control) => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
         double Right(Control control) => control.TranslatePoint(new Point(control.Bounds.Width, 0), window)!.Value.X;
         Assert.Equal(2, tabs.Length);
-        Assert.All(tabs, tab =>
+        var originalWidth = sidebar.Width;
+        foreach (var width in new[] { new GridLength(sidebar.MinWidth), originalWidth })
         {
-            Assert.InRange(Math.Abs(Center(tab).Y - Center(refresh).Y), 0, 1);
-            Assert.True(Right(tab) <= Right(refresh) - refresh.Bounds.Width);
-        });
-        Assert.InRange(Math.Abs(Right(refresh) - Right(sort)), 0, 1);
-        Assert.InRange(Math.Abs(Center(sortArrow).X - Center(registryArrow).X), 0, 0.5);
+            sidebar.Width = width;
+            window.UpdateLayout();
+            Assert.All(tabs, tab =>
+            {
+                Assert.True(tab.Bounds.Width > 0);
+                Assert.InRange(Math.Abs(Center(tab).Y - Center(refresh).Y), 0, 1);
+                Assert.True(Right(tab) <= Right(refresh) - refresh.Bounds.Width);
+            });
+            Assert.InRange(Math.Abs(Right(refresh) - Right(sort)), 0, 1);
+            Assert.InRange(Math.Abs(Center(sortArrow).X - Center(registryArrow).X), 0, 0.5);
+        }
         window.MouseMove(Center(registryArrow));
         Assert.True(arrowBorder.IsPointerOver);
         Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(arrowBorder.Background).Color.A);
