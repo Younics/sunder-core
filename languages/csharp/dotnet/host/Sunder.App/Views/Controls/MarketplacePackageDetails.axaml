@@ -32,6 +32,8 @@
                 <TextBlock Text="{Binding Platforms.SupportLabel}" />
               </Border>
             </Grid>
+            <TextBlock Classes="caption" Text="{Binding SelectedMarketplaceVersion.CompatibilityNote}" TextWrapping="Wrap"
+                       IsVisible="{Binding SelectedMarketplaceVersion.CompatibilityNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="caption" Text="{Binding Platforms.Summary}" TextWrapping="Wrap" IsVisible="{Binding !Platforms.HasDeviceSummary}" />
             <Border Classes="detail-row" IsVisible="{Binding Platforms.HasDeviceSummary}">
               <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="5" ColumnSpacing="12">
