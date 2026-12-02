@@ -91,17 +91,17 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
     }
 
     [Fact]
-    public async Task BinaryUpdatesDisabled_DoesNotDisableIndependentPackagePolicyRevocation()
+    public async Task RegistryDistributionDenialLeavesInstalledPackageAndRuntimeEnabled()
     {
         await using var fixture = await ManagementFixture.CreateAsync();
-        var runtime = await fixture.EnsureAndBindPackageAsync("policy.independent");
+        var runtime = await fixture.EnsureAsync();
+        await fixture.AddBoundPackageAsync("policy.independent", runtime, enabled: true);
         await fixture.RefreshPackagePolicyAsync();
         var settings = (await fixture.ManagementState.ReadAsync(default)).Settings;
         await fixture.ManagementState.UpdateSettingsAsync(new(settings.Revision, false), default);
         fixture.Provider.GetRequiredService<PackagePolicyHandler>().Deny = true;
         await fixture.RefreshPackagePolicyAsync();
-        await fixture.Provider.GetRequiredService<InstalledPackagePolicyCoordinator>().ReconcileAsync(default);
-        Assert.Equal("PolicyBlocked", Assert.Single(await fixture.InstalledPackages.ListAsync()).Policy!.State);
+        Assert.True(Assert.Single(await fixture.InstalledPackages.ListAsync()).IsEnabled);
         Assert.True((await fixture.Store.VerifyAsync(runtime.Identity, false)).Healthy);
         Assert.False((await fixture.ManagementState.ReadAsync(default)).Settings.AutomaticUpdatesEnabled);
     }

@@ -117,7 +117,8 @@ public sealed partial class MainWindowViewModelShellViewTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LifecycleRemoval_PreparesOrderedMiddleReplacementAndCommitsCleanupAtomically(bool cancel)
+    public Task LifecycleRemoval_PreparesOrderedMiddleReplacementAndCommitsCleanupAtomically(bool cancel)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var root = CreateTempDirectory();
         var folder = CreateAppPackageSource(root, "agent");
@@ -146,9 +147,10 @@ public sealed partial class MainWindowViewModelShellViewTests
         ShellPackageView RemovedView(string id, RailPlacement placement)
             => new(id, "dev-output", "Development output", "1.0.0", id, "D", placement,
                 PackageReadinessState.Ready, ShowInHotbarByDefault: true);
-        var host = CreatePackageViewHostService();
-        using var harness = CreateHarness(root, new ThrowingRuntimeApiClientFactory(), host, host,
-            deferInitialHostedViews: true, initialState: state,
+        var dispatcher = AvaloniaUiDispatcher.Instance;
+        var host = CreatePackageViewHostService(dispatcher);
+        await using var harness = CreateHarness(root, new ThrowingRuntimeApiClientFactory(), host, host,
+            deferInitialHostedViews: true, initialState: state, uiDispatcher: dispatcher,
             initialViews: [.. current, RemovedView("dev-output.middle", RailPlacement.Middle), RemovedView("dev-output.bottom", RailPlacement.LeftBottom)]);
         using var cancellation = new CancellationTokenSource();
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, folder);
@@ -200,7 +202,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.Equal(cancel ? "dev-output.middle" : "agent.workspaces", saved.SelectedMiddleViewId);
         Assert.Equal(cancel, saved.ViewPlacements.ContainsKey("dev-output.middle"));
         Assert.Equal(cancel, saved.ViewPackageIds.ContainsKey("dev-output.bottom"));
-    }
+    });
 
     private static ActivePackageDescriptor PackageWithViews(ShellPackageView[] views)
         => new("agent", "Agent", "1.0.0", PackageHostRoles.App | PackageHostRoles.Runtime, null, true, PackageReadinessState.Ready,

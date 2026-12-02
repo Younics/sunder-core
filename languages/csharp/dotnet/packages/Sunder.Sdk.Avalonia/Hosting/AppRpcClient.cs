@@ -7,7 +7,7 @@ internal class AppRpcClient(AppChannel channel) : ISunderRpcClient
 {
     public SunderRpcResourceProfile? ResourceProfile => channel.Get<SunderRpcResourceProfile?>("rpc.profile");
     public async ValueTask<ISunderRpcCallScope> CreateCallScopeAsync(SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
-        => new Scope(await channel.Open("rpc.scope", new { options }, cancellationToken).ConfigureAwait(false));
+        => new Scope(await channel.Open("rpc.scope", new { options, receiverOwned = options?.ReceiverOwnedScope == true }, cancellationToken).ConfigureAwait(false));
     public ValueTask<SunderRpcProviderSnapshot?> GetProviderAsync(SunderRpcEndpointReference endpoint, CancellationToken cancellationToken = default)
         => channel.Call<SunderRpcProviderSnapshot?>("rpc.provider", new { endpoint }, cancellationToken);
     public ValueTask<bool> TryReportInvariantViolationAsync(SunderRpcEndpointReference endpoint, Exception exception, CancellationToken cancellationToken = default)

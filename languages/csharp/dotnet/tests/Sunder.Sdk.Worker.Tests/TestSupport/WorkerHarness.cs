@@ -37,7 +37,8 @@ internal sealed class WorkerHarness : IAsyncDisposable
         bool ignoreInputReadCancellation = false,
         bool rpcExtendedDeadlineV1 = false,
         string packageVersion = PackageVersion,
-        bool operationalOutcomesV1 = true)
+        bool operationalOutcomesV1 = true,
+        bool receiverOwnedScopes = false)
     {
         Limits = (limits ?? WorkerLimits.Default) with { };
         Input = new AsyncByteStream(ignoreInputReadCancellation);
@@ -68,6 +69,10 @@ internal sealed class WorkerHarness : IAsyncDisposable
         if (operationalOutcomesV1)
         {
             environment["SUNDER_WORKER_OPERATIONAL_OUTCOMES_V1"] = "1";
+        }
+        if (receiverOwnedScopes)
+        {
+            environment["SUNDER_RPC_RECEIVER_OWNED_SCOPES"] = "1";
         }
         try
         {

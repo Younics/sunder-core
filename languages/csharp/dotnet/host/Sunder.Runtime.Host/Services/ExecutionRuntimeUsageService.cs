@@ -28,7 +28,7 @@ internal sealed class ExecutionRuntimeUsageService(InstalledPackageStore install
         var pending = management.Updates.Where(ExecutionRuntimeManagementState.Pending)
             .Count(update => update.Runtimes.Any(value => identities.Contains(value.CurrentRuntime)
                 || identities.Contains(value.Resolution.Artifact.Identity)));
-        var app = bindingPackages is null && appProcesses?.CapturePolicySubjects().SelectMany(value => value.Packages).Any(value => affected.Contains(value.PackageId)) == true;
+        var app = bindingPackages is null && appProcesses?.GetLoadedPackages().Any(value => affected.Contains(value.PackageId)) == true;
         var pendingPackages = await packages.CaptureExecutionRuntimeGarbageCollectionAuthorityAsync(token);
         var affectedIds = affected.Order(StringComparer.Ordinal).ToArray();
         var manual = management.ManualInstalls.Count(value => identities.Contains(value.Runtime));

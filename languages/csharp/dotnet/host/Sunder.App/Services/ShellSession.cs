@@ -109,24 +109,18 @@ public sealed class ShellSession : IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
-        await _uiDispatcher
-            .InvokeAsync(
-                () =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    _initialWindowReveal.ShowConcealed(MainWindow, loadingWindow);
-                },
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-
         await MainWindowViewModel
             .ActivateDeferredInitialHostedViewsAsync(
-                () =>
-                    _initialShellRenderWaiter.WaitForInitialViewsReadyAsync(
-                        MainWindow,
-                        cancellationToken
-                    ),
+                async () =>
+                {
+                    // The native window can become visible during Show on platforms
+                    // without concealment. Attach the saved selection before that call.
+                    await _uiDispatcher.InvokeAsync(
+                        () => _initialWindowReveal.ShowConcealed(MainWindow, loadingWindow),
+                        cancellationToken).ConfigureAwait(false);
+                    await _initialShellRenderWaiter.WaitForInitialViewsReadyAsync(
+                        MainWindow, cancellationToken).ConfigureAwait(false);
+                },
                 cancellationToken
             )
             .ConfigureAwait(false);

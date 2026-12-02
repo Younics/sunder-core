@@ -361,6 +361,7 @@ public sealed partial class RuntimeManagementClient
         [EnumeratorCancellation] CancellationToken token)
     {
         using var request = CreateRpcRequest(path, payload);
+        request.Options.Set(RuntimeAuthenticatedHttpMessageHandler.RpcObservationKey, true);
         using var response = await _transport.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,

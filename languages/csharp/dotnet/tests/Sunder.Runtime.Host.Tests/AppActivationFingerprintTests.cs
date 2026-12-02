@@ -39,7 +39,7 @@ public sealed class AppActivationFingerprintTests
     [InlineData("clock-epoch")]
     [InlineData("clock-invalid")]
     [InlineData("lease-state")]
-    public async Task InstalledPolicyComparisonStillPinsDecisionsAndClockValidity(string boundary)
+    public async Task DistributionDecisionsAndClockChangesDoNotRetireLocalActivations(string boundary)
     {
         using var policy = new ActivePolicyTestContext();
         policy.Response = request => ActivePolicyTestContext.Allowed(request) with
@@ -66,7 +66,7 @@ public sealed class AppActivationFingerprintTests
         };
         var after = new InstalledPackagePolicyRecord(boundary == "state" ? "PolicyBlocked" : before.State, before.ErrorCode,
             boundary == "origin" ? "https://another.registry" : before.RegistryOrigin, before.Package, [snapshot]);
-        Assert.NotEqual(InstalledPolicyComparison(before), InstalledPolicyComparison(after));
+        Assert.Equal(InstalledPolicyComparison(before), InstalledPolicyComparison(after));
     }
 
     private static async Task<InstalledPackagePolicyRecord> CaptureInstalledPolicyAsync(ActivePolicyTestContext context)
@@ -79,8 +79,12 @@ public sealed class AppActivationFingerprintTests
     }
 
     private static string InstalledPolicyComparison(InstalledPackagePolicyRecord policy)
-        => AppActivationFingerprint.Create(Guid.Empty, policy.Package.PackageId,
-            [Source(policy.Package.PackageId) with { InstalledPolicy = policy }], [State(policy.Package.PackageId)]);
+    {
+        var id = policy.Package.PackageId;
+        var installed = new InstalledPackageRecord(id, id, null, policy.Package.Version, null, "/installed", "/installed/manifest.json",
+            policy.Package.PackageContentIdentity, [], [], true, ActivePolicyTestContext.ObservedAt, InstalledPackageProvenanceRecord.Unknown, []) { Policy = policy };
+        return AppActivationFingerprint.Create(Guid.Empty, id, [PackagePolicyAdmission.WithProvenance(Source(id), installed)], [State(id)]);
+    }
 
     [Fact]
     public async Task ValidatedWorkerOnlyEditPreservesAppComparisonAndSnapshotButChangesFullPolicyAuthority()

@@ -202,7 +202,7 @@ The Host MUST NOT transparently retry a call after possible provider dispatch. A
 
 `unary` produces exactly one response or one terminal error. `server-stream` produces zero or more ordered events followed by exactly one terminal completion, or it terminates with one error. Completion has no response payload. No event may follow a terminal outcome.
 
-Each subscription is independent. Cancellation, deadline expiry, provider retirement, permission revocation, or content-authority expiry terminates the subscription. EOF without an authenticated terminal outcome, a malformed event, and a trailing partial transport record are protocol failures. Hosts MUST use bounded queues and backpressure and MAY enforce documented event, duration, and byte limits.
+Each subscription is independent. An established subscription without an explicit or inherited deadline stays live until completion, cancellation, activation retirement, or authority revocation. Elapsed idle time and unrelated catalog publications do not terminate it. Explicit deadlines, including those inherited from an enclosing operation, still apply. EOF without an authenticated terminal outcome, a malformed event, and a trailing partial transport record are protocol failures. Hosts MUST use bounded queues and backpressure and MAY enforce documented event and byte limits.
 
 RPC V1 provides no implicit reconnect, replay, cursor, or resume behavior. Method idempotency applies only to establishment-side effects and does not make event delivery replayable. A resumable stream MUST model its cursor and replay rules in request and event schemas. Invocation-scoped content authority remains valid through the terminal outcome and is then revoked.
 

@@ -28,7 +28,6 @@ internal sealed partial class RuntimeRpcBroker
     private readonly TimeProvider _timeProvider;
     private readonly CancellationToken _hostStopping;
     private readonly RuntimeRpcCallScopeRegistry _callScopeRegistry;
-    private readonly PackagePolicyAdmission? _packagePolicy;
     private readonly RuntimeRpcReadinessEvaluator? _readiness;
 
     public RuntimeRpcBroker(
@@ -42,7 +41,6 @@ internal sealed partial class RuntimeRpcBroker
         RuntimeRpcAppSessionManager? appSessions = null,
         RuntimeContentTransferStore? contentStore = null,
         RuntimeTransportPolicyOptions? transportPolicy = null,
-        PackagePolicyAdmission? packagePolicy = null,
         RuntimeRpcReadinessEvaluator? readiness = null)
         : this(
             catalog,
@@ -55,7 +53,6 @@ internal sealed partial class RuntimeRpcBroker
             appSessions,
             contentStore,
             transportPolicy,
-            packagePolicy,
             readiness)
     {
     }
@@ -71,11 +68,9 @@ internal sealed partial class RuntimeRpcBroker
         RuntimeRpcAppSessionManager? appSessions = null,
         RuntimeContentTransferStore? contentStore = null,
         RuntimeTransportPolicyOptions? transportPolicy = null,
-        PackagePolicyAdmission? packagePolicy = null,
         RuntimeRpcReadinessEvaluator? readiness = null)
     {
         _catalog = catalog;
-        _packagePolicy = packagePolicy;
         _readiness = readiness;
         _permissions = permissions;
         _sessions = sessions;
@@ -99,15 +94,6 @@ internal sealed partial class RuntimeRpcBroker
     public ISunderRpcClient CreateStackHostClient()
         => new RuntimeRpcHostClient(this, _stackHostCaller);
 
-    internal Task RequirePackagePolicyAsync(PreparedRuntimePackage package, CancellationToken token)
-        => _packagePolicy?.RequireAsync(package.Source, token) ?? Task.CompletedTask;
-
-    internal void RequirePackagePolicy(RuntimePackageSource source)
-    {
-        try { _packagePolicy?.Require(source); }
-        catch (PackagePolicyDeniedException error) { throw RuntimeRpcPolicyDenials.ToException(error); }
-    }
-
     internal RuntimeRpcActivationLease? AcquirePublishedPackageDataLease(
         RuntimeRpcCallerStamp stamp, long activationGeneration, IRuntimePackageWorker worker)
     {
@@ -117,7 +103,6 @@ internal sealed partial class RuntimeRpcBroker
         if (!caller.IsCurrent(admission) || caller.ActivationGeneration != activationGeneration
             || !ReferenceEquals(caller.Package.Worker, worker))
             throw new RuntimeUnavailableException("The package data operation does not own the exact Worker birth.");
-        RequirePackagePolicy(caller.Package.Source);
         if (!caller.TryAcquireCallee(out var lease) || lease is null)
             throw new RuntimeUnavailableException("The package data activation is retired.");
         return lease;
@@ -125,8 +110,6 @@ internal sealed partial class RuntimeRpcBroker
 
     private void RequireCallerPolicy(IRuntimeRpcCallerActivation caller)
     {
-        if (caller is RuntimeRpcPackageActivation package) RequirePackagePolicy(package.Package.Source);
-        if (caller is RuntimeRpcAppCallerSession app) RequirePackagePolicy(app.Source);
         if (_readiness is not null && caller.SourceKind is not null
             && !(caller is RuntimeRpcPackageActivation candidate && _catalog.IsCandidateCaller(candidate))
             && _readiness.UnsatisfiedConsumers(_sessions.ActiveSession, caller.Role).Contains(caller.PackageId, StringComparer.Ordinal))
@@ -1119,6 +1102,7 @@ internal sealed partial class RuntimeRpcBroker
                 ?? throw NotFound("rpc.method.not-found", "The provider no longer implements the required method.");
             ValidatePayload(providerContract, providerMethod.RequestSchemaReference, request, "request");
 
+            var observation = expectedKind == SunderRpcMethodKind.ServerStream;
             var frameResult = RuntimeRpcCallAcquisitionPolicy.AcquireFrame(
                 _policy,
                 options,
@@ -1126,11 +1110,11 @@ internal sealed partial class RuntimeRpcBroker
                 scope,
                 _timeProvider,
                 TargetSupportsExtendedDeadline(acquiredProvider),
-                callSite: $"{providerSnapshot.PackageId}/{serviceId}.{methodId}");
+                callSite: $"{providerSnapshot.PackageId}/{serviceId}.{methodId}",
+                subscription: observation);
             ThrowAcquisitionFailure(frameResult.Failure);
             var frame = frameResult.Frame!;
             var now = frameResult.AcquiredAtUtc!.Value;
-            var observation = expectedKind == SunderRpcMethodKind.ServerStream;
             var callerLeaseResult = RuntimeRpcCallAcquisitionPolicy.ValidateLeaseAcquisition(
                 RuntimeRpcCallLeaseKind.Caller,
                 caller.TryAcquireCaller(observation ? _policy.MaxConcurrentObservationsPerCaller : _policy.MaxConcurrentCallsPerCaller,
@@ -1146,7 +1130,9 @@ internal sealed partial class RuntimeRpcBroker
             ThrowAcquisitionFailure(calleeLeaseResult.Failure);
             var acquiredCalleeLease = calleeLease!;
 
-            deadlineCancellation = new CancellationTokenSource(frame.DeadlineUtc - now, _timeProvider);
+            deadlineCancellation = frame.DeadlineUtc == DateTimeOffset.MaxValue
+                ? new CancellationTokenSource()
+                : new CancellationTokenSource(frame.DeadlineUtc - now, _timeProvider);
             var cancellationTokens = new List<CancellationToken>
             {
                 cancellationToken,
@@ -1519,26 +1505,16 @@ internal sealed partial class RuntimeRpcBroker
         SunderRpcEndpointReference endpoint,
         out RuntimeRpcProviderActivation? provider,
         out bool stale)
-    {
-        var found = caller is RuntimeRpcPackageActivation package
+        => caller is RuntimeRpcPackageActivation package
             ? _catalog.TryGetEndpoint(package, endpoint, out provider, out stale)
             : _catalog.TryGetActiveEndpoint(endpoint, out provider, out stale);
-        if (found && provider is not null) RequirePackagePolicy(provider.Owner.Package.Source);
-        return found;
-    }
 
     private SunderRpcCatalogSnapshot GetSnapshot(
         IRuntimeRpcCallerActivation caller,
         Func<RuntimeRpcProviderActivation, bool> filter)
         => caller is RuntimeRpcPackageActivation package
-            ? _catalog.GetSnapshot(package, provider => ProviderPolicyAllows(provider) && filter(provider))
-            : _catalog.GetSnapshot(provider => ProviderPolicyAllows(provider) && filter(provider));
-
-    private bool ProviderPolicyAllows(RuntimeRpcProviderActivation provider)
-    {
-        try { _packagePolicy?.Require(provider.Owner.Package.Source); return true; }
-        catch (PackagePolicyDeniedException) { return false; }
-    }
+            ? _catalog.GetSnapshot(package, filter)
+            : _catalog.GetSnapshot(filter);
 
     private RuntimeRpcAppCallerSession GetAppCaller(string sessionId)
     {

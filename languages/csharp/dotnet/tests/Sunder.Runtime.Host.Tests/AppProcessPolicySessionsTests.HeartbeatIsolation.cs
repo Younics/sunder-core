@@ -7,7 +7,7 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class AppProcessPolicySessionsTests
 {
     [Fact]
-    public async Task HealthyHeartbeatAndStatusDoNotWaitForLifecycleWorkOrGrantProofAfterPolicyExpiry()
+    public async Task LocalHeartbeatAndStatusDoNotWaitForLifecycleWorkEvenAfterRegistryLeaseExpiry()
     {
         using var fixture = new Fixture();
         await fixture.Policy.RefreshAsync();
@@ -35,22 +35,18 @@ public sealed partial class AppProcessPolicySessionsTests
                 request with { RuntimeInstanceId = Guid.NewGuid() }, fixture.Peer, default));
             await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.GetStatusAsync(session.SessionId, new(999, null), default));
 
-            // This is a fresh native-process/policy observation, not cached active
-            // proof. Expired policy must not grant a successful heartbeat even if
-            // lifecycle work still owns the mutation gate.
             fixture.Policy.Clock.Advance(TimeSpan.FromHours(24));
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Sessions.HeartbeatAsync(request, fixture.Peer, cancellation.Token));
+            Assert.False((await fixture.Sessions.HeartbeatAsync(request, fixture.Peer, default).WaitAsync(TimeSpan.FromSeconds(2))).ShutdownRequired);
         }
         finally
         {
             resume.Set();
             await enforcing.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        Assert.True((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
+        Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
         await fixture.Sessions.EnforceAsync(default);
-        Assert.Equal(1, fixture.Process.Terminations);
+        Assert.Equal(0, fixture.Process.Terminations);
     }
 
     [Fact]

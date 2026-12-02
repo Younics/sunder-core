@@ -174,7 +174,6 @@ internal static class PackageStorePolicy
         var catalog = JsonSerializer.Serialize(packages.Select(package => new
         {
             Package = WithoutRenewablePolicy(package),
-            Policy = package.Policy?.ComparisonEvidence(),
         }), InstalledPackageStore.JsonOptions);
         var payload = Encoding.UTF8.GetBytes($"sunder-uninstall-v2\n{packageId}\n{catalog}");
         return Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();

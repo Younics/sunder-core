@@ -54,6 +54,7 @@ internal static class StartupHook
             {
                 success = true,
                 response,
+                sessionId = admission.PolicySessionId,
                 assemblies = AppDomain.CurrentDomain.GetAssemblies().Select(value => value.GetName().Name).Order(StringComparer.Ordinal).ToArray(),
             });
             await Task.Delay(Timeout.InfiniteTimeSpan);

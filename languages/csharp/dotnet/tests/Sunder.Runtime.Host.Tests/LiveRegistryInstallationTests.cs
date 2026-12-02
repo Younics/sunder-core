@@ -56,7 +56,8 @@ public sealed class LiveRegistryInstallationTests
                     {
                         var consumer = Assert.Single(records); Assert.Equal(scenario.PackageId, consumer.PackageId); Assert.Empty(consumer.DependsOn);
                         Assert.Equal("omitted", Assert.Single(consumer.Compatibility!.Resolution.OptionalPackages).Disposition);
-                        Assert.NotNull(consumer.Policy);
+                        Assert.Equal(InstalledPackageSourceKind.Registry, consumer.Provenance.SourceKind);
+                        Assert.Null(consumer.Policy);
                     }
                     else
                     {
@@ -79,25 +80,14 @@ public sealed class LiveRegistryInstallationTests
                     var rejected = await changes.InstallAsync(Request("example.install.authority", "2.0.0"), default);
                     Assert.False(rejected.Success); Assert.Equal(before, File.ReadAllBytes(paths.StateFilePath));
                 }
-                if (phase == "denied")
-                {
-                    await provider.GetRequiredService<ActivePackagePolicySynchronizer>().RefreshInstalledAsync(default);
-                    await provider.GetRequiredService<InstalledPackagePolicyCoordinator>().ReconcileAsync(default);
-                }
                 var state = await installed.ListAsync(); var imported = Assert.Single(state, value => value.PackageId == "example.install.consumer");
-                Assert.NotNull(imported.Compatibility); Assert.NotNull(imported.Policy);
+                Assert.NotNull(imported.Compatibility);
                 Assert.Equal("1.0.0", Assert.Single(imported.Compatibility.Resolution.RestoreProvenance).Artifact.Inventory.PackageVersion);
                 if (phase != "install") Assert.Equal("1.1.0", Assert.Single(state, value => value.PackageId == "example.install.authority").Version);
-                if (phase is "denied" or "offline-denied")
-                {
-                    Assert.True(imported.Policy.IsBlocked);
-                    Assert.Equal(PackagePolicyErrorCodes.SecurityBlocked, imported.Policy.ErrorCode);
-                    await lifecycle.LoadInstalledPackagesAsync();
-                    Assert.DoesNotContain(provider.GetRequiredService<PackageSessionState>().GetActivePackageSources(), value => value.PackageId == imported.PackageId);
-                }
-                else if (phase == "offline")
+                if (phase is "denied" or "offline" or "offline-denied")
                 {
                     var loaded = await lifecycle.LoadInstalledPackagesAsync(); Assert.True(loaded.Success, string.Join(" | ", loaded.Errors));
+                    Assert.Contains(provider.GetRequiredService<PackageSessionState>().GetActivePackageSources(), value => value.PackageId == imported.PackageId);
                 }
                 if (phase is "offline" or "offline-denied") Assert.Equal(0, network.Requests);
             }

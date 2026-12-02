@@ -62,7 +62,7 @@ internal sealed partial class ProcessRuntimeWorker
                 _ = ReadCallOptions(root);
                 return;
             case "worker.scope-open":
-                SunderWorkerProtocol.RequireOnlyProperties(root, "type", "id", "deadlineUtc", "parentInvocationId");
+                SunderWorkerProtocol.RequireOnlyProperties(root, "type", "id", "deadlineUtc", "parentInvocationId", "receiverOwned");
                 _ = ReadCallOptions(root);
                 return;
             case "worker.content-open":

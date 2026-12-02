@@ -81,7 +81,7 @@ internal sealed class RuntimeRpcCallScopeRegistry
                     ((RuntimeRpcCallScopeRegistry, RuntimeRpcCallerScopeState))stateValue!;
                 _ = registry.RetireAsync(registeredScope);
             }, (this, scope));
-            scope.ArmDeadline(_timeProvider, deadlineDelay, Expire);
+            if (deadlineUtc != DateTimeOffset.MaxValue) scope.ArmDeadline(_timeProvider, deadlineDelay, Expire);
         }
         catch
         {

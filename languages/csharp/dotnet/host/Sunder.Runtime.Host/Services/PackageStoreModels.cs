@@ -30,11 +30,6 @@ internal sealed record PackageExecutionRuntimeRebindMutation(
     IReadOnlyList<InstalledPackageExecutionRuntimeBindingRecord> DesiredBindings)
     : PackageStoreChange;
 
-internal sealed record PackageLifecyclePolicyUpdateMutation(
-    string PackageId,
-    InstalledPackageRecord ExpectedPackage,
-    InstalledPackagePolicyRecord? DesiredPolicy) : PackageStoreChange;
-
 internal sealed record RegistryPackageUploadMetadata(
     InstalledPackageProvenanceRecord Provenance,
     string ConsentManifestSha256,
@@ -92,8 +87,6 @@ internal enum PackageStoreFaultPoint
     PayloadsCommitted,
     CatalogReplacing,
     CatalogReplaced,
-    PolicyReconciling,
-    PolicyReconciled,
     CatalogCommitRecording,
     CatalogCommitted,
     Cleanup,

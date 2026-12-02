@@ -205,7 +205,6 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             startupTimeout.Token);
         try
         {
-            _broker.RequirePackagePolicy(_package.Source);
             _package.StartupTrace?.RecordProcessStartRequested();
             var startInfo = CreateStartInfo();
             var containedProcess = await LaunchProcessAsync(startInfo, startup.Token).ConfigureAwait(false);
@@ -931,6 +930,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         startInfo.Environment["SUNDER_PACKAGE_ID"] = _package.PackageId;
         startInfo.Environment["SUNDER_PACKAGE_VERSION"] = _package.Version;
         startInfo.Environment["SUNDER_ACTIVATION_ID"] = _activationId.ToString("N");
+        startInfo.Environment["SUNDER_RPC_RECEIVER_OWNED_SCOPES"] = "1";
         startInfo.Environment["SUNDER_SESSION_ID"] = _package.SessionId;
         startInfo.Environment["SUNDER_PACKAGE_CONTENT_ROOT"] = Path.GetFullPath(_package.ShadowFolder);
         startInfo.Environment["SUNDER_WORKER_TEMP_ROOT"] = Path.GetFullPath(temporaryPath);
@@ -2187,8 +2187,15 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     "type",
                     "id",
                     "deadlineUtc",
+                    "receiverOwned",
                     "parentInvocationId");
                 var options = ReadCallOptions(root);
+                if (root.TryGetProperty("receiverOwned", out var owned))
+                {
+                    if (owned.ValueKind != JsonValueKind.True || options?.DeadlineUtc is not null)
+                        throw new SunderWorkerProtocolException("A receiver-owned scope cannot specify a deadline.");
+                    options = new() { ReceiverOwnedScope = true };
+                }
                 call.Cancellation.Token.ThrowIfCancellationRequested();
                 ISunderRpcCallScope? rpcScope = null;
                 WorkerCallScope? workerScope = null;

@@ -238,7 +238,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             dependencies,
             package.InstalledAtUtc,
             package.DependencySuspension is { } suspended ? $"Disabled: requires a compatible, enabled {string.Join(", ", suspended.Blockers)}."
-                : !package.IsEnabled ? "Disabled" : package.Policy is { IsBlocked: true } ? "PolicyBlocked" : null,
+                : !package.IsEnabled ? "Disabled" : null,
             (manifest.UsesContracts ?? [])
                 .Where(use => use is not null && (package.AcquiredTargets is null || package.AcquiredTargets.Any(target => target.Role == use.Role)))
                 .Select(static use => new PackageRpcContractUseDescriptor(
@@ -255,7 +255,6 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
                 .ToArray(),
             ProjectExecutionRuntimeBindings(package, manifest))
         {
-            PolicyErrorCode = package.Policy?.ErrorCode,
             DependencyBlockReason = package.DependencySuspension is not { } block ? null :
                 $"Requires a compatible, enabled {string.Join(", ", block.Blockers)}. Update the dependent or restore a compatible dependency.",
         };

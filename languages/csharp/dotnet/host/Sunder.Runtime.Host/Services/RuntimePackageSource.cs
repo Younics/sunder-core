@@ -24,7 +24,6 @@ internal sealed record RuntimePackageSource(
     internal string? DevelopmentWorkerContentIdentity { get; init; }
     internal string? RegistryPolicyOrigin { get; init; }
     internal string? RegistryPolicyContentIdentity { get; init; }
-    internal InstalledPackagePolicyRecord? InstalledPolicy { get; init; }
     internal InstalledPackageCompatibilityRecord? Compatibility { get; init; }
     internal DevelopmentImportAuthority? DevelopmentImports { get; init; }
     internal IReadOnlyList<string> DevelopmentOmittedPackages { get; init; } = [];

@@ -66,9 +66,10 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             var paths = new RuntimePackagePaths(Path.Combine(root, "store"));
             var coordinator = new PackageStoreCoordinator(paths, new(paths), new(paths),
                 packagePolicies: new(paths, new PolicyContinuousClock()));
-            var result = await coordinator.PrepareStageAsync([new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archivePath)]);
-            Assert.False(result.Success);
-            Assert.Contains(PackagePolicyErrorCodes.PolicyRequired, result.Failure!.Message!);
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => coordinator.PrepareStageAsync(
+                [new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archivePath)]));
+            Assert.Contains("rpc-authoring.hash-mismatch", error.Message);
+            Assert.False(coordinator.HasPreparedStages);
             Assert.False(Directory.Exists(paths.GetInstalledPackagePath(PackageId, Version)));
             transfers.DiscardUpload(upload.UploadId);
         }
@@ -350,8 +351,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
     {
         var artifactRoot = Path.Combine(root, "artifacts", name);
         var sourceRoot = Path.Combine(artifactRoot, "source");
-        var descriptorBytes = CreateContractDescriptor();
-        var contract = SunderRpcContractDescriptor.Parse(descriptorBytes);
+        var contract = SunderRpcContractDescriptor.Parse(CreateContractDescriptor());
         var contractBundle = new SunderPackageContractBundleManifest
         {
             Source = importContract ? "imported" : "owned",
@@ -441,7 +441,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             manifestJson.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         var contractPath = Path.Combine(sourceRoot, "payload", "shared", "contracts", "example.json");
         Directory.CreateDirectory(Path.GetDirectoryName(contractPath)!);
-        await File.WriteAllBytesAsync(contractPath, descriptorBytes);
+        await File.WriteAllBytesAsync(contractPath, contract.GetCanonicalUtf8());
         CanonicalPackageTestBuilder.WriteContentIndex(sourceRoot);
 
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(sourceRoot);

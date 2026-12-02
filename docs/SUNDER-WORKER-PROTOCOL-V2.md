@@ -308,7 +308,13 @@ Caller-owned RPC scope envelopes have these exact authority fields:
 
 - `worker.scope-open` carries `id` and nullable `deadlineUtc`; an `rpc.extended-deadline.v1` target also carries
   nullable `parentInvocationId`. Its `host.result.value` contains the opaque
-  Host-issued `scopeId` and Host-clamped `deadlineUtc`.
+  Host-issued `scopeId` and Host-clamped `deadlineUtc`. When the Host advertises
+  `SUNDER_RPC_RECEIVER_OWNED_SCOPES=1`, a Worker can send `receiverOwned: true`
+  with `deadlineUtc: null` for a subscription. The scope inherits its parent
+  deadline; without one, the returned deadline is `DateTimeOffset.MaxValue`
+  and neither endpoint arms a timer. Unary dispatches remain bounded.
+  Workers omit the optional field for older Hosts. Already-built Workers that
+  arm a private deadline timer retain their SDK's limit.
 - `worker.scope-close` carries `id` and `scopeId`. A successful result is JSON `null`. Closing an unknown or
   already closed scope is a protocol violation; closing is otherwise idempotent in the SDK.
 - Scoped `worker.get-provider`, `worker.report-invariant-violation`, `worker.discover`, `worker.watch`, `worker.invoke`, and `worker.subscribe`

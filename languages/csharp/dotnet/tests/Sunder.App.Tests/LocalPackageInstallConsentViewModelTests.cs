@@ -29,7 +29,7 @@ public sealed class LocalPackageInstallConsentViewModelTests
         }
     }
 
-    internal static SunderPackageArchiveValidationResult SampleArchive()
+    internal static SunderPackageArchiveValidationResult SampleArchive(string? workerRid = null)
     {
         var manifest = new SunderPackageManifest
         {
@@ -46,7 +46,7 @@ public sealed class LocalPackageInstallConsentViewModelTests
                 {
                     Role = "runtime",
                     Kind = "worker",
-                    Rid = AppPackageTargetEnvironment.CurrentRid,
+                    Rid = workerRid ?? AppPackageTargetEnvironment.CurrentRid,
                     RequiredHostCapabilities = [SunderSdkCapabilities.DockerEnvironmentV1],
                 },
                 new SunderPackageTargetManifest { Role = "app", Rid = AppPackageTargetEnvironment.CurrentRid, RequiredHostCapabilities = ["core.v1"] },
@@ -94,6 +94,16 @@ public sealed class LocalPackageInstallConsentViewModelTests
         Assert.Equal("1.4.0+local", access.Version);
         Assert.Equal("Find services · Call services", access.Actions);
         Assert.True(Assert.Single(viewModel.Information.Features).IsSensitive);
+    }
+
+    [Fact]
+    public void Valid_DoesNotRequestDockerAccessForAnotherDevicesWorker()
+    {
+        var otherRid = SunderPackageFormat.SupportedRuntimeIdentifiers.First(rid => rid != AppPackageTargetEnvironment.CurrentRid);
+        var review = LocalPackageInstallConsentViewModel.Valid("sample.sunderpkg", SampleArchive(otherRid));
+        Assert.True(review.IsValid);
+        Assert.False(review.HasDockerEnvironmentAccess);
+        Assert.Null(review.CapabilityConsent);
     }
 
     [Fact]

@@ -340,6 +340,11 @@ Marketplace search and version details send the exact RID and the same complete 
 
 Local installed state, dependency planning and runtime readiness come from `Sunder.Runtime.Host`. Install, update and Stack preview continue to use the Host's own compatibility profile.
 
+Choose **Install from Disk**, review the `.sunderpkg` and any required runtime download,
+then select **Trust and install this build**. Approval covers the exact package contents;
+a changed build needs fresh confirmation even at the same version. Once installed,
+enabled packages run offline across restarts. Use **Disable** or **Uninstall** to stop them.
+
 Current unmanaged packages retain their explicit provenance, including `Unknown`; Sunder never guesses that local bytes came from the configured Registry. Select **Adopt source & update** to explicitly bind an unmanaged package to that Registry's `latest` tag. Dependency planning may replace related packages together, but source adoption remains explicit.
 
 Installed-package details show exact target bindings and runtime compatibility/health.

@@ -255,6 +255,8 @@ public sealed class PolicyContractTests
         data = ReadGolden("app-permit-result.json");
         data["lease"]!["clock"] = null;
         Assert.False(ValidateSchema("appPermitResult", data));
+        data["lease"] = null;
+        Assert.True(ValidateSchema("appPermitResult", data));
         Assert.False(ValidateSchema("package", JsonSerializer.SerializeToNode(Package with { PackageId = "example.invalid-id" }, Json)!));
     }
 

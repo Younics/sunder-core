@@ -46,7 +46,6 @@ internal sealed class RuntimePackageSessionTestHost
         PackageProjectionCache? projectionCache = null,
         DevelopmentImportAuthorityStore? developmentImports = null,
         RuntimePackageRecoveryQueue? recoveryQueue = null,
-        PackagePolicyAdmission? packagePolicy = null,
         Func<PackageSessionState, RuntimeProtocolDescriptor, PackageUiSnapshotStore, RuntimeRpcReadinessEvaluator, AppProcessPolicySessions>? appPolicyFactory = null)
     {
         RuntimeLocalState.EnsureInitialized(packageArchiveInstaller.Paths.RootPath);
@@ -85,7 +84,6 @@ internal sealed class RuntimePackageSessionTestHost
             timeProvider: timeProvider,
             contentStore: transfers,
             transportPolicy: transportPolicy,
-            packagePolicy: packagePolicy,
             appSessions: AppRpcSessions);
         RpcBroker = rpcBroker;
         var launchResolver = executionRuntimeLaunchResolver

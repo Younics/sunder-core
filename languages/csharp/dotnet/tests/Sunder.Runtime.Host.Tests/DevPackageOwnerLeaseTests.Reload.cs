@@ -81,7 +81,7 @@ public sealed partial class DevPackageOwnerLeaseTests
     {
         using var policy = new ActivePolicyTestContext();
         await using var fixture = CreateFixture(appPolicyFactory: (state, protocol, snapshots, readiness) => new(policy.Paths, protocol, snapshots,
-            new(policy.Cache), policy.Cache, policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
+            policy.Clock, policy.Time, new RetirementProcess(), NullLogger<AppProcessPolicySessions>.Instance, state, readiness));
         var folder = CreateRequiredAppPackage(fixture.Paths.RootPath, web: true);
         const string token = "app-reload-owner-token-aaaaaaaaaaaaaa";
         await fixture.Host.LoadInstalledPackagesAsync();

@@ -1,13 +1,17 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Sunder.App.Models;
 using Sunder.App.Services;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
+using Sunder.Registry.Contracts;
+using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host;
 using Sunder.Runtime.Host.Endpoints;
@@ -37,16 +41,25 @@ public sealed class AppStartupProcessTests
     [Trait("Capability", "NativeUI")]
     [Trait("Capability", "Process")]
     public Task NormalEntryPointOpensInteractsWithAndReopensSupervisedDevelopmentWebView()
-        => TemporaryDirectoryScope.RunAsync("sunder-app", RunNormalStartupAsync);
+        => TemporaryDirectoryScope.RunAsync("sunder-app", temporary => RunNormalStartupAsync(temporary, installed: false));
 
-    private static async Task RunNormalStartupAsync(TemporaryDirectoryScope temporary)
+    [MacOsFact]
+    [Trait("Capability", "NativeUI")]
+    [Trait("Capability", "Process")]
+    public Task OfflineColdStartRestoresSavedPaneAndItsSubscriptionSurvivesUnrelatedInstallAndRemoval()
+        => TemporaryDirectoryScope.RunAsync("sunder-app-offline", temporary => RunNormalStartupAsync(temporary, installed: true));
+
+    private static async Task RunNormalStartupAsync(TemporaryDirectoryScope temporary, bool installed)
     {
-        var paths = new RuntimePackagePaths(temporary.GetPath("runtime"));
+        const string id = "test.startup.webview";
+        const string viewId = id + ".view";
+        using var policy = installed ? new ActivePolicyTestContext() : null;
+        var paths = policy?.Paths ?? new RuntimePackagePaths(temporary.GetPath("runtime"));
         RuntimeLocalState.EnsureInitialized(paths.RootPath);
-        var package = CanonicalPackageTestBuilder.WriteExplodedPackage(temporary.GetPath("development"),
-            "test.startup.webview", "1.0.0", typeof(AppStartupProcessTests).Assembly.Location,
+        var package = CanonicalPackageTestBuilder.WriteExplodedPackage(temporary.GetPath("web-package"),
+            id, "1.0.0", typeof(AppStartupProcessTests).Assembly.Location,
             roles: ["app"], appTargetKind: "web", appEntryPoint: "index.html",
-            appViews: [new() { ViewId = "test.startup.webview.view", DisplayName = "Startup web view", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }]);
+            appViews: [new() { ViewId = viewId, DisplayName = "Startup web view", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }]);
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/index.html"),
             "<!doctype html><html><body><button id='press'>0</button><script src='script.js'></script></body></html>");
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/script.js"),
@@ -55,12 +68,56 @@ public sealed class AppStartupProcessTests
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package);
         Assert.True(validation.Success, string.Join(" | ", validation.Errors));
 
-        var endpoint = new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-app-startup-" + Guid.NewGuid().ToString("N"));
+        const string receiver = "example.generated";
+        const string receiverVersion = "7.6.5";
+        const string receiverView = receiver + ".replies";
+        var rpcClock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var registryRequests = 0;
+        if (policy is not null)
+        {
+            var generated = (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "sunder-policy-package-path.txt"))).Trim();
+            var receiverArchive = temporary.GetPath("receiver.sunderpkg");
+            await SunderArchive.WriteDeterministicAsync(generated, receiverArchive);
+            var installedPath = paths.GetInstalledPackagePath(receiver, receiverVersion);
+            ZipFile.ExtractToDirectory(receiverArchive, installedPath);
+            var enabled = CanonicalPackageTestBuilder.CreateInstalledRecord(installedPath, receiver, receiverVersion);
+            enabled = enabled with { Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
+                ActivePolicyTestContext.Origin + "/", receiver, RequestedVersion: receiverVersion, SourceIdentity: enabled.ContentIdentity) };
+            var disabled = CanonicalPackageTestBuilder.WriteExplodedPackage(paths.GetInstalledPackagePath("test.disabled", "1.0.0"),
+                "test.disabled", "1.0.0", typeof(AppStartupProcessTests).Assembly.Location, roles: ["app"]);
+            var subject = InstalledPackagePolicyRecord.Subject(enabled);
+            policy.Response = request => ActivePolicyTestContext.Allowed(request) with
+            {
+                Packages = [new(subject, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked.", [])],
+            };
+            await policy.RefreshAsync([subject]);
+            var stored = Assert.Single(await policy.Cache.CaptureInstalledAsync([enabled], default));
+            Assert.True(stored.Policy!.IsBlocked);
+            await new InstalledPackageStore(paths).WriteAsync([stored,
+                CanonicalPackageTestBuilder.CreateInstalledRecord(disabled, "test.disabled", "1.0.0", isEnabled: false)]);
+            policy.Clock.Value = policy.Clock.Value with { BootSessionId = "reboot" };
+            policy.Clock.Advance(TimeSpan.FromDays(91));
+            policy.Send = (_, _) => { Interlocked.Increment(ref registryRequests); throw new HttpRequestException("Offline."); };
+            AppLocalState.EnsureInitialized(temporary.GetPath("app-state"));
+            using var settings = new ShellStateService(temporary.GetPath("app-state", "shell-state.json"));
+            settings.Save(new ShellState { HasInitializedLayout = true, ViewPlacements = { [receiverView] = RailPlacement.RightTop },
+                ViewPackageIds = { [receiverView] = receiver }, SelectedRightTopViewId = receiverView });
+        }
+        var endpoint = OperatingSystem.IsWindows()
+            ? new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-app-startup-" + Guid.NewGuid().ToString("N"))
+            : new RuntimeIpcEndpoint(RuntimeIpcTransportKind.UnixSocket, "/tmp/ssa-" + Guid.NewGuid().ToString("N"));
         var token = Guid.NewGuid().ToString("N");
         var builder = WebApplication.CreateSlimBuilder();
         RuntimeSupervisedTransport.Configure(builder.WebHost, endpoint);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         builder.Services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator(token));
+        if (policy is not null)
+        {
+            builder.Services.UseTestExecutionRuntimeLaunchResolver();
+            builder.Services.AddSingleton(policy.Client);
+            builder.Services.AddSingleton(policy.Cache);
+            builder.Services.AddSingleton(provider => ActivatorUtilities.CreateInstance<RuntimeRpcBroker>(provider, rpcClock));
+        }
         await using var runtime = builder.Build();
         runtime.UseMiddleware<RuntimeProblemDetailsMiddleware>();
         runtime.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
@@ -81,11 +138,14 @@ public sealed class AppStartupProcessTests
             { WorkerConnectionInfoPath = workerPath };
             RuntimeConnectionInfoStore.Save(gateway, paths.ConnectionInfoFilePath);
 
-            var image = CopyAppWithoutInstallers(temporary);
-            var start = new ProcessStartInfo(Path.Combine(image, "Sunder.App.exe")) { UseShellExecute = false, WorkingDirectory = image };
+            var appOutput = Path.GetDirectoryName(File.ReadAllText(Path.Combine(
+                AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
+            var image = installed ? appOutput : CopyAppWithoutInstallers(temporary, appOutput);
+            var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
             foreach (var argument in new[] { "--runtime-url", gateway.RuntimeUrl.AbsoluteUri,
-                "--runtime-host-path", temporary.GetPath("external-runtime-owned-by-test"), "--dev-package", package })
+                "--runtime-host-path", temporary.GetPath("external-runtime-owned-by-test") })
                 start.ArgumentList.Add(argument);
+            if (!installed) { start.ArgumentList.Add("--dev-package"); start.ArgumentList.Add(package); }
             foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase)
                 || key.StartsWith("COREHOST_", StringComparison.OrdinalIgnoreCase)
                 || key.StartsWith("DOTNET_STARTUP_", StringComparison.OrdinalIgnoreCase)).ToArray())
@@ -94,9 +154,41 @@ public sealed class AppStartupProcessTests
             start.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = paths.RootPath;
             start.Environment["SUNDER_HOST_STATE_ROOT"] = temporary.GetPath("host-state");
             start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
-            start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "1";
+            start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = installed ? "offline" : "1";
             start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
+            if (installed) start.Environment["HOME"] = temporary.CreateDirectory("home");
             await using var process = CapturedProcess.Start(start, 256 * 1024);
+            if (installed)
+            {
+                var timeout = TimeSpan.FromSeconds(60);
+                await process.WaitForOutputAsync(output => output.Contains("startup: listening in saved pane"), timeout);
+                rpcClock.Advance(TimeSpan.FromDays(91));
+                using var transport = new RuntimeClientTransport(() => gateway);
+                using var management = new RuntimeManagementClient(transport);
+                var unrelated = temporary.GetPath("unrelated.sunderpkg");
+                await SunderArchive.WriteDeterministicAsync(package, unrelated);
+                var upload = await management.UploadPackageAsync(unrelated);
+                await CommitAsync(new(PackageStoreMutationKind.Install, UploadId: upload.UploadId));
+                await process.WaitForOutputAsync(output => output.Contains("startup: unrelated view added"), timeout);
+                await CommitAsync(new(PackageStoreMutationKind.Uninstall, PackageId: id));
+                var restored = await process.EnsureSuccessAsync(TimeSpan.FromSeconds(60));
+                Assert.Contains("startup: original pane received reply", restored.StandardOutput);
+                var session = runtime.Services.GetRequiredService<PackageSessionState>().ActiveSession;
+                Assert.Equal(receiver, Assert.Single(session.GetActivePackageSources()).PackageId);
+                var state = session.LoadedPackageMap[receiver].StateStore;
+                Assert.Equal("Delivered", await state.GetValueAsync("reply.1"));
+                Assert.Null(await state.GetValueAsync("reply.2"));
+                Assert.Equal(0, registryRequests);
+                return;
+
+                async Task CommitAsync(PackageStoreMutationRequest mutation)
+                {
+                    var stage = await management.StagePackageStoreChangesAsync(new([mutation]));
+                    Assert.True(stage.Success, stage.OperationResult.Message);
+                    var result = await management.CommitPackageStoreStageAsync(stage.StageId!, stage.OperationResult);
+                    Assert.True(result.Success, string.Join(" | ", result.Errors));
+                }
+            }
             var result = await WindowsWebViewBrowserProcess.EnsureSuccessAndExitAsync(process, TimeSpan.FromSeconds(60), async () =>
             {
                 var readyDeadline = Stopwatch.StartNew();
@@ -126,7 +218,7 @@ public sealed class AppStartupProcessTests
                 Console.WriteLine(await File.ReadAllTextAsync(log));
             Assert.DoesNotContain("Cleanup exceeded its 3 second budget while draining shared package browser infrastructure", result.CombinedOutput, StringComparison.Ordinal);
             Assert.Empty(runtime.Services.GetRequiredService<PackageSessionState>().GetActivePackageSources());
-            Assert.Empty(runtime.Services.GetRequiredService<AppProcessPolicySessions>().CapturePolicySubjects());
+            Assert.Empty(runtime.Services.GetRequiredService<AppProcessPolicySessions>().GetLoadedPackages());
             var profileRoot = temporary.GetPath("app-state", "webview-data");
             Assert.True(!Directory.Exists(profileRoot) || !Directory.EnumerateFileSystemEntries(profileRoot).Any(),
                 "Retired native browser profile data survived ordinary App shutdown.");
@@ -141,13 +233,14 @@ public sealed class AppStartupProcessTests
         {
             await lifecycle.ShutdownAsync(runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
             await runtime.StopAsync();
+            if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
         }
     }
 
-    private static string CopyAppWithoutInstallers(TemporaryDirectoryScope temporary)
+    private static string AppExecutable => OperatingSystem.IsWindows() ? "Sunder.App.exe" : "Sunder.App";
+
+    private static string CopyAppWithoutInstallers(TemporaryDirectoryScope temporary, string source)
     {
-        var target = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim();
-        var source = Path.GetDirectoryName(target)!;
         var image = temporary.CreateDirectory("app-image");
         // This gate owns startup/COM and package-view behavior, not persistent CLI
         // installation or Host service deployment. Omitting their payloads prevents
@@ -161,7 +254,7 @@ public sealed class AppStartupProcessTests
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(path, destination);
         }
-        Assert.True(File.Exists(Path.Combine(image, "Sunder.App.exe")));
+        Assert.True(File.Exists(Path.Combine(image, AppExecutable)));
         return image;
     }
 }

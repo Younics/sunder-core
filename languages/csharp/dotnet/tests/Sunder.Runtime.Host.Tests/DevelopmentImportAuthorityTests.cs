@@ -58,7 +58,6 @@ public sealed class DevelopmentImportAuthorityTests
             Assert.True((await host.LoadDevPackageFromRuntimeInputAsync(fixture.Folder, watch: false)).Success);
             var active = Assert.Single(host.GetActiveRuntimePackageSources());
             Assert.True(active.DevelopmentImports!.IsLocal);
-            Assert.Null(active.InstalledPolicy);
             Assert.Null(active.RegistryPolicyContentIdentity);
             Assert.Equal(File.ReadAllBytes(handoff), File.ReadAllBytes(retainedPath));
         }
@@ -144,10 +143,6 @@ public sealed class DevelopmentImportAuthorityTests
         Assert.Equal(before, File.ReadAllBytes(fixture.ManifestPath));
         Assert.Empty(await new InstalledPackageStore(fixture.Policy.Paths).ListAsync());
         fixture.Policy.Clock.Advance(TimeSpan.FromHours(25));
-        var source = fixture.Source() with { DevelopmentImports = await fixture.Store.ResolveAsync(fixture.Source(), default) };
-        var admission = new PackagePolicyAdmission(fixture.Policy.Cache);
-        admission.Require(source); Assert.Empty(admission.Subjects(source));
-
         var host = new RuntimePackageSessionTestHost(NullLogger<RuntimePackageSessionTestHost>.Instance,
             new(fixture.Policy.Paths), new(fixture.Policy.Paths), developmentImports: fixture.Store);
         try
@@ -155,7 +150,7 @@ public sealed class DevelopmentImportAuthorityTests
             Assert.True((await host.LoadDevPackageFromRuntimeInputAsync(fixture.Folder, watch: false)).Success);
             var active = Assert.Single(host.GetActiveRuntimePackageSources());
             Assert.True(active.DevelopmentImports!.IsLocal);
-            Assert.Null(active.RegistryPolicyContentIdentity); Assert.Null(active.InstalledPolicy);
+            Assert.Null(active.RegistryPolicyContentIdentity);
         }
         finally { await host.ShutdownAsync(); }
         Assert.Equal(0, fixture.Requests);
@@ -179,7 +174,7 @@ public sealed class DevelopmentImportAuthorityTests
         await fixture.Prepare(); Assert.Equal(bytes, File.ReadAllBytes(path)); Assert.Equal(time, File.GetLastWriteTimeUtc(path));
         Assert.Equal(before, File.ReadAllBytes(fixture.ManifestPath)); Assert.Empty(await new InstalledPackageStore(fixture.Policy.Paths).ListAsync());
         fixture.Offline = true;
-        var reloaded = new DevelopmentImportAuthorityStore(fixture.Policy.Paths, fixture.Policy.Cache);
+        var reloaded = new DevelopmentImportAuthorityStore(fixture.Policy.Paths);
         var retained = await reloaded.ResolveAsync(source, default);
         Assert.Equal("example.authority", Assert.Single(retained.Inventories).Artifact.Inventory.PackageId);
         var assets = Path.Combine(fixture.Folder, "payload/shared/assets"); Directory.CreateDirectory(assets); File.WriteAllText(Path.Combine(assets, "iteration.txt"), "new local implementation data");
@@ -187,7 +182,7 @@ public sealed class DevelopmentImportAuthorityTests
         var preparer = new PackageSessionPreparer(developmentImports: reloaded); var errors = new List<string>();
         var prepared = await preparer.PrepareDevPackageAsync(0, fixture.Folder, fixture.Temp.CreateDirectory("session"), errors, default);
         Assert.NotNull(prepared); Assert.Empty(errors);
-        Assert.Null(prepared.Source.Compatibility); Assert.Null(prepared.Source.RegistryPolicyContentIdentity); Assert.Null(prepared.Source.InstalledPolicy);
+        Assert.Null(prepared.Source.Compatibility); Assert.Null(prepared.Source.RegistryPolicyContentIdentity);
         Assert.Equal(result.ManifestSha256, prepared.Source.DevelopmentImports!.ManifestSha256);
         if (prepared.PackageProjectionLease is not null) await prepared.PackageProjectionLease.DisposeAsync();
         Assert.Equal(2, fixture.Requests);
@@ -320,23 +315,20 @@ public sealed class DevelopmentImportAuthorityTests
     }
 
     [Fact]
-    public async Task MetadataOnlyPlatformEvidenceNeedsOriginalSignatureAndACurrentStandalonePolicyLease()
+    public async Task MetadataOnlyPlatformEvidenceKeepsOriginalSignatureOffline()
     {
         using var fixture = new Fixture(platform: true); var result = await fixture.Prepare();
         Assert.Equal(1, result.PlatformCatalogs); var source = fixture.Source();
         var evidence = await fixture.Store.ResolveAsync(source, default);
         source = source with { DevelopmentImports = evidence };
         Assert.Single(evidence.Catalogs);
-        var admission = new PackagePolicyAdmission(fixture.Policy.Cache); admission.Require(source);
-        var subjects = Assert.Single(admission.Subjects(source)); Assert.Empty(subjects.Packages); Assert.Single(subjects.Platforms);
         fixture.Offline = true; await fixture.Store.ResolveAsync(source, default);
         fixture.Policy.Clock.Advance(TimeSpan.FromHours(25));
-        Assert.Equal(PackagePolicyErrorCodes.PolicyExpired, Assert.Throws<PackagePolicyDeniedException>(() => admission.Require(source)).Code);
-        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Store.ResolveAsync(source, default));
+        Assert.Equal(evidence.Catalogs, (await fixture.Store.ResolveAsync(source, default)).Catalogs);
     }
 
     [Fact]
-    public async Task PlatformRevocationDeniesPreparedDevelopmentWithoutInventingAConsumerPublication()
+    public async Task RegistryPlatformWithdrawalDoesNotInvalidatePreviouslyVerifiedLocalEvidence()
     {
         using var fixture = new Fixture(platform: true); await fixture.Prepare(); var source = fixture.Source();
         source = source with { DevelopmentImports = await fixture.Store.ResolveAsync(source, default) };
@@ -346,7 +338,7 @@ public sealed class DevelopmentImportAuthorityTests
                 PackagePolicyErrorCodes.ContractAuthorityRevoked, ActivePolicyTestContext.ObservedAt)).ToArray(),
         };
         await fixture.Policy.RefreshAsync(packages: [], platforms: DevelopmentImportAuthorityStore.Platforms(source.Manifest!));
-        Assert.Equal(PackagePolicyErrorCodes.ContractAuthorityRevoked, Assert.Throws<PackagePolicyDeniedException>(() => new PackagePolicyAdmission(fixture.Policy.Cache).Require(source)).Code);
+        Assert.Equal(source.DevelopmentImports.Catalogs, (await fixture.Store.ResolveAsync(source, default)).Catalogs);
     }
 
     [Theory]
@@ -480,7 +472,7 @@ public sealed class DevelopmentImportAuthorityTests
             File.WriteAllBytes(Path.Combine(Folder, "payload/shared/contracts/api.json"), Contract.GetCanonicalUtf8()); CanonicalPackageTestBuilder.WriteContentIndex(Folder);
             _http = new(new Handler((request, token) => SendOverride?.Invoke(request, token) ?? Task.FromResult(Send(request)))) { Timeout = Timeout.InfiniteTimeSpan };
             _synchronizer = new(Policy.Client, Policy.Cache);
-            Store = new(Policy.Paths, Policy.Cache); Preparation = new(new(new Factory(_http), new(), Policy.Time), Store, _synchronizer, Policy.Cache, Policy.Time);
+            Store = new(Policy.Paths); Preparation = new(new(new Factory(_http), new(), Policy.Time), Store, _synchronizer, Policy.Cache, Policy.Time);
         }
         internal Task<RuntimeDevPackageImportsPrepared> Prepare() => Preparation.PrepareAsync(new(Folder, ActivePolicyTestContext.Origin), default);
         internal async Task<RuntimePrepareDevPackageImportsRequest> LocalInputs()

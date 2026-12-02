@@ -2305,6 +2305,7 @@ public sealed partial class ProcessRuntimeWorkerTests
         Assert.DoesNotContain("DOTNET_HOST_PATH", startInfo.Environment.Keys);
         Assert.DoesNotContain("NVM_BIN", startInfo.Environment.Keys);
         Assert.DoesNotContain("NVM_DIR", startInfo.Environment.Keys);
+        Assert.Equal("1", startInfo.Environment["SUNDER_RPC_RECEIVER_OWNED_SCOPES"]);
         Assert.Equal(SunderToolchainPolicy.Development,
             JsonSerializer.Deserialize<Sunder.Sdk.Abstractions.SunderDevelopmentToolchain>(startInfo.Environment["SUNDER_DEVELOPMENT_TOOLCHAIN"]!));
         Assert.Equal(

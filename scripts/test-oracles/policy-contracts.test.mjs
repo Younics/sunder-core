@@ -42,8 +42,10 @@ test("policy schema rejects nested inventory laundering and impossible execution
   plan.restoreProvenance[0].artifact.inventory.contracts[0].authorityKind = "unverified";
   assert.equal(validatePlan(plan), false);
   const permit = await readJson(fixtureRoot + "app-permit-result.json");
+  const validatePermit = ajv.getSchema(`${schema.$id}#/$defs/appPermitResult`);
+  assert.equal(validatePermit({ ...permit, lease: null }), true);
   permit.lease.clock = null;
-  assert.equal(ajv.getSchema(`${schema.$id}#/$defs/appPermitResult`)(permit), false);
+  assert.equal(validatePermit(permit), false);
   const denied = await readJson(fixtureRoot + "runtime-platform-revoked.json");
   denied.disposition = "Allowed";
   assert.equal(ajv.getSchema(`${schema.$id}#/$defs/runtimePlatformPolicy`)(denied), false);

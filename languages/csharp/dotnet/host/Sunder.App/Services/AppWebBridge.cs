@@ -276,7 +276,7 @@ internal sealed class AppWebBridge : IAsyncDisposable
                         () => CreatePendingRequest(
                             _documentGeneration,
                             cancellationToken,
-                            request.DeadlineUtc),
+                            request.DeadlineUtc, request.Method is "rpc.watch" or "rpc.subscribe"),
                         out pending);
                     if (reservation == AppWebPendingRequestRegistry.ReservationOutcome.RequestIdReused)
                     {
@@ -1206,7 +1206,8 @@ internal sealed class AppWebBridge : IAsyncDisposable
     private AppWebPendingRequest CreatePendingRequest(
         long documentGeneration,
         CancellationToken request,
-        DateTimeOffset? requestedDeadline)
+        DateTimeOffset? requestedDeadline,
+        bool observation)
     {
         var effectiveTimeout = RuntimeClientResourceLimits.BrowserRequestTimeout;
         if (requestedDeadline is { } deadlineUtc)
@@ -1217,7 +1218,7 @@ internal sealed class AppWebBridge : IAsyncDisposable
                 effectiveTimeout = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
             }
         }
-        var deadline = new CancellationTokenSource(effectiveTimeout);
+        var deadline = observation && requestedDeadline is null ? new CancellationTokenSource() : new CancellationTokenSource(effectiveTimeout);
         try
         {
             return new AppWebPendingRequest(

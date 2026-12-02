@@ -18,6 +18,7 @@ internal sealed record WorkerEnvironment(
 {
     private const string RpcExtendedDeadlineEnvironmentVariable = "SUNDER_RPC_EXTENDED_DEADLINE_V1";
     internal SunderDevelopmentToolchain? DevelopmentToolchain { get; init; }
+    internal bool ReceiverOwnedScopes { get; init; }
 
     public static WorkerEnvironment Capture(Func<string, string?> getEnvironmentVariable)
     {
@@ -76,6 +77,7 @@ internal sealed record WorkerEnvironment(
             OptionalFlag(getEnvironmentVariable, "SUNDER_WORKER_OPERATIONAL_OUTCOMES_V1"))
         {
             DevelopmentToolchain = ReadToolchain(getEnvironmentVariable("SUNDER_DEVELOPMENT_TOOLCHAIN")),
+            ReceiverOwnedScopes = OptionalFlag(getEnvironmentVariable, "SUNDER_RPC_RECEIVER_OWNED_SCOPES"),
         };
     }
 

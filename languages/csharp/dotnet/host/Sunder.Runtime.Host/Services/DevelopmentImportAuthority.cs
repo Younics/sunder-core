@@ -26,7 +26,7 @@ internal sealed record DevelopmentImportAuthority(int SchemaVersion, [property: 
     public IReadOnlyList<string> Catalogs { get; } = Array.AsReadOnly(Catalogs.ToArray());
 }
 
-internal sealed class DevelopmentImportAuthorityStore(RuntimePackagePaths paths, PackageLifecyclePolicyCache policies)
+internal sealed class DevelopmentImportAuthorityStore(RuntimePackagePaths paths)
 {
     internal const int MaximumReceiptBytes = SunderPackageFormat.MaxDevelopmentImportsBytes;
     internal static readonly JsonSerializerOptions Json = new(RegistryActivePolicyClient.Json) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -55,12 +55,6 @@ internal sealed class DevelopmentImportAuthorityStore(RuntimePackagePaths paths,
         var bytes = await ReadAsync(path, MaximumReceiptBytes, token);
         var evidence = StrictJsonSerializer.Deserialize<DevelopmentImportAuthority>(bytes, Json) ?? throw Required();
         Validate(evidence, source.Manifest, hash);
-        var platforms = Platforms(source.Manifest);
-        if (platforms.Length > 0 && !evidence.IsLocal)
-        {
-            await policies.CheckpointClockAsync(evidence.RegistryOrigin!, token);
-            policies.RequirePlatformActivation(evidence.RegistryOrigin!, platforms);
-        }
         return evidence;
     }
 

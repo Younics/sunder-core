@@ -810,12 +810,14 @@ public sealed class RuntimeClientTransportTests
     }
 
     [Fact]
-    public async Task ResponseHeadersRead_StreamReadRetainsTransportDeadline()
+    public async Task ResponseHeadersRead_ContentRetainsTransportDeadlineWhileRpcSubscriptionFollowsItsReceiver()
     {
         var blockingBody = new CancellationBlockingStream();
+        var subscriptionBody = new CancellationBlockingStream();
         var handler = new RecordingHandler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/api/handshake" => Json(CreateHandshake()),
+            "/api/handshake" => Json(CreateResourceHandshake(RuntimeResourcePolicies.Standard)),
+            "/api/v1/rpc/app/subscribe" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(subscriptionBody) },
             _ => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StreamContent(blockingBody),
@@ -829,6 +831,12 @@ public sealed class RuntimeClientTransportTests
         await transport.NegotiateAsync();
         Assert.Equal(["/api/handshake"], handler.Paths);
 
+        using var client = new RuntimeManagementClient(transport);
+        using var receiver = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var subscription = client.SubscribeAppRpcAsync(Invocation(JsonSerializer.SerializeToElement(true)), receiver.Token).GetAsyncEnumerator();
+        var next = subscription.MoveNextAsync().AsTask();
+        await subscriptionBody.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
         using var response = await transport.GetAsync(
             transport.CreateRequestUri("content"),
             HttpCompletionOption.ResponseHeadersRead);
@@ -840,7 +848,10 @@ public sealed class RuntimeClientTransportTests
 
         Assert.Same(read, completed);
         await Assert.ThrowsAsync<TimeoutException>(() => read);
-        Assert.Equal(["/api/handshake", "/api/v1/content"], handler.Paths);
+        Assert.False(next.IsCompleted);
+        receiver.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => next);
+        Assert.Equal(["/api/handshake", "/api/v1/rpc/app/subscribe", "/api/v1/content"], handler.Paths);
     }
 
     [Fact]

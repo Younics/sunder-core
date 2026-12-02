@@ -22,7 +22,7 @@ internal sealed record AppPolicyActivationPermit(string PermitId, RuntimePackage
 internal sealed record AppPolicyActivationRecord(Guid ActivationId, string State, IReadOnlyList<AppPolicyActivationPermit> Permits);
 
 internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths, RuntimeProtocolDescriptor protocol, IAppPolicySnapshotSource snapshots,
-    PackagePolicyAdmission admission, PackageLifecyclePolicyCache policies, IPolicyContinuousClock clock, TimeProvider time,
+    IPolicyContinuousClock clock, TimeProvider time,
     IAppPolicyProcessController processes, ILogger<AppProcessPolicySessions> logger,
     PackageSessionState? runtimeSessions = null, RuntimeRpcReadinessEvaluator? readiness = null) : BackgroundService
 {
@@ -144,15 +144,13 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
 
     private RuntimeAppPolicySessionStatus? ObserveActiveStatus(Session entry)
     {
-        // Fresh process identity and current package/platform security are the
-        // authority for proof, not provider readiness or a cached "active" reply.
-        // Those availability/retirement checks run in EnforceAsync. A healthy
+        // Provider availability and retirement are checked in EnforceAsync. A healthy
         // heartbeat must not queue behind publication, persistence or cleanup.
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var record = entry.Record;
             if (record.State != RuntimeAppPolicySessionStates.Active
-                || entry.Process?.Probe() != AppPolicyProcessState.Alive || LoadedDenial(record) is not null) return null;
+                || entry.Process?.Probe() != AppPolicyProcessState.Alive) return null;
             var status = Status(record);
             EnsureAvailable();
             if (ReferenceEquals(record, entry.Record)
@@ -169,7 +167,6 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         if (probe == AppPolicyProcessState.ExitProven) await RecordExitAsync(entry);
         else if (probe == AppPolicyProcessState.Unproven && entry.Record.Loaded.Count > 0)
             await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-        else if (LoadedDenial(entry.Record, out var deniedPackage) is { } denial) await RequestShutdownAsync(entry, denial, deniedPackage);
         return Status(entry.Record);
     }
 
@@ -177,24 +174,20 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     {
         if (request.SnapshotId is not { Length: 32 } id || snapshots.PolicySource(id) is not { } source
             || PackageUiSnapshotStore.PolicySubject(source) != request.Package) throw Required();
-        await admission.RequireAsync(source, token);
         await _gate.WaitAsync(token);
         try
         {
             var entry = Get(request.Session, peer);
             if (_sessions.Values.Any(value => NeedsExit(value.Record))) throw TerminationRequired();
-            await RequireLoadedAllowedAsync(entry);
             if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.Process?.Probe() != AppPolicyProcessState.Alive
                 || !ReferenceEquals(source, snapshots.PolicySource(id))) throw Required();
-            admission.Require(source);
             if (Volatile.Read(ref _publicationFences) > 0)
                 return new(false, RuntimeAppPackageLoadPermitResult.PublicationPending, null, request.Session, request.Package, null)
                 { AppActivationId = request.AppActivationId };
             ValidateTrackedRequest(request, source, entry);
             var development = source.Kind == PackageSourceKind.Dev;
-            var subject = new RegistryPackageVersionIdentity(request.Package.PackageId, request.Package.Version, request.Package.PackageContentIdentity);
             var developmentPlatforms = DevelopmentPolicyPlatforms(source);
-            var origin = LoadPolicyOrigin(source, subject, developmentPlatforms);
+            var origin = SourceOrigin(source);
             var requiredProviders = RuntimeRpcReadinessEvaluator.AppPredicates(source);
             var ownerOnly = RuntimeRpcReadinessEvaluator.AppOwnerOnlyContracts(source);
             var manifestHash = source.ContentIndex is null ? null : RuntimeRpcPackageMetadata.GetManifestSha256(source.ContentIndex);
@@ -211,7 +204,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             if (existing is null)
             {
                 if (entry.Record.Loaded.Count >= MaximumLoaded) throw Required();
-                var platforms = development ? developmentPlatforms : policies.PackageSubjects(origin!, subject).Platforms;
+                var platforms = development ? developmentPlatforms : PackagePolicyAdmission.Platforms(source.Manifest!);
                 var next = entry.Record with { Loaded = [.. entry.Record.Loaded, new(request.Package, origin, development, manifestHash, requiredProviders, ownerOnly, platforms)
                     { TrackedLiveness = request.AppActivationId.HasValue }] };
                 await PersistAsync(next);
@@ -225,13 +218,9 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
                 entry.Record = next;
             }
             var permitId = await RecordTrackedPermitAsync(entry, request);
-            // Recording may yield to a policy update or snapshot retirement. Keep the
-            // conservative loaded record, but never return an obsolete permission.
-            await RequireLoadedAllowedAsync(entry);
+            // Recording may yield to snapshot retirement. Never issue an obsolete permit.
             if (entry.Process?.Probe() != AppPolicyProcessState.Alive || !ReferenceEquals(source, snapshots.PolicySource(id))) throw Required();
-            admission.Require(source);
-            var lease = development ? developmentPlatforms.Length == 0 ? null : policies.PlatformLease(origin!, developmentPlatforms) : policies.PackageLease(origin!, subject);
-            return new(true, null, permitId, request.Session, request.Package, lease) { Development = development, AppActivationId = request.AppActivationId };
+            return new(true, null, permitId, request.Session, request.Package, null) { Development = development, AppActivationId = request.AppActivationId };
         }
         finally { _gate.Release(); }
     }
@@ -261,8 +250,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
                     await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessSupervisionRequired);
                 if (entry.Record.State == RuntimeAppPolicySessionStates.Active)
                 {
-                    if (LoadedDenial(entry.Record, out var deniedPackage) is { } denial) await RequestShutdownAsync(entry, denial, deniedPackage);
-                    else await RetireUnavailableActivationsAsync(entry);
+                    await RetireUnavailableActivationsAsync(entry);
                 }
                 if (!NeedsExit(entry.Record)) continue;
                 PolicyClockReading? now = null;
@@ -328,41 +316,8 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         DurableJsonDocument.Delete(PathFor(entry.Record.SessionId));
     }
     private static bool NeedsExit(AppPolicySessionFile record) => record.State is RuntimeAppPolicySessionStates.ShutdownRequested or RuntimeAppPolicySessionStates.TerminationRequired;
-    internal IReadOnlyList<PackagePolicySubjects> CapturePolicySubjects() => _sessions.Values.SelectMany(entry => entry.Record.Loaded)
-        .Where(loaded => loaded.RegistryOrigin is not null)
-        .Select(loaded => new PackagePolicySubjects(loaded.RegistryOrigin!,
-            loaded.Development ? [] : [new(loaded.Package.PackageId, loaded.Package.Version, loaded.Package.PackageContentIdentity)], loaded.Platforms)).ToArray();
-
-    private string? LoadedDenial(AppPolicySessionFile record) => LoadedDenial(record, out _);
-
-    private string? LoadedDenial(AppPolicySessionFile record, out string? deniedPackage)
-    {
-        deniedPackage = null;
-        foreach (var loaded in record.Loaded)
-        {
-            if (!loaded.Development)
-            {
-                try { policies.RequireActivation(loaded.RegistryOrigin!, new(loaded.Package.PackageId, loaded.Package.Version, loaded.Package.PackageContentIdentity)); }
-                catch (PackagePolicyDeniedException error) { deniedPackage = loaded.Package.PackageId; return error.Code; }
-            }
-            else if (loaded.Platforms.Count > 0)
-            {
-                try { policies.RequirePlatformActivation(loaded.RegistryOrigin!, loaded.Platforms); }
-                catch (PackagePolicyDeniedException error) { deniedPackage = loaded.Package.PackageId; return error.Code; }
-            }
-            // Provider liveness is availability, not permission to keep this OS
-            // process alive. Exact affected activations are fenced/retired separately;
-            // durable package/platform security denial still requires containment.
-        }
-        return null;
-    }
-
-    private async Task RequireLoadedAllowedAsync(Session entry)
-    {
-        if (LoadedDenial(entry.Record, out var deniedPackage) is not { } denial) return;
-        await RequestShutdownAsync(entry, denial, deniedPackage);
-        throw TerminationRequired();
-    }
+    internal IReadOnlyList<RuntimePackagePolicySubject> GetLoadedPackages() =>
+        _sessions.Values.SelectMany(entry => entry.Record.Loaded).Select(loaded => loaded.Package).Distinct().ToArray();
 
     internal void RequireLoaded(AppPolicyPeer peer, RuntimePackageSource source)
     {
@@ -370,7 +325,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         var entry = _sessions.Values.SingleOrDefault(value => PeerMatches(value.Record.Peer, peer));
         if (entry is null) throw Required();
         var record = entry.Record;
-        if (record.State != RuntimeAppPolicySessionStates.Active || LoadedDenial(record) is not null) throw TerminationRequired();
+        if (record.State != RuntimeAppPolicySessionStates.Active) throw TerminationRequired();
         if (entry.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
         var package = PackageUiSnapshotStore.PolicySubject(source) ?? throw Required();
         var loaded = record.Loaded.SingleOrDefault(value => value.Package == package) ?? throw Required();
@@ -382,21 +337,16 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         => PackageUiSnapshotStore.PolicySubject(source) == loaded.Package
             && (source.Kind == PackageSourceKind.Dev) == loaded.Development
             && loaded.ManifestSha256 == (source.ContentIndex is null ? null : RuntimeRpcPackageMetadata.GetManifestSha256(source.ContentIndex))
-            && loaded.RegistryOrigin == LoadPolicyOrigin(source,
-                new(loaded.Package.PackageId, loaded.Package.Version, loaded.Package.PackageContentIdentity), DevelopmentPolicyPlatforms(source));
+            && loaded.RegistryOrigin == SourceOrigin(source);
 
     private static RegistryPlatformCatalogIdentity[] DevelopmentPolicyPlatforms(RuntimePackageSource source)
         => source.Kind == PackageSourceKind.Dev && source.DevelopmentImports is not { IsLocal: true } && source.Manifest is { } manifest
             ? DevelopmentImportAuthorityStore.Platforms(manifest) : [];
 
-    private string? LoadPolicyOrigin(RuntimePackageSource source, RegistryPackageVersionIdentity subject, RegistryPlatformCatalogIdentity[] developmentPlatforms)
+    private static string? SourceOrigin(RuntimePackageSource source)
     {
-        if (source.Kind == PackageSourceKind.Dev && developmentPlatforms.Length == 0) return null;
-        var origin = source.Kind == PackageSourceKind.Dev ? source.DevelopmentImports?.RegistryOrigin
-            : source.RegistryPolicyOrigin ?? policies.FindPackageOrigin(subject);
-        // Install provenance uses a base URI. Permit issuance, durable recovery
-        // and subsequent caller checks must compare the same HTTPS authority.
-        return RegistryActivePolicyClient.Origin(origin ?? throw Required());
+        var origin = source.Kind == PackageSourceKind.Dev ? source.DevelopmentImports?.RegistryOrigin : source.RegistryPolicyOrigin;
+        return origin is null ? null : RegistryActivePolicyClient.Origin(origin);
     }
     private bool PredicatesSatisfied(string version, bool development, string? manifestHash, IReadOnlyList<RuntimeRequiredProviderPredicate> predicates, IReadOnlyList<string> ownerOnly)
         => predicates.Count == 0 || readiness is not null && runtimeSessions is not null
@@ -433,7 +383,6 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         foreach (var loaded in record.Loaded)
         {
             if (!RegistryActivePolicyClient.Hash(loaded.Package.PackageContentIdentity)
-                || (!loaded.Development || loaded.Platforms.Count > 0) && loaded.RegistryOrigin is null
                 || loaded.RegistryOrigin is not null && loaded.RegistryOrigin != RegistryActivePolicyClient.Origin(loaded.RegistryOrigin)
                 || loaded.Platforms.Count > RegistryPolicyLimits.MaximumPlatformSubjects
                 || loaded.Platforms.Any(platform => platform.AuthorityId != "sunder.core" || !Sunder.Sdk.Packaging.SemanticVersion.TryParse(platform.ReleaseVersion, out _) || !RegistryActivePolicyClient.Hash(platform.CatalogSha256))

@@ -47,8 +47,6 @@ internal sealed class PackageStoreRecovery(
                     PackageStoreFileSystem.TryDeleteDirectory(pending.TransactionDirectory);
                     continue;
                 }
-                // Package rollback cannot compensate an already observed policy denial.
-                await transactions.RestorePackagePolicyEvidenceAsync(pending.Journal);
                 await RecoverTransactionAsync(pending.Journal, pending.JournalPath);
             }
 
@@ -141,7 +139,6 @@ internal sealed class PackageStoreRecovery(
     {
         if (journal.CutoverPhase == PackageStoreCutoverPhase.Completed)
         {
-            await transactions.ReconcileRuntimePolicyAsync(journal).ConfigureAwait(false);
             if (journal.Phase != PackageStoreTransactionPhase.Completed)
             {
                 journal = await transactions.CleanupCommittedAsync(journal, journalPath);
@@ -183,7 +180,6 @@ internal sealed class PackageStoreRecovery(
                 };
                 await PackageStoreTransactionManager.WriteJournalAsync(journalPath, journal);
             }
-            await transactions.ReconcileRuntimePolicyAsync(journal).ConfigureAwait(false);
             if (journal.Phase != PackageStoreTransactionPhase.Completed)
             {
                 journal = await transactions.CleanupCommittedAsync(journal, journalPath);

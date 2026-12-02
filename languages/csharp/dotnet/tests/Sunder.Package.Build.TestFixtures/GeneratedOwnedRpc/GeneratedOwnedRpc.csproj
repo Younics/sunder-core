@@ -17,7 +17,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="App\**\*.cs" />
-    <Compile Include="..\ImplementationFirstRpc\Program.cs" Link="Program.cs" />
     <ProjectReference Include="..\..\..\packages\Sunder.Sdk.Worker\Sunder.Sdk.Worker.csproj" />
     <!-- Composition owns the App build. Its SDK prerequisite participates in the
          ordinary graph, while the App project itself is restored without a second writer. -->

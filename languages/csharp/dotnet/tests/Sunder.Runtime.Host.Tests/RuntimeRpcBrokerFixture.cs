@@ -35,7 +35,7 @@ internal static class RuntimeRpcBrokerFixture
             value._permissions = new(value.Policy.Paths);
             value._content = new(value.Policy.Paths);
             var protocol = new RuntimeProtocolDescriptor();
-            value.Policies = new(value.Policy.Paths, protocol, new RequiredProviderSnapshots(value._source), new(value.Policy.Cache), value.Policy.Cache,
+            value.Policies = new(value.Policy.Paths, protocol, new RequiredProviderSnapshots(value._source),
                 value.Policy.Clock, value.Policy.Time, process ?? new RequiredProviderProcess(), NullLogger<AppProcessPolicySessions>.Instance, value.Raw.Owner.State, new(value._permissions));
             var identity = new RuntimeAppProcessIdentity(123, "birth", new('a', 64), "test", Guid.NewGuid(), protocol.RuntimeInstanceId);
             var session = await value.Policies.OpenAsync(new(identity), value.Peer, default);
@@ -124,8 +124,7 @@ internal static class RuntimeRpcBrokerFixture
         public RpcFixture(
             RuntimeRpcPolicyOptions? policy = null,
             TimeProvider? timeProvider = null,
-            RuntimeTransportPolicyOptions? transportPolicy = null,
-            PackagePolicyAdmission? packagePolicy = null)
+            RuntimeTransportPolicyOptions? transportPolicy = null)
         {
             Directory.CreateDirectory(_root);
             timeProvider ??= TimeProvider.System;
@@ -153,8 +152,7 @@ internal static class RuntimeRpcBrokerFixture
                 CancellationToken.None,
                 AppSessions,
                 _transfers,
-                transportPolicy,
-                packagePolicy);
+                transportPolicy);
         }
 
         public RuntimeRpcCatalog Catalog { get; }

@@ -9,14 +9,11 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class DevelopmentWorkerContentIdentityTests
 {
     [Fact]
-    public async Task AppOnlyContinuationKeepsExactPlatformPolicyAndCannotAuthorizeRevokedRecoveryBytes()
+    public void AppOnlyContinuationKeepsExactPlatformImportAndDistinctAppContent()
     {
         // This boundary case covers Registry-backed imports separately from the
         // real-process retention fixture's locally owned contract.
-        using var policy = new ActivePolicyTestContext();
         var platform = ActivePolicyTestContext.Platform;
-        await policy.RefreshAsync(packages: [], platforms: [platform]);
-        var admission = new PackagePolicyAdmission(policy.Cache);
         var index = new SunderPackageContentIndex(1, [new(SunderPackageFormat.ManifestPath, new('a', 64), 10),
             new("payload/app/shared/assets/view.axaml", new('b', 64), 20)]);
         var source = new RuntimePackageSource("package", PackageSourceKind.Dev, "/dev/package", ContentIdentity: new('c', 64),
@@ -48,24 +45,9 @@ public sealed class DevelopmentWorkerContentIdentityTests
             latest = source with { ContentIdentity = ActivePolicyTestContext.Hash("content-" + revision), ContentIndex = changedIndex };
             Assert.Equal(AppActivationFingerprint.Create(Guid.Empty, "package", [source], states, developmentWorkerContinuation: true),
                 AppActivationFingerprint.Create(Guid.Empty, "package", [latest], states, developmentWorkerContinuation: true));
-            var subjects = Assert.Single(admission.Subjects(latest));
-            Assert.Equal(ActivePolicyTestContext.Origin, subjects.Origin);
-            Assert.Empty(subjects.Packages);
-            Assert.Equal(platform, Assert.Single(subjects.Platforms));
-            admission.Require(latest);
+            Assert.Equal(platform, Assert.Single(DevelopmentImportAuthorityStore.Platforms(latest.Manifest!)));
         }
-        admission.Require(source);
         Assert.NotEqual(PackageUiSnapshotStore.PolicySubject(source), PackageUiSnapshotStore.PolicySubject(latest));
-
-        policy.Response = request => ActivePolicyTestContext.Allowed(request, revision: 2) with
-        {
-            PlatformCatalogs = request.PlatformCatalogs.Select(value => new RegistryPlatformPolicyDecision(value, "Revoked", "Denied",
-                PackagePolicyErrorCodes.ContractAuthorityRevoked, ActivePolicyTestContext.ObservedAt)).ToArray(),
-        };
-        await policy.RefreshAsync(packages: [], platforms: [platform]);
-        foreach (var checkedSource in new[] { source, latest })
-            Assert.Equal(PackagePolicyErrorCodes.ContractAuthorityRevoked,
-                Assert.Throws<PackagePolicyDeniedException>(() => admission.Require(checkedSource)).Code);
     }
 
     [Theory]

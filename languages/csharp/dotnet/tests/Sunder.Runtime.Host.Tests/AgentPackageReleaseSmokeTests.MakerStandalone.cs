@@ -26,7 +26,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
         var paths = new RuntimePackagePaths(root.GetPath("runtime"));
         var logger = new ReleaseSmokeLogger();
         var policy = new PackageLifecyclePolicyCache(paths, new MutablePolicyClock());
-        var imports = new DevelopmentImportAuthorityStore(paths, policy);
+        var imports = new DevelopmentImportAuthorityStore(paths);
         // Local API evidence is required even when the corresponding package is
         // optional and absent. No Registry client or fallback is available here.
         var preparation = new DevelopmentImportAuthorityPreparation(null!, imports, null!, policy, TimeProvider.System);

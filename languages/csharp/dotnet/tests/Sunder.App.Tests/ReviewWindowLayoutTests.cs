@@ -24,7 +24,7 @@ public sealed class ReviewWindowLayoutTests
                 var file = new string('x', 85) + ".sunderpkg";
                 var digest = new string('c', 64);
                 var archive = LocalPackageInstallConsentViewModel.Valid(file, LocalPackageInstallConsentViewModelTests.SampleArchive(), digest, 2048);
-                await CheckReview(new LocalPackageInstallConsentWindow(archive), "Approve & Install", "valid");
+                await CheckReview(new LocalPackageInstallConsentWindow(archive), "Trust and install this build", "valid");
                 await CheckReview(new LocalPackageInstallConsentWindow(LocalPackageInstallConsentViewModel.Invalid(file, ["Manifest digest mismatch."])), null, "invalid");
                 await CheckReview(new RuntimeConfirmationWindow(RuntimeConfirmationViewModel.Install(RuntimeManagementTestClient.InstallPlan())), "Download & Install Runtime", "install");
                 var dependent = "sample." + new string('d', 90);

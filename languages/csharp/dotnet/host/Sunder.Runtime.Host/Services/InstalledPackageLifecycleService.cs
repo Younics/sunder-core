@@ -29,7 +29,6 @@ internal sealed partial class InstalledPackageLifecycleService
     private readonly TimeProvider _timeProvider;
     private readonly RuntimeRpcCatalog? _rpcCatalog;
     private readonly LocalExecutionRuntimeBindingResolver? _localRuntimeBindings;
-    private readonly InstalledPackagePolicyCoordinator? _packagePolicies;
     private readonly PackageRuntimePrerequisiteService? _runtimePrerequisites;
     private readonly ExecutionRuntimeActivationUpdates? _runtimeActivationUpdates;
     private readonly AppProcessPolicySessions? _appPolicies;
@@ -50,7 +49,6 @@ internal sealed partial class InstalledPackageLifecycleService
         TimeProvider? timeProvider = null,
         RuntimeRpcCatalog? rpcCatalog = null,
         LocalExecutionRuntimeBindingResolver? localRuntimeBindings = null,
-        InstalledPackagePolicyCoordinator? packagePolicies = null,
         PackageRuntimePrerequisiteService? runtimePrerequisites = null,
         ExecutionRuntimeActivationUpdates? runtimeActivationUpdates = null,
         AppProcessPolicySessions? appPolicies = null)
@@ -68,7 +66,6 @@ internal sealed partial class InstalledPackageLifecycleService
         _timeProvider = timeProvider ?? TimeProvider.System;
         _rpcCatalog = rpcCatalog;
         _localRuntimeBindings = localRuntimeBindings;
-        _packagePolicies = packagePolicies;
         _runtimePrerequisites = runtimePrerequisites;
         _runtimeActivationUpdates = runtimeActivationUpdates;
         _appPolicies = appPolicies;
@@ -78,14 +75,13 @@ internal sealed partial class InstalledPackageLifecycleService
     {
         await using var operation = await _gate.EnterAsync(cancellationToken);
         await _storeCoordinator.InitializeAsync(operation.CancellationToken);
-        if (_packagePolicies is not null) await _packagePolicies.ReconcileUnderOperationGateAsync(operation.CancellationToken);
     }
 
     internal RuntimePackageStamp Stamp => _sessions.Stamp;
 
     public async Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledAsync(CancellationToken cancellationToken = default)
         => (await _installedPackages.ListAsync(cancellationToken))
-            .Select(package => _installedPackages.ToDescriptor(_packagePolicies?.ProjectCurrent(package) ?? package))
+            .Select(_installedPackages.ToDescriptor)
             .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -307,47 +303,6 @@ internal sealed partial class InstalledPackageLifecycleService
     public async Task<PackageLifecycleOperationResult> LoadInstalledPackagesAsync(CancellationToken cancellationToken = default)
         => await LoadPackagesAsync(preserveDevelopmentOverlays: false, cancellationToken);
 
-    internal async Task RecoverClockBlockedPackagesUnderGateAsync(IReadOnlyList<InstalledPackageRecord> installed, CancellationToken token)
-    {
-        var generation = _sessions.Generation;
-        var previous = _sessions.State.GetSessionPackages();
-        var waiting = previous.Where(package => package is
-            {
-                IsEnabled: true, Readiness: PackageReadinessState.Failed,
-                FailureOrigin: PackageFailureOrigin.RuntimeActivation, LastError: PackagePolicyErrorCodes.PolicyClockInvalid,
-            }).Select(package => package.PackageId).ToHashSet(StringComparer.Ordinal);
-        if (!installed.Any(package => waiting.Contains(package.PackageId) && package.IsEnabled
-                && package.Policy is { ErrorCode: not PackagePolicyErrorCodes.PolicyClockInvalid }))
-            return;
-
-        // Run the ordinary loader/admission for the waiting packages. Leave
-        // user-disabled packages and unrelated fault states out of activation.
-        var include = new HashSet<string>(waiting, StringComparer.Ordinal);
-        include.UnionWith(_sessions.State.GetActivePackageSources().Select(source => source.PackageId));
-        include.UnionWith(installed.Where(package => package.Policy is { IsBlocked: true }).Select(package => package.PackageId));
-        var sources = _sessions.Sources.Snapshot();
-        var candidate = await _reconciler.LoadMergedSessionAsync(
-            installed.Where(package => include.Contains(package.PackageId)).ToArray(),
-            sources.ActiveDevOverlays.Where(overlay => include.Contains(overlay.PackageId)).ToArray(),
-            generation, cancellationToken: token);
-        if (candidate.Session is null || candidate.Errors.Count > 0)
-        {
-            if (candidate.Session is not null) await candidate.Session.DisposeAsync();
-            _logger.LogWarning("Could not reactivate packages after policy refresh: {Errors}", string.Join(" | ", candidate.Errors));
-            return;
-        }
-
-        if (!candidate.Session.GetSessionPackages().Any(package => waiting.Contains(package.PackageId)
-                && package.LastError != PackagePolicyErrorCodes.PolicyClockInvalid))
-        {
-            await candidate.Session.DisposeAsync();
-            return;
-        }
-        candidate.Session.PreserveUnavailablePackages(previous.Where(package => !include.Contains(package.PackageId)));
-        await _publisher.PublishAsync(candidate.Session, sources, candidate.Warnings, candidate.Errors, generation, token,
-            retainWorkersExcept: []);
-    }
-
     private async Task<PackageLifecycleOperationResult> LoadPackagesAsync(
         bool preserveDevelopmentOverlays,
         CancellationToken cancellationToken)
@@ -374,7 +329,6 @@ internal sealed partial class InstalledPackageLifecycleService
         bool failOnLoadErrors,
         CancellationToken operationToken)
     {
-        if (_packagePolicies is not null) await _packagePolicies.ReconcileUnderOperationGateAsync(operationToken);
         var baseGeneration = _sessions.Generation;
         var currentPackages = _sessions.State.GetActivePackages();
         var sources = _sessions.Sources.Snapshot();

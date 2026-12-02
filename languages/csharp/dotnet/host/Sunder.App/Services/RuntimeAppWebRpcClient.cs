@@ -72,7 +72,7 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
     {
         ThrowIfDisposed();
         var result = await ReadRuntimeAsync(management.OpenAppRpcCallScopeAsync(
-            new RuntimeRpcAppCallScopeOpenRequest(sessionId, options?.DeadlineUtc),
+            new RuntimeRpcAppCallScopeOpenRequest(sessionId, options?.DeadlineUtc) { ReceiverOwned = options?.ReceiverOwnedScope == true },
             cancellationToken)).ConfigureAwait(false);
         ThrowIfError(result.Error);
         var descriptor = result.Scope

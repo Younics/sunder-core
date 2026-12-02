@@ -664,7 +664,6 @@ public sealed partial class DevPackageOwnerLeaseTests
         RuntimeOperationGate? operationGate = null,
         RuntimePackageRecoveryQueue? recoveryQueue = null,
         IExecutionRuntimeLaunchResolver? executionRuntimeLaunchResolver = null,
-        PackagePolicyAdmission? packagePolicy = null,
         Func<PackageSessionState, RuntimeProtocolDescriptor, PackageUiSnapshotStore, RuntimeRpcReadinessEvaluator, AppProcessPolicySessions>? appPolicyFactory = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-dev-owner-tests", Guid.NewGuid().ToString("N"));
@@ -682,7 +681,6 @@ public sealed partial class DevPackageOwnerLeaseTests
             timeProvider: timeProvider,
             executionRuntimeLaunchResolver: executionRuntimeLaunchResolver,
             recoveryQueue: recoveryQueue,
-            packagePolicy: packagePolicy,
             appPolicyFactory: appPolicyFactory);
         host.MarkBootstrapReady();
         return new TestFixture(paths, store, host);

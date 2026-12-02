@@ -50,7 +50,7 @@ internal static partial class SunderRpcCSharpServiceApiEmitter
             .Append("            ").Append(stream ? trackCancellation + "(" + providerRetirement + ");" : operationCancellation + " = " + providerRetirement + ";").AppendLine()
             .Append("            await using var ").Append(marshal).Append(" = await this.__lifetime.CreateCallAsync(").Append(provider).Append(", ").Append(caller)
             .Append(", ").Append(stream ? enumeration : "default").Append(", ").Append(providerRetirement).Append(", ")
-            .Append(method.TimeoutSeconds).AppendLine(").ConfigureAwait(false);")
+            .Append(method.TimeoutSeconds).Append(stream ? ", subscription: true" : "").AppendLine(").ConfigureAwait(false);")
             .Append("            __Configure(").Append(marshal).AppendLine(");")
             .Append("            using var ").Append(participants).Append(" = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(").Append(token).Append(", ").Append(marshal).AppendLine(".CancellationToken);")
             .Append("            ").Append(token).Append(" = ").Append(participants).AppendLine(".Token;")

@@ -27,7 +27,7 @@ internal static partial class SunderRpcCSharpImportPrepass
             .AppendLine(shape.Stream ? "            trackCancellation(selectedRetirement);" : "            __operationCancellation = selectedRetirement;")
             .Append("            await using var __marshal = await __lifetime.CreateCallAsync(provider, cancellationToken")
             .Append(shape.Stream ? ", enumerationCancellation" : ", default").Append(", selectedRetirement, ")
-            .Append(MethodTimeout(contract, service.ServiceId, method.MethodId)).AppendLine(").ConfigureAwait(false);")
+            .Append(MethodTimeout(contract, service.ServiceId, method.MethodId)).Append(shape.Stream ? ", subscription: true" : "").AppendLine(").ConfigureAwait(false);")
             .AppendLine("            __Configure(__marshal);")
             .AppendLine("            using var __participants = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(token, __marshal.CancellationToken);")
             .AppendLine("            token = __participants.Token;")

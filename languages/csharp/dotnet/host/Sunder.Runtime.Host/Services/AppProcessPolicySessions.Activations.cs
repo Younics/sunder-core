@@ -120,7 +120,6 @@ internal sealed partial class AppProcessPolicySessions
         try
         {
             entry = Get(request.Session, peer);
-            await RequireLoadedAllowedAsync(entry);
             if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
             var activation = entry.Record.Activations.SingleOrDefault(value => value.ActivationId == request.AppActivationId);
             if (activation is null || !activation.Permits.Any(value => value.PermitId == request.LoadPermitId)) throw Required();
@@ -143,7 +142,6 @@ internal sealed partial class AppProcessPolicySessions
         try
         {
             if (!ReferenceEquals(entry, Get(request.Session, peer))) throw Required();
-            await RequireLoadedAllowedAsync(entry);
             if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
             var next = entry.Record with { Activations = entry.Record.Activations.Select(value => value.ActivationId == request.AppActivationId ? value with { State = "retired" } : value).ToArray() };
             await PersistAsync(next);
@@ -198,7 +196,6 @@ internal sealed partial class AppProcessPolicySessions
         {
             foreach (var entry in _sessions.Values)
             {
-                await RequireLoadedAllowedAsync(entry);
                 var missing = entry.Record.Loaded.Where(loaded => HasLiveObligation(entry.Record, loaded) && !ObligationSatisfied(candidate, loaded)).ToArray();
                 if (missing.Length > 0) throw new RuntimeRequiredProviderException(Sunder.Registry.Contracts.RpcReadinessErrorCodes.RequiredProviderUnsatisfied,
                     missing.Select(value => value.Package.PackageId).Distinct().ToArray(), missing.SelectMany(value => value.RequiredProviders).ToArray());

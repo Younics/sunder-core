@@ -59,11 +59,16 @@ internal static class PackageCompatibilityAuthority
             var manifest = source.Manifest ?? throw new InvalidDataException("Compatibility graph source lacks a manifest.");
             PackageManifestAdmissionPolicy.EnsureSupported(manifest);
             if (!NeedsEvidence(manifest)) continue;
-            var development = source.Kind == PackageSourceKind.Dev ? source.DevelopmentImports ?? throw Required(source.PackageId) : null;
+            var development = source.DevelopmentImports;
+            if (source.Kind == PackageSourceKind.Dev && development is null) throw Required(source.PackageId);
             var evidence = development is null ? source.Compatibility ?? throw Required(source.PackageId) : null;
             if (development is not null)
+            {
                 Require(development.PackageId == source.PackageId && development.Version == manifest.Version && source.ContentIndex is not null
-                    && development.ManifestSha256 == RuntimeRpcPackageMetadata.GetManifestSha256(source.ContentIndex), "Development evidence names a different manifest.");
+                    && development.ManifestSha256 == RuntimeRpcPackageMetadata.GetManifestSha256(source.ContentIndex), "Local import evidence names a different manifest.");
+                if (source.Kind == PackageSourceKind.Installed)
+                    DevelopmentImportAuthorityStore.Validate(development, manifest, development.ManifestSha256);
+            }
             else
             {
                 var expected = new RegistryPackageVersionIdentity(source.PackageId, manifest.Version!, source.RegistryPolicyContentIdentity ?? source.ContentIdentity!);
@@ -153,7 +158,7 @@ internal static class PackageCompatibilityAuthority
 
     private static bool Omitted(RuntimePackageSource source, string packageId)
     {
-        if (source.Kind == PackageSourceKind.Dev) return source.DevelopmentOmittedPackages.Contains(packageId, StringComparer.Ordinal);
+        if (source.DevelopmentImports is not null) return source.DevelopmentOmittedPackages.Contains(packageId, StringComparer.Ordinal);
         var evidence = source.Compatibility;
         if (evidence is null) return false;
         var omitted = evidence.Resolution.OptionalPackages.Where(value => value.ConsumerPackageId == source.PackageId && value.Disposition == "omitted")
@@ -189,12 +194,17 @@ internal static class PackageCompatibilityAuthority
             var source = package.Source;
             if (source.Kind != PackageSourceKind.Dev || source.Manifest is null || !NeedsEvidence(source.Manifest)) return package;
             _ = source.DevelopmentImports ?? throw Required(source.PackageId);
-            var omitted = (source.Manifest.DependsOn ?? []).Where(dependency => dependency.Presence == "optional"
-                    && !SatisfiesDevelopmentDependency(source, dependency, graph)).Select(value => value.PackageId!).Order(StringComparer.Ordinal).ToArray();
-            source = source with { DevelopmentOmittedPackages = Array.AsReadOnly(omitted) };
-            source = source with { Dependencies = EffectiveDependencies(source) };
+            source = ResolveLocalDependencies(source, graph);
             return package with { Source = source, Dependencies = source.PackageDependencies };
         }).ToArray();
+    }
+
+    internal static RuntimePackageSource ResolveLocalDependencies(RuntimePackageSource source, IReadOnlyDictionary<string, RuntimePackageSource> graph)
+    {
+        var omitted = (source.Manifest!.DependsOn ?? []).Where(dependency => dependency.Presence == "optional"
+            && !SatisfiesDevelopmentDependency(source, dependency, graph)).Select(value => value.PackageId!).Order(StringComparer.Ordinal).ToArray();
+        source = source with { DevelopmentOmittedPackages = Array.AsReadOnly(omitted) };
+        return source with { Dependencies = EffectiveDependencies(source) };
     }
 
     private static bool SatisfiesDevelopmentDependency(RuntimePackageSource source, SunderPackageDependencyManifest dependency,
@@ -284,7 +294,7 @@ internal static class PackageCompatibilityAuthority
 
     internal static bool DevelopmentUseEnabled(RuntimePackageSource source, string role, string contractId, string version)
     {
-        if (source.Kind != PackageSourceKind.Dev && source.Compatibility is null) return true;
+        if (source.DevelopmentImports is null && source.Compatibility is null) return true;
         var selections = (source.Manifest?.PackageApiImports ?? []).OfType<SunderPackageApiImportManifest>()
             .Where(value => (value.UseRefs ?? []).Any(reference => reference?.Role == role && reference.ContractId == contractId && reference.ContractVersion == version)).ToArray();
         return selections.Length == 0 || selections.Any(value => !Omitted(source, value.PackageId!));

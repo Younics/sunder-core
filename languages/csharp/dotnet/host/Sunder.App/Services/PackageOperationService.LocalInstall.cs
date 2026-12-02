@@ -25,7 +25,19 @@ internal sealed partial class PackageOperationService
             // cancellation before the package delegate ever runs. Page closure is not its owner.
             retained = await PackageUploadRetentionSession.AcquireAsync(client, upload, _lifetimeToken, _uploadRetentionClock).ConfigureAwait(false);
             using var reviewLifetime = CancellationTokenSource.CreateLinkedTokenSource(preparation.Token, retained.Token);
-            var request = new PackageStoreStageRequest([new(PackageStoreMutationKind.Install, UploadId: upload.UploadId) { UploadRetention = retained.Handle }]);
+            var installed = await client.GetInstalledPackagesAsync(reviewLifetime.Token).ConfigureAwait(false);
+            var existing = installed.SingleOrDefault(package => package.PackageId == review.PackageId);
+            var mutation = existing is null
+                ? new PackageStoreMutationRequest(PackageStoreMutationKind.Install, UploadId: upload.UploadId)
+                : new PackageStoreMutationRequest(PackageStoreMutationKind.Upgrade, existing.PackageId, upload.UploadId, Reinstall: true);
+            var consent = selection.CapabilityConsent;
+            if (consent is not null && existing?.GrantedSensitiveCapabilities.Count > 0)
+            {
+                var added = consent.Capabilities.Except(existing.GrantedSensitiveCapabilities, StringComparer.Ordinal).ToArray();
+                consent = added.Length == 0 ? null : new(consent.PackageId, consent.PackageVersion, consent.ManifestSha256, added);
+            }
+            mutation = mutation with { UploadRetention = retained.Handle };
+            var request = new PackageStoreStageRequest([mutation]);
             var source = new RuntimePackageRuntimePrerequisiteRequest(Local: request);
             var preview = await client.PreviewPackageRuntimePrerequisitesAsync(source, reviewLifetime.Token).ConfigureAwait(false);
             RegistryPackageInstallService.ValidateRuntimePreview(preview);
@@ -50,7 +62,7 @@ internal sealed partial class PackageOperationService
                     var current = await Refresh(context.CancellationToken).ConfigureAwait(false);
                     approval.Validate(current, requireReady: true);
                     await retained.PrepareForConsumptionAsync(context.CancellationToken).ConfigureAwait(false);
-                    var approved = new PackageStoreStageRequest(request.Mutations.Select(mutation => mutation with { CapabilityConsent = selection.CapabilityConsent }).ToArray())
+                    var approved = new PackageStoreStageRequest([mutation with { CapabilityConsent = consent }])
                     { RuntimePrerequisiteExpectation = new(current.SourceFingerprint, current.Rid) };
                     context.ReportIndeterminate("Installing package…");
                     var result = await StageCommitPackageStoreAsync(client, approved, context.CancellationToken).ConfigureAwait(false);

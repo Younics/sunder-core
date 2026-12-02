@@ -243,7 +243,8 @@ internal static class RuntimeRpcCallAcquisitionPolicy
         RuntimeRpcCallerScopeState? scope,
         TimeProvider timeProvider,
         bool targetSupportsExtendedDeadline,
-        string? callSite = null)
+        string? callSite = null,
+        bool subscription = false)
     {
         var parent = RuntimeRpcCallFrameCalculator.Merge(currentFrame, scope?.ParentFrame);
         var depth = (long)(parent?.Depth ?? 0) + 1;
@@ -266,7 +267,8 @@ internal static class RuntimeRpcCallAcquisitionPolicy
             parent,
             now,
             targetSupportsExtendedDeadline,
-            scope?.DeadlineUtc);
+            scope?.DeadlineUtc,
+            subscription);
         if (deadline <= now)
         {
             return new RuntimeRpcCallFrameAcquisitionResult(null, now, DeadlineExceeded());

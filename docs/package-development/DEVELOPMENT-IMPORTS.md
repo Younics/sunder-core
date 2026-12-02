@@ -111,13 +111,10 @@ Installing a .NET/Node execution runtime does not prepare package imports. A
 `package.policy-required` import error is resolved by rebuilding with the current local
 tooling or running `prepare-imports` with the exact selected inputs.
 
-Registry-backed platform activation also needs a valid retained continuous-clock policy lease. The
-Runtime's existing policy synchronizer refreshes those leases independently of loading.
-Expiry, discontinuity or Registry catalog revocation can block an offline
-load even when the original receipt remains intact. Loaded App platform obligations
-remain enforced until whole-process exit is proven, including after source removal.
-Local catalog evidence has no Registry lease or Registry expiry. Installed packages
-and execution-runtime artifacts retain their own provenance and lifecycle checks.
+Distribution policy applies when acquiring Registry inputs. Loading a verified
+import after a reboot or offline uses the retained inventory and exact catalog
+bytes. The Host still checks package compatibility, permissions, and activation
+identity. A local catalog or disk install does not confer Registry publication rights.
 
 ## Dependencies And Readiness
 

@@ -26,8 +26,10 @@ public sealed class SunderRpcResourceLifetime : IDisposable, IAsyncDisposable
     public SunderRpcResourceLifetime(SunderRpcServiceBindingLifetime serviceBindings)
         => _serviceBindings = serviceBindings ?? throw new ArgumentNullException(nameof(serviceBindings));
 
-    /// <summary>Creates and owns a bounded call scope, registering request content only for the exact target.</summary>
+    /// <summary>Owns generated call resources and registers request content only for the exact target.</summary>
     /// <remarks>
+    /// Generated unary methods pass call options to request the Host's bounded deadline. Without options
+    /// a subscription follows the receiver's lifetime, subject to any inherited deadline.
     /// Dispose the returned context at operation completion. Received content retains shared leases until
     /// disposed; cancellation, the scope deadline and disposal of this lifetime revoke them earlier.
     /// Pass the original method and enumeration tokens separately. Their link to this DI lifetime is
@@ -59,7 +61,7 @@ public sealed class SunderRpcResourceLifetime : IDisposable, IAsyncDisposable
         try
         {
             SunderRpcDispatchEvidence.ThrowIfCancelled(cancellation.Token, creation);
-            scope = await client.CreateCallScopeAsync(options, cancellation.Token).ConfigureAwait(false);
+            scope = await client.CreateCallScopeAsync(options ?? new() { ReceiverOwnedScope = true }, cancellation.Token).ConfigureAwait(false);
             SunderRpcDispatchEvidence.ThrowIfCancelled(cancellation.Token, creation);
             owner = new(scope, scope.DeadlineUtc, cancellation, Remove);
             lock (_gate)
@@ -151,7 +153,8 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
     private readonly ISunderRpcCallScope? _scope;
     private readonly CancellationTokenSource _cancellation;
     private readonly Action<SunderRpcResourceOwner> _removed;
-    private readonly Timer _deadline;
+    private readonly TimeProvider _time;
+    private ITimer? _deadline;
     private readonly DateTimeOffset _deadlineUtc;
     private CancellationTokenRegistration _registration;
     private readonly Dictionary<SunderRpcServiceBinding, CancellationTokenRegistration> _participants = [];
@@ -159,14 +162,14 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
     private Task? _dispose;
 
     internal SunderRpcResourceOwner(ISunderRpcCallScope? scope, DateTimeOffset deadline,
-        CancellationTokenSource cancellation, Action<SunderRpcResourceOwner> removed)
+        CancellationTokenSource cancellation, Action<SunderRpcResourceOwner> removed, TimeProvider? time = null)
     {
         _scope = scope;
         _cancellation = cancellation;
         _removed = removed;
         Token = cancellation.Token;
         _deadlineUtc = deadline;
-        _deadline = new Timer(_ => Expire(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _time = time ?? TimeProvider.System;
     }
 
     internal CancellationToken Token { get; }
@@ -203,10 +206,12 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
             if (_dispose is null)
             {
                 _registration = registration;
-                var remaining = _deadlineUtc - DateTimeOffset.UtcNow;
+                if (_deadlineUtc == DateTimeOffset.MaxValue) return;
+                var remaining = _deadlineUtc - _time.GetUtcNow();
                 // Host call deadlines are bounded; cap exceptionally distant clocks without overflowing Timer.
-                _deadline.Change(remaining <= TimeSpan.Zero ? TimeSpan.Zero
-                    : TimeSpan.FromMilliseconds(Math.Min(remaining.TotalMilliseconds, uint.MaxValue - 1)), Timeout.InfiniteTimeSpan);
+                var due = remaining <= TimeSpan.Zero ? TimeSpan.Zero
+                    : TimeSpan.FromMilliseconds(Math.Min(remaining.TotalMilliseconds, uint.MaxValue - 1));
+                _deadline = _time.CreateTimer(static owner => ((SunderRpcResourceOwner)owner!).Expire(), this, due, Timeout.InfiniteTimeSpan);
                 return;
             }
         }
@@ -265,7 +270,7 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
         {
             try
             {
-                _deadline.Dispose();
+                _deadline?.Dispose();
                 _registration.Unregister();
                 CancellationTokenRegistration[] participants;
                 lock (_gate)

@@ -13,6 +13,7 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
         new("Sunder.Runtime.SkipProtocolNegotiation");
     internal static readonly HttpRequestOptionsKey<JsonElement> RpcValueKey =
         new("Sunder.Runtime.RpcValue");
+    internal static readonly HttpRequestOptionsKey<bool> RpcObservationKey = new("Sunder.Runtime.RpcObservation");
     private readonly Func<RuntimeConnectionInfo?> _getConnection;
     private readonly RuntimeClientPolicyOptions _policy;
     private readonly RuntimeProtocolNegotiationCache _negotiations;
@@ -100,6 +101,10 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
             await PreflightJsonContentAsync(request, limits, deadline.Token).ConfigureAwait(false);
             var response = await base.SendAsync(request, deadline.Token).ConfigureAwait(false);
             EnsureResponseOrigin(connection, request, response);
+            // The timeout bounds connection/setup. An established RPC observation
+            // is owned by the caller, provider and their permissions, not a body timer.
+            if (response.IsSuccessStatusCode && request.Options.TryGetValue(RpcObservationKey, out var observation) && observation)
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
             response.Content = new DeadlineHttpContent(
                 response.Content,
                 deadline,

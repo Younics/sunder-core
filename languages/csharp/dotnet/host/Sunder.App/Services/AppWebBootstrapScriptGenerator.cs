@@ -165,7 +165,7 @@ internal static class AppWebBootstrapScriptGenerator
                   ? Math.max(0, requestedDeadline - Date.now())
                   : maxRequestMilliseconds;
                 const timeout = Math.min(maxRequestMilliseconds, remaining);
-                state.timer = setTimeout(() => {
+                if (!stream || Number.isFinite(requestedDeadline)) state.timer = setTimeout(() => {
                   if (state.done) return;
                   notifyCancel();
                   finish(state, failure('deadline-exceeded', 'rpc.call.deadline-exceeded', 'The browser bridge request deadline elapsed.', 'possibly-dispatched', 'unsafe'));
