@@ -135,15 +135,21 @@ test("test bodies cannot turn unsupported platforms or missing capabilities into
 test("CI scenarios discover added cases and reject missing owners without workflow test lists", async () => {
   const { declarations } = loadCoreTestModel();
   const official = selectScenario("official", declarations, "Linux");
-  assert.ok(official.tests.some(test => test.id.endsWith("WorkerSdkPackagedExecutable_ExactArchiveInstallsThroughRuntimeHostAndRecordsReleaseEvidence")));
-  const added = { ...official.tests[0], id: "Sunder.Runtime.Host.Tests.CurrentRidDotNetRuntimeHostIntegrationTests.FutureLifecycleRegression" };
+  const runtimeTests = declarations.filter(test => test.primaryLane === "official-runtime" && test.operatingSystems.includes("Linux"));
+  assert.deepEqual(official.tests.filter(test => test.primaryLane === "official-runtime"), runtimeTests);
+  const archiveGate = "SUNDER_REQUIRE_DOTNET_WORKER_ARTIFACT";
+  const archive = official.tests.find(test => test.externalEnvironment === archiveGate);
+  assert.ok(archive);
+  const added = { ...runtimeTests[0], id: "New.RuntimeTests.Added" };
   assert.ok(selectScenario("official", [...declarations, added], "Linux").tests.includes(added));
-  assert.throws(() => selectScenario("official", declarations.filter(test => !test.id.includes("CurrentRidNodeRuntimeHostIntegrationTests")), "Linux"), /no declared tests/u);
+  const renamed = { ...archive, id: "New.ArchiveTests.Renamed" };
+  const withoutArchive = declarations.filter(test => test.externalEnvironment !== archiveGate);
+  assert.ok(selectScenario("official", [...withoutArchive, renamed], "Linux").tests.includes(renamed));
+  assert.throws(() => selectScenario("official", withoutArchive, "Linux"), /no declared tests/u);
+  assert.throws(() => selectScenario("official", declarations.filter(test => test.primaryLane !== "official-runtime"), "Linux"), /no declared tests/u);
   assert.throws(() => selectScenario("missing", declarations), /Unknown/u);
   const interop = selectScenario("app-interop", declarations, "Linux");
-  for (const name of ["ExecutesExactNativeContractAcrossNavigation", "RejectsSeededNonceOwnershipMutation"]) {
-    assert.ok(interop.tests.some(test => test.id.endsWith(name)));
-  }
+  assert.deepEqual(interop.tests, declarations.filter(test => test.externalEnvironment === "SUNDER_REQUIRE_APP_WEB_BRIDGE_VM" && test.operatingSystems.includes("Linux")));
   const family = selectScenario("agent-family", declarations, "Windows");
   assert.deepEqual(family.projectOrder, ["Sunder.Runtime.Host.Tests", "Sunder.App.Integration.Tests"]);
   assert.equal(family.environment.SUNDER_REQUIRE_MAKER_STANDALONE, "1");

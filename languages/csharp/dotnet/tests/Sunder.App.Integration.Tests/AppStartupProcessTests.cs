@@ -157,11 +157,13 @@ public sealed class AppStartupProcessTests
             start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = installed ? "offline" : "1";
             start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
             if (installed) start.Environment["HOME"] = temporary.CreateDirectory("home");
+            var policySessions = runtime.Services.GetRequiredService<AppProcessPolicySessions>();
             await using var process = CapturedProcess.Start(start, 256 * 1024);
             if (installed)
             {
                 var timeout = TimeSpan.FromSeconds(60);
                 await process.WaitForOutputAsync(output => output.Contains("startup: listening in saved pane"), timeout);
+                Assert.Contains(policySessions.GetLoadedPackages(), subject => subject.PackageId == receiver);
                 rpcClock.Advance(TimeSpan.FromDays(91));
                 using var transport = new RuntimeClientTransport(() => gateway);
                 using var management = new RuntimeManagementClient(transport);
@@ -179,6 +181,7 @@ public sealed class AppStartupProcessTests
                 Assert.Equal("Delivered", await state.GetValueAsync("reply.1"));
                 Assert.Null(await state.GetValueAsync("reply.2"));
                 Assert.Equal(0, registryRequests);
+                await WaitForAppPackageReleaseAsync(policySessions);
                 return;
 
                 async Task CommitAsync(PackageStoreMutationRequest mutation)
@@ -199,6 +202,7 @@ public sealed class AppStartupProcessTests
                     await Task.Delay(25);
                 }
 
+                Assert.Contains(policySessions.GetLoadedPackages(), subject => subject.PackageId == id);
                 // A second normal executable must forward, not create another desktop.
                 var secondary = new ProcessStartInfo(start.FileName) { UseShellExecute = false, WorkingDirectory = image };
                 secondary.Environment.Clear();
@@ -218,10 +222,7 @@ public sealed class AppStartupProcessTests
                 Console.WriteLine(await File.ReadAllTextAsync(log));
             Assert.DoesNotContain("Cleanup exceeded its 3 second budget while draining shared package browser infrastructure", result.CombinedOutput, StringComparison.Ordinal);
             Assert.Empty(runtime.Services.GetRequiredService<PackageSessionState>().GetActivePackageSources());
-            // The Runtime releases the loaded-package record when it observes process exit on its next supervision pass.
-            var policySessions = runtime.Services.GetRequiredService<AppProcessPolicySessions>();
-            await policySessions.EnforceAsync(default);
-            Assert.Empty(policySessions.GetLoadedPackages());
+            await WaitForAppPackageReleaseAsync(policySessions);
             var profileRoot = temporary.GetPath("app-state", "webview-data");
             Assert.True(!Directory.Exists(profileRoot) || !Directory.EnumerateFileSystemEntries(profileRoot).Any(),
                 "Retired native browser profile data survived ordinary App shutdown.");
@@ -239,6 +240,12 @@ public sealed class AppStartupProcessTests
             if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
         }
     }
+
+    // The hosted supervisor observes process exit independently of the test's process handle.
+    private static Task WaitForAppPackageReleaseAsync(AppProcessPolicySessions sessions)
+        => Eventually.ObserveAsync(_ => ValueTask.FromResult(sessions.GetLoadedPackages()),
+            packages => packages.Count == 0, TimeSpan.FromSeconds(10),
+            describe: (packages, error) => error?.Message ?? $"App exited; Runtime still lists: {string.Join(", ", packages ?? [])}.");
 
     private static string AppExecutable => OperatingSystem.IsWindows() ? "Sunder.App.exe" : "Sunder.App";
 

@@ -15,21 +15,23 @@ public sealed partial class OfficialProcessRuntimeTests(
     : IClassFixture<OfficialRuntimeFixture>
 {
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task OfficialNodeProbe_RejectsPreloadEnvironmentBeforeNativeExecution()
     {
+        var node = await fixture.EnsureNodeAsync();
         using var temp = TemporaryDirectoryScope.Create("official-node-probe-preload");
         var marker = Path.Combine(temp.RootPath, "preload-executed");
         var preload = Path.Combine(temp.RootPath, "preload.cjs");
         await File.WriteAllTextAsync(preload, $"require('node:fs').writeFileSync({JsonSerializer.Serialize(marker)}, 'injected');");
-        var start = new ProcessStartInfo(fixture.GetLauncherPath(fixture.NodeReceipt))
+        var start = new ProcessStartInfo(fixture.GetLauncherPath(node))
         { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         start.ArgumentList.Add("--eval");
         start.ArgumentList.Add("process.stdout.write(process.version)");
         start.Environment["NODE_OPTIONS"] = $"--require \"{preload}\"";
         start.Environment["Node_Options"] = $"--require \"{preload}\"";
         start.Environment["openssl_conf"] = preload;
-        OfficialRuntimePlatformProbe.ConfigureEnvironment(start.Environment, fixture.GetRuntimeRoot(fixture.NodeReceipt), WorkerProcessEnvironment.GetCurrentPlatform());
+        OfficialRuntimePlatformProbe.ConfigureEnvironment(start.Environment, fixture.GetRuntimeRoot(node), WorkerProcessEnvironment.GetCurrentPlatform());
         using var process = new Process { StartInfo = start };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Assert.True(process.Start());
@@ -39,7 +41,7 @@ public sealed partial class OfficialProcessRuntimeTests(
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
             Assert.Equal(0, process.ExitCode);
-            Assert.Equal("v" + fixture.NodeReceipt.Identity.VendorVersion, await output);
+            Assert.Equal("v" + node.Identity.VendorVersion, await output);
             Assert.Equal("", await error);
             Assert.False(File.Exists(marker));
         }
@@ -54,21 +56,24 @@ public sealed partial class OfficialProcessRuntimeTests(
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task FixedRecipes_RunFromOfficialRootsWithoutAmbientLookupOrShell()
     {
+        var runtimes = new[] { await fixture.EnsureDotNetAsync(), await fixture.EnsureNodeAsync() };
         using var ambient = new AmbientRuntimePoison(fixture.RootPath);
-        foreach (var kind in new[] { SyntheticRuntimeKind.DotNet, SyntheticRuntimeKind.Node })
+        foreach (var runtime in runtimes)
         {
+            var isDotNet = runtime.Identity.RuntimeId == SunderPackageFormat.DotNetExecutionRuntimeId;
             var package = fixture.CreatePackage(
-                kind,
-                kind == SyntheticRuntimeKind.DotNet ? "official.dotnet.recipe" : "official.node.recipe",
+                runtime,
+                isDotNet ? "official.dotnet.recipe" : "official.node.recipe",
                 "v2-environment");
             var activated = await fixture.CreateWorkerAsync(package);
             try
             {
                 var startInfo = activated.Worker.CreateStartInfo();
-                var receipt = await fixture.Store.GetReceiptAsync(fixture.GetReceipt(kind).Identity)
+                var receipt = await fixture.Store.GetReceiptAsync(runtime.Identity)
                               ?? throw new InvalidDataException(
                                   "The installed synthetic execution-runtime receipt is missing.");
                 Assert.False(startInfo.UseShellExecute);
@@ -82,7 +87,7 @@ public sealed partial class OfficialProcessRuntimeTests(
                     fixture.GetLauncherPath(receipt));
                 Assert.NotEqual(Path.GetFullPath(package.EntryAssemblyPath!), startInfo.FileName);
                 Assert.Equal(
-                    kind == SyntheticRuntimeKind.DotNet
+                    isDotNet
                         ?
                         [
                             "exec",
@@ -145,53 +150,34 @@ public sealed partial class OfficialProcessRuntimeTests(
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     public async Task OfficialStore_IsolatesVersionsAndAlternateRidWhileLaunchingOnlyCurrentRid()
     {
-        Assert.Equal(
-            fixture.DotNetReceipt.Identity.RuntimeId,
-            fixture.AlternateDotNetReceipt.Identity.RuntimeId);
-        Assert.NotEqual(fixture.DotNetReceipt.Identity, fixture.AlternateDotNetReceipt.Identity);
-        Assert.NotEqual(fixture.DotNetReceipt.ContentIdentity, fixture.AlternateDotNetReceipt.ContentIdentity);
-        Assert.NotEqual(fixture.DotNetReceipt.Identity, fixture.NodeReceipt.Identity);
-        Assert.NotEqual(fixture.DotNetReceipt.ContentIdentity, fixture.NodeReceipt.ContentIdentity);
-        Assert.NotEqual(
-            fixture.GetRuntimeRoot(fixture.DotNetReceipt),
-            fixture.GetRuntimeRoot(fixture.AlternateDotNetReceipt));
-        Assert.NotEqual(
-            fixture.GetRuntimeRoot(fixture.DotNetReceipt),
-            fixture.GetRuntimeRoot(fixture.NodeReceipt));
-        Assert.Equal(2, new[]
+        var dotNet = await fixture.EnsureDotNetAsync();
+        var alternate = await fixture.EnsureDotNetAsync("10.0.10");
+        var node = await fixture.EnsureNodeAsync();
+        Assert.Equal(dotNet.Identity.RuntimeId, alternate.Identity.RuntimeId);
+        Assert.NotEqual(dotNet.Identity, alternate.Identity);
+        Assert.NotEqual(dotNet.ContentIdentity, alternate.ContentIdentity);
+        Assert.NotEqual(dotNet.Identity, node.Identity);
+        Assert.NotEqual(dotNet.ContentIdentity, node.ContentIdentity);
+        Assert.NotEqual(fixture.GetRuntimeRoot(dotNet), fixture.GetRuntimeRoot(alternate));
+        Assert.NotEqual(fixture.GetRuntimeRoot(dotNet), fixture.GetRuntimeRoot(node));
+        Assert.NotEqual(fixture.Layout.GetReceiptPath(dotNet.Identity), fixture.Layout.GetReceiptPath(alternate.Identity));
+        foreach (var receipt in new[] { dotNet, alternate, node })
         {
-            fixture.DotNetReceipt,
-            fixture.AlternateDotNetReceipt,
-        }.Select(receipt => fixture.Layout.GetReceiptPath(receipt.Identity)).Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(2, new[]
-        {
-            fixture.DotNetReceipt,
-            fixture.AlternateDotNetReceipt,
-        }.Select(fixture.GetRuntimeRoot).Distinct(StringComparer.Ordinal).Count());
-        Assert.True(File.Exists(fixture.GetLauncherPath(fixture.DotNetReceipt)));
-        Assert.True(File.Exists(fixture.GetLauncherPath(fixture.AlternateDotNetReceipt)));
-        Assert.True(File.Exists(fixture.GetLauncherPath(fixture.NodeReceipt)));
-        Assert.Equal(
-            fixture.DotNetReceipt.ContentIdentity,
-            (await fixture.Store.GetReceiptAsync(fixture.DotNetReceipt.Identity))?.ContentIdentity);
-        Assert.Equal(
-            fixture.AlternateDotNetReceipt.ContentIdentity,
-            (await fixture.Store.GetReceiptAsync(fixture.AlternateDotNetReceipt.Identity))?.ContentIdentity);
-        Assert.Equal(
-            fixture.NodeReceipt.ContentIdentity,
-            (await fixture.Store.GetReceiptAsync(fixture.NodeReceipt.Identity))?.ContentIdentity);
+            Assert.True(File.Exists(fixture.GetLauncherPath(receipt)));
+            Assert.Equal(receipt.ContentIdentity, (await fixture.Store.GetReceiptAsync(receipt.Identity))?.ContentIdentity);
+        }
 
         var dotNetPackage = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            dotNet,
             "official.sidebyside.dotnet",
             "normal");
         var alternatePackage = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            alternate,
             "official.sidebyside.alternate",
-            "normal",
-            fixture.AlternateDotNetReceipt);
+            "normal");
         var dotNetLaunch = await fixture.Resolver.ResolveAsync(
             dotNetPackage,
             Guid.NewGuid(),
@@ -202,8 +188,8 @@ public sealed partial class OfficialProcessRuntimeTests(
             CancellationToken.None);
         try
         {
-            Assert.Equal(fixture.DotNetReceipt.Identity, dotNetLaunch.Identity);
-            Assert.Equal(fixture.AlternateDotNetReceipt.Identity, alternateLaunch.Identity);
+            Assert.Equal(dotNet.Identity, dotNetLaunch.Identity);
+            Assert.Equal(alternate.Identity, alternateLaunch.Identity);
             Assert.NotEqual(dotNetLaunch.RuntimeRootPath, alternateLaunch.RuntimeRootPath);
             Assert.NotEqual(dotNetLaunch.LauncherPath, alternateLaunch.LauncherPath);
             var leases = await fixture.ReadLeasesAsync();
@@ -215,9 +201,9 @@ public sealed partial class OfficialProcessRuntimeTests(
             await alternateLaunch.DisposeAsync();
         }
         Assert.Empty(await fixture.ReadLeasesAsync());
-        var mismatchedIdentity = fixture.DotNetReceipt.Identity with { Rid = MismatchedRuntimeIdentifier(fixture.DotNetReceipt.Identity.Rid) };
+        var mismatchedIdentity = dotNet.Identity with { Rid = MismatchedRuntimeIdentifier(dotNet.Identity.Rid) };
         Assert.Null(await fixture.Store.GetReceiptAsync(mismatchedIdentity));
-        var mismatchedPackage = fixture.CreatePackage(SyntheticRuntimeKind.DotNet, "official.mismatched-rid", "normal");
+        var mismatchedPackage = fixture.CreatePackage(dotNet, "official.mismatched-rid", "normal");
         mismatchedPackage = mismatchedPackage with
         {
             ExecutionRuntimeBinding = mismatchedPackage.ExecutionRuntimeBinding! with
@@ -230,10 +216,11 @@ public sealed partial class OfficialProcessRuntimeTests(
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task MissingManagedEntryPoint_FailsWithoutAmbientRuntimeFallback()
     {
-        var package = fixture.CreatePackage(SyntheticRuntimeKind.DotNet, "official.missing.entry", "normal");
+        var package = fixture.CreatePackage(await fixture.EnsureDotNetAsync(), "official.missing.entry", "normal");
         File.Delete(package.EntryAssemblyPath!);
         using var ambient = new AmbientRuntimePoison(fixture.RootPath);
         await Assert.ThrowsAsync<FileNotFoundException>(() => fixture.Resolver.ResolveAsync(package, Guid.NewGuid(), CancellationToken.None));
@@ -241,15 +228,17 @@ public sealed partial class OfficialProcessRuntimeTests(
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task SharedOfficialRoot_UsesIndependentProcessesAndDurableLeases()
     {
+        var receipt = await fixture.EnsureDotNetAsync();
         var firstPackage = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            receipt,
             "official.shared.first",
             "normal");
         var secondPackage = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            receipt,
             "official.shared.second",
             "normal");
         var first = await fixture.CreateWorkerAsync(firstPackage);
@@ -271,7 +260,7 @@ public sealed partial class OfficialProcessRuntimeTests(
             {
                 Assert.True(lease.HasContainment);
                 Assert.True(lease.IsAttached);
-                Assert.Equal(fixture.DotNetReceipt.ContentIdentity, lease.ContentIdentity);
+                Assert.Equal(receipt.ContentIdentity, lease.ContentIdentity);
             });
             Assert.Equal(
                 [firstPackage.PackageId, secondPackage.PackageId],
@@ -299,6 +288,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     }
 
     [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     [Trait("Capability", "Process")]
     public async Task OfficialProcessFailures_AreSupervisedAndReleaseDurableLeases()
     {
@@ -312,7 +302,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     private async Task AssertStartupTimeoutAsync()
     {
         var package = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            await fixture.EnsureDotNetAsync(),
             "official.failure.timeout",
             "startup-hang");
         var activated = await fixture.CreateWorkerAsync(
@@ -333,7 +323,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     private async Task AssertStartupCancellationAsync()
     {
         var package = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            await fixture.EnsureDotNetAsync(),
             "official.failure.cancellation",
             "startup-hang");
         var activated = await fixture.CreateWorkerAsync(
@@ -355,7 +345,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     private async Task AssertMalformedFrameAsync()
     {
         var package = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            await fixture.EnsureDotNetAsync(),
             "official.failure.malformed",
             "malformed-frame");
         var activated = await fixture.CreateWorkerAsync(package);
@@ -377,7 +367,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     private async Task AssertCrashAsync()
     {
         var package = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            await fixture.EnsureDotNetAsync(),
             "official.failure.crash",
             "crash");
         var activated = await fixture.CreateWorkerAsync(package);
@@ -399,7 +389,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     private async Task AssertForcedShutdownAsync()
     {
         var package = fixture.CreatePackage(
-            SyntheticRuntimeKind.DotNet,
+            await fixture.EnsureDotNetAsync(),
             "official.failure.forcedstop",
             "shutdown-hang");
         var activated = await fixture.CreateWorkerAsync(

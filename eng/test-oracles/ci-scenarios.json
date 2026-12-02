@@ -1,15 +1,18 @@
 {
   "generated-templates": {
     "component": "dotnet", "profile": "candidate", "consumers": ["host", "npm"],
-    "selectors": ["Sunder.Runtime.Host.Tests.GeneratedTemplateRuntimeHostSmokeTests."],
+    "selectors": [
+      { "externalEnvironment": "SUNDER_REQUIRE_DOTNET_TEMPLATE_HOST_SMOKE" },
+      { "externalEnvironment": "SUNDER_REQUIRE_NODE_TEMPLATE_HOST_SMOKE" }
+    ],
     "environment": { "SUNDER_REQUIRE_DOTNET_TEMPLATE_HOST_SMOKE": "1", "SUNDER_REQUIRE_NODE_TEMPLATE_HOST_SMOKE": "1" }
   },
   "interop": {
     "component": "dotnet", "profile": "portable", "consumers": ["host", "npm"],
     "selectors": [
-      "Sunder.Runtime.Host.Tests.CrossLanguageWorkerRuntimeHostTests.",
-      "Sunder.Package.Format.Tests.NodePackageArchiveCompatibilityTests.NodePackageArchive_WhenConfigured_IsAcceptedByDotNetInspector",
-      "Sunder.Package.Build.Tests.PackageOutputLockTests.SharedOutputLock_InteroperatesWithNodeProducerWhenAvailable"
+      { "externalEnvironment": "SUNDER_REQUIRE_NODE_MODULE_INTEROP" },
+      { "externalEnvironment": "SUNDER_REQUIRE_NODE_MODULE_PACKAGE" },
+      { "idPrefix": "Sunder.Package.Build.Tests.PackageOutputLockTests.", "externalEnvironment": "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP" }
     ],
     "environment": {
       "SUNDER_REQUIRE_NODE_MODULE_PACKAGE": "1", "SUNDER_REQUIRE_NODE_MODULE_INTEROP": "1",
@@ -21,33 +24,32 @@
   },
   "app-interop": {
     "component": "app", "profile": "portable",
-    "selectors": ["Sunder.App.Tests.AppWebBridgeTests.BootstrapJavaScriptCrossLanguageVm_"],
+    "selectors": [{ "externalEnvironment": "SUNDER_REQUIRE_APP_WEB_BRIDGE_VM" }],
     "environment": { "SUNDER_REQUIRE_APP_WEB_BRIDGE_VM": "1" }
   },
   "output-lock": {
-    "selectors": ["Sunder.Package.Build.Tests.PackageOutputLockTests.SharedOutputLock_InteroperatesWithNodeProducerWhenAvailable"],
+    "selectors": [{ "idPrefix": "Sunder.Package.Build.Tests.PackageOutputLockTests.", "externalEnvironment": "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP" }],
     "environment": { "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP": "1" }
   },
   "official": {
     "component": "host", "profile": "official",
     "selectors": [
-      "Sunder.Runtime.Host.Tests.CurrentRidDotNetRuntimeHostIntegrationTests.",
-      "Sunder.Runtime.Host.Tests.CurrentRidNodeRuntimeHostIntegrationTests.",
-      "Sunder.Runtime.Host.Tests.ProcessRuntimeWorkerTests.WorkerSdkPackagedExecutable_ExactArchiveInstallsThroughRuntimeHostAndRecordsReleaseEvidence"
+      { "primaryLane": "official-runtime" },
+      { "externalEnvironment": "SUNDER_REQUIRE_DOTNET_WORKER_ARTIFACT" }
     ],
     "environment": { "SUNDER_REQUIRE_NODE24_HOST_INTEGRATION": "1", "SUNDER_REQUIRE_DOTNET_WORKER_ARTIFACT": "1" }
   },
   "agent-family": {
     "projectOrder": ["Sunder.Runtime.Host.Tests", "Sunder.App.Integration.Tests"],
     "selectors": [
-      "Sunder.Runtime.Host.Tests.AgentPackageReleaseSmokeTests.DevelopmentArchives_ActivateUnloadReloadAndReplaceAsOneFamily",
-      "Sunder.Runtime.Host.Tests.AgentPackageReleaseSmokeTests.MakerStandalone_CurrentArchiveActivatesAndRejectsInvalidArgumentsWithoutAgent",
-      "Sunder.App.Integration.Tests.AgentPackageReleaseSmokeTests.RuntimeProducedAgentSnapshot_MaterializesAndActivatesInSupervisedApp"
+      { "externalEnvironment": "SUNDER_REQUIRE_AGENT_PACKAGE_RELEASE" },
+      { "externalEnvironment": "SUNDER_REQUIRE_MAKER_STANDALONE" },
+      { "externalEnvironment": "SUNDER_REQUIRE_AGENT_UI_SNAPSHOT" }
     ],
     "environment": { "SUNDER_REQUIRE_AGENT_PACKAGE_RELEASE": "1", "SUNDER_REQUIRE_AGENT_UI_SNAPSHOT": "1", "SUNDER_REQUIRE_MAKER_STANDALONE": "1" }
   },
   "agent-family-installed": {
-    "selectors": ["Sunder.Runtime.Host.Tests.AgentPackageReleaseSmokeTests.ReleaseArchives_InstallActivateUnloadReloadAndReinstallAsOneFamily"],
+    "selectors": [{ "externalEnvironment": "SUNDER_REQUIRE_AGENT_INSTALLED_FAMILY" }],
     "environment": { "SUNDER_REQUIRE_AGENT_INSTALLED_FAMILY": "1" }
   }
 }

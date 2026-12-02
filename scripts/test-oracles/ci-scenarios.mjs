@@ -19,10 +19,17 @@ export function selectScenario(name, declarations, operatingSystem, root = repos
   }
   const tests = new Map();
   const projects = new Set();
-  for (const prefix of scenario.selectors) {
-    if (typeof prefix !== "string" || prefix.length === 0) throw new Error(`Empty selector in scenario '${name}'.`);
-    const matches = declarations.filter(test => test.framework === "dotnet" && test.id.startsWith(prefix));
-    if (matches.length === 0) throw new Error(`Scenario '${name}' selects no declared tests for '${prefix}'.`);
+  const dotnet = declarations.filter(test => test.framework === "dotnet");
+  for (const selector of scenario.selectors) {
+    const fields = typeof selector === "string" ? { idPrefix: selector } : selector;
+    const entries = Object.entries(fields ?? {});
+    if (entries.length === 0 || !entries.every(([key, value]) =>
+      ["idPrefix", "primaryLane", "externalEnvironment"].includes(key) && typeof value === "string" && value.length > 0)) {
+      throw new Error(`Invalid selector in scenario '${name}': ${JSON.stringify(selector)}.`);
+    }
+    const matches = dotnet.filter(test => entries.every(([key, value]) =>
+      key === "idPrefix" ? test.id.startsWith(value) : test[key] === value));
+    if (matches.length === 0) throw new Error(`Scenario '${name}' selects no declared tests for ${JSON.stringify(selector)}.`);
     for (const test of matches) {
       projects.add(test.project);
       if (operatingSystem === undefined || test.operatingSystems.includes(operatingSystem)) tests.set(test.id, test);
