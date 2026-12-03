@@ -8,7 +8,7 @@ using Sunder.Sdk.Worker.Tests.TestSupport;
 
 namespace Sunder.Sdk.Worker.Tests;
 
-public sealed class WorkerOperationalOutcomeTests
+public sealed partial class WorkerOperationalOutcomeTests
 {
     [Theory]
     [InlineData(false)]
@@ -111,13 +111,7 @@ public sealed class WorkerOperationalOutcomeTests
         await using var worker = new WorkerHarness(_ => new([WorkerHarness.Registration(handler)]));
         await worker.HandshakeAndActivateAsync();
         await worker.SendInvocationAsync("forged", "unary", "send");
-        using (var diagnostic = await worker.ReadAsync())
-        {
-            Assert.Equal("worker.provider-fault-diagnostic", diagnostic.RootElement.GetProperty("type").GetString());
-            await worker.SendAsync(new { type = "host.result", id = diagnostic.RootElement.GetProperty("id").GetString(), value = (object?)null });
-        }
-        using var failure = await worker.ReadAsync();
-        Assert.Equal("provider-fault", failure.RootElement.GetProperty("error").GetProperty("kind").GetString());
+        await AssertProviderFaultAsync(worker, "forged");
         await worker.ShutdownAsync();
     }
 
@@ -180,13 +174,7 @@ public sealed class WorkerOperationalOutcomeTests
         var watching = watch.MoveNextAsync().AsTask();
         using var watchFrame = await worker.ReadAsync();
         await worker.SendInvocationAsync("legacy", "unary", "nested");
-        using (var diagnostic = await worker.ReadAsync())
-        {
-            Assert.Equal("worker.provider-fault-diagnostic", diagnostic.RootElement.GetProperty("type").GetString());
-            await worker.SendAsync(new { type = "host.result", id = diagnostic.RootElement.GetProperty("id").GetString(), value = (object?)null });
-        }
-        using (var failure = await worker.ReadAsync())
-            Assert.Equal("provider-fault", failure.RootElement.GetProperty("error").GetProperty("kind").GetString());
+        await AssertProviderFaultAsync(worker, "legacy");
         await worker.SendAsync(new { type = "host.complete", id = watchFrame.RootElement.GetProperty("id").GetString() });
         Assert.False(await watching);
         await worker.ShutdownAsync();
@@ -249,6 +237,17 @@ public sealed class WorkerOperationalOutcomeTests
             => Task.FromResult<PackageCallbackStartResult?>(null);
         public Task<PackageCallbackCompletionResult> CompleteCallbackAsync(PackageCallbackCompletionContext context, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+    }
+
+    private static async Task AssertProviderFaultAsync(WorkerHarness worker, string invocation)
+    {
+        using var diagnostic = await worker.ReadAsync();
+        Assert.Equal("worker.provider-fault-diagnostic", diagnostic.RootElement.GetProperty("type").GetString());
+        await worker.SendAsync(new { type = "host.result", id = diagnostic.RootElement.GetProperty("id").GetString(), value = (object?)null });
+        using var failure = await worker.ReadAsync();
+        Assert.Equal("worker.error", failure.RootElement.GetProperty("type").GetString());
+        Assert.Equal(invocation, failure.RootElement.GetProperty("id").GetString());
+        Assert.Equal("provider-fault", failure.RootElement.GetProperty("error").GetProperty("kind").GetString());
     }
 
     private static async Task AssertOperationalAsync(WorkerHarness worker, string id, string code)

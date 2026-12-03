@@ -47,6 +47,7 @@ public sealed partial class SunderServiceBindingTests
             {
                 var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await operation.SerializeAsync("late-response"));
                 Assert.True(error.CancellationToken.IsCancellationRequested);
+                Assert.True(invocation.RequiredReferenceRetired);
             }
             else
             {

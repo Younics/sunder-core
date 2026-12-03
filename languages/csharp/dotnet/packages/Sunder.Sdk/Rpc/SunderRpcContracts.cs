@@ -611,6 +611,7 @@ public sealed record SunderRpcContentRegistrationOptions(
 public sealed class SunderRpcInvocationContext
 {
     private readonly ISunderRpcInvocationAuthority _authority;
+    private volatile bool _requiredReferenceRetired;
 
     internal SunderRpcInvocationContext(
         string callerPackageId,
@@ -671,6 +672,9 @@ public sealed class SunderRpcInvocationContext
     internal void Revoke() => _authority.Revoke();
 
     internal CancellationToken RevocationToken => _authority.RevocationToken;
+
+    internal bool RequiredReferenceRetired => _requiredReferenceRetired;
+    internal void MarkRequiredReferenceRetired() => _requiredReferenceRetired = true;
 }
 
 internal interface ISunderRpcInvocationAuthority

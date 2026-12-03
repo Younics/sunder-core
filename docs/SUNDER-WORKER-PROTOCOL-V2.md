@@ -291,6 +291,9 @@ A nested admission rejection never proves that an enclosing mutation was not dis
 These outcomes neither grant permission nor fault/retire the provider. Arbitrary provider-created infrastructure
 exceptions, undeclared domain errors, invalid output schemas, and protocol faults retain provider-fault behavior.
 The existing `resource-exhausted` / `rpc.worker.response-limit` worker outcome remains separately supported.
+A .NET provider can observe retirement of a required service reference before its caller sends `host.cancel`.
+When that retirement cancels the handler, the Worker reports `operational` / `unavailable` on the enclosing call.
+Cancellation by the provider alone does not establish that a required service retired.
 
 Each received RPC stream has a nonblocking per-call queue bounded independently by message count and encoded JSON
 bytes. If a producer outruns its consumer, the receiver atomically classifies the rejection as `count`, `bytes`, or

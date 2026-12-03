@@ -55,7 +55,8 @@ public sealed partial class SunderRpcMarshallingContext : IAsyncDisposable
         if (serviceBindings is not null && !ReferenceEquals(serviceBindings.Client, receiver))
             throw new ArgumentException("The service bindings belong to a different receiver.", nameof(serviceBindings));
         _owner = new(null, invocation.DeadlineUtc, CancellationTokenSource.CreateLinkedTokenSource(
-            invocation.CancellationToken, invocation.RevocationToken, serviceBindings?.LifetimeToken ?? default), _ => { });
+            invocation.CancellationToken, invocation.RevocationToken, serviceBindings?.LifetimeToken ?? default), _ => { },
+            invocation: invocation);
         _owner.ObserveCancellation();
         JsonOptions = CreateOptions();
     }

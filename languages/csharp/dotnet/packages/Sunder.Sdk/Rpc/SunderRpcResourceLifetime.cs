@@ -153,6 +153,7 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
     private readonly ISunderRpcCallScope? _scope;
     private readonly CancellationTokenSource _cancellation;
     private readonly Action<SunderRpcResourceOwner> _removed;
+    private readonly SunderRpcInvocationContext? _invocation;
     private readonly TimeProvider _time;
     private ITimer? _deadline;
     private readonly DateTimeOffset _deadlineUtc;
@@ -162,11 +163,13 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
     private Task? _dispose;
 
     internal SunderRpcResourceOwner(ISunderRpcCallScope? scope, DateTimeOffset deadline,
-        CancellationTokenSource cancellation, Action<SunderRpcResourceOwner> removed, TimeProvider? time = null)
+        CancellationTokenSource cancellation, Action<SunderRpcResourceOwner> removed, TimeProvider? time = null,
+        SunderRpcInvocationContext? invocation = null)
     {
         _scope = scope;
         _cancellation = cancellation;
         _removed = removed;
+        _invocation = invocation;
         Token = cancellation.Token;
         _deadlineUtc = deadline;
         _time = time ?? TimeProvider.System;
@@ -189,13 +192,21 @@ internal sealed class SunderRpcResourceOwner : IAsyncDisposable
         }
         // Retain the binding and cancellation registration until the last resource lease, not just
         // the request serializer or iterator. Registration observes an already-retired binding too.
-        var registration = binding.Token.UnsafeRegister(static state => ((SunderRpcResourceOwner)state!).Expire(), this);
+        var registration = binding.Token.UnsafeRegister(static state => ((SunderRpcResourceOwner)state!).RetireParticipant(), this);
         lock (_gate)
         {
             if (_dispose is null) { _participants[binding] = registration; return; }
         }
         registration.Unregister();
         Token.ThrowIfCancellationRequested();
+    }
+
+    internal void RetireParticipant()
+    {
+        // The generated handler can observe its local token before the caller's
+        // catalog observer sends host.cancel. Record the cause before waking it.
+        _invocation?.MarkRequiredReferenceRetired();
+        Expire();
     }
 
     internal void ObserveCancellation()
