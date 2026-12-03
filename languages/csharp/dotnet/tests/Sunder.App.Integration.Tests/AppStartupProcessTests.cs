@@ -246,19 +246,17 @@ public sealed partial class AppStartupProcessTests
             await lifecycle.ShutdownAsync(runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
             await runtime.StopAsync();
             if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
-            else
-            {
-                // Startup, browser acquisition and supervision can fail before the
-                // success assertions. Retain each launch's file-only phases in its TRX.
-                foreach (var state in new[] { "app-state", "failed-app" })
-                {
-                    var logs = temporary.GetPath(state, "logs");
-                    if (!Directory.Exists(logs)) continue;
-                    foreach (var log in Directory.EnumerateFiles(logs, "*.log"))
-                        Console.WriteLine(await File.ReadAllTextAsync(log));
-                }
-            }
+            else await WriteStartupSessionLogsAsync(temporary.GetPath("app-state"));
         }
+    }
+
+    // Keep each launch's file-only acquisition and cleanup phases even on a failed verdict.
+    private static async Task WriteStartupSessionLogsAsync(string state)
+    {
+        var logs = Path.Combine(state, "logs");
+        if (!Directory.Exists(logs)) return;
+        foreach (var log in Directory.EnumerateFiles(logs, "*.log"))
+            Console.WriteLine(await File.ReadAllTextAsync(log));
     }
 
     // The hosted supervisor observes process exit independently of the test's process handle.

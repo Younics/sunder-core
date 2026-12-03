@@ -107,10 +107,11 @@ internal static class StartupHook
         await UntilAsync(() => (view = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().SingleOrDefault()) is not null, token);
         if (expectFailure)
         {
-            Require(File.Exists(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")), "The blocked WebView2 data path is missing.");
+            if (Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER") is { } blockedData)
+                Require(File.Exists(blockedData), "The blocked WebView2 data path is missing.");
             await UntilAsync(() => view!.CanCapture
                 || view.Content is TextBlock { IsEffectivelyVisible: true } message && TopLevel.GetTopLevel(message) == window, token);
-            Require(!view!.CanCapture, "WebView2 opened a working page despite its blocked user-data directory.");
+            Require(!view!.CanCapture, "WebView2 opened a working page despite its unusable data path.");
             var text = ((TextBlock)view!.Content!).Text!;
             var original = AppSessionLog.Snapshot().First(entry => entry.Message == "Native package browser initialization failed.");
             const string prefix = "This package view is unavailable: ";

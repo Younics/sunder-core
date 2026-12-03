@@ -82,23 +82,44 @@ public sealed partial class AppStartupProcessTests
             var result = await WindowsWebViewBrowserProcess.EnsureSuccessAndExitAsync(app, TimeSpan.FromSeconds(100));
             Assert.Contains("Hello from Windows starter: Sunder App", result.StandardOutput);
         }
-        await WaitForAppPackageReleaseAsync(runtime.GetRequiredService<AppProcessPolicySessions>());
+        // Exercise failure before the first await in CreateEnvironmentAsync, while the
+        // native child is still attaching. The real shared data path is one character
+        // over its supported limit; the package profile is still within its own limit.
+        var sharedDataSuffix = Path.Combine("webview-engines", Guid.Empty.ToString("N"));
+        var maximum = AppWebViewProfile.WindowsMaximumSharedUserDataPathLength;
+        var longState = temporary.GetPath("early-app").PadRight(maximum - sharedDataSuffix.Length, 'x');
+        Assert.Equal(maximum + 1, Path.Combine(longState, sharedDataSuffix).Length);
+        start.Environment.Remove("WEBVIEW2_USER_DATA_FOLDER");
+        var earlyFailure = await RunFailedStarterAsync(longState);
+        Assert.Contains(nameof(PathTooLongException), earlyFailure.StandardError);
+        Assert.Contains("WindowsBrowserEngine.CreateEnvironmentAsync", earlyFailure.StandardError);
 
-        // A regular file cannot be WebView2's user-data directory or the parent
-        // of the App's per-session directory. Keep the App, Runtime and loader intact.
+        // WebView2 itself rejects this regular file as its data directory. Some
+        // runtimes return an environment first and report the error creating its controller.
         var failedState = temporary.GetPath("failed-app");
         AppLocalState.EnsureInitialized(failedState);
         var blockedData = Path.Combine(failedState, "webview-engines");
         await File.WriteAllTextAsync(blockedData, "Not a directory.");
-        start.Environment[AppLocalState.StateRootEnvironmentVariable] = failedState;
         start.Environment["WEBVIEW2_USER_DATA_FOLDER"] = blockedData;
-        start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "browser-failure";
-        await using var failed = CapturedProcess.Start(start, 256 * 1024);
-        var failure = await failed.EnsureSuccessAsync(TimeSpan.FromSeconds(100));
-        Console.WriteLine(failure.CombinedOutput);
-        Assert.Contains("Visible browser initialization error:", failure.StandardOutput);
-        Assert.Contains("WindowsBrowserEngine.CreateEnvironmentAsync", failure.StandardError);
-        Assert.DoesNotContain("WindowsBrowserEngine.Reparent", failure.CombinedOutput);
-        Assert.DoesNotContain("Invalid window handle", failure.CombinedOutput, StringComparison.OrdinalIgnoreCase);
+        var nativeFailure = await RunFailedStarterAsync(failedState);
+        Assert.Contains("Microsoft.Web.WebView2.Core.CoreWebView2Environment.Create", nativeFailure.StandardError);
+
+        async Task<CapturedProcessResult> RunFailedStarterAsync(string state)
+        {
+            await WaitForAppPackageReleaseAsync(runtime.GetRequiredService<AppProcessPolicySessions>());
+            start.Environment[AppLocalState.StateRootEnvironmentVariable] = state;
+            start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "browser-failure";
+            try
+            {
+                await using var failed = CapturedProcess.Start(start, 256 * 1024);
+                var result = await failed.EnsureSuccessAsync(TimeSpan.FromSeconds(100));
+                Console.WriteLine(result.CombinedOutput);
+                Assert.Contains("Visible browser initialization error:", result.StandardOutput);
+                Assert.DoesNotContain("WindowsBrowserEngine.Reparent", result.CombinedOutput);
+                Assert.DoesNotContain("Invalid window handle", result.CombinedOutput, StringComparison.OrdinalIgnoreCase);
+                return result;
+            }
+            finally { await WriteStartupSessionLogsAsync(state); }
+        }
     }
 }
