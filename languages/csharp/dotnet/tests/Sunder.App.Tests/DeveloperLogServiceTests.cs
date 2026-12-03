@@ -49,13 +49,14 @@ public sealed class DeveloperLogServiceTests
     }
 
     [Fact]
-    public void WritePackageLog_DoesNotDuplicateAsApplicationEntry()
+    public async Task WritePackageLog_PreservesReplayedTimeAndSeverityWithoutDuplicatingTheApplicationEntry()
     {
         var marker = $"package-error-{Guid.NewGuid():N}";
         using var developerLog = new DeveloperLogService();
         developerLog.Enable();
 
-        developerLog.WritePackageLog(PackageLogLevel.Error, "local.package", marker);
+        var originalTime = DateTimeOffset.Parse("2025-10-01T03:04:05+02:00");
+        developerLog.WritePackageLog(PackageLogLevel.Warning, "local.package", marker, originalTime);
 
         var matchingEntries = developerLog.Snapshot()
             .Where(entry => entry.Message.Contains(marker, StringComparison.Ordinal))
@@ -63,6 +64,12 @@ public sealed class DeveloperLogServiceTests
         var entry = Assert.Single(matchingEntries);
         Assert.Equal(DeveloperLogEntryScope.Package, entry.Scope);
         Assert.Equal("local.package", entry.Source);
+        Assert.Equal(originalTime, entry.Timestamp);
+        Assert.Equal(PackageLogLevel.Warning, entry.Level);
+        await AppSessionLog.FlushAsync();
+        var files = Directory.GetFiles(AppLocalState.GetPath("logs"), $"app-*-{Environment.ProcessId}.log");
+        var line = Assert.Single(files.SelectMany(File.ReadLines), l => l.Contains(marker, StringComparison.Ordinal));
+        Assert.Equal($"{originalTime:O} level=Warning mirror=package [local.package] {marker}", line);
     }
 
     [Fact]

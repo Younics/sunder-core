@@ -14,6 +14,48 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class PackageCallbackSessionCoordinatorTests
 {
     [Fact]
+    public async Task BrowserCallback_BindsEachSessionToItsIssuedHostPathAndFallbackPort()
+    {
+        using var occupied = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        occupied.Start();
+        var fallbackPort = GetFreePort();
+        var policy = new RuntimeAuthPolicyOptions
+        {
+            PackageCallbackPort = ((System.Net.IPEndPoint)occupied.LocalEndpoint).Port,
+            PackageCallbackFallbackPort = fallbackPort,
+        };
+        await using var server = new PackageCallbackServer(NullLogger<PackageCallbackServer>.Instance, policy);
+        var handler = new TestCallbackHandler(callbackHandlerId: PackageCallbackHandlerIds.Authentication);
+        var (state, callbacks) = await CreateCoordinatorAsync(handler);
+        using var lease = state.AcquireLease();
+        var legacy = (await callbacks.StartAsync(lease, "test.package", handler.CallbackHandlerId, null, server))!;
+        var legacyUri = handler.CallbackUri!;
+        var numeric = (await callbacks.StartAsync(lease, "test.package", handler.CallbackHandlerId,
+            new Dictionary<string, string> { ["sunder.callbackHost"] = "127.0.0.1" }, server))!;
+        var numericUri = handler.CallbackUri!;
+        Assert.Equal(new Uri($"http://localhost:{fallbackPort}/auth/callback"), legacyUri);
+        Assert.Equal(new Uri($"http://127.0.0.1:{fallbackPort}/auth/callback"), numericUri);
+        Assert.NotEqual(legacy.CallbackSessionId, numeric.CallbackSessionId);
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        async Task<System.Net.HttpStatusCode> Visit(Uri uri, string sessionId)
+        {
+            using var response = await client.GetAsync($"{uri}?state={sessionId}&code=test");
+            return response.StatusCode;
+        }
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, await Visit(numericUri, legacy.CallbackSessionId));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, await Visit(legacyUri, numeric.CallbackSessionId));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, await Visit(
+            server.GetCallbackUri(numeric.CallbackSessionId, "127.0.0.1"), numeric.CallbackSessionId));
+        Assert.Equal(2, server.RegisteredHandlerCount);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, await Visit(numericUri, numeric.CallbackSessionId));
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, await Visit(legacyUri, legacy.CallbackSessionId));
+        Assert.Equal(0, server.RegisteredHandlerCount);
+        await callbacks.ShutdownAsync();
+        lease.Dispose();
+        await state.ClearActiveSessionAsync();
+    }
+
+    [Fact]
     public async Task BrowserCallback_AcknowledgesBeforePackageCompletionFinishes()
     {
         var handler = new TestCallbackHandler(

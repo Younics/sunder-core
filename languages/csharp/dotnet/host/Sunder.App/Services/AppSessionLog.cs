@@ -52,6 +52,13 @@ internal static class AppSessionLog
         Exception? exception = null)
         => Write(level, message, exception, visibleInDeveloperLog: true, DeveloperLogEntryScope.Package, packageId);
 
+    internal static void WriteDeveloperLogEntry(DeveloperLogEntry entry)
+    {
+        var prefix = entry.Scope == DeveloperLogEntryScope.Package ? "mirror=package " : string.Empty;
+        Write(entry.Level, $"{prefix}[{entry.Source}] {entry.Message}", exception: null,
+            visibleInDeveloperLog: false, entry.Scope, entry.Source, entry.Timestamp);
+    }
+
     internal static void WritePolicySupervisionDiagnostic(string message)
     {
         // Supervision must never wait for UI log subscribers, Trace listeners or
@@ -73,21 +80,23 @@ internal static class AppSessionLog
         Exception? exception,
         bool visibleInDeveloperLog,
         DeveloperLogEntryScope developerLogScope,
-        string? developerLogSource)
+        string? developerLogSource,
+        DateTimeOffset? sourceTimestamp = null)
     {
         // Exception stacks and custom fields can root a collectible package.
         // Preserve their diagnostics, not their live object graph, in both logs.
         var exceptionText = exception?.ToString();
         Trace.WriteLine(exceptionText is null ? message : $"{message}{Environment.NewLine}{exceptionText}");
         EnsureProcessorStarted();
-        Entries.TryWrite(AppSessionLogEntry.Write(level, message, exceptionText));
+        var fileEntry = AppSessionLogEntry.Write(level, message, exceptionText, sourceTimestamp);
+        Entries.TryWrite(fileEntry);
         if (!visibleInDeveloperLog)
         {
             return;
         }
 
         var snapshotEntry = new AppSessionLogSnapshotEntry(
-            DateTimeOffset.Now,
+            fileEntry.Timestamp,
             level,
             developerLogScope,
             string.IsNullOrWhiteSpace(developerLogSource) ? "application" : developerLogSource.Trim(),
@@ -122,7 +131,7 @@ internal static class AppSessionLog
                 }
 
                 Directory.CreateDirectory(LogRootPath);
-                var line = $"{DateTimeOffset.Now:O} level={entry.Level} {entry.Message}";
+                var line = $"{entry.Timestamp:O} level={entry.Level} {entry.Message}";
                 if (entry.ExceptionText is not null)
                 {
                     line += $"{Environment.NewLine}{entry.ExceptionText}";
@@ -143,16 +152,18 @@ internal sealed record AppSessionLogEntry(
     PackageLogLevel Level,
     string Message,
     string? ExceptionText,
-    TaskCompletionSource? FlushCompletion)
+    TaskCompletionSource? FlushCompletion,
+    DateTimeOffset Timestamp)
 {
-    public static AppSessionLogEntry Write(PackageLogLevel level, string message, string? exceptionText)
-        => new(level, message, exceptionText, FlushCompletion: null);
+    public static AppSessionLogEntry Write(PackageLogLevel level, string message, string? exceptionText,
+        DateTimeOffset? timestamp = null)
+        => new(level, message, exceptionText, FlushCompletion: null, timestamp ?? DateTimeOffset.Now);
 
     public static AppSessionLogEntry Dropped(long count)
         => Write(PackageLogLevel.Warning, $"Dropped {count} file log entr{(count == 1 ? "y" : "ies")} because the log queue was full.", null);
 
     public static AppSessionLogEntry Flush(TaskCompletionSource completion)
-        => new(PackageLogLevel.Information, string.Empty, ExceptionText: null, completion);
+        => new(PackageLogLevel.Information, string.Empty, ExceptionText: null, completion, default);
 }
 
 internal sealed record AppSessionLogSnapshotEntry(

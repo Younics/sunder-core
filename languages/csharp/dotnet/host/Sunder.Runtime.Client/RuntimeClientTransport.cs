@@ -9,6 +9,9 @@ public sealed class RuntimeClientTransport : IDisposable
     private readonly RuntimeProtocolNegotiationCache _negotiations = new();
     private readonly RuntimeClientResourceProfileStore _resourceProfiles = new();
     private readonly HttpClient _httpClient;
+    private readonly object _lifetimeGate = new();
+    private bool _ownerReleased;
+    private int _callerSessions;
     private int _disposed;
 
     public RuntimeClientTransport(
@@ -151,14 +154,44 @@ public sealed class RuntimeClientTransport : IDisposable
 
     private RuntimeClientResourceLimits GetResourceLimits() => ResourceLimits;
 
-    public void Dispose()
+    // A caller session may still own remote scopes when the shell's bounded
+    // shutdown hands off to process exit. Permit their original close requests
+    // to finish; no new session may acquire this transport after owner release.
+    internal IDisposable RetainForCallerSession()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_lifetimeGate)
         {
-            return;
+            ObjectDisposedException.ThrowIf(_ownerReleased, this);
+            _callerSessions++;
+            return new CallerSessionLease(this);
         }
+    }
 
+    public void Dispose() => Release(owner: true);
+
+    private void Release(bool owner)
+    {
+        lock (_lifetimeGate)
+        {
+            if (owner)
+            {
+                if (_ownerReleased) return;
+                _ownerReleased = true;
+            }
+            else
+            {
+                _callerSessions--;
+            }
+            if (!_ownerReleased || _callerSessions != 0) return;
+            Volatile.Write(ref _disposed, 1);
+        }
         _httpClient.Dispose();
         _negotiations.Dispose();
+    }
+
+    private sealed class CallerSessionLease(RuntimeClientTransport transport) : IDisposable
+    {
+        private RuntimeClientTransport? _transport = transport;
+        public void Dispose() => Interlocked.Exchange(ref _transport, null)?.Release(owner: false);
     }
 }

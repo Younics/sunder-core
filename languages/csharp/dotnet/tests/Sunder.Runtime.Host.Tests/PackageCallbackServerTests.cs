@@ -17,6 +17,7 @@ public sealed class PackageCallbackServerTests
         var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         server.RegisterHandler(
             "test-session",
+            server.GetCallbackUri("test-session"),
             async (queryValues, _) =>
             {
                 handledQueries.Add(queryValues);
@@ -49,7 +50,7 @@ public sealed class PackageCallbackServerTests
         using var server = CreateServer();
         IReadOnlyDictionary<string, string?>? handledQuery = null;
         var handlerCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("auth-session", (queryValues, _) =>
+        server.RegisterHandler("auth-session", server.GetAuthenticationCallbackUri(), (queryValues, _) =>
         {
             handledQuery = queryValues;
             handlerCompleted.TrySetResult();
@@ -76,7 +77,7 @@ public sealed class PackageCallbackServerTests
     {
         using var server = CreateServer();
         var invocationCount = 0;
-        server.RegisterHandler("auth-session", (_, _) =>
+        server.RegisterHandler("auth-session", server.GetAuthenticationCallbackUri(), (_, _) =>
         {
             Interlocked.Increment(ref invocationCount);
             return Task.FromResult(true);
@@ -116,7 +117,7 @@ public sealed class PackageCallbackServerTests
         var handlerExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancellationObserved = false;
-        server.RegisterHandler("test-session", async (_, cancellationToken) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), async (_, cancellationToken) =>
         {
             handlerEntered.TrySetResult();
             try
@@ -159,7 +160,7 @@ public sealed class PackageCallbackServerTests
         await using var server = new PackageCallbackServer(NullLogger<PackageCallbackServer>.Instance, policy);
         var invocationCount = 0;
         var handlerCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("test-session", (_, _) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), (_, _) =>
         {
             Interlocked.Increment(ref invocationCount);
             handlerCompleted.TrySetResult();
@@ -192,7 +193,7 @@ public sealed class PackageCallbackServerTests
         await using var server = CreateServer();
         var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("test-session", async (_, _) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), async (_, _) =>
         {
             handlerEntered.TrySetResult();
             await releaseHandler.Task;
@@ -217,7 +218,7 @@ public sealed class PackageCallbackServerTests
     {
         await using var server = CreateServer();
         var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("test-session", (_, _) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), (_, _) =>
         {
             handled.TrySetResult();
             return Task.FromResult(true);
@@ -243,7 +244,7 @@ public sealed class PackageCallbackServerTests
 
         await using var server = CreateServer();
         var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("test-session", (_, _) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), (_, _) =>
         {
             handled.TrySetResult();
             return Task.FromResult(true);
@@ -263,7 +264,7 @@ public sealed class PackageCallbackServerTests
     {
         await using var server = CreateServer();
         var invocationCount = 0;
-        server.RegisterHandler("auth-session", (_, _) =>
+        server.RegisterHandler("auth-session", server.GetAuthenticationCallbackUri(), (_, _) =>
         {
             Interlocked.Increment(ref invocationCount);
             return Task.FromResult(true);
@@ -286,7 +287,7 @@ public sealed class PackageCallbackServerTests
     {
         await using var server = CreateServer();
         var invocationCount = 0;
-        server.RegisterHandler("test-session", (_, _) =>
+        server.RegisterHandler("test-session", server.GetCallbackUri("test-session"), (_, _) =>
         {
             Interlocked.Increment(ref invocationCount);
             return Task.FromResult(true);
@@ -310,7 +311,7 @@ public sealed class PackageCallbackServerTests
         await using var server = CreateServer();
         IReadOnlyDictionary<string, string?>? handledQuery = null;
         var handlerCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.RegisterHandler("auth-session", (query, _) =>
+        server.RegisterHandler("auth-session", server.GetAuthenticationCallbackUri(), (query, _) =>
         {
             handledQuery = query;
             handlerCompleted.TrySetResult();

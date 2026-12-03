@@ -41,7 +41,10 @@ public sealed class PackageCallbackStartContext
     public Uri CallbackUri { get; }
     /// <summary>Gets the optional package-defined diagnostic purpose.</summary>
     public string? Purpose { get; }
-    /// <summary>Gets the immutable schema-free parameters supplied by App package code.</summary>
+    /// <summary>Gets the immutable parameters supplied by App package code.</summary>
+    /// <remarks>The host recognizes the optional <c>sunder.callbackHost</c> parameter:
+    /// <c>localhost</c> (the default) or <c>127.0.0.1</c>. Use the issued <see cref="CallbackUri"/>
+    /// unchanged throughout an authorization attempt, including its port.</remarks>
     public IReadOnlyDictionary<string, string> Parameters { get; }
 }
 
