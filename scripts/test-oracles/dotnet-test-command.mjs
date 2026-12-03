@@ -3,12 +3,16 @@ export function dotnetTestBudget(project, selected) {
   const packageBuild = project === "Sunder.Package.Build.Tests";
   const executionBuild = project === "Sunder.ExecutionRuntime.Build.Tests";
   const templates = project === "Sunder.Package.Templates.Tests";
+  // A self-contained App publish and a public npm install precede the two
+  // bounded native launches. VSTest sees no completed case during that work.
+  const publishesApp = selected.some((test) => test.project === project
+    && test.attributes?.includes('Trait("Category","PublishedApp")'));
   return {
     // CI partitions Package.Build's process selection into bounded invocations.
     // Local full-project runs retain the same integration budget.
     timeoutMilliseconds: packageBuild && integration ? 90 * 60_000 : 60 * 60_000,
     hangTimeout: integration && (packageBuild || templates) ? "20m"
-      : integration && executionBuild ? "15m" : templates ? "10m" : "5m",
+      : integration && (executionBuild || publishesApp) ? "15m" : templates ? "10m" : "5m",
     diagnostics: packageBuild || integration && (templates || executionBuild),
     crashDump: packageBuild,
   };

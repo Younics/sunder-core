@@ -13,6 +13,8 @@ namespace Sunder.App.Integration.Tests;
 public sealed partial class AppStartupProcessTests
 {
     [WindowsFact]
+    [Trait("Category", "PublishedApp")]
+    [Trait("Prerequisite", "Node")]
     [Trait("Capability", "NativeUI")]
     [Trait("Capability", "Process")]
     public Task PublishedWindowsAppRendersReactStarterAndShowsOriginalBrowserInitializationFailure()
