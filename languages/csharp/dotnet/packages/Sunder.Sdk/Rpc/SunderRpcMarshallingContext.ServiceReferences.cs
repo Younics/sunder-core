@@ -119,7 +119,7 @@ public sealed partial class SunderRpcMarshallingContext
             try { binding.ThrowIfRetired(); }
             catch (SunderRpcException error)
             {
-                _ = _owner.DisposeAsync();
+                _owner.RetireParticipant();
                 // On the provider side this is local participant cancellation,
                 // not a provider-authored infrastructure failure. The binding
                 // can retire before its asynchronous callbacks reach our token;

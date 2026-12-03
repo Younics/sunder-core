@@ -353,6 +353,13 @@ internal sealed partial class SunderWorkerRuntime
             code = "rpc.call.cancelled";
             message = "The RPC call was cancelled.";
         }
+        else if (_environment.OperationalOutcomesV1 && exception is OperationCanceledException
+                 && invocation.Context.RequiredReferenceRetired)
+        {
+            kind = "operational";
+            code = "unavailable";
+            message = "A required service is no longer available.";
+        }
         else if (_environment.OperationalOutcomesV1
                  && exception is SunderRpcException { IsHostAuthenticated: true } operational
                  && operational.Error.Kind is SunderRpcErrorKind.ResourceExhausted
