@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" IncludeAssets="native" />
     <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
     <Compile Include="..\AgentCurrentBaseline.cs" Link="AgentCurrentBaseline.cs" />
     <Compile Include="..\AgentCurrentInputs.cs" Link="AgentCurrentInputs.cs" />

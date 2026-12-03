@@ -155,15 +155,19 @@ internal sealed class AppWebPackageViewControl : ContentControl, IDisposable, IA
     private void OnBrowserFailed(object? sender, AppWebViewFailedEventArgs args)
     {
         AppSessionLog.WriteError("The package browser is unavailable.", args.Error);
-        Observe(ShowFailureAsync(), "retiring a failed package browser");
+        Observe(ShowFailureAsync(args.Error), "retiring a failed package browser");
     }
 
-    private async Task ShowFailureAsync()
+    private async Task ShowFailureAsync(Exception error)
     {
         try { await DisposeAsync(); }
         finally
         {
-            Content = new TextBlock { Text = "This package view is unavailable. Reload the view; if recovery fails, restart Sunder.", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+            Content = new TextBlock
+            {
+                Text = $"This package view is unavailable: {error.Message}\nReload the view; if recovery fails, restart Sunder.",
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap
+            };
         }
     }
 

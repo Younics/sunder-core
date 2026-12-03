@@ -83,8 +83,6 @@ internal sealed class WindowsBrowserView : IAppWebView
     {
         try
         {
-            if (_child == 0) _child = _engine.CreateChild();
-            if (_child == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             var acquired = await _engine.CreateAsync(_child, _profile);
             _environment = acquired.Environment;
             _controller = acquired.Controller;
@@ -116,7 +114,7 @@ internal sealed class WindowsBrowserView : IAppWebView
                 if (_disposed) return;
                 _failed = true;
                 AppSessionLog.WriteError($"Package browser process failed: {args.ProcessFailedKind}.");
-                Failed?.Invoke(this, new(new InvalidOperationException($"The package browser process failed ({args.ProcessFailedKind}). Reload the view, or restart Sunder if recovery fails.")));
+                Failed?.Invoke(this, new(new InvalidOperationException($"The package browser process failed ({args.ProcessFailedKind}).")));
                 NavigationCompleted?.Invoke(this, new(_requestedUri, false));
             };
             web.NavigationStarting += OnStarting;
@@ -145,6 +143,9 @@ internal sealed class WindowsBrowserView : IAppWebView
         catch (Exception error)
         {
             _failed = true;
+            // WebView2 can fail synchronously. Let the attach return its HWND and
+            // record _creation before a failure subscriber can retire the child.
+            await Task.Yield();
             AppSessionLog.WriteError("Native package browser initialization failed.", error);
             Failed?.Invoke(this, new(error));
             NavigationCompleted?.Invoke(this, new(_requestedUri, false));
@@ -487,9 +488,15 @@ internal sealed class WindowsBrowserView : IAppWebView
         }
         protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
         {
+            ObjectDisposedException.ThrowIf(owner._disposed, owner);
+            if (owner._child == 0)
+            {
+                owner._child = owner._engine.CreateChild();
+                if (owner._child == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            }
+            WindowsBrowserEngine.Reparent(owner._child, parent.Handle);
             NativeParent = parent;
             owner._creation ??= owner.CreateAsync();
-            WindowsBrowserEngine.Reparent(owner._child, parent.Handle);
             return new PlatformHandle(owner._child, "HWND");
         }
         protected override void DestroyNativeControlCore(IPlatformHandle control)

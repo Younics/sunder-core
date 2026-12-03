@@ -23,7 +23,7 @@ using Xunit;
 namespace Sunder.App.Integration.Tests;
 
 [Collection("App/Runtime integration")]
-public sealed class AppStartupProcessTests
+public sealed partial class AppStartupProcessTests
 {
     [Fact]
     public void ExecutableEntryPointIsSynchronousStaNotAnAsyncMainWrapper()
@@ -49,22 +49,28 @@ public sealed class AppStartupProcessTests
     public Task OfflineColdStartRestoresSavedPaneAndItsSubscriptionSurvivesUnrelatedInstallAndRemoval()
         => TemporaryDirectoryScope.RunAsync("sunder-app-offline", temporary => RunNormalStartupAsync(temporary, installed: true));
 
-    private static async Task RunNormalStartupAsync(TemporaryDirectoryScope temporary, bool installed)
+    private static async Task<string> WriteStartupWebPackageAsync(TemporaryDirectoryScope temporary)
     {
         const string id = "test.startup.webview";
-        const string viewId = id + ".view";
-        using var policy = installed ? new ActivePolicyTestContext() : null;
-        var paths = policy?.Paths ?? new RuntimePackagePaths(temporary.GetPath("runtime"));
-        RuntimeLocalState.EnsureInitialized(paths.RootPath);
         var package = CanonicalPackageTestBuilder.WriteExplodedPackage(temporary.GetPath("web-package"),
             id, "1.0.0", typeof(AppStartupProcessTests).Assembly.Location,
             roles: ["app"], appTargetKind: "web", appEntryPoint: "index.html",
-            appViews: [new() { ViewId = viewId, DisplayName = "Startup web view", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }]);
+            appViews: [new() { ViewId = id + ".view", DisplayName = "Startup web view", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }]);
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/index.html"),
             "<!doctype html><html><body><button id='press'>0</button><script src='script.js'></script></body></html>");
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/script.js"),
             "const button = document.getElementById('press'); button.addEventListener('click', () => button.textContent = Number(button.textContent) + 1); globalThis.startupReady = true;");
         CanonicalPackageTestBuilder.WriteContentIndex(package);
+        return package;
+    }
+
+    private static async Task RunNormalStartupAsync(TemporaryDirectoryScope temporary, bool installed, PublishedStarter? starter = null)
+    {
+        const string id = "test.startup.webview";
+        using var policy = installed ? new ActivePolicyTestContext() : null;
+        var paths = policy?.Paths ?? new RuntimePackagePaths(temporary.GetPath("runtime"));
+        RuntimeLocalState.EnsureInitialized(paths.RootPath);
+        var package = starter?.Package ?? await WriteStartupWebPackageAsync(temporary);
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package);
         Assert.True(validation.Success, string.Join(" | ", validation.Errors));
 
@@ -138,7 +144,7 @@ public sealed class AppStartupProcessTests
             { WorkerConnectionInfoPath = workerPath };
             RuntimeConnectionInfoStore.Save(gateway, paths.ConnectionInfoFilePath);
 
-            var appOutput = Path.GetDirectoryName(File.ReadAllText(Path.Combine(
+            var appOutput = starter?.Image ?? Path.GetDirectoryName(File.ReadAllText(Path.Combine(
                 AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
             var image = installed ? appOutput : CopyAppWithoutInstallers(temporary, appOutput);
             var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
@@ -158,6 +164,12 @@ public sealed class AppStartupProcessTests
             start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
             if (installed) start.Environment["HOME"] = temporary.CreateDirectory("home");
             var policySessions = runtime.Services.GetRequiredService<AppProcessPolicySessions>();
+            if (starter is not null)
+            {
+                await ExercisePublishedStarterAsync(temporary, runtime.Services, start);
+                await WaitForAppPackageReleaseAsync(policySessions);
+                return;
+            }
             await using var process = CapturedProcess.Start(start, 256 * 1024);
             if (installed)
             {
