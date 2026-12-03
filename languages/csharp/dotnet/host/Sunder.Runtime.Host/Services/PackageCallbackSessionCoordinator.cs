@@ -74,9 +74,14 @@ internal sealed class PackageCallbackSessionCoordinator
         try
         {
             callbackServer.EnsureStarted();
+            var host = parameterSnapshot.GetValueOrDefault("sunder.callbackHost", "localhost");
+            var callbackUri = string.Equals(callbackHandlerId, PackageCallbackHandlerIds.Authentication, StringComparison.OrdinalIgnoreCase)
+                ? callbackServer.GetAuthenticationCallbackUri(host)
+                : callbackServer.GetCallbackUri(session.SessionId, host);
             packageStartInvoked = true;
             var result = await InvokeStartAsync(
                 session,
+                callbackUri,
                 callbackHandlerId,
                 parameterSnapshot,
                 linked.Token);
@@ -98,8 +103,8 @@ internal sealed class PackageCallbackSessionCoordinator
                 session.ExpiresAtUtc);
             linked.Token.ThrowIfCancellationRequested();
             var published = activation is null
-                ? _sessionState.ExecuteIfCurrent(lease, () => _sessions.TryPublishPending(session, status))
-                : _sessionState.ExecuteIfActivationCurrent(loadedPackage, () => _sessions.TryPublishPending(session, status));
+                ? _sessionState.ExecuteIfCurrent(lease, () => _sessions.TryPublishPending(session, status, callbackUri))
+                : _sessionState.ExecuteIfActivationCurrent(loadedPackage, () => _sessions.TryPublishPending(session, status, callbackUri));
             if (!published)
             {
                 await FinishRejectedStartAsync(session, PackageCallbackLifecycleState.Cancelled, packageStartInvoked);
@@ -147,6 +152,7 @@ internal sealed class PackageCallbackSessionCoordinator
 
     private async Task<PackageCallbackStartResult?> InvokeStartAsync(
         ActivePackageCallbackSession session,
+        Uri callbackUri,
         string callbackHandlerId,
         IReadOnlyDictionary<string, string> parameters,
         CancellationToken cancellationToken)
@@ -156,12 +162,6 @@ internal sealed class PackageCallbackSessionCoordinator
             cancellationToken,
             session.PendingCancellation.Token,
             timeout.Token);
-        var callbackUri = string.Equals(
-            callbackHandlerId,
-            PackageCallbackHandlerIds.Authentication,
-            StringComparison.OrdinalIgnoreCase)
-            ? session.CallbackServer.GetAuthenticationCallbackUri()
-            : session.CallbackServer.GetCallbackUri(session.SessionId);
         var context = new PackageCallbackStartContext(
             session.SessionId,
             callbackUri,

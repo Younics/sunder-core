@@ -16,11 +16,18 @@ internal sealed class RuntimeAppWebRpcClientFactory(
     {
         var startupTrace = AppStartupTrace.BeginFirstUsefulRpc(package);
         RuntimeManagementClient? management = null;
+        IDisposable? transportLease = null;
         try
         {
-            management = getRuntimeConnectionInfo.Target is RuntimeClientTransport sharedTransport
-                ? new RuntimeManagementClient(sharedTransport)
-                : new RuntimeManagementClient(getRuntimeConnectionInfo);
+            if (getRuntimeConnectionInfo.Target is RuntimeClientTransport sharedTransport)
+            {
+                transportLease = sharedTransport.RetainForCallerSession();
+                management = new RuntimeManagementClient(sharedTransport);
+            }
+            else
+            {
+                management = new RuntimeManagementClient(getRuntimeConnectionInfo);
+            }
             var session = await management.OpenAppRpcSessionAsync(
                 new RuntimeRpcAppSessionOpenRequest(
                     package.PackageId,
@@ -30,12 +37,13 @@ internal sealed class RuntimeAppWebRpcClientFactory(
                     package.SessionGeneration,
                     package.AppGenerationId) { LoadPermitId = package.LoadPermitId },
                 cancellationToken).ConfigureAwait(false);
-            return new RuntimeAppWebRpcClient(management, session.SessionId, startupTrace);
+            return new RuntimeAppWebRpcClient(management, session.SessionId, startupTrace, transportLease);
         }
         catch (Exception exception)
         {
             startupTrace?.Fail(exception);
             management?.Dispose();
+            transportLease?.Dispose();
             throw;
         }
     }
@@ -48,16 +56,19 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
     private readonly RuntimeClientResourceLimits _resourceLimits;
     private readonly SunderRpcResourceProfile? _resourceProfile;
     private readonly AppStartupTraceOperation? _firstUsefulRpcTrace;
+    private readonly IDisposable? _transportLease;
     private int _disposed;
 
     public RuntimeAppWebRpcClient(
         RuntimeManagementClient management,
         string sessionId,
-        AppStartupTraceOperation? firstUsefulRpcTrace = null)
+        AppStartupTraceOperation? firstUsefulRpcTrace = null,
+        IDisposable? transportLease = null)
     {
         this.management = management;
         this.sessionId = sessionId;
         _firstUsefulRpcTrace = firstUsefulRpcTrace;
+        _transportLease = transportLease;
         _resourceLimits = management.ResourceLimits;
         _resourceProfile = ToSdk(_resourceLimits.Profile);
     }
@@ -423,6 +434,7 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
         finally
         {
             management.Dispose();
+            _transportLease?.Dispose();
         }
     }
 

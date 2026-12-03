@@ -776,6 +776,29 @@ public sealed class RuntimeAppWebRpcClientTests
         }
     }
 
+    [Fact]
+    public async Task QuitRetainsSharedTransportUntilTheLastCallerDrainsItsRemoteScopes()
+    {
+        var handler = new InvariantReportHandler();
+        using var transport = new RuntimeClientTransport(
+            () => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret"), handler);
+        var factory = new RuntimeAppWebRpcClientFactory(transport.GetConnectionInfo);
+        var stamp = new ActivePackageWebStamp("package", "1.0.0", new string('a', 64),
+            new("app", "osx-arm64", "dotnet", "package.dll", "net10.0", null, []), 1, Guid.NewGuid());
+        await using var first = await factory.CreateAsync(stamp, default);
+        await using var last = await factory.CreateAsync(stamp, default);
+        var scope = await ((ISunderRpcClient)last).CreateCallScopeAsync();
+
+        transport.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => factory.CreateAsync(stamp, default));
+        await first.DisposeAsync();
+        await scope.DisposeAsync();
+        await last.DisposeAsync();
+        Assert.Equal(1, handler.CallScopeCloseCount);
+        Assert.Equal(2, handler.SessionCloseCount);
+        Assert.Throws<ObjectDisposedException>(() => transport.CreateRequestUri("probe"));
+    }
+
     [Theory]
     [InlineData(false, HttpStatusCode.NoContent, false)]
     [InlineData(false, HttpStatusCode.ServiceUnavailable, false)]
@@ -994,6 +1017,11 @@ public sealed class RuntimeAppWebRpcClientTests
                         detail = "Publication is in progress.", correlationId = "publication-transition",
                     }),
                 };
+            }
+
+            if (request.RequestUri?.AbsolutePath == "/api/v1/rpc/app-sessions/open")
+            {
+                return Json(new RuntimeRpcAppSessionDescriptor(Guid.NewGuid().ToString("N")));
             }
 
             if (request.RequestUri?.AbsolutePath == "/api/v1/rpc/app/discover")

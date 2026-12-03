@@ -118,15 +118,7 @@ public sealed class DeveloperLogService : IDisposable
             Normalize(source, "application"),
             Normalize(message, string.Empty));
         AddEntry(entry);
-
-        if (level >= PackageLogLevel.Error)
-        {
-            AppSessionLog.WriteError($"[{entry.Source}] {entry.Message}", visibleInDeveloperLog: false);
-        }
-        else
-        {
-            AppSessionLog.WriteInfo($"[{entry.Source}] {entry.Message}", visibleInDeveloperLog: false);
-        }
+        AppSessionLog.WriteDeveloperLogEntry(entry);
     }
 
     public void Info(string source, string message)
@@ -304,14 +296,7 @@ public sealed class DeveloperLogService : IDisposable
             Normalize(message, string.Empty));
         AddEntry(entry);
 
-        if (level >= PackageLogLevel.Error)
-        {
-            AppSessionLog.WriteError($"[{entry.Source}] {entry.Message}", visibleInDeveloperLog: false);
-        }
-        else
-        {
-            AppSessionLog.WriteInfo($"[{entry.Source}] {entry.Message}", visibleInDeveloperLog: false);
-        }
+        AppSessionLog.WriteDeveloperLogEntry(entry);
     }
 
     private void AppSessionLog_OnEntryWritten(AppSessionLogSnapshotEntry entry)
