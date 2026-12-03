@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -630,6 +631,59 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         Assert.Equal(RuntimeRpcDispatchState.NotDispatched, error.DispatchState);
         Assert.Equal(RuntimeRpcRetrySafety.Safe, error.RetrySafety);
         TryDeleteDirectory(root);
+    }
+
+    [Theory]
+    [InlineData("watch")]
+    [InlineData("subscribe")]
+    public async Task IdleAppRpcStream_DeliversHeadersBeforeItsFirstFrame(string operation)
+    {
+        await using var fixture = new RuntimeRpcBrokerFixture.RpcFixture();
+        var events = Channel.CreateUnbounded<JsonElement>();
+        var publication = await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler
+        {
+            Stream = (_, token) => events.Reader.ReadAllAsync(token),
+        }, webCaller: true, callerSourceKind: PackageSourceKind.Dev);
+        var (session, _, _) = await fixture.OpenAppCallerAsync();
+        var snapshot = await fixture.Broker.DiscoverAppAsync(session.SessionId, "example.rpc", default);
+        var endpoint = Assert.Single(snapshot.Providers).Endpoint;
+        await using var server = await RuntimeHttpServer.StartAsync(
+            app => app.MapGroup("/api/v1").MapRuntimeRpcEndpoints(),
+            services =>
+            {
+                services.AddRuntimeHostServices(new RuntimePackagePaths(Path.GetDirectoryName(fixture.PermissionFilePath)!),
+                    new RuntimeBearerTokenValidator(RuntimeHttpServer.Token));
+                services.AddSingleton(fixture.Broker);
+            });
+        using var client = new HttpClient { BaseAddress = server.BaseUri };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/rpc/app/" + operation);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RuntimeHttpServer.Token);
+        request.Content = operation == "watch"
+            ? JsonContent.Create(new RuntimeRpcAppWatchRequest(session.SessionId, snapshot.Revision, snapshot.Sequence))
+            : JsonContent.Create(new RuntimeRpcAppInvokeRequest(session.SessionId, endpoint.Value, "messages", "watch",
+                JsonSerializer.SerializeToElement(new { message = "wait" }), null));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        if (operation == "watch")
+        {
+            fixture.Catalog.ReconcileActiveSession(publication.Session, fixture.Owner.Generation);
+            var frame = JsonSerializer.Deserialize<RuntimeRpcAppCatalogFrame>(
+                (await reader.ReadLineAsync(timeout.Token))!, JsonSerializerOptions.Web);
+            Assert.Equal(RuntimeRpcCatalogEventKind.Activated, frame?.Event?.Kind);
+            Assert.Equal(endpoint.Value, frame!.Event!.Provider?.EndpointReference);
+        }
+        else
+        {
+            events.Writer.TryWrite(JsonSerializer.SerializeToElement(new { accepted = true }));
+            events.Writer.Complete();
+            var frame = JsonSerializer.Deserialize<RuntimeRpcAppSubscriptionFrame>(
+                (await reader.ReadLineAsync(timeout.Token))!, JsonSerializerOptions.Web);
+            Assert.True(frame?.Event?.GetProperty("accepted").GetBoolean());
+        }
     }
 
     [Fact]

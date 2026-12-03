@@ -263,8 +263,7 @@ internal static class RuntimeRpcEndpoints
         CancellationToken cancellationToken)
     {
         var broker = context.RequestServices.GetRequiredService<RuntimeRpcBroker>();
-        response.ContentType = "application/x-ndjson; charset=utf-8";
-        await response.StartAsync(cancellationToken);
+        await FlushObservationHeadersAsync(response, cancellationToken);
         try
         {
             var items = request.CallScopeId is null
@@ -315,8 +314,7 @@ internal static class RuntimeRpcEndpoints
         CancellationToken cancellationToken)
     {
         var broker = context.RequestServices.GetRequiredService<RuntimeRpcBroker>();
-        response.ContentType = "application/x-ndjson; charset=utf-8";
-        await response.StartAsync(cancellationToken);
+        await FlushObservationHeadersAsync(response, cancellationToken);
         try
         {
             var items = request.CallScopeId is null
@@ -523,6 +521,14 @@ internal static class RuntimeRpcEndpoints
                 ? RuntimeRpcRetrySafety.Safe
                 : RuntimeRpcRetrySafety.Unsafe,
             error.Details);
+
+    private static Task FlushObservationHeadersAsync(HttpResponse response, CancellationToken cancellationToken)
+    {
+        response.ContentType = "application/x-ndjson; charset=utf-8";
+        // An idle observation may never produce a first frame. Send the headers
+        // now so the client's connection/setup deadline ends at establishment.
+        return response.Body.FlushAsync(cancellationToken);
+    }
 
     private static async Task WriteFrameAsync<T>(
         HttpResponse response,
