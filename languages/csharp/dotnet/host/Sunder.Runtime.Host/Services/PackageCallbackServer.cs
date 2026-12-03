@@ -16,7 +16,9 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
     private readonly int _maxConcurrentRequests;
     private int _port;
     private readonly object _syncRoot = new();
-    private readonly Dictionary<string, Func<IReadOnlyDictionary<string, string?>, CancellationToken, Task<bool>>> _handlers = new(StringComparer.Ordinal);
+    private sealed record RegisteredCallback(Uri RedirectUri,
+        Func<IReadOnlyDictionary<string, string?>, CancellationToken, Task<bool>> Complete);
+    private readonly Dictionary<string, RegisteredCallback> _handlers = new(StringComparer.Ordinal);
     private readonly HashSet<Task> _requestTasks = [];
     private WebApplication? _host;
     private Task? _stopTask;
@@ -55,14 +57,14 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
 
     public Uri BaseUri { get; private set; }
 
-    public Uri GetCallbackUri(string callbackSessionId)
+    public Uri GetCallbackUri(string callbackSessionId, string host = "localhost")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(callbackSessionId);
-        return new Uri(BaseUri, $"callbacks/{Uri.EscapeDataString(callbackSessionId)}");
+        return new Uri(CreateBaseUri(_port, host), $"callbacks/{Uri.EscapeDataString(callbackSessionId)}");
     }
 
-    public Uri GetAuthenticationCallbackUri()
-        => new(BaseUri, "auth/callback");
+    public Uri GetAuthenticationCallbackUri(string host = "localhost")
+        => new(CreateBaseUri(_port, host), "auth/callback");
 
     internal int RegisteredHandlerCount
     {
@@ -159,15 +161,18 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
         }
     }
 
-    private static Uri CreateBaseUri(int port)
-        => new($"http://localhost:{port}/");
+    private static Uri CreateBaseUri(int port, string host = "localhost")
+        => host is "localhost" or "127.0.0.1"
+            ? new Uri($"http://{host}:{port}/")
+            : throw new RuntimeValidationException("The package callback host must be localhost or 127.0.0.1.");
 
-    public void RegisterHandler(string authSessionId, Func<IReadOnlyDictionary<string, string?>, CancellationToken, Task<bool>> handler)
+    public void RegisterHandler(string authSessionId, Uri redirectUri,
+        Func<IReadOnlyDictionary<string, string?>, CancellationToken, Task<bool>> handler)
     {
         lock (_syncRoot)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _handlers[authSessionId] = handler;
+            _handlers.Add(authSessionId, new RegisteredCallback(redirectUri, handler));
         }
 
         _logger.LogInformation("Package callback handler registered.");
@@ -323,16 +328,18 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
             return;
         }
 
-        Func<IReadOnlyDictionary<string, string?>, CancellationToken, Task<bool>>? handler;
+        RegisteredCallback? handler = null;
+        var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? string.Empty;
+        var queryStart = rawTarget.IndexOf('?');
+        var path = queryStart < 0 ? rawTarget : rawTarget[..queryStart];
         lock (_syncRoot)
         {
-            if (_handlers.Remove(callbackSessionId, out var foundHandler))
+            if (_handlers.TryGetValue(callbackSessionId, out var registered)
+                && string.Equals(registered.RedirectUri.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(registered.RedirectUri.AbsolutePath, path, StringComparison.Ordinal))
             {
-                handler = foundHandler;
-            }
-            else
-            {
-                handler = null;
+                _handlers.Remove(callbackSessionId);
+                handler = registered;
             }
         }
 
@@ -347,7 +354,7 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
             return;
         }
 
-        var completionTask = Task.Run(() => CompleteCallbackSafelyAsync(callbackSessionId, handler, queryValues));
+        var completionTask = Task.Run(() => CompleteCallbackSafelyAsync(callbackSessionId, handler.Complete, queryValues));
         try
         {
             await WriteResponseAsync(
@@ -394,7 +401,8 @@ internal sealed class PackageCallbackServer : IHostedService, IDisposable, IAsyn
             error = "The callback request was not received from the local machine.";
             return false;
         }
-        if (!string.Equals(request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+        if ((!string.Equals(request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+             && request.Host.Host != "127.0.0.1")
             || request.Host.Port != _port)
         {
             values = new Dictionary<string, string?>();

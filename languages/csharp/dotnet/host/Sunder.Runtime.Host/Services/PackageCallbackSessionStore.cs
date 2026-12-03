@@ -38,7 +38,7 @@ internal sealed class PackageCallbackSessionStore
         }
     }
 
-    public bool TryPublishPending(ActivePackageCallbackSession session, PackageCallbackSessionResponse status)
+    public bool TryPublishPending(ActivePackageCallbackSession session, PackageCallbackSessionResponse status, Uri callbackUri)
     {
         lock (_syncRoot)
         {
@@ -50,7 +50,7 @@ internal sealed class PackageCallbackSessionStore
                 return false;
             }
 
-            session.CallbackServer.RegisterHandler(session.SessionId, session.CompleteAsync);
+            session.CallbackServer.RegisterHandler(session.SessionId, callbackUri, session.CompleteAsync);
             session.Status = status;
             session.State = PackageCallbackLifecycleState.Pending;
             return true;
