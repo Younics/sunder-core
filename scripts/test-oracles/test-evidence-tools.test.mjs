@@ -16,7 +16,7 @@ import {
   validateWorkflowTestSelections,
 } from "./core-test-policy.mjs";
 import { missingPrerequisites } from "./test-lane-prerequisites.mjs";
-import { dotnetTestArguments } from "./dotnet-test-command.mjs";
+import { dotnetTestArguments, dotnetTestBudget } from "./dotnet-test-command.mjs";
 import { selectScenario } from "./ci-scenarios.mjs";
 import { createNodeTestWorkspace } from "./node-test-workspace.mjs";
 import { nativePartitionNames, selectNativePartition } from "./native-test-partitions.mjs";
@@ -435,6 +435,13 @@ test("project-scoped test selection excludes process cases from the fast lane an
 
 test(".NET reporter scopes integration budgets and crash diagnostics without relaxing the fast lane", () => {
   const runner = resolve(repositoryRoot, "scripts/test-oracles/run-dotnet-tests-with-results.mjs");
+  const app = loadCoreTestModel(repositoryRoot, undefined, "app");
+  const windows = selectNativePartition(app, "main", "Windows");
+  const projectName = "Sunder.App.Integration.Tests";
+  const starter = windows.find(test => test.name === "PublishedWindowsAppRendersReactStarterAndShowsOriginalBrowserInitializationFailure");
+  assert.ok(starter?.externalPrerequisites.some(tool => tool.name === "node"));
+  assert.equal(dotnetTestBudget(projectName, windows).hangTimeout, "15m");
+  assert.equal(dotnetTestBudget(projectName, windows.filter(test => test !== starter)).hangTimeout, "5m");
   for (const [project, lane, hang, minutes] of [
     ["Sunder.Package.Build.Tests", "host-platform", "20m", 90],
     ["Sunder.Package.Build.Tests", undefined, "20m", 90],

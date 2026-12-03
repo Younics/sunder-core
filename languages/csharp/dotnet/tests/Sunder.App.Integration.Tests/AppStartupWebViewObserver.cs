@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,7 +28,7 @@ internal static class StartupHook
     public static void Initialize()
     {
         var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
-        if (mode is not ("1" or "offline")) return;
+        if (mode is not ("1" or "offline" or "react" or "browser-failure")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -78,7 +80,12 @@ internal static class StartupHook
                 try
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75));
-                    await RunAsync(window, deadline.Token);
+                    // Let startup finish revealing its own initial view before operating the pane.
+                    await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, deadline.Token);
+                    if (mode is "react" or "browser-failure")
+                        await VerifyPublishedStarterAsync(window, mode == "browser-failure", deadline.Token);
+                    else
+                        await RunAsync(window, deadline.Token);
                     RequestShutdown(0);
                 }
                 catch (Exception error)
@@ -88,6 +95,44 @@ internal static class StartupHook
                 }
             });
         });
+    }
+
+    private static async Task VerifyPublishedStarterAsync(MainWindow window, bool expectFailure, CancellationToken token)
+    {
+        const string id = "test.startup.react.main";
+        var model = window.ViewModel!;
+        await UntilAsync(() => model.IsViewInHotbar(id), token);
+        Require(await model.OpenPackageViewPanelAsync(id), "The shell could not open the generated React starter.");
+        AppWebPackageViewControl? view = null;
+        await UntilAsync(() => (view = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().SingleOrDefault()) is not null, token);
+        if (expectFailure)
+        {
+            if (Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER") is { } blockedData)
+                Require(File.Exists(blockedData), "The blocked WebView2 data path is missing.");
+            await UntilAsync(() => view!.CanCapture
+                || view.Content is TextBlock { IsEffectivelyVisible: true } message && TopLevel.GetTopLevel(message) == window, token);
+            Require(!view!.CanCapture, "WebView2 opened a working page despite its unusable data path.");
+            var text = ((TextBlock)view!.Content!).Text!;
+            var original = AppSessionLog.Snapshot().First(entry => entry.Message == "Native package browser initialization failed.");
+            const string prefix = "This package view is unavailable: ";
+            Require(text.StartsWith(prefix, StringComparison.Ordinal), text);
+            var cause = text[prefix.Length..].Split("\nReload the view", StringSplitOptions.None)[0];
+            Require(cause.Length > 0 && original.ExceptionText!.Contains(cause, StringComparison.Ordinal),
+                "The pane lost the original WebView2 error: " + text);
+            Console.WriteLine("Visible browser initialization error: " + cause);
+            return;
+        }
+
+        var browser = view!.Browser;
+        await UntilAsync(() => browser.CanCapture, token);
+        WindowsWebViewBrowserProcess.Record(browser.NativeBrowserProcessId!.Value);
+        using var process = Process.GetCurrentProcess();
+        var loader = process.Modules.Cast<ProcessModule>().Single(m => string.Equals(m.ModuleName, "WebView2Loader.dll", StringComparison.OrdinalIgnoreCase));
+        Require(string.Equals(loader.FileName, Path.Combine(AppContext.BaseDirectory, "WebView2Loader.dll"), StringComparison.OrdinalIgnoreCase),
+            "WebView2 resolved a loader outside the published App: " + loader.FileName);
+        const string rendered = "document.querySelector('h1')?.innerText === 'Windows starter' && document.querySelector('.status--ready .status__message')?.innerText === 'Hello from Windows starter: Sunder App'";
+        while (await browser.InvokeScriptAsync(rendered).WaitAsync(token) != "true") await Task.Delay(25, token);
+        Console.WriteLine("Published React starter: Hello from Windows starter: Sunder App; loader=" + loader.FileName);
     }
 
     private static async Task VerifyReplyAsync(MainWindowViewModel model, Control original)
@@ -112,9 +157,6 @@ internal static class StartupHook
 
     private static async Task RunAsync(MainWindow window, CancellationToken token)
     {
-        // MainWindow is first shown concealed. Wait for the actual initial view
-        // reveal, rather than replacing startup's own view activation sequence.
-        await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, token);
         Require(Environment.CurrentManagedThreadId == _mainThread, "Desktop startup left the original process main thread.");
         var model = (MainWindowViewModel)window.DataContext!;
         var browser = await PageAsync(window, token);

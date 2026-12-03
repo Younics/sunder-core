@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Sunder.App.Tests;
 
+[Collection(HeadlessAppCollection.Name)]
 public sealed class DeveloperLogServiceTests
 {
     [Fact]
@@ -92,67 +93,64 @@ public sealed class DeveloperLogServiceTests
     }
 
     [Fact]
-    public void DeveloperLogWindowViewModel_FiltersApplicationPackageAndSearchResults()
-    {
-        var marker = $"filter-{Guid.NewGuid():N}";
-        using var developerLog = new DeveloperLogService();
-        developerLog.Enable();
-        developerLog.Info("package.session", $"{marker} application");
-        developerLog.WritePackageLog(PackageLogLevel.Information, "package.one", $"{marker} first package");
-        developerLog.WritePackageLog(PackageLogLevel.Error, "package.two", $"{marker} second package");
-        using var viewModel = new DeveloperLogWindowViewModel(developerLog);
+    public Task DeveloperLogWindowViewModel_FiltersApplicationPackageAndSearchResults()
+        => HeadlessAppCollection.Session.Dispatch(() =>
+        {
+            var marker = $"filter-{Guid.NewGuid():N}";
+            using var developerLog = new DeveloperLogService();
+            developerLog.Enable();
+            developerLog.Info("package.session", $"{marker} application");
+            developerLog.WritePackageLog(PackageLogLevel.Information, "package.one", $"{marker} first package");
+            developerLog.WritePackageLog(PackageLogLevel.Error, "package.two", $"{marker} second package");
+            using var viewModel = new DeveloperLogWindowViewModel(developerLog);
 
-        viewModel.SearchText = marker;
-        Assert.Equal(3, viewModel.FilteredEntries.Count);
+            viewModel.SearchText = marker;
+            Assert.Equal(3, viewModel.FilteredEntries.Count);
 
-        viewModel.SelectedFilter = FindFilter(viewModel, "app");
-        var appEntry = Assert.Single(viewModel.FilteredEntries);
-        Assert.Equal(DeveloperLogEntryScope.Application, appEntry.Scope);
+            viewModel.SelectedFilter = FindFilter(viewModel, "app");
+            var appEntry = Assert.Single(viewModel.FilteredEntries);
+            Assert.Equal(DeveloperLogEntryScope.Application, appEntry.Scope);
 
-        viewModel.SelectedFilter = FindFilter(viewModel, "packages");
-        Assert.Equal(2, viewModel.FilteredEntries.Count);
+            viewModel.SelectedFilter = FindFilter(viewModel, "packages");
+            Assert.Equal(2, viewModel.FilteredEntries.Count);
 
-        viewModel.SelectedFilter = FindFilter(viewModel, "package:package.one");
-        var packageEntry = Assert.Single(viewModel.FilteredEntries);
-        Assert.Equal("package.one", packageEntry.Source);
+            viewModel.SelectedFilter = FindFilter(viewModel, "package:package.one");
+            var packageEntry = Assert.Single(viewModel.FilteredEntries);
+            Assert.Equal("package.one", packageEntry.Source);
 
-        viewModel.SelectedFilter = FindFilter(viewModel, "all");
-        viewModel.SearchText = "second package";
-        var searchedEntry = Assert.Single(viewModel.FilteredEntries);
-        Assert.Equal("package.two", searchedEntry.Source);
-    }
+            viewModel.SelectedFilter = FindFilter(viewModel, "all");
+            viewModel.SearchText = "second package";
+            var searchedEntry = Assert.Single(viewModel.FilteredEntries);
+            Assert.Equal("package.two", searchedEntry.Source);
+        }, default);
 
     private static DeveloperLogFilterOptionViewModel FindFilter(DeveloperLogWindowViewModel viewModel, string key)
         => viewModel.FilterOptions.Single(option => string.Equals(option.Key, key, StringComparison.Ordinal));
 
     [Fact]
-    public void ExactPackageNavigationSurvivesEmptyResetAndRefreshAndClearsStaleSearch()
-    {
-        var packageId = $"empty.package.{Guid.NewGuid():N}";
-        using var logs = new DeveloperLogService();
-        using var model = new DeveloperLogWindowViewModel(logs, new ImmediateDispatcher());
-        // Reproduce a bound ComboBox resetting SelectedItem as its options change.
-        model.FilterOptions.CollectionChanged += (_, _) => model.SelectedFilter = null;
-        model.SearchText = "stale search";
-        model.SelectPackage(packageId);
-        Assert.Empty(model.FilteredEntries);
-        Assert.Empty(model.SearchText);
-        AppSessionLog.WriteInfo("Force a nonempty initial log replay.");
-        logs.Enable(); // Initial replay raises Reset, with no entries for this package.
-        Assert.Equal(packageId, model.SelectedFilter!.PackageId);
-        logs.WritePackageLog(PackageLogLevel.Information, packageId + ".other", "not this package");
-        Assert.Empty(model.FilteredEntries);
-        Assert.Equal(packageId, model.SelectedFilter.PackageId);
-        logs.WritePackageLog(PackageLogLevel.Information, packageId, "first exact entry");
-        Assert.Equal("first exact entry", Assert.Single(model.FilteredEntries).Message);
-    }
+    public Task ExactPackageNavigationSurvivesEmptyResetAndRefreshAndClearsStaleSearch()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var packageId = $"empty.package.{Guid.NewGuid():N}";
+            using var logs = new DeveloperLogService();
+            using var model = new DeveloperLogWindowViewModel(logs);
+            // Reproduce a bound ComboBox resetting SelectedItem as its options change.
+            model.FilterOptions.CollectionChanged += (_, _) => model.SelectedFilter = null;
+            model.SearchText = "stale search";
+            model.SelectPackage(packageId);
+            Assert.Empty(model.FilteredEntries);
+            Assert.Empty(model.SearchText);
+            AppSessionLog.WriteInfo("Force a nonempty initial log replay.");
+            logs.Enable(); // Initial replay raises Reset, with no entries for this package.
+            Assert.Equal(packageId, model.SelectedFilter!.PackageId);
+            logs.WritePackageLog(PackageLogLevel.Information, packageId + ".other", "not this package");
+            Assert.Empty(model.FilteredEntries);
+            Assert.Equal(packageId, model.SelectedFilter.PackageId);
 
-    private sealed class ImmediateDispatcher : IUiDispatcher
-    {
-        public bool CheckAccess() => true;
-        public Task InvokeAsync(Action action) { action(); return Task.CompletedTask; }
-        public Task InvokeAsync(Func<Task> action) => action();
-        public Task<T> InvokeAsync<T>(Func<T> action) => Task.FromResult(action());
-        public Task<T> InvokeAsync<T>(Func<Task<T>> action) => action();
-    }
+            var deliveredOnUi = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            model.FilteredEntries.CollectionChanged += (_, _) => deliveredOnUi.TrySetResult(AvaloniaUiDispatcher.Instance.CheckAccess());
+            await Task.Run(() => logs.WritePackageLog(PackageLogLevel.Information, packageId, "first exact entry"));
+            Assert.True(await deliveredOnUi.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("first exact entry", Assert.Single(model.FilteredEntries).Message);
+        });
 }
