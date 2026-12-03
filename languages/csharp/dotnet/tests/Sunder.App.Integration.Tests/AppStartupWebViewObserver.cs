@@ -80,6 +80,8 @@ internal static class StartupHook
                 try
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+                    // Let startup finish revealing its own initial view before operating the pane.
+                    await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, deadline.Token);
                     if (mode is "react" or "browser-failure")
                         await VerifyPublishedStarterAsync(window, mode == "browser-failure", deadline.Token);
                     else
@@ -105,7 +107,10 @@ internal static class StartupHook
         await UntilAsync(() => (view = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().SingleOrDefault()) is not null, token);
         if (expectFailure)
         {
-            await UntilAsync(() => view!.Content is TextBlock { IsEffectivelyVisible: true }, token);
+            Require(File.Exists(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")), "The blocked WebView2 data path is missing.");
+            await UntilAsync(() => view!.CanCapture
+                || view.Content is TextBlock { IsEffectivelyVisible: true } message && TopLevel.GetTopLevel(message) == window, token);
+            Require(!view!.CanCapture, "WebView2 opened a working page despite its blocked user-data directory.");
             var text = ((TextBlock)view!.Content!).Text!;
             var original = AppSessionLog.Snapshot().First(entry => entry.Message == "Native package browser initialization failed.");
             const string prefix = "This package view is unavailable: ";
@@ -151,9 +156,6 @@ internal static class StartupHook
 
     private static async Task RunAsync(MainWindow window, CancellationToken token)
     {
-        // MainWindow is first shown concealed. Wait for the actual initial view
-        // reveal, rather than replacing startup's own view activation sequence.
-        await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, token);
         Require(Environment.CurrentManagedThreadId == _mainThread, "Desktop startup left the original process main thread.");
         var model = (MainWindowViewModel)window.DataContext!;
         var browser = await PageAsync(window, token);

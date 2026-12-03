@@ -228,10 +228,6 @@ public sealed partial class AppStartupProcessTests
             Assert.Contains("startup-webview: original-main-thread; STA; native-package-page; interaction; reopen; forwarded-launch", result.StandardOutput, StringComparison.Ordinal);
             Assert.Contains("move-preserved; reload-retired; rapid-reopen-fenced; hotbar-removal-retired", result.StandardOutput, StringComparison.Ordinal);
             Assert.DoesNotContain("RPC_E_CHANGED_MODE", result.CombinedOutput, StringComparison.Ordinal);
-            // Keep file-only native cleanup phases in the original TRX before
-            // the test-owned home is reclaimed, including a failed verdict.
-            foreach (var log in Directory.EnumerateFiles(temporary.GetPath("app-state", "logs"), "*.log"))
-                Console.WriteLine(await File.ReadAllTextAsync(log));
             Assert.DoesNotContain("Cleanup exceeded its 3 second budget while draining shared package browser infrastructure", result.CombinedOutput, StringComparison.Ordinal);
             Assert.Empty(runtime.Services.GetRequiredService<PackageSessionState>().GetActivePackageSources());
             await WaitForAppPackageReleaseAsync(policySessions);
@@ -250,6 +246,18 @@ public sealed partial class AppStartupProcessTests
             await lifecycle.ShutdownAsync(runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
             await runtime.StopAsync();
             if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
+            else
+            {
+                // Startup, browser acquisition and supervision can fail before the
+                // success assertions. Retain each launch's file-only phases in its TRX.
+                foreach (var state in new[] { "app-state", "failed-app" })
+                {
+                    var logs = temporary.GetPath(state, "logs");
+                    if (!Directory.Exists(logs)) continue;
+                    foreach (var log in Directory.EnumerateFiles(logs, "*.log"))
+                        Console.WriteLine(await File.ReadAllTextAsync(log));
+                }
+            }
         }
     }
 

@@ -84,10 +84,14 @@ public sealed partial class AppStartupProcessTests
         }
         await WaitForAppPackageReleaseAsync(runtime.GetRequiredService<AppProcessPolicySessions>());
 
-        // Launch a fresh process with the same App bytes and loader. An empty
-        // fixed-runtime folder forces a genuine environment-creation failure.
-        start.Environment["WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"] = temporary.CreateDirectory("empty-runtime");
-        start.Environment[AppLocalState.StateRootEnvironmentVariable] = temporary.GetPath("failed-app");
+        // A regular file cannot be WebView2's user-data directory or the parent
+        // of the App's per-session directory. Keep the App, Runtime and loader intact.
+        var failedState = temporary.GetPath("failed-app");
+        AppLocalState.EnsureInitialized(failedState);
+        var blockedData = Path.Combine(failedState, "webview-engines");
+        await File.WriteAllTextAsync(blockedData, "Not a directory.");
+        start.Environment[AppLocalState.StateRootEnvironmentVariable] = failedState;
+        start.Environment["WEBVIEW2_USER_DATA_FOLDER"] = blockedData;
         start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "browser-failure";
         await using var failed = CapturedProcess.Start(start, 256 * 1024);
         var failure = await failed.EnsureSuccessAsync(TimeSpan.FromSeconds(100));
