@@ -1,6 +1,6 @@
 {
   "name": "@younics/sunder-sdk",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Build Sunder extensions with TypeScript or JavaScript services, generated typed APIs, and optional browser or React UI.",
   "keywords": ["sunder", "sdk", "typescript", "javascript", "extensions", "react"],
   "license": "GPL-3.0-only",
