@@ -31,6 +31,7 @@ public sealed partial class AppStartupProcessTests
         await SunderArchive.WriteDeterministicAsync(package, archive);
         var timeout = TimeSpan.FromSeconds(90);
         var home = temporary.CreateDirectory("home");
+        var dataHome = temporary.CreateDirectory("home", ".local", "share");
         var port = 0;
         Guid hostId;
         try
@@ -85,6 +86,7 @@ public sealed partial class AppStartupProcessTests
                 start.ArgumentList.Add(argument);
             if (appManaged) start.ArgumentList.Add("--app-managed=true");
             start.Environment["HOME"] = home;
+            start.Environment["XDG_DATA_HOME"] = dataHome;
             return CapturedProcess.Start(start);
         }
 
@@ -98,7 +100,7 @@ public sealed partial class AppStartupProcessTests
         {
             var start = CreateDesktopStartInfo(temporary, paths, image, connection, mode);
             start.Environment["HOME"] = home;
-            start.Environment["XDG_DATA_HOME"] = Path.Combine(home, ".local", "share");
+            start.Environment["XDG_DATA_HOME"] = dataHome;
             await using var process = CapturedProcess.Start(start, 256 * 1024);
             var result = await process.EnsureSuccessAsync(TimeSpan.FromSeconds(120));
             Assert.Contains(mode + ": passed", result.StandardOutput);
