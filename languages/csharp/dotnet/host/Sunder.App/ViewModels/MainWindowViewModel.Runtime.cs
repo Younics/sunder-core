@@ -18,6 +18,8 @@ public partial class MainWindowViewModel
         set => _runtimeStatus.RuntimeAddressText = value;
     }
 
+    public string ConnectedRuntimeAddress => _runtimeStatus.ConnectedRuntimeAddress;
+
     public string RuntimeName => _runtimeStatus.RuntimeName;
 
     public string RuntimeVersion => _runtimeStatus.RuntimeVersion;

@@ -50,7 +50,7 @@
             <TextBlock Grid.Row="2" Classes="caption" Text="Runtime" />
             <TextBlock Grid.Row="2" Grid.Column="1" Classes="status-text" Text="{Binding RuntimeStatusText}" />
             <TextBlock Grid.Row="3" Classes="caption" Text="Address" IsVisible="{Binding IsRuntimeRunning}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Classes="status-text" Text="{Binding RuntimeAddressText}" TextWrapping="Wrap" IsVisible="{Binding IsRuntimeRunning}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="status-text" Text="{Binding ConnectedRuntimeAddress}" TextWrapping="Wrap" IsVisible="{Binding IsRuntimeRunning}" />
           </Grid>
 
           <StackPanel Spacing="6"

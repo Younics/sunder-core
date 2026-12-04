@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net.Sockets;
@@ -295,6 +296,43 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.True((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AdmissionObservesThePreviousAppExitBeforeTheNextEnforcementTick(bool openingSession)
+    {
+        using var fixture = new Fixture();
+        var previous = await fixture.OpenAsync();
+        await fixture.Sessions.PermitAsync(fixture.Request(previous), fixture.Peer, default);
+        var peer = new AppPolicyPeer(456, null);
+        var open = new RuntimeAppPolicySessionOpenRequest(fixture.Identity with { ProcessId = peer.ProcessId, AppGenerationId = Guid.NewGuid() });
+        var existing = openingSession ? null : await fixture.Sessions.OpenAsync(open, peer, default);
+        await fixture.Sessions.ShutdownAsync(fixture.Session(previous), fixture.Peer, default);
+
+        async Task AdmitAsync()
+        {
+            if (existing is null)
+                Assert.Equal(RuntimeAppPolicySessionStates.Active, (await fixture.Sessions.OpenAsync(open, peer, default)).State);
+            else
+                Assert.True((await fixture.Sessions.PermitAsync(fixture.Request(existing), peer, default)).Allowed);
+        }
+
+        foreach (var state in new[] { AppPolicyProcessState.Alive, AppPolicyProcessState.Unproven })
+        {
+            fixture.Process.State = state;
+            var denied = await Assert.ThrowsAsync<PackagePolicyDeniedException>(AdmitAsync);
+            Assert.Equal(PackagePolicyErrorCodes.AppProcessTerminationRequired, denied.Code);
+            Assert.Single(fixture.Sessions.GetLoadedPackages());
+        }
+
+        fixture.Process.State = AppPolicyProcessState.ExitProven;
+        await AdmitAsync();
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.GetStatusAsync(previous.SessionId, fixture.Peer, default));
+        var oldRecord = Path.Combine(fixture.Policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory, previous.SessionId + ".json");
+        Assert.False(File.Exists(oldRecord));
+        Assert.Equal(0, fixture.Process.Terminations);
+    }
+
     [Fact]
     public void TcpConnectionCannotClaimLocalProcessAuthority()
     {
@@ -390,11 +428,12 @@ public sealed partial class AppProcessPolicySessionsTests
 
     private sealed class Fixture : IDisposable
     {
+        private readonly FakeController _processes = new();
         internal ActivePolicyTestContext Policy { get; } = new();
         internal RuntimeProtocolDescriptor Protocol { get; } = new();
         internal AppPolicyPeer Peer { get; }
         internal RuntimeAppProcessIdentity Identity { get; }
-        internal FakeProcess Process { get; } = new();
+        internal FakeProcess Process => _processes.For(Peer.ProcessId);
         internal FakeSnapshots Snapshots { get; }
         internal AppProcessPolicySessions Sessions { get; }
         internal Fixture(AppPolicyPeer? peer = null)
@@ -407,7 +446,7 @@ public sealed partial class AppProcessPolicySessionsTests
             Sessions = CreateSessions(Protocol);
         }
         internal AppProcessPolicySessions CreateSessions(RuntimeProtocolDescriptor protocol) => new(Policy.Paths, protocol, Snapshots,
-            Policy.Clock, Policy.Time, new FakeController(Process), NullLogger<AppProcessPolicySessions>.Instance);
+            Policy.Clock, Policy.Time, _processes, NullLogger<AppProcessPolicySessions>.Instance);
         internal Task<RuntimeAppPolicySessionDescriptor> OpenAsync() => Sessions.OpenAsync(new(Identity), Peer, default);
         internal RuntimeAppPolicySessionRequest Session(RuntimeAppPolicySessionDescriptor value) => new(value.SessionId, value.Process.AppGenerationId, value.Process.RuntimeInstanceId);
         internal RuntimeAppPackageLoadPermitRequest Request(RuntimeAppPolicySessionDescriptor value) => new(Session(value), new(ActivePolicyTestContext.Package.PackageId, "1.0.0", ActivePolicyTestContext.Package.PackageContentIdentity)) { SnapshotId = new('a', 32) };
@@ -418,8 +457,12 @@ public sealed partial class AppProcessPolicySessionsTests
         internal RuntimePackageSource? Source { get; set; } = source;
         public RuntimePackageSource? PolicySource(string id) => id == new string('a', 32) ? Source : null;
     }
-    private sealed class FakeController(FakeProcess process) : IAppPolicyProcessController
-    { public IAppPolicyProcessHandle Attach(RuntimeAppProcessIdentity identity, AppPolicyPeer peer, bool recovery) => process; }
+    private sealed class FakeController : IAppPolicyProcessController
+    {
+        private readonly ConcurrentDictionary<int, FakeProcess> _processes = new();
+        internal FakeProcess For(int pid) => _processes.GetOrAdd(pid, static _ => new());
+        public IAppPolicyProcessHandle Attach(RuntimeAppProcessIdentity identity, AppPolicyPeer peer, bool recovery) => For(peer.ProcessId);
+    }
     private sealed class FakeProcess : IAppPolicyProcessHandle
     {
         internal AppPolicyProcessState State = AppPolicyProcessState.Alive;

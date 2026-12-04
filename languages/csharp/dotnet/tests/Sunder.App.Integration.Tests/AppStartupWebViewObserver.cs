@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -140,11 +141,16 @@ internal static class StartupHook
             Require(await model.OpenPackageViewPanelAsync(view), "The installed view could not be opened.");
             var original = await PageAsync(window, token);
             await original.InvokeScriptAsync("globalThis.upgradeDraft = 'retained'").WaitAsync(token);
+            var connectedAddress = model.ConnectedRuntimeAddress;
+            // An unapplied edit can remain when the Runtime comes online and hides the editor.
+            model.RuntimeAddressText = "unfinished address";
             await UseServerButtonAsync("Stop Runtime");
             await UntilAsync(() => model.ShowStartRuntimeButton, token);
             Require(await original.InvokeScriptAsync("globalThis.upgradeDraft === 'retained'").WaitAsync(token) == "true", "Stop discarded the web document.");
+            model.RuntimeAddressText = connectedAddress;
             await UseServerButtonAsync("Start Runtime");
             await UntilAsync(() => model.ShowRestartRuntimeButton, token);
+            model.RuntimeAddressText = "http://127.0.0.1:1/";
             await UseServerButtonAsync("Restart Runtime");
             await UntilAsync(() => model.IsRuntimeReady, token);
             Require(ReferenceEquals(original, await PageAsync(window, token))
@@ -153,7 +159,8 @@ internal static class StartupHook
             await UntilAsync(() => !window.IsVisible, token);
             window.Show();
             await model.RefreshRuntimeCommand.ExecuteAsync(null);
-            Require(model.IsRuntimeReady, "Closing the window shut down Runtime.");
+            Require(model.IsRuntimeReady && model.ConnectedRuntimeAddress == connectedAddress,
+                "Reopening and refreshing the window lost the running Host connection.");
         }
         model.OpenSettingsCommand.Execute(null);
         var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
@@ -185,6 +192,7 @@ internal static class StartupHook
                 var button = ((Control)flyout.Content!).GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
                 await UntilAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Command is IAsyncRelayCommand, token);
                 await ((IAsyncRelayCommand)button.Command!).ExecuteAsync(button.CommandParameter).WaitAsync(token);
+                Require(string.IsNullOrEmpty(model.RuntimeLastError), $"{caption}: {model.RuntimeLastError}");
             }
             finally { flyout.Hide(); }
         }
@@ -428,9 +436,17 @@ internal static class StartupHook
         }
     }
 
-    private static async Task UntilAsync(Func<bool> ready, CancellationToken token)
+    private static async Task UntilAsync(Func<bool> ready, CancellationToken token,
+        [CallerArgumentExpression(nameof(ready))] string? condition = null)
     {
-        while (!ready()) await Task.Delay(25, token);
+        try
+        {
+            while (!ready()) await Task.Delay(25, token);
+        }
+        catch (OperationCanceledException error) when (token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Startup observer timed out waiting for {condition}.", error);
+        }
     }
 
     private static void Require(bool condition, string message)
