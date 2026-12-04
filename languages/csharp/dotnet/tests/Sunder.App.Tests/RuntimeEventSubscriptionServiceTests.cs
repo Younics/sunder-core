@@ -1018,6 +1018,21 @@ public sealed class RuntimeEventSubscriptionServiceTests
     }
 
     [Fact]
+    public async Task OfflineStartupAndSameStampReadmissionBothReachThePresentationWriter()
+    {
+        var initial = CreateSnapshot(Guid.NewGuid(), 1);
+        var factory = new StreamingRuntimeClientFactory(initial);
+        await using var service = new RuntimeEventSubscriptionService(factory, new DeveloperLogService());
+        var writes = Channel.CreateUnbounded<RuntimePackageSnapshot>();
+        await service.StartAsync(null, [], (snapshot, _, _, _) => writes.Writer.WriteAsync(snapshot).AsTask());
+        service.ReleasePresentation();
+        Assert.Equal(initial, await writes.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+        await service.WaitUntilAppliedAsync(new(initial.RuntimeInstanceId, 1)).WaitAsync(TimeSpan.FromSeconds(2));
+        service.RequestReadmission(initial.RuntimeInstanceId);
+        Assert.Equal(initial, await writes.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
     public async Task StartAsync_ProductionReaderSupersedesBlockedPresentationWithLatestGeneration()
     {
         var runtimeInstanceId = Guid.NewGuid();
@@ -1291,12 +1306,12 @@ public sealed class RuntimeEventSubscriptionServiceTests
         public StreamingRuntimeClient Client { get; } = new(initialSnapshot);
 
         public TClient CreateClient<TClient>() where TClient : class, IRuntimeClient
-            => typeof(TClient) == typeof(IRuntimeEventClient) || typeof(TClient) == typeof(IRuntimeShellClient)
+            => Client is TClient
                 ? (TClient)(object)Client
                 : throw new InvalidOperationException($"Unexpected Runtime client type {typeof(TClient).Name}.");
     }
 
-    private sealed class StreamingRuntimeClient(RuntimePackageSnapshot initialSnapshot) : IRuntimeEventClient, IRuntimeShellClient
+    private sealed class StreamingRuntimeClient(RuntimePackageSnapshot initialSnapshot) : IRuntimeEventClient, IRuntimeShellClient, IRuntimeHandshakeClient
     {
         private readonly Channel<RuntimeEventDescriptor> _events = Channel.CreateUnbounded<RuntimeEventDescriptor>();
         private RuntimePackageSnapshot _snapshot = initialSnapshot;
@@ -1331,6 +1346,10 @@ public sealed class RuntimeEventSubscriptionServiceTests
 
         public void SetSnapshot(RuntimePackageSnapshot snapshot)
             => Volatile.Write(ref _snapshot, snapshot);
+
+        public Task<RuntimeHandshakeResponse> GetRuntimeHandshakeAsync(CancellationToken cancellationToken)
+            => Task.FromResult(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1,
+                Volatile.Read(ref _snapshot).RuntimeInstanceId, [], new("Sunder.Runtime.Host", "1", "1")));
 
         public void PublishEvent(RuntimeEventDescriptor runtimeEvent)
             => _events.Writer.TryWrite(runtimeEvent);

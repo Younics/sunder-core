@@ -10,6 +10,7 @@ using Sunder.App.Features.Shell.Panels;
 using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
 using Sunder.App.Services;
+using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.App.Views.Controls;
@@ -3249,27 +3250,6 @@ public sealed partial class MainWindowViewModelShellViewTests
                 // Test cleanup should not hide assertion failures.
             }
         }
-    }
-
-    private sealed class TestWindowLauncher : IWindowLauncher
-    {
-        public int StacksOpened { get; private set; }
-
-        public void ShowSettings(IReadOnlyDictionary<string, string?>? parameters = null) { }
-
-        public Task<bool> ShowPackageSettingsAsync(
-            string packageId,
-            IReadOnlyDictionary<string, string?>? parameters = null,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult(false);
-
-        public void ShowPackages() { }
-
-        public void ShowStacks() => StacksOpened++;
-
-        public void ShowDeveloperLogs() { }
-
-        public void CloseForShutdown() { }
     }
 
     private sealed class ThrowingRuntimeApiClientFactory : IRuntimeApiClientFactory

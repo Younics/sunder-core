@@ -10,6 +10,7 @@ internal sealed record HostStartupOptions(
     string? DeploymentIdentity,
     string? RuntimeResourcePolicyFilePath)
 {
+    internal bool AppManaged { get; init; }
     internal const string RuntimeHostPathEnvironmentVariable = "SUNDER_HOST_RUNTIME_PATH";
     internal const string HostStateRootEnvironmentVariable = "SUNDER_HOST_STATE_ROOT";
     internal const string RuntimeStateRootEnvironmentVariable = "SUNDER_RUNTIME_STATE_ROOT";
@@ -88,7 +89,7 @@ internal sealed record HostStartupOptions(
             hostStateRoot,
             runtimeStateRoot,
             deploymentIdentity,
-            runtimeResourcePolicyFilePath);
+            runtimeResourcePolicyFilePath) { AppManaged = args.Contains("--app-managed=true", StringComparer.Ordinal) };
     }
 
     internal static string? ResolveRuntimeHostPath(string? configuredPath, string? baseDirectory = null)

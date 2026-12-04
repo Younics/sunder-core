@@ -4,7 +4,7 @@
 
 This is the canonical documentation for implemented current-user Host behavior. The Host is the public current-user gateway implemented by `Sunder.Host.Supervisor`; its nested Runtime worker is `Sunder.Runtime.Host`. A direct-loopback standalone Runtime is a development fallback and is not the managed Host.
 
-The desktop App owns one Host for the current user. Opening Sunder starts the Host when it is not already running. The Host survives the desktop window closing so Runtime-worker and Agent work can continue for the login session, but it is not registered as a machine service and does not start before the user opens Sunder after login.
+Opening Sunder starts its managed current-user Host when needed. Closing a desktop window leaves it running. Explicit **Quit Sunder** normally drains this Host; Settings can keep it running. A manually stopped Runtime stays stopped when the App reopens. The Host is not registered as a machine service and does not start before the user opens Sunder after login.
 
 The Host remains bound to `http://127.0.0.1:5275/`; remote TLS and pairing are separate work. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
 
@@ -24,7 +24,7 @@ When the bundled Host version changes, the App:
 
 1. Stages the new payload without changing the active descriptor.
 2. Authenticates to and stops the previous Host Supervisor.
-3. Starts the staged Host Supervisor and waits for a compatible ready Runtime worker.
+3. Starts the staged Supervisor and confirms a compatible ready Runtime worker or the user's durable stopped state.
 4. Commits the new active descriptor and removes old payloads.
 5. Restores the previous payload only when typed pre-launch evidence proves that the candidate was not submitted. After candidate submission, activation is forward-only: the App preserves the candidate and failure evidence for a later retry instead of rolling back.
 
@@ -55,6 +55,11 @@ Runtime-worker and package state defaults to:
 The Host Supervisor creates a stable Host identity and a new external bearer credential when it starts. The private connection document is available only to the current user. Windows protects its token with DPAPI CurrentUser; Unix connection directories and files use current-user-only modes. App and CLI clients resolve this Host connection before the direct standalone Runtime connection.
 
 `RuntimeWorkerCoordinator` is the sole mutable owner of the Runtime worker process, private IPC and pipe leases, worker connection publication, durable lifecycle state, termination, and crash recovery. The stateless `RuntimeWorkerLaunchProbe` creates launch metadata, returns a launched process for immediate coordinator adoption, and borrows process and diagnostic handles only while probing readiness; it never retains or disposes those resources or mutates lifecycle state. Authenticated Host shutdown remains available for App-owned payload replacement.
+
+Only an App-managed Supervisor advertises `app-managed-quit.v1`. The App captures
+its credential, address and Supervisor instance when Quit is requested, then confirms
+that same instance before asking it to drain. This exit leaves the user's Runtime
+start/stop preference intact. A replacement Supervisor cannot accept its predecessor's Quit.
 
 ## Package Session Startup
 

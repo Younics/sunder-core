@@ -112,13 +112,16 @@ public sealed class RuntimeConnectionInfoStoreTests
         }
     }
 
-    [Fact]
-    public void DeleteIfMatches_DifferentConnectionPreservesReplacement()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeleteIfMatches_DifferentConnectionPreservesReplacement(bool reuseToken)
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-connection-tests", Guid.NewGuid().ToString("N"));
         var path = Path.Combine(rootPath, "connection-v1.json");
         var previous = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), RuntimeBearerToken.Create());
-        var replacement = previous with { BearerToken = RuntimeBearerToken.Create() };
+        var replacement = reuseToken ? previous with { AppManagedSupervisorInstanceId = Guid.NewGuid() }
+            : previous with { BearerToken = RuntimeBearerToken.Create() };
         try
         {
             RuntimeConnectionInfoStore.Save(previous, path);
@@ -129,6 +132,7 @@ public sealed class RuntimeConnectionInfoStoreTests
             var loaded = RuntimeConnectionInfoStore.Load(path);
             Assert.NotNull(loaded);
             Assert.Equal(replacement.BearerToken, loaded.BearerToken);
+            Assert.Equal(replacement.AppManagedSupervisorInstanceId, loaded.AppManagedSupervisorInstanceId);
         }
         finally
         {

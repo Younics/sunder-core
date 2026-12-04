@@ -709,6 +709,99 @@ public sealed class RuntimeAppWebRpcClientTests
         Assert.Equal("duplicate", failure.Error.Details!.Value.GetProperty("reason").GetString());
     }
 
+    [Theory]
+    [InlineData("reply-lost")]
+    [InlineData("late-reply")]
+    public async Task SendThatReachedTheWorkerReportsInterruptionWithoutReplay(string failure)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new InvariantReportHandler
+        {
+            InvokeSucceeds = true,
+            BeforeInvokeReply = async () =>
+            {
+                entered.SetResult();
+                await release.Task;
+                if (failure == "reply-lost") throw new HttpRequestException("Connection closed before the reply.");
+            },
+        };
+        var proof = true;
+        var transport = new RuntimeAppWebRpcClient(new RuntimeManagementClient(
+            () => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "fixture"), handler), "original")
+            { VerifyConnection = () => Volatile.Read(ref proof) };
+        var publication = new AppPackageGenerationPublication();
+        publication.Publish();
+        await using var client = new AppPackageManagedRpcClient(transport, (_, _) => throw new NotSupportedException(), publication);
+        var replacement = new CleanupProbeClient();
+        var send = client.InvokeAsync(new("rpc1_original"), "messages", "send", JsonSerializer.SerializeToElement("first")).AsTask();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            if (failure == "late-reply")
+            {
+                Volatile.Write(ref proof, false);
+                client.Commit(replacement);
+            }
+        }
+        finally { release.TrySetResult(); }
+        var interrupted = await Assert.ThrowsAsync<SunderRpcException>(() => send);
+        Assert.Equal("rpc.connection.interrupted", interrupted.Error.Code);
+        Assert.Equal(SunderRpcDispatchState.PossiblyDispatched, interrupted.Error.DispatchState);
+        Assert.Equal(SunderRpcRetrySafety.Unsafe, interrupted.Error.RetrySafety);
+        Assert.False(SunderRpcException.HasTrustedNoDispatchEvidence(interrupted));
+        Assert.Equal("first", Assert.Single(handler.Invocations).Request.GetString());
+        Assert.Empty(replacement.InvokeOptions);
+    }
+
+    [Theory]
+    [InlineData("recover")]
+    [InlineData("cancel")]
+    [InlineData("deadline")]
+    [InlineData("quit")]
+    [InlineData("withdraw")]
+    public async Task SendWaitingForReadmissionKeepsItsExactInputAndNeverOutlivesItsOwner(string outcome)
+    {
+        var oldWorker = new InvariantReportHandler();
+        var newWorker = new InvariantReportHandler { InvokeSucceeds = true };
+        var publication = new AppPackageGenerationPublication();
+        publication.Publish();
+        var original = Open(oldWorker, "old");
+        original.VerifyConnection = () => false;
+        using var cancel = new CancellationTokenSource();
+        using var quit = new CancellationTokenSource();
+        await using var client = new AppPackageManagedRpcClient(original, (_, _) => throw new NotSupportedException(), publication, quit.Token);
+        var deadline = DateTimeOffset.UtcNow.Add(outcome == "deadline" ? TimeSpan.FromMilliseconds(75) : TimeSpan.FromMinutes(1));
+        var input = JsonSerializer.SerializeToElement(new { session = "original selection", draft = "original text" });
+        var send = ((IAppWebRpcClient)client).InvokeAsync("rpc1_exact", "messages", "send", input, deadline, cancel.Token).AsTask();
+        if (outcome == "cancel") cancel.Cancel();
+        if (outcome == "quit") quit.Cancel();
+        if (outcome == "withdraw") publication.Revoke();
+        if (outcome == "deadline")
+        {
+            var error = await Assert.ThrowsAsync<SunderRpcException>(() => send.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal(SunderRpcErrorKind.DeadlineExceeded, error.Error.Kind);
+        }
+        else if (outcome != "recover")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(2)));
+        else Assert.False(send.IsCompleted);
+
+        client.Commit(Open(newWorker, "new"));
+        Assert.Empty(oldWorker.Invocations);
+        if (outcome == "recover")
+        {
+            Assert.True((await send.WaitAsync(TimeSpan.FromSeconds(2))).GetProperty("accepted").GetBoolean());
+            var delivered = Assert.Single(newWorker.Invocations);
+            Assert.Equal(("new", "rpc1_exact", "messages", "send"), (delivered.SessionId, delivered.EndpointReference, delivered.ServiceId, delivered.MethodId));
+            Assert.Equal(input.GetRawText(), delivered.Request.GetRawText());
+            Assert.Equal(deadline, delivered.DeadlineUtc);
+        }
+        else Assert.Empty(newWorker.Invocations);
+
+        static RuntimeAppWebRpcClient Open(InvariantReportHandler handler, string id)
+            => new(new RuntimeManagementClient(() => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "fixture"), handler), id);
+    }
+
     [Fact]
     public async Task FirstUsefulRpcTrace_RecordsOnlyTheFirstSuccessfulInvoke()
     {
@@ -954,6 +1047,8 @@ public sealed class RuntimeAppWebRpcClientTests
         public RuntimeRpcErrorDescriptor? CallScopeOpenError { get; init; }
 
         public bool InvokeSucceeds { get; init; }
+        public Func<Task>? BeforeInvokeReply { get; init; }
+        public List<RuntimeRpcAppInvokeRequest> Invocations { get; } = [];
 
         public int CallScopeOpenCount { get; private set; }
 
@@ -1060,6 +1155,8 @@ public sealed class RuntimeAppWebRpcClientTests
 
             if (request.RequestUri?.AbsolutePath == "/api/v1/rpc/app/invoke")
             {
+                Invocations.Add((await request.Content!.ReadFromJsonAsync<RuntimeRpcAppInvokeRequest>(cancellationToken))!);
+                if (BeforeInvokeReply is not null) await BeforeInvokeReply();
                 if (InvokeSucceeds)
                 {
                     return Json(new RuntimeRpcAppInvokeResponse(

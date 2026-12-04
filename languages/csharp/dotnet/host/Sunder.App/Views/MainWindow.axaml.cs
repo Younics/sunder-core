@@ -27,7 +27,7 @@ public partial class MainWindow : Window
         SunderWindowSizing.ApplyMainWindowSize(this);
         _closeCoordinator = new WindowCloseToHideCoordinator(
             this,
-            hideOnClose: OperatingSystem.IsMacOS(),
+            hideOnClose: true,
             closeRequested: () => _stateController?.CaptureForClose(),
             closeCanceled: () => _stateController?.CancelClose(),
             persistWindowState: () => _stateController?.SaveImmediately(),

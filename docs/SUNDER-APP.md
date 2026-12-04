@@ -21,7 +21,11 @@
 
 App-to-Runtime HTTP endpoints are versioned under `/api/v1` and reached through the authenticated Supervisor gateway. The Supervisor publishes its loopback URL and generated bearer token through the per-user private Host connection file after binding. It gives each nested Runtime worker a separate credential and private IPC endpoint. The App passes only the external connection-file path through the launcher environment; tokens are never command-line arguments.
 
-The App stages the bundled Supervisor and Runtime worker under current-user application data and starts the Supervisor independently from the App UI. It uses a transient `launchctl` job on macOS, a user `systemd` transient service with a detached fallback on Linux, and an independent breakaway process on Windows. Closing App does not stop the Host. A later App invocation reconnects to the warm Host; after logout or reboot, opening Sunder starts it again. An unoccupied custom loopback URL can host the managed Runtime during development; non-loopback URLs are connect-only and require matching authenticated connection information.
+The App stages the bundled Supervisor and Runtime worker under current-user application data and starts the Supervisor independently from the App UI. It uses a transient `launchctl` job on macOS, a user `systemd` transient service with a detached fallback on Linux, and an independent breakaway process on Windows. Closing a window hides it and leaves the backend running. **Quit Sunder** closes the package UI and, by default, drains the Runtime and stops the App-managed Host. Enable **Keep package workers running after quitting Sunder** in Settings to leave that Host running. Quit does not stop an independently managed Host.
+
+The **Sunder Server** flyout shows the Host, Runtime and address. Use **Start Host** to reconnect a disconnected local Host, or **Start Runtime**, **Stop Runtime** and **Restart Runtime** to control its worker. An explicit Stop persists across desktop launches. During connection loss the status bar shows an amber dot and `Runtime reconnecting...`. Open views remain interactive. After reconnect, the App obtains fresh permits and RPC clients for unchanged package views; changed, disabled or removed views retire. Actions can wait for a connection before dispatch, subject to cancellation, deadline, target availability and Quit. An action whose delivery is uncertain reports an interruption.
+
+An unoccupied custom loopback URL can host the managed Runtime during development; non-loopback URLs are connect-only and require matching authenticated connection information.
 
 Quitting fences new App package loads and stops view preloading before ordered
 cleanup. Process-policy supervision and its private transport remain alive while
@@ -30,8 +34,9 @@ dispose, logs flush, and the dispatcher reaches the final exit callback. Only th
 callback requests policy-session shutdown and stops heartbeats, immediately before
 desktop shutdown. This process owner is not disposed by the service container.
 Cleanup stages record bounded phase/duration diagnostics. An actual policy denial
-or loss of proof still enforces the original fixed five-second watchdog deadline;
-neither normal cleanup nor repeated Quit requests renew a denied session's grace.
+still enforces the original fixed five-second watchdog deadline; neither normal
+cleanup nor repeated Quit requests renew a denied session's grace. Loss of
+connection proof fences Runtime access until the App is readmitted.
 
 ## Local state
 

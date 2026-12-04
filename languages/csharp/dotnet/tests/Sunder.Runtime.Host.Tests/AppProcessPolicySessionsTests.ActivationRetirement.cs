@@ -1,7 +1,9 @@
+using System.Text.Json.Nodes;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
+using Sunder.Runtime.LocalState;
 using Sunder.Sdk.Rpc;
 using Xunit;
 using static Sunder.Runtime.Host.TestSupport.ActivePolicyTestContext;
@@ -124,6 +126,73 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireCallerPermit(fixture.Peer, fixture.Snapshots.Source, request.AppActivationId.Value, replacement.PermitId, target));
         Assert.Equal(2, (await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).LoadedPackages.Count);
         Assert.Equal("retired", (await fixture.Sessions.RetireActivationAsync(new(request.Session, request.AppActivationId.Value, replacement.PermitId!), fixture.Peer, default)).State);
+    }
+
+    [Fact]
+    public async Task LegacyResidentRecordSurvivesReadmissionWithoutReactivatingItsOldPermit()
+    {
+        using var fixture = new Fixture();
+        var target = SetTrackedTarget(fixture, development: false, web: false);
+        var source = fixture.Snapshots.Source!;
+        var session = await fixture.OpenAsync();
+        var activation = Guid.NewGuid();
+        var request = fixture.Request(session) with { AppActivationId = activation, AppTarget = target };
+        var previous = await fixture.Sessions.PermitAsync(request, fixture.Peer, default);
+        var directory = Path.Combine(fixture.Policy.Paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory);
+        var path = Assert.Single(Directory.EnumerateFiles(directory, "*.json"));
+        // App 1.2.3 used the first session id as its filename and had no reconnect fields.
+        var legacy = JsonNode.Parse(await File.ReadAllBytesAsync(path))!.AsObject();
+        legacy.Remove("documentId");
+        legacy.Remove("previousSessionId");
+        legacy.Remove("previouslyLoaded");
+        await File.WriteAllTextAsync(path, legacy.ToJsonString());
+
+        var protocol = new RuntimeProtocolDescriptor();
+        using var restarted = fixture.CreateSessions(protocol);
+        var open = new RuntimeAppPolicySessionOpenRequest(fixture.Identity with { RuntimeInstanceId = protocol.RuntimeInstanceId })
+            { ReconnectRecordId = session.SessionId, PreviousSessionId = session.SessionId };
+        var admitted = await restarted.OpenAsync(open, fixture.Peer, default);
+        Assert.Equal(request.Package, Assert.Single(restarted.GetLoadedPackages()));
+        Assert.Empty((await restarted.HeartbeatAsync(fixture.Session(admitted), fixture.Peer, default)).LoadedPackages);
+        Assert.Throws<PackagePolicyDeniedException>(() => restarted.RequireCallerPermit(fixture.Peer, source, activation, previous.PermitId, target));
+        var renewed = await restarted.PermitAsync(request with { Session = fixture.Session(admitted) }, fixture.Peer, default);
+        Assert.NotEqual(previous.PermitId, renewed.PermitId);
+        Assert.True(restarted.RequireCallerPermit(fixture.Peer, source, activation, renewed.PermitId, target)!.IsActive);
+        Assert.Throws<PackagePolicyDeniedException>(() => restarted.RequireCallerPermit(fixture.Peer, source, activation, previous.PermitId, target));
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => restarted.RetireActivationAsync(
+            new(fixture.Session(admitted), activation, previous.PermitId!), fixture.Peer, default));
+        Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(directory, "*.json")));
+        using var next = fixture.CreateSessions(new RuntimeProtocolDescriptor());
+        await next.InitializeAsync(default);
+        Assert.Equal(request.Package, Assert.Single(next.GetLoadedPackages()));
+        Assert.Throws<PackagePolicyDeniedException>(() => next.RequireCallerPermit(fixture.Peer, source, activation, renewed.PermitId, target));
+    }
+
+    [Fact]
+    public async Task SameRuntimeReadmissionDrainsTheOldActivationBeforeIssuingANewSession()
+    {
+        using var fixture = new Fixture();
+        var target = SetTrackedTarget(fixture, development: false, web: true);
+        var session = await fixture.OpenAsync();
+        var activation = Guid.NewGuid();
+        var request = fixture.Request(session) with { AppActivationId = activation, AppTarget = target };
+        var permit = await fixture.Sessions.PermitAsync(request, fixture.Peer, default);
+        var authority = fixture.Sessions.RequireCallerPermit(fixture.Peer, fixture.Snapshots.Source!, activation, permit.PermitId, target)!;
+        var open = new RuntimeAppPolicySessionOpenRequest(fixture.Identity) { ReconnectRecordId = session.SessionId, PreviousSessionId = session.SessionId };
+        using (authority.Acquire())
+        {
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => fixture.Sessions.OpenAsync(open, fixture.Peer, default));
+            Assert.False(authority.IsActive);
+            await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.PermitAsync(request, fixture.Peer, default));
+        }
+        await authority.RetireAsync();
+        var replacement = await fixture.Sessions.OpenAsync(open, fixture.Peer, default);
+        Assert.NotEqual(session.SessionId, replacement.SessionId);
+        Assert.Equal(replacement, await fixture.Sessions.OpenAsync(open, fixture.Peer, default));
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default));
+        var renewed = await fixture.Sessions.PermitAsync(request with { Session = fixture.Session(replacement) }, fixture.Peer, default);
+        Assert.NotEqual(permit.PermitId, renewed.PermitId);
+        Assert.Throws<PackagePolicyDeniedException>(() => fixture.Sessions.RequireCallerPermit(fixture.Peer, fixture.Snapshots.Source!, activation, permit.PermitId, target));
     }
 
     [Fact]

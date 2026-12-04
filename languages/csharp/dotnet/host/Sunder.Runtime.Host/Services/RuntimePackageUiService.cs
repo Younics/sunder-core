@@ -19,10 +19,12 @@ internal sealed class RuntimePackageUiService(
             var generation = snapshot.SessionGeneration;
             var sources = ResolveTargets(sessions.State.GetAppPackageSources(), key);
             var allSources = sessions.State.GetActivePackageSources();
-            var created = snapshots.CreateSnapshots(sources, generation).Select(source => source with
+            var created = snapshots.CreateSnapshots(sources, generation).Select(source =>
             {
-                ActivationFingerprint = AppActivationFingerprint.Create(snapshot.RuntimeInstanceId, source.PackageId, allSources, snapshot.SessionPackages,
-                    developmentAppContinuation: source.SourceKind == PackageSourceKind.Dev && source.Target.Kind == SunderPackageFormat.AvaloniaTargetKind),
+                var content = AppActivationFingerprint.Create(Guid.Empty, source.PackageId, allSources, snapshot.SessionPackages,
+                    developmentAppContinuation: source.SourceKind == PackageSourceKind.Dev && source.Target.Kind == SunderPackageFormat.AvaloniaTargetKind);
+                return source with { ActivationFingerprint = AppActivationFingerprint.BindToRuntime(snapshot.RuntimeInstanceId, content),
+                    ReconnectFingerprint = content };
             }).ToArray();
             if (sessions.Generation == generation)
             {

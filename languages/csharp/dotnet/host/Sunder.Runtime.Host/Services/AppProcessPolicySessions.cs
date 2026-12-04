@@ -17,6 +17,12 @@ internal sealed record AppPolicySessionFile(int SchemaVersion, string SessionId,
     string State, IReadOnlyList<AppPolicyLoadedPackage> Loaded, PolicyClockReading? ShutdownStarted, string? Cause)
 {
     public IReadOnlyList<AppPolicyActivationRecord> Activations { get; init; } = [];
+    // Legacy files were named after their first session. Keep that file through
+    // readmission so a crash leaves exactly one complete record for the process.
+    public string? DocumentId { get; init; }
+    public string? PreviousSessionId { get; init; }
+    // Still resident in the App, but never permission to use this Runtime.
+    public IReadOnlyList<RuntimePackagePolicySubject> PreviouslyLoaded { get; init; } = [];
 }
 internal sealed record AppPolicyActivationPermit(string PermitId, RuntimePackagePolicySubject Package, PackageTargetDescriptor Target);
 internal sealed record AppPolicyActivationRecord(Guid ActivationId, string State, IReadOnlyList<AppPolicyActivationPermit> Permits);
@@ -28,7 +34,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
 {
     private static readonly JsonSerializerOptions Json = new(RegistryActivePolicyClient.Json) { IncludeFields = true };
     private readonly SemaphoreSlim _gate = new(1);
-    private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<int, Session> _sessions = new();
     private volatile bool _initialized;
     private volatile bool _failed;
     private const int MaximumSessions = 32;
@@ -63,19 +69,21 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
                 // Recovery can replace or delete this document. Windows replacement
                 // requires its read handle to be closed, even with FileShare.Delete.
                 ValidateRecord(record);
-                if (file != PathFor(record.SessionId)) throw Required();
+                if (file != PathFor(record.DocumentId ?? record.SessionId)) throw Required();
                 IAppPolicyProcessHandle? process = null;
                 try { process = processes.Attach(record.Process, record.Peer, recovery: true); }
                 catch (Exception error) { logger.LogWarning("App supervision recovery cannot attach a process ({FailureType}).", error.GetType().Name); }
                 var entry = new Session(record, process);
-                if (!_sessions.TryAdd(record.SessionId, entry)) throw Required();
+                if (!_sessions.TryAdd(record.Peer.ProcessId, entry)) throw Required();
                 if (process?.Probe() == AppPolicyProcessState.ExitProven) await RecordExitAsync(entry);
-                else if (record.Loaded.Count > 0) await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-                else if (record.Process.RuntimeInstanceId != protocol.RuntimeInstanceId)
+                else if (record.State == RuntimeAppPolicySessionStates.Active && record.Process.RuntimeInstanceId != protocol.RuntimeInstanceId)
                 {
-                    process?.Dispose();
-                    _sessions.TryRemove(record.SessionId, out _);
-                    DurableJsonDocument.Delete(file);
+                    // A replacement Runtime has no live RPC clients or permits from its
+                    // predecessor. Keep the resident-code inventory until authenticated
+                    // readmission or proven exit, including records from older Apps.
+                    entry.Record = record with { State = RuntimeAppPolicySessionStates.Closed,
+                        PreviouslyLoaded = ResidentSubjects(record), Loaded = [], Activations = [] };
+                    await PersistAsync(entry.Record);
                 }
             }
             _initialized = true;
@@ -93,22 +101,57 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             EnsureAvailable();
             if (request.Process.RuntimeInstanceId != protocol.RuntimeInstanceId || request.Process.ProcessId != peer.ProcessId) throw Required();
             if (_sessions.Values.Any(entry => NeedsExit(entry.Record))) throw TerminationRequired();
-            foreach (var existing in _sessions.Values.Where(value => value.Record.Process.ProcessId == peer.ProcessId))
+            _sessions.TryGetValue(peer.ProcessId, out var existing);
+            if ((request.ReconnectRecordId is null) != (request.PreviousSessionId is null)
+                || request.PreviousSessionId is not null && !Guid.TryParseExact(request.PreviousSessionId, "N", out _)) throw Required();
+            if (request.ReconnectRecordId is not null && (existing is null
+                || request.ReconnectRecordId != (existing.Record.DocumentId ?? existing.Record.SessionId))) throw Required();
+            if (existing is not null)
             {
-                if (existing.Record.Process != request.Process || !PeerMatches(existing.Record.Peer, peer)) throw Required();
-                if (existing.Record.State != RuntimeAppPolicySessionStates.Active || existing.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
-                return new(existing.Record.SessionId, existing.Record.Process, existing.Record.State);
+                if (!PeerMatches(existing.Record.Peer, peer)
+                    || existing.Record.Process with { RuntimeInstanceId = request.Process.RuntimeInstanceId } != request.Process)
+                    throw Required();
+                if (existing.Record.State == RuntimeAppPolicySessionStates.Active)
+                {
+                    if (existing.Record.Process != request.Process || existing.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
+                    if (request.PreviousSessionId is null || request.PreviousSessionId == existing.Record.PreviousSessionId)
+                    {
+                        if (existing.ReconnectDrain is not null) throw Required();
+                        return new(existing.Record.SessionId, existing.Record.Process, existing.Record.State);
+                    }
+                    if (request.PreviousSessionId != existing.Record.SessionId
+                        || existing.Record.Loaded.Any(package => !package.TrackedLiveness)
+                        || PendingRetirements(existing.Record.SessionId).Count != 0 || UnavailableRetirements(existing.Record).Count != 0)
+                        throw Required();
+                    // Fence old callers immediately. A slow call can finish draining
+                    // outside the policy lock; the next open checks the same task.
+                    existing.ReconnectDrain ??= Task.WhenAll(existing.Activations.Values.Select(value => value.RetireAsync()));
+                    if (!existing.ReconnectDrain.IsCompleted) throw new RuntimeUnavailableException("The previous App connection is still draining.");
+                    await existing.ReconnectDrain;
+                }
+                else if (existing.Record.State != RuntimeAppPolicySessionStates.Closed || request.ReconnectRecordId is null
+                    || request.PreviousSessionId != existing.Record.SessionId && request.PreviousSessionId != existing.Record.PreviousSessionId)
+                    throw Required();
             }
-            if (_sessions.Count >= MaximumSessions) throw Required();
+            else if (_sessions.Count >= MaximumSessions) throw Required();
             var process = processes.Attach(request.Process, peer, recovery: false);
+            var record = new AppPolicySessionFile(1, Guid.NewGuid().ToString("N"), request.Process, peer, RuntimeAppPolicySessionStates.Active, [], null, null)
+            {
+                DocumentId = existing?.Record.DocumentId ?? existing?.Record.SessionId,
+                PreviousSessionId = request.PreviousSessionId,
+                PreviouslyLoaded = existing is null ? [] : ResidentSubjects(existing.Record),
+            };
             try
             {
-                var record = new AppPolicySessionFile(1, Guid.NewGuid().ToString("N"), request.Process, peer, RuntimeAppPolicySessionStates.Active, [], null, null);
+                if (process.Probe() != AppPolicyProcessState.Alive) throw Required();
                 await PersistAsync(record);
-                if (!_sessions.TryAdd(record.SessionId, new(record, process))) throw Required();
-                return new(record.SessionId, record.Process, record.State);
+                // The policy gate serializes writers. Readers always see one complete
+                // process record, including its resident inventory, during replacement.
+                _sessions[peer.ProcessId] = new(record, process);
             }
             catch { process.Dispose(); throw; }
+            existing?.Process?.Dispose();
+            return new(record.SessionId, record.Process, record.State);
         }
         finally { _gate.Release(); }
     }
@@ -130,13 +173,13 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     {
         token.ThrowIfCancellationRequested();
         EnsureAvailable();
-        if (!_sessions.TryGetValue(sessionId, out var observed) || !PeerMatches(observed.Record.Peer, peer)) throw Required();
+        if (!_sessions.TryGetValue(peer.ProcessId, out var observed) || observed.Record.SessionId != sessionId || !PeerMatches(observed.Record.Peer, peer)) throw Required();
         if (ObserveActiveStatus(observed) is { } active) { token.ThrowIfCancellationRequested(); return active; }
         await _gate.WaitAsync(token);
         try
         {
             EnsureAvailable();
-            if (!_sessions.TryGetValue(sessionId, out var entry) || !PeerMatches(entry.Record.Peer, peer)) throw Required();
+            if (!_sessions.TryGetValue(peer.ProcessId, out var entry) || entry.Record.SessionId != sessionId || !PeerMatches(entry.Record.Peer, peer)) throw Required();
             return await ObserveStatusAsync(entry);
         }
         finally { _gate.Release(); }
@@ -154,7 +197,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             var status = Status(record);
             EnsureAvailable();
             if (ReferenceEquals(record, entry.Record)
-                && _sessions.TryGetValue(record.SessionId, out var current) && ReferenceEquals(entry, current)) return status;
+                && _sessions.TryGetValue(record.Peer.ProcessId, out var current) && ReferenceEquals(entry, current)) return status;
         }
         // Never grant proof against a record superseded during validation, nor
         // spin indefinitely under lifecycle pressure. The caller may retry.
@@ -165,8 +208,8 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     {
         var probe = entry.Process?.Probe() ?? AppPolicyProcessState.Unproven;
         if (probe == AppPolicyProcessState.ExitProven) await RecordExitAsync(entry);
-        else if (probe == AppPolicyProcessState.Unproven && entry.Record.Loaded.Count > 0)
-            await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessSupervisionRequired);
+        else if (probe == AppPolicyProcessState.Unproven && entry.Record.State == RuntimeAppPolicySessionStates.Active)
+            throw Required();
         return Status(entry.Record);
     }
 
@@ -179,7 +222,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         {
             var entry = Get(request.Session, peer);
             if (_sessions.Values.Any(value => NeedsExit(value.Record))) throw TerminationRequired();
-            if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.Process?.Probe() != AppPolicyProcessState.Alive
+            if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.ReconnectDrain is not null || entry.Process?.Probe() != AppPolicyProcessState.Alive
                 || !ReferenceEquals(source, snapshots.PolicySource(id))) throw Required();
             if (Volatile.Read(ref _publicationFences) > 0)
                 return new(false, RuntimeAppPackageLoadPermitResult.PublicationPending, null, request.Session, request.Package, null)
@@ -246,8 +289,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             {
                 var probe = entry.Process?.Probe() ?? AppPolicyProcessState.Unproven;
                 if (probe == AppPolicyProcessState.ExitProven) { await RecordExitAsync(entry); continue; }
-                if (probe == AppPolicyProcessState.Unproven && entry.Record.Loaded.Count > 0)
-                    await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessSupervisionRequired);
+                if (probe == AppPolicyProcessState.Unproven && !NeedsExit(entry.Record)) continue;
                 if (entry.Record.State == RuntimeAppPolicySessionStates.Active)
                 {
                     await RetireUnavailableActivationsAsync(entry);
@@ -290,7 +332,8 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     private Session Get(RuntimeAppPolicySessionRequest request, AppPolicyPeer peer)
     {
         EnsureAvailable();
-        if (request.RuntimeInstanceId != protocol.RuntimeInstanceId || !_sessions.TryGetValue(request.SessionId, out var entry)
+        if (request.RuntimeInstanceId != protocol.RuntimeInstanceId || !_sessions.TryGetValue(peer.ProcessId, out var entry) || entry.Record.SessionId != request.SessionId
+            || entry.Record.Process.RuntimeInstanceId != request.RuntimeInstanceId
             || request.AppGenerationId != entry.Record.Process.AppGenerationId || !PeerMatches(entry.Record.Peer, peer)) throw Required();
         return entry;
     }
@@ -312,26 +355,33 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         entry.Record = entry.Record with { State = RuntimeAppPolicySessionStates.ExitProven };
         await PersistAsync(entry.Record);
         entry.Process?.Dispose();
-        _sessions.TryRemove(entry.Record.SessionId, out _);
-        DurableJsonDocument.Delete(PathFor(entry.Record.SessionId));
+        _sessions.TryRemove(entry.Record.Peer.ProcessId, out _);
+        DurableJsonDocument.Delete(PathFor(entry.Record.DocumentId ?? entry.Record.SessionId));
     }
     private static bool NeedsExit(AppPolicySessionFile record) => record.State is RuntimeAppPolicySessionStates.ShutdownRequested or RuntimeAppPolicySessionStates.TerminationRequired;
+    private static RuntimePackagePolicySubject[] ResidentSubjects(AppPolicySessionFile record)
+        => record.PreviouslyLoaded.Concat(record.Loaded.Select(loaded => loaded.Package)).Distinct().ToArray();
+
     internal IReadOnlyList<RuntimePackagePolicySubject> GetLoadedPackages() =>
-        _sessions.Values.SelectMany(entry => entry.Record.Loaded).Select(loaded => loaded.Package).Distinct().ToArray();
+        _sessions.Values.SelectMany(entry => ResidentSubjects(entry.Record)).Distinct().ToArray();
 
     internal void RequireLoaded(AppPolicyPeer peer, RuntimePackageSource source)
+        => GetLoadedSession(peer, source);
+
+    private Session GetLoadedSession(AppPolicyPeer peer, RuntimePackageSource source)
     {
         EnsureAvailable();
-        var entry = _sessions.Values.SingleOrDefault(value => PeerMatches(value.Record.Peer, peer));
-        if (entry is null) throw Required();
+        if (!_sessions.TryGetValue(peer.ProcessId, out var entry) || !PeerMatches(entry.Record.Peer, peer)
+            || entry.Record.State == RuntimeAppPolicySessionStates.Closed) throw Required();
         var record = entry.Record;
         if (record.State != RuntimeAppPolicySessionStates.Active) throw TerminationRequired();
-        if (entry.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
+        if (entry.ReconnectDrain is not null || entry.Process?.Probe() != AppPolicyProcessState.Alive) throw Required();
         var package = PackageUiSnapshotStore.PolicySubject(source) ?? throw Required();
         var loaded = record.Loaded.SingleOrDefault(value => value.Package == package) ?? throw Required();
         if (!MatchesLoadedSource(source, loaded)) throw Required();
         if (!PredicatesSatisfied(loaded.Package.Version, loaded.Development, loaded.ManifestSha256, loaded.RequiredProviders, loaded.OwnerOnlyContracts))
             throw new RuntimeUnavailableException($"Package '{loaded.Package.PackageId}' is unavailable because a required RPC provider is not ready. Other packages remain available; retry after the provider recovers.");
+        return entry;
     }
     private bool MatchesLoadedSource(RuntimePackageSource source, AppPolicyLoadedPackage loaded)
         => PackageUiSnapshotStore.PolicySubject(source) == loaded.Package
@@ -365,7 +415,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     {
         ValidateRecord(record);
         if (JsonSerializer.SerializeToUtf8Bytes(record, Json).Length > 1024 * 1024 - 2) throw Required();
-        try { await DurableJsonDocument.WriteAsync(PathFor(record.SessionId), record, Json, CancellationToken.None); }
+        try { await DurableJsonDocument.WriteAsync(PathFor(record.DocumentId ?? record.SessionId), record, Json, CancellationToken.None); }
         catch { _failed = true; throw; }
     }
     private async Task PersistEnforcementAsync(AppPolicySessionFile record)
@@ -379,7 +429,13 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
             || record.Process.ProcessId <= 0 || record.Process.AppGenerationId == Guid.Empty || record.Process.RuntimeInstanceId == Guid.Empty
             || !RegistryActivePolicyClient.Hash(record.Process.ExecutableSha256) || record.Loaded.Count > MaximumLoaded
             || record.Loaded.DistinctBy(value => value.Package).Count() != record.Loaded.Count
-            || record.State is not (RuntimeAppPolicySessionStates.Active or RuntimeAppPolicySessionStates.ShutdownRequested or RuntimeAppPolicySessionStates.TerminationRequired or RuntimeAppPolicySessionStates.ExitProven)) throw Required();
+             || record.DocumentId is not null && !Guid.TryParseExact(record.DocumentId, "N", out _)
+             || record.PreviousSessionId is not null && !Guid.TryParseExact(record.PreviousSessionId, "N", out _)
+            || record.PreviouslyLoaded.Count > MaximumLoaded || ResidentSubjects(record).Length > MaximumLoaded
+            || record.PreviouslyLoaded.Any(subject => string.IsNullOrWhiteSpace(subject.PackageId) || string.IsNullOrWhiteSpace(subject.Version)
+                || !RegistryActivePolicyClient.Hash(subject.PackageContentIdentity))
+            || record.State == RuntimeAppPolicySessionStates.Closed && (record.Loaded.Count != 0 || record.Activations.Count != 0)
+            || record.State is not (RuntimeAppPolicySessionStates.Active or RuntimeAppPolicySessionStates.Closed or RuntimeAppPolicySessionStates.ShutdownRequested or RuntimeAppPolicySessionStates.TerminationRequired or RuntimeAppPolicySessionStates.ExitProven)) throw Required();
         foreach (var loaded in record.Loaded)
         {
             if (!RegistryActivePolicyClient.Hash(loaded.Package.PackageContentIdentity)
@@ -397,6 +453,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     private sealed class Session(AppPolicySessionFile record, IAppPolicyProcessHandle? process)
     {
         internal volatile AppPolicySessionFile Record = record;
+        internal volatile Task? ReconnectDrain;
         internal IAppPolicyProcessHandle? Process { get; } = process;
         internal PolicyClockReading? NextAttempt;
         internal bool Attempted;

@@ -159,7 +159,7 @@ public sealed partial class AppProcessPolicySupervisorTests
     [InlineData("expiry")]
     [InlineData("regression")]
     [InlineData("boot")]
-    public async Task NativeClockWatchdogFailsFastOnSupervisionLoss(string failure)
+    public async Task NativeClockWatchdogInvalidatesProofWithoutExitingOnSupervisionLoss(string failure)
     {
         await using var fixture = new Fixture();
         await fixture.Supervisor.RequireLoadAsync(Snapshot(), default);
@@ -173,6 +173,44 @@ public sealed partial class AppProcessPolicySupervisorTests
         fixture.Supervisor.CheckWatchdog();
         await fixture.FailureObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal(1, fixture.Failures);
+        Assert.False(fixture.Supervisor.HasProof(0));
+        Assert.Equal(0, fixture.ForcedExits);
+        Assert.Equal(0, fixture.ShutdownRequests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadmissionAfterSixtySecondsRenewsOnlyTheSameActivationAndItsRetirement(bool replaceRuntime)
+    {
+        await using var fixture = new Fixture();
+        var connection = fixture.Connection;
+        connection.Handshake = connection.Handshake with { SupportedFeatures = [RuntimeProtocolFeatures.AppSessionReconnectV1] };
+        var activation = await fixture.Supervisor.AcquireLoadAsync(Snapshot(), Guid.NewGuid(), default);
+        await fixture.WaitForHeartbeatIdleAsync();
+        connection.HeartbeatFailure = new IOException("offline");
+        fixture.Now = fixture.Now with { Ticks = fixture.Now.Ticks + 60 * fixture.Now.Frequency };
+        fixture.Supervisor.CheckWatchdog();
+        Assert.False(fixture.Supervisor.HasProof(activation.ConnectionGeneration));
+        var recovery = Assert.IsType<Task>(fixture.Supervisor.PendingConnection, exactMatch: false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Supervisor.AcquireLoadAsync(Snapshot(), activation.ActivationId, default));
+        Assert.Equal(0, fixture.ShutdownRequests);
+        Assert.Equal(0, fixture.ForcedExits);
+
+        connection.HeartbeatFailure = null;
+        if (replaceRuntime) connection.Handshake = connection.Handshake with { RuntimeInstanceId = Guid.NewGuid() };
+        await fixture.NextHeartbeatAsync();
+        await recovery.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(fixture.Supervisor.HasProof(activation.ConnectionGeneration));
+        var admitted = await fixture.Supervisor.AcquireLoadAsync(Snapshot(), activation.ActivationId, default);
+        Assert.True(fixture.Supervisor.HasProof(admitted.ConnectionGeneration));
+        Assert.NotEqual(activation.PolicySessionId, admitted.PolicySessionId);
+        Assert.Equal(activation.PolicySessionId, connection.LastOpen!.ReconnectRecordId);
+        Assert.Equal(activation.PolicySessionId, connection.LastOpen.PreviousSessionId);
+        await activation.RetireAsync();
+        var retirement = Assert.Single(connection.Retirements);
+        Assert.Equal(admitted.PolicySessionId, retirement.Session.SessionId);
+        Assert.Equal(admitted.PermitId, retirement.LoadPermitId);
     }
 
     [Fact]
@@ -262,6 +300,7 @@ public sealed partial class AppProcessPolicySupervisorTests
         await fixture.FailureObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal(1, Volatile.Read(ref fixture.Failures));
         Assert.Equal(1, Volatile.Read(ref fixture.ShutdownRequests));
+        Assert.Equal(1, fixture.ForcedExits);
     }
 
     [Fact]
@@ -474,7 +513,13 @@ public sealed partial class AppProcessPolicySupervisorTests
         { PolicySessionId = mismatch == "session" ? "foreign-session" : admission.PolicySessionId };
         var fresh = snapshot with { SessionGeneration = 2, SnapshotId = new('b', 32) };
         if (mismatch is null) await fixture.Supervisor.RequireRetainedLoadAsync(fresh, retained, default);
-        else await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Supervisor.RequireRetainedLoadAsync(fresh, retained, default));
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Supervisor.RequireRetainedLoadAsync(fresh, retained, default));
+            Assert.Equal(1, fixture.Connection.Permits);
+            Assert.Empty(fixture.Connection.Retirements);
+            return;
+        }
         var request = Assert.IsType<RuntimeAppPackageLoadPermitRequest>(fixture.Connection.LastPermit);
         Assert.Equal(admission.ActivationId, request.AppActivationId);
         Assert.Same(fresh.Target, request.AppTarget);
@@ -504,6 +549,7 @@ public sealed partial class AppProcessPolicySupervisorTests
         internal Action<string>? DiagnosticObserver;
         internal int Failures;
         internal int ShutdownRequests;
+        internal int ForcedExits;
         internal Fixture() => Supervisor = new(Connection, runtime => new(123, "birth", new('b', 64), "build", Guid.NewGuid(), runtime),
             () => Interlocked.Increment(ref ShutdownRequests), message =>
             {
@@ -514,26 +560,30 @@ public sealed partial class AppProcessPolicySupervisorTests
             {
                 Diagnostics.Enqueue(message);
                 DiagnosticObserver?.Invoke(message);
+            }, forceExit: message =>
+            {
+                Interlocked.Increment(ref ForcedExits);
+                FailureMessages.Enqueue(message);
+                Interlocked.Increment(ref Failures);
+                FailureObserved.TrySetResult();
             });
 
         internal async Task WaitForHeartbeatIdleAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            while ((Volatile.Read(ref Connection.Heartbeats) == 0 || _time.PendingTimerCount != 1)
-                && Volatile.Read(ref Failures) == 0)
+            while (Volatile.Read(ref Connection.HandshakeAttempts) == 0 || _time.PendingTimerCount != 1)
                 await Task.Delay(10, timeout.Token);
         }
 
         internal async Task NextHeartbeatAsync()
         {
             await WaitForHeartbeatIdleAsync();
-            var previous = Volatile.Read(ref Connection.Heartbeats);
+            var previous = Volatile.Read(ref Connection.HandshakeAttempts);
             _time.Advance(TimeSpan.FromSeconds(1));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             // The next delay is registered only after the heartbeat response has
             // been processed, including its shutdown callback/proof update.
-            while ((Volatile.Read(ref Connection.Heartbeats) <= previous || _time.PendingTimerCount != 1)
-                && Volatile.Read(ref Failures) == 0)
+            while (Volatile.Read(ref Connection.HandshakeAttempts) <= previous || _time.PendingTimerCount != 1)
                 await Task.Delay(10, timeout.Token);
         }
 
@@ -551,7 +601,9 @@ public sealed partial class AppProcessPolicySupervisorTests
     {
         internal RuntimeHandshakeResponse Handshake = new(RuntimeProtocol.Identity,
             1, 1, 1, Guid.NewGuid(), [], new("Sunder.Runtime.Host", "1.0.0", "1.0.0"));
-        internal string SessionId { get; } = Guid.NewGuid().ToString("N");
+        internal string SessionId { get; private set; } = Guid.NewGuid().ToString("N");
+        internal int HandshakeAttempts;
+        internal RuntimeAppPolicySessionOpenRequest? LastOpen;
         internal ConcurrentQueue<(SynchronizationContext? Context, string? Activation)> HeartbeatContexts { get; } = new();
         internal int Opens;
         internal int Permits;
@@ -574,11 +626,19 @@ public sealed partial class AppProcessPolicySupervisorTests
         internal ConcurrentQueue<RuntimeAppActivationRetirementRequest> Retirements { get; } = new();
         internal IReadOnlyList<RuntimeAppActivationRetirementRequirement> RequiredRetirements = [];
         public Task<RuntimeHandshakeResponse> HandshakeAsync(CancellationToken token) => Task.FromResult(Handshake);
-        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token) => Handshake;
+        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid> observeGateway)
+        {
+            Interlocked.Increment(ref HandshakeAttempts);
+            var handshake = Handshake;
+            observeGateway(handshake.RuntimeInstanceId);
+            return handshake;
+        }
         public async Task<RuntimeAppPolicySessionDescriptor> OpenAsync(RuntimeAppPolicySessionOpenRequest request, CancellationToken token)
         {
             Opens++;
             if (DuringOpen is { } opening) await opening();
+            if (request.PreviousSessionId == SessionId) SessionId = Guid.NewGuid().ToString("N");
+            LastOpen = request;
             return new(SessionId, request.Process, "active");
         }
         public RuntimeAppPolicySessionStatus Heartbeat(RuntimeAppPolicySessionRequest request, CancellationToken token)

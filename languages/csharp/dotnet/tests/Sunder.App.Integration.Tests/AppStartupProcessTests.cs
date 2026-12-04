@@ -49,13 +49,13 @@ public sealed partial class AppStartupProcessTests
     public Task OfflineColdStartRestoresSavedPaneAndItsSubscriptionSurvivesUnrelatedInstallAndRemoval()
         => TemporaryDirectoryScope.RunAsync("sunder-app-offline", temporary => RunNormalStartupAsync(temporary, installed: true));
 
-    private static async Task<string> WriteStartupWebPackageAsync(TemporaryDirectoryScope temporary)
+    private static async Task<string> WriteStartupWebPackageAsync(TemporaryDirectoryScope temporary, string placement = "middle")
     {
         const string id = "test.startup.webview";
         var package = CanonicalPackageTestBuilder.WriteExplodedPackage(temporary.GetPath("web-package"),
             id, "1.0.0", typeof(AppStartupProcessTests).Assembly.Location,
             roles: ["app"], appTargetKind: "web", appEntryPoint: "index.html",
-            appViews: [new() { ViewId = id + ".view", DisplayName = "Startup web view", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }]);
+            appViews: [new() { ViewId = id + ".view", DisplayName = "Startup web view", Route = "/", DefaultPlacement = placement, ShowInHotbar = true }]);
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/index.html"),
             "<!doctype html><html><body><button id='press'>0</button><script src='script.js'></script></body></html>");
         await File.WriteAllTextAsync(Path.Combine(package, "payload/shared/script.js"),
@@ -109,59 +109,14 @@ public sealed partial class AppStartupProcessTests
             settings.Save(new ShellState { HasInitializedLayout = true, ViewPlacements = { [receiverView] = RailPlacement.RightTop },
                 ViewPackageIds = { [receiverView] = receiver }, SelectedRightTopViewId = receiverView });
         }
-        var endpoint = OperatingSystem.IsWindows()
-            ? new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-app-startup-" + Guid.NewGuid().ToString("N"))
-            : new RuntimeIpcEndpoint(RuntimeIpcTransportKind.UnixSocket, "/tmp/ssa-" + Guid.NewGuid().ToString("N"));
-        var token = Guid.NewGuid().ToString("N");
-        var builder = WebApplication.CreateSlimBuilder();
-        RuntimeSupervisedTransport.Configure(builder.WebHost, endpoint);
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        builder.Services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator(token));
-        if (policy is not null)
-        {
-            builder.Services.UseTestExecutionRuntimeLaunchResolver();
-            builder.Services.AddSingleton(policy.Client);
-            builder.Services.AddSingleton(policy.Cache);
-            builder.Services.AddSingleton(provider => ActivatorUtilities.CreateInstance<RuntimeRpcBroker>(provider, rpcClock));
-        }
-        await using var runtime = builder.Build();
-        runtime.UseMiddleware<RuntimeProblemDetailsMiddleware>();
-        runtime.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
-        runtime.MapRuntimeHandshakeEndpoint();
-        runtime.MapGroup("/api/v1").MapSystemEndpoints(DateTimeOffset.UtcNow)
-            .MapPackageSessionEndpoints().MapContentTransferEndpoints().MapRuntimeRpcEndpoints()
-            .MapAppPolicyEndpoints().MapDevPackageOwnerEndpoints().MapInstalledPackageEndpoints().MapRuntimeStreamEndpoints();
-        var lifecycle = runtime.Services.GetRequiredService<InstalledPackageLifecycleService>();
-        await lifecycle.InitializeAsync();
-        await RuntimeHostBootstrapRunner.StartAsync(runtime, runtime.Services.GetRequiredService<RuntimeSessionOwner>(), lifecycle.LoadInstalledPackagesAsync);
-        RuntimeSupervisedTransport.RestrictEndpoint(endpoint);
+        var (runtime, gateway) = await StartDesktopRuntimeAsync(temporary, paths, policy, rpcClock);
         try
         {
-            var workerPath = temporary.GetPath("worker.json");
-            RuntimeConnectionInfoStore.Save(new(RuntimeIpcEndpoint.LogicalRuntimeUrl, token) { IpcEndpoint = endpoint }, workerPath);
-            var gateway = new RuntimeConnectionInfo(new Uri(Assert.Single(runtime.Urls,
-                address => address.StartsWith("http://127.0.0.1:", StringComparison.Ordinal))), token)
-            { WorkerConnectionInfoPath = workerPath };
-            RuntimeConnectionInfoStore.Save(gateway, paths.ConnectionInfoFilePath);
-
             var appOutput = starter?.Image ?? Path.GetDirectoryName(File.ReadAllText(Path.Combine(
                 AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
             var image = installed ? appOutput : CopyAppWithoutInstallers(temporary, appOutput);
-            var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
-            foreach (var argument in new[] { "--runtime-url", gateway.RuntimeUrl.AbsoluteUri,
-                "--runtime-host-path", temporary.GetPath("external-runtime-owned-by-test") })
-                start.ArgumentList.Add(argument);
+            var start = CreateDesktopStartInfo(temporary, paths, image, gateway, installed ? "offline" : "1");
             if (!installed) { start.ArgumentList.Add("--dev-package"); start.ArgumentList.Add(package); }
-            foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase)
-                || key.StartsWith("COREHOST_", StringComparison.OrdinalIgnoreCase)
-                || key.StartsWith("DOTNET_STARTUP_", StringComparison.OrdinalIgnoreCase)).ToArray())
-                start.Environment.Remove(key);
-            start.Environment[AppLocalState.StateRootEnvironmentVariable] = temporary.GetPath("app-state");
-            start.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = paths.RootPath;
-            start.Environment["SUNDER_HOST_STATE_ROOT"] = temporary.GetPath("host-state");
-            start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
-            start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = installed ? "offline" : "1";
-            start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
             if (installed) start.Environment["HOME"] = temporary.CreateDirectory("home");
             var policySessions = runtime.Services.GetRequiredService<AppProcessPolicySessions>();
             if (starter is not null)
@@ -243,11 +198,95 @@ public sealed partial class AppStartupProcessTests
         }
         finally
         {
-            await lifecycle.ShutdownAsync(runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
-            await runtime.StopAsync();
-            if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
-            else await WriteStartupSessionLogsAsync(temporary.GetPath("app-state"));
+            await StopDesktopRuntimeAsync(runtime);
+            if (OperatingSystem.IsWindows()) await WriteStartupSessionLogsAsync(temporary.GetPath("app-state"));
         }
+    }
+
+    private static async Task<(WebApplication App, RuntimeConnectionInfo Gateway)> StartDesktopRuntimeAsync(
+        TemporaryDirectoryScope temporary, RuntimePackagePaths paths, ActivePolicyTestContext? policy, TimeProvider rpcClock,
+        int port = 0, Func<RuntimeManagementClient, Task>? beforeDiscovery = null, Action<WebApplication>? configure = null)
+    {
+        var endpoint = OperatingSystem.IsWindows()
+            ? new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-app-startup-" + Guid.NewGuid().ToString("N"))
+            : new RuntimeIpcEndpoint(RuntimeIpcTransportKind.UnixSocket, "/tmp/ssa-" + Guid.NewGuid().ToString("N"));
+        var token = Guid.NewGuid().ToString("N");
+        var builder = WebApplication.CreateSlimBuilder();
+        RuntimeSupervisedTransport.Configure(builder.WebHost, endpoint);
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port));
+        builder.Services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator(token));
+        if (policy is not null)
+        {
+            builder.Services.UseTestExecutionRuntimeLaunchResolver();
+            builder.Services.AddSingleton(policy.Client);
+            builder.Services.AddSingleton(policy.Cache);
+            builder.Services.AddSingleton(provider => ActivatorUtilities.CreateInstance<RuntimeRpcBroker>(provider, rpcClock));
+        }
+        var runtime = builder.Build();
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+                runtime.Lifetime.ApplicationStopped.Register(() => File.Delete(endpoint.Address));
+            runtime.UseMiddleware<RuntimeProblemDetailsMiddleware>();
+            runtime.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
+            configure?.Invoke(runtime);
+            runtime.MapRuntimeHandshakeEndpoint();
+            runtime.MapGroup("/api/v1").MapSystemEndpoints(DateTimeOffset.UtcNow)
+                .MapPackageSessionEndpoints().MapContentTransferEndpoints().MapRuntimeRpcEndpoints()
+                .MapAppPolicyEndpoints().MapDevPackageOwnerEndpoints().MapInstalledPackageEndpoints().MapRuntimeStreamEndpoints();
+            var lifecycle = runtime.Services.GetRequiredService<InstalledPackageLifecycleService>();
+            await lifecycle.InitializeAsync();
+            await RuntimeHostBootstrapRunner.StartAsync(runtime, runtime.Services.GetRequiredService<RuntimeSessionOwner>(), lifecycle.LoadInstalledPackagesAsync);
+            RuntimeSupervisedTransport.RestrictEndpoint(endpoint);
+            var workerPath = temporary.GetPath("worker.json");
+            var gateway = new RuntimeConnectionInfo(new Uri(Assert.Single(runtime.Urls,
+                address => address.StartsWith("http://127.0.0.1:", StringComparison.Ordinal))), token)
+            { WorkerConnectionInfoPath = workerPath };
+            if (beforeDiscovery is not null)
+            {
+                using var client = new RuntimeManagementClient(() => gateway);
+                await beforeDiscovery(client);
+            }
+            RuntimeConnectionInfoStore.Save(new(RuntimeIpcEndpoint.LogicalRuntimeUrl, token) { IpcEndpoint = endpoint }, workerPath);
+            RuntimeConnectionInfoStore.Save(gateway, paths.ConnectionInfoFilePath);
+            return (runtime, gateway);
+        }
+        catch { await runtime.DisposeAsync(); throw; }
+    }
+
+    private static async Task StopDesktopRuntimeAsync(WebApplication runtime)
+    {
+        try
+        {
+            runtime.Lifetime.StopApplication();
+            runtime.Services.GetRequiredService<RuntimeSessionOwner>().MarkShuttingDown();
+            await runtime.Services.GetRequiredService<InstalledPackageLifecycleService>()
+                .ShutdownAsync(runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
+            runtime.Services.GetRequiredService<RuntimeEventStreamService>().Complete();
+            using var deadline = new CancellationTokenSource(RuntimeShutdownDeadline.DefaultTimeout);
+            await runtime.StopAsync(deadline.Token);
+        }
+        finally { await runtime.DisposeAsync(); }
+    }
+
+    private static ProcessStartInfo CreateDesktopStartInfo(TemporaryDirectoryScope temporary, RuntimePackagePaths paths,
+        string image, RuntimeConnectionInfo gateway, string mode)
+    {
+        var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
+        foreach (var argument in new[] { "--runtime-url", gateway.RuntimeUrl.AbsoluteUri,
+            "--runtime-host-path", temporary.GetPath("external-runtime-owned-by-test") })
+            start.ArgumentList.Add(argument);
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("COREHOST_", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("DOTNET_STARTUP_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(key);
+        start.Environment[AppLocalState.StateRootEnvironmentVariable] = temporary.GetPath("app-state");
+        start.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = paths.RootPath;
+        start.Environment["SUNDER_HOST_STATE_ROOT"] = temporary.GetPath("host-state");
+        start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
+        start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = mode;
+        start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
+        return start;
     }
 
     // Keep each launch's file-only acquisition and cleanup phases even on a failed verdict.

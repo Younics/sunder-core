@@ -47,6 +47,9 @@ public sealed class RuntimeEventSubscriptionService(
     private IReadOnlyList<PackageUiSnapshotDescriptor> _appliedPackageSources = [];
     private RuntimePackageSnapshot? _latestSnapshot;
     private long _latestPresentationRequestId;
+    private long _requestedReadmission;
+    private long _presentedReadmission;
+    internal AppProcessPolicySupervisor? ProcessPolicy { get; init; }
     private int _activePresentationCount;
     private bool _started;
     private int _disposed;
@@ -86,7 +89,7 @@ public sealed class RuntimeEventSubscriptionService(
 
     public Task StartAsync(
         WindowLauncher windowLauncher,
-        RuntimePackageSnapshot initialSnapshot,
+        RuntimePackageSnapshot? initialSnapshot,
         IReadOnlyList<PackageUiSnapshotDescriptor> initialPackageSources,
         CancellationToken cancellationToken = default)
         => StartAsync(
@@ -96,22 +99,23 @@ public sealed class RuntimeEventSubscriptionService(
             cancellationToken,
             windowLauncher.ApplyPackageMetadataSnapshotAsync);
 
-    internal async Task StartAsync(
-        RuntimePackageSnapshot initialSnapshot,
+    internal Task StartAsync(
+        RuntimePackageSnapshot? initialSnapshot,
         IReadOnlyList<PackageUiSnapshotDescriptor> initialPackageSources,
         Func<RuntimePackageSnapshot, IReadOnlyList<PackageUiSnapshotDescriptor>, IReadOnlyCollection<string>?, CancellationToken, Task> writePresentationAsync,
         CancellationToken cancellationToken = default,
         Func<RuntimePackageSnapshot, CancellationToken, Task>? writeMetadataAsync = null)
     {
         ArgumentNullException.ThrowIfNull(writePresentationAsync);
-        ValidateInitialSnapshot(initialSnapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (initialSnapshot is not null) ValidateInitialSnapshot(initialSnapshot);
 
         lock (_syncRoot)
         {
             ObjectDisposedException.ThrowIf(_disposed != 0, this);
             if (_started)
             {
-                return;
+                return Task.CompletedTask;
             }
 
             InitializePresentationCore(
@@ -119,9 +123,8 @@ public sealed class RuntimeEventSubscriptionService(
                 initialPackageSources,
                 writePresentationAsync,
                 writeMetadataAsync);
-            recoveryNotifications?.SeedSilently(
-                initialSnapshot.RuntimeInstanceId,
-                initialSnapshot.EventSequence);
+            if (initialSnapshot is not null)
+                recoveryNotifications?.SeedSilently(initialSnapshot.RuntimeInstanceId, initialSnapshot.EventSequence);
             _started = true;
         }
 
@@ -131,7 +134,12 @@ public sealed class RuntimeEventSubscriptionService(
             {
                 ObjectDisposedException.ThrowIf(_disposed != 0, this);
                 _presentationWorkerTask = RunPresentationWorkerAsync(_cancellation.Token);
-                _subscriptionTask = RunEventReaderAsync(initialSnapshot.EventSequence, _cancellation.Token);
+                _subscriptionTask = RunEventReaderAsync(initialSnapshot?.EventSequence ?? 0, _cancellation.Token);
+                if (ProcessPolicy is { } policy)
+                {
+                    policy.Reconnected += RequestReadmission;
+                    if (policy.ConnectionGeneration > 0) RequestReadmission(initialSnapshot?.RuntimeInstanceId ?? Guid.Empty);
+                }
             }
         }
         catch
@@ -144,6 +152,19 @@ public sealed class RuntimeEventSubscriptionService(
                 }
             }
             throw;
+        }
+        return Task.CompletedTask;
+    }
+
+    // A new process session needs fresh permits and caller transports even
+    // when the package snapshot and event sequence have not changed at all.
+    internal void RequestReadmission(Guid runtimeInstanceId)
+    {
+        lock (_syncRoot)
+        {
+            if (_disposed != 0) return;
+            _requestedReadmission++;
+            QueuePresentationRefresh(runtimeInstanceId, _latestSnapshot?.SessionGeneration ?? 0, null);
         }
     }
 
@@ -521,6 +542,8 @@ public sealed class RuntimeEventSubscriptionService(
         PresentationRefreshRequest request,
         CancellationToken cancellationToken = default)
     {
+        long readmission;
+        lock (_syncRoot) readmission = _requestedReadmission;
         using var client = runtimeApiClientFactory.CreateClient<IRuntimeShellClient>();
         var snapshot = await ShellStartupCoordinator.WaitForReadyRuntimeSnapshotAsync(
             client,
@@ -530,11 +553,11 @@ public sealed class RuntimeEventSubscriptionService(
             client, snapshot,
             token => client.GetActivePackageUiSnapshotsAsync(AppPackageTargetEnvironment.CurrentRid, token),
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        await ApplySnapshotAsync(
+        await ApplySnapshotCoreAsync(
             consistent.Snapshot,
             consistent.PackageSources,
             request.ExplicitRetryPackageIds,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, null, readmission).ConfigureAwait(false);
     }
 
     internal void InitializePresentation(
@@ -619,7 +642,8 @@ public sealed class RuntimeEventSubscriptionService(
         IReadOnlyList<PackageUiSnapshotDescriptor> packageSources,
         IReadOnlyCollection<string>? explicitRetryPackageIds,
         CancellationToken cancellationToken,
-        Func<bool>? needsRetirementReconciliation)
+        Func<bool>? needsRetirementReconciliation,
+        long readmission = 0)
     {
         if (snapshot.BootstrapState == RuntimeBootstrapState.Failed)
         {
@@ -640,7 +664,7 @@ public sealed class RuntimeEventSubscriptionService(
             packageSources,
             explicitRetryPackageIds,
             out var recoveryTransfer);
-        if (needsRetirementReconciliation?.Invoke() != true
+        if (readmission <= Volatile.Read(ref _presentedReadmission) && needsRetirementReconciliation?.Invoke() != true
             && await TryApplySameGenerationMetadataAsync(snapshot, packageSources, cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -655,7 +679,7 @@ public sealed class RuntimeEventSubscriptionService(
             // this App has acknowledged retirement. Restore those fenced owners
             // through the same writer as the event stream, never a parallel
             // publication path, and never roll back a newer/foreign Runtime stamp.
-            var reconcileCurrentStamp = needsRetirementReconciliation?.Invoke() == true
+            var reconcileCurrentStamp = (readmission > _presentedReadmission || needsRetirementReconciliation?.Invoke() == true)
                 && !_retiredRuntimeInstances.Contains(snapshot.RuntimeInstanceId)
                 && _latestSnapshot is { } latest && latest.RuntimeInstanceId == snapshot.RuntimeInstanceId
                 && latest.SessionGeneration == snapshot.SessionGeneration && snapshot.EventSequence >= latest.EventSequence;
@@ -711,6 +735,7 @@ public sealed class RuntimeEventSubscriptionService(
                     }
 
                     _appliedSnapshot = snapshot;
+                    _presentedReadmission = Math.Max(_presentedReadmission, readmission);
                     _appliedPackageSources = packageSources.ToArray();
                     PrunePresentationHistory(snapshot);
                     var changed = _appliedStampChanged;
@@ -777,6 +802,7 @@ public sealed class RuntimeEventSubscriptionService(
             return;
         }
 
+        if (ProcessPolicy is { } policy) policy.Reconnected -= RequestReadmission;
         _cancellation.Cancel();
         _presentationRequests.Writer.TryComplete();
         _presentationRelease.TrySetResult();
@@ -829,7 +855,7 @@ public sealed class RuntimeEventSubscriptionService(
     }
 
     private void InitializePresentationCore(
-        RuntimePackageSnapshot initialSnapshot,
+        RuntimePackageSnapshot? initialSnapshot,
         IReadOnlyList<PackageUiSnapshotDescriptor> initialPackageSources,
         Func<RuntimePackageSnapshot, IReadOnlyList<PackageUiSnapshotDescriptor>, IReadOnlyCollection<string>?, CancellationToken, Task> writePresentationAsync,
         Func<RuntimePackageSnapshot, CancellationToken, Task>? writeMetadataAsync)
@@ -839,7 +865,7 @@ public sealed class RuntimeEventSubscriptionService(
             throw new InvalidOperationException("The Runtime presentation writer is already initialized.");
         }
 
-        ShellStartupCoordinator.ValidatePackageSourceGeneration(initialSnapshot, initialPackageSources);
+        if (initialSnapshot is not null) ShellStartupCoordinator.ValidatePackageSourceGeneration(initialSnapshot, initialPackageSources);
         _writePresentationAsync = writePresentationAsync;
         _writeMetadataAsync = writeMetadataAsync;
         _appliedSnapshot = initialSnapshot;
@@ -890,7 +916,7 @@ public sealed class RuntimeEventSubscriptionService(
                 recoveryNotifications?.SeedSilently(snapshot.RuntimeInstanceId, snapshot.SequenceId);
                 if (snapshot.RuntimeInstanceId != runtimeInstanceId)
                 {
-                    using var handshakeClient = runtimeApiClientFactory.CreateClient<IRuntimeDevPackageOwnerClient>();
+                    using var handshakeClient = runtimeApiClientFactory.CreateClient<IRuntimeHandshakeClient>();
                     var handshake = await handshakeClient.GetRuntimeHandshakeAsync(cancellationToken).ConfigureAwait(false);
                     if (handshake.RuntimeInstanceId != snapshot.RuntimeInstanceId)
                     {

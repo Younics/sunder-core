@@ -12,6 +12,7 @@ internal sealed class AppPackageLoadAdmission(Guid activationId, string? permitI
     internal string? PermitId { get; } = permitId;
     internal bool IsRetired => Volatile.Read(ref _retired);
     internal string? PolicySessionId { get; init; }
+    internal long ConnectionGeneration { get; init; }
     internal static bool IsCleaningActivation
     {
         get

@@ -126,6 +126,10 @@ internal sealed class RuntimeHealthProbe : IDisposable
                 cancellationToken)
             .ConfigureAwait(false);
 
+    internal Task<bool> TryRestartSupervisedRuntimeAsync(Uri runtimeUrl, CancellationToken cancellationToken)
+        => TrySetSupervisedRuntimeStateAsync(runtimeUrl, TimeSpan.FromMinutes(2), "restart",
+            static _ => false, _hostManagement.SubmitRestartRuntimeAsync, cancellationToken);
+
     private async Task<bool> TrySetSupervisedRuntimeStateAsync(
         Uri runtimeUrl,
         TimeSpan timeout,
@@ -268,7 +272,7 @@ internal sealed class RuntimeHealthProbe : IDisposable
     }
 
     private bool HasMatchingConnection(Uri runtimeUrl)
-        => _connectionState.ConnectionInfo?.Matches(runtimeUrl) == true;
+        => _connectionState.GetConnectionInfo()?.Matches(runtimeUrl) == true;
 
     private static bool IsTransitional(HostRuntimeState state)
         => state is HostRuntimeState.Starting

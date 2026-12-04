@@ -64,6 +64,7 @@ public static class RuntimeConnectionInfoStore
             {
                 IpcEndpoint = endpoint,
                 WorkerConnectionInfoPath = document.WorkerConnectionInfoPath,
+                AppManagedSupervisorInstanceId = document.AppManagedSupervisorInstanceId,
             };
         }
         catch
@@ -121,6 +122,7 @@ public static class RuntimeConnectionInfoStore
         {
             IpcEndpoint = connection.IpcEndpoint?.ToEnvironmentValue(),
             WorkerConnectionInfoPath = connection.WorkerConnectionInfoPath,
+            AppManagedSupervisorInstanceId = connection.AppManagedSupervisorInstanceId,
         };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
         var tempPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
@@ -174,6 +176,7 @@ public static class RuntimeConnectionInfoStore
             var stored = Load(fullPath);
             if (stored is null
                 || !stored.Matches(connection.RuntimeUrl)
+                || stored.AppManagedSupervisorInstanceId != connection.AppManagedSupervisorInstanceId
                 || !CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(stored.BearerToken),
                     System.Text.Encoding.UTF8.GetBytes(connection.BearerToken)))
@@ -337,5 +340,7 @@ public static class RuntimeConnectionInfoStore
         public string? IpcEndpoint { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? WorkerConnectionInfoPath { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? AppManagedSupervisorInstanceId { get; init; }
     }
 }

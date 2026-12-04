@@ -60,6 +60,7 @@ internal static class RuntimeHostStartInfoFactory
         {
             startInfo.ArgumentList.Add(runtimeHostPath);
         }
+        if (managedSupervisor) startInfo.ArgumentList.Add("--app-managed=true");
 
         if (managedSupervisor && deploymentIdentity is not null)
         {

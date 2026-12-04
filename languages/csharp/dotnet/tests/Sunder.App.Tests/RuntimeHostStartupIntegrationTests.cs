@@ -2,18 +2,120 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
+using Avalonia;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Sunder.App.Models;
 using Sunder.App.Services;
+using Sunder.App.Tests.TestSupport;
+using Sunder.App.ViewModels;
+using Sunder.App.Views;
+using Sunder.App.Views.Controls;
+using Sunder.Core.TestSupport;
 using Sunder.Host.Client;
+using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 using Sunder.Runtime.LocalState;
-using Sunder.App.Tests.TestSupport;
+using Sunder.Sdk.Avalonia.Theming;
 using Xunit;
+using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 
 namespace Sunder.App.Tests;
 
+[Collection(HeadlessAppCollection.Name)]
 public sealed class RuntimeHostStartupIntegrationTests
 {
+    [Fact]
+    [Trait("Capability", "Process")]
+    public Task DisconnectedFlyoutStartsHostAndPreservesStoppedRuntime() => HeadlessAppCollection.DispatchAsync(async () =>
+    {
+        using var root = TemporaryDirectoryScope.Create("sfly");
+        var hostRoot = root.GetPath("host");
+        var runtimeRoot = root.GetPath("runtime");
+        var discovery = Path.Combine(hostRoot, "connection", "host.json");
+        var url = new Uri($"http://127.0.0.1:{ReservePort()}/");
+        var options = new AppStartupOptions
+        {
+            RuntimeUrl = url,
+            RuntimeHostPath = Path.Combine(TestPaths.GetSunderAppOutputDirectory(), "RuntimeHost"),
+        };
+        var connection = new RuntimeConnectionState(url, address => HostConnectionInfoStore.LoadPreferredFor(
+            address, discovery, Path.Combine(runtimeRoot, RuntimeStateDescriptor.ConnectionFile)));
+        using var transport = new RuntimeClientTransport(connection.GetConnectionInfo);
+        // Own just these two processes. The flyout still uses the real launch arguments,
+        // discovery, authenticated Host API and durable lifecycle state.
+        using var launcher = new DirectRuntimeLauncher();
+        var service = new EnvironmentInjectingHostServiceManager(launcher, hostRoot, runtimeRoot);
+        using var manager = new RuntimeAvailabilityManager(options, connection, connectionInfoPath: discovery,
+            runtimeTransport: transport, hostServiceManager: service,
+            isRuntimeLeaseAvailable: () => RuntimeLocalState.IsLeaseAvailable(runtimeRoot),
+            runtimeResourcePolicyFilePath: root.GetPath("resource-policy.json"));
+        using var state = new ShellStateService(root.GetPath("shell-state.json"));
+        using var model = new MainWindowViewModel(new TestWindowLauncher(), state, new([], new(), [], [], "", ""),
+            PackageViewHostService.Empty, connection, new RuntimeApiClientFactory(transport), manager, null,
+            new NotificationCenterService(root.GetPath("notifications.json")));
+        var window = new MainWindow { DataContext = model };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = deadline.Token;
+        try
+        {
+            await manager.EnsureStartedAsync(url, token);
+            using var host = new HostManagementClient(connection.GetConnectionInfo);
+            var original = await host.GetHandshakeAsync(token);
+            await manager.StopAsync(url, token);
+            await host.ShutdownHostAsync(token);
+            await WaitForHostExitAsync();
+            Assert.False(File.Exists(discovery));
+
+            window.Show();
+            await model.ObserveConnectionAsync(false, token);
+            await model.ObserveConnectionAsync(false, token);
+            var statusBar = Assert.Single(window.GetVisualDescendants().OfType<ShellStatusBar>());
+            var message = Assert.Single(statusBar.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.IsEffectivelyVisible && text.Text == "Runtime reconnecting...");
+            var dot = Assert.Single(Assert.IsType<StackPanel>(message.GetVisualParent()).Children.OfType<Ellipse>());
+            Assert.NotNull(dot.Fill);
+            Assert.Same(Application.Current!.Resources[SunderThemeKeys.WarningBrush], dot.Fill);
+            var trigger = window.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("server-status-button"));
+            var flyout = Assert.IsType<Flyout>(trigger.Flyout);
+            flyout.ShowAt(trigger);
+            var controls = ((Control)flyout.Content!).GetVisualDescendants().OfType<Button>().ToList();
+            var start = controls.Single(button => Equals(button.Content, "Start Host"));
+            Assert.True(start.IsEffectivelyVisible && start.IsEffectivelyEnabled);
+            Assert.Same(model.StartHostCommand, start.Command);
+            ControlAutomationPeer.CreatePeerForElement(start)!.GetProvider<IInvokeProvider>()!.Invoke();
+            while (model.StartHostCommand.ExecutionTask is null) await Task.Delay(25, token);
+            await model.StartHostCommand.ExecutionTask.WaitAsync(token);
+
+            Assert.Equal(string.Empty, model.RuntimeLastError);
+            Assert.Equal("Online", model.HostStatusText);
+            Assert.False(start.IsEffectivelyVisible);
+            Assert.True(controls.Single(button => Equals(button.Content, "Start Runtime")).IsEffectivelyVisible);
+            var replacement = await host.GetHandshakeAsync(token);
+            Assert.Equal(original.HostId, replacement.HostId);
+            Assert.NotEqual(original.SupervisorInstanceId, replacement.SupervisorInstanceId);
+            Assert.Equal(replacement.SupervisorInstanceId, connection.ConnectionInfo!.AppManagedSupervisorInstanceId);
+            var status = await host.GetStatusAsync(token);
+            Assert.Equal(HostRuntimeDesiredState.Stopped, status.DesiredState);
+            Assert.Equal(HostRuntimeState.Stopped, status.State);
+            Assert.Null(status.RuntimeInstanceId);
+            flyout.Hide();
+            await host.ShutdownHostAsync(token);
+            await WaitForHostExitAsync();
+        }
+        finally
+        {
+            window.CloseForShutdown();
+            if (service.LastReceipt is { } receipt) await launcher.TryStopAsync(receipt, CancellationToken.None);
+        }
+
+        Task WaitForHostExitAsync() => Eventually.ObserveAsync(
+            ct => new ValueTask<HostServiceObservation>(launcher.ObserveAsync(service.LastReceipt!, ct)),
+            observation => observation.State == HostServiceState.Stopped, TimeSpan.FromSeconds(15), cancellationToken: token);
+    });
+
     [MacOsFact]
     [SupportedOSPlatform("macos")]
     public async Task ManagedHost_RealLaunchdStartupPublishesMatchingDeploymentIdentity()
@@ -121,14 +223,16 @@ public sealed class RuntimeHostStartupIntegrationTests
         string hostStateRoot,
         string runtimeStateRoot) : IHostServiceManager
     {
-        public Task<HostServiceLaunchReceipt> ReconcileAndLaunchAsync(
+        internal HostServiceLaunchReceipt? LastReceipt { get; private set; }
+
+        public async Task<HostServiceLaunchReceipt> ReconcileAndLaunchAsync(
             ProcessStartInfo startInfo,
             bool replaceExisting,
             CancellationToken cancellationToken)
         {
             startInfo.Environment["SUNDER_HOST_STATE_ROOT"] = hostStateRoot;
             startInfo.Environment["SUNDER_RUNTIME_STATE_ROOT"] = runtimeStateRoot;
-            return inner.ReconcileAndLaunchAsync(startInfo, replaceExisting, cancellationToken);
+            return LastReceipt = await inner.ReconcileAndLaunchAsync(startInfo, replaceExisting, cancellationToken);
         }
 
         public Task<HostServiceObservation> ObserveAsync(

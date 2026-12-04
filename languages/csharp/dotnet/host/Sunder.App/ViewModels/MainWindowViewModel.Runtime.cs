@@ -23,6 +23,9 @@ public partial class MainWindowViewModel
     public string RuntimeVersion => _runtimeStatus.RuntimeVersion;
 
     public string RuntimeStatusText => _runtimeStatus.RuntimeStatusText;
+    public string HostStatusText => _runtimeStatus.HostStatusText;
+    public bool ShowStartHostButton => _runtimeStatus.ShowStartHostButton;
+    public bool ShowRestartRuntimeButton => _runtimeStatus.ShowRestartRuntimeButton;
 
     public string RuntimeLastError => _runtimeStatus.RuntimeLastError;
 
@@ -45,6 +48,15 @@ public partial class MainWindowViewModel
     public bool ShowStopRuntimeButton => _runtimeStatus.ShowStopRuntimeButton;
 
     public bool ShowRuntimeError => _runtimeStatus.ShowRuntimeError;
+
+    internal Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken token)
+        => _runtimeStatus.ObserveConnectionAsync(policyUnavailable, token);
+
+    [RelayCommand]
+    private Task StartHostAsync() => _runtimeStatus.StartHostAsync(_tasks.Token);
+
+    [RelayCommand]
+    private Task RestartRuntimeAsync() => _runtimeStatus.RestartRuntimeAsync(_tasks.Token);
 
     [RelayCommand]
     private async Task RefreshRuntimeAsync()

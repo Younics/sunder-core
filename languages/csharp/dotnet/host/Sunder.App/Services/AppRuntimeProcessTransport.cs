@@ -14,7 +14,6 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
     private readonly RuntimeClientTransport _gateway;
     private readonly RuntimePolicyHeartbeatClient _heartbeatGateway;
     private readonly RuntimePolicyHeartbeatClient _heartbeatWorker;
-    private Guid? _runtimeInstanceId;
     private string _handshakePhase = "idle";
     internal RuntimeClientTransport Transport { get; }
     internal RuntimeClientTransport PolicyTransport { get; }
@@ -52,23 +51,20 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
         _heartbeatWorker = new(Connection, heartbeatWorkerHandler, gateway.Policy);
     }
 
-    internal RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token)
+    internal RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid>? observeGateway = null)
     {
         try
         {
             var started = Stopwatch.GetTimestamp();
             Volatile.Write(ref _handshakePhase, "gateway-handshake");
             var current = _heartbeatGateway.Handshake(token, started);
-            if (_runtimeInstanceId is { } expected && current.RuntimeInstanceId != expected)
-            {
-                Volatile.Write(ref _handshakePhase, "idle");
-                return current;
-            }
+            // The gateway can identify a replacement before its private socket is
+            // published. That observation can revoke old proof, never grant new proof.
+            observeGateway?.Invoke(current.RuntimeInstanceId);
             Volatile.Write(ref _handshakePhase, "private-handshake");
             var direct = _heartbeatWorker.Handshake(token, started);
             if (direct.RuntimeInstanceId != current.RuntimeInstanceId)
                 throw new InvalidOperationException(PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-            _runtimeInstanceId = current.RuntimeInstanceId;
             Volatile.Write(ref _handshakePhase, "idle");
             return current;
         }
@@ -89,18 +85,10 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
         {
             Volatile.Write(ref _handshakePhase, "gateway-handshake");
             var current = await _gateway.ProbeHandshakeAsync(token).ConfigureAwait(false);
-            // Let the process watchdog observe a changed Host immediately, even if its
-            // new private connection is not yet available or the old socket still exists.
-            if (_runtimeInstanceId is { } expected && current.RuntimeInstanceId != expected)
-            {
-                Volatile.Write(ref _handshakePhase, "idle");
-                return current;
-            }
             Volatile.Write(ref _handshakePhase, "private-handshake");
             var direct = await PolicyTransport.ProbeHandshakeAsync(token).ConfigureAwait(false);
             if (direct.RuntimeInstanceId != current.RuntimeInstanceId)
                 throw new InvalidOperationException(PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-            _runtimeInstanceId = current.RuntimeInstanceId;
             Volatile.Write(ref _handshakePhase, "idle");
             return current;
         }

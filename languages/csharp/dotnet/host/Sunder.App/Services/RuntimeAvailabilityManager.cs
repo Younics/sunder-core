@@ -176,13 +176,29 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         => await EnsureStartedAsync(_startupOptions.RuntimeUrl, cancellationToken);
 
     public async Task EnsureStartedAsync(Uri runtimeUrl, CancellationToken cancellationToken = default)
+        => await ConnectAsync(runtimeUrl, startStoppedRuntime: true, cancellationToken).ConfigureAwait(false);
+
+    internal Task<bool> ConnectForStartupAsync(Uri runtimeUrl, CancellationToken cancellationToken)
+        => ConnectAsync(runtimeUrl, startStoppedRuntime: false, cancellationToken);
+
+    internal Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
+        => _tryGetHostStatusAsync(_runtimeConnectionState.RuntimeUrl, token);
+
+    internal async Task RestartAsync(Uri runtimeUrl, CancellationToken token)
+    {
+        if (_healthProbe is null || !await _healthProbe.TryRestartSupervisedRuntimeAsync(runtimeUrl, token).ConfigureAwait(false))
+            throw new InvalidOperationException("Restart requires a connected Sunder Host.");
+    }
+
+    private async Task<bool> ConnectAsync(Uri runtimeUrl, bool startStoppedRuntime, CancellationToken cancellationToken)
     {
         runtimeUrl = RuntimeUrlHelper.Normalize(runtimeUrl);
         _runtimeConnectionState.RuntimeUrl = runtimeUrl;
         await _startupSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EnsureStartedCoreAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            // Payload verification can hash local files before the first network await.
+            return await Task.Run(() => EnsureStartedCoreAsync(runtimeUrl, startStoppedRuntime, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -195,15 +211,16 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         runtimeUrl = RuntimeUrlHelper.Normalize(runtimeUrl);
         _runtimeConnectionState.RuntimeUrl = runtimeUrl;
         RefreshPublishedConnection(runtimeUrl);
-        if (_healthProbe is not null
-            && await _healthProbe.TryStopSupervisedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
+        if (_healthProbe is not null)
         {
+            if (!await _healthProbe.TryStopSupervisedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException("Stop Runtime requires a connected Sunder Host.");
             return;
         }
         await _shutdownRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task EnsureStartedCoreAsync(Uri runtimeUrl, CancellationToken cancellationToken)
+    private async Task<bool> EnsureStartedCoreAsync(Uri runtimeUrl, bool startStoppedRuntime, CancellationToken cancellationToken)
     {
         using var payload = runtimeUrl.IsLoopback ? _userHostPayloadStore?.Prepare() : null;
         var runtimeHostPath = payload?.ExecutablePath ?? _resolveRuntimeHostPath();
@@ -269,13 +286,16 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 {
                     _userHostPayloadStore!.Commit(payload);
                 }
-                return;
+                return true;
             }
 
-            if (runningHandshake is null
-                && await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
+            if (runningHandshake is null && (startStoppedRuntime
+                ? await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken).ConfigureAwait(false)
+                : await _tryGetHostStatusAsync(runtimeUrl, cancellationToken).ConfigureAwait(false) is not null))
             {
-                if (await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
+                var outcome = await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken,
+                    respectStopped: !startStoppedRuntime).ConfigureAwait(false);
+                if (outcome != StartupOutcome.TimedOut)
                 {
                     if (payload is not null)
                     {
@@ -286,7 +306,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                     {
                         await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
                     }
-                    return;
+                    return outcome == StartupOutcome.Ready;
                 }
                 throw new InvalidOperationException(
                     $"The Sunder Host at '{runtimeUrl}' did not make its Runtime worker ready within {_startupTimeout.TotalSeconds:0} seconds.");
@@ -342,10 +362,10 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                         throw new InvalidOperationException(
                             $"A different managed Sunder Host became ready at '{runtimeUrl}' while its replacement was being prepared. Retry to reconcile that Host safely.");
                     }
-                    if (await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken)
-                            .ConfigureAwait(false)
-                        && await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken)
-                            .ConfigureAwait(false))
+                    var outcome = !startStoppedRuntime || await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken).ConfigureAwait(false)
+                        ? await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken, respectStopped: !startStoppedRuntime).ConfigureAwait(false)
+                        : StartupOutcome.TimedOut;
+                    if (outcome != StartupOutcome.TimedOut)
                     {
                         if (payload is not null)
                         {
@@ -357,7 +377,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                             await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken)
                                 .ConfigureAwait(false);
                         }
-                        return;
+                        return outcome == StartupOutcome.Ready;
                     }
                 }
                 var lateRuntimeHandshake = await _tryGetRuntimeHandshakeAsync(runtimeUrl, cancellationToken)
@@ -366,14 +386,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 {
                     if (payload is null)
                     {
-                        return;
+                        return true;
                     }
                     if (lateHostHandshake is not null
                         && _userHostPayloadStore!.Matches(payload, lateHostHandshake)
                         && !payload.ReplacesCurrent)
                     {
                         _userHostPayloadStore.Commit(payload);
-                        return;
+                        return true;
                     }
                     throw new InvalidOperationException(
                         $"A different managed Sunder Host became ready at '{runtimeUrl}' while its replacement was being prepared. Retry to reconcile that Host safely.");
@@ -408,9 +428,10 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             var started = await WaitForAcceptableRuntimeAsync(
                 runtimeUrl,
                 cancellationToken,
-                ensureSupervisedRuntime: launchingSupervisor,
-                launchReceipt: launchReceipt);
-            if (!started)
+                ensureSupervisedRuntime: launchingSupervisor && startStoppedRuntime,
+                launchReceipt: launchReceipt,
+                respectStopped: !startStoppedRuntime);
+            if (started == StartupOutcome.TimedOut)
             {
                 _runtimeConnectionState.RuntimeUrl = runtimeUrl;
                 throw new InvalidOperationException(
@@ -428,6 +449,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
             }
+            return started == StartupOutcome.Ready;
         }
         catch (Exception startupException)
         {
@@ -516,8 +538,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             if (await WaitForAcceptableRuntimeAsync(
                     runtimeUrl,
                     cancellationToken,
-                    ensureSupervisedRuntime: true,
-                    launchReceipt: launchReceipt).ConfigureAwait(false))
+                     launchReceipt: launchReceipt, respectStopped: true).ConfigureAwait(false) != StartupOutcome.TimedOut)
             {
                 await ValidateAndCommitPayloadAsync(previous, runtimeUrl, cancellationToken)
                     .ConfigureAwait(false);
@@ -695,11 +716,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         }
     }
 
-    private async Task<bool> WaitForAcceptableRuntimeAsync(
+    private enum StartupOutcome { Ready, Stopped, TimedOut }
+
+    private async Task<StartupOutcome> WaitForAcceptableRuntimeAsync(
         Uri runtimeUrl,
         CancellationToken cancellationToken,
         bool ensureSupervisedRuntime = false,
-        HostServiceLaunchReceipt? launchReceipt = null)
+        HostServiceLaunchReceipt? launchReceipt = null,
+        bool respectStopped = false)
     {
         var startedAt = _timeProvider.GetTimestamp();
         var loggedProcessId = launchReceipt?.ProcessId;
@@ -709,10 +733,12 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             var handshake = await _tryGetRuntimeHandshakeAsync(runtimeUrl, cancellationToken);
             if (CanReuseRunningRuntime(handshake))
             {
-                return true;
+                return StartupOutcome.Ready;
             }
 
             var hostStatus = await _tryGetHostStatusAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            if (respectStopped && hostStatus?.DesiredState == HostRuntimeDesiredState.Stopped)
+                return StartupOutcome.Stopped;
             if (hostStatus?.State is HostRuntimeState.Failed or HostRuntimeState.CrashLoop)
             {
                 throw new InvalidOperationException(
@@ -753,7 +779,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             var remaining = _startupTimeout - _timeProvider.GetElapsedTime(startedAt);
             if (remaining <= TimeSpan.Zero)
             {
-                return false;
+                return StartupOutcome.TimedOut;
             }
 
             if (ensureSupervisedRuntime)
@@ -772,7 +798,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 catch (OperationCanceledException) when (
                     !cancellationToken.IsCancellationRequested && startDeadline.IsCancellationRequested)
                 {
-                    return false;
+                    return StartupOutcome.TimedOut;
                 }
             }
 

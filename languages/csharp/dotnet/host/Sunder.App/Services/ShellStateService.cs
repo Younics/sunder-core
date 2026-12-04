@@ -40,7 +40,8 @@ public sealed class ShellStateService : IDisposable
 
                 if (state.LayoutVersion != ShellState.CurrentLayoutVersion)
                 {
-                    return new ShellState { ThemeId = state.ThemeId, PreferredRuntimeUrl = state.PreferredRuntimeUrl };
+                    return new ShellState { ThemeId = state.ThemeId, PreferredRuntimeUrl = state.PreferredRuntimeUrl,
+                        KeepPackageWorkersRunningAfterQuit = state.KeepPackageWorkersRunningAfterQuit };
                 }
 
                 state.LeftPanelWidth = ShellLayoutCalculator.NormalizePanelWidth(state.LeftPanelWidth, ShellState.DefaultLeftPanelWidth);

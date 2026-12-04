@@ -64,7 +64,10 @@ internal sealed class AppPackageActivator(
             var adapter = new AppWebPackageAdapter(
                 viewRegistry,
                 webViewFactory ?? new AppNativeWebViewFactory(),
-                webRpcClientFactory ?? UnavailableAppWebRpcClientFactory.Instance,
+                async token => getRuntimeConnectionInfo is null
+                    ? UnavailableAppWebRpcClient.Instance
+                    : (IAppWebRpcClient)await CreateManagedRpcClientAsync(package, source, preparedSource,
+                        appGenerationId, activation.LoadAdmission, token).ConfigureAwait(false),
                 externalBrowser ?? new ExternalBrowserService());
             await adapter.ActivateAsync(
                 package,
@@ -74,6 +77,7 @@ internal sealed class AppPackageActivator(
                 appGenerationId,
                 activation,
                 cancellationToken).ConfigureAwait(false);
+            serviceProviderFactory.Publication.CompleteComposition();
             return;
         }
         if (!string.Equals(source.Target.Kind, SunderPackageFormat.AvaloniaTargetKind, StringComparison.Ordinal))
@@ -169,7 +173,9 @@ internal sealed class AppPackageActivator(
             .ToLowerInvariant();
         var factory = webRpcClientFactory ?? new RuntimeAppWebRpcClientFactory(getRuntimeConnectionInfo);
         AppPackageLoadAdmission? pendingAdmission = initialAdmission;
-        return new AppPackageManagedRpcClient(await OpenAsync(source, cancellationToken).ConfigureAwait(false), OpenAsync, serviceProviderFactory.Publication);
+        var policy = packagePolicy as AppProcessPolicySupervisor;
+        return new AppPackageManagedRpcClient(await OpenAsync(source, cancellationToken).ConfigureAwait(false),
+            OpenAsync, serviceProviderFactory.Publication, policy?.QuitToken ?? default);
 
         async Task<ISunderRpcClient> OpenAsync(PackageUiSnapshotDescriptor currentSource, CancellationToken token)
         {
@@ -179,6 +185,11 @@ internal sealed class AppPackageActivator(
             var client = await factory.CreateAsync(
                 new ActivePackageWebStamp(package.PackageId, package.Version, manifestHash,
                     currentSource.Target, currentSource.SessionGeneration, appGenerationId) { LoadPermitId = admission.PermitId }, token).ConfigureAwait(false);
+            if (client is RuntimeAppWebRpcClient transport && policy is not null)
+            {
+                transport.VerifyConnection = () => policy.HasProof(admission.ConnectionGeneration);
+                transport.ReportTransportLoss = () => policy.ReportTransportLoss(admission.ConnectionGeneration);
+            }
             if (client is ISunderRpcClient rpcClient) return rpcClient;
             await client.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException("The managed App RPC factory did not produce a trusted SDK RPC client.");

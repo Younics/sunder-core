@@ -1820,8 +1820,10 @@ public sealed class RuntimeAvailabilityManagerTests
         }
     }
 
-    [Fact]
-    public async Task EnsureStartedAsync_WhenNewSupervisorPreservedStoppedIntent_StartsItsWorker()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AppReopenPreservesStoppedIntentUntilExplicitStart(bool hostAlreadyRunning)
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -1832,7 +1834,7 @@ public sealed class RuntimeAvailabilityManagerTests
                 OperatingSystem.IsWindows() ? "Sunder.Host.Supervisor.exe" : "Sunder.Host.Supervisor");
             File.WriteAllText(supervisorPath, string.Empty);
             var runtimeUrl = new Uri("http://127.0.0.1:54321/");
-            var supervisorStarted = false;
+            var supervisorStarted = hostAlreadyRunning;
             var workerStarted = false;
             var ensureCount = 0;
             using var manager = new RuntimeAvailabilityManager(
@@ -1848,6 +1850,9 @@ public sealed class RuntimeAvailabilityManagerTests
                 isRuntimeLeaseAvailable: () => true,
                 tryGetHostHandshakeAsync: (_, _) => Task.FromResult<HostHandshakeResponse?>(
                     supervisorStarted ? CreateHostHandshake("1.0.0") : null),
+                tryGetHostStatusAsync: (_, _) => Task.FromResult<HostRuntimeStatus?>(supervisorStarted
+                    ? new(HostRuntimeDesiredState.Stopped, HostRuntimeState.Stopped, 1, null, null, null, null)
+                    : null),
                 tryEnsureSupervisedRuntimeStartedAsync: (_, _) =>
                 {
                     ensureCount++;
@@ -1859,11 +1864,13 @@ public sealed class RuntimeAvailabilityManagerTests
                     return Task.FromResult(true);
                 });
 
-            await manager.EnsureStartedAsync(runtimeUrl);
-
+            Assert.False(await manager.ConnectForStartupAsync(runtimeUrl, default));
             Assert.True(supervisorStarted);
+            Assert.False(workerStarted);
+            Assert.Equal(0, ensureCount);
+            await manager.EnsureStartedAsync(runtimeUrl);
             Assert.True(workerStarted);
-            Assert.Equal(2, ensureCount);
+            Assert.Equal(1, ensureCount);
         }
         finally
         {

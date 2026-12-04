@@ -38,6 +38,8 @@ internal static class StartupHook
             using var gateway = new RuntimeClientTransport(() => connection, RuntimeIpcHttpMessageHandlerFactory.Create(connection.IpcEndpoint!));
             using var direct = new AppRuntimeProcessTransport(gateway);
             await using var policy = new AppProcessPolicySupervisor(direct, () => Environment.Exit(0));
+            var readmitted = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+            policy.Reconnected += runtimeId => readmitted.TrySetResult(runtimeId);
             var snapshot = config.GetProperty("snapshot").Deserialize<PackageUiSnapshotDescriptor>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var activationId = Guid.NewGuid();
@@ -57,6 +59,22 @@ internal static class StartupHook
                 sessionId = admission.PolicySessionId,
                 assemblies = AppDomain.CurrentDomain.GetAssemblies().Select(value => value.GetName().Name).Order(StringComparer.Ordinal).ToArray(),
             });
+            if (config.GetProperty("reconnect").GetBoolean())
+            {
+                resultPath += ".reconnected";
+                await readmitted.Task.WaitAsync(TimeSpan.FromMinutes(3));
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var management = new RuntimeManagementClient(direct.Transport);
+                var fresh = (await management.GetActivePackageUiSnapshotsAsync(snapshot.Target.Rid, recovery.Token)).Single();
+                if (fresh.ReconnectFingerprint is null || fresh.ReconnectFingerprint != snapshot.ReconnectFingerprint
+                    || fresh.ActivationFingerprint == snapshot.ActivationFingerprint || policy.HasProof(admission.ConnectionGeneration))
+                    throw new InvalidOperationException("Runtime replacement did not preserve the App bytes and retire the old admission.");
+                var renewed = await policy.AcquireLoadAsync(fresh, activationId, recovery.Token);
+                await using var next = await new RuntimeAppWebRpcClientFactory(direct.Transport.GetConnectionInfo).CreateAsync(
+                    stamp with { SessionGeneration = fresh.SessionGeneration, LoadPermitId = renewed.PermitId }, recovery.Token);
+                var greeting = await (Task<string>)method.Invoke(null, new object[] { (ISunderRpcClient)next, "after-reconnect", recovery.Token })!;
+                await WriteResultAsync(resultPath, new { success = true, response = greeting, sessionId = renewed.PolicySessionId });
+            }
             await Task.Delay(Timeout.InfiniteTimeSpan);
         }
         catch (Exception error)
