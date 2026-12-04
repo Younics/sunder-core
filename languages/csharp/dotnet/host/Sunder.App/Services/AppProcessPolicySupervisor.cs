@@ -37,7 +37,7 @@ internal interface IAppPolicyConnection
     string? DiagnosticPhase => null;
     Task<RuntimeHandshakeResponse> HandshakeAsync(CancellationToken token);
     Task<RuntimeAppPolicySessionDescriptor> OpenAsync(RuntimeAppPolicySessionOpenRequest request, CancellationToken token);
-    RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token);
+    RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid> observeGateway);
     RuntimeAppPolicySessionStatus Heartbeat(RuntimeAppPolicySessionRequest request, CancellationToken token);
     Task<RuntimeAppPackageLoadPermitResult> PermitAsync(RuntimeAppPackageLoadPermitRequest request, CancellationToken token);
     Task<RuntimeAppActivationRetirementResult> RetireAsync(RuntimeAppActivationRetirementRequest request, CancellationToken token)
@@ -368,17 +368,18 @@ internal sealed partial class AppProcessPolicySupervisor : IAppPackagePolicy, IA
                 lock (_proofGate) { session = _session!; generation = _proofGeneration; }
                 SetHeartbeatPhase("handshake");
                 var started = _clock();
-                var handshake = _connection.HeartbeatHandshake(deadline.Token);
+                var handshake = _connection.HeartbeatHandshake(deadline.Token, observed =>
+                {
+                    ObserveRuntimeIdentity(observed);
+                    if (observed != session.RuntimeInstanceId)
+                        InvalidateConnection("runtime-instance-changed", generation);
+                });
                 deadline.Token.ThrowIfCancellationRequested();
-                lock (_proofGate) if (_proofGeneration != generation || !IsFreshAttempt(started, _clock())) throw LostConnection();
-                ObserveRuntimeIdentity(handshake.RuntimeInstanceId);
-                if (handshake.RuntimeInstanceId != session.RuntimeInstanceId)
-                    InvalidateConnection("runtime-instance-changed", generation);
                 bool needsReadmission;
                 lock (_proofGate)
                 {
+                    if (_proofGeneration != generation || !IsFreshAttempt(started, _clock())) throw LostConnection();
                     needsReadmission = _sessionGeneration != _proofGeneration || handshake.RuntimeInstanceId != session.RuntimeInstanceId;
-                    if (needsReadmission) generation = _proofGeneration;
                 }
                 Exception? openFailure = null;
                 if (needsReadmission)
@@ -615,7 +616,8 @@ internal sealed partial class AppProcessPolicySupervisor : IAppPackagePolicy, IA
     {
         public string? DiagnosticPhase => transport.DiagnosticPhase;
         public Task<RuntimeHandshakeResponse> HandshakeAsync(CancellationToken token) => transport.HandshakeAsync(token);
-        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token) => transport.HeartbeatHandshake(token);
+        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid> observeGateway)
+            => transport.HeartbeatHandshake(token, observeGateway);
         public Task<RuntimeAppPolicySessionDescriptor> OpenAsync(RuntimeAppPolicySessionOpenRequest request, CancellationToken token) => client.OpenAppPolicySessionAsync(request, token);
         public RuntimeAppPolicySessionStatus Heartbeat(RuntimeAppPolicySessionRequest request, CancellationToken token) => transport.Heartbeat(request, token);
         public Task<RuntimeAppPackageLoadPermitResult> PermitAsync(RuntimeAppPackageLoadPermitRequest request, CancellationToken token) => client.GetAppPackageLoadPermitAsync(request, token);

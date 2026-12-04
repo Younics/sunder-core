@@ -80,17 +80,25 @@ public sealed class AppRuntimeProcessTransportTests
     public async Task ChangedHostIsObservedEvenBeforeItsPrivateConnectionIsAvailable()
     {
         var handshake = Handshake();
+        var privateHandshake = handshake;
         RuntimeConnectionInfo? worker = Worker();
-        using var gatewayHandler = new Handler(_ => Json(handshake));
-        using var workerHandler = new Handler(_ => Json(handshake));
-        using var gateway = new RuntimeClientTransport(Gateway, gatewayHandler);
-        using var direct = new AppRuntimeProcessTransport(gateway, _ => worker, _ => workerHandler);
+        var gatewayConnection = Worker() with { BearerToken = "gateway-secret" };
+        using var handler = new Handler(request => Json(request.Headers.Authorization!.Parameter == "gateway-secret"
+            ? handshake : privateHandshake));
+        using var gateway = new RuntimeClientTransport(() => gatewayConnection, handler);
+        using var direct = new AppRuntimeProcessTransport(gateway, _ => worker, _ => handler);
         await direct.HandshakeAsync(default);
-        var previousRequests = workerHandler.Requests.Count;
+        var previousPrivateRequests = handler.Requests.Count(request => request.Authorization == "Bearer worker-secret");
         handshake = Handshake();
         worker = null;
-        Assert.Equal(handshake.RuntimeInstanceId, (await direct.HandshakeAsync(default)).RuntimeInstanceId);
-        Assert.Equal(previousRequests, workerHandler.Requests.Count);
+        Guid? observed = null;
+        Assert.Throws<InvalidOperationException>(() => direct.HeartbeatHandshake(default, id => observed = id));
+        Assert.Equal(handshake.RuntimeInstanceId, observed);
+        Assert.Equal(previousPrivateRequests, handler.Requests.Count(request => request.Authorization == "Bearer worker-secret"));
+        worker = Worker();
+        Assert.Throws<InvalidOperationException>(() => direct.HeartbeatHandshake(default));
+        privateHandshake = handshake;
+        Assert.Equal(handshake.RuntimeInstanceId, direct.HeartbeatHandshake(default).RuntimeInstanceId);
     }
 
     [Theory]

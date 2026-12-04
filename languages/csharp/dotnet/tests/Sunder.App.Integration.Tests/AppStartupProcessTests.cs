@@ -205,7 +205,7 @@ public sealed partial class AppStartupProcessTests
 
     private static async Task<(WebApplication App, RuntimeConnectionInfo Gateway)> StartDesktopRuntimeAsync(
         TemporaryDirectoryScope temporary, RuntimePackagePaths paths, ActivePolicyTestContext? policy, TimeProvider rpcClock,
-        int port = 0, Func<RuntimeManagementClient, Task>? beforeDiscovery = null)
+        int port = 0, Func<RuntimeManagementClient, Task>? beforeDiscovery = null, Action<WebApplication>? configure = null)
     {
         var endpoint = OperatingSystem.IsWindows()
             ? new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-app-startup-" + Guid.NewGuid().ToString("N"))
@@ -229,6 +229,7 @@ public sealed partial class AppStartupProcessTests
                 runtime.Lifetime.ApplicationStopped.Register(() => File.Delete(endpoint.Address));
             runtime.UseMiddleware<RuntimeProblemDetailsMiddleware>();
             runtime.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
+            configure?.Invoke(runtime);
             runtime.MapRuntimeHandshakeEndpoint();
             runtime.MapGroup("/api/v1").MapSystemEndpoints(DateTimeOffset.UtcNow)
                 .MapPackageSessionEndpoints().MapContentTransferEndpoints().MapRuntimeRpcEndpoints()

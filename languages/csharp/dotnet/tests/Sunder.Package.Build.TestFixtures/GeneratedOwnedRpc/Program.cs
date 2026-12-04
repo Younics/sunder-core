@@ -18,7 +18,7 @@ internal static class Program
 public sealed partial class GreetingService(IPackageKeyValueStore state)
 {
     private readonly TaskCompletionSource<string> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private int _dispatches;
+    private readonly SemaphoreSlim _deliveries = new(1, 1);
 
     public ValueTask<GreetingResult> GreetAsync(GreetingRequest request)
         => ValueTask.FromResult(new GreetingResult { Message = request.Name });
@@ -31,9 +31,15 @@ public sealed partial class GreetingService(IPackageKeyValueStore state)
 
     public async Task SendAsync(string message, CancellationToken cancellationToken)
     {
-        var number = Interlocked.Increment(ref _dispatches);
-        await state.SetValueAsync($"reply.{number}", message, cancellationToken);
-        _reply.TrySetResult(message);
+        await _deliveries.WaitAsync(cancellationToken);
+        try
+        {
+            // Restarting the worker must not overwrite evidence of an earlier delivery.
+            var existing = await state.ListKeysAsync("reply.", cancellationToken);
+            await state.SetValueAsync($"reply.{existing.Count + 1}", message, cancellationToken);
+            _reply.TrySetResult(message);
+        }
+        finally { _deliveries.Release(); }
     }
 }
 

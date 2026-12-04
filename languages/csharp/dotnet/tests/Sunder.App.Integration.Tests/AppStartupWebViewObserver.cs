@@ -29,7 +29,7 @@ internal static class StartupHook
     public static void Initialize()
     {
         var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
-        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "upgrade-before" or "upgrade-keep" or "upgrade-quit")) return;
+        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "withdraw-send" or "upgrade-before" or "upgrade-keep" or "upgrade-quit")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -98,6 +98,8 @@ internal static class StartupHook
                         await VerifyUpgradedDesktopAsync(window, mode, deadline.Token);
                     else if (mode == "reconnect")
                         await VerifyReconnectAsync(window, deadline.Token);
+                    else if (mode == "withdraw-send")
+                        await VerifyWithdrawnSendAsync(window, deadline.Token);
                     else if (mode is "react" or "browser-failure")
                         await VerifyPublishedStarterAsync(window, mode == "browser-failure", deadline.Token);
                     else
@@ -185,6 +187,17 @@ internal static class StartupHook
         Console.WriteLine("reconnect: views ready");
 
         await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+        var cancel = native.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "CancelSend");
+        var shortDeadline = native.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "ShortDeadline");
+        draft.Text = "cancel before dispatch";
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(() => sent.Text == "Send cancelled.", token);
+        shortDeadline.IsChecked = true;
+        draft.Text = "expire before dispatch";
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(() => sent.Text == "Send timed out.", token);
+        shortDeadline.IsChecked = false;
         draft.Text = "offline message";
         send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         draft.Text = "next draft";
@@ -206,6 +219,14 @@ internal static class StartupHook
         await UntilAsync(() => model.IsRuntimeReady, token);
         var web = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().Single();
         Console.WriteLine("reconnect: original views and selection; Send and fresh subscription completed");
+        draft.Text = "lost reply";
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(() => !string.IsNullOrEmpty(sent.Text), token);
+        Require(sent.Text!.Contains("interrupted", StringComparison.OrdinalIgnoreCase), "Expected a visible interruption: " + sent.Text);
+        draft.Text = "next draft";
+        draft.SelectionStart = 5;
+        draft.SelectionEnd = 10;
+        Console.WriteLine("reconnect: lost Send reply reported as interrupted");
         await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
         Console.WriteLine("reconnect: awaiting changed catalog");
         await UntilAsync(() => !model.IsViewInHotbar("test.startup.webview.view"), token);
@@ -213,6 +234,41 @@ internal static class StartupHook
         Require(!web.IsAttachedToVisualTree() && ReferenceEquals(native, model.RightTopPanel.HostedView)
             && draft.SelectedText == "draft" && draft.Text == "next draft", "Retirement changed the unaffected view or left the disabled view attached.");
         Console.WriteLine("reconnect: disabled web view retired; original native draft retained");
+    }
+
+    private static async Task VerifyWithdrawnSendAsync(MainWindow window, CancellationToken token)
+    {
+        const string id = "example.generated.replies";
+        var model = window.ViewModel!;
+        var original = await OpenViewAsync();
+        Console.WriteLine("withdraw: view ready");
+        await ClickOfflineAsync(original, "withdrawn action");
+        Console.WriteLine("withdraw: Send pending before disable");
+        await UntilAsync(() => !model.IsViewInHotbar(id) && !original.IsAttachedToVisualTree(), token);
+        Console.WriteLine("withdraw: target retired");
+        var replacement = await OpenViewAsync();
+        Require(!ReferenceEquals(original, replacement), "Re-enabling the package revived a revoked view.");
+        Console.WriteLine("withdraw: replacement ready");
+        await ClickOfflineAsync(replacement, "action before quit");
+        Console.WriteLine("withdraw: Quit with Send pending");
+
+        async Task<Control> OpenViewAsync()
+        {
+            await UntilAsync(() => model.IsRuntimeReady && model.IsViewInHotbar("example.generated.developer"), token);
+            Require(await model.OpenPackageViewPanelAsync(id), "The generated view did not open.");
+            TextBox? draft = null;
+            await UntilAsync(() => (draft = window.GetVisualDescendants().OfType<TextBox>().SingleOrDefault(control => control.Name == "Draft")) is not null, token);
+            return draft!.GetVisualAncestors().OfType<UserControl>().First();
+        }
+
+        async Task ClickOfflineAsync(Control view, string text)
+        {
+            await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+            view.GetVisualDescendants().OfType<TextBox>().Single(control => control.Name == "Draft").Text = text;
+            view.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(string.IsNullOrEmpty(view.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Name == "Sent").Text),
+                "The offline action completed before its target was available.");
+        }
     }
 
     private static async Task VerifyPublishedStarterAsync(MainWindow window, bool expectFailure, CancellationToken token)

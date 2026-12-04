@@ -51,13 +51,16 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
         _heartbeatWorker = new(Connection, heartbeatWorkerHandler, gateway.Policy);
     }
 
-    internal RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token)
+    internal RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid>? observeGateway = null)
     {
         try
         {
             var started = Stopwatch.GetTimestamp();
             Volatile.Write(ref _handshakePhase, "gateway-handshake");
             var current = _heartbeatGateway.Handshake(token, started);
+            // The gateway can identify a replacement before its private socket is
+            // published. That observation can revoke old proof, never grant new proof.
+            observeGateway?.Invoke(current.RuntimeInstanceId);
             Volatile.Write(ref _handshakePhase, "private-handshake");
             var direct = _heartbeatWorker.Handshake(token, started);
             if (direct.RuntimeInstanceId != current.RuntimeInstanceId)

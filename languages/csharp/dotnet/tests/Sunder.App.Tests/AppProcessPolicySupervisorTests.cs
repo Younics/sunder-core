@@ -626,10 +626,12 @@ public sealed partial class AppProcessPolicySupervisorTests
         internal ConcurrentQueue<RuntimeAppActivationRetirementRequest> Retirements { get; } = new();
         internal IReadOnlyList<RuntimeAppActivationRetirementRequirement> RequiredRetirements = [];
         public Task<RuntimeHandshakeResponse> HandshakeAsync(CancellationToken token) => Task.FromResult(Handshake);
-        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token)
+        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid> observeGateway)
         {
             Interlocked.Increment(ref HandshakeAttempts);
-            return Handshake;
+            var handshake = Handshake;
+            observeGateway(handshake.RuntimeInstanceId);
+            return handshake;
         }
         public async Task<RuntimeAppPolicySessionDescriptor> OpenAsync(RuntimeAppPolicySessionOpenRequest request, CancellationToken token)
         {

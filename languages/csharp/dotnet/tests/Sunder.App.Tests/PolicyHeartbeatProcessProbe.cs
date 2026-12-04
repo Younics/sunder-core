@@ -293,7 +293,8 @@ internal static class PolicyHeartbeatProcessProbe
         internal int Shutdowns;
         public string? DiagnosticPhase => transport.HandshakePhase;
         public Task<RuntimeHandshakeResponse> HandshakeAsync(CancellationToken token) => transport.HandshakeAsync(token);
-        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token) => transport.HeartbeatHandshake(token);
+        public RuntimeHandshakeResponse HeartbeatHandshake(CancellationToken token, Action<Guid> observeGateway)
+            => transport.HeartbeatHandshake(token, observeGateway);
         public RuntimeAppPolicySessionStatus Heartbeat(RuntimeAppPolicySessionRequest request, CancellationToken token) => transport.Heartbeat(request, token);
         public Task<RuntimeAppPolicySessionDescriptor> OpenAsync(RuntimeAppPolicySessionOpenRequest request, CancellationToken token)
             => Task.FromResult(new RuntimeAppPolicySessionDescriptor(Guid.NewGuid().ToString("N"), request.Process, "active"));
