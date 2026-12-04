@@ -1108,6 +1108,7 @@ type public sealed class Sunder.Runtime.Contracts.PackageUiSnapshotDescriptor : 
   property System.String? ActivationFingerprint { public get; public init; }
   property System.String ContentHash { public get; public init; }
   property System.String PackageId { public get; public init; }
+  property System.String? ReconnectFingerprint { public get; public init; }
   property System.String SnapshotId { public get; public init; }
   property System.String SnapshotUri { public get; public init; }
   property System.String? SourceContentIdentity { public get; public init; }
@@ -1337,6 +1338,8 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeAppPolicySessionDescrip
 type public sealed class Sunder.Runtime.Contracts.RuntimeAppPolicySessionOpenRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeAppPolicySessionOpenRequest>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeAppProcessIdentity Process)
   property Sunder.Runtime.Contracts.RuntimeAppProcessIdentity Process { public get; public init; }
+  property System.String? PreviousSessionId { public get; public init; }
+  property System.String? ReconnectRecordId { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimeAppPolicySessionOpenRequest <Clone>$()
   method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeAppProcessIdentity Process)
   method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeAppPolicySessionOpenRequest? other)
@@ -2444,6 +2447,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocol
   field public const System.Int32 MaximumSupportedRevision = 1
   field public const System.Int32 MinimumSupportedRevision = 1
 type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
+  field public const System.String AppSessionReconnectV1 = "app-session-reconnect.v1"
   field public const System.String AppWebRpcV1 = "app-web-rpc.v1"
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
