@@ -20,6 +20,8 @@
     <None Include="InstalledDevelopmentCaptureStartupHook.cs" />
     <Compile Remove="AppStartupWebViewObserver.cs" />
     <None Include="AppStartupWebViewObserver.cs" />
+    <Compile Remove="App123UpgradeObserver.cs" />
+    <None Include="App123UpgradeObserver.cs" />
     <Compile Remove="AgentFamilyAppStartupHook.cs" />
     <None Include="AgentFamilyAppStartupHook.cs" />
   </ItemGroup>
@@ -78,6 +80,19 @@
     <Csc Sources="$(MSBuildProjectDirectory)/AppStartupWebViewObserver.cs;$(MSBuildProjectDirectory)/WindowsWebViewBrowserProcess.cs" References="@(ReferencePathWithRefAssemblies)"
          OutputAssembly="$(TargetDir)startup-webview-observer/Sunder.App.Tests.dll" TargetType="Library"
          TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)" DisabledWarnings="$(NoWarn)"
+         NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
+         ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
+  </Target>
+  <Target Name="BuildApp123UpgradeObserver">
+    <Error Condition="!Exists('$(App123Image)/Sunder.App.dll') Or '$(App123ObserverDirectory)' == ''"
+           Text="The 1.2.3 upgrade observer requires the staged App image and a separate output directory." />
+    <ItemGroup>
+      <_App123Assembly Include="System.Private.CoreLib;System.Runtime;System.Console;System.Threading;netstandard;Avalonia.Base;Avalonia.Controls;CommunityToolkit.Mvvm;Sunder.App" />
+    </ItemGroup>
+    <MakeDir Directories="$(App123ObserverDirectory)" />
+    <Csc Sources="$(MSBuildProjectDirectory)/App123UpgradeObserver.cs" References="@(_App123Assembly->'$(App123Image)/%(Identity).dll')"
+         OutputAssembly="$(App123ObserverDirectory)/Sunder.App.Tests.dll" TargetType="Library"
+         TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
          ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
   </Target>
