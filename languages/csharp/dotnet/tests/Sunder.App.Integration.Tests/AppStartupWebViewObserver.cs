@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
@@ -95,8 +97,11 @@ internal static class StartupHook
                         return;
                     }
                     if (mode is "upgrade-keep" or "upgrade-quit")
+                    {
                         await VerifyUpgradedDesktopAsync(window, mode, deadline.Token);
-                    else if (mode == "reconnect")
+                        return;
+                    }
+                    if (mode == "reconnect")
                         await VerifyReconnectAsync(window, deadline.Token);
                     else if (mode == "withdraw-send")
                         await VerifyWithdrawnSendAsync(window, deadline.Token);
@@ -152,10 +157,23 @@ internal static class StartupHook
         }
         model.OpenSettingsCommand.Execute(null);
         var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
-        var settings = (SettingsWindowViewModel)desktop.Windows.OfType<SettingsWindow>().Single().DataContext!;
-        Require(settings.KeepPackageWorkersRunningAfterQuit != keep, "The quit preference was not default-off or did not persist.");
-        settings.KeepPackageWorkersRunningAfterQuit = keep;
+        var settingsWindow = desktop.Windows.OfType<SettingsWindow>().Single();
+        var settings = (SettingsWindowViewModel)settingsWindow.DataContext!;
+        Require(await settings.SelectCoreSectionAsync("advanced", token), "Advanced settings did not open.");
+        settingsWindow.ShowDetails();
+        var preference = settingsWindow.GetVisualDescendants().OfType<CheckBox>()
+            .Single(box => Equals(box.Content, "Keep package workers running after quitting Sunder"));
+        await UntilAsync(() => preference.IsEffectivelyVisible && preference.IsEffectivelyEnabled, token);
+        Require(preference.IsChecked == !keep, "The quit preference was not default-off or did not persist.");
+        ControlAutomationPeer.CreatePeerForElement(preference)!.GetProvider<IToggleProvider>()!.Toggle();
+        await UntilAsync(() => settings.KeepPackageWorkersRunningAfterQuit == keep, token);
         Console.WriteLine(mode + ": passed");
+        if (OperatingSystem.IsMacOS()) desktop.TryShutdown();
+        else
+        {
+            var quit = model.GetMainMenuItems().Single(item => item.Title == "File").Children.Single(item => item.Title == "Quit Sunder");
+            await quit.ExecuteAsync!(token);
+        }
 
         async Task UseServerButtonAsync(string caption)
         {
