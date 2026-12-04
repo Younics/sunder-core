@@ -89,6 +89,9 @@ public sealed class HostManagementClient : IDisposable
     public async Task ShutdownHostForUninstallAsync(CancellationToken cancellationToken = default)
         => await ShutdownHostAsync("v1/shutdown?mode=uninstall", cancellationToken).ConfigureAwait(false);
 
+    public Task ShutdownAppManagedHostAsync(Guid supervisorInstanceId, CancellationToken cancellationToken)
+        => ShutdownHostAsync($"v1/app-quit/{supervisorInstanceId:D}", cancellationToken);
+
     private async Task ShutdownHostAsync(string path, CancellationToken cancellationToken)
     {
         using var request = CreateRequest(HttpMethod.Post, path);

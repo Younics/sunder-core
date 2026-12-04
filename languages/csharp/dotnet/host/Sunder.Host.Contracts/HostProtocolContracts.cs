@@ -16,6 +16,7 @@ public static class HostProtocolFeatures
     public const string RuntimeLifecycleV1 = "runtime-lifecycle.v1";
     public const string DurableOperationsV1 = "durable-operations.v1";
     public const string RuntimeStartupDiagnosticsV1 = "runtime-startup-diagnostics.v1";
+    public const string AppManagedQuitV1 = "app-managed-quit.v1";
 }
 
 public static class HostDeploymentIdentity

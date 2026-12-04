@@ -96,7 +96,7 @@ public sealed class ShellSession : IAsyncDisposable
     }
 
     internal Task StartRuntimeSubscriptionAsync(
-        RuntimePackageSnapshot initialSnapshot,
+        RuntimePackageSnapshot? initialSnapshot,
         IReadOnlyList<PackageUiSnapshotDescriptor> initialPackageSources,
         CancellationToken cancellationToken
     ) =>
@@ -192,6 +192,15 @@ public sealed class ShellSession : IAsyncDisposable
 
     internal void StartPostRevealWork(bool openCoreShell, AppLaunchRequest initialLaunchRequest)
     {
+        _tasks.Run(async token =>
+        {
+            do
+            {
+                var reconnecting = RuntimeEventSubscription?.ProcessPolicy?.PendingConnection is not null;
+                await _uiDispatcher.InvokeAsync(() => MainWindowViewModel.ObserveConnectionAsync(reconnecting, token)).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
+            } while (!token.IsCancellationRequested);
+        }, "observing Host and Runtime status");
         MainWindowViewModel.StartPackageViewPreloading(
             _shellUiWorkScheduler.RunBelowInputPriorityAsync,
             _shellUiWorkScheduler.RunBelowInputPriorityAsync);

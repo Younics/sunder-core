@@ -69,6 +69,10 @@ public sealed class HostSupervisorProcessIntegrationTests
             Assert.NotNull(hostHandshake);
             Assert.Equal(HostProtocol.Identity, hostHandshake.ProtocolIdentity);
             Assert.Equal(deploymentIdentity, hostHandshake.DeploymentIdentity);
+            Assert.Null(connection.AppManagedSupervisorInstanceId);
+            Assert.DoesNotContain(HostProtocolFeatures.AppManagedQuitV1, hostHandshake.SupportedFeatures);
+            using (var appQuit = await authenticated.PostAsync($"api/host/v1/app-quit/{hostHandshake.SupervisorInstanceId:D}", null, timeout.Token))
+                Assert.Equal(HttpStatusCode.NotFound, appQuit.StatusCode);
             var repeatedHandshake = await authenticated.GetFromJsonAsync<HostHandshakeResponse>(
                 "api/host/handshake",
                 timeout.Token);
@@ -200,6 +204,45 @@ public sealed class HostSupervisorProcessIntegrationTests
                 $"Real Supervisor/Runtime integration failed.{Environment.NewLine}{process.Diagnostics}",
                 exception);
         }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AppManagedQuitDrainsOnlyTheCapturedHostAndPreservesDesiredState(bool manuallyStopped)
+        => TemporaryDirectoryScope.RunAsync("sunder-host-quit", async scope =>
+    {
+        var hostRoot = scope.GetPath("host");
+        var runtimeRoot = scope.GetPath("runtime");
+        var connectionPath = scope.GetPath("connection", "host.json");
+        var identity = HostDeploymentIdentityVerifier.Compute(Path.GetDirectoryName(typeof(HostStartupOptions).Assembly.Location)!);
+        await using var host = StartSupervisor(typeof(RuntimeHostStartupOptions).Assembly.Location, hostRoot, runtimeRoot,
+            connectionPath, Guid.NewGuid().ToString("N"), identity, appManaged: true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var connection = await WaitForConnectionAsync(connectionPath, host, timeout.Token);
+        using var client = new HttpClient { BaseAddress = connection.RuntimeUrl };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", connection.BearerToken);
+        var handshake = await client.GetFromJsonAsync<HostHandshakeResponse>("api/host/handshake", timeout.Token);
+        Assert.NotNull(handshake);
+        Assert.Contains(HostProtocolFeatures.AppManagedQuitV1, handshake.SupportedFeatures);
+        Assert.Equal(handshake.SupervisorInstanceId, connection.AppManagedSupervisorInstanceId);
+        using (var stale = await client.PostAsync($"api/host/v1/app-quit/{Guid.NewGuid():D}", null, timeout.Token))
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var ready = await WaitForHostStateAsync(client, HostRuntimeState.Ready, host, timeout.Token);
+        if (manuallyStopped)
+        {
+            using var stop = await client.PostAsJsonAsync("api/host/v1/runtime/stop",
+                new HostLifecycleRequest(Guid.NewGuid(), ready.DeploymentGeneration), timeout.Token);
+            Assert.Equal(HttpStatusCode.Accepted, stop.StatusCode);
+            await WaitForHostStateAsync(client, HostRuntimeState.Stopped, host, timeout.Token);
+        }
+        using var quit = await client.PostAsync($"api/host/v1/app-quit/{connection.AppManagedSupervisorInstanceId:D}", null, timeout.Token);
+        Assert.Equal(HttpStatusCode.NoContent, quit.StatusCode);
+        await host.EnsureSuccessAsync(TimeSpan.FromSeconds(30), timeout.Token);
+        Assert.False(File.Exists(connectionPath));
+        Assert.True(RuntimeLocalState.IsLeaseAvailable(runtimeRoot));
+        using var store = new HostLifecycleStore(hostRoot);
+        Assert.Equal(manuallyStopped ? HostRuntimeDesiredState.Stopped : HostRuntimeDesiredState.Running, store.LoadOrCreate().DesiredState);
     });
 
     [Fact]
@@ -341,7 +384,8 @@ public sealed class HostSupervisorProcessIntegrationTests
         string runtimeStateRoot,
         string externalConnectionPath,
         string externalToken,
-        string deploymentIdentity)
+        string deploymentIdentity,
+        bool appManaged = false)
     {
         var supervisorAssembly = typeof(HostStartupOptions).Assembly.Location;
         var startInfo = new ProcessStartInfo(ResolveDotnetHost())
@@ -365,6 +409,7 @@ public sealed class HostSupervisorProcessIntegrationTests
         startInfo.ArgumentList.Add("30");
         startInfo.ArgumentList.Add("--deployment-identity");
         startInfo.ArgumentList.Add(deploymentIdentity);
+        if (appManaged) startInfo.ArgumentList.Add("--app-managed=true");
 
         foreach (var key in startInfo.Environment.Keys
                      .Where(static key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase))

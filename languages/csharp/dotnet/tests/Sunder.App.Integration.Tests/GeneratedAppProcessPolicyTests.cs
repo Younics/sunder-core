@@ -29,7 +29,7 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
     [InlineData("shutdown")]
     [InlineData("forced")]
     [InlineData("host-loss")]
-    public async Task GeneratedAppRunsOfflineUntilLocalShutdownOrHostLoss(string failure)
+    public async Task GeneratedAppSurvivesRuntimeLossAndStillHonorsPolicyShutdown(string failure)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-native-app-policy");
         using var policy = new ActivePolicyTestContext();
@@ -41,22 +41,7 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             ? new RuntimeIpcEndpoint(RuntimeIpcTransportKind.NamedPipe, "sunder-native-app-" + Guid.NewGuid().ToString("N"))
             : new RuntimeIpcEndpoint(RuntimeIpcTransportKind.UnixSocket, "/tmp/sna-" + Guid.NewGuid().ToString("N"));
         var controller = new RecordingProcessController();
-        var builder = WebApplication.CreateSlimBuilder();
-        RuntimeSupervisedTransport.Configure(builder.WebHost, endpoint);
-        builder.Services.AddRuntimeHostServices(policy.Paths, new RuntimeBearerTokenValidator("native-app-policy-token"));
-        builder.Services.UseTestExecutionRuntimeLaunchResolver();
-        builder.Services.AddSingleton(policy.Cache);
-        builder.Services.AddSingleton(policy.Client);
-        builder.Services.AddSingleton<IPolicyContinuousClock>(policy.Clock);
-        builder.Services.AddSingleton<IAppPolicyProcessController>(controller);
-        await using var app = builder.Build();
-        app.UseMiddleware<RuntimeProblemDetailsMiddleware>();
-        app.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
-        app.MapRuntimeHandshakeEndpoint();
-        app.MapGroup("/api/v1").MapInstalledPackageEndpoints().MapContentTransferEndpoints().MapPackageSessionEndpoints().MapRuntimeRpcEndpoints().MapAppPolicyEndpoints();
-        await app.Services.GetRequiredService<InstalledPackageLifecycleService>().InitializeAsync();
-        await app.StartAsync();
-        RuntimeSupervisedTransport.RestrictEndpoint(endpoint);
+        var app = await StartRuntimeAsync(loadInstalled: false);
         var connection = new RuntimeConnectionInfo(RuntimeIpcEndpoint.LogicalRuntimeUrl, "native-app-policy-token") { IpcEndpoint = endpoint };
         var connectionPath = temporary.GetPath("connection", "runtime.json");
         RuntimeConnectionInfoStore.Save(connection, connectionPath);
@@ -65,7 +50,6 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
         Process? child = null;
         Task<string>? stderr = null;
         PackageProjectionAcquisition? projection = null;
-        var stopped = false;
         try
         {
             var archive = temporary.GetPath("generated.sunderpkg");
@@ -87,7 +71,7 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             var resultPath = temporary.GetPath("app-result.json");
             await File.WriteAllBytesAsync(configPath, JsonSerializer.SerializeToUtf8Bytes(new
             {
-                connectionPath, snapshot, projectionPath = projection.RootPath, resultPath,
+                connectionPath, snapshot, projectionPath = projection.RootPath, resultPath, reconnect = failure == "host-loss",
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             child = StartApp(configPath);
             stderr = child.StandardError.ReadToEndAsync();
@@ -100,26 +84,38 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             var sessions = app.Services.GetRequiredService<AppProcessPolicySessions>();
             Assert.Equal(snapshot.PolicySubject, Assert.Single(sessions.GetLoadedPackages()));
             Assert.Equal(child.Id, controller.Peer!.ProcessId);
-            policy.Response = request => ActivePolicyTestContext.Allowed(request, 2) with
-            { Packages = [new(identity, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked", [])] };
-            await policy.RefreshAsync(packages: [identity]);
             var session = new RuntimeAppPolicySessionRequest(result.GetProperty("sessionId").GetString()!,
                 controller.Identity!.AppGenerationId, controller.Identity.RuntimeInstanceId);
             Assert.False((await sessions.HeartbeatAsync(session, controller.Peer, default)).ShutdownRequired);
 
             if (failure == "host-loss")
             {
-                await app.StopAsync();
-                stopped = true;
+                projection.Dispose();
+                projection = null;
+                await StopRuntimeAsync(app);
+                app = null;
+                await Task.Delay(TimeSpan.FromSeconds(60));
+                Assert.False(child.HasExited, "The App exited during a transport outage.");
+                app = await StartRuntimeAsync(loadInstalled: true);
+                var resumed = await WaitForResultAsync(child, resultPath + ".reconnected", stderr);
+                Assert.True(resumed.GetProperty("success").GetBoolean(), resumed.ToString());
+                Assert.Equal("after-reconnect", resumed.GetProperty("response").GetString());
+                Assert.NotEqual(session.SessionId, resumed.GetProperty("sessionId").GetString());
+                Assert.NotEqual(session.RuntimeInstanceId, controller.Identity!.RuntimeInstanceId);
+                sessions = app.Services.GetRequiredService<AppProcessPolicySessions>();
+                session = new(resumed.GetProperty("sessionId").GetString()!, session.AppGenerationId, controller.Identity.RuntimeInstanceId);
             }
             else
             {
+                policy.Response = request => ActivePolicyTestContext.Allowed(request, 2) with
+                { Packages = [new(identity, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked", [])] };
+                await policy.RefreshAsync(packages: [identity]);
                 if (failure == "forced") Suspend(child, controller.Peer);
-                await sessions.ShutdownAsync(session, controller.Peer, default);
             }
+            await sessions.ShutdownAsync(session, controller.Peer, default);
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             if (failure == "forced") Assert.True(controller.Terminations > 0);
-            if (!stopped) await app.Services.GetRequiredService<AppProcessPolicySessions>().EnforceAsync(default);
+            await sessions.EnforceAsync(default);
             using var recovery = new AppProcessPolicySessions(policy.Paths, new RuntimeProtocolDescriptor(),
                 app.Services.GetRequiredService<IAppPolicySnapshotSource>(), policy.Clock, TimeProvider.System,
                 new AppPolicyProcessController(), NullLogger<AppProcessPolicySessions>.Instance);
@@ -133,9 +129,43 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             child?.Dispose();
             if (stderr is not null) await stderr;
             projection?.Dispose();
-            await app.Services.GetRequiredService<InstalledPackageLifecycleService>().ShutdownAsync(app.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
-            if (!stopped) await app.StopAsync();
+            if (app is not null) await StopRuntimeAsync(app);
             if (!OperatingSystem.IsWindows()) File.Delete(endpoint.Address);
+        }
+
+        async Task<WebApplication> StartRuntimeAsync(bool loadInstalled)
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            RuntimeSupervisedTransport.Configure(builder.WebHost, endpoint);
+            builder.Services.AddRuntimeHostServices(policy.Paths, new RuntimeBearerTokenValidator("native-app-policy-token"));
+            builder.Services.UseTestExecutionRuntimeLaunchResolver();
+            builder.Services.AddSingleton(policy.Cache);
+            builder.Services.AddSingleton(policy.Client);
+            builder.Services.AddSingleton<IPolicyContinuousClock>(policy.Clock);
+            builder.Services.AddSingleton<IAppPolicyProcessController>(controller);
+            var runtime = builder.Build();
+            try
+            {
+                runtime.UseMiddleware<RuntimeProblemDetailsMiddleware>();
+                runtime.UseMiddleware<RuntimeBearerAuthenticationMiddleware>();
+                runtime.MapRuntimeHandshakeEndpoint();
+                runtime.MapGroup("/api/v1").MapInstalledPackageEndpoints().MapContentTransferEndpoints().MapPackageSessionEndpoints().MapRuntimeRpcEndpoints().MapAppPolicyEndpoints();
+                var lifecycle = runtime.Services.GetRequiredService<InstalledPackageLifecycleService>();
+                await lifecycle.InitializeAsync();
+                if (loadInstalled) Assert.True((await lifecycle.LoadInstalledPackagesAsync()).Success);
+                await runtime.StartAsync();
+                RuntimeSupervisedTransport.RestrictEndpoint(endpoint);
+                return runtime;
+            }
+            catch { await runtime.DisposeAsync(); throw; }
+        }
+
+        static async Task StopRuntimeAsync(WebApplication runtime)
+        {
+            await runtime.StopAsync();
+            await runtime.Services.GetRequiredService<InstalledPackageLifecycleService>().ShutdownAsync(
+                runtime.Services.GetRequiredService<PackageSessionLifecycleService>(), default);
+            await runtime.DisposeAsync();
         }
     }
 

@@ -57,6 +57,7 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.DurableOperationsV1,
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
 };
+if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
 
 builder.Services.AddSingleton(new HostBearerTokenValidator(externalToken));
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
@@ -174,6 +175,18 @@ app.MapPost("/api/v1/system/shutdown", async (HttpContext context, RuntimeWorker
     await worker.EnsureStoppedDurablyAsync(context.RequestAborted);
     return Results.NoContent();
 });
+if (options.AppManaged)
+{
+    app.MapPost("/api/host/v1/app-quit/{instanceId:guid}", async (Guid instanceId, HttpContext context, RuntimeWorkerCoordinator worker) =>
+    {
+        if (instanceId != supervisorInstanceId) return Results.Conflict();
+        // Leave the durable desired state alone. A user Stop is persistent;
+        // quitting a running desktop should allow normal startup next time.
+        context.Response.OnCompleted(() => { app.Lifetime.StopApplication(); return Task.CompletedTask; });
+        await worker.StopForSupervisorShutdownAsync();
+        return Results.NoContent();
+    });
+}
 app.MapPost("/api/v1/system/reset/prepare", (HostRuntimeResetChallengeService challenges) =>
 {
     var challenge = challenges.Create();
@@ -253,6 +266,7 @@ try
     externalConnection = new RuntimeConnectionInfo(new Uri(boundAddress), externalToken)
     {
         WorkerConnectionInfoPath = workerConnectionPath,
+        AppManagedSupervisorInstanceId = options.AppManaged ? supervisorInstanceId : null,
     };
     RuntimeConnectionInfoStore.Save(externalConnection, externalConnectionPath);
 

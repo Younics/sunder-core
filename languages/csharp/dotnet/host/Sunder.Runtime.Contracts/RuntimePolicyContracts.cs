@@ -104,7 +104,13 @@ public sealed record RuntimeAppProcessIdentity(
     [property: JsonRequired] Guid RuntimeInstanceId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RuntimeAppPolicySessionOpenRequest([property: JsonRequired] RuntimeAppProcessIdentity Process);
+public sealed record RuntimeAppPolicySessionOpenRequest([property: JsonRequired] RuntimeAppProcessIdentity Process)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReconnectRecordId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousSessionId { get; init; }
+}
 
 /// <summary>Session ID is an identifier within the existing authenticated local transport, not a bearer credential.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

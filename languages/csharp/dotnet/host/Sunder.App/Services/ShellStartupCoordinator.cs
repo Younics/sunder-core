@@ -46,7 +46,7 @@ public sealed class ShellStartupResult : IAsyncDisposable
     ) => GetSession().RevealAsync(desktop, loadingWindow, commitStartup, cancellationToken);
 
     internal Task StartRuntimeSubscriptionAsync(
-        RuntimePackageSnapshot initialSnapshot,
+        RuntimePackageSnapshot? initialSnapshot,
         IReadOnlyList<PackageUiSnapshotDescriptor> initialPackageSources,
         CancellationToken cancellationToken
     ) =>
@@ -241,6 +241,7 @@ public sealed class ShellStartupCoordinator
         {
             if (errors.Count == 0)
             {
+                var connectingHost = true;
                 try
                 {
                     startupAttempt.EnterPhase(StartupPhase.RuntimeHost);
@@ -252,11 +253,28 @@ public sealed class ShellStartupCoordinator
                         )
                         .ConfigureAwait(false);
 
-                    await runtimeAvailabilityManager
-                        .EnsureStartedAsync(runtimeConnectionState.RuntimeUrl, cancellationToken)
+                    var ready = await runtimeAvailabilityManager
+                        .ConnectForStartupAsync(runtimeConnectionState.RuntimeUrl, cancellationToken)
                         .ConfigureAwait(false);
                     LogStartupPhase(StartupPhase.RuntimeHost, phaseStopwatch);
+                    connectingHost = false;
+                    if (ready) await LoadConnectedPackagesAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception) when (startupOptions.DevPackageFolders.Count == 0
+                    && !cancellationToken.IsCancellationRequested && (connectingHost || IsConnectionFailure(exception)))
+                {
+                    runtimePackageSnapshot = null;
+                    packageSources = [];
+                    activePackages = [];
+                    warnings.Add($"Sunder Runtime is unavailable: {exception.Message}");
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    throw new InvalidOperationException($"Sunder Runtime failed to initialize: {exception.Message}", exception);
+                }
 
+                async Task LoadConnectedPackagesAsync()
+                {
                     using var runtimeApiClient =
                         runtimeApiClientFactory.CreateClient<IRuntimeStartupClient>();
                     startupAttempt.EnterPhase(StartupPhase.RuntimePackages);
@@ -312,13 +330,6 @@ public sealed class ShellStartupCoordinator
                         .GetSystemStatusAsync(cancellationToken)
                         .ConfigureAwait(false);
                     LogStartupPhase(StartupPhase.RuntimePackages, phaseStopwatch);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    throw new InvalidOperationException(
-                        $"Sunder Runtime failed to initialize: {exception.Message}",
-                        exception
-                    );
                 }
             }
         }
@@ -483,7 +494,7 @@ public sealed class ShellStartupCoordinator
                 developerLog.Enable(startPackageLogStreaming: false);
             }
 
-            runtimeEventSubscription = runtimePackageSnapshot is null
+            runtimeEventSubscription = openCoreShell
                 ? null
                 : _runtimeEventSubscriptionServiceFactory.Create();
             startupAttempt.EnterPhase(StartupPhase.MainWindowCreation);
@@ -556,7 +567,7 @@ public sealed class ShellStartupCoordinator
                 );
             }
 
-            if (runtimePackageSnapshot is not null)
+            if (runtimeEventSubscription is not null)
             {
                 startupAttempt.EnterPhase(StartupPhase.RuntimeSubscription);
                 await result
@@ -615,6 +626,9 @@ public sealed class ShellStartupCoordinator
     }
 
     internal static bool ShouldCheckPackageUpdates(bool openCoreShell) => !openCoreShell;
+
+    private static bool IsConnectionFailure(Exception error) => error is HttpRequestException or IOException or TimeoutException
+        or RuntimeClientException { StatusCode: HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout };
 
     internal static void ValidatePackageSourceGeneration(
         RuntimePackageSnapshot snapshot,

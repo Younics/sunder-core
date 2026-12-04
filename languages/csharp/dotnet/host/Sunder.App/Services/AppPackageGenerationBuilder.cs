@@ -121,8 +121,9 @@ internal sealed class AppPackageGenerationBuilder(
                     var source = sourcesByPackageId[id];
                     var handle = currentGeneration.State.GetLoadedPackage(id)
                         ?? throw new InvalidOperationException($"Retained App activation '{id}' retired during preparation.");
-                    if (handle.TargetLifetime is AppPackageManagedRpcClient rpc
-                        && (handle.Source.PolicySubject is null || handle.Source.PolicySubject != source.PolicySubject))
+                    var rpc = handle.TargetLifetime as AppPackageManagedRpcClient ?? (handle.TargetLifetime as AppWebPackageLifetime)?.ManagedRpc;
+                    if (rpc is not null && (rpc.NeedsReconnect || handle.Source.ActivationFingerprint != source.ActivationFingerprint
+                        || handle.Source.PolicySubject is null || handle.Source.PolicySubject != source.PolicySubject))
                         candidate.AddRpcReplacement(await rpc.PrepareAsync(source, cancellationToken).ConfigureAwait(false));
                     else if (handle.LoadAdmission is { } admission)
                         await (packagePolicy ?? UnavailableAppPackagePolicy.Instance).RequireRetainedLoadAsync(source, admission, cancellationToken).ConfigureAwait(false);
@@ -130,9 +131,7 @@ internal sealed class AppPackageGenerationBuilder(
                         await (packagePolicy ?? UnavailableAppPackagePolicy.Instance).RequireLoadAsync(source, cancellationToken).ConfigureAwait(false);
                     candidate.State.StageRetainedSource(activeByPackageId[id], source);
                 }
-                // Unchanged exact App sources keep their existing RPC session and
-                // subscriptions; only a changed source authority needs a replacement.
-                // Retain the original publication/owner, never a reconstructed provider.
+                // Retain the actual publication, including its live controls or document.
                 candidate.RetainGroup(group);
             }
             var materializations = packageSources
@@ -336,7 +335,9 @@ internal sealed class AppPackageGenerationBuilder(
     // and stages a new caller session before retaining the activation.
     internal static bool CanRetain(AppLoadedPackageHandle handle, ActivePackageDescriptor active, PackageUiSnapshotDescriptor source)
         => handle.Source.ActivationFingerprint is { Length: 64 } fingerprint
-            && fingerprint == source.ActivationFingerprint
+            && (fingerprint == source.ActivationFingerprint || handle.Source.ReconnectFingerprint is { Length: 64 } comparable
+                && comparable == source.ReconnectFingerprint && source.ActivationFingerprint is { Length: 64 }
+                && handle.Source.PolicySubject is not null && handle.Source.PolicySubject == source.PolicySubject)
             && handle.Source.SourceKind == source.SourceKind
             && handle.Source.ContentHash == source.ContentHash
             && (handle.Source.PolicySubject == source.PolicySubject

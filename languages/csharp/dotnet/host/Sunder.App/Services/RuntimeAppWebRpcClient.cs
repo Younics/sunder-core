@@ -250,16 +250,20 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
         CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        var (response, hasExplicitValidDispatchMetadata) = await ReadRuntimeAsync(management.InvokeAppRpcWithDispatchMetadataAsync(
-            new RuntimeRpcAppInvokeRequest(
-                sessionId,
-                endpointReference,
-                serviceId,
-                methodId,
-                request,
-                deadlineUtc,
-                callScopeId),
-            cancellationToken)).ConfigureAwait(false);
+        RuntimeRpcAppInvokeResponse response;
+        bool hasExplicitValidDispatchMetadata;
+        try
+        {
+            (response, hasExplicitValidDispatchMetadata) = await ReadRuntimeAsync(management.InvokeAppRpcWithDispatchMetadataAsync(
+                new RuntimeRpcAppInvokeRequest(sessionId, endpointReference, serviceId, methodId, request, deadlineUtc, callScopeId),
+                cancellationToken)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or HttpRequestException { StatusCode: null }
+            || error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Transport loss cannot tell us whether the worker acted, even before the watchdog observes it.
+            throw Interrupted();
+        }
         if (response.Value is not null && response.Error is not null)
             throw Protocol("rpc.transport.conflicting-invoke-frame", "The Runtime returned both an RPC result and an error.");
         ThrowIfError(response.Error, hostAuthenticated: hasExplicitValidDispatchMetadata);
@@ -566,16 +570,34 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
     private static SunderRpcException Protocol(string code, string message)
         => new(new SunderRpcError(SunderRpcErrorKind.Protocol, code, message));
 
-    private static async Task<T> ReadRuntimeAsync<T>(Task<T> operation)
+    internal Func<bool>? VerifyConnection { get; set; }
+    internal Action? ReportTransportLoss { get; set; }
+    internal bool HasCurrentProof => VerifyConnection?.Invoke() ?? true;
+    internal static SunderRpcException Interrupted() => new(new(SunderRpcErrorKind.Unavailable, "rpc.connection.interrupted",
+        "The Runtime connection was interrupted. The action may have started; check its outcome before retrying.",
+        SunderRpcDispatchState.PossiblyDispatched, SunderRpcRetrySafety.Unsafe));
+
+    private async Task<T> ReadRuntimeAsync<T>(Task<T> operation)
     {
-        try { return await operation.ConfigureAwait(false); }
+        try
+        {
+            var result = await operation.ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) != 0 || !HasCurrentProof) throw Interrupted();
+            return result;
+        }
         catch (RuntimeClientException exception) when (exception.StatusCode == HttpStatusCode.ServiceUnavailable)
         {
+            if (exception.ErrorCode == "host.runtime-unavailable") ReportTransportLoss?.Invoke();
             throw RuntimeUnavailable(exception);
+        }
+        catch (Exception error) when (ReportTransportLoss is not null && error is IOException or HttpRequestException { StatusCode: null })
+        {
+            ReportTransportLoss();
+            throw Interrupted();
         }
     }
 
-    private static async IAsyncEnumerable<T> ReadRuntimeStreamAsync<T>(IAsyncEnumerable<T> source,
+    private async IAsyncEnumerable<T> ReadRuntimeStreamAsync<T>(IAsyncEnumerable<T> source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var enumerator = source.GetAsyncEnumerator(cancellationToken);
@@ -587,6 +609,12 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
             {
                 throw RuntimeUnavailable(exception);
             }
+            catch (Exception error) when (ReportTransportLoss is not null && error is IOException or HttpRequestException { StatusCode: null })
+            {
+                ReportTransportLoss();
+                throw Interrupted();
+            }
+            if (Volatile.Read(ref _disposed) != 0 || !HasCurrentProof) throw Interrupted();
             if (!hasNext) yield break;
             yield return enumerator.Current;
         }
@@ -616,7 +644,11 @@ internal sealed partial class RuntimeAppWebRpcClient : IAppWebRpcClient, ISunder
     internal static bool IsExpectedRuntimeRestartFailure(Exception exception)
         => exception is RuntimeClientException { StatusCode: HttpStatusCode.ServiceUnavailable };
 
-    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (!HasCurrentProof) throw Interrupted();
+    }
 }
 
 internal sealed class RuntimeAppWebRpcCallScope(

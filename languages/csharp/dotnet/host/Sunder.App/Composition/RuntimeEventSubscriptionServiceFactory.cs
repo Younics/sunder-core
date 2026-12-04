@@ -7,6 +7,7 @@ public sealed class RuntimeEventSubscriptionServiceFactory(
     DeveloperLogService developerLog,
     RuntimePackageRecoveryNotificationService? recoveryNotifications = null)
 {
+    internal AppProcessPolicySupervisor? ProcessPolicy { get; init; }
     public RuntimeEventSubscriptionService Create()
-        => new(runtimeApiClientFactory, developerLog, recoveryNotifications);
+        => new(runtimeApiClientFactory, developerLog, recoveryNotifications) { ProcessPolicy = ProcessPolicy };
 }

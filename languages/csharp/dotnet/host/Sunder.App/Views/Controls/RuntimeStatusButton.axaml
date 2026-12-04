@@ -8,7 +8,7 @@
              mc:Ignorable="d">
   <Button Classes="toolbar-icon server-status-button"
           VerticalAlignment="Center"
-          ToolTip.Tip="Sunder server">
+          ToolTip.Tip="Sunder Server">
     <Button.Content>
       <Grid Width="16"
             Height="16">
@@ -32,24 +32,25 @@
                     Spacing="12">
           <StackPanel Spacing="4">
             <TextBlock Classes="section-title" Text="Sunder Server" />
-            <TextBlock Classes="caption" Text="Inspect runtime status and update the API endpoint." />
           </StackPanel>
 
           <Border Height="1"
                   Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
 
           <Grid ColumnDefinitions="Auto,*"
-                RowDefinitions="Auto,Auto,Auto"
+                 RowDefinitions="Auto,Auto,Auto,Auto"
                 ColumnSpacing="12"
                 RowSpacing="6">
-            <TextBlock Classes="caption" Text="Name" />
-            <TextBlock Grid.Column="1" Classes="status-text" Text="{Binding RuntimeName}" />
+            <TextBlock Classes="caption" Text="Host" />
+            <TextBlock Grid.Column="1" Classes="status-text" Text="{Binding HostStatusText}" />
 
             <TextBlock Grid.Row="1" Classes="caption" Text="Version" />
             <TextBlock Grid.Row="1" Grid.Column="1" Classes="status-text" Text="{Binding RuntimeVersion}" />
 
-            <TextBlock Grid.Row="2" Classes="caption" Text="Status" />
+            <TextBlock Grid.Row="2" Classes="caption" Text="Runtime" />
             <TextBlock Grid.Row="2" Grid.Column="1" Classes="status-text" Text="{Binding RuntimeStatusText}" />
+            <TextBlock Grid.Row="3" Classes="caption" Text="Address" IsVisible="{Binding IsRuntimeRunning}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="status-text" Text="{Binding RuntimeAddressText}" TextWrapping="Wrap" IsVisible="{Binding IsRuntimeRunning}" />
           </Grid>
 
           <StackPanel Spacing="6"
@@ -64,34 +65,37 @@
                      Text="{Binding RuntimeLastError}"
                      TextWrapping="Wrap" />
 
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto"
-                ColumnSpacing="8">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
             <Button Classes="secondary-action compact-action"
                     Content="Apply"
                     Command="{Binding ApplyRuntimeAddressCommand}"
                     IsVisible="{Binding ShowApplyRuntimeButton}"
                     IsEnabled="{Binding CanManageRuntime}" />
 
-            <Button Grid.Column="2"
+            <Button
                     Classes="secondary-action compact-action"
                     Content="Refresh"
                     Command="{Binding RefreshRuntimeCommand}"
                     IsEnabled="{Binding CanManageRuntime}" />
 
-            <Button Grid.Column="3"
+            <Button Classes="primary-action compact-action" Content="Start Host"
+                    Command="{Binding StartHostCommand}" IsVisible="{Binding ShowStartHostButton}" IsEnabled="{Binding CanManageRuntime}" />
+            <Button
                     Classes="primary-action compact-action"
-                    Content="Start"
+                     Content="Start Runtime"
                     Command="{Binding StartRuntimeCommand}"
                     IsVisible="{Binding ShowStartRuntimeButton}"
                     IsEnabled="{Binding CanManageRuntime}" />
 
-            <Button Grid.Column="3"
+            <Button Classes="secondary-action compact-action" Content="Restart Runtime"
+                    Command="{Binding RestartRuntimeCommand}" IsVisible="{Binding ShowRestartRuntimeButton}" IsEnabled="{Binding CanManageRuntime}" />
+            <Button
                     Classes="secondary-action compact-action danger-action"
-                    Content="Stop"
+                     Content="Stop Runtime"
                     Command="{Binding StopRuntimeCommand}"
                     IsVisible="{Binding ShowStopRuntimeButton}"
                     IsEnabled="{Binding CanManageRuntime}" />
-          </Grid>
+          </WrapPanel>
         </StackPanel>
       </Flyout>
     </Button.Flyout>

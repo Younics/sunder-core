@@ -25,6 +25,8 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
     private SettingsSectionItemViewModel? _presentedSection;
     private bool _disposed;
     private bool _windowVisible;
+    private bool _keepPackageWorkersRunningAfterQuit;
+    private readonly Action<bool>? _saveKeepWorkersRunning;
     public const string PackageRuntimesSectionId = "runtime";
 
     public SettingsWindowViewModel(
@@ -40,12 +42,16 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         IRuntimeResourcePolicyStatusSource? runtimeResourcePolicyStatusSource = null,
         SettingsPackageRuntimesViewModel? packageRuntimes = null,
         SettingsAppearanceViewModel? appearance = null,
-        SettingsNotificationsViewModel? notifications = null)
+        SettingsNotificationsViewModel? notifications = null,
+        bool keepPackageWorkersRunningAfterQuit = false,
+        Action<bool>? saveKeepWorkersRunning = null)
     {
         _runtimeApiClient = runtimeApiClient;
         PackageRuntimes = packageRuntimes;
         Appearance = appearance;
         Notifications = notifications;
+        _keepPackageWorkersRunningAfterQuit = keepPackageWorkersRunningAfterQuit;
+        _saveKeepWorkersRunning = saveKeepWorkersRunning;
         _packageViewHostService = packageViewHostService;
         var resolvedUpdateService = updateService ?? new SunderUpdateService();
         _cli = new SettingsCliViewModel(new SettingsCliCoordinator(cliInstallationService));
@@ -106,6 +112,17 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
     public SettingsAppearanceViewModel? Appearance { get; }
 
     public SettingsNotificationsViewModel? Notifications { get; }
+
+    public bool KeepPackageWorkersRunningAfterQuit
+    {
+        get => _keepPackageWorkersRunningAfterQuit;
+        set
+        {
+            if (value == _keepPackageWorkersRunningAfterQuit) return;
+            _saveKeepWorkersRunning?.Invoke(value);
+            SetProperty(ref _keepPackageWorkersRunningAfterQuit, value);
+        }
+    }
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private bool _isPackageRuntimesSelection;

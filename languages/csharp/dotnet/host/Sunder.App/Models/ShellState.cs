@@ -85,6 +85,7 @@ public sealed class ShellState
     public string ThemeId { get; set; } = SunderThemeDefinition.GraphiteDark.Id;
 
     public string? PreferredRuntimeUrl { get; set; }
+    public bool KeepPackageWorkersRunningAfterQuit { get; set; }
 }
 
 public sealed class ShellWindowPlacement

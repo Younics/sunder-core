@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
@@ -9,7 +8,7 @@ namespace Sunder.App.Services;
 internal sealed class AppWebPackageAdapter(
     AppPackageViewRegistry viewRegistry,
     IAppWebViewFactory webViewFactory,
-    IAppWebRpcClientFactory rpcClientFactory,
+    Func<CancellationToken, Task<IAppWebRpcClient>> openRpc,
     ExternalBrowserService externalBrowser)
 {
     public async Task ActivateAsync(
@@ -50,26 +49,7 @@ internal sealed class AppWebPackageAdapter(
                 preparedSource.Folder,
                 preparedSource.Manifest,
                 preparedSource.ContentIndex);
-            var manifestPath = Path.Combine(
-                preparedSource.Folder,
-                SunderPackageFormat.ManifestPath.Replace('/', Path.DirectorySeparatorChar));
-            await using var manifestStream = new FileStream(
-                manifestPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read);
-            var manifestHash = Convert.ToHexString(
-                    await SHA256.HashDataAsync(manifestStream, cancellationToken).ConfigureAwait(false))
-                .ToLowerInvariant();
-            rpcClient = await rpcClientFactory.CreateAsync(
-                new ActivePackageWebStamp(
-                    package.PackageId,
-                    package.Version,
-                    manifestHash,
-                    source.Target,
-                    source.SessionGeneration,
-                    appGenerationId) { LoadPermitId = activation.LoadAdmission?.PermitId },
-                cancellationToken).ConfigureAwait(false);
+            rpcClient = await openRpc(cancellationToken).ConfigureAwait(false);
             var lifetime = new AppWebPackageLifetime(
                 package.PackageId,
                 appGenerationId,
@@ -117,6 +97,7 @@ internal sealed class AppWebPackageLifetime : IAsyncDisposable
     private readonly string _userDataRoot;
     private readonly AppWebContentServer _contentServer;
     private readonly IAppWebRpcClient _rpcClient;
+    internal AppPackageManagedRpcClient? ManagedRpc => _rpcClient as AppPackageManagedRpcClient;
     private readonly AppWebRpcContractCatalog _contracts;
     private readonly AppPackageViewRegistry _viewRegistry;
     private readonly IAppWebViewFactory _webViewFactory;

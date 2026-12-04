@@ -12,7 +12,8 @@ internal static class ShellMenuProjector
         Func<string, bool> isViewInHotbar,
         Func<string, CancellationToken, Task> openPackageViewAsync,
         bool includeDeveloperMenu,
-        Func<CancellationToken, Task> openDeveloperLogsAsync)
+        Func<CancellationToken, Task> openDeveloperLogsAsync,
+        Func<CancellationToken, Task>? quit = null)
     {
         var packageGroups = packageViews
             .OrderBy(view => view.PackageDisplayName, StringComparer.OrdinalIgnoreCase)
@@ -45,6 +46,8 @@ internal static class ShellMenuProjector
                 [new ShellMenuItem("developer:logs", "Logs", null, null, true, [], openDeveloperLogsAsync)]));
         }
 
+        if (quit is not null)
+            roots.Add(new("file", "File", null, null, true, [new("file:quit", "Quit Sunder", null, null, true, [], quit)]));
         return roots;
     }
 

@@ -14,7 +14,6 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
     private readonly RuntimeClientTransport _gateway;
     private readonly RuntimePolicyHeartbeatClient _heartbeatGateway;
     private readonly RuntimePolicyHeartbeatClient _heartbeatWorker;
-    private Guid? _runtimeInstanceId;
     private string _handshakePhase = "idle";
     internal RuntimeClientTransport Transport { get; }
     internal RuntimeClientTransport PolicyTransport { get; }
@@ -59,16 +58,10 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
             var started = Stopwatch.GetTimestamp();
             Volatile.Write(ref _handshakePhase, "gateway-handshake");
             var current = _heartbeatGateway.Handshake(token, started);
-            if (_runtimeInstanceId is { } expected && current.RuntimeInstanceId != expected)
-            {
-                Volatile.Write(ref _handshakePhase, "idle");
-                return current;
-            }
             Volatile.Write(ref _handshakePhase, "private-handshake");
             var direct = _heartbeatWorker.Handshake(token, started);
             if (direct.RuntimeInstanceId != current.RuntimeInstanceId)
                 throw new InvalidOperationException(PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-            _runtimeInstanceId = current.RuntimeInstanceId;
             Volatile.Write(ref _handshakePhase, "idle");
             return current;
         }
@@ -89,18 +82,10 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
         {
             Volatile.Write(ref _handshakePhase, "gateway-handshake");
             var current = await _gateway.ProbeHandshakeAsync(token).ConfigureAwait(false);
-            // Let the process watchdog observe a changed Host immediately, even if its
-            // new private connection is not yet available or the old socket still exists.
-            if (_runtimeInstanceId is { } expected && current.RuntimeInstanceId != expected)
-            {
-                Volatile.Write(ref _handshakePhase, "idle");
-                return current;
-            }
             Volatile.Write(ref _handshakePhase, "private-handshake");
             var direct = await PolicyTransport.ProbeHandshakeAsync(token).ConfigureAwait(false);
             if (direct.RuntimeInstanceId != current.RuntimeInstanceId)
                 throw new InvalidOperationException(PackagePolicyErrorCodes.AppProcessSupervisionRequired);
-            _runtimeInstanceId = current.RuntimeInstanceId;
             Volatile.Write(ref _handshakePhase, "idle");
             return current;
         }

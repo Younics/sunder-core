@@ -407,6 +407,8 @@
 
                 <StackPanel Spacing="16"
                             IsVisible="{Binding ShowAdvancedSettings}">
+                  <CheckBox Content="Keep package workers running after quitting Sunder"
+                            IsChecked="{Binding KeepPackageWorkersRunningAfterQuit, Mode=TwoWay}" />
                   <Border Classes="card-surface">
                     <StackPanel Spacing="14">
                       <Grid ColumnDefinitions="*,Auto"

@@ -397,6 +397,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 _windowLauncher.ShowDeveloperLogs();
                 return Task.CompletedTask;
+            },
+            OperatingSystem.IsMacOS() ? null : _ =>
+            {
+                (Avalonia.Application.Current as App)?.Quit();
+                return Task.CompletedTask;
             }
         );
 

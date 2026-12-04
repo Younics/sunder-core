@@ -11,6 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using CommunityToolkit.Mvvm.Input;
 using Sunder.App;
 using Sunder.App.Services;
 using Sunder.App.Models;
@@ -28,7 +29,7 @@ internal static class StartupHook
     public static void Initialize()
     {
         var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
-        if (mode is not ("1" or "offline" or "react" or "browser-failure")) return;
+        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "upgrade-before" or "upgrade-keep" or "upgrade-quit")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -79,10 +80,25 @@ internal static class StartupHook
             {
                 try
                 {
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(mode == "reconnect" ? 180 : 75));
                     // Let startup finish revealing its own initial view before operating the pane.
                     await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, deadline.Token);
-                    if (mode is "react" or "browser-failure")
+                    if (mode == "upgrade-before")
+                    {
+                        const string id = "test.startup.webview.view";
+                        Require(SunderAppVersion.CurrentDisplayText == "v1.2.3", "Expected the released App 1.2.3.");
+                        var model = window.ViewModel!;
+                        await UntilAsync(() => model.IsViewInHotbar(id), deadline.Token);
+                        model.MovePackageView(id, RailPlacement.LeftBottom, null);
+                        Console.WriteLine(mode + ": passed");
+                        ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).TryShutdown();
+                        return;
+                    }
+                    if (mode is "upgrade-keep" or "upgrade-quit")
+                        await VerifyUpgradedDesktopAsync(window, mode, deadline.Token);
+                    else if (mode == "reconnect")
+                        await VerifyReconnectAsync(window, deadline.Token);
+                    else if (mode is "react" or "browser-failure")
                         await VerifyPublishedStarterAsync(window, mode == "browser-failure", deadline.Token);
                     else
                         await RunAsync(window, deadline.Token);
@@ -91,10 +107,112 @@ internal static class StartupHook
                 catch (Exception error)
                 {
                     Console.Error.WriteLine(error);
-                    RequestShutdown(1);
+                    if (mode == "upgrade-before")
+                        ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).Shutdown(1);
+                    else RequestShutdown(1);
                 }
             });
         });
+    }
+
+    private static async Task VerifyUpgradedDesktopAsync(MainWindow window, string mode, CancellationToken token)
+    {
+        const string view = "test.startup.webview.view";
+        var model = window.ViewModel!;
+        var keep = mode == "upgrade-keep";
+        if (keep)
+        {
+            await UntilAsync(() => model.ShowStartRuntimeButton && model.RuntimeStatusText == "Runtime stopped", token);
+            await UseServerButtonAsync("Start Runtime");
+        }
+        await UntilAsync(() => model.IsRuntimeReady && model.ShowStopRuntimeButton && model.IsViewInHotbar(view), token);
+        Require(model.ListHotbarViews().Single(item => item.ViewId == view).Placement == Sunder.Sdk.Abstractions.PackageViewPlacement.LeftBottom,
+            "Upgrade lost the layout written by the shipped App.");
+        if (keep)
+        {
+            Require(await model.OpenPackageViewPanelAsync(view), "The installed view could not be opened.");
+            var original = await PageAsync(window, token);
+            await original.InvokeScriptAsync("globalThis.upgradeDraft = 'retained'").WaitAsync(token);
+            await UseServerButtonAsync("Stop Runtime");
+            await UntilAsync(() => model.ShowStartRuntimeButton, token);
+            Require(await original.InvokeScriptAsync("globalThis.upgradeDraft === 'retained'").WaitAsync(token) == "true", "Stop discarded the web document.");
+            await UseServerButtonAsync("Start Runtime");
+            await UntilAsync(() => model.ShowRestartRuntimeButton, token);
+            await UseServerButtonAsync("Restart Runtime");
+            await UntilAsync(() => model.IsRuntimeReady, token);
+            Require(ReferenceEquals(original, await PageAsync(window, token))
+                && await original.InvokeScriptAsync("globalThis.upgradeDraft === 'retained'").WaitAsync(token) == "true", "Restart replaced the open document.");
+            window.Close();
+            await UntilAsync(() => !window.IsVisible, token);
+            window.Show();
+            await model.RefreshRuntimeCommand.ExecuteAsync(null);
+            Require(model.IsRuntimeReady, "Closing the window shut down Runtime.");
+        }
+        model.OpenSettingsCommand.Execute(null);
+        var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+        var settings = (SettingsWindowViewModel)desktop.Windows.OfType<SettingsWindow>().Single().DataContext!;
+        Require(settings.KeepPackageWorkersRunningAfterQuit != keep, "The quit preference was not default-off or did not persist.");
+        settings.KeepPackageWorkersRunningAfterQuit = keep;
+        Console.WriteLine(mode + ": passed");
+
+        async Task UseServerButtonAsync(string caption)
+        {
+            var trigger = window.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("server-status-button"));
+            var flyout = (Flyout)trigger.Flyout!;
+            flyout.ShowAt(trigger);
+            try
+            {
+                var button = ((Control)flyout.Content!).GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
+                await UntilAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Command is IAsyncRelayCommand, token);
+                await ((IAsyncRelayCommand)button.Command!).ExecuteAsync(button.CommandParameter).WaitAsync(token);
+            }
+            finally { flyout.Hide(); }
+        }
+    }
+
+    private static async Task VerifyReconnectAsync(MainWindow window, CancellationToken token)
+    {
+        var model = window.ViewModel!;
+        var native = (Control)model.RightTopPanel.HostedView!;
+        var draft = native.GetVisualDescendants().OfType<TextBox>().Single(control => control.Name == "Draft");
+        var reply = native.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Name == "Reply");
+        var sent = native.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Name == "Sent");
+        var send = native.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "Send");
+        await UntilAsync(() => reply.Text == "Listening", token);
+        var browser = await PageAsync(window, token);
+        await browser.InvokeScriptAsync("globalThis.probeDraft = 'before outage'").WaitAsync(token);
+        draft.Text = "before outage";
+        Console.WriteLine("reconnect: views ready");
+
+        await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+        draft.Text = "offline message";
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        draft.Text = "next draft";
+        draft.SelectionStart = 5;
+        draft.SelectionEnd = 10;
+        Require(await browser.InvokeScriptAsync("document.getElementById('press').click(); probeDraft === 'before outage'").WaitAsync(token) == "true",
+            "The web document did not respond during Runtime loss.");
+        Console.WriteLine("reconnect: Send clicked while offline");
+
+        await UntilAsync(() => !string.IsNullOrEmpty(sent.Text), token);
+        Require(sent.Text == "offline message", "The pending Send did not finish through the package binding: " + sent.Text);
+        await UntilAsync(() => reply.Text != "Listening", token);
+        Require(reply.Text == "offline message", "The retained view missed the replacement worker's event: " + reply.Text);
+        Require(ReferenceEquals(model.RightTopPanel.HostedView, native) && native.IsEffectivelyVisible
+            && draft.Text == "next draft" && draft.SelectedText == "draft", "The native draft, selection or view changed.");
+        Require(ReferenceEquals(browser, await PageAsync(window, token))
+            && await browser.InvokeScriptAsync("probeDraft === 'before outage' && document.getElementById('press').textContent === '1'").WaitAsync(token) == "true",
+            "The original web document did not survive Runtime replacement.");
+        await UntilAsync(() => model.IsRuntimeReady, token);
+        var web = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().Single();
+        Console.WriteLine("reconnect: original views and selection; Send and fresh subscription completed");
+        await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+        Console.WriteLine("reconnect: awaiting changed catalog");
+        await UntilAsync(() => !model.IsViewInHotbar("test.startup.webview.view"), token);
+        await web.Retired.WaitAsync(token);
+        Require(!web.IsAttachedToVisualTree() && ReferenceEquals(native, model.RightTopPanel.HostedView)
+            && draft.SelectedText == "draft" && draft.Text == "next draft", "Retirement changed the unaffected view or left the disabled view attached.");
+        Console.WriteLine("reconnect: disabled web view retired; original native draft retained");
     }
 
     private static async Task VerifyPublishedStarterAsync(MainWindow window, bool expectFailure, CancellationToken token)
@@ -221,9 +339,19 @@ internal static class StartupHook
     {
         IAppWebView? browser = null;
         await UntilAsync(() => (browser = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().FirstOrDefault()?.Browser)?.CanCapture == true, token);
-        while (await browser!.InvokeScriptAsync("globalThis.startupReady === true").WaitAsync(token) != "true")
+        while (true)
+        {
+            try
+            {
+                if (await browser!.InvokeScriptAsync("globalThis.startupReady ? 'ready' : 'loading'").WaitAsync(token) is "ready" or "\"ready\"")
+                    return browser;
+            }
+            catch (Exception error) when (OperatingSystem.IsMacOS() && error.Message.Contains("unsupported type", StringComparison.Ordinal))
+            {
+                // WKWebView can expose its native surface before its first document commits.
+            }
             await Task.Delay(25, token);
-        return browser;
+        }
     }
 
     private static async Task UntilAsync(Func<bool> ready, CancellationToken token)

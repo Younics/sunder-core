@@ -68,6 +68,49 @@ public sealed class RuntimeHealthProbeTests
             requests);
     }
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("independent")]
+    [InlineData("legacy")]
+    [InlineData("replacement-before-handshake")]
+    [InlineData("replacement-before-quit")]
+    public async Task AppQuitUsesOnlyTheLocalHostInstanceCapturedAtQuit(string host)
+    {
+        var instance = Guid.NewGuid();
+        var address = new Uri("http://127.0.0.1:5274/");
+        var connection = new RuntimeConnectionInfo(address, "shared-fixture-token")
+        {
+            AppManagedSupervisorInstanceId = host == "independent" ? null : instance,
+        };
+        var requests = new List<string>();
+        var handler = new RecordingHttpMessageHandler(request =>
+        {
+            Assert.Equal(address.Authority, request.RequestUri!.Authority);
+            Assert.Equal(connection.BearerToken, request.Headers.Authorization?.Parameter);
+            requests.Add(request.RequestUri.AbsolutePath);
+            if (request.Method == HttpMethod.Post)
+            {
+                Assert.Equal($"/api/host/v1/app-quit/{instance:D}", request.RequestUri.AbsolutePath);
+                return new HttpResponseMessage(host == "replacement-before-quit" ? HttpStatusCode.Conflict : HttpStatusCode.NoContent);
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/api/host/handshake", request.RequestUri.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(),
+                    host == "replacement-before-handshake" ? Guid.NewGuid() : instance,
+                    host == "legacy" ? [] : [HostProtocolFeatures.AppManagedQuitV1],
+                    new HostProductVersionDiagnostics("Sunder.Host.Supervisor", "1.0.0", "fixture"))),
+            };
+        });
+        var quit = AppManagedHostQuit.RequestAsync(connection, default, handler);
+        if (host == "replacement-before-quit")
+            Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<HttpRequestException>(() => quit)).StatusCode);
+        else
+            await quit;
+        Assert.Equal(host switch { "same" or "replacement-before-quit" => 2, "independent" => 0, _ => 1 }, requests.Count);
+    }
+
     [Fact]
     public async Task RuntimeHealthProbe_StartsAndPollsDurableHostOperation()
     {

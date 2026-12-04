@@ -7,6 +7,9 @@ namespace Sunder.Runtime.Host.Services;
 
 internal static class AppActivationFingerprint
 {
+    internal static string BindToRuntime(Guid runtimeId, string contentFingerprint)
+        => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { runtimeId, contentFingerprint })));
+
     internal static string Create(Guid runtimeId, string packageId, IReadOnlyList<RuntimePackageSource> sources,
         IReadOnlyList<SessionPackageDescriptor> packages, bool developmentWorkerContinuation = false,
         bool developmentAppContinuation = false, string role = SunderPackageFormat.AppHostRole, bool includeRequiredProviders = true)

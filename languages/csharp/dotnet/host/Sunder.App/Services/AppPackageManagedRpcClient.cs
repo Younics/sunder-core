@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Rpc;
 
@@ -9,7 +10,7 @@ namespace Sunder.App.Services;
 // capture the inner client; cleanup additionally binds them to its bounded authority.
 internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initial,
     Func<PackageUiSnapshotDescriptor, CancellationToken, Task<ISunderRpcClient>> open,
-    AppPackageGenerationPublication publication) : ISunderRpcClient, IAsyncDisposable
+    AppPackageGenerationPublication publication, CancellationToken quit = default) : ISunderRpcClient, IAppWebRpcClient
 {
     private ISunderRpcClient _current = initial;
     private readonly List<Task> _retirements = [];
@@ -17,6 +18,23 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
     private readonly AsyncLocal<AppPackageRpcCleanupAuthority?> _cleanup = new();
     private AppPackageRpcCleanupAuthority? _cleanupObservation;
     private bool _disposed;
+    private TaskCompletionSource _replacementChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal bool NeedsReconnect
+    {
+        get
+        {
+            lock (_retirements) return _current is RuntimeAppWebRpcClient client && !client.HasCurrentProof;
+        }
+    }
+
+    RuntimeClientResourceLimits IAppWebRpcClient.ResourceLimits
+    {
+        get { lock (_retirements) return (_current as IAppWebRpcClient)?.ResourceLimits ?? RuntimeClientResourceLimits.Standard; }
+    }
+    ValueTask<JsonElement> IAppWebRpcClient.InvokeAsync(string endpoint, string service, string method, JsonElement request,
+        DateTimeOffset? deadlineUtc, CancellationToken token) => InvokeAsync(new(endpoint), service, method, request, new() { DeadlineUtc = deadlineUtc }, token);
+    IAsyncEnumerable<JsonElement> IAppWebRpcClient.SubscribeAsync(string endpoint, string service, string method, JsonElement request,
+        DateTimeOffset? deadlineUtc, CancellationToken token) => SubscribeAsync(new(endpoint), service, method, request, new() { DeadlineUtc = deadlineUtc }, token);
     public SunderRpcResourceProfile? ResourceProfile
     {
         get
@@ -43,9 +61,16 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             // It may refresh metadata for this exact retiring client, never dispatch
             // business work or borrow another activation's cleanup authority.
             if (catalogObservation && _cleanupObservation is { IsActive: true } observation) return (observation.Client, null);
+            quit.ThrowIfCancellationRequested();
             // Candidate navigation uses the same SDK observer. Only catalog reads can
             // accompany preparation without inheriting the selected view's call context.
-            return (_current, publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait));
+            var wait = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait);
+            if (wait is null && NeedsReconnect)
+            {
+                if (!allowWait) throw RuntimeAppWebRpcClient.Interrupted();
+                wait = _replacementChanged.Task;
+            }
+            return (_current, wait);
         }
     }
     internal async Task<AppPackageRpcReplacement> PrepareAsync(PackageUiSnapshotDescriptor source, CancellationToken token)
@@ -57,6 +82,8 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             ObjectDisposedException.ThrowIf(_disposed, this);
             var previous = _current;
             _current = replacement;
+            _replacementChanged.TrySetResult();
+            _replacementChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _retirements.RemoveAll(task => task.IsCompletedSuccessfully);
             _retirements.Add(DisposeClientAsync(previous));
         }
@@ -116,12 +143,16 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
         async ValueTask<T> Read(ISunderRpcClient client, CancellationToken token)
         {
             try { return await read(client, token).ConfigureAwait(false); }
-            catch (Exception error) when (IsMetadataHandoffFailure(error))
+            catch (Exception error) when (IsMetadataHandoffFailure(error) || client is RuntimeAppWebRpcClient { HasCurrentProof: false }
+                && error is SunderRpcException { Error.Code: "rpc.connection.interrupted" or "host.runtime-unavailable" })
             {
                 token.ThrowIfCancellationRequested();
                 if (client is AppPackageCleanupRpcClient) throw;
-                // Only a failed metadata read can follow an already committed transport replacement.
-                var replacement = GetClient(catalogObservation: true);
+                // Discover/GetProvider never dispatch a package method. A socket can
+                // disappear during discovery before the heartbeat grace expires.
+                var (replacement, wait) = CaptureClient(catalogObservation: true, allowWait: publication.IsPublished);
+                if (wait is not null)
+                    replacement = await WaitForAccessAsync(wait, true, null, token).ConfigureAwait(false);
                 if (ReferenceEquals(client, replacement) || replacement is AppPackageCleanupRpcClient) throw;
                 return await read(replacement, token).ConfigureAwait(false);
             }
@@ -141,7 +172,13 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
     public IAsyncEnumerable<SunderRpcCatalogEvent> WatchAsync(long afterRevision, long afterSequence, CancellationToken cancellationToken = default)
         => StartStream(true, (client, token) => client.WatchAsync(afterRevision, afterSequence, token), cancellationToken);
     public ValueTask<JsonElement> InvokeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
-        => Current.InvokeAsync(endpoint, serviceId, methodId, request, options, cancellationToken);
+    {
+        // Publication preparation authorizes only the exact navigation call.
+        // Ordinary calls may wait only after this activation has been published.
+        if (!publication.IsPublished)
+            return Current.InvokeAsync(endpoint, serviceId, methodId, request, options, cancellationToken);
+        return StartSetupAsync(false, (client, token) => client.InvokeAsync(endpoint, serviceId, methodId, request, options, token), cancellationToken, options);
+    }
     public IAsyncEnumerable<JsonElement> SubscribeAsync(SunderRpcEndpointReference endpoint, string serviceId, string methodId, JsonElement request, SunderRpcCallOptions? options = null, CancellationToken cancellationToken = default)
         => StartStream(false, (client, token) => client.SubscribeAsync(endpoint, serviceId, methodId, request, options, token), cancellationToken, options);
 
@@ -153,8 +190,8 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
 
         async ValueTask<T> AfterWaitAsync(Task pending)
         {
-            await WaitForAccessAsync(pending, catalogObservation, options, token).ConfigureAwait(false);
-            return await start(client, token).ConfigureAwait(false);
+            var current = await WaitForAccessAsync(pending, catalogObservation, options, token).ConfigureAwait(false);
+            return await start(current, token).ConfigureAwait(false);
         }
     }
 
@@ -171,14 +208,13 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             cancellation.ThrowIfCancellationRequested();
             // A stream created during navigation may first be enumerated after preparation ends.
             var pending = wait ?? publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
-            if (pending is not null)
-                await WaitForAccessAsync(pending, catalogObservation, options, cancellation).ConfigureAwait(false);
-            await foreach (var item in start(client, cancellation).WithCancellation(cancellation).ConfigureAwait(false))
+            var current = pending is null ? client : await WaitForAccessAsync(pending, catalogObservation, options, cancellation).ConfigureAwait(false);
+            await foreach (var item in start(current, cancellation).WithCancellation(cancellation).ConfigureAwait(false))
                 yield return item;
         }
     }
 
-    private async ValueTask WaitForAccessAsync(Task? pending, bool catalogObservation, SunderRpcCallOptions? options, CancellationToken token)
+    private async ValueTask<ISunderRpcClient> WaitForAccessAsync(Task pending, bool catalogObservation, SunderRpcCallOptions? options, CancellationToken token)
     {
         CancellationToken closing;
         lock (_retirements)
@@ -186,25 +222,37 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             ObjectDisposedException.ThrowIf(_disposed, this);
             closing = _closing.Token;
         }
-        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(token, closing);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(token, closing, quit, publication.RevocationToken);
         while (true)
         {
             stopping.Token.ThrowIfCancellationRequested();
             var timeout = Timeout.InfiniteTimeSpan;
             if (options?.DeadlineUtc is { } deadline)
             {
-                var remaining = deadline - DateTimeOffset.UtcNow;
-                if (remaining <= TimeSpan.Zero) throw new SunderRpcException(new(SunderRpcErrorKind.DeadlineExceeded,
-                    "rpc.call.deadline-exceeded", "The RPC deadline elapsed before App publication."));
+                var remaining = RemainingTime(deadline);
                 timeout = TimeSpan.FromMilliseconds(Math.Min(Math.Ceiling(remaining.TotalMilliseconds), uint.MaxValue - 1));
             }
-            if (pending is null) return;
             try { await pending.WaitAsync(timeout, stopping.Token).ConfigureAwait(false); }
             catch (TimeoutException) { continue; }
-            // A wakeup is not authority. Recheck only this publication; a later
-            // cleanup scope or transport replacement cannot admit this pending setup.
-            pending = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
+            lock (_retirements)
+            {
+                stopping.Token.ThrowIfCancellationRequested();
+                if (options?.DeadlineUtc is { } dispatchDeadline) RemainingTime(dispatchDeadline);
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                var wait = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
+                if (wait is null && !NeedsReconnect) return _current;
+                pending = wait ?? _replacementChanged.Task;
+            }
         }
+    }
+
+    private static TimeSpan RemainingTime(DateTimeOffset deadline)
+    {
+        var remaining = deadline - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+            throw new SunderRpcException(new(SunderRpcErrorKind.DeadlineExceeded,
+                "rpc.call.deadline-exceeded", "The deadline elapsed before the package was ready."));
+        return remaining;
     }
 
     public async ValueTask DisposeAsync()

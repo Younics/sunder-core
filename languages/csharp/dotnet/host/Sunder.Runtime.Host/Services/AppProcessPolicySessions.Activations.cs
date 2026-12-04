@@ -53,7 +53,7 @@ internal sealed partial class AppProcessPolicySessions
     }
 
     private IReadOnlyList<RuntimeAppActivationRetirementRequirement> UnavailableRetirements(AppPolicySessionFile record)
-        => _sessions.TryGetValue(record.SessionId, out var entry)
+        => _sessions.TryGetValue(record.Peer.ProcessId, out var entry) && entry.Record.SessionId == record.SessionId
             ? entry.UnavailableActivations.Values.Where(value => record.Activations.Any(activation => activation.ActivationId == value.AppActivationId
                 && activation.State != "retired")).ToArray() : [];
 
@@ -96,8 +96,7 @@ internal sealed partial class AppProcessPolicySessions
     internal AppPolicyActivationAuthority? RequireCallerPermit(AppPolicyPeer peer, RuntimePackageSource source,
         Guid activationId, string? permitId, PackageTargetDescriptor target)
     {
-        RequireLoaded(peer, source);
-        var entry = _sessions.Values.Single(value => PeerMatches(value.Record.Peer, peer));
+        var entry = GetLoadedSession(peer, source);
         var subject = PackageUiSnapshotStore.PolicySubject(source)!;
         if (permitId is null)
         {
@@ -182,8 +181,8 @@ internal sealed partial class AppProcessPolicySessions
         => _pendingRetirements.TryGetValue(stageId, out var requests) && requests.Any(IsPendingRetirement);
 
     private bool IsPendingRetirement(RuntimeAppActivationRetirementRequirement request)
-        => _sessions.TryGetValue(request.PolicySessionId, out var session)
-            && session.Record.Activations.Any(activation => activation.ActivationId == request.AppActivationId && activation.State != "retired");
+        => _sessions.Values.Select(entry => entry.Record).Any(record => record.SessionId == request.PolicySessionId
+            && record.Activations.Any(activation => activation.ActivationId == request.AppActivationId && activation.State != "retired"));
 
     private IReadOnlyList<RuntimeAppActivationRetirementRequirement> PendingRetirements(string sessionId)
         => _pendingRetirements.Values.SelectMany(value => value)

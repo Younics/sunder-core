@@ -53,7 +53,10 @@ internal static class SunderAppComposition
         services.AddSingleton<DeveloperLogService>();
         services.AddSingleton<RemoteImageService>();
         services.AddSingleton<RuntimePackageRecoveryNotificationService>();
-        services.AddSingleton<RuntimeEventSubscriptionServiceFactory>();
+        services.AddSingleton(provider => new RuntimeEventSubscriptionServiceFactory(
+            provider.GetRequiredService<IRuntimeApiClientFactory>(), provider.GetRequiredService<DeveloperLogService>(),
+            provider.GetRequiredService<RuntimePackageRecoveryNotificationService>())
+        { ProcessPolicy = provider.GetRequiredService<AppProcessPolicyLifetime>().Supervisor });
         services.AddSingleton<CliInstallationService>();
         services.AddSingleton<AppUpdateSettingsService>();
         services.AddSingleton<AppRuntimeResourcePolicySettingsService>();

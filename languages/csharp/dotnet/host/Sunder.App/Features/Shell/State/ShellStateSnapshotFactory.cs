@@ -37,6 +37,7 @@ internal static class ShellStateSnapshotFactory
             UseStackWizardWindowPlacement = ClonePlacement(state.UseStackWizardWindowPlacement),
             ThemeId = state.ThemeId,
             PreferredRuntimeUrl = state.PreferredRuntimeUrl,
+            KeepPackageWorkersRunningAfterQuit = state.KeepPackageWorkersRunningAfterQuit,
         };
 
     private static ShellWindowPlacement? ClonePlacement(ShellWindowPlacement? placement)

@@ -109,13 +109,30 @@ public sealed partial class AppProcessPolicySessionsTests
             return;
         }
         using var persisted = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
-        Assert.Equal(RuntimeAppPolicySessionStates.ShutdownRequested, persisted.RootElement.GetProperty("state").GetString());
+        Assert.Equal(RuntimeAppPolicySessionStates.Closed, persisted.RootElement.GetProperty("state").GetString());
         Assert.Single(restarted.GetLoadedPackages());
-        Assert.True((await restarted.GetStatusAsync(session.SessionId, fixture.Peer, default)).ShutdownRequired);
-        fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.False((await restarted.GetStatusAsync(session.SessionId, fixture.Peer, default)).ShutdownRequired);
+        fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(60));
         await restarted.EnforceAsync(default);
-        Assert.Equal(1, fixture.Process.Terminations);
-        Assert.True(File.Exists(path));
+        Assert.Equal(0, fixture.Process.Terminations);
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => restarted.HeartbeatAsync(fixture.Session(session), fixture.Peer, default));
+        Assert.Throws<PackagePolicyDeniedException>(() => restarted.RequireLoaded(fixture.Peer, fixture.Snapshots.Source!));
+        var reopen = new RuntimeAppPolicySessionOpenRequest(fixture.Identity with { RuntimeInstanceId = protocol.RuntimeInstanceId })
+            { ReconnectRecordId = session.SessionId, PreviousSessionId = session.SessionId };
+        if (processState == "unproven")
+        {
+            await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => restarted.OpenAsync(reopen, fixture.Peer, default));
+            fixture.Process.State = AppPolicyProcessState.Alive;
+        }
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => restarted.OpenAsync(reopen with { ReconnectRecordId = null }, fixture.Peer, default));
+        await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => restarted.OpenAsync(reopen with { PreviousSessionId = Guid.NewGuid().ToString("N") }, fixture.Peer, default));
+        var admitted = await restarted.OpenAsync(reopen, fixture.Peer, default);
+        Assert.NotEqual(session.SessionId, admitted.SessionId);
+        Assert.Equal(admitted, await restarted.OpenAsync(reopen, fixture.Peer, default)); // Lost open reply.
+        Assert.Throws<PackagePolicyDeniedException>(() => restarted.RequireLoaded(fixture.Peer, fixture.Snapshots.Source!));
+        Assert.True((await restarted.PermitAsync(fixture.Request(admitted), fixture.Peer, default)).Allowed);
+        restarted.RequireLoaded(fixture.Peer, fixture.Snapshots.Source!);
+        Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(directory, "*.json")));
     }
 
     [Theory]
@@ -255,7 +272,8 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.False((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
         using var recovered = fixture.CreateSessions(new RuntimeProtocolDescriptor());
         await recovered.InitializeAsync(default);
-        Assert.True((await recovered.GetStatusAsync(session.SessionId, fixture.Peer, default)).ShutdownRequired);
+        Assert.Equal(RuntimeAppPolicySessionStates.Closed, (await recovered.GetStatusAsync(session.SessionId, fixture.Peer, default)).State);
+        Assert.Single(recovered.GetLoadedPackages());
     }
 
     [Fact]
