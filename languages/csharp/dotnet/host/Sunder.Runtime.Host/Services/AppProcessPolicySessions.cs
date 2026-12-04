@@ -100,7 +100,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         {
             EnsureAvailable();
             if (request.Process.RuntimeInstanceId != protocol.RuntimeInstanceId || request.Process.ProcessId != peer.ProcessId) throw Required();
-            if (_sessions.Values.Any(entry => NeedsExit(entry.Record))) throw TerminationRequired();
+            await VerifyPendingExitsAsync();
             _sessions.TryGetValue(peer.ProcessId, out var existing);
             if ((request.ReconnectRecordId is null) != (request.PreviousSessionId is null)
                 || request.PreviousSessionId is not null && !Guid.TryParseExact(request.PreviousSessionId, "N", out _)) throw Required();
@@ -221,7 +221,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         try
         {
             var entry = Get(request.Session, peer);
-            if (_sessions.Values.Any(value => NeedsExit(value.Record))) throw TerminationRequired();
+            await VerifyPendingExitsAsync();
             if (entry.Record.State != RuntimeAppPolicySessionStates.Active || entry.ReconnectDrain is not null || entry.Process?.Probe() != AppPolicyProcessState.Alive
                 || !ReferenceEquals(source, snapshots.PolicySource(id))) throw Required();
             if (Volatile.Read(ref _publicationFences) > 0)
@@ -350,6 +350,18 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         logger.LogWarning("App process {ProcessId} shutdown requested: {Cause}; affected package {PackageId}; policy session {PolicySessionId}; Runtime instance {RuntimeInstanceId}.",
             entry.Record.Process.ProcessId, cause, deniedPackage, entry.Record.SessionId, protocol.RuntimeInstanceId);
     }
+    private async Task VerifyPendingExitsAsync()
+    {
+        // A desktop can relaunch after its predecessor exits but before the next
+        // enforcement tick. Only the previous process's own handle can prove exit.
+        foreach (var entry in _sessions.Values)
+        {
+            if (!NeedsExit(entry.Record)) continue;
+            if (entry.Process?.Probe() != AppPolicyProcessState.ExitProven) throw TerminationRequired();
+            await RecordExitAsync(entry);
+        }
+    }
+
     private async Task RecordExitAsync(Session entry)
     {
         entry.Record = entry.Record with { State = RuntimeAppPolicySessionStates.ExitProven };
