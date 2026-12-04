@@ -74,6 +74,11 @@ def prepare(root, rid):
                 target.parent.mkdir(exist_ok=True, parents=True)
                 with archive.open(item) as source, target.open("xb") as destination:
                     shutil.copyfileobj(source, destination)
+    repo = Path(__file__).resolve().parents[2]
+    project = repo / "languages/csharp/dotnet/tests/Sunder.App.Integration.Tests/Sunder.App.Integration.Tests.csproj"
+    subprocess.run(["dotnet", "msbuild", project, "-t:BuildApp123UpgradeObserver",
+                    f"-p:App123Image={app}", f"-p:App123ObserverDirectory={root / 'observer'}"],
+                   cwd=repo, check=True, timeout=90)
     (root / "app-path.txt").write_text(str(app), encoding="utf-8")
 
 

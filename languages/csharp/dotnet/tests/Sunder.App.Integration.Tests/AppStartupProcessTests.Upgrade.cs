@@ -99,6 +99,8 @@ public sealed partial class AppStartupProcessTests
         async Task RunDesktopAsync(string image, RuntimeConnectionInfo connection, string mode)
         {
             var start = CreateDesktopStartInfo(temporary, paths, image, connection, mode);
+            if (mode == "upgrade-before")
+                start.Environment["DOTNET_STARTUP_HOOKS"] = temporary.GetPath("baseline", "observer", "Sunder.App.Tests.dll");
             start.Environment["HOME"] = home;
             start.Environment["XDG_DATA_HOME"] = dataHome;
             await using var process = CapturedProcess.Start(start, 256 * 1024);

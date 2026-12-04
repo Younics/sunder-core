@@ -32,7 +32,7 @@ internal static class StartupHook
     public static void Initialize()
     {
         var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
-        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "withdraw-send" or "upgrade-before" or "upgrade-keep" or "upgrade-quit")) return;
+        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "withdraw-send" or "upgrade-keep" or "upgrade-quit")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -86,17 +86,6 @@ internal static class StartupHook
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(mode == "reconnect" ? 180 : 75));
                     // Let startup finish revealing its own initial view before operating the pane.
                     await UntilAsync(() => ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow == window, deadline.Token);
-                    if (mode == "upgrade-before")
-                    {
-                        const string id = "test.startup.webview.view";
-                        Require(SunderAppVersion.CurrentDisplayText == "v1.2.3", "Expected the released App 1.2.3.");
-                        var model = window.ViewModel!;
-                        await UntilAsync(() => model.IsViewInHotbar(id), deadline.Token);
-                        model.MovePackageView(id, RailPlacement.LeftBottom, null);
-                        Console.WriteLine(mode + ": passed");
-                        ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).TryShutdown();
-                        return;
-                    }
                     if (mode is "upgrade-keep" or "upgrade-quit")
                     {
                         await VerifyUpgradedDesktopAsync(window, mode, deadline.Token);
@@ -115,9 +104,7 @@ internal static class StartupHook
                 catch (Exception error)
                 {
                     Console.Error.WriteLine(error);
-                    if (mode == "upgrade-before")
-                        ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).Shutdown(1);
-                    else RequestShutdown(1);
+                    RequestShutdown(1);
                 }
             });
         });
