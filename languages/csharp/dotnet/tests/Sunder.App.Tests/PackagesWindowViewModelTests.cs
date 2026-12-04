@@ -152,6 +152,9 @@ public sealed partial class PackagesWindowViewModelTests
     [InlineData(true)]
     public async Task FooterCountsOnlyFollowersAndIndividualLatestUpdatesFollowTheTag(bool pinned)
     {
+        var detailRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDetails = new TaskCompletionSource<RegistryPackageDetails?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holdDetails = false;
         var registryClient = new FakeRegistryApiClient
         {
             Updates = [
@@ -159,7 +162,12 @@ public sealed partial class PackagesWindowViewModelTests
                 CreateUpdate("younics.sunder.package.maker", "1.0.0", "1.1.0"),
             ],
             SearchResults = _ => [CreateRegistryPackage("younics.ai.agent", "1.1.0")],
-            PackageDetails = (id, _) => Task.FromResult<RegistryPackageDetails?>(CreateRegistryPackageDetails(id, "1.1.0")),
+            PackageDetails = (id, token) =>
+            {
+                if (!holdDetails) return Task.FromResult<RegistryPackageDetails?>(CreateRegistryPackageDetails(id, "1.1.0"));
+                detailRequested.TrySetResult();
+                return releaseDetails.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+            },
         };
         var package = CreateInstalledPackage("younics.ai.agent", true, isRegistryManaged: true);
         if (pinned) package = Pin(package);
@@ -196,17 +204,31 @@ public sealed partial class PackagesWindowViewModelTests
         else Assert.Equal(package.PackageId, executor.RecordedUpdatePackageId);
         Assert.Equal(!pinned, executor.BulkUpdateQueued);
 
-        await viewModel.ShowMarketplaceCommand.ExecuteAsync(null);
+        holdDetails = true;
+        var opening = viewModel.ShowMarketplaceCommand.ExecuteAsync(null);
+        await detailRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.False(viewModel.ShowMarketplacePackageDetailsContent);
+            Assert.True(viewModel.ShowMarketplaceUpdateButton);
+            Assert.Equal("Update available: 1.0.0 → 1.1.0", viewModel.SelectedMarketplaceUpdateText);
+            await viewModel.UpdateSelectedMarketplacePackageCommand.ExecuteAsync(null);
+            Assert.Equal(pinned ? 0 : 2, executor.ReviewedUpdates);
+            Assert.Equal(pinned ? 2 : 0, executor.MarketplaceInstalls);
+            Assert.Equal("1.1.0", executor.DisplayedVersion);
+        }
+        finally
+        {
+            releaseDetails.TrySetResult(CreateRegistryPackageDetails(package.PackageId, "1.1.0"));
+            await opening;
+        }
 
         Assert.Equal(!pinned, viewModel.ShowUpdateAllPackages);
         Assert.Equal("Update 1.1.0", Assert.Single(viewModel.Marketplace.Packages).ActionText);
         Assert.Equal("Update", viewModel.SelectedReleaseActionText);
         Assert.True(viewModel.CanUpdateSelectedMarketplacePackage);
-        await viewModel.UpdateSelectedMarketplacePackageCommand.ExecuteAsync(null);
-        Assert.Equal(package.PackageId, executor.MarketplaceInstallPackageId);
-        Assert.Equal("latest", executor.MarketplaceInstallTag);
-        Assert.Equal("1.1.0", executor.DisplayedVersion);
-        Assert.Null(executor.MarketplaceInstallVersion);
+        Assert.Equal(pinned ? package.PackageId : null, executor.MarketplaceInstallPackageId);
+        Assert.Equal(pinned ? null : package.PackageId, executor.RecordedUpdatePackageId);
         Assert.Equal(1, runtime.PlanCalls); // The startup check only.
 
         static InstalledPackageDescriptor Pin(InstalledPackageDescriptor installed) => installed with
@@ -1860,6 +1882,8 @@ public sealed partial class PackagesWindowViewModelTests
     private sealed class FakePackageOperationExecutor : IPackageOperationExecutor
     {
         public string? RecordedUpdatePackageId { get; private set; }
+        public int ReviewedUpdates { get; private set; }
+        public int MarketplaceInstalls { get; private set; }
         public string? DisplayedVersion { get; private set; }
         public bool BulkUpdateQueued { get; private set; }
         public event EventHandler<PackageOperationChangedEventArgs>? OperationChanged
@@ -1897,6 +1921,7 @@ public sealed partial class PackagesWindowViewModelTests
             string? tag = "latest", CancellationToken cancellationToken = default, string? displayedVersion = null,
             bool allowDowngrade = false, InstalledPackageDescriptor? current = null)
         {
+            MarketplaceInstalls++;
             MarketplaceInstallPackageId = packageId;
             DisplayedVersion = displayedVersion;
             MarketplaceInstallVersion = version;
@@ -1911,7 +1936,9 @@ public sealed partial class PackagesWindowViewModelTests
             string displayName,
             string version, CancellationToken cancellationToken = default)
         {
+            ReviewedUpdates++;
             RecordedUpdatePackageId = packageId;
+            DisplayedVersion = version;
             return Task.FromResult<BackgroundTaskSnapshot?>(CreateSnapshot(packageId, PackageOperationKind.UpdateMarketplace, displayName));
         }
 

@@ -57,6 +57,8 @@
         <Border Classes="package-row-badge"><TextBlock Text="{Binding SelectedPackageStatus}" /></Border>
         <TextBlock Classes="caption" Text="{Binding SelectedInstalledPackage.UpdateText}" IsVisible="{Binding SelectedInstalledPackage.HasUpdate}" TextWrapping="Wrap" />
       </WrapPanel>
+      <TextBlock Classes="caption" Text="{Binding SelectedMarketplaceUpdateText}" TextWrapping="Wrap"
+                 IsVisible="{Binding SelectedMarketplaceUpdateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <WrapPanel ItemSpacing="10" LineSpacing="6" IsVisible="{Binding ShowMarketplacePackageDetailsContent}">
         <TextBlock FontWeight="SemiBold" Text="{Binding SelectedMarketplaceVersion.Version, StringFormat='v{0}'}" TextWrapping="Wrap" />
         <Border Classes="package-row-badge update" IsVisible="{Binding SelectedMarketplaceVersion.StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">

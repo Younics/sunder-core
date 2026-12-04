@@ -331,9 +331,16 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
         && SemanticVersion.TryParse(SelectedMarketplaceVersion?.Version, out var selected)
         ? selected.ComparePrecedenceTo(current) : null;
 
-    public string SelectedReleaseActionText => SelectedReleaseDirection < 0 ? "Downgrade" : "Update";
-    public bool ShowMarketplaceUpdateButton => ShowMarketplaceInstalledActions && SelectedReleaseDirection.HasValue && !SelectedReleaseInstalled
-        && !Operations.SelectedPackageHasActiveOperation;
+    private RegistryPackageUpdate? SelectedMarketplaceUpdate =>
+        IsMarketplaceMode && !Marketplace.HasExplicitVersionSelection && SelectedManagedPackage is { } installed
+            ? GetPackageUpdate(installed.PackageId) : null;
+
+    public string? SelectedMarketplaceUpdateText => SelectedMarketplaceUpdate is { } update
+        ? $"Update available: {update.CurrentVersion} → {update.AvailableVersion}" : null;
+
+    public string SelectedReleaseActionText => SelectedMarketplaceUpdate is null && SelectedReleaseDirection < 0 ? "Downgrade" : "Update";
+    public bool ShowMarketplaceUpdateButton => ShowMarketplaceInstalledActions && !Operations.SelectedPackageHasActiveOperation
+        && (SelectedMarketplaceUpdate is not null || SelectedReleaseDirection.HasValue && !SelectedReleaseInstalled);
 
     public bool ShowMarketplacePackageStats => ShowMarketplacePackageDetailsContent && SelectedMarketplacePackage?.Stats is not null;
     public bool SelectedMarketplacePackageIsStarred => ShowMarketplacePackageDetailsContent && SelectedMarketplacePackage?.Stats?.IsStarred == true;
@@ -347,7 +354,7 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
 
     public bool CanUninstallSelectedMarketplacePackage => ShowMarketplaceInstalledActions && !Operations.SelectedPackageHasActiveOperation;
 
-    public bool CanUpdateSelectedMarketplacePackage => ShowMarketplaceUpdateButton && SelectedReleaseAvailable;
+    public bool CanUpdateSelectedMarketplacePackage => ShowMarketplaceUpdateButton && (SelectedMarketplaceUpdate is not null || SelectedReleaseAvailable);
 
     public bool CanUpdateAllPackages => !Operations.IsBusy && ShowUpdateAllPackages;
 
