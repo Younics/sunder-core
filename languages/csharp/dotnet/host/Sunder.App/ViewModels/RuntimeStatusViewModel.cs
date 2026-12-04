@@ -46,6 +46,8 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
 
     public bool CanManageRuntime => !IsRuntimeBusy;
 
+    public string ConnectedRuntimeAddress => _runtimeConnectionState.RuntimeUrl.AbsoluteUri;
+
     public bool ShowRuntimeAddressEditor => !IsRuntimeRunning;
 
     public bool ShowApplyRuntimeButton => !IsRuntimeRunning;
@@ -120,7 +122,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         await _operationSemaphore.WaitAsync(cancellationToken);
         try
         {
-            if (!TrySyncRuntimeAddressFromText(persistPreference: false, out _))
+            if (ShowRuntimeAddressEditor && !TrySyncRuntimeAddressFromText(persistPreference: false))
             {
                 return;
             }
@@ -138,7 +140,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         await _operationSemaphore.WaitAsync(cancellationToken);
         try
         {
-            if (!TrySyncRuntimeAddressFromText(persistPreference: true, out _))
+            if (!TrySyncRuntimeAddressFromText(persistPreference: true))
             {
                 return;
             }
@@ -152,10 +154,10 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     }
 
     public Task StartRuntimeAsync(CancellationToken cancellationToken = default)
-        => RunLifecycleAsync("Starting runtime...", _startRuntimeAsync, cancellationToken);
+        => RunLifecycleAsync("Starting runtime...", _startRuntimeAsync, cancellationToken, useAddressEditor: true);
 
     public Task StartHostAsync(CancellationToken cancellationToken)
-        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.ConnectForStartupAsync, cancellationToken);
+        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.ConnectForStartupAsync, cancellationToken, useAddressEditor: true);
 
     public Task RestartRuntimeAsync(CancellationToken cancellationToken)
         => RunLifecycleAsync("Restarting runtime...", _runtimeAvailabilityManager.RestartAsync, cancellationToken);
@@ -163,16 +165,18 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     public Task StopRuntimeAsync(CancellationToken cancellationToken = default)
         => RunLifecycleAsync("Stopping runtime...", _runtimeAvailabilityManager.StopAsync, cancellationToken);
 
-    private async Task RunLifecycleAsync(string status, Func<Uri, CancellationToken, Task> operation, CancellationToken cancellationToken)
+    private async Task RunLifecycleAsync(string status, Func<Uri, CancellationToken, Task> operation,
+        CancellationToken cancellationToken, bool useAddressEditor = false)
     {
         await _operationSemaphore.WaitAsync(cancellationToken);
         try
         {
-            if (!TrySyncRuntimeAddressFromText(persistPreference: true, out var runtimeUrl) || runtimeUrl is null)
+            if (useAddressEditor && ShowRuntimeAddressEditor && !TrySyncRuntimeAddressFromText(persistPreference: true))
             {
                 return;
             }
 
+            var runtimeUrl = _runtimeConnectionState.RuntimeUrl;
             SetBusyState(status);
             try
             {
@@ -331,9 +335,9 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         IsRuntimeReady = false;
     }
 
-    private bool TrySyncRuntimeAddressFromText(bool persistPreference, out Uri? runtimeUrl)
+    private bool TrySyncRuntimeAddressFromText(bool persistPreference)
     {
-        if (!RuntimeUrlHelper.TryParse(RuntimeAddressText, out runtimeUrl) || runtimeUrl is null)
+        if (!RuntimeUrlHelper.TryParse(RuntimeAddressText, out var runtimeUrl) || runtimeUrl is null)
         {
             RuntimeLastError = $"'{RuntimeAddressText}' is not a valid HTTP runtime URL.";
             SystemStatusText = "Runtime address invalid";
@@ -342,6 +346,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         }
 
         _runtimeConnectionState.RuntimeUrl = runtimeUrl;
+        OnPropertyChanged(nameof(ConnectedRuntimeAddress));
         RuntimeAddressText = runtimeUrl.AbsoluteUri;
         NotifyLifecycleControls();
 
