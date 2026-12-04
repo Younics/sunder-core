@@ -147,11 +147,19 @@ internal static class WindowsWebViewCaptureProcessProbe
         Require(await browser.InvokeScriptAsync("preserved") == "123", "Moving a WebKit view discarded its document.");
         Stage("reparenting-preserved-document");
 
+        // The retained document can answer scripts while its reattached viewport
+        // is still hidden. Arrange it before submitting the capture to be retired.
+        window.UpdateLayout();
+        Require(browser.CanCapture, "The reattached WebKit viewport is not ready for capture after layout.");
         var destroyed = false;
         var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         native.AdapterDestroyed += (_, _) => { destroyed = true; retired.TrySetResult(); };
-        var detached = browser.CaptureAsync(viewport, 128, default);
-        Require(!detached.IsCompleted, "The fixture did not exercise capture during detachment.");
+        var detached = browser.CaptureAsync(browser.CaptureViewport, 128, default);
+        if (detached.IsCompleted)
+        {
+            await detached;
+            throw new InvalidOperationException("The native capture finished before the fixture detached the view.");
+        }
         window.Content = null;
         browser.Dispose();
         Stage($"in-flight-retirement-started; capture={detached.Status}; destroyed={destroyed}");
