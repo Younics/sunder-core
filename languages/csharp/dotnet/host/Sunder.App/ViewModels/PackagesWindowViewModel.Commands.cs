@@ -257,7 +257,13 @@ public sealed partial class PackagesWindowViewModel
 
     [RelayCommand(CanExecute = nameof(CanUpdateSelectedMarketplacePackage))]
     private Task UpdateSelectedMarketplacePackageAsync()
-        => CanUpdateSelectedMarketplacePackage ? ApplySelectedMarketplaceReleaseAsync() : Task.CompletedTask;
+    {
+        if (!CanUpdateSelectedMarketplacePackage || SelectedMarketplacePackage is not { } selected)
+            return Task.CompletedTask;
+        return SelectedMarketplaceUpdate is { } update
+            ? _operationCommands.UpdateInstalledPackageAsync(update, selected.Name)
+            : ApplySelectedMarketplaceReleaseAsync();
+    }
 
     private Task ApplySelectedMarketplaceReleaseAsync()
         => SelectedMarketplacePackage is { } package && SelectedMarketplaceVersion is { } release && TryResolveRegistryUrl(out var origin)

@@ -277,6 +277,7 @@ public sealed partial class PackagesWindowViewModel
         OnPropertyChanged(nameof(ShowMarketplaceInstallButton));
         OnPropertyChanged(nameof(ShowMarketplaceUninstallButton));
         OnPropertyChanged(nameof(ShowMarketplaceUpdateButton));
+        OnPropertyChanged(nameof(SelectedMarketplaceUpdateText));
         OnPropertyChanged(nameof(SelectedReleaseActionText));
         OnPropertyChanged(nameof(SelectedUpdateReason));
         OnPropertyChanged(nameof(CanInstallSelectedMarketplacePackage));
