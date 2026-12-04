@@ -94,6 +94,7 @@ type public static class Sunder.Host.Contracts.HostProtocol
   field public const System.Int32 MaximumSupportedRevision = 1
   field public const System.Int32 MinimumSupportedRevision = 1
 type public static class Sunder.Host.Contracts.HostProtocolFeatures
+  field public const System.String AppManagedQuitV1 = "app-managed-quit.v1"
   field public const System.String DurableOperationsV1 = "durable-operations.v1"
   field public const System.String RuntimeGatewayV1 = "runtime-gateway.v1"
   field public const System.String RuntimeLifecycleV1 = "runtime-lifecycle.v1"
