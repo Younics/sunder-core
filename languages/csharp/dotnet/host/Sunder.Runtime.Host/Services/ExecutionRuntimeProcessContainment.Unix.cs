@@ -21,6 +21,9 @@ internal static class UnixProcessGroups
 
     public static int GetProcessGroupId(int processId)
     {
+        // macOS enumerates PID 0, but getpgid(0) returns the caller's group.
+        // It cannot identify a member of the guardian's process group.
+        if (processId <= 0) return -1;
         var result = getpgid(processId);
         if (result >= 0) return result;
         var error = Marshal.GetLastPInvokeError();
