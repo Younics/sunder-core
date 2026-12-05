@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Sunder.Package.Format;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -89,6 +90,16 @@ internal sealed class ExecutionRuntimeStoreLayout
 
     public string GetContentRootPath(string contentIdentity)
         => GetContentAddressedPath(ContentRootPath, contentIdentity, extension: null);
+
+    public (string Root, string Launcher) GetLaunchPaths(ExecutionRuntimeReceiptV1 receipt)
+    {
+        var root = GetContentRootPath(receipt.ContentIdentity);
+        PackageStorePathGuard.EnsureSafe(root, ContentRootPath);
+        var launcher = ArchiveRelativePath.Parse(receipt.LauncherPath, OfficialRuntimeSourcePolicy.MaxPathLength, 32)
+            .ToPlatformPath(root);
+        PackageStorePathGuard.EnsureSafe(launcher, root);
+        return (root, launcher);
+    }
 
     public string GetHealthPath(string contentIdentity)
         => GetContentAddressedPath(HealthRootPath, contentIdentity, ".json");

@@ -350,6 +350,7 @@ Current SDK capabilities are:
 | `storage.key-migration.v1` | portable physical-key derivation and host-atomic storage-key migration |
 | `role-local-workspace.v1` | activation-owned App/Runtime role-local workspace capability |
 | `docker-environment.v1` | consent-gated propagation of the bounded Docker CLI connection environment to a Runtime worker |
+| `installed-node-launcher.v1` | optional locally installed Node executable retained for a requesting Runtime worker's child processes |
 | `secrets.v1` | package secret storage abstraction |
 | `logging.v1` | package logging abstractions |
 | `notifications.v1` | package notifications |

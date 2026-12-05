@@ -927,6 +927,10 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = SunderWorkerProtocol.Name;
         startInfo.Environment["SUNDER_WORKER_OPERATIONAL_OUTCOMES_V1"] = "1";
         startInfo.Environment["SUNDER_DEVELOPMENT_TOOLCHAIN"] = JsonSerializer.Serialize(Sunder.Package.Format.SunderToolchainPolicy.Development);
+        if (_launch.InstalledNode is { } node)
+        {
+            startInfo.Environment["SUNDER_INSTALLED_NODE_EXECUTABLE"] = node.ExecutablePath;
+        }
         startInfo.Environment["SUNDER_PACKAGE_ID"] = _package.PackageId;
         startInfo.Environment["SUNDER_PACKAGE_VERSION"] = _package.Version;
         startInfo.Environment["SUNDER_ACTIVATION_ID"] = _activationId.ToString("N");
@@ -3451,6 +3455,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
     {
         await _runtimeLease.ReleaseAfterProcessTreeTerminationAsync(CancellationToken.None)
             .ConfigureAwait(false);
+        if (_launch.InstalledNode is { } node) await node.DisposeAsync().ConfigureAwait(false);
         var projection = Volatile.Read(ref _packageProjection);
         if (projection is not null)
         {

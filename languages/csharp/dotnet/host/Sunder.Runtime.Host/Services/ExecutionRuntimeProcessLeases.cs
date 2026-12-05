@@ -263,6 +263,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         }
         ReconcileAtomicWriteCandidatesUnderFence();
         ValidateLeaseDirectoryUnderFence();
+        var unstartedReservations = new List<(string Path, string LeaseId)>();
         foreach (var path in EnumerateLeaseFiles())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -290,8 +291,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             if (!lease.HasContainment)
             {
                 RequireUnobservedReservationUnderFence(lease.LeaseId);
-                DurableJsonDocument.Delete(path);
-                DeletePayloadReportsUnderFence(lease.LeaseId);
+                unstartedReservations.Add((path, lease.LeaseId));
                 continue;
             }
 
@@ -324,6 +324,13 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
                 DeletePayloadReportsUnderFence(lease.LeaseId);
                 continue;
             }
+        }
+        // A Worker tree can use a second runtime through an unstarted reservation. Keep
+        // those roots pinned if any orphan tree could not be verified and drained.
+        foreach (var reservation in unstartedReservations)
+        {
+            DurableJsonDocument.Delete(reservation.Path);
+            DeletePayloadReportsUnderFence(reservation.LeaseId);
         }
     }
 

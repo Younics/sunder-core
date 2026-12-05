@@ -3,6 +3,7 @@ using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
+using Sunder.Sdk.Compatibility;
 using Xunit;
 
 namespace Sunder.Runtime.Host.Tests;
@@ -22,6 +23,18 @@ public sealed class ExecutionRuntimeLaunchResolverTests
         Assert.Equal([false], fixture.Store.Depths);
         Assert.Equal(1, fixture.Store.ReceiptReads);
         Assert.Null(launch.ActivationWarning);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resolve_OptInReusesNodeWorkerLeaseOrAllowsAbsentInstalledNode(bool nodeStyle)
+    {
+        using var fixture = new LaunchFixture(nodeStyle, requestInstalledNode: true);
+        await using var launch = await fixture.Resolver.ResolveAsync(fixture.Package, Guid.NewGuid(), default);
+        Assert.Equal(nodeStyle ? fixture.LauncherPath : null, launch.InstalledNode?.ExecutablePath);
+        Assert.Equal(nodeStyle ? 0 : 1, fixture.Store.InstalledNodeRequests);
+        Assert.Single(fixture.Store.Leases);
     }
 
     [Fact]
@@ -121,7 +134,8 @@ public sealed class ExecutionRuntimeLaunchResolverTests
         internal LaunchStore Store { get; }
         internal ExecutionRuntimeLaunchResolver Resolver { get; }
 
-        internal LaunchFixture(bool node, RuntimeExecutionRuntimeSupportState support = RuntimeExecutionRuntimeSupportState.Supported, int? major = null)
+        internal LaunchFixture(bool node, RuntimeExecutionRuntimeSupportState support = RuntimeExecutionRuntimeSupportState.Supported,
+            int? major = null, bool requestInstalledNode = false)
         {
             var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
             var runtimeMajor = major ?? (node ? 24 : 10);
@@ -143,7 +157,9 @@ public sealed class ExecutionRuntimeLaunchResolverTests
             {
                 Role = "runtime", Rid = rid, Kind = "worker", EntryPoint = entryName,
                 TargetFramework = node ? $"node{runtimeMajor}" : $"net{runtimeMajor}.0", SdkVersion = "1.1.0",
-                RequiredHostCapabilities = ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
+                RequiredHostCapabilities = ["core.v1", "execution-runtime.v1",
+                    .. requestInstalledNode ? new[] { SunderSdkCapabilities.InstalledNodeLauncherV1 } : Array.Empty<string>(),
+                    "rpc.v1", "worker-protocol.v2"],
                 ExecutionRuntime = new() { Id = identity.RuntimeId, VersionRange = requirement.VersionRange, ModuleAbi = identity.ModuleAbi },
             };
             var manifest = new SunderPackageManifest
@@ -192,6 +208,13 @@ public sealed class ExecutionRuntimeLaunchResolverTests
         internal bool Healthy { get; set; } = true;
         internal List<bool> Depths { get; } = [];
         internal List<TestExecutionRuntimeProcessLease> Leases { get; } = [];
+        internal int InstalledNodeRequests { get; private set; }
+        public Task<InstalledNodeLauncher?> ReserveInstalledNodeAsync(ExecutionRuntimeLeaseOwner owner, string rid, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            InstalledNodeRequests++;
+            return Task.FromResult<InstalledNodeLauncher?>(null);
+        }
         public Task<ExecutionRuntimeReceiptV1?> GetReceiptAsync(ExecutionRuntimeIdentity identity, CancellationToken token)
         { token.ThrowIfCancellationRequested(); ReceiptReads++; return Task.FromResult<ExecutionRuntimeReceiptV1?>(receipt); }
         public Task<ExecutionRuntimeVerificationResult> VerifyAsync(ExecutionRuntimeIdentity identity, bool deep, CancellationToken token)

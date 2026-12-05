@@ -551,6 +551,25 @@ while (true)
             });
             continue;
         }
+        if (mode == "v2-installed-node")
+        {
+            var executable = Environment.GetEnvironmentVariable("SUNDER_INSTALLED_NODE_EXECUTABLE");
+            string? version = null;
+            if (executable is not null)
+            {
+                using var node = Process.Start(new ProcessStartInfo(executable)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    ArgumentList = { "--version" },
+                }) ?? throw new InvalidOperationException("Could not start the installed Node child.");
+                version = (await node.StandardOutput.ReadToEndAsync()).Trim();
+                await node.WaitForExitAsync();
+                if (node.ExitCode != 0) throw new InvalidOperationException("The installed Node child failed.");
+            }
+            await WriteStatusAsync("v2-installed-node.json", new { executable, version });
+            continue;
+        }
         if (mode == "v2-environment")
         {
             await WriteStatusAsync("v2-environment.json", new

@@ -85,6 +85,15 @@ Packages that intentionally consume a configured Docker CLI connection scope the
 
 This requirement belongs to the Worker target; declaring it on an App target fails App admission. With install/update consent, Runtime additionally copies only `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, and `DOCKER_TLS_VERIFY`. Secret-bearing Docker variables remain excluded.
 
+For a Worker that starts Node child processes, declare:
+
+```xml
+<SunderSdkCapability Include="installed-node-launcher.v1"
+    Condition="'$(SunderPackageCompilationRole)' == 'worker'" />
+```
+
+At activation, `SUNDER_INSTALLED_NODE_EXECUTABLE` contains the absolute path of a healthy official Node runtime installed for this RID, if one exists. A Node Worker uses its bound runtime; a .NET Worker gets the highest supported healthy installed version. The Host retains the selected executable until the Worker tree exits. Read the value within the activation; do not save it in settings. When the variable is absent the Worker can use a user-configured executable. The capability neither installs a runtime nor changes `PATH`. The official Node runtime supplies `node`; `npm` and `npx` require a separate user installation.
+
 `SunderWorkerContext.Rpc` supports provider lookup, discovery, catalog watch, unary invocation, server streams, caller-owned call scopes, and invariant reporting. Invocation-bound `SunderRpcInvocationContext` content registration and opening are supported; opened content is released when its returned stream is disposed. Generated RPC handlers expose their exact method-level declared-error catalog, which `SunderWorkerProviderRegistration` snapshots. Any local domain error not present in that catalog is normalized to the generic provider fault before crossing the process boundary.
 
 ## Worker lifecycle

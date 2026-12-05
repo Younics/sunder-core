@@ -76,6 +76,34 @@ internal sealed class LocalExecutionRuntimeBindingResolver(
         return await FindHealthyAsync(requirement, rid, receipts, cancellationToken).ConfigureAwait(false);
     }
 
+    internal async Task<InstalledNodeLauncher?> ReserveInstalledNodeAsync(
+        ExecutionRuntimeLeaseOwner owner, string rid, CancellationToken cancellationToken)
+    {
+        var receipts = await store.ListReceiptsAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var major in SunderToolchainPolicy.NodeRuntimeMajors.OrderDescending())
+        {
+            var requirement = new RuntimeExecutionRuntimeRequirement(SunderPackageFormat.NodeExecutionRuntimeId,
+                $">={major}.0.0 <{major + 1}.0.0", SunderPackageFormat.NodeWorkerModuleAbi);
+            foreach (var candidate in MatchingReceipts(requirement, rid, receipts))
+            {
+                // Bridge verification to the durable, content-specific reservation. GC may have
+                // removed this receipt since enumeration; never hand a Worker the stale path.
+                await using var pin = await store.RetainAsync(new(Identity: candidate.Identity), cancellationToken)
+                    .ConfigureAwait(false);
+                var current = await store.GetReceiptAsync(candidate.Identity, cancellationToken).ConfigureAwait(false);
+                if (current?.ContentIdentity != candidate.ContentIdentity
+                    || !(await store.VerifyAsync(candidate.Identity, deep: false, cancellationToken).ConfigureAwait(false)).Healthy)
+                    continue;
+
+                var (root, launcher) = store.Layout.GetLaunchPaths(candidate);
+                var lease = await store.ReserveProcessLeaseAsync(owner, candidate.ContentIdentity, root, launcher,
+                    candidate.Identity, cancellationToken).ConfigureAwait(false);
+                return new InstalledNodeLauncher(launcher, lease);
+            }
+        }
+        return null;
+    }
+
     internal async Task<ResolvedEphemeralExecutionRuntimeBinding> ResolveInstallationRequirementAsync(
         SunderPackageTargetKey target,
         SunderPackageExecutionRuntimeManifest requirement,
@@ -173,17 +201,7 @@ internal sealed class LocalExecutionRuntimeBindingResolver(
         IReadOnlyList<ExecutionRuntimeReceiptV1> receipts,
         CancellationToken cancellationToken)
     {
-        var candidates = receipts
-            .Where(receipt => string.Equals(receipt.Identity.RuntimeId, requirement.RuntimeId, StringComparison.Ordinal)
-                              && OfficialRuntimeSourcePolicy.EligibleVersion(receipt.Identity.SourceId, receipt.Identity.VendorVersion)
-                              && string.Equals(receipt.Identity.Rid, rid, StringComparison.Ordinal)
-                              && string.Equals(receipt.Identity.ModuleAbi, requirement.ModuleAbi, StringComparison.Ordinal)
-                              && PackageVersionRange.IsSatisfiedBy(receipt.Identity.VendorVersion, requirement.VersionRange))
-            .OrderByDescending(static receipt => SemanticVersion.Parse(receipt.Identity.VendorVersion))
-            .ThenBy(static receipt => receipt.Identity.VendorChecksumDigest, StringComparer.Ordinal)
-            .ToArray();
-
-        foreach (var receipt in candidates)
+        foreach (var receipt in MatchingReceipts(requirement, rid, receipts))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var verification = await store.VerifyAsync(receipt.Identity, deep: false, cancellationToken).ConfigureAwait(false);
@@ -195,6 +213,17 @@ internal sealed class LocalExecutionRuntimeBindingResolver(
 
         return null;
     }
+
+    private static IEnumerable<ExecutionRuntimeReceiptV1> MatchingReceipts(
+        RuntimeExecutionRuntimeRequirement requirement, string rid, IReadOnlyList<ExecutionRuntimeReceiptV1> receipts)
+        => receipts
+            .Where(receipt => string.Equals(receipt.Identity.RuntimeId, requirement.RuntimeId, StringComparison.Ordinal)
+                              && OfficialRuntimeSourcePolicy.EligibleVersion(receipt.Identity.SourceId, receipt.Identity.VendorVersion)
+                              && string.Equals(receipt.Identity.Rid, rid, StringComparison.Ordinal)
+                              && string.Equals(receipt.Identity.ModuleAbi, requirement.ModuleAbi, StringComparison.Ordinal)
+                              && PackageVersionRange.IsSatisfiedBy(receipt.Identity.VendorVersion, requirement.VersionRange))
+            .OrderByDescending(static receipt => SemanticVersion.Parse(receipt.Identity.VendorVersion))
+            .ThenBy(static receipt => receipt.Identity.VendorChecksumDigest, StringComparer.Ordinal);
 
     private async Task<ResolvedEphemeralExecutionRuntimeBinding> ResolveTargetAsync(
         SunderPackageTargetKey targetKey,

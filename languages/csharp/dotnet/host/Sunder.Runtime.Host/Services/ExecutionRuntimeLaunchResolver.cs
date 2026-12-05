@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
+using Sunder.Sdk.Compatibility;
 using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
@@ -36,6 +37,11 @@ internal sealed record RuntimePackageExecutionRuntimeBinding(
     }
 }
 
+internal sealed record InstalledNodeLauncher(string ExecutablePath, IAsyncDisposable? Reservation) : IAsyncDisposable
+{
+    public ValueTask DisposeAsync() => Reservation?.DisposeAsync() ?? ValueTask.CompletedTask;
+}
+
 internal sealed class ResolvedExecutionRuntimeLaunch : IAsyncDisposable
 {
     private readonly IExecutionRuntimeProcessLease _lease;
@@ -48,7 +54,8 @@ internal sealed class ResolvedExecutionRuntimeLaunch : IAsyncDisposable
         IExecutionRuntimeProcessLease lease,
         ExecutionRuntimeIdentity? identity = null,
         string? activationWarning = null,
-        Guid? correlationId = null)
+        Guid? correlationId = null,
+        InstalledNodeLauncher? installedNode = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeRootPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(launcherPath);
@@ -67,6 +74,7 @@ internal sealed class ResolvedExecutionRuntimeLaunch : IAsyncDisposable
         LauncherPath = Path.GetFullPath(launcherPath);
         ArgumentTokens = Array.AsReadOnly(argumentTokens.ToArray());
         Identity = identity;
+        InstalledNode = installedNode;
         ActivationWarning = activationWarning;
         CorrelationId = correlationId is { } supplied && supplied != Guid.Empty
             ? supplied
@@ -82,6 +90,7 @@ internal sealed class ResolvedExecutionRuntimeLaunch : IAsyncDisposable
     public string LauncherPath { get; }
     public IReadOnlyList<string> ArgumentTokens { get; }
     public ExecutionRuntimeIdentity? Identity { get; }
+    public InstalledNodeLauncher? InstalledNode { get; }
     public string? ActivationWarning { get; }
     public Guid CorrelationId { get; }
     public string LeaseId => _lease.LeaseId;
@@ -100,6 +109,7 @@ internal sealed class ResolvedExecutionRuntimeLaunch : IAsyncDisposable
         if (Interlocked.CompareExchange(ref _leaseTransferred, 1, 0) == 0)
         {
             await _lease.DisposeAsync().ConfigureAwait(false);
+            if (InstalledNode is not null) await InstalledNode.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -153,6 +163,9 @@ internal interface IExecutionRuntimeLaunchStore
 {
     ExecutionRuntimeStoreLayout Layout { get; }
 
+    Task<InstalledNodeLauncher?> ReserveInstalledNodeAsync(
+        ExecutionRuntimeLeaseOwner owner, string rid, CancellationToken cancellationToken);
+
     Task<ExecutionRuntimeReceiptV1?> GetReceiptAsync(
         ExecutionRuntimeIdentity identity,
         CancellationToken cancellationToken);
@@ -193,7 +206,7 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
         ExecutionRuntimeStore store,
         TimeProvider timeProvider,
         ExecutionRuntimePhaseTelemetry? telemetry = null)
-        : this(new ExecutionRuntimeLaunchStore(store), telemetry)
+        : this(new ExecutionRuntimeLaunchStore(store, new LocalExecutionRuntimeBindingResolver(store, timeProvider)), telemetry)
     {
     }
 
@@ -281,22 +294,17 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
                 $"execution-runtime receipt/root failed warm verification: {verification.Message ?? "unknown verification failure"}");
         }
 
-        var runtimeRoot = _store.Layout.GetContentRootPath(receipt.ContentIdentity);
-        PackageStorePathGuard.EnsureSafe(runtimeRoot, _store.Layout.ContentRootPath);
-        var launcherPath = ArchiveRelativePath.Parse(
-                receipt.LauncherPath,
-                OfficialRuntimeSourcePolicy.MaxPathLength,
-                32)
-            .ToPlatformPath(runtimeRoot);
-        PackageStorePathGuard.EnsureSafe(launcherPath, runtimeRoot);
+        var (runtimeRoot, launcherPath) = _store.Layout.GetLaunchPaths(receipt);
+        var owner = new ExecutionRuntimeLeaseOwner(package.PackageId, package.SessionId, activationId);
         var lease = await _store.ReserveProcessLeaseAsync(
-                new ExecutionRuntimeLeaseOwner(package.PackageId, package.SessionId, activationId),
+                owner,
                 receipt.ContentIdentity,
                 runtimeRoot,
                 launcherPath,
                 receipt.Identity,
                 cancellationToken)
             .ConfigureAwait(false);
+        InstalledNodeLauncher? installedNode = null;
         try
         {
             var entryPoint = await ValidateProjectedPackageAsync(package, targetKey, target, cancellationToken)
@@ -317,6 +325,12 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
                 throw Invalid(package, "execution-runtime launch recipe contains an unresolved package entry-point token");
             }
 
+            if (target.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.InstalledNodeLauncherV1, StringComparer.Ordinal) == true)
+            {
+                installedNode = receipt.Identity.SourceId == ConfiguredOfficialSourceId.Node
+                    ? new InstalledNodeLauncher(launcherPath, Reservation: null)
+                    : await _store.ReserveInstalledNodeAsync(owner, targetKey.Rid, cancellationToken).ConfigureAwait(false);
+            }
             return new ResolvedExecutionRuntimeLaunch(
                 runtimeRoot,
                 launcherPath,
@@ -324,11 +338,13 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
                 lease,
                 receipt.Identity,
                 activationWarning: null,
-                phase.CorrelationId);
+                phase.CorrelationId,
+                installedNode);
         }
         catch
         {
             await lease.DisposeAsync().ConfigureAwait(false);
+            if (installedNode is not null) await installedNode.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -458,10 +474,14 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
             Path.GetFullPath(right),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private sealed class ExecutionRuntimeLaunchStore(ExecutionRuntimeStore store)
+    private sealed class ExecutionRuntimeLaunchStore(ExecutionRuntimeStore store, LocalExecutionRuntimeBindingResolver localBindings)
         : IExecutionRuntimeLaunchStore
     {
         public ExecutionRuntimeStoreLayout Layout => store.Layout;
+
+        public Task<InstalledNodeLauncher?> ReserveInstalledNodeAsync(
+            ExecutionRuntimeLeaseOwner owner, string rid, CancellationToken cancellationToken)
+            => localBindings.ReserveInstalledNodeAsync(owner, rid, cancellationToken);
 
         public Task<ExecutionRuntimeReceiptV1?> GetReceiptAsync(
             ExecutionRuntimeIdentity identity,

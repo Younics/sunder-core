@@ -57,6 +57,8 @@ public static class SunderSdkCapabilities
     public const string RoleLocalWorkspaceV1 = "role-local-workspace.v1";
     /// <summary>Consent-gated propagation of allowlisted Docker CLI connection variables to Runtime workers.</summary>
     public const string DockerEnvironmentV1 = "docker-environment.v1";
+    /// <summary>Worker access to a locally installed, activation-retained official Node executable.</summary>
+    public const string InstalledNodeLauncherV1 = "installed-node-launcher.v1";
     /// <summary>Secret storage contracts.</summary>
     public const string SecretsV1 = "secrets.v1";
     /// <summary>Logging contracts.</summary>

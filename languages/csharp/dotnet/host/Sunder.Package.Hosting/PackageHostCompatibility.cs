@@ -38,6 +38,7 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.StorageKeyMigrationV1,
         SunderSdkCapabilities.RoleLocalWorkspaceV1,
         SunderSdkCapabilities.DockerEnvironmentV1,
+        SunderSdkCapabilities.InstalledNodeLauncherV1,
         SunderSdkCapabilities.SecretsV1,
         SunderSdkCapabilities.LoggingV1,
         SunderSdkCapabilities.NotificationsV1,
@@ -85,6 +86,7 @@ public static class PackageHostCompatibility
             [SunderSdkCapabilities.StorageKeyMigrationV1] = true,
             [SunderSdkCapabilities.RoleLocalWorkspaceV1] = true,
             [SunderSdkCapabilities.DockerEnvironmentV1] = true,
+            [SunderSdkCapabilities.InstalledNodeLauncherV1] = true,
             [SunderSdkCapabilities.SecretsV1] = true,
             [SunderSdkCapabilities.LoggingV1] = true,
             [SunderSdkCapabilities.NotificationsV1] = false,
@@ -116,7 +118,8 @@ public static class PackageHostCompatibility
             Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
         new("app", "avalonia", new[] { 1 }.ToFrozenSet(),
             SupportedCapabilities.Except(new[] { WorkerProtocolV2, SunderPackageFormat.ExecutionRuntimeV1Capability,
-                SunderSdkCapabilities.BackgroundServicesV1, SunderSdkCapabilities.RuntimeGenerationsV1, SunderSdkCapabilities.DockerEnvironmentV1 }, StringComparer.Ordinal)
+                SunderSdkCapabilities.BackgroundServicesV1, SunderSdkCapabilities.RuntimeGenerationsV1, SunderSdkCapabilities.DockerEnvironmentV1,
+                SunderSdkCapabilities.InstalledNodeLauncherV1 }, StringComparer.Ordinal)
                 .Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),
         new("app", "web", new[] { 1 }.ToFrozenSet(),

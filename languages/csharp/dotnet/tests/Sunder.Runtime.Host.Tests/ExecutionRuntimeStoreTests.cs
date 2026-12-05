@@ -743,18 +743,26 @@ public sealed class ExecutionRuntimeStoreTests
     [Fact]
     public async Task Initialize_TerminatesAndReapsVerifiedOrphanProcessTree()
     {
-        using var controller = new FakeContainmentController { ProbeResult = ExecutionRuntimeContainmentProbe.Active };
+        using var controller = new FakeContainmentController { ProbeResult = ExecutionRuntimeContainmentProbe.Unavailable };
         using var fixture = await StoreFixture.CreateAsync(containmentController: controller);
         var receipt = (await fixture.Store.EnsureAsync(fixture.Plan, fixture.ArchivePath)).Receipt;
-        await using var lease = await ReserveAsync(fixture, receipt, "package.a");
-        var leasePath = Assert.Single(Directory.EnumerateFiles(fixture.Layout.LeaseRootPath, "*.json"));
+        await using var first = await ReserveAsync(fixture, receipt, "package.a");
+        await using var second = await ReserveAsync(fixture, receipt, "package.a");
+        var paths = Directory.EnumerateFiles(fixture.Layout.LeaseRootPath, "*.json").ToArray();
+        Assert.Equal(2, paths.Length);
+        var leasePath = paths[1];
         var current = await ReadLeaseAsync(leasePath);
         await File.WriteAllTextAsync(leasePath, JsonSerializer.Serialize(CreateAttachedContainment(current, fixture.Layout.GetContentRootPath(receipt.ContentIdentity), GetLauncherPath(fixture.Layout.GetContentRootPath(receipt.ContentIdentity), receipt.LauncherPath), 100), ExecutionRuntimeStore.JsonOptions));
 
-        await fixture.CreateStore(containmentController: controller).RecoverProcessLeasesAsync(CancellationToken.None);
+        var successor = fixture.CreateStore(containmentController: controller);
+        await Assert.ThrowsAsync<IOException>(() => successor.RecoverProcessLeasesAsync(CancellationToken.None));
+        Assert.True(File.Exists(paths[0]));
+        controller.ProbeResult = ExecutionRuntimeContainmentProbe.Active;
+        await successor.RecoverProcessLeasesAsync(CancellationToken.None);
 
         Assert.Equal(1, controller.TerminateCalls);
         Assert.False(File.Exists(leasePath));
+        Assert.False(File.Exists(paths[0]));
     }
 
     [Fact]

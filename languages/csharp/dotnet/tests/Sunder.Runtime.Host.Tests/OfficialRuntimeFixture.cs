@@ -116,7 +116,8 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     internal PreparedRuntimePackage CreatePackage(
         ExecutionRuntimeReceiptV1 receipt,
         string packageId,
-        string mode)
+        string mode,
+        bool requestInstalledNode = false)
     {
         var isDotNet = receipt.Identity.SourceId == ConfiguredOfficialSourceId.DotNet;
         var requirement = RequirementFor(receipt.Identity.RuntimeId, receipt.Identity.ModuleAbi);
@@ -158,6 +159,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             [
                 "core.v1",
                 "execution-runtime.v1",
+                .. requestInstalledNode ? new[] { Sunder.Sdk.Compatibility.SunderSdkCapabilities.InstalledNodeLauncherV1 } : Array.Empty<string>(),
                 "rpc.v1",
                 "worker-protocol.v2",
             ],

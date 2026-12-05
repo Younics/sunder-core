@@ -151,6 +151,53 @@ public sealed partial class OfficialProcessRuntimeTests(
 
     [Fact]
     [Trait("Category", "CurrentRidExecutionRuntime")]
+    [Trait("Capability", "Process")]
+    public async Task InstalledNodeLauncher_DotNetWorkerRunsExactRetainedNodeAndNeedsNoNodeInstall()
+    {
+        // This fixture starts with only .NET regardless of which official-runtime tests ran first.
+        var store = new OfficialRuntimeFixture();
+        await store.InitializeAsync();
+        try
+        {
+            var dotnet = await store.EnsureDotNetAsync();
+            var package = store.CreatePackage(dotnet, "official.node.child", "v2-installed-node", requestInstalledNode: true);
+            async Task CheckAsync(ExecutionRuntimeReceiptV1? expected)
+            {
+                var activated = await store.CreateWorkerAsync(package);
+                await using var worker = activated.Worker;
+                await ActivateAsync(activated);
+                using var status = await WaitForWorkerStatusAsync(worker, "v2-installed-node.json");
+                Assert.Equal(expected is null ? null : store.GetLauncherPath(expected), status.RootElement.GetProperty("executable").GetString());
+                Assert.Equal(expected is null ? null : "v" + expected.Identity.VendorVersion, status.RootElement.GetProperty("version").GetString());
+                var leases = await store.ReadLeasesAsync();
+                Assert.Equal(dotnet.ContentIdentity, Assert.Single(leases, lease => lease.IsAttached).ContentIdentity);
+                if (expected is null) Assert.Single(leases);
+                else
+                {
+                    var pin = Assert.Single(leases, lease => !lease.IsAttached);
+                    Assert.Equal(expected.ContentIdentity, pin.ContentIdentity);
+                    Assert.Equal(activated.ActivationId, pin.ActivationId);
+                    await store.Store.CollectGarbageAsync(TimeSpan.Zero);
+                    await store.Store.CollectGarbageAsync(TimeSpan.Zero);
+                    Assert.True(File.Exists(store.GetLauncherPath(expected)));
+                }
+            }
+            await CheckAsync(null);
+            var node = await store.EnsureNodeAsync();
+            await CheckAsync(node);
+            Assert.Empty(await store.ReadLeasesAsync());
+            await store.Store.CollectGarbageAsync(TimeSpan.Zero);
+            await store.Store.CollectGarbageAsync(TimeSpan.Zero);
+            Assert.False(Directory.Exists(store.GetRuntimeRoot(node)));
+        }
+        finally
+        {
+            await store.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "CurrentRidExecutionRuntime")]
     public async Task OfficialStore_IsolatesVersionsAndAlternateRidWhileLaunchingOnlyCurrentRid()
     {
         var dotNet = await fixture.EnsureDotNetAsync();
