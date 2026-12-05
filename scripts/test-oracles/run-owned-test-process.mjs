@@ -153,17 +153,18 @@ export async function cleanupUnixProcessGroup(processGroupId, {
   platform = process.platform,
   signalGroup = (group) => process.kill(-group, "SIGKILL"),
   listProcesses = async () => (await executeFile("ps", ["-axo", "pid=,pgid=,stat="], { timeout: 2_000, killSignal: "SIGKILL" })).stdout,
+  now = () => performance.now(),
 } = {}) {
   if (!Number.isSafeInteger(processGroupId) || processGroupId <= 1) throw new Error("Invalid owned process group.");
   let signalError = null;
   try { signalGroup(processGroupId); }
   catch (failure) {
-    // XNU may return EPERM when only unreaped zombies remain. The error is
-    // never proof of exit: require the same independent liveness check below.
+    // macOS can return EPERM while a member is exiting or awaiting reap.
+    // Observe the group until cleanup is proven; do not signal it again.
     if (failure.code !== "ESRCH" && !(platform === "darwin" && failure.code === "EPERM")) throw failure;
     signalError = failure;
   }
-  const deadline = performance.now() + 10_000;
+  const deadline = now() + 10_000;
   let members = [];
   do {
     const snapshot = await listProcesses();
@@ -181,12 +182,12 @@ export async function cleanupUnixProcessGroup(processGroupId, {
       return { processGroupId, cleanupComplete: true,
         signalError: signalError && { code: signalError.code, message: signalError.message }, members };
     }
-    if (signalError?.code === "EPERM") {
-      signalError.message += `; owned group ${processGroupId} still has live members: ${JSON.stringify(members)}`;
-      throw signalError;
-    }
     await delay(50);
-  } while (performance.now() < deadline);
+  } while (now() < deadline);
+  if (signalError?.code === "EPERM") {
+    signalError.message += `; owned group ${processGroupId} still has live members: ${JSON.stringify(members)}`;
+    throw signalError;
+  }
   return { processGroupId, cleanupComplete: false,
     signalError: signalError && { code: signalError.code, message: signalError.message }, members };
 }
