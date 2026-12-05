@@ -19,6 +19,14 @@
     <ProjectReference Include="..\..\libraries\Sunder.Registry.Contracts\Sunder.Registry.Contracts.csproj" />
   </ItemGroup>
 
+  <!-- A normal build and the Supervisor's versioned publish can share build
+       outputs. Regenerate the dependency manifest when the assembly version changes. -->
+  <Target Name="TrackRuntimeVersionForDependencyFile" BeforeTargets="GenerateBuildDependencyFile" DependsOnTargets="GenerateAssemblyInfo">
+    <PropertyGroup>
+      <MSBuildAllProjects>$(MSBuildAllProjects);$(GeneratedAssemblyInfoFile)</MSBuildAllProjects>
+    </PropertyGroup>
+  </Target>
+
   <Target Name="GenerateCoreStackHostTransport" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences">
     <ItemGroup>
       <Compile Remove="@(_CoreStackHostCompile)" />

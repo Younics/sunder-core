@@ -111,10 +111,11 @@ def select(mode, scope):
             components = [component for component in native.PROJECTS if native.authored_version(component) !=
                           native.authored_version(component, source=base, allow_missing=True)]
             changed = c.command("git", "diff", "--name-only", base, source, cwd=ROOT).decode().splitlines()
-            # Changes to the native App harness need its owning checks even when
-            # no version changes. A PR/merge queue never selects a publication.
+            # App bundle and native harness changes need their owning checks even
+            # without a version change. A PR/merge queue never selects a publication.
             checks = {
-                "app": ("languages/csharp/dotnet/tests/Sunder.App.Integration.Tests/",),
+                "app": ("languages/csharp/dotnet/host/Sunder.App/Sunder.App.csproj",
+                        "languages/csharp/dotnet/tests/Sunder.App.Integration.Tests/"),
                 "host": ("languages/csharp/dotnet/host/Sunder.Runtime.Host/", "languages/csharp/dotnet/tests/Sunder.Runtime.Host.Tests/"),
             }
             scopes = [owner for owner, paths in checks.items() if any(path.startswith(paths) for path in changed)]

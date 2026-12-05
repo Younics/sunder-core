@@ -282,7 +282,10 @@ bytes and source; use a new authored version for changed payloads.
 App, CLI and Host author independent `<Version>` values in their respective
 `Sunder.App.csproj`, `Sunder.Cli.csproj` and `Sunder.Host.Supervisor.csproj` under
 `languages/csharp/dotnet/host/`. Selection reads one unconditional literal version;
-packaging verifies its evaluated Release value. The .NET SDK's implicit `1.0.0`
+packaging verifies its evaluated Release value. In an App image the bundled CLI
+keeps its CLI version, and the Supervisor and nested Runtime worker carry the
+Host version. Strict packaging checks both Host dependency manifests before signing.
+The .NET SDK's implicit `1.0.0`
 default is not a release version owner. The integrated-workflow cutover authored
 App `1.0.1`, Host `1.0.0` and CLI `1.0.0`; developer packages are versioned independently.
 

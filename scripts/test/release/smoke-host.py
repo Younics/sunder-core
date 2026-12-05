@@ -14,6 +14,7 @@ import uuid
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("directory", type=Path)
+parser.add_argument("--expected-version")
 args = parser.parse_args()
 binary = args.directory.resolve() / ("Sunder.Host.Supervisor.exe" if os.name == "nt" else "Sunder.Host.Supervisor")
 with tempfile.TemporaryDirectory(prefix="sunder-host-smoke-") as directory:
@@ -53,6 +54,11 @@ with tempfile.TemporaryDirectory(prefix="sunder-host-smoke-") as directory:
             handshake = request("/api/host/handshake")
             if not handshake.get("hostId") or not status.get("runtimeInstanceId"):
                 raise RuntimeError("Packaged Host did not establish both process identities")
+            if args.expected_version:
+                for response in (handshake, request("/api/handshake")):
+                    product = response["product"]
+                    if product["informationalVersion"] != args.expected_version or product["productVersion"] != args.expected_version:
+                        raise RuntimeError(f"Expected {product['productName']} {args.expected_version}; got {product}")
             request("/api/host/v1/runtime/stop", dict(mutationId=str(uuid.uuid4()), expectedDeploymentGeneration=status["deploymentGeneration"]))
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:

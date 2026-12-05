@@ -22,7 +22,7 @@ if ($Component -eq 'host') {
     foreach ($file in @("Sunder.Host.Supervisor$suffix", "RuntimeHost/Sunder.Runtime.Host$suffix")) {
         if (-not (Test-Path -LiteralPath (Join-Path $output $file) -PathType Leaf)) { throw "Missing Host payload: $file" }
     }
-    python3 "$root/scripts/test/release/smoke-host.py" $output
+    python3 "$root/scripts/test/release/smoke-host.py" $output --expected-version $Version
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } else {
     $binary = Join-Path $output "sunder$suffix"

@@ -11,6 +11,10 @@ case "$(uname -s)" in
     git diff --exit-code -- ':(glob)languages/csharp/dotnet/**/packages.lock.json'
     test -f "$work/velopack/stable/$1/Sunder-app-$1-stable.AppImage"
     test -f "$work/velopack/stable/$1/Sunder-$version-app-$1-stable-full.nupkg"
+    host_version="$(dotnet msbuild languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj -getProperty:Version)"
+    python3 -B scripts/test/release/smoke-host.py "$work/publish/sunder/$1/RuntimeHost" --expected-version "$host_version"
+    cli_version="$(dotnet msbuild languages/csharp/dotnet/host/Sunder.Cli/Sunder.Cli.csproj -getProperty:Version)"
+    "$work/publish/sunder/$1/Cli/sunder" version --json | jq -e --arg version "$cli_version" '.success and .data.version == $version'
     ;;
   Darwin)
     swiftc -typecheck scripts/release/macos/render-sunder-dmg-background.swift

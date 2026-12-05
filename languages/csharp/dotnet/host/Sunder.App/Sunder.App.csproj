@@ -49,6 +49,9 @@
     <ProjectReference Include="..\..\packages\Sunder.Sdk.Stacks\Sunder.Sdk.Stacks.csproj" />
     <ProjectReference Include="..\..\libraries\Sunder.Package.Format\Sunder.Package.Format.csproj" />
     <ProjectReference Include="..\..\libraries\Sunder.Registry.Contracts\Sunder.Registry.Contracts.csproj" />
+    <!-- A release override stamps the desktop App. Its references keep their own
+         versions, including libraries shared with the bundled Host and CLI. -->
+    <ProjectReference Update="@(ProjectReference)" GlobalPropertiesToRemove="%(ProjectReference.GlobalPropertiesToRemove);Version;InformationalVersion" />
   </ItemGroup>
 
   <ItemGroup>
@@ -121,8 +124,8 @@
           Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="..\Sunder.Host.Supervisor\Sunder.Host.Supervisor.csproj"
              Targets="Publish"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);Version=$(Version);InformationalVersion=$(InformationalVersion);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishDir=$(PublishDir)RuntimeHost\"
-             RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath" />
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishDir=$(PublishDir)RuntimeHost\"
+             RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath;Version;InformationalVersion" />
   </Target>
 
   <Target Name="BundleCliForPublish"
@@ -135,7 +138,7 @@
 
     <MSBuild Projects="..\Sunder.Cli\Sunder.Cli.csproj"
              Targets="Publish"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);Version=$(Version);InformationalVersion=$(InformationalVersion);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishSingleFile=$(BundledCliPublishSingleFile);PublishTrimmed=false;PublishDir=$(PublishDir)Cli\"
-             RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath" />
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishSingleFile=$(BundledCliPublishSingleFile);PublishTrimmed=false;PublishDir=$(PublishDir)Cli\"
+             RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath;Version;InformationalVersion" />
   </Target>
 </Project>
