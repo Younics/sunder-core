@@ -83,6 +83,28 @@ class NativeSelectionTests(unittest.TestCase):
                     evaluate.return_value = b"2.0.0\n"
                     with self.assertRaisesRegex(ValueError, "Evaluated"): native.authored_version(component, root, evaluate=True)
 
+    def test_bundled_runtime_dependency_manifest_must_match_its_supervisor(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(native, "authored_version", return_value="1.2.3"):
+            root = Path(temporary)
+            host = root / "RuntimeHost"
+            worker = host / "RuntimeHost"
+            worker.mkdir(parents=True)
+            target = ".NETCoreApp,Version=v10.0/linux-arm64"
+
+            def write_deps(folder, name, version):
+                libraries = {f"{name}/{version}": {}}
+                (folder / f"{name}.deps.json").write_text(json.dumps(
+                    dict(runtimeTarget=dict(name=target), targets={target: libraries}, libraries=libraries)))
+
+            write_deps(host, "Sunder.Host.Supervisor", "1.2.3")
+            write_deps(worker, "Sunder.Runtime.Host", "1.0.0")
+            with self.assertRaisesRegex(ValueError, "expected Sunder.Runtime.Host/1.2.3"):
+                native.check_bundled_host(root, "linux-arm64")
+            write_deps(worker, "Sunder.Runtime.Host", "1.2.3")
+            native.check_bundled_host(root, "linux-arm64")
+            with self.assertRaisesRegex(ValueError, "expected linux-x64"):
+                native.check_bundled_host(root, "linux-x64")
+
     def test_semver_channels_and_maintenance_releases_preserve_latest(self):
         for version, versions, newer, latest in (
             ("1.0.0", ["0.9.1"], True, True), ("1.0.0", ["1.0.0"], False, True),

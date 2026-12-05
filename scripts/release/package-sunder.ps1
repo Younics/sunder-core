@@ -250,6 +250,10 @@ foreach ($requiredBundledFile in $requiredBundledFiles) {
         throw "The App publish is missing bundled payload '$requiredBundledFile'."
     }
 }
+if ($StrictRelease) {
+    python3 -B "$PSScriptRoot/native_release.py" check-bundled-host --directory $publishDir --rid $Runtime
+    if ($LASTEXITCODE -ne 0) { throw "Bundled Host version check failed for $Runtime." }
+}
 
 $packArgs = @(
     "pack",

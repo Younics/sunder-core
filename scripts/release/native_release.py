@@ -46,6 +46,19 @@ def authored_version(component, root=ROOT, *, source=None, evaluate=False, allow
     return version
 
 
+def check_bundled_host(directory, rid):
+    version = authored_version("host")
+    supervisor = directory / "RuntimeHost"
+    for name, folder in (("Sunder.Host.Supervisor", supervisor), ("Sunder.Runtime.Host", supervisor / "RuntimeHost")):
+        deps = c.decode(c.read(folder / f"{name}.deps.json"))
+        target = deps["runtimeTarget"]["name"]
+        c.require(target.endswith("/" + rid), f"Bundled {name} targets {target}; expected {rid}")
+        expected = f"{name}/{version}"
+        actual = [key for key in deps["libraries"] if key.startswith(name + "/")]
+        c.require(actual == [expected] and expected in deps["targets"][target],
+                  f"Bundled {name} on {rid}: expected {expected}, found {actual}")
+
+
 def history(component, version, releases):
     current = metadata.version_key(version)
     published = []
@@ -238,11 +251,16 @@ def download(component, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("reserve", "retained", "check", "download"))
+    parser.add_argument("action", choices=("reserve", "retained", "check", "download", "check-bundled-host"))
     parser.add_argument("component", choices=tuple(PROJECTS), nargs="?")
     parser.add_argument("--rid", choices=assets.RIDS)
     parser.add_argument("--directory", type=Path)
     args = parser.parse_args()
+    if args.action == "check-bundled-host":
+        if args.component or not args.rid or not args.directory:
+            parser.error("check-bundled-host requires --directory and --rid")
+        check_bundled_host(args.directory, args.rid)
+        return
     if args.component is None:
         if args.action != "reserve": parser.error("This action requires a component")
         for component in PROJECTS:

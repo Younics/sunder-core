@@ -502,6 +502,9 @@ for required_bundled_file in "${required_bundled_files[@]}"; do
     exit 1
   }
 done
+if [[ "$strict_release" == "true" ]]; then
+  python3 -B "$script_dir/native_release.py" check-bundled-host --directory "$publish_dir" --rid "$runtime"
+fi
 
 pack_args=(pack \
   --packId Sunder \

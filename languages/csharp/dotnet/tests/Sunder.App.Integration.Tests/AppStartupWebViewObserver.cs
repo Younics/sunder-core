@@ -406,21 +406,14 @@ internal static class StartupHook
 
     private static async Task<IAppWebView> PageAsync(MainWindow window, CancellationToken token)
     {
-        IAppWebView? browser = null;
-        await UntilAsync(() => (browser = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().FirstOrDefault()?.Browser)?.CanCapture == true, token);
-        while (true)
-        {
-            try
-            {
-                if (await browser!.InvokeScriptAsync("globalThis.startupReady ? 'ready' : 'loading'").WaitAsync(token) is "ready" or "\"ready\"")
-                    return browser;
-            }
-            catch (Exception error) when (OperatingSystem.IsMacOS() && error.Message.Contains("unsupported type", StringComparison.Ordinal))
-            {
-                // WKWebView can expose its native surface before its first document commits.
-            }
-            await Task.Delay(25, token);
-        }
+        AppWebPackageViewControl? view = null;
+        // The native surface can be visible before navigation to the package document completes.
+        await UntilAsync(() => (view = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().FirstOrDefault())
+            is { CanCapture: true, Bridge.CurrentDevelopmentDocument: not null }, token);
+        var browser = view!.Browser;
+        Require(await browser.InvokeScriptAsync("globalThis.startupReady === true").WaitAsync(token) == "true",
+            "The startup fixture did not run its page script.");
+        return browser;
     }
 
     private static async Task UntilAsync(Func<bool> ready, CancellationToken token,

@@ -163,6 +163,7 @@ class ReleaseSelectionTests(unittest.TestCase):
 
     def test_unchanged_version_runtime_or_app_fixture_pr_runs_owning_checks_without_selecting_publication(self):
         cases = (("app", "tests/Sunder.App.Integration.Tests/SharedBrowserProcessProbe.cs"),
+                 ("app", "host/Sunder.App/Sunder.App.csproj"),
                  ("host", "host/Sunder.Runtime.Host/Services/AppProcessPolicySessions.cs"),
                  ("host", "tests/Sunder.Runtime.Host.Tests/AppProcessPolicySessionsTests.cs"))
         for event, owner, relative in ((event, owner, path) for event in ("pull_request", "merge_group") for owner, path in cases):

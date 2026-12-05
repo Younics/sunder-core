@@ -994,9 +994,20 @@ public sealed partial class ProcessRuntimeWorkerTests
         var activation = await fixture.PublishBrokerSessionAsync();
         var failure = await Assert.ThrowsAsync<SunderRpcException>(() => activation.Client.InvokeAsync(
             activation.Endpoint, "messages", "send", JsonSerializer.SerializeToElement(new { message = "overloaded" })).AsTask());
-        Assert.Equal(SunderRpcErrorKind.ProviderFaulted, failure.Error.Kind);
+
+        var fault = await Assert.ThrowsAsync<SunderWorkerProtocolException>(() =>
+            fixture.Worker.GenerationCompletion.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("Worker envelope type contains unsupported property 'forbidden'.", fault.Message);
+
+        // The nested call can retire the same provider before the outer call observes the fault.
+        Assert.Contains((failure.Error.Kind, failure.Error.Code), new[]
+        {
+            (SunderRpcErrorKind.ProviderFaulted, "rpc.provider.handler-fault"),
+            (SunderRpcErrorKind.StaleEndpoint, "rpc.endpoint.stale"),
+        });
+        Assert.Equal(SunderRpcDispatchState.PossiblyDispatched, failure.Error.DispatchState);
+        Assert.Equal(SunderRpcRetrySafety.Unsafe, failure.Error.RetrySafety);
         Assert.Empty(fixture.Catalog.GetSnapshot().Providers);
-        await Assert.ThrowsAnyAsync<Exception>(() => fixture.Worker.GenerationCompletion.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]

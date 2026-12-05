@@ -82,23 +82,24 @@ internal sealed class AppWebBridge : IAsyncDisposable
         }
     }
 
-    internal string CaptureDevelopmentDocument()
+    internal string? CurrentDevelopmentDocument
     {
-        lock (_gate)
+        get
         {
-            if (Volatile.Read(ref _disposed) != 0 || !_trustedNavigation || _currentUri is null)
-                throw new InvalidOperationException("The owned package browser has no current trusted document.");
-            return _nonce;
+            lock (_gate)
+            {
+                return Volatile.Read(ref _disposed) == 0 && _trustedNavigation && _currentUri is not null ? _nonce : null;
+            }
         }
     }
 
+    internal string CaptureDevelopmentDocument() => CurrentDevelopmentDocument
+        ?? throw new InvalidOperationException("The owned package browser has no current trusted document.");
+
     internal void RequireDevelopmentDocument(string identity)
     {
-        lock (_gate)
-        {
-            if (Volatile.Read(ref _disposed) != 0 || !_trustedNavigation || _currentUri is null || _nonce != identity)
-                throw new InvalidOperationException("The original package browser document retired. Inspect again; never replay an old input against a new document.");
-        }
+        if (CurrentDevelopmentDocument is not { } current || current != identity)
+            throw new InvalidOperationException("The original package browser document retired. Inspect again; never replay an old input against a new document.");
     }
 
     public Task NavigationStartingAsync() => RunOwnedAsync(NavigationStartingCoreAsync);

@@ -398,7 +398,7 @@ public sealed class RuntimeArchitectureRatchetTests
 
     [Fact]
     [Trait("Component", "App")]
-    public void ReleasePublishes_UseOneCanonicalInformationalVersionAcrossBundledProcesses()
+    public void ReleasePublishes_OmitSourceRevisionFromComponentVersions()
     {
         var root = LocateRepositoryRoot();
         var appProject = File.ReadAllText(Path.Combine(

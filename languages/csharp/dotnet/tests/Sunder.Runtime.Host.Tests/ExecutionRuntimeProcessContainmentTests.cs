@@ -146,6 +146,13 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         }
     }
 
+    [UnixFact]
+    public void UnixProcessGroupLookup_DoesNotCountPidZeroAsTheCaller()
+    {
+        Assert.True(UnixProcessGroups.GetProcessGroupId(Environment.ProcessId) > 0);
+        Assert.Equal(-1, UnixProcessGroups.GetProcessGroupId(0));
+    }
+
     [UnixTheory]
     [Trait("Capability", "Process")]
     [InlineData(1, true)]  // Darwin EPERM as the last verified member exits

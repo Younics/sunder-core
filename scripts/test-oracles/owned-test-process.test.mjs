@@ -43,12 +43,29 @@ test("macOS group permission errors require independent empty or zombie-only liv
   }
 });
 
+test("macOS cleanup waits for a member reported as exiting after EPERM", async () => {
+  const snapshots = ["3483 3478 ?<E\n100 100 R\n", "3483 3478 Z\n100 100 R\n"];
+  const signals = [];
+  const result = await cleanupUnixProcessGroup(3478, {
+    platform: "darwin",
+    signalGroup: (group) => { signals.push(group); throw Object.assign(new Error("kill EPERM"), { code: "EPERM" }); },
+    listProcesses: async () => snapshots.shift(),
+  });
+  assert.deepEqual(signals, [3478]);
+  assert.equal(snapshots.length, 0);
+  assert.equal(result.cleanupComplete, true);
+  assert.equal(result.signalError.code, "EPERM");
+  assert.deepEqual(result.members, [{ pid: 3483, group: 3478, state: "Z" }]);
+});
+
 test("Unix cleanup keeps permission failures with live members and rejects unproven snapshots", async () => {
-  for (const snapshot of ["2499 2498 S\n", "2499 2498 Z\n2500 2498 R+\n", "", "2499 2498\n", "unreadable\n"]) {
+  for (const snapshot of ["2499 2498 S\n", "2499 2498 ?<E\n", "2499 2498 Z\n2500 2498 R+\n", "", "2499 2498\n", "unreadable\n"]) {
+    let elapsed = 0;
     await assert.rejects(cleanupUnixProcessGroup(2498, {
       platform: "darwin",
       signalGroup: () => { throw Object.assign(new Error("kill EPERM"), { code: "EPERM" }); },
-      listProcesses: async () => snapshot,
+      now: () => elapsed,
+      listProcesses: async () => { elapsed += 10_000; return snapshot; },
     }), (error) => error.code === "EPERM" || /process snapshot/u.test(error.message));
   }
   await assert.rejects(cleanupUnixProcessGroup(2498, {
