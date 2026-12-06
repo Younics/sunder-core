@@ -15,6 +15,109 @@ namespace Sunder.App.Integration.Tests;
 public sealed class RegistryCombinedApprovalTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueuedReviewedUpdatesCommitInOrderAndFulfilledBulkRootsOnlyNeedReviewForChangedTracking(bool pinFirst)
+    {
+        const string origin = "https://registry.example/";
+        const string version = "1.0.1";
+        await using var fixture = await ManagementFixture.CreateAsync(timeProvider: TimeProvider.System);
+        var runtime = await fixture.EnsureAndBindPackageAsync("queue.first");
+        await fixture.AddBoundPackageAsync("queue.second", runtime);
+        await fixture.AddBoundPackageAsync("queue.pin", runtime);
+        var catalog = (await fixture.InstalledPackages.ListAsync()).Select(package => package with { Provenance = package.PackageId == "queue.pin"
+            ? new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion, origin, package.PackageId,
+                RequestedVersion: package.Version, SourceIdentity: package.ContentIdentity)
+            : new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag, origin, package.PackageId,
+                RequestedTag: "stable", VersionRange: ">=1.0.0 <2.0.0", SourceIdentity: package.ContentIdentity) }).ToArray();
+        await fixture.InstalledPackages.WriteAsync(catalog);
+        var roots = catalog.Where(package => package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag).ToArray();
+        var registry = fixture.Provider.GetRequiredService<PackagePolicyHandler>();
+        var first = await ConfigureReviewedPackageAsync(fixture, registry, roots[0], origin, version, new('e', 64));
+        var second = await ConfigureReviewedPackageAsync(fixture, registry, roots[1], origin, version, new('f', 64));
+        registry.Artifacts = first.ContentByUrl.Concat(second.ContentByUrl).ToDictionary();
+        var authority = new Uri(origin).GetLeftPart(UriPartial.Authority);
+        registry.PlansByOrigin[authority] = registry.PlansByOrigin[authority] with { Items = [first.PlanItem, second.PlanItem] };
+        registry.ResolveSelection = (selection, publication) => publication with { Items = selection.Packages.Select(root =>
+        {
+            var item = publication.Items.Single(candidate => candidate.PackageId == root.PackageId);
+            var installed = selection.InstalledPackages.Single(package => package.PackageId == root.PackageId);
+            return installed.Version == item.Version
+                ? item with { CurrentVersion = item.Version, Artifacts = [], ActionKind = RegistryPackageActionKinds.Keep } : item;
+        }).ToArray() };
+
+        await using var app = await StartOfficialAdoptionHttpAsync(fixture);
+        using var transport = new RuntimeClientTransport(() => new RuntimeConnectionInfo(new Uri(Assert.Single(app.Urls)), "management-test-token"));
+        using var client = new RuntimeApiClient(transport);
+        using var marketplace = new RegistryApiClient(new Uri(origin));
+        await using var queue = new BackgroundTaskQueueService(maxParallelism: 1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.Enqueue(new("Earlier job", PackageOperationService.PackageStoreGroupKey, BackgroundTaskIndicator.Packages,
+            BackgroundTaskConcurrencyMode.SequentialWithinGroup, true, context => release.Task.WaitAsync(context.CancellationToken)));
+        var prompts = 0;
+        using var service = new RegistryPackageInstallService((review, _) =>
+        {
+            if (review.ChangesSinceApproval.Count != 0)
+            {
+                Assert.True(pinFirst);
+                Assert.Contains(review.ChangesSinceApproval, change => change.Contains(roots[0].PackageId) && change.Contains("pinned"));
+            }
+            Assert.NotNull(review.Plan.QueueReview);
+            Assert.DoesNotContain(review.Plan.Items, item => item.PackageId == "queue.pin");
+            prompts++;
+            return Task.FromResult(true);
+        }, queue);
+        var completions = new List<Task<PackageInstallationCompletion>>();
+        var applied = new List<RegistryPackageInstallExecutionResult>();
+        try
+        {
+            foreach (var id in roots.Select(root => (string?)root.PackageId).Append(null))
+            {
+                var prepared = pinFirst && id == roots[0].PackageId
+                    ? await service.PreparePackageAsync(id, version, null, false, false, marketplace, client, timeout.Token)
+                    : await service.PrepareUpdateAsync(id, client, timeout.Token, selectedVersion: id is null ? null : version);
+                Assert.NotNull(prepared);
+                var title = id ?? "Update All";
+                completions.Add(service.EnqueuePrepared(prepared, title,
+                    new(id, id is null ? PackageOperationKind.UpdateAll : PackageOperationKind.UpdateMarketplace, title), timeout.Token,
+                    () => ValueTask.CompletedTask, (_, result) => { applied.Add(result); return Task.CompletedTask; }).Completion);
+            }
+            Assert.Equal(3, prompts);
+            Assert.Equal(0, registry.Downloads);
+            release.SetResult();
+            Assert.All(await Task.WhenAll(completions).WaitAsync(timeout.Token), job => Assert.True(job.Success, job.Failure?.Message));
+            Assert.Equal(pinFirst ? 4 : 3, prompts);
+            Assert.Equal(roots.Select(root => root.PackageId), applied.Take(2).Select(result => Assert.Single(result.ImpactedPackageIds)));
+            Assert.Empty(applied[2].ImpactedPackageIds);
+            Assert.Equal((pinFirst ? roots.Skip(1) : roots).Select(package => package.PackageId), applied[2].PlanItems.Select(item => item.PackageId));
+            Assert.All(applied[2].PlanItems, item => Assert.Equal(RegistryPackageActionKinds.Keep, item.ActionKind));
+            Assert.Equal(registry.Artifacts.Count, registry.Downloads);
+            Assert.Single(registry.Discoveries);
+            var finalCatalog = await fixture.InstalledPackages.ListAsync();
+            foreach (var root in roots)
+            {
+                var installed = finalCatalog.Single(package => package.PackageId == root.PackageId);
+                Assert.Equal(version, installed.Version);
+                if (pinFirst && root == roots[0])
+                    Assert.Equal((InstalledPackageVersionPolicy.ExplicitVersion, version), (installed.Provenance.VersionPolicy, installed.Provenance.RequestedVersion));
+                else
+                    Assert.Equal(("stable", root.Provenance.VersionRange), (installed.Provenance.RequestedTag, installed.Provenance.VersionRange));
+            }
+            var pin = catalog.Single(package => package.PackageId == "queue.pin");
+            Assert.Equal(pin.Provenance, finalCatalog.Single(package => package.PackageId == pin.PackageId).Provenance);
+        }
+        finally
+        {
+            timeout.Cancel();
+            release.TrySetResult();
+            await Task.WhenAll(completions).WaitAsync(TimeSpan.FromSeconds(10));
+            await fixture.PackageLifecycle.ShutdownAsync(fixture.Provider.GetRequiredService<PackageSessionLifecycleService>());
+            await app.StopAsync();
+        }
+    }
+
+    [Theory]
     [InlineData("update-one", false)]
     [InlineData("update-one", true)]
     [InlineData("update-all", false)]

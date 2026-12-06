@@ -87,11 +87,13 @@ internal sealed class PackageRuntimePrerequisiteService(
 
     internal async Task<RuntimePackageRuntimePrerequisitePlan> InspectRegistryAsync(
         IReadOnlyList<RegistryPackagePlanResolution> contexts, CancellationToken token,
-        IReadOnlyList<InstalledPackageRecord>? sourceAdoptions = null)
+        IReadOnlyList<InstalledPackageRecord>? sourceAdoptions = null,
+        IReadOnlyDictionary<string, InstalledPackageRecord>? catalog = null, Dictionary<string, string>? reviewedAcquisitions = null)
     {
         var requirements = new List<RuntimePackageRuntimePrerequisite>();
         var sources = new List<object>();
-        var kept = contexts.Any(context => context.Plan.Items.Any(item => item.ActionKind == RegistryPackageActionKinds.Keep))
+        var kept = catalog;
+        kept ??= contexts.Any(context => context.Plan.Items.Any(item => item.ActionKind == RegistryPackageActionKinds.Keep))
             ? (await installed.ListAsync(token)).ToDictionary(package => package.PackageId, StringComparer.Ordinal) : null;
         foreach (var context in contexts.OrderBy(value => value.Origin.AbsoluteUri, StringComparer.Ordinal))
         foreach (var item in context.Plan.Items.OrderBy(value => value.PackageId, StringComparer.Ordinal))
@@ -103,7 +105,8 @@ internal sealed class PackageRuntimePrerequisiteService(
                 if (!kept!.TryGetValue(item.PackageId, out existing) || existing.Version != item.Version
                     || InstalledPackagePolicyRecord.Subject(existing).PackageContentIdentity != item.PackageContentIdentity) throw Stale();
                 var validated = await InstalledPackageProjection.ValidateAsync(existing, token);
-                if (!validated.Success || validated.ContentIndex is null || validated.Manifest is null) throw Stale();
+                if (!validated.Success || validated.ContentIndex is null || validated.Manifest is null)
+                    throw new InvalidDataException($"Installed projection or manifest verification failed for '{item.PackageId}' {existing.Version}.");
                 acquisition = new(existing.Provenance.RegistryOrigin, existing.Provenance.ProjectionFingerprint,
                     PackageSensitiveCapabilityPolicy.GetManifestSha256(validated.ContentIndex),
                     InstalledPackageProjection.Keys(existing) ?? SunderPackageTargetResolver.EnumerateTargets(validated.Manifest),
@@ -121,7 +124,9 @@ internal sealed class PackageRuntimePrerequisiteService(
                     keys, capabilities);
             }
             acquisition = acquisition with { Targets = acquisition.Targets.OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal).ToArray() };
-            sources.Add(new { Origin = context.Origin.AbsoluteUri, Rid, item.PackageId, item.Version, item.PackageContentIdentity, item.Targets, acquisition });
+            var source = new { Origin = context.Origin.AbsoluteUri, Rid, item.PackageId, item.Version, item.PackageContentIdentity, item.Targets, acquisition };
+            sources.Add(source);
+            reviewedAcquisitions?.Add(item.PackageId, Hash(source));
             foreach (var target in item.Targets.Where(target => target.ExecutionRuntime is not null && target.Rid == Rid
                          && acquisition.Targets.Contains(new(target.Role, target.Rid))))
             {

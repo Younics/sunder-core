@@ -35,6 +35,13 @@
                   HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="14">
         <TextBlock Classes="page-title" Text="{Binding ReviewTitle}" TextWrapping="Wrap" />
+        <ItemsControl ItemsSource="{Binding ChangesSinceApproval}" IsVisible="{Binding !InitialReview}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Margin="0,0,0,6" Text="{Binding}" TextWrapping="Wrap" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <StackPanel Spacing="8" IsVisible="{Binding HasRegistryPlans}">
           <TextBlock Classes="section-label" Text="Source" />
           <ItemsControl ItemsSource="{Binding RegistryPlans}">
@@ -161,7 +168,7 @@
     <Border Grid.Row="2" Classes="window-footer">
       <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="4">
         <Button Classes="secondary-action" Content="Cancel" Click="CancelButton_OnClick" />
-        <Button Classes="primary-action" Content="Approve &amp; Install" Click="ApproveButton_OnClick" />
+        <Button Classes="primary-action" Content="{Binding ApproveText}" Click="ApproveButton_OnClick" />
       </WrapPanel>
     </Border>
   </Grid>

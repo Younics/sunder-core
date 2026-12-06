@@ -95,4 +95,87 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         Assert.True(PackageStorePolicy.CatalogBindingsEqual([package], await fixture.InstalledPackages.ListAsync()));
     }
 
+    [Fact]
+    public async Task QueuedInstallReviewSeparatesReplacingAPinAndDisablingItsConsumerFromAcquisition()
+    {
+        const string origin = "https://registry.example/";
+        await using var fixture = await ManagementFixture.CreateAsync();
+        await fixture.EnsureAndBindPackageAsync("queue.owner");
+        var owner = Assert.Single(await fixture.InstalledPackages.ListAsync());
+        owner = owner with { Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag,
+            origin, owner.PackageId, RequestedTag: "stable", SourceIdentity: owner.ContentIdentity) };
+        await fixture.InstalledPackages.WriteAsync([owner]);
+        var registry = fixture.Provider.GetRequiredService<PackagePolicyHandler>();
+        await ConfigureReviewedPackageAsync(fixture, registry, owner, origin, "1.0.1", new('e', 64));
+        var changes = fixture.Provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+        var request = new RuntimeRegistryPackageBatchRequest(origin, [new(owner.PackageId, null, [], "stable")])
+            { IncludeQueueReview = true, ReviewDependents = true };
+        var initial = await changes.ResolveAsync(request, default);
+        Assert.True(initial.Success, string.Join("; ", initial.Errors));
+
+        const string id = "queue.consumer";
+        var path = fixture.Paths.GetInstalledPackagePath(id, "1.0.0");
+        InstalledPackageDependencyRecord[] requiresOwner = [new(owner.PackageId, owner.Version)];
+        CanonicalPackageTestBuilder.WriteExplodedPackage(path, id, "1.0.0", typeof(ManagementFixture).Assembly.Location,
+            roles: ["app"], dependencies: requiresOwner);
+        var consumer = CanonicalPackageTestBuilder.CreateInstalledRecord(path, id, "1.0.0", dependencies: requiresOwner);
+        InstalledPackageRecord Pin(InstalledPackageRecord package) => package with
+        {
+            Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
+                origin, package.PackageId, RequestedVersion: package.Version, SourceIdentity: package.ContentIdentity),
+        };
+        consumer = Pin(consumer);
+        await fixture.InstalledPackages.WriteAsync([Pin(owner), consumer]);
+        registry.ResolveSelection = (_, plan) => plan with { DependentChanges = [
+            new(InstalledPackagePolicyRecord.Subject(consumer), owner.PackageId, RegistryDependentChange.Suspend)] };
+
+        var rechecked = await changes.ResolveAsync(request, default);
+        Assert.True(rechecked.Success, string.Join("; ", rechecked.Errors));
+        Assert.NotEqual(initial.ResolutionFingerprint, rechecked.ResolutionFingerprint);
+        Assert.Equal(initial.QueueReview!.Packages, rechecked.QueueReview!.Packages);
+        var effects = rechecked.QueueReview.Impacts.Except(initial.QueueReview.Impacts).ToArray();
+        Assert.Contains(effects, effect => effect.Description.Contains("change tracking from pin to 1.0.0 to follow stable"));
+        Assert.Contains(effects, effect => effect.Description.Contains("disable queue.consumer 1.0.0"));
+        Assert.Equal(0, registry.Downloads);
+        Assert.True((await fixture.InstalledPackages.GetAsync(id))!.IsEnabled);
+    }
+
+    [Theory]
+    [InlineData(false, RuntimeRegistryErrorCode.StalePlan)]
+    [InlineData(true, RuntimeRegistryErrorCode.Conflict)]
+    public async Task QueuedApprovalDoesNotCommitWhenAuthorityChangesAfterDownload(bool blocked, RuntimeRegistryErrorCode expected)
+    {
+        await using var fixture = await ManagementFixture.CreateAsync();
+        const string origin = "https://registry.example/";
+        await fixture.EnsureAndBindPackageAsync("queue.fenced");
+        var package = Assert.Single(await fixture.InstalledPackages.ListAsync());
+        package = package with { Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag,
+            origin, package.PackageId, RequestedTag: "stable", SourceIdentity: package.ContentIdentity) };
+        await fixture.InstalledPackages.WriteAsync([package]);
+        var registry = fixture.Provider.GetRequiredService<PackagePolicyHandler>();
+        await ConfigureReviewedPackageAsync(fixture, registry, package, origin, "1.0.1", new('e', 64));
+        var operations = fixture.Provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+        var request = new RuntimeRegistryUpdateRequest(PackageId: package.PackageId, DryRun: true)
+            { ReviewDependents = true, IncludeQueueReview = true };
+        var reviewed = await operations.UpdateAsync(request, default);
+        Assert.True(reviewed.Success, reviewed.Message);
+        Assert.True(Assert.Single(reviewed.QueueReview!.Packages).Requested);
+        registry.ResolveSelection = (_, plan) =>
+        {
+            if (registry.Downloads == 0) return plan;
+            if (!blocked) return plan with { ResolutionFingerprint = new('b', 64) };
+            registry.Deny = true;
+            return plan;
+        };
+        var rejected = await operations.UpdateAsync(request with { DryRun = false,
+            ExpectedPlans = reviewed.PlanExpectations, CapabilityConsents = reviewed.RequiredCapabilityConsents,
+            RuntimePrerequisiteExpectation = new(reviewed.RuntimePrerequisites!.SourceFingerprint, reviewed.RuntimePrerequisites.Rid) }, default);
+        Assert.False(rejected.Success);
+        Assert.True(registry.Downloads > 0);
+        Assert.Equal(expected, rejected.ErrorCode);
+        if (blocked) Assert.Contains(PackagePolicyErrorCodes.SecurityBlocked, rejected.Message);
+        Assert.False(rejected.RuntimeSessionApplied);
+        Assert.Empty(rejected.ImpactedPackageIds);
+        Assert.True(PackageStorePolicy.CatalogBindingsEqual([package], await fixture.InstalledPackages.ListAsync()));
+    }
 }

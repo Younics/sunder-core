@@ -353,6 +353,15 @@ Marketplace search and version details send the exact RID and the same complete 
 
 Local installed state, dependency planning and runtime readiness come from `Sunder.Runtime.Host`. Install, update and Stack preview continue to use the Host's own compatibility profile.
 
+You can approve several Marketplace installs or updates in succession. Each job checks
+its plan again before applying it. If an earlier job installed the exact approved
+package or dependency, the Host verifies and reuses it. Update All keeps the package
+selection you reviewed. A new version, permission, runtime download, tracking change
+or dependent impact opens a revised review showing what changed. Other approved
+jobs can finish while that review is open. A policy denial or failed file check
+stops the affected job and reports the reason. Older Hosts retain their original
+plan checks and can require a new review after the installed catalog changes.
+
 Choose **Install from Disk**, review the `.sunderpkg` and any required runtime download,
 then select **Trust and install this build**. Approval covers the exact package contents;
 a changed build needs fresh confirmation even at the same version. Once installed,

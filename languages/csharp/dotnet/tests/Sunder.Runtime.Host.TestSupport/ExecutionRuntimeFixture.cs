@@ -221,17 +221,19 @@ internal static partial class ExecutionRuntimeFixture
         internal bool Deny { get; set; }
         internal Sunder.Registry.Contracts.RegistryResolveInstallPlanResponse? Plan { get; set; }
         internal Dictionary<string, RegistryResolveInstallPlanResponse> PlansByOrigin { get; } = new(StringComparer.Ordinal);
+        internal Func<RegistryResolvePackageChangesRequest, RegistryResolveInstallPlanResponse, RegistryResolveInstallPlanResponse>? ResolveSelection { get; set; }
         internal IReadOnlyDictionary<string, byte[]> Artifacts { get; set; } = new Dictionary<string, byte[]>();
         internal List<Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest> PlansRequested { get; } = [];
         internal List<RegistryDiscoverPackageUpdatesRequest> Discoveries { get; } = [];
-        internal int Downloads { get; private set; }
+        private int _downloads;
+        internal int Downloads => Volatile.Read(ref _downloads);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var origin = request.RequestUri!.GetLeftPart(UriPartial.Authority);
             Assert.True(request.RequestUri.Host == "registry.example" || PlansByOrigin.ContainsKey(origin));
             if (request.Method == HttpMethod.Get && Artifacts.TryGetValue(request.RequestUri.AbsoluteUri, out var bytes))
             {
-                Downloads++;
+                Interlocked.Increment(ref _downloads);
                 return new(HttpStatusCode.OK) { RequestMessage = request, Content = new ByteArrayContent(bytes) };
             }
             if (request.RequestUri.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates)
@@ -250,8 +252,10 @@ internal static partial class ExecutionRuntimeFixture
             }
             if (request.RequestUri.AbsolutePath == Sunder.Registry.Contracts.RegistryApiRoutes.PackageResolvePackageChanges)
             {
-                PlansRequested.Add((await request.Content!.ReadFromJsonAsync<Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest>(token))!);
-                return new(HttpStatusCode.OK) { RequestMessage = request, Content = JsonContent.Create(PlansByOrigin.GetValueOrDefault(origin) ?? Plan!) };
+                var selection = (await request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>(token))!;
+                PlansRequested.Add(selection);
+                var plan = PlansByOrigin.GetValueOrDefault(origin) ?? Plan!;
+                return new(HttpStatusCode.OK) { RequestMessage = request, Content = JsonContent.Create(ResolveSelection?.Invoke(selection, plan) ?? plan) };
             }
             Assert.EndsWith("/policy/synchronize", request.RequestUri.AbsolutePath, StringComparison.Ordinal);
             var subjects = await request.Content!.ReadFromJsonAsync<Sunder.Registry.Contracts.RegistryPolicySynchronizationRequest>(token);

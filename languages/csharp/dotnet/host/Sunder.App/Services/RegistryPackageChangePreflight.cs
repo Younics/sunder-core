@@ -22,6 +22,7 @@ public sealed class RegistryPackageChangePreflight
     public IReadOnlyList<RegistryExecutionRuntimeDownload> ExecutionRuntimes { get; }
     public IReadOnlyList<RuntimeRegistryPackagePlanExpectation> ExpectedPlans { get; }
     public long PackageDownloadBytes { get; }
+    internal IReadOnlyList<string> ChangesSinceApproval { get; set; } = [];
     public long? SharedRuntimeDownloadBytes => ExecutionRuntimes.Any(item => !item.AlreadyInstalled && item.DownloadSize is null)
         ? null : ExecutionRuntimes.Where(item => !item.AlreadyInstalled).Sum(item => item.DownloadSize ?? 0);
     public long? TotalDownloadBytes => SharedRuntimeDownloadBytes is { } runtimes ? checked(PackageDownloadBytes + runtimes) : null;

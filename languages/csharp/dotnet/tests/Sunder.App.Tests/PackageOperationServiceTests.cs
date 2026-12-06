@@ -698,9 +698,15 @@ public sealed partial class PackageOperationServiceTests
     public async Task CancelAllAsync_DoesNotCancelNonPackageProcesses()
     {
         var queue = new BackgroundTaskQueueService(maxParallelism: 2);
+        var stageEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runtimeClient = new FakeRuntimeApiClient
         {
-            InstallDelay = TimeSpan.FromMinutes(1),
+            BeforeStage = async token =>
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                stageEntered.SetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, deadline.Token);
+            },
         };
         var notificationCenter = new NotificationCenterService(Path.Combine(CreateTempDirectory(), "notifications.json"));
         var service = CreateService(
@@ -723,7 +729,7 @@ public sealed partial class PackageOperationServiceTests
             }));
         await nonPackageStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var packageOperation = (await service.EnqueueLocalInstallAsync(LocalSelection(Path.Combine(CreateTempDirectory(), "agent.1.0.0.sunderpkg"))))!;
-        await WaitForConditionAsync(() => queue.GetTask(packageOperation.TaskId)?.State == BackgroundTaskState.Running);
+        await stageEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await service.CancelAllAsync();
 

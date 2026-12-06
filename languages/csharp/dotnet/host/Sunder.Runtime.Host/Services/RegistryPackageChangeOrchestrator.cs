@@ -35,31 +35,36 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         var materialized = EnsureProvenanceChangesAreMaterialized(
             new PackageExecutionRequest(request, NoSourceAdoptions, NoPrereleasePolicyOverrides),
             installed);
-        var resolution = await planResolver.ResolveAsync(materialized.Request, cancellationToken);
+        var resolution = await planResolver.ResolveAsync(materialized.Request, cancellationToken, installedRecords);
         var plan = RuntimeRegistryContractMapper.ToRuntime(resolution.Plan);
         if (!plan.Success)
         {
             return plan;
         }
-        if (request.ReviewDependents)
+        try
         {
-            try
+            ResolvedPackageExecution[] reviewed = [];
+            if (request.ReviewDependents)
             {
                 var provenance = BuildProvenanceByPackageId(resolution.Origin, request, NoSourceAdoptions, resolution.Plan.Items, installed);
-                BuildReviewedMetadata([new(materialized, resolution.Origin, resolution.Plan, provenance)], installed);
+                reviewed = [new(materialized, resolution.Origin, resolution.Plan, provenance)];
+                BuildReviewedMetadata(reviewed, installed);
             }
-            catch (InvalidDataException error)
+            Dictionary<string, string>? acquisitions = prerequisites is not null && reviewed.Length != 0 && request.IncludeQueueReview
+                ? new(StringComparer.Ordinal) : null;
+            var runtimePrerequisites = prerequisites is null ? null
+                : await prerequisites.InspectRegistryAsync([resolution], cancellationToken, catalog: installed, reviewedAcquisitions: acquisitions);
+            return plan with
             {
-                return plan with { Success = false, Errors = [error.Message] };
-            }
+                RuntimePrerequisites = runtimePrerequisites,
+                RequiredCapabilityConsents = PackageSensitiveCapabilityPolicy.GetRequiredConsents(plan.Items, installed),
+                QueueReview = acquisitions is null ? null : BuildQueueReview(reviewed, installed, acquisitions),
+            };
         }
-        return plan with
+        catch (InvalidDataException error)
         {
-            RuntimePrerequisites = prerequisites is null ? null : await prerequisites.InspectRegistryAsync([resolution], cancellationToken),
-            RequiredCapabilityConsents = PackageSensitiveCapabilityPolicy.GetRequiredConsents(
-                plan.Items,
-                installed),
-        };
+            return plan with { Success = false, Errors = [error.Message] };
+        }
     }
 
     public Task<RuntimeRegistryPackageChangeResult> InstallAsync(
@@ -89,16 +94,21 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         var installed = await installedPackageStore.ListAsync(cancellationToken);
         if (request.DiscoverUpdates && (!request.DryRun || request.PackageId is not null || request.PinUpdate is not null))
             return Failed("Update discovery requires a read-only catalog request.", RuntimeRegistryErrorCode.InvalidRequest);
+        var reviewedRoots = request.ReviewedRoots?.ToHashSet(StringComparer.Ordinal);
+        if (reviewedRoots is not null && (!request.ReviewDependents || request.DiscoverUpdates || request.PackageId is not null
+            || request.PinUpdate is not null || reviewedRoots.Count != request.ReviewedRoots!.Count
+            || !request.DryRun && reviewedRoots.Count != 0 && request.ExpectedPlans.Count == 0))
+            return Failed("Queued bulk updates require unique reviewed roots and a fresh plan before apply.", RuntimeRegistryErrorCode.InvalidRequest);
         if (request.DiscoverUpdates && installed.Count == 0)
             return new(true, RuntimeRegistryErrorCode.None, "No installed packages.", false, false, [], [], [], []) { UpdateObservations = [] };
         var selected = string.IsNullOrWhiteSpace(request.PackageId)
-            ? installed.ToArray()
+            ? installed.Where(package => reviewedRoots is null || reviewedRoots.Contains(package.PackageId)).ToArray()
             : installed.Where(package => string.Equals(
                     package.PackageId,
                     request.PackageId,
                     StringComparison.OrdinalIgnoreCase))
                 .ToArray();
-        if (selected.Length == 0)
+        if (selected.Length == 0 && reviewedRoots is null)
         {
             return Failed(
                 string.IsNullOrWhiteSpace(request.PackageId)
@@ -145,7 +155,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             skipped.Add(packageId);
             // Individual requests and legacy clients explain why a requested update
             // did not run. A reviewed bulk plan shows only effects of the transaction.
-            if (request.PackageId is not null || !request.ReviewDependents && !request.DiscoverUpdates)
+            if (request.PackageId is not null || reviewedRoots is not null || !request.ReviewDependents && !request.DiscoverUpdates)
                 warnings.Add(reason);
         }
         foreach (var package in selected)
@@ -204,7 +214,19 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 provenance.IncludePrerelease));
         }
 
-        if (request.PackageId is null && (request.ReviewDependents || request.DiscoverUpdates))
+        if (reviewedRoots is not null)
+        {
+            // Resolve exactly the roots approved by the user, including ones which now
+            // resolve to Keep. Discovery could silently drop those or add new work.
+            var eligible = groups.Values.SelectMany(group => group).Select(root => root.Change.PackageId);
+            var missing = reviewedRoots.Except(eligible, StringComparer.Ordinal).ToArray();
+            if (missing.Length != 0 && !(request.DryRun && request.IncludeQueueReview))
+                return Failed($"The following reviewed packages are no longer tracked for updates: {string.Join(", ", missing)}. Review their sources and pins.",
+                    RuntimeRegistryErrorCode.StalePlan);
+            foreach (var id in missing.Except(skipped, StringComparer.Ordinal).ToArray())
+                Skip(id, $"Previously reviewed package '{id}' is no longer installed.");
+        }
+        else if (request.PackageId is null && (request.ReviewDependents || request.DiscoverUpdates))
         {
             IReadOnlyList<RuntimePackageUpdateObservation> observations;
             try
@@ -269,6 +291,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 CommittedStamp = installedPackages.Stamp,
                 SkippedPackageIds = skipped,
                 RuntimePrerequisites = emptyPrerequisites,
+                QueueReview = request.IncludeQueueReview && request.DryRun ? new([], []) : null,
             };
         }
 
@@ -283,7 +306,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                         group.Key.Origin,
                         group.Value.Select(selection => selection.Change).ToArray(),
                         group.Key.IncludePrerelease,
-                        ExpectedResolutionFingerprint: expectedPlans.GetValueOrDefault(key)) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation, ReviewDependents = request.ReviewDependents },
+                        ExpectedResolutionFingerprint: expectedPlans.GetValueOrDefault(key))
+                    { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation, ReviewDependents = request.ReviewDependents, IncludeQueueReview = request.IncludeQueueReview },
                     NoSourceAdoptions,
                     group.Value.ToDictionary(
                         selection => selection.Change.PackageId,
@@ -413,11 +437,11 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 var resolution = await planResolver.ResolveForExecutionAsync(
                     materialized.Request,
                     expectedResolutionFingerprint,
-                    cancellationToken, updateTrackedTags: materialized.UpdateTrackedTags);
+                    cancellationToken, updateTrackedTags: materialized.UpdateTrackedTags, catalog: expectedCatalog);
                 if (!resolution.Plan.Success)
                 {
                     return expectedResolutionFingerprint is not null
-                        && resolution.Plan.Conflicts.Any(conflict => conflict.ErrorCode == PackagePolicyErrorCodes.PlanStale)
+                        && OnlyStaleConflict(resolution.Plan)
                         ? StalePreview(resolved, resolution.Plan)
                         : PlanFailed(resolved, resolution.Plan);
                 }
@@ -491,6 +515,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         var planExpectations = resolved.Select(static resolution => new RuntimeRegistryPackagePlanExpectation(
             resolution.Origin.AbsoluteUri, resolution.Execution.Request.IncludePrerelease,
             resolution.Plan.ResolutionFingerprint)).ToArray();
+        RuntimeRegistryQueueReview? queueReview = null;
         RuntimePackageRuntimePrerequisitePlan? runtimePrerequisites = null;
 
         // Carry the reviewed evidence on successes and rejections alike. The outcome still
@@ -500,18 +525,26 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             PlanExpectations = result.PlanExpectations.Count == 0 ? planExpectations : result.PlanExpectations,
             RequiredCapabilityConsents = result.RequiredCapabilityConsents.Count == 0 ? requiredCapabilityConsents : result.RequiredCapabilityConsents,
             RuntimePrerequisites = result.RuntimePrerequisites ?? runtimePrerequisites,
+            QueueReview = queueReview,
         };
 
         if (prerequisites is not null)
         {
-            runtimePrerequisites = await prerequisites.InspectRegistryAsync(
-                resolved.Select(value => new RegistryPackagePlanResolution(value.Origin, value.Plan)).ToArray(), cancellationToken,
-                executions.SelectMany(value => value.AdoptedPackageIds).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Select(packageId => installed[packageId]).ToArray());
+            Dictionary<string, string>? acquisitions = dryRun && resolved.All(group => group.Execution.Request is { IncludeQueueReview: true, ReviewDependents: true })
+                ? new(StringComparer.Ordinal) : null;
             try
             {
+                runtimePrerequisites = await prerequisites.InspectRegistryAsync(
+                    resolved.Select(value => new RegistryPackagePlanResolution(value.Origin, value.Plan)).ToArray(), cancellationToken,
+                    executions.SelectMany(value => value.AdoptedPackageIds).Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Select(packageId => installed[packageId]).ToArray(), installed, acquisitions);
+                if (acquisitions is not null) queueReview = BuildQueueReview(resolved, installed, acquisitions);
                 foreach (var execution in executions)
                     PackageRuntimePrerequisiteService.CheckExpectation(runtimePrerequisites, execution.Request.RuntimePrerequisiteExpectation);
+            }
+            catch (InvalidDataException error)
+            {
+                return ToResult(Failed(error.Message, RuntimeRegistryErrorCode.ArtifactVerificationFailed, planWarnings, planItems: planItems));
             }
             catch (RuntimeExecutionRuntimeException error) when (error.Code == ExecutionRuntimeErrorCodes.PlanStale)
             {
@@ -584,7 +617,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             {
                 return ToResult(Failed(
                     "Registry package staging is stale because the installed package catalog changed after resolution.",
-                    RuntimeRegistryErrorCode.Conflict,
+                    executions.All(group => group.Request is { ReviewDependents: true, ExpectedResolutionFingerprint: not null })
+                        ? RuntimeRegistryErrorCode.StalePlan : RuntimeRegistryErrorCode.Conflict,
                     planWarnings,
                     planItems: planItems));
             }
@@ -819,17 +853,16 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 expectedFingerprint,
                 cancellationToken, updateTrackedTags: original.Execution.UpdateTrackedTags);
             var plan = confirmation.Plan;
-            if (!plan.Success
-                || plan.Errors.Count != 0
-                || plan.Conflicts.Count != 0
-                || !string.Equals(
-                    plan.ResolutionFingerprint,
-                    expectedFingerprint,
-                    StringComparison.Ordinal)
-                || plan.ExpiresAtUtc <= timeProvider.GetUtcNow())
+            if (original.Execution.Request.ReviewDependents && OnlyStaleConflict(plan))
+                throw new PackagePolicyDeniedException(PackagePolicyErrorCodes.PlanStale);
+            if (!plan.Success || plan.Errors.Count != 0 || plan.Conflicts.Count != 0)
             {
-                throw new InvalidDataException(
-                    "Registry package staging is stale because its resolution authority could not be reconfirmed.");
+                throw new InvalidDataException(PlanFailed([], plan).Message);
+            }
+            if (!ConfirmsExpectedPreview(plan, expectedFingerprint, timeProvider.GetUtcNow()))
+            {
+                if (original.Execution.Request.ReviewDependents) throw new PackagePolicyDeniedException(PackagePolicyErrorCodes.PlanStale);
+                throw new InvalidDataException("Registry package staging is stale because its resolution authority could not be reconfirmed.");
             }
         }
     }
@@ -1085,6 +1118,10 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 .ToArray(),
             conflicts: runtimePlan.Conflicts);
     }
+
+    private static bool OnlyStaleConflict(RegistryResolveInstallPlanResponse plan)
+        => plan.Errors.Count == 0 && plan.CompatibilityConflicts.Count == 0 && plan.Conflicts.Count > 0
+            && plan.Conflicts.All(conflict => conflict.ErrorCode == PackagePolicyErrorCodes.PlanStale);
 
     private static bool ConfirmsExpectedPreview(
         RegistryResolveInstallPlanResponse plan,

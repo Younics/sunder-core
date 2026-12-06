@@ -39,8 +39,9 @@ internal sealed class RegistryPackagePolicySynchronizer(RegistryActivePolicyClie
         // The plan is not lease authority. A nonce-bound refresh must still agree with
         // the exact package revision used by resolution before it can be used.
         await RefreshAsync([new(origin, packages, platforms)], token);
-        cache.RequirePlan(origin, policy.PackagePolicy);
         foreach (var package in packages) cache.RequireActivation(origin, package);
+        // A new denial is actionable even when it also changes the policy revision.
+        cache.RequirePlan(origin, policy.PackagePolicy);
     }
 
     internal static IEnumerable<PackagePolicySubjects> Batches(string origin, IEnumerable<PackagePolicySubjects> subjects)

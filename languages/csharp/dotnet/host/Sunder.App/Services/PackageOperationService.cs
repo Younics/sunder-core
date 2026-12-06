@@ -357,6 +357,7 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
     public async Task CancelAllAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        _registryInstallService.CancelQueuedReviews();
         await _backgroundTasks.CancelMatchingAsync(IsPackageOperation, cancellationToken).ConfigureAwait(false);
     }
 

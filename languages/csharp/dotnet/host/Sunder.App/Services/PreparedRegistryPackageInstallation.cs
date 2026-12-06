@@ -12,21 +12,44 @@ internal sealed record RegistryInstallationPreview(
     public RuntimeRegistryResolveInstallPlanResponse? ConfirmationPlan { get; init; }
 }
 
+internal sealed class RegistryReviewRequiredException(RegistryInstallationPreview current, IReadOnlyList<string> changes)
+    : Exception("Package review required: " + string.Join(" ", changes))
+{
+    public RegistryInstallationPreview Current { get; } = current;
+    public IReadOnlyList<string> Changes { get; } = changes;
+}
+
 internal sealed class PreparedRegistryPackageInstallation(
     IRuntimeRegistryPackageClient client,
     RegistryInstallationPreview approved,
-    Func<CancellationToken, Task<RegistryInstallationPreview>> preview,
+    Func<RegistryInstallationPreview?, CancellationToken, Task<RegistryInstallationPreview>> preview,
     Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
-    IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false)
+    IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false,
+    Action<RegistryInstallationPreview>? validateSelection = null)
 {
     private readonly PackageInstallationApproval _runtimes = new(approved.Runtimes);
     public bool NeedsRuntimeInstallation => _runtimes.NeedsRuntimeInstallation;
     public IReadOnlyList<string> PackageIds => approved.Plan.Items.Where(item => item.ActionKind != RegistryPackageActionKinds.Keep)
         .Select(item => item.PackageId).Distinct(StringComparer.Ordinal).ToArray();
 
+    public PreparedRegistryPackageInstallation WithApproval(RegistryInstallationPreview reviewed)
+        => new(client, reviewed, preview, apply, requestedPackages, requireReviewedPlan, validateSelection);
+
     private async Task<RegistryInstallationPreview> RefreshAsync(CancellationToken token)
     {
-        var current = await preview(token).ConfigureAwait(false);
+        var current = await preview(approved, token).ConfigureAwait(false);
+        validateSelection?.Invoke(current);
+        if (approved.Plan.QueueReview is not null)
+        {
+            RegistryPackageInstallService.ValidateRuntimePreview(current.Runtimes);
+            var changes = QueuedRegistryApproval.Changes(approved, current);
+            if (changes.Count != 0) throw new RegistryReviewRequiredException(current, changes);
+            if (current.Runtimes.SourceFingerprint != approved.Runtimes.SourceFingerprint)
+                throw new InvalidDataException("The Host could not verify the same package acquisition, grants and runtime bindings for "
+                    + string.Join(", ", current.Plan.Items.Select(item => item.PackageId)) + ".");
+            _runtimes.Validate(current.Runtimes);
+            return current;
+        }
         // The Host source fingerprint covers even a Keep item's verified acquisition, grants
         // and manifest. Runtime semantics also pin each exact bound or prospective runtime.
         _runtimes.Validate(current.Runtimes);
@@ -45,12 +68,18 @@ internal sealed class PreparedRegistryPackageInstallation(
     public async Task<RuntimeRegistryPackageChangeResult> ApplyAsync(BackgroundTaskContext context)
     {
         context.ReportIndeterminate("Rechecking the approved package changes…");
-        var current = await RefreshAsync(context.CancellationToken).ConfigureAwait(false);
-        _runtimes.Validate(current.Runtimes, requireReady: true);
-        context.ReportIndeterminate(current.Plan.Items.Any(item => item.ActionKind != RegistryPackageActionKinds.Keep)
-            ? "Applying the approved package changes…" : "Checking installed packages…");
-        var result = await apply(current, new(current.Runtimes.SourceFingerprint, current.Runtimes.Rid), context.CancellationToken).ConfigureAwait(false);
-        if (!result.Success) throw new InvalidOperationException(result.Errors.FirstOrDefault() ?? result.Message);
-        return result;
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = await RefreshAsync(context.CancellationToken).ConfigureAwait(false);
+            _runtimes.Validate(current.Runtimes, requireReady: true);
+            context.ReportIndeterminate(current.Plan.Items.Any(item => item.ActionKind != RegistryPackageActionKinds.Keep)
+                ? "Applying the approved package changes…" : "Checking installed packages…");
+            var result = await apply(current, new(current.Runtimes.SourceFingerprint, current.Runtimes.Rid), context.CancellationToken).ConfigureAwait(false);
+            if (result.Success) return result;
+            // Only an explicit pre-commit rejection can be retried, never an uncertain delivery.
+            if (attempt != 0 || approved.Plan.QueueReview is null || result.ErrorCode != RuntimeRegistryErrorCode.StalePlan
+                || result.RuntimeSessionApplied || result.RequiresAppRestart || result.CommittedStamp is not null || result.ImpactedPackageIds.Count != 0)
+                throw new InvalidOperationException(result.Errors.FirstOrDefault() ?? result.Message);
+        }
     }
 }

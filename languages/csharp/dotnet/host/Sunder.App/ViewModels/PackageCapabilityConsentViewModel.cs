@@ -11,6 +11,7 @@ public sealed class PackageCapabilityConsentViewModel
 {
     public PackageCapabilityConsentViewModel(RegistryPackageChangePreflight preflight)
     {
+        ChangesSinceApproval = preflight.ChangesSinceApproval;
         PackageDownloadText = RegistryPackageChangePreflight.FormatBytes(preflight.PackageDownloadBytes);
         SharedRuntimeDownloadText = RegistryPackageChangePreflight.FormatBytes(preflight.SharedRuntimeDownloadBytes);
         TotalDownloadText = RegistryPackageChangePreflight.FormatBytes(preflight.TotalDownloadBytes);
@@ -32,7 +33,8 @@ public sealed class PackageCapabilityConsentViewModel
                  FormatAction(item)))
              .ToArray();
         var changed = preflight.Plan.Items.Where(item => item.ActionKind != RegistryPackageActionKinds.Keep).ToArray();
-        ReviewTitle = changed.Length == 1 ? $"{changed[0].PackageId} {changed[0].Version ?? changed[0].CurrentVersion}" : "Review package changes";
+        ReviewTitle = !InitialReview ? "Changes since your approval" : changed.Length == 1
+            ? $"{changed[0].PackageId} {changed[0].Version ?? changed[0].CurrentVersion}" : "Review package changes";
         var files = preflight.Plan.Items.SelectMany(item => item.Artifacts.Select(file =>
             $"{item.PackageId} {item.Version} · {file.Kind} {file.Rid} · {file.Size:N0} bytes\nArchive SHA-256: {file.SourceArchiveSha256}\nFile SHA-256: {file.Sha256}\nManifest SHA-256: {file.ManifestSha256}"));
         var runtimes = preflight.ExecutionRuntimes.Select(runtime =>
@@ -57,7 +59,7 @@ public sealed class PackageCapabilityConsentViewModel
                     : $"{RegistryPackageChangePreflight.FormatBytes(runtime.DownloadSize)} download",
                 string.Empty))
             .ToArray();
-        Warnings = preflight.Plan.Warnings
+        Warnings = preflight.Plan.Warnings.Concat(preflight.Plan.QueueReview?.Impacts.Select(impact => impact.Description) ?? [])
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         Items = preflight.Plan.RequiredCapabilityConsents
@@ -71,6 +73,9 @@ public sealed class PackageCapabilityConsentViewModel
 
     public string PackageDownloadText { get; }
     public string ReviewTitle { get; }
+    public IReadOnlyList<string> ChangesSinceApproval { get; }
+    public bool InitialReview => ChangesSinceApproval.Count == 0;
+    public string ApproveText => InitialReview ? "Approve & Install" : "Approve revised plan";
     public string Device => AppPackageTargetEnvironment.CurrentRid;
 
     public string SharedRuntimeDownloadText { get; }

@@ -37,5 +37,11 @@ public sealed class RegistryPackagePolicySynchronizerTests
         policy.Response = request => Allowed(request, 2);
         Assert.Equal(PackagePolicyErrorCodes.PlanStale,
             (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => synchronizer.RefreshPlanAsync(Origin, plan, default))).Code);
+        policy.Response = request => Allowed(request, 3) with
+        {
+            Packages = [new(ActivePolicyTestContext.Package, "SecurityBlocked", "Listed", "Denied", PackagePolicyErrorCodes.SecurityBlocked, "Blocked", [])],
+        };
+        Assert.Equal(PackagePolicyErrorCodes.SecurityBlocked,
+            (await Assert.ThrowsAsync<PackagePolicyDeniedException>(() => synchronizer.RefreshPlanAsync(Origin, plan, default))).Code);
     }
 }
