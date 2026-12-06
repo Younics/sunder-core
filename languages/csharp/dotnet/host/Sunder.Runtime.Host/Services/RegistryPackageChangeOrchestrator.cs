@@ -166,6 +166,12 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion && pinUpdate is null)
             {
                 Skip(package.PackageId, $"Skipped package '{package.PackageId}' because it is pinned to explicit version '{provenance.RequestedVersion}'.");
+                if (request.DiscoverUpdates && provenance.RequestedVersion == package.Version && provenance.SourcePackageId == package.PackageId)
+                {
+                    var key = (provenance.RegistryOrigin, provenance.IncludePrerelease);
+                    if (!groups.TryGetValue(key, out var pins)) groups[key] = pins = [];
+                    pins.Add(new(new(package.PackageId, null, [], "latest"), provenance.IncludePrerelease));
+                }
                 continue;
             }
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.TransitiveDependency)
@@ -200,7 +206,15 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
 
         if (request.PackageId is null && (request.ReviewDependents || request.DiscoverUpdates))
         {
-            var observations = await SelectReviewedUpdatesAsync(groups, installed, skipped, request.DiscoverUpdates, cancellationToken);
+            IReadOnlyList<RuntimePackageUpdateObservation> observations;
+            try
+            {
+                observations = await SelectReviewedUpdatesAsync(groups, installed, skipped, request.DiscoverUpdates, cancellationToken);
+            }
+            catch (Exception error) when (IsDiscoveryFailure(error, cancellationToken))
+            {
+                return Failed(error.Message, RuntimeRegistryErrorCode.RegistryUnavailable);
+            }
             if (request.DiscoverUpdates)
                 return new(true, RuntimeRegistryErrorCode.None, "Checked installed package updates.", false, false, warnings, [], [], [])
                 { UpdateObservations = observations, SkippedPackageIds = skipped };

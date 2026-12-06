@@ -2450,6 +2450,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AppSessionReconnectV1 = "app-session-reconnect.v1"
   field public const System.String AppWebRpcV1 = "app-web-rpc.v1"
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
+  field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
   field public const System.String DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1"
   field public const System.String DevPackageOwnerReleasePreflightV1 = "dev-package-owner-release-preflight.v1"

@@ -78,6 +78,20 @@ public sealed class RegistryApiClient : IRegistryApiClient
 
     public Uri RegistryUrl { get; }
 
+    public Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverUpdatesAsync(RegistryDiscoverPackageUpdatesRequest request, CancellationToken token)
+        => ExecuteWithTimeoutAsync<IReadOnlyList<RegistryPackageUpdateObservation>?>(async cancellation =>
+        {
+            var uri = new Uri(RegistryUrl, RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.PackageDiscoverUpdates));
+            using var message = new HttpRequestMessage(HttpMethod.Post, uri) { Content = JsonContent.Create(request) };
+            using var response = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+            if (!HttpMediaUriValidator.HasSameOrigin(RegistryUrl, response.RequestMessage?.RequestUri))
+                throw new InvalidDataException("Registry response changed to an untrusted origin.");
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) return null;
+            response.EnsureSuccessStatusCode();
+            return request.Validate(await BoundedHttpContentReader.ReadJsonAsync<RegistryPackageUpdateObservation[]>(
+                response.Content, MaxJsonResponseBytes, JsonOptions, cancellation).ConfigureAwait(false));
+        }, token);
+
     public async Task<IReadOnlyList<RegistryPackageSummary>> SearchAsync(string? query, int skip, int take, RegistrySearchSort sort = RegistrySearchSort.Downloads, CancellationToken cancellationToken = default)
     {
         var path = $"{RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Packages)}?skip={skip}&take={Math.Clamp(take, 1, 100)}&sort={FormatSort(sort)}&thumbnails=true";

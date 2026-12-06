@@ -1,160 +1,96 @@
+using System.Text.Json;
+using Sunder.Package.Hosting;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
-using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
 internal sealed partial class RegistryPackageChangeOrchestrator
 {
+    private static bool IsDiscoveryFailure(Exception error, CancellationToken token)
+        => error is HttpRequestException or TimeoutException or IOException or InvalidDataException or JsonException or PackagePolicyDeniedException
+            || error is OperationCanceledException && !token.IsCancellationRequested;
+
     private async Task<IReadOnlyList<RuntimePackageUpdateObservation>> SelectReviewedUpdatesAsync(
         Dictionary<(string Origin, bool IncludePrerelease), List<PackageUpdateSelection>> groups,
-        IReadOnlyList<InstalledPackageRecord> catalog, List<string> skipped, bool discoverPins, CancellationToken token)
+        IReadOnlyList<InstalledPackageRecord> catalog, List<string> skipped, bool advisory, CancellationToken token)
     {
         var installed = catalog.ToDictionary(package => package.PackageId, StringComparer.Ordinal);
+        var pins = catalog.Where(package => package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion)
+            .Select(package => package.PackageId).ToHashSet(StringComparer.Ordinal);
         var inventory = new RegistryDiscoveryInventory(catalog);
-        var unavailable = new Dictionary<string, RegistryResolveInstallPlanResponse>(StringComparer.Ordinal);
         var observations = new Dictionary<string, RuntimePackageUpdateObservation>(StringComparer.Ordinal);
-        foreach (var (key, groupRoots) in groups.ToArray())
+        var oldRegistries = new HashSet<string>(StringComparer.Ordinal);
+        var unavailable = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, roots) in groups.ToArray())
         {
-            var roots = groupRoots;
-            var eligible = new List<PackageUpdateSelection>();
-            var plan = await PreviewAsync(key, roots);
-            // A new release can introduce edges that aren't in the installed graph.
-            // When the resolver names all conflicting roots, set those aside together
-            // and solve the remaining roots jointly. Never choose a winner by order.
-            while (!plan.Success && plan.Conflicts.Count > 0)
+            try
             {
-                var participants = plan.Conflicts.Select(conflict => conflict.RequiredByPackageId ?? conflict.PackageId)
-                    .ToHashSet(StringComparer.Ordinal);
-                var conflicting = roots.Where(root => participants.Contains(root.Change.PackageId)).ToList();
-                if (conflicting.Count != participants.Count || conflicting.Count == roots.Count) break;
-                Collect(conflicting, plan, []);
-                roots = roots.Except(conflicting).ToList();
-                plan = await PreviewAsync(key, roots);
-            }
-            if (plan.Success) Collect(roots, plan, eligible);
-            else if (roots.Count > 1 && !unavailable.ContainsKey(key.Origin))
-            {
-                // A bad tag or incompatible root must not suppress an independent group.
-                // Preserve joint solutions, then reconfirm the union before exposing it.
-                foreach (var component in ConnectedRoots(roots, catalog))
+                if (!unavailable.ContainsKey(key.Origin))
                 {
-                    var componentPlan = component.Count == roots.Count ? plan : await PreviewAsync(key, component);
-                    if (componentPlan.Success || component.Count == 1) Collect(component, componentPlan, eligible);
-                    else
-                    {
-                        var individual = new List<PackageUpdateSelection>();
-                        foreach (var root in component) Collect([root], await PreviewAsync(key, [root]), individual);
-                        if (individual.Count <= 1) eligible.AddRange(individual);
-                        else
-                        {
-                            var together = await PreviewAsync(key, individual);
-                            Collect(individual, together, eligible);
-                        }
-                    }
-                }
-                if (eligible.Count > 1)
-                {
-                    var joint = await PreviewAsync(key, eligible);
-                    if (!joint.Success)
-                    {
-                        Collect(eligible, joint, []);
-                        eligible.Clear();
-                    }
+                    await RegistryUpdateDiscovery.CheckBatchesAsync(roots.Select(root => root.Change), pins, CheckAsync,
+                        result => Observe(result.PackageId, result.AvailableVersion, result.Error, result.BulkEligible));
                 }
             }
-            else Collect(roots, plan, eligible);
+            catch (Exception error) when (advisory && IsDiscoveryFailure(error, token))
+            {
+                unavailable[key.Origin] = $"Could not check {key.Origin}: {error.Message}";
+            }
+            if (unavailable.TryGetValue(key.Origin, out var reason))
+                foreach (var root in roots.Where(root => !observations.ContainsKey(root.Change.PackageId))) Observe(root.Change.PackageId, null, reason);
+            var eligible = roots.Where(root => observations[root.Change.PackageId].BulkEligible).ToList();
             if (eligible.Count == 0) groups.Remove(key);
             else groups[key] = eligible;
+
+            async Task<IReadOnlyList<RegistryPackageUpdateObservation>> CheckAsync(RuntimeRegistryPackageChangeRequest[] batchRoots)
+            {
+                var batch = new RuntimeRegistryPackageBatchRequest(key.Origin, batchRoots, key.IncludePrerelease) { ReviewDependents = true };
+                if (!oldRegistries.Contains(key.Origin))
+                {
+                    var results = await planResolver.DiscoverAsync(batch, inventory, token);
+                    if (results is not null) return results;
+                    oldRegistries.Add(key.Origin);
+                }
+                return await RegistryUpdateDiscovery.CheckLegacyPlansAsync(batch, inventory.Verified, pins, LegacyPlanAsync, token);
+            }
+
+            async Task<RuntimeRegistryResolveInstallPlanResponse> LegacyPlanAsync(RuntimeRegistryPackageBatchRequest batch, CancellationToken cancellation)
+            {
+                var result = await planResolver.ResolveForExecutionAsync(batch, null, cancellation, inventory);
+                try
+                {
+                    var plan = result.Plan;
+                    if (plan.Success)
+                    {
+                        var provenance = BuildProvenanceByPackageId(result.Origin, batch, NoSourceAdoptions, plan.Items, installed);
+                        _ = BuildReviewedMetadata([new(new(batch, NoSourceAdoptions, NoPrereleasePolicyOverrides), result.Origin, plan, provenance)], installed);
+                    }
+                    return RuntimeRegistryContractMapper.ToRuntime(plan);
+                }
+                catch (InvalidDataException error)
+                {
+                    return new(false, [], [], [error.Message], [], []);
+                }
+            }
         }
         foreach (var package in catalog.Where(package => !observations.ContainsKey(package.PackageId)))
-        {
-            var policy = package.Provenance;
-            if (discoverPins && policy.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion && policy.RegistryOrigin is { } origin
-                && policy.SourcePackageId == package.PackageId && policy.RequestedVersion == package.Version)
-            {
-                PackageUpdateSelection root = new(new(package.PackageId, null, [], "latest"), policy.IncludePrerelease);
-                var lookup = await PreviewAsync((origin, policy.IncludePrerelease), [root]);
-                Collect([root], lookup, []);
-            }
-            else Observe(package, null, false, policy.VersionPolicy switch
+            Observe(package.PackageId, null, package.Provenance.VersionPolicy switch
             {
                 InstalledPackageVersionPolicy.ExplicitVersion => "Pinned; update individually.",
                 InstalledPackageVersionPolicy.TransitiveDependency => "Managed by its dependent packages.",
                 _ => "Not tracked at this Registry.",
             });
-        }
         return observations.Values.OrderBy(value => value.PackageId, StringComparer.Ordinal).ToArray();
 
-        async Task<RegistryResolveInstallPlanResponse> PreviewAsync((string Origin, bool IncludePrerelease) key, IReadOnlyList<PackageUpdateSelection> roots)
+        void Observe(string id, string? version, string? error, bool bulk = false)
         {
-            if (unavailable.TryGetValue(key.Origin, out var failure)) return failure;
-            try
-            {
-                var batch = new RuntimeRegistryPackageBatchRequest(key.Origin, roots.Select(value => value.Change).ToArray(), key.IncludePrerelease) { ReviewDependents = true };
-                var result = await planResolver.ResolveForExecutionAsync(batch, null, token, inventory);
-                if (result.Plan.Success)
-                {
-                    var provenance = BuildProvenanceByPackageId(result.Origin, batch, NoSourceAdoptions, result.Plan.Items, installed);
-                    _ = BuildReviewedMetadata([new(new(batch, NoSourceAdoptions, NoPrereleasePolicyOverrides), result.Origin, result.Plan, provenance)], installed);
-                }
-                return result.Plan;
-            }
-            catch (Exception error) when (error is HttpRequestException or TimeoutException || error is OperationCanceledException && !token.IsCancellationRequested)
-            {
-                return unavailable[key.Origin] = new(false, [], [], [$"Could not check {key.Origin}: {error.Message}"], [], []);
-            }
-            catch (Exception error) when (error is InvalidDataException or PackagePolicyDeniedException)
-            {
-                return new(false, [], [], [error.Message], [], []);
-            }
-        }
-
-        void Collect(IReadOnlyList<PackageUpdateSelection> roots, RegistryResolveInstallPlanResponse plan, List<PackageUpdateSelection> eligible)
-        {
-            foreach (var root in roots)
-            {
-                var package = installed[root.Change.PackageId];
-                var item = plan.Items.FirstOrDefault(item => item.PackageId == package.PackageId);
-                if (!plan.Success || item?.Version is null || item.CurrentVersion != package.Version)
-                {
-                    var reason = plan.Errors.FirstOrDefault() ?? plan.Conflicts.FirstOrDefault()?.Message ?? "No matching release in the reviewed plan.";
-                    Observe(package, null, false, reason);
-                    if (!skipped.Contains(package.PackageId)) skipped.Add(package.PackageId);
-                    continue;
-                }
-                var newer = item.ActionKind == RegistryPackageActionKinds.PackageUpdate && SemanticVersion.TryParse(item.Version, out var candidate)
-                    && SemanticVersion.TryParse(package.Version, out var current) && candidate.ComparePrecedenceTo(current) > 0;
-                var bulk = newer && package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag;
-                if (bulk) eligible.Add(root);
-                var reasonText = newer ? bulk ? "Update available." : "Pinned; an individual update is available."
-                    : package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion ? "Up to date; pinned." : "Up to date.";
-                Observe(package, newer ? item.Version : null, bulk, reasonText);
-            }
-        }
-
-        void Observe(InstalledPackageRecord package, string? version, bool bulk, string reason)
-            => observations[package.PackageId] = new(package.PackageId, package.Version, package.InstalledAtUtc, package.Provenance.ToDescriptor(), version, bulk, reason);
-    }
-
-    private static IEnumerable<List<PackageUpdateSelection>> ConnectedRoots(List<PackageUpdateSelection> roots, IReadOnlyList<InstalledPackageRecord> installed)
-    {
-        var edges = installed.SelectMany(package => package.DependsOn.SelectMany(dependency => new[]
-            { (From: package.PackageId, To: dependency.PackageId), (From: dependency.PackageId, To: package.PackageId) })).ToLookup(edge => edge.From);
-        var remaining = roots.ToDictionary(root => root.Change.PackageId, StringComparer.Ordinal);
-        while (remaining.Count > 0)
-        {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var queue = new Queue<string>();
-            queue.Enqueue(remaining.Keys.First());
-            var connected = new List<PackageUpdateSelection>();
-            while (queue.TryDequeue(out var id))
-            {
-                if (!seen.Add(id)) continue;
-                if (remaining.Remove(id, out var root)) connected.Add(root);
-                foreach (var edge in edges[id]) queue.Enqueue(edge.To);
-            }
-            yield return connected;
+            var package = installed[id];
+            var pinned = package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion;
+            if (error is not null && !skipped.Contains(id)) skipped.Add(id);
+            var reason = error ?? (version is null ? pinned ? "Up to date; pinned." : "Up to date."
+                : pinned ? "Pinned; an individual update is available." : bulk ? "Update available." : "Review individually; a joint update has not been confirmed.");
+            observations[id] = new(id, package.Version, package.InstalledAtUtc, package.Provenance.ToDescriptor(),
+                version, bulk, reason);
         }
     }
 }

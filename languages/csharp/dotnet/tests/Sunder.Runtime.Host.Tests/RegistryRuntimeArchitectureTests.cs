@@ -1047,6 +1047,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
             var noPinChange = false;
             var handler = new DelegateHandler(request =>
             {
+                if (request.RequestUri?.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates) return new(HttpStatusCode.NotFound);
                 var body = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>()
                     .GetAwaiter()
                     .GetResult()!;
@@ -1213,6 +1214,72 @@ public sealed partial class RegistryRuntimeArchitectureTests
         }
     }
 
+    [Theory]
+    [InlineData(12)]
+    [InlineData(35)]
+    public async Task BulkDiscoveryReadsEachChunkOnceAndOnlySynchronizesPolicyForTheReviewedPlan(int count)
+    {
+        using var temporary = TemporaryDirectoryScope.Create("bulk-discovery");
+        var paths = new RuntimePackagePaths(temporary.RootPath);
+        const string origin = "https://registry.example/";
+        var packages = Enumerable.Range(0, count).Select(index =>
+        {
+            var id = $"test.package{index:D2}";
+            return WriteInstalledPackage(paths, id, "1.0.0", new(InstalledPackageSourceKind.Registry,
+                index < 3 ? InstalledPackageVersionPolicy.FollowTag : InstalledPackageVersionPolicy.ExplicitVersion,
+                origin, id, RequestedVersion: index < 3 ? null : "1.0.0", RequestedTag: index < 3 ? "latest" : null,
+                SourceIdentity: new('a', 64)));
+        }).ToArray();
+        await new InstalledPackageStore(paths).WriteAsync(packages);
+        var before = await File.ReadAllBytesAsync(paths.StateFilePath);
+        var followers = packages.Take(3).Select(value => value.PackageId).ToArray();
+        var discoveries = new List<string[]>();
+        var plans = 0;
+        var policyReads = 0;
+        var services = new ServiceCollection();
+        services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator("test-token"));
+        services.UseTestExecutionRuntimeLaunchResolver();
+        services.AddHttpClient("registry").ConfigurePrimaryHttpMessageHandler(() => new DelegateHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (request.RequestUri!.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates)
+            {
+                var body = request.Content!.ReadFromJsonAsync<RegistryDiscoverPackageUpdatesRequest>().GetAwaiter().GetResult()!;
+                Assert.Equal(count, body.Selection.InstalledPackages.Count);
+                Assert.Equal(packages.Skip(3).Select(value => value.PackageId), body.PinnedPackageIds);
+                var ids = body.Selection.Packages.Select(value => value.PackageId).ToArray();
+                discoveries.Add(ids);
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(ids.Select(id =>
+                    new RegistryPackageUpdateObservation(id, "1.0.0", "1.1.0", null, followers.Contains(id)))) };
+            }
+            Assert.Equal(RegistryApiRoutes.PackageResolvePackageChanges, request.RequestUri.AbsolutePath);
+            var plan = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>().GetAwaiter().GetResult()!;
+            Assert.Equal(followers, plan.Packages.Select(value => value.PackageId));
+            plans++;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new RegistryResolveInstallPlanResponse(true,
+                followers.Select(id => new RegistryPackageInstallPlanItem(id, "1.0.0", "1.1.0", new('b', 64),
+                    RegistryPackageActionKinds.PackageUpdate, null, [], [], [])).ToArray(), [], [], [], [],
+                ResolutionFingerprint: new('f', 64))) };
+        }, _ => { policyReads++; return null; }));
+        await using var provider = services.BuildServiceProvider();
+        var changes = provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+        var preview = new RuntimeRegistryUpdateRequest(DryRun: true) { ReviewDependents = true };
+        var discovery = await changes.UpdateAsync(preview with { DiscoverUpdates = true }, default);
+        Assert.Equal(packages.Select(value => value.PackageId), discoveries.SelectMany(ids => ids));
+        Assert.All(discoveries, ids => Assert.InRange(ids.Length, 1, RegistryDiscoverPackageUpdatesRequest.MaximumRoots));
+        Assert.Equal((count + 31) / 32, discoveries.Count);
+        Assert.Equal(followers, discovery.UpdateObservations!.Where(value => value.BulkEligible).Select(value => value.PackageId));
+        Assert.All(discovery.UpdateObservations!, value => Assert.Equal("1.1.0", value.AvailableVersion));
+        Assert.Equal((0, 0), (plans, policyReads));
+        discoveries.Clear();
+        var reviewed = await changes.UpdateAsync(preview, default);
+        Assert.True(reviewed.Success, reviewed.Message);
+        Assert.Equal(followers, Assert.Single(discoveries));
+        Assert.Equal((1, 1), (plans, policyReads));
+        Assert.Single(reviewed.PlanExpectations);
+        Assert.Equal(before, await File.ReadAllBytesAsync(paths.StateFilePath));
+    }
+
     [Fact]
     public async Task ReviewedBulkKeepsIndependentJointUpdatesAndRejectsCatalogDriftEvenWithAnOlderRegistry()
     {
@@ -1238,6 +1305,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
         services.AddHttpClient("registry").ConfigurePrimaryHttpMessageHandler(() => new DelegateHandler(request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
+            if (request.RequestUri?.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates) return new(HttpStatusCode.NotFound);
             var selection = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>().GetAwaiter().GetResult()!;
             var roots = selection.Packages.Select(change => change.PackageId).ToHashSet();
             RegistryResolveInstallPlanResponse plan;

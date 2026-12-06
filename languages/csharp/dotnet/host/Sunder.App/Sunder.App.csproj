@@ -11,6 +11,7 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <Compile Include="..\..\shared\PackageDeclarationLabels.cs" Link="Presentation\PackageDeclarationLabels.cs" />
+    <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -150,7 +150,7 @@ public sealed partial class PackagesWindowViewModelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FooterCountsOnlyFollowersAndIndividualLatestUpdatesFollowTheTag(bool pinned)
+    public async Task FooterCountsOnlyFollowersAndIndividualUpdatesPreserveTracking(bool pinned)
     {
         var detailRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDetails = new TaskCompletionSource<RegistryPackageDetails?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -198,8 +198,8 @@ public sealed partial class PackagesWindowViewModelTests
         {
             Assert.Equal(package.PackageId, executor.MarketplaceInstallPackageId);
             Assert.Equal(new Uri(package.Provenance.RegistryOrigin!), executor.InstallOrigin);
-            Assert.Equal("latest", executor.MarketplaceInstallTag);
-            Assert.Null(executor.MarketplaceInstallVersion);
+            Assert.Null(executor.MarketplaceInstallTag);
+            Assert.Equal("1.1.0", executor.MarketplaceInstallVersion);
         }
         else Assert.Equal(package.PackageId, executor.RecordedUpdatePackageId);
         Assert.Equal(!pinned, executor.BulkUpdateQueued);
@@ -229,7 +229,7 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.True(viewModel.CanUpdateSelectedMarketplacePackage);
         Assert.Equal(pinned ? package.PackageId : null, executor.MarketplaceInstallPackageId);
         Assert.Equal(pinned ? null : package.PackageId, executor.RecordedUpdatePackageId);
-        Assert.Equal(1, runtime.PlanCalls); // The startup check only.
+        Assert.Equal(pinned ? 2 : 1, runtime.PlanCalls); // Older Registry: one joint plan per tracking policy.
 
         static InstalledPackageDescriptor Pin(InstalledPackageDescriptor installed) => installed with
         {
@@ -240,6 +240,129 @@ public sealed partial class PackagesWindowViewModelTests
                 RequestedTag = null,
             },
         };
+    }
+
+    [Fact]
+    public async Task OpenRefreshRefreshUpdateAll_BatchesTwelvePackagesAndSurvivesFailedPreviews()
+    {
+        var inventory = Enumerable.Range(0, 12).Select(index =>
+        {
+            var package = CreateInstalledPackage($"example.package{index}", true, isRegistryManaged: true);
+            return index < 3 ? package : package with { Provenance = package.Provenance with
+                { VersionPolicy = InstalledPackageVersionPolicy.ExplicitVersion, RequestedVersion = package.Version, RequestedTag = null } };
+        }).ToArray();
+        var followers = inventory.Take(3).Select(package => package.PackageId).ToArray();
+        var registryRequests = new List<RegistryDiscoverPackageUpdatesRequest>();
+        var registry = new FakeRegistryApiClient
+        {
+            SearchResults = _ => [CreateRegistryPackage(followers[0], "1.1.0")],
+            Discovery = request =>
+            {
+                registryRequests.Add(request);
+                return request.Selection.Packages.Select(change => new RegistryPackageUpdateObservation(change.PackageId, "1.0.0", "1.1.0", null,
+                    !request.PinnedPackageIds.Contains(change.PackageId))).ToArray();
+            },
+        };
+        var preview = new TestSupport.RegistryInstallationTestClient { PackageIds = followers, PackageVersion = "1.1.0", RuntimeReady = true };
+        var runtime = new FakeRuntimeApiClient(inventory) { Update = preview.UpdateRegistryPackagesAsync };
+        await using var queue = new BackgroundTaskQueueService();
+        var factory = new FakeRuntimeApiClientFactory(runtime);
+        var notifications = CreateNotificationCenter();
+        var checks = new PackageUpdateStartupCheckService(queue, factory, new AppPackageNotificationService(notifications, "sunder.app", "Sunder"), _ => registry);
+        var reviews = 0;
+        using var review = new RegistryPackageInstallService((plan, _) =>
+        {
+            Assert.Equal(followers, plan.Plan.Items.Select(item => item.PackageId));
+            reviews++;
+            return Task.FromResult(false);
+        }, queue);
+        using var operations = new PackageOperationService(queue, factory, (_, _) => Task.CompletedTask, notifications, review);
+        using var view = CreateViewModel(runtime, _ => registry, operationExecutor: operations, updateChecks: checks);
+        view.Mode = PackageWindowMode.Marketplace;
+        view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
+        await view.InitializeAsync();
+        await WaitForConditionAsync(() => view.AvailableUpdateCount == 12);
+        await view.RefreshCommand.ExecuteAsync(null);
+        await view.RefreshCommand.ExecuteAsync(null);
+        var bulk = Assert.Single(registryRequests);
+        Assert.Equal(12, bulk.Selection.Packages.Count);
+        Assert.Equal(inventory.Skip(3).Select(package => package.PackageId), bulk.PinnedPackageIds);
+        Assert.Equal(0, runtime.PlanCalls);
+        Assert.Equal(3, view.BulkUpdateCount);
+        await view.UpdateAllPackagesCommand.ExecuteAsync(null);
+        Assert.Equal(1, reviews);
+        foreach (var failure in new[] { "Registry rate limit exceeded.", "Registry rate limit exceeded.", "Registry offline." })
+        {
+            runtime.Update = (_, _) => failure.Contains("offline", StringComparison.Ordinal)
+                ? throw new HttpRequestException(failure)
+                : Task.FromResult(new RuntimeRegistryPackageChangeResult(false, RuntimeRegistryErrorCode.RegistryUnavailable, failure,
+                    false, false, [], [failure], [], []));
+            await view.UpdateAllPackagesCommand.ExecuteAsync(null);
+            Assert.True(view.Operations.ShowStatusError);
+            Assert.Equal(failure, view.Operations.StatusText);
+            Assert.True(view.UpdateAllPackagesCommand.CanExecute(null));
+        }
+        Assert.Equal(1, reviews);
+        runtime.Update = preview.UpdateRegistryPackagesAsync;
+        await view.UpdateAllPackagesCommand.ExecuteAsync(null);
+        Assert.Equal(2, reviews);
+        Assert.Empty(preview.Updates);
+        runtime.Update = async (_, token) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("Unreachable");
+        };
+        var pending = view.UpdateAllPackagesCommand.ExecuteAsync(null);
+        view.Dispose();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Package change cancelled.", view.Operations.StatusText);
+        Assert.Empty(queue.ListTasks(PackageOperationService.PackageStoreGroupKey));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IndividualUpdateAndAdoption_FailedOrCancelledPreviewDoesNotQueue(bool adoption)
+    {
+        var package = CreateInstalledPackage("test.package", true, isRegistryManaged: !adoption);
+        var runtime = new FakeRuntimeApiClient([package]);
+        var registry = new FakeRegistryApiClient { Discovery = _ => [new(package.PackageId, package.Version, "1.1.0", null, true)] };
+        await using var queue = new BackgroundTaskQueueService();
+        var factory = new FakeRuntimeApiClientFactory(runtime);
+        var notifications = CreateNotificationCenter();
+        var checks = new PackageUpdateStartupCheckService(queue, factory, new AppPackageNotificationService(notifications, "sunder.app", "Sunder"), _ => registry);
+        using var reviews = new RegistryPackageInstallService((_, _) => throw new InvalidOperationException("Unexpected review"), queue);
+        using var operations = new PackageOperationService(queue, factory, (_, _) => Task.CompletedTask, notifications, reviews);
+        using var view = CreateViewModel(runtime, _ => registry, operationExecutor: operations, updateChecks: checks);
+        view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
+        var observation = checks.EnqueueStartupCheck();
+        await WaitForConditionAsync(() => queue.GetTask(observation.TaskId)?.IsTerminal == true);
+        await view.InitializeAsync();
+        var command = adoption ? view.AdoptSelectedInstalledPackageSourceCommand : view.UpdateSelectedInstalledPackageCommand;
+        await WaitForConditionAsync(() => command.CanExecute(null));
+        foreach (var error in new[] { "Rate limit exceeded. Retry after 60 seconds.", "Rate limit exceeded. Retry after 60 seconds.", "Registry offline." })
+        {
+            runtime.Update = (_, _) => throw new HttpRequestException(error);
+            runtime.Adopt = (_, _) => throw new HttpRequestException(error);
+            await command.ExecuteAsync(null);
+            Assert.True(view.Operations.ShowStatusError);
+            Assert.Equal(error, view.Operations.StatusText);
+            Assert.True(command.CanExecute(null));
+        }
+        runtime.Update = (_, token) => WaitForStop(token);
+        runtime.Adopt = (_, token) => WaitForStop(token);
+        var pending = command.ExecuteAsync(null);
+        view.Dispose();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Package change cancelled.", view.Operations.StatusText);
+        Assert.Empty(queue.ListTasks(PackageOperationService.PackageStoreGroupKey));
+        Assert.Equal(package, Assert.Single(await runtime.GetInstalledPackagesAsync(default)));
+
+        static async Task<RuntimeRegistryPackageChangeResult> WaitForStop(CancellationToken token)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("Unreachable");
+        }
     }
 
     [Fact]
@@ -1077,7 +1200,7 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
-    public async Task MarketplaceDeviceCompatibility_InstallsTheFallbackByVersionAndKeepsUnsupportedHistoryInspectable()
+    public async Task MarketplaceDeviceCompatibility_DefaultFollowsLatestAndExplicitFallbackPinsTheReviewedVersion()
     {
         const string id = "example.worker";
         var executor = new FakePackageOperationExecutor();
@@ -1102,8 +1225,9 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.False(view.SelectedMarketplaceVersion!.IsLatest);
         Assert.Null(view.SelectedMarketplaceVersion.CompatibilityNote);
         await view.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
-        Assert.Equal("1.0.0", executor.MarketplaceInstallVersion);
-        Assert.Null(executor.MarketplaceInstallTag);
+        Assert.Null(executor.MarketplaceInstallVersion);
+        Assert.Equal("latest", executor.MarketplaceInstallTag);
+        Assert.Equal("1.0.0", executor.DisplayedVersion);
 
         var tagged = view.Marketplace.Versions.Single(row => row.IsLatest);
         compatibility = compatibility with { LatestTagVersion = null };
@@ -1118,6 +1242,9 @@ public sealed partial class PackagesWindowViewModelTests
         view.SelectedMarketplaceVersion = view.Marketplace.Versions.Single(row => row.Version == "1.0.0");
         Assert.DoesNotContain(view.Marketplace.Versions, row => row.IsLatest);
         Assert.True(view.CanInstallSelectedMarketplacePackage);
+        await view.InstallSelectedMarketplacePackageCommand.ExecuteAsync(null);
+        Assert.Equal("1.0.0", executor.MarketplaceInstallVersion);
+        Assert.Null(executor.MarketplaceInstallTag);
     }
 
     [Theory]
@@ -1607,7 +1734,7 @@ public sealed partial class PackagesWindowViewModelTests
         TimeSpan? marketplaceSearchThrottleDelay = null,
         Func<Uri, object?>? tokenProvider = null,
         TimeSpan? marketplaceDetailSpinnerDelay = null,
-        FakePackageOperationExecutor? operationExecutor = null,
+        IPackageOperationExecutor? operationExecutor = null,
         Func<PackageExecutionRuntimeStatusViewModel, RuntimeExecutionRuntimeImpact, CancellationToken, Task<bool>>? confirmSharedRuntimeRepair = null,
         PackageUpdateStartupCheckService? updateChecks = null
     )
@@ -2004,6 +2131,9 @@ public sealed partial class PackagesWindowViewModelTests
 
     private sealed class FakeRegistryApiClient : IRegistryPackageBrowseClient
     {
+        public Func<RegistryDiscoverPackageUpdatesRequest, IReadOnlyList<RegistryPackageUpdateObservation>>? Discovery { get; init; }
+        public Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverUpdatesAsync(RegistryDiscoverPackageUpdatesRequest request, CancellationToken token)
+            => Task.FromResult(Discovery?.Invoke(request));
         private readonly object _gate = new();
         private readonly List<string?> _searchQueries = [];
         private readonly List<RegistrySearchSort> _searchSorts = [];
@@ -2438,11 +2568,15 @@ public sealed partial class PackagesWindowViewModelTests
         public Task<RuntimeRegistryPackageChangeResult> ApplyRegistryPackagePlanAsync(RuntimeRegistryPackageBatchRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None, "Applied package plan.", true, false, [], [], request.Packages.Select(package => package.PackageId).ToArray(), []));
 
+        public Func<RuntimeRegistryUpdateRequest, CancellationToken, Task<RuntimeRegistryPackageChangeResult>>? Update { get; set; }
         public Task<RuntimeRegistryPackageChangeResult> UpdateRegistryPackagesAsync(RuntimeRegistryUpdateRequest request, CancellationToken cancellationToken = default)
-            => Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None, "Updated packages.", true, false, [], [], [], []));
+            => Update?.Invoke(request, cancellationToken) ?? Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None,
+                "Updated packages.", true, false, [], [], [], []));
 
+        public Func<RuntimeRegistrySourceAdoptionRequest, CancellationToken, Task<RuntimeRegistryPackageChangeResult>>? Adopt { get; set; }
         public Task<RuntimeRegistryPackageChangeResult> AdoptRegistryPackageSourceAsync(RuntimeRegistrySourceAdoptionRequest request, CancellationToken cancellationToken = default)
-            => Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None, "Adopted package source.", true, false, [], [], [request.PackageId], []));
+            => Adopt?.Invoke(request, cancellationToken) ?? Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None,
+                "Adopted package source.", true, false, [], [], [request.PackageId], []));
 
         public void Dispose() { }
 
