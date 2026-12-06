@@ -163,6 +163,7 @@ type public static class Sunder.Registry.Contracts.RegistryApiRoutes
   field public const System.String DevelopmentStackPublishLocal = "/api/v1/dev/stacks/publish/local"
   field public const System.String DevelopmentStacks = "/api/v1/dev/stacks"
   field public const System.String PackageCohortAvailability = "/api/v1/me/package-cohorts/availability"
+  field public const System.String PackageDiscoverUpdates = "/api/v1/packages/discover-updates"
   field public const System.String PackagePublish = "/api/v1/packages/publish"
   field public const System.String PackageResolveInstallPlan = "/api/v1/packages/resolve-install-plan"
   field public const System.String PackageResolvePackageChanges = "/api/v1/packages/resolve-package-changes"
@@ -517,6 +518,19 @@ type public sealed class Sunder.Registry.Contracts.RegistryDeprecatePackageVersi
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest? left, Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest? right)
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest? left, Sunder.Registry.Contracts.RegistryDeprecatePackageVersionRequest? right)
+type public sealed class Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest : System.IEquatable<Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest>
+  method public .ctor(Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest Selection, System.Collections.Generic.IReadOnlyList<System.String> PinnedPackageIds)
+  field public const System.Int32 MaximumRoots = 32
+  property Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest Selection { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<System.String> PinnedPackageIds { public get; public init; }
+  method public Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest Selection, out System.Collections.Generic.IReadOnlyList<System.String> PinnedPackageIds)
+  method public final virtual System.Boolean Equals(Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest? left, Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest? right)
+  method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest? left, Sunder.Registry.Contracts.RegistryDiscoverPackageUpdatesRequest? right)
 type public sealed class Sunder.Registry.Contracts.RegistryExactRpcRequirement : System.IEquatable<Sunder.Registry.Contracts.RegistryExactRpcRequirement>
   method public .ctor(System.String ContractId, System.String ContractVersion, System.String DescriptorSha256, System.String AbiSha256)
   property System.Collections.Generic.IReadOnlyList<System.Text.Json.JsonElement>? ConsumerRequirements { public get; public init; }
@@ -1424,6 +1438,21 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageUpdate : Syste
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryPackageUpdate? left, Sunder.Registry.Contracts.RegistryPackageUpdate? right)
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageUpdate? left, Sunder.Registry.Contracts.RegistryPackageUpdate? right)
+type public sealed class Sunder.Registry.Contracts.RegistryPackageUpdateObservation : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageUpdateObservation>
+  method public .ctor(System.String PackageId, System.String CurrentVersion, System.String? AvailableVersion, System.String? Error, System.Boolean BulkEligible = false)
+  property System.Boolean BulkEligible { public get; public init; }
+  property System.String? AvailableVersion { public get; public init; }
+  property System.String CurrentVersion { public get; public init; }
+  property System.String? Error { public get; public init; }
+  property System.String PackageId { public get; public init; }
+  method public Sunder.Registry.Contracts.RegistryPackageUpdateObservation <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String CurrentVersion, out System.String? AvailableVersion, out System.String? Error, out System.Boolean BulkEligible)
+  method public final virtual System.Boolean Equals(Sunder.Registry.Contracts.RegistryPackageUpdateObservation? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Registry.Contracts.RegistryPackageUpdateObservation? left, Sunder.Registry.Contracts.RegistryPackageUpdateObservation? right)
+  method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageUpdateObservation? left, Sunder.Registry.Contracts.RegistryPackageUpdateObservation? right)
 type public static class Sunder.Registry.Contracts.RegistryPackageVersionAvailability
   field public const System.String Listed = "Listed"
   field public const System.String SecurityBlocked = "SecurityBlocked"

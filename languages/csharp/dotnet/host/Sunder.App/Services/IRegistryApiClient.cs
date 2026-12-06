@@ -9,6 +9,7 @@ public interface IRegistryClient : IDisposable
 
 public interface IRegistryPackageBrowseClient : IRegistryClient
 {
+    Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverUpdatesAsync(RegistryDiscoverPackageUpdatesRequest request, CancellationToken token);
     Task<IReadOnlyList<RegistryPackageSummary>> SearchAsync(string? query, int skip, int take, RegistrySearchSort sort = RegistrySearchSort.Downloads, CancellationToken cancellationToken = default);
     Task<RegistryPackageDetails?> GetPackageAsync(string packageId, CancellationToken cancellationToken = default);
     Task<RegistryPackageDetails?> GetPackageOverviewAsync(string packageId, string? version, string rid, CancellationToken cancellationToken);

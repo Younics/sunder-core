@@ -26,6 +26,7 @@ public static class RegistryApiRoutes
     public const string CurrentUserContractAuthorities = CurrentUser + "/contract-authorities";
     public const string Packages = Root + "/packages";
     public const string PackageResolveUpdates = Packages + "/resolve-updates";
+    public const string PackageDiscoverUpdates = Packages + "/discover-updates";
     public const string PackageResolveInstallPlan = Packages + "/resolve-install-plan";
     public const string PackageResolvePackageChanges = Packages + "/resolve-package-changes";
     public const string PackagePublish = Packages + "/publish";

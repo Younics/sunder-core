@@ -73,6 +73,13 @@ public sealed class RegistryCombinedApprovalTests
             await Task.WhenAny(shown.Task, execution).WaitAsync(timeout.Token);
             if (!shown.Task.IsCompleted) Assert.Fail((await execution).Message);
             var review = await shown.Task.WaitAsync(timeout.Token);
+            if (operation == "update-all")
+            {
+                var discovery = Assert.Single(registry.Discoveries);
+                Assert.Equal(original.PackageId, Assert.Single(discovery.Selection.Packages).PackageId);
+                Assert.Equal(pinned.PackageId, Assert.Single(discovery.PinnedPackageIds));
+            }
+            else Assert.Empty(registry.Discoveries);
             Assert.Empty(queue.ListTasks());
             Assert.Equal(0, registry.Downloads);
             Assert.DoesNotContain("download", fixture.Handler.Operations);

@@ -81,7 +81,7 @@ public sealed class PackageUpdateStartupCheckService(
             context.ReportProgress(0, "Checking installed packages...");
             using var runtimeApiClient = _runtimeApiClientFactory.CreateClient<IRuntimePackageUpdateClient>();
             var host = await runtimeApiClient.DiscoverPackageUpdatesAsync(context.CancellationToken).ConfigureAwait(false);
-            var results = host ?? await CheckLegacyHostAsync(runtimeApiClient, context.CancellationToken).ConfigureAwait(false);
+            var results = host ?? await LegacyPackageUpdateDiscovery.CheckAsync(runtimeApiClient, _createRegistryClient, context.CancellationToken).ConfigureAwait(false);
             lock (_enqueueGate)
             {
                 if (revision != _catalogRevision) return;
@@ -112,26 +112,6 @@ public sealed class PackageUpdateStartupCheckService(
             ResultsChanged?.Invoke();
             context.ReportProgress(100, LastError);
         }
-    }
-
-    private async Task<IReadOnlyList<RuntimePackageUpdateObservation>> CheckLegacyHostAsync(IRuntimePackageUpdateClient client, CancellationToken token)
-    {
-        var installedPackages = await client.GetInstalledPackagesAsync(token).ConfigureAwait(false);
-        var observations = new List<RuntimePackageUpdateObservation>();
-        await foreach (var request in InstalledPackageUpdateRequestBuilder.BuildAsync(installedPackages, _createRegistryClient, token).ConfigureAwait(false))
-        {
-            var plan = await client.ResolveRegistryPackagePlanAsync(request, token).ConfigureAwait(false);
-            foreach (var root in request.Packages)
-            {
-                var package = installedPackages.Single(item => item.PackageId == root.PackageId);
-                var target = plan.Success ? plan.Items.FirstOrDefault(item => item.PackageId == root.PackageId && item.CurrentVersion == package.Version
-                    && item.ActionKind == RegistryPackageActionKinds.PackageUpdate && item.Version != package.Version)?.Version : null;
-                observations.Add(new(package.PackageId, package.Version, package.InstalledAtUtc, package.Provenance, target,
-                    target is not null && package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag,
-                    plan.Success ? target is null ? "Up to date." : "Update available." : "Could not check for updates."));
-            }
-        }
-        return observations;
     }
 
     private static string FormatUpdateNotificationMessage(int updateCount)

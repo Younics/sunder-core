@@ -132,6 +132,100 @@ public sealed class PackageUpdateStartupCheckServiceTests
     }
 
     [Fact]
+    public async Task OlderHostAndRegistry_KeepIndependentResultsAndRejectCoupledPinsWithoutDetailGets()
+    {
+        var roots = new[] { "test.first", "test.second", "test.bad" }.Select(id => CreateInstalledPackage(id, "1.0.0"));
+        var pins = Enumerable.Range(0, 9).Select(index =>
+        {
+            var package = CreateInstalledPackage($"test.pin{index}", "1.0.0");
+            return package with { Provenance = package.Provenance with
+                { VersionPolicy = InstalledPackageVersionPolicy.ExplicitVersion, RequestedVersion = "1.0.0", RequestedTag = null } };
+        });
+        var runtime = new FakeRuntimeApiClient(roots.Concat(pins).ToArray())
+        {
+            Plan = request =>
+            {
+                var ids = request.Packages.Select(value => value.PackageId).ToHashSet();
+                if (ids.Contains("test.bad") || ids.Contains("test.pin1") && !ids.Contains("test.pin0"))
+                    return new(false, [], [], ["No compatible dependency graph."], [], []);
+                if (ids.Contains("test.pin0")) ids.Add("test.pin1");
+                return new(true, ids.Select(id => new RuntimeRegistryPackageInstallPlanItem(id, "1.0.0", "2.0.0", new('a', 64),
+                    RegistryPackageActionKinds.PackageUpdate, null, id == "test.pin0" ? [new("test.pin1", "2.0.0")] : [], [], [])).ToArray(),
+                    [], [], [], []);
+            },
+        };
+        var registry = new FakeRegistryApiClient(); // Every detail endpoint throws.
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(runtime, _ => registry, default);
+        Assert.Equal(["test.first", "test.second"], observations.Where(value => value.BulkEligible).Select(value => value.PackageId));
+        Assert.Equal(9, observations.Count(value => value.AvailableVersion == "2.0.0"));
+        Assert.All(observations.Where(value => value.PackageId is "test.bad" or "test.pin0" or "test.pin1"),
+            value => Assert.Null(value.AvailableVersion));
+        Assert.Equal(3, runtime.PlanRequests.Count(request => request.Packages[0].PackageId.StartsWith("test.pin", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task OldRegistryChecksPinsSharingAReplacedDependencyIndividually()
+    {
+        var pins = new[] { "test.alpha", "test.bravo", "test.independent" }.Select(id =>
+        {
+            var package = CreateInstalledPackage(id, "1.0.0");
+            return package with { DependsOn = id == "test.independent" ? [] : [new("test.shared", "1.0.0")],
+                Provenance = package.Provenance with { VersionPolicy = InstalledPackageVersionPolicy.ExplicitVersion,
+                    RequestedVersion = "1.0.0", RequestedTag = null } };
+        }).ToArray();
+        var shared = CreateInstalledPackage("test.shared", "1.0.0", isTransitive: true);
+        var runtime = new FakeRuntimeApiClient([.. pins, shared])
+        {
+            Plan = request =>
+            {
+                var ids = request.Packages.Select(change => change.PackageId).ToArray();
+                if (ids.Length == 1 && ids[0] != "test.independent")
+                    return new(false, [], [], ["Other installed pin still requires test.shared 1.0.0."], [], []);
+                return new(true, ids.Append(shared.PackageId).Select(id => new RuntimeRegistryPackageInstallPlanItem(
+                    id, "1.0.0", "2.0.0", new('a', 64), RegistryPackageActionKinds.PackageUpdate, null,
+                    id == "test.bravo" ? [new(shared.PackageId, "2.0.0")] : [], [], [])).ToArray(), [], [], [], []);
+            },
+        };
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(runtime, _ => new FakeRegistryApiClient(), default);
+        Assert.Equal("test.independent", Assert.Single(observations, value => value.AvailableVersion == "2.0.0").PackageId);
+        Assert.DoesNotContain(observations, value => value.BulkEligible);
+        Assert.Equal([3, 1, 1], runtime.PlanRequests.Select(request => request.Packages.Count));
+    }
+
+    [Theory]
+    [InlineData("named")]
+    [InlineData("opaque")]
+    [InlineData("offline")]
+    public async Task OlderRegistry_KeepsObservedVersionsWhenJointConfirmationFails(string failure)
+    {
+        string[] ids = ["test.left", "test.one", "test.missing", "test.right", "test.two", "test.three"];
+        var runtime = new FakeRuntimeApiClient(ids.Select(id => CreateInstalledPackage(id, "1.0.0")).ToArray())
+        {
+            Plan = request =>
+            {
+                var group = request.Packages.Select(root => root.PackageId).ToArray();
+                if (group.Length == ids.Length)
+                    return new(false, [], [], ["No compatible plan."], [], []);
+                if (group.Contains("test.missing"))
+                    return new(false, [], [], ["Package 'test.missing' has no selectable version."], [], []);
+                if (group.Contains("test.left") && group.Contains("test.right"))
+                {
+                    if (failure == "offline") throw new HttpRequestException("Registry offline.");
+                    return new(false, [], [], ["The two releases require incompatible dependencies."], failure == "named"
+                        ? [new("test.shared", null, null, "test.left"), new("test.shared", null, null, "test.right")] : [], []);
+                }
+                return new(true, group.Select(id => new RuntimeRegistryPackageInstallPlanItem(id, "1.0.0", "1.1.0", new('a', 64),
+                    RegistryPackageActionKinds.PackageUpdate, null, [], [], [])).ToArray(), [], [], [], []);
+            },
+        };
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(runtime, _ => new FakeRegistryApiClient(), default);
+        Assert.Equal(ids.Where(id => id != "test.missing"), observations.Where(item => item.AvailableVersion == "1.1.0").Select(item => item.PackageId));
+        Assert.Equal(failure == "named" ? ["test.one", "test.two", "test.three"] : Array.Empty<string>(),
+            observations.Where(item => item.BulkEligible).Select(item => item.PackageId));
+        Assert.Equal(failure == "named" ? 6 : 5, runtime.PlanRequests.Count);
+    }
+
+    [Fact]
     public async Task EnqueueStartupCheck_WhenUpdateCheckFails_CompletesWithoutNotification()
     {
         var queue = new BackgroundTaskQueueService(maxParallelism: 1);
@@ -148,6 +242,41 @@ public sealed class PackageUpdateStartupCheckServiceTests
         var completed = queue.GetTask(snapshot.TaskId);
         Assert.Equal(BackgroundTaskState.Completed, completed?.State);
         Assert.Empty(notificationCenter.ListNotifications());
+    }
+
+    [Theory]
+    [InlineData(2, false, false)]
+    [InlineData(2, false, true)]
+    [InlineData(35, false, false)]
+    [InlineData(35, true, false)]
+    public async Task SplitFollowerInventory_RequiresJointConfirmationAndKeepsResultsFromOtherOrigins(int candidates, bool failSecondChunk, bool jointConflict)
+    {
+        var followers = Enumerable.Range(0, 35).Select(index => CreateInstalledPackage($"test.package{index:D2}", "1.0.0")).ToArray();
+        var other = CreateInstalledPackage("test.other", "1.0.0", "https://second.example/");
+        var reads = new List<string[]>();
+        var registry = new FakeRegistryApiClient
+        {
+            Discovery = request =>
+            {
+                var ids = request.Selection.Packages.Select(root => root.PackageId).ToArray();
+                reads.Add(ids);
+                if (failSecondChunk && reads.Count == 2) throw new HttpRequestException("Registry offline.");
+                if (jointConflict && ids.Length == 2)
+                    return ids.Select(id => new RegistryPackageUpdateObservation(id, "1.0.0", null, "No joint plan.")).ToArray();
+                return ids.Select(id =>
+                {
+                    var newer = candidates == 35 || id == followers[0].PackageId || id == followers[^1].PackageId || id == other.PackageId;
+                    return new RegistryPackageUpdateObservation(id, "1.0.0", newer ? "1.1.0" : null, null, newer);
+                }).ToArray();
+            },
+        };
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(new FakeRuntimeApiClient([.. followers, other]), _ => registry, default);
+        Assert.True(Assert.Single(observations, item => item.PackageId == other.PackageId).BulkEligible);
+        var primary = observations.Where(item => item.PackageId != other.PackageId).ToArray();
+        Assert.Equal(35, primary.Length);
+        Assert.Equal(failSecondChunk ? 32 : candidates, primary.Count(item => item.AvailableVersion is not null));
+        Assert.Equal(candidates == 2 && !jointConflict ? 2 : 0, primary.Count(item => item.BulkEligible));
+        Assert.Equal(candidates == 2 ? [32, 3, 2, 1] : new[] { 32, 3, 1 }, reads.Select(chunk => chunk.Length));
     }
 
     [Fact]
@@ -211,7 +340,7 @@ public sealed class PackageUpdateStartupCheckServiceTests
         return new(
             queue,
             new FakeRuntimeApiClientFactory(runtimeApiClient),
-            new AppPackageNotificationService(notificationCenter, "sunder.app", "Sunder"));
+            new AppPackageNotificationService(notificationCenter, "sunder.app", "Sunder"), _ => registryApiClient);
     }
 
     private static NotificationCenterService CreateNotificationCenter()
@@ -272,7 +401,7 @@ public sealed class PackageUpdateStartupCheckServiceTests
             => (TClient)(object)runtimeApiClient;
     }
 
-    private sealed class FakeRegistryApiClient : IRegistryClient
+    private sealed class FakeRegistryApiClient : IRegistryPackageBrowseClient
     {
         public Uri RegistryUrl { get; } = new("https://registry.example/");
 
@@ -283,6 +412,19 @@ public sealed class PackageUpdateStartupCheckServiceTests
         public bool ThrowOnResolveUpdates { get; init; }
 
         public int ResolveUpdatesCallCount { get; private set; }
+        public Func<RegistryDiscoverPackageUpdatesRequest, IReadOnlyList<RegistryPackageUpdateObservation>>? Discovery { get; init; }
+
+        public Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverUpdatesAsync(RegistryDiscoverPackageUpdatesRequest request, CancellationToken token)
+        {
+            ResolveUpdatesCallCount++;
+            return Task.FromResult(Discovery?.Invoke(request));
+        }
+
+        public Task<IReadOnlyList<RegistryPackageSummary>> SearchAsync(string? query, int skip, int take, RegistrySearchSort sort, CancellationToken token)
+            => throw new NotSupportedException();
+        public Task<RegistryPackageDetails?> GetPackageAsync(string id, CancellationToken token) => throw new NotSupportedException();
+        public Task<RegistryPackageDetails?> GetPackageOverviewAsync(string id, string? version, string rid, CancellationToken token) => throw new NotSupportedException();
+        public Task<RegistryPackageVersionDetails?> GetVersionAsync(string id, string version, CancellationToken token) => throw new NotSupportedException();
 
         public void Dispose()
         {
@@ -300,6 +442,7 @@ public sealed class PackageUpdateStartupCheckServiceTests
         public bool ThrowOnResolveUpdates { get; set; }
 
         public List<RuntimeRegistryPackageBatchRequest> PlanRequests { get; } = [];
+        public Func<RuntimeRegistryPackageBatchRequest, RuntimeRegistryResolveInstallPlanResponse>? Plan { get; init; }
         public Func<Task<IReadOnlyList<RuntimePackageUpdateObservation>?>>? Discovery { get; init; }
         public Task<IReadOnlyList<RuntimePackageUpdateObservation>?> DiscoverPackageUpdatesAsync(CancellationToken token)
             => Discovery?.Invoke() ?? Task.FromResult<IReadOnlyList<RuntimePackageUpdateObservation>?>(null);
@@ -308,6 +451,7 @@ public sealed class PackageUpdateStartupCheckServiceTests
         {
             if (ThrowOnResolveUpdates) throw new InvalidOperationException("registry unavailable");
             PlanRequests.Add(request);
+            if (Plan is not null) return Task.FromResult(Plan(request));
             return Task.FromResult(new RuntimeRegistryResolveInstallPlanResponse(
                 PlanSuccess,
                 Updates.Select(update => new RuntimeRegistryPackageInstallPlanItem(

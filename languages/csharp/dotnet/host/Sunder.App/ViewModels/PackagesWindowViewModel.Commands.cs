@@ -74,15 +74,16 @@ public sealed partial class PackagesWindowViewModel
             Operations.ReportError($"Cannot install {request.PackageId} {request.PackageVersion} from {request.RegistryUrl} on this device.");
             return;
         }
+        var followLatest = release.FollowLatest && SelectedManagedPackage?.Provenance.VersionPolicy != InstalledPackageVersionPolicy.ExplicitVersion;
         if (SelectedReleaseInstalled && SelectedManagedPackage is { Provenance: var source }
-            && (release.FollowLatest ? source.RequestedTag == "latest" : source.RequestedVersion == release.Version))
+            && (followLatest ? source.RequestedTag == "latest" : source.RequestedVersion == release.Version))
         {
             Operations.StatusText = "No changes needed.";
             return;
         }
         using var review = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _tasks.Token);
         await _operationCommands.InstallMarketplacePackageAsync(selectedPackage.PackageId, selectedPackage.Name, release.Version,
-            origin, review.Token, followLatest: release.FollowLatest, allowDowngrade: SelectedReleaseDirection < 0);
+            origin, review.Token, tag: followLatest ? "latest" : null, allowDowngrade: SelectedReleaseDirection < 0);
     }
 
     [RelayCommand]
@@ -184,7 +185,7 @@ public sealed partial class PackagesWindowViewModel
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private async Task RefreshAsync()
     {
-        _updateChecks?.EnqueueCheck(notify: false);
+        _updateChecks?.CheckOnOpen();
         if (IsMarketplaceMode)
         {
             CancelQueuedMarketplaceSearch();
@@ -266,10 +267,20 @@ public sealed partial class PackagesWindowViewModel
     }
 
     private Task ApplySelectedMarketplaceReleaseAsync()
-        => SelectedMarketplacePackage is { } package && SelectedMarketplaceVersion is { } release && TryResolveRegistryUrl(out var origin)
-            ? _operationCommands.InstallMarketplacePackageAsync(package.PackageId, package.Name, release.Version, origin, _tasks.Token,
-                followLatest: release.FollowLatest, allowDowngrade: SelectedReleaseDirection < 0)
-            : Task.CompletedTask;
+    {
+        if (SelectedMarketplacePackage is not { } package || SelectedMarketplaceVersion is not { } release || !TryResolveRegistryUrl(out var origin))
+            return Task.CompletedTask;
+        var source = SelectedManagedPackage?.Provenance;
+        var tag = source?.VersionPolicy switch
+        {
+            InstalledPackageVersionPolicy.ExplicitVersion => null,
+            _ when Marketplace.HasExplicitVersionSelection => release.FollowLatest ? "latest" : null,
+            InstalledPackageVersionPolicy.FollowTag => source.RequestedTag,
+            _ => "latest",
+        };
+        return _operationCommands.InstallMarketplacePackageAsync(package.PackageId, package.Name, release.Version, origin, _tasks.Token,
+            tag, allowDowngrade: SelectedReleaseDirection < 0);
+    }
 
     [RelayCommand(CanExecute = nameof(CanUninstallSelectedMarketplacePackage))]
     private async Task UninstallSelectedMarketplacePackageAsync()

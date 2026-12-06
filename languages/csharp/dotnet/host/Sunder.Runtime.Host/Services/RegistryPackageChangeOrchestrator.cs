@@ -166,6 +166,12 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion && pinUpdate is null)
             {
                 Skip(package.PackageId, $"Skipped package '{package.PackageId}' because it is pinned to explicit version '{provenance.RequestedVersion}'.");
+                if (request.DiscoverUpdates && provenance.RequestedVersion == package.Version && provenance.SourcePackageId == package.PackageId)
+                {
+                    var key = (provenance.RegistryOrigin, provenance.IncludePrerelease);
+                    if (!groups.TryGetValue(key, out var pins)) groups[key] = pins = [];
+                    pins.Add(new(new(package.PackageId, null, [], "latest"), provenance.IncludePrerelease));
+                }
                 continue;
             }
             if (provenance.VersionPolicy == InstalledPackageVersionPolicy.TransitiveDependency)
@@ -200,7 +206,15 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
 
         if (request.PackageId is null && (request.ReviewDependents || request.DiscoverUpdates))
         {
-            var observations = await SelectReviewedUpdatesAsync(groups, installed, skipped, request.DiscoverUpdates, cancellationToken);
+            IReadOnlyList<RuntimePackageUpdateObservation> observations;
+            try
+            {
+                observations = await SelectReviewedUpdatesAsync(groups, installed, skipped, request.DiscoverUpdates, cancellationToken);
+            }
+            catch (Exception error) when (IsDiscoveryFailure(error, cancellationToken))
+            {
+                return Failed(error.Message, RuntimeRegistryErrorCode.RegistryUnavailable);
+            }
             if (request.DiscoverUpdates)
                 return new(true, RuntimeRegistryErrorCode.None, "Checked installed package updates.", false, false, warnings, [], [], [])
                 { UpdateObservations = observations, SkippedPackageIds = skipped };
@@ -274,7 +288,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                     group.Value.ToDictionary(
                         selection => selection.Change.PackageId,
                         selection => selection.IncludePrereleasePolicy,
-                        StringComparer.OrdinalIgnoreCase));
+                        StringComparer.OrdinalIgnoreCase), UpdateTrackedTags: true);
             })
             .ToArray();
         var result = await ExecuteAtomicAsync(
@@ -399,7 +413,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 var resolution = await planResolver.ResolveForExecutionAsync(
                     materialized.Request,
                     expectedResolutionFingerprint,
-                    cancellationToken);
+                    cancellationToken, updateTrackedTags: materialized.UpdateTrackedTags);
                 if (!resolution.Plan.Success)
                 {
                     return expectedResolutionFingerprint is not null
@@ -803,7 +817,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             var confirmation = await planResolver.ResolveForExecutionAsync(
                 original.Execution.Request,
                 expectedFingerprint,
-                cancellationToken);
+                cancellationToken, updateTrackedTags: original.Execution.UpdateTrackedTags);
             var plan = confirmation.Plan;
             if (!plan.Success
                 || plan.Errors.Count != 0
@@ -1177,7 +1191,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
     private sealed record PackageExecutionRequest(
         RuntimeRegistryPackageBatchRequest Request,
         IReadOnlySet<string> AdoptedPackageIds,
-        IReadOnlyDictionary<string, bool> IncludePrereleasePolicyByPackageId);
+        IReadOnlyDictionary<string, bool> IncludePrereleasePolicyByPackageId,
+        bool UpdateTrackedTags = false);
 
     private sealed record PackageUpdateSelection(
         RuntimeRegistryPackageChangeRequest Change,

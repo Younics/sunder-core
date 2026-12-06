@@ -12,7 +12,8 @@ internal sealed class PackagesOperationCommandCoordinator(
     PackagesInstalledCatalog installed,
     PackageOperationPresentationViewModel operations,
     Action refreshPackageOperationState,
-    Action markInstalledCatalogDirty)
+    Action markInstalledCatalogDirty,
+    CancellationToken lifetime)
 {
     public bool HasActivePackageStoreOperation
         => operationExecutor.GetActivePackageStoreOperation()?.IsActive == true;
@@ -88,21 +89,12 @@ internal sealed class PackagesOperationCommandCoordinator(
     }
 
     public async Task InstallMarketplacePackageAsync(string packageId, string displayName, string selectedVersion,
-        Uri registryUrl, CancellationToken cancellationToken, bool followLatest, bool allowDowngrade = false)
+        Uri registryUrl, CancellationToken cancellationToken, string? tag, bool allowDowngrade = false)
     {
-        operations.StatusText = "Preparing package review…";
-        try
-        {
-            var current = installed.GetInstalledPackage(packageId);
-            var queued = await operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl,
-                followLatest ? null : selectedVersion, followLatest ? "latest" : null, cancellationToken, selectedVersion, allowDowngrade, current);
-            if (queued is not null) MarkQueued($"Queued {packageId} {selectedVersion}.");
-            else operations.StatusText = "Package change cancelled before queueing.";
-        }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            operations.ReportError(error.Message);
-        }
+        var current = installed.GetInstalledPackage(packageId);
+        await QueueReviewedAsync(() => operationExecutor.EnqueueMarketplaceInstallAsync(packageId, displayName, registryUrl,
+            tag is null ? selectedVersion : null, tag, cancellationToken, selectedVersion, allowDowngrade, current),
+            $"Queued {packageId} {selectedVersion}.", cancellationToken);
     }
 
     public async Task UpdateInstalledPackageAsync(RegistryPackageUpdate update, string displayName)
@@ -112,29 +104,41 @@ internal sealed class PackagesOperationCommandCoordinator(
         if (package.Provenance is { VersionPolicy: InstalledPackageVersionPolicy.ExplicitVersion, RegistryOrigin: { } origin })
         {
             await InstallMarketplacePackageAsync(update.PackageId, displayName, update.AvailableVersion, new Uri(origin),
-                CancellationToken.None, followLatest: true);
+                lifetime, tag: null);
             return;
         }
-        if (await operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion) is not null)
-            MarkQueued($"Queued update for {update.PackageId}.");
-        else operations.StatusText = "Installation cancelled before queueing.";
+        await QueueReviewedAsync(() => operationExecutor.EnqueueMarketplaceUpdateAsync(update.PackageId, displayName, update.AvailableVersion, lifetime),
+            $"Queued update for {update.PackageId}.", lifetime);
     }
 
     public async Task AdoptRegistrySourceAsync(string packageId, string displayName)
     {
         if (TryResolveRegistryUrl(out var registryUrl))
         {
-            if (await operationExecutor.EnqueueRegistrySourceAdoptionAsync(packageId, displayName, registryUrl) is not null)
-                MarkQueued($"Queued Registry source adoption for {packageId}.");
-            else operations.StatusText = "Installation cancelled before queueing.";
+            await QueueReviewedAsync(() => operationExecutor.EnqueueRegistrySourceAdoptionAsync(packageId, displayName, registryUrl, lifetime),
+                $"Queued Registry source adoption for {packageId}.", lifetime);
         }
-
     }
 
-    public async Task UpdateAllPackagesAsync()
+    public Task UpdateAllPackagesAsync()
+        => QueueReviewedAsync(() => operationExecutor.EnqueueUpdateAllAsync(lifetime), "Queued updates for installed packages.", lifetime);
+
+    private async Task QueueReviewedAsync(Func<Task<BackgroundTaskSnapshot?>> prepare, string queuedMessage, CancellationToken cancellationToken)
     {
-        if (await operationExecutor.EnqueueUpdateAllAsync() is not null) MarkQueued("Queued updates for installed packages.");
-        else operations.StatusText = "Installation cancelled before queueing.";
+        operations.StatusText = "Preparing package review…";
+        try
+        {
+            if (await prepare() is not null) MarkQueued(queuedMessage);
+            else operations.StatusText = "Package change cancelled before queueing.";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            operations.StatusText = "Package change cancelled.";
+        }
+        catch (Exception error)
+        {
+            operations.ReportError(error.Message);
+        }
     }
 
     private bool TryResolveRegistryUrl(out Uri registryUrl)

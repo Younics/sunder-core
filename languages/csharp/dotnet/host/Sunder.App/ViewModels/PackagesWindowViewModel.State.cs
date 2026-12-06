@@ -100,7 +100,8 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             _installedPackages.Catalog,
             Operations,
             RefreshPackageOperationState,
-            () => _installedPackages.IsDirty = true);
+            () => _installedPackages.IsDirty = true,
+            _tasks.Token);
         _selectedOperationCommands = new PackagesSelectedOperationCommands(
             _operationCommands,
             Operations,

@@ -1785,6 +1785,9 @@ public sealed partial class StacksWindowViewModelTests
     {
         public Uri RegistryUrl { get; } = new("https://registry.example/");
 
+        public Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverUpdatesAsync(RegistryDiscoverPackageUpdatesRequest request, CancellationToken token)
+            => throw new NotSupportedException();
+
         public IReadOnlyList<RegistryStackSummary> StackSearchResults { get; init; } = [];
 
         public RegistryStackDetails? StackDetails { get; init; }
