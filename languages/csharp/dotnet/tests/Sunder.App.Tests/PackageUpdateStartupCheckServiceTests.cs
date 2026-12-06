@@ -164,6 +164,68 @@ public sealed class PackageUpdateStartupCheckServiceTests
     }
 
     [Fact]
+    public async Task OldRegistryChecksPinsSharingAReplacedDependencyIndividually()
+    {
+        var pins = new[] { "test.alpha", "test.bravo", "test.independent" }.Select(id =>
+        {
+            var package = CreateInstalledPackage(id, "1.0.0");
+            return package with { DependsOn = id == "test.independent" ? [] : [new("test.shared", "1.0.0")],
+                Provenance = package.Provenance with { VersionPolicy = InstalledPackageVersionPolicy.ExplicitVersion,
+                    RequestedVersion = "1.0.0", RequestedTag = null } };
+        }).ToArray();
+        var shared = CreateInstalledPackage("test.shared", "1.0.0", isTransitive: true);
+        var runtime = new FakeRuntimeApiClient([.. pins, shared])
+        {
+            Plan = request =>
+            {
+                var ids = request.Packages.Select(change => change.PackageId).ToArray();
+                if (ids.Length == 1 && ids[0] != "test.independent")
+                    return new(false, [], [], ["Other installed pin still requires test.shared 1.0.0."], [], []);
+                return new(true, ids.Append(shared.PackageId).Select(id => new RuntimeRegistryPackageInstallPlanItem(
+                    id, "1.0.0", "2.0.0", new('a', 64), RegistryPackageActionKinds.PackageUpdate, null,
+                    id == "test.bravo" ? [new(shared.PackageId, "2.0.0")] : [], [], [])).ToArray(), [], [], [], []);
+            },
+        };
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(runtime, _ => new FakeRegistryApiClient(), default);
+        Assert.Equal("test.independent", Assert.Single(observations, value => value.AvailableVersion == "2.0.0").PackageId);
+        Assert.DoesNotContain(observations, value => value.BulkEligible);
+        Assert.Equal([3, 1, 1], runtime.PlanRequests.Select(request => request.Packages.Count));
+    }
+
+    [Theory]
+    [InlineData("named")]
+    [InlineData("opaque")]
+    [InlineData("offline")]
+    public async Task OlderRegistry_KeepsObservedVersionsWhenJointConfirmationFails(string failure)
+    {
+        string[] ids = ["test.left", "test.one", "test.missing", "test.right", "test.two", "test.three"];
+        var runtime = new FakeRuntimeApiClient(ids.Select(id => CreateInstalledPackage(id, "1.0.0")).ToArray())
+        {
+            Plan = request =>
+            {
+                var group = request.Packages.Select(root => root.PackageId).ToArray();
+                if (group.Length == ids.Length)
+                    return new(false, [], [], ["No compatible plan."], [], []);
+                if (group.Contains("test.missing"))
+                    return new(false, [], [], ["Package 'test.missing' has no selectable version."], [], []);
+                if (group.Contains("test.left") && group.Contains("test.right"))
+                {
+                    if (failure == "offline") throw new HttpRequestException("Registry offline.");
+                    return new(false, [], [], ["The two releases require incompatible dependencies."], failure == "named"
+                        ? [new("test.shared", null, null, "test.left"), new("test.shared", null, null, "test.right")] : [], []);
+                }
+                return new(true, group.Select(id => new RuntimeRegistryPackageInstallPlanItem(id, "1.0.0", "1.1.0", new('a', 64),
+                    RegistryPackageActionKinds.PackageUpdate, null, [], [], [])).ToArray(), [], [], [], []);
+            },
+        };
+        var observations = await LegacyPackageUpdateDiscovery.CheckAsync(runtime, _ => new FakeRegistryApiClient(), default);
+        Assert.Equal(ids.Where(id => id != "test.missing"), observations.Where(item => item.AvailableVersion == "1.1.0").Select(item => item.PackageId));
+        Assert.Equal(failure == "named" ? ["test.one", "test.two", "test.three"] : Array.Empty<string>(),
+            observations.Where(item => item.BulkEligible).Select(item => item.PackageId));
+        Assert.Equal(failure == "named" ? 6 : 5, runtime.PlanRequests.Count);
+    }
+
+    [Fact]
     public async Task EnqueueStartupCheck_WhenUpdateCheckFails_CompletesWithoutNotification()
     {
         var queue = new BackgroundTaskQueueService(maxParallelism: 1);
@@ -183,10 +245,11 @@ public sealed class PackageUpdateStartupCheckServiceTests
     }
 
     [Theory]
-    [InlineData(2, false)]
-    [InlineData(35, false)]
-    [InlineData(35, true)]
-    public async Task SplitFollowerInventory_RequiresJointConfirmationAndKeepsResultsFromOtherOrigins(int candidates, bool failSecondChunk)
+    [InlineData(2, false, false)]
+    [InlineData(2, false, true)]
+    [InlineData(35, false, false)]
+    [InlineData(35, true, false)]
+    public async Task SplitFollowerInventory_RequiresJointConfirmationAndKeepsResultsFromOtherOrigins(int candidates, bool failSecondChunk, bool jointConflict)
     {
         var followers = Enumerable.Range(0, 35).Select(index => CreateInstalledPackage($"test.package{index:D2}", "1.0.0")).ToArray();
         var other = CreateInstalledPackage("test.other", "1.0.0", "https://second.example/");
@@ -198,6 +261,8 @@ public sealed class PackageUpdateStartupCheckServiceTests
                 var ids = request.Selection.Packages.Select(root => root.PackageId).ToArray();
                 reads.Add(ids);
                 if (failSecondChunk && reads.Count == 2) throw new HttpRequestException("Registry offline.");
+                if (jointConflict && ids.Length == 2)
+                    return ids.Select(id => new RegistryPackageUpdateObservation(id, "1.0.0", null, "No joint plan.")).ToArray();
                 return ids.Select(id =>
                 {
                     var newer = candidates == 35 || id == followers[0].PackageId || id == followers[^1].PackageId || id == other.PackageId;
@@ -210,7 +275,7 @@ public sealed class PackageUpdateStartupCheckServiceTests
         var primary = observations.Where(item => item.PackageId != other.PackageId).ToArray();
         Assert.Equal(35, primary.Length);
         Assert.Equal(failSecondChunk ? 32 : candidates, primary.Count(item => item.AvailableVersion is not null));
-        Assert.Equal(candidates == 2 ? 2 : 0, primary.Count(item => item.BulkEligible));
+        Assert.Equal(candidates == 2 && !jointConflict ? 2 : 0, primary.Count(item => item.BulkEligible));
         Assert.Equal(candidates == 2 ? [32, 3, 2, 1] : new[] { 32, 3, 1 }, reads.Select(chunk => chunk.Length));
     }
 

@@ -59,7 +59,8 @@ internal static class LegacyPackageUpdateDiscovery
                         bulkSupported = false;
                         var batch = new RuntimeRegistryPackageBatchRequest(origin.Key, roots, policy.Key)
                             { ReviewDependents = reviewed };
-                        discovered = await RegistryUpdateDiscovery.CheckLegacyPlansAsync(batch, installed, pins, host.ResolveRegistryPackagePlanAsync, token)
+                        discovered = await RegistryUpdateDiscovery.CheckLegacyPlansAsync(batch, installed, pins, host.ResolveRegistryPackagePlanAsync,
+                                (id, version) => Add(packages[id], version, null), token)
                             .ConfigureAwait(false);
                     }
                     return request.Validate(discovered);

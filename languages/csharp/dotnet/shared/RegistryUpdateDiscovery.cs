@@ -6,6 +6,18 @@ namespace Sunder.Package.Hosting;
 
 internal static class RegistryUpdateDiscovery
 {
+    // Older plan endpoints treat a range as a Stack requirement and keep a
+    // satisfactory installed version without looking up its tag. Resolve the
+    // tag, then enforce the recorded range on the returned selection.
+    internal static IReadOnlyList<RuntimeRegistryPackageChangeRequest> SelectTrackedTags(IReadOnlyList<RuntimeRegistryPackageChangeRequest> roots)
+        => roots.Select(root => root.VersionRange is null ? root : root with { VersionRange = null }).ToArray();
+
+    internal static string[] TrackingRangeErrors(IReadOnlyList<RuntimeRegistryPackageChangeRequest> roots, Func<string, string?> selectedVersion)
+        => roots.Where(root => root.VersionRange is { Length: > 0 } range
+                && (selectedVersion(root.PackageId) is not { } version || !PackageVersionRange.IsSatisfiedBy(version, range)))
+            .Select(root => $"Package '{root.PackageId}' has no selected release within its tracking range '{root.VersionRange}'.")
+            .ToArray();
+
     // A chunk confirms only its own roots. Hold back bulk eligibility until
     // candidates spanning chunks can be checked together, even if a later read fails.
     internal static async Task CheckBatchesAsync(IEnumerable<RuntimeRegistryPackageChangeRequest> roots, IReadOnlySet<string> pins,
@@ -31,7 +43,11 @@ internal static class RegistryUpdateDiscovery
         {
             var combined = ordered.Where(root => candidates.Contains(root.PackageId)).ToArray();
             foreach (var result in await check(combined).ConfigureAwait(false))
-                observe(result);
+            {
+                // Failure to confirm the combination doesn't retract the earlier
+                // observation. Its bulk flag is already clear.
+                if (result.Error is null) observe(result);
+            }
         }
     }
 
@@ -40,7 +56,7 @@ internal static class RegistryUpdateDiscovery
     internal static async Task<IReadOnlyList<RegistryPackageUpdateObservation>> CheckLegacyPlansAsync(
         RuntimeRegistryPackageBatchRequest request, IReadOnlyDictionary<string, RegistryInstalledPackageState> installed, IReadOnlySet<string> pins,
         Func<RuntimeRegistryPackageBatchRequest, CancellationToken, Task<RuntimeRegistryResolveInstallPlanResponse>> resolve,
-        CancellationToken token)
+        Action<string, string> rememberVersion, CancellationToken token)
     {
         var observations = new Dictionary<string, RegistryPackageUpdateObservation>(StringComparer.Ordinal);
         foreach (var cohort in request.Packages.GroupBy(root => pins.Contains(root.PackageId)))
@@ -65,9 +81,11 @@ internal static class RegistryUpdateDiscovery
                     Reject(group, "The older Registry could not confirm a compatible plan for these packages.");
                     return;
                 }
-                var batch = new RuntimeRegistryPackageBatchRequest(request.RegistryOrigin, group, request.IncludePrerelease)
+                var batch = new RuntimeRegistryPackageBatchRequest(request.RegistryOrigin, SelectTrackedTags(group), request.IncludePrerelease)
                     { ReviewDependents = request.ReviewDependents };
                 var plan = await resolve(batch, token).ConfigureAwait(false);
+                if (plan.Success && TrackingRangeErrors(group, id => plan.Items.FirstOrDefault(item => item.PackageId == id)?.Version) is { Length: > 0 } errors)
+                    plan = new(false, [], [], errors, [], []);
                 if (plan.Success)
                 {
                     var items = plan.Items.ToDictionary(item => item.PackageId, StringComparer.Ordinal);
@@ -103,6 +121,11 @@ internal static class RegistryUpdateDiscovery
                             observations[id] = new(id, installed[id].Version, newer ? item.Version : null, null, newer && !cohort.Key);
                         }
                     }
+                    // A later subgroup or the final confirmation may go offline.
+                    // Retain settled versions now; only the completed pass grants bulk eligibility.
+                    foreach (var root in group)
+                        if (!coupled.Contains(root.PackageId) && observations[root.PackageId].AvailableVersion is { } version)
+                            rememberVersion(root.PackageId, version);
                     if (coupled.Count > 1)
                     {
                         // A new edge, or one removed by a simultaneous replacement,

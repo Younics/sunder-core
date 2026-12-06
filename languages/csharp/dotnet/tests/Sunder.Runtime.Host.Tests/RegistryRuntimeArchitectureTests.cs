@@ -1295,10 +1295,11 @@ public sealed partial class RegistryRuntimeArchitectureTests
             packages.Add(CanonicalPackageTestBuilder.CreateInstalledRecord(path, id, "1.0.0") with
             {
                 Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.FollowTag, origin,
-                    id, RequestedTag: "latest", SourceIdentity: new string('a', 64)),
+                    id, RequestedTag: "latest", VersionRange: ">=1.0.0 <2.0.0", SourceIdentity: new string('a', 64)),
             });
         }
         await store.WriteAsync(packages);
+        var taggedVersion = "1.1.0";
         var services = new ServiceCollection();
         services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator("test-runtime-token"));
         services.UseTestExecutionRuntimeLaunchResolver();
@@ -1307,6 +1308,8 @@ public sealed partial class RegistryRuntimeArchitectureTests
             Assert.Equal(HttpMethod.Post, request.Method);
             if (request.RequestUri?.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates) return new(HttpStatusCode.NotFound);
             var selection = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>().GetAwaiter().GetResult()!;
+            // The older endpoint would keep 1.0.0 for a Stack range that it already satisfies.
+            Assert.All(selection.Packages, root => Assert.Equal(("latest", (string?)null), (root.Tag, root.VersionRange)));
             var roots = selection.Packages.Select(change => change.PackageId).ToHashSet();
             RegistryResolveInstallPlanResponse plan;
             if (roots.Contains("test.alpha") && roots.Contains("test.beta"))
@@ -1315,7 +1318,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
             else if (roots.Contains("test.consumer") != roots.Contains("test.owner"))
                 plan = new(false, [], [], ["Consumer and owner must update together."], [], []);
             else
-                plan = new(true, roots.Select(id => new RegistryPackageInstallPlanItem(id, "1.0.0", "1.1.0", new('b', 64),
+                plan = new(true, roots.Select(id => new RegistryPackageInstallPlanItem(id, "1.0.0", taggedVersion, new('b', 64),
                     RegistryPackageActionKinds.PackageUpdate, null, [], [], [])).ToArray(), [], [], [], [], ResolutionFingerprint: new('f', 64));
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(plan) };
         }));
@@ -1329,6 +1332,16 @@ public sealed partial class RegistryRuntimeArchitectureTests
         Assert.True(preview.Success, preview.Message);
         Assert.Empty(preview.Warnings);
         Assert.Equal(["test.consumer", "test.owner"], preview.PlanItems.Select(item => item.PackageId).Order(StringComparer.Ordinal));
+
+        taggedVersion = "2.0.0";
+        var before = await File.ReadAllBytesAsync(paths.StateFilePath);
+        var outsideRange = await changes.UpdateAsync(request with { PackageId = "test.alpha" }, default);
+        Assert.False(outsideRange.Success);
+        Assert.Contains("tracking range", outsideRange.Message);
+        var movedTag = await changes.UpdateAsync(request with { DryRun = false, ExpectedPlans = preview.PlanExpectations }, default);
+        Assert.Equal(RuntimeRegistryErrorCode.StalePlan, movedTag.ErrorCode);
+        Assert.Equal(before, await File.ReadAllBytesAsync(paths.StateFilePath));
+        taggedVersion = "1.1.0";
 
         packages[0] = packages[0] with { IsEnabled = false };
         await store.WriteAsync(packages);

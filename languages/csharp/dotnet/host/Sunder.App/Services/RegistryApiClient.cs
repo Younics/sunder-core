@@ -87,6 +87,10 @@ public sealed class RegistryApiClient : IRegistryApiClient
             if (!HttpMediaUriValidator.HasSameOrigin(RegistryUrl, response.RequestMessage?.RequestUri))
                 throw new InvalidDataException("Registry response changed to an untrusted origin.");
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) return null;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests && response.Headers.RetryAfter is { } retry
+                && (retry.Delta ?? (retry.Date - DateTimeOffset.UtcNow)) is { } delay && delay > TimeSpan.Zero)
+                throw new HttpRequestException($"The Registry request rate limit was exceeded. Retry after {Math.Ceiling(delay.TotalSeconds):0} seconds.",
+                    inner: null, response.StatusCode);
             response.EnsureSuccessStatusCode();
             return request.Validate(await BoundedHttpContentReader.ReadJsonAsync<RegistryPackageUpdateObservation[]>(
                 response.Content, MaxJsonResponseBytes, JsonOptions, cancellation).ConfigureAwait(false));

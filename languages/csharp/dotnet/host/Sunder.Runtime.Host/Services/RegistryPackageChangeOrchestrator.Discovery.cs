@@ -51,7 +51,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator
                     if (results is not null) return results;
                     oldRegistries.Add(key.Origin);
                 }
-                return await RegistryUpdateDiscovery.CheckLegacyPlansAsync(batch, inventory.Verified, pins, LegacyPlanAsync, token);
+                return await RegistryUpdateDiscovery.CheckLegacyPlansAsync(batch, inventory.Verified, pins, LegacyPlanAsync,
+                    (id, version) => Observe(id, version, null), token);
             }
 
             async Task<RuntimeRegistryResolveInstallPlanResponse> LegacyPlanAsync(RuntimeRegistryPackageBatchRequest batch, CancellationToken cancellation)

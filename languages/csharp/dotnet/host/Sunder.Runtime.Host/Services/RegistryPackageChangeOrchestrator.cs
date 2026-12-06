@@ -288,7 +288,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                     group.Value.ToDictionary(
                         selection => selection.Change.PackageId,
                         selection => selection.IncludePrereleasePolicy,
-                        StringComparer.OrdinalIgnoreCase));
+                        StringComparer.OrdinalIgnoreCase), UpdateTrackedTags: true);
             })
             .ToArray();
         var result = await ExecuteAtomicAsync(
@@ -413,7 +413,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 var resolution = await planResolver.ResolveForExecutionAsync(
                     materialized.Request,
                     expectedResolutionFingerprint,
-                    cancellationToken);
+                    cancellationToken, updateTrackedTags: materialized.UpdateTrackedTags);
                 if (!resolution.Plan.Success)
                 {
                     return expectedResolutionFingerprint is not null
@@ -817,7 +817,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             var confirmation = await planResolver.ResolveForExecutionAsync(
                 original.Execution.Request,
                 expectedFingerprint,
-                cancellationToken);
+                cancellationToken, updateTrackedTags: original.Execution.UpdateTrackedTags);
             var plan = confirmation.Plan;
             if (!plan.Success
                 || plan.Errors.Count != 0
@@ -1191,7 +1191,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
     private sealed record PackageExecutionRequest(
         RuntimeRegistryPackageBatchRequest Request,
         IReadOnlySet<string> AdoptedPackageIds,
-        IReadOnlyDictionary<string, bool> IncludePrereleasePolicyByPackageId);
+        IReadOnlyDictionary<string, bool> IncludePrereleasePolicyByPackageId,
+        bool UpdateTrackedTags = false);
 
     private sealed record PackageUpdateSelection(
         RuntimeRegistryPackageChangeRequest Change,

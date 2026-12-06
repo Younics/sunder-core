@@ -56,6 +56,38 @@ public sealed class RegistryApiClientTests
     }
 
     [Fact]
+    public async Task DiscoveryReadsExplicitBulkEligibilityAndRejectsAnIneligibleSelection()
+    {
+        var registry = new Uri("https://registry.example/");
+        var device = PackageHostCompatibility.CreateRegistryProfile(AppPackageTargetEnvironment.CurrentRid);
+        var selection = new RegistryResolvePackageChangesRequest([new("test.package", null, [], "latest", "<2.0.0")],
+            [new("test.package", "1.0.0", [], [], new('a', 64))], device);
+        var request = new RegistryDiscoverPackageUpdatesRequest(selection, []);
+        var observation = """[{"packageId":"test.package","currentVersion":"1.0.0","availableVersion":"1.1.0"}]""";
+        var status = HttpStatusCode.OK;
+        var handler = new RecordingHttpMessageHandler(message => new(status)
+        {
+            RequestMessage = message,
+            Content = new StringContent(observation, System.Text.Encoding.UTF8, "application/json"),
+            Headers = { RetryAfter = status == HttpStatusCode.TooManyRequests ? new(TimeSpan.FromMinutes(1)) : null },
+        });
+        using var http = new HttpClient(handler);
+        using var client = new RegistryApiClient(registry, http);
+        Assert.False(Assert.Single((await client.DiscoverUpdatesAsync(request, default))!).BulkEligible);
+        observation = """[{"packageId":"test.package","currentVersion":"1.0.0","availableVersion":"1.1.0","bulkEligible":true}]""";
+        Assert.True(Assert.Single((await client.DiscoverUpdatesAsync(request, default))!).BulkEligible);
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.DiscoverUpdatesAsync(request with { PinnedPackageIds = ["test.package"] }, default));
+        observation = observation.Replace("1.1.0", "2.0.0", StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.DiscoverUpdatesAsync(request, default));
+        status = HttpStatusCode.TooManyRequests;
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() => client.DiscoverUpdatesAsync(request, default));
+        Assert.Equal(status, rejected.StatusCode);
+        Assert.Contains("Retry after 60 seconds", rejected.Message);
+        Assert.All(handler.Requests, message => Assert.Equal((HttpMethod.Post, RegistryApiRoutes.PackageDiscoverUpdates),
+            (message.Method, message.RequestUri!.AbsolutePath)));
+    }
+
+    [Fact]
     public async Task Dispose_DoesNotDisposeInjectedHttpClient()
     {
         var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));

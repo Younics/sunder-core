@@ -49,9 +49,9 @@ internal sealed class RegistryPackagePlanResolver(
     public Task<RegistryPackagePlanResolution> ResolveForExecutionAsync(
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery = null)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery = null, bool updateTrackedTags = false)
         => WithReadRetryAsync(request.RegistryOrigin, () => ResolveCoreAsync(RegistryOrigin.Normalize(request.RegistryOrigin),
-            request, expectedResolutionFingerprint, cancellationToken, discovery), cancellationToken);
+            request, expectedResolutionFingerprint, cancellationToken, discovery, updateTrackedTags), cancellationToken);
 
     internal async Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverAsync(RuntimeRegistryPackageBatchRequest batch,
         RegistryDiscoveryInventory inventory, CancellationToken token)
@@ -95,7 +95,7 @@ internal sealed class RegistryPackagePlanResolver(
         Uri origin,
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery, bool updateTrackedTags)
     {
         var started = Stopwatch.GetTimestamp();
         var localCatalog = discovery?.Catalog ?? await installedPackages.ListAsync(cancellationToken);
@@ -103,11 +103,12 @@ internal sealed class RegistryPackagePlanResolver(
         var inventoryElapsed = Stopwatch.GetElapsedTime(started);
         var requestStarted = Stopwatch.GetTimestamp();
         var catalogFingerprint = request.ReviewDependents ? discovery?.Fingerprint ?? PackageStorePolicy.ReviewFingerprint(localCatalog) : null;
+        var roots = updateTrackedTags ? RegistryUpdateDiscovery.SelectTrackedTags(request.Packages) : request.Packages;
         using var message = new HttpRequestMessage(HttpMethod.Post,
             new Uri(origin, RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.PackageResolvePackageChanges)))
         {
             Content = JsonContent.Create(new RegistryResolvePackageChangesRequest(
-                RuntimeRegistryContractMapper.ToRegistry(request.Packages),
+                RuntimeRegistryContractMapper.ToRegistry(roots),
                 installed,
                 RuntimeRegistryContractMapper.CompatibilityProfile,
                 ExpectedResolutionFingerprint: request.ReviewDependents ? null : expectedResolutionFingerprint,
@@ -128,6 +129,9 @@ internal sealed class RegistryPackagePlanResolver(
         {
             if (result.DependentChanges is { Count: > 0 } && !request.ReviewDependents)
                 throw new InvalidDataException("The Registry returned dependent changes outside a dependent review.");
+            if (result.Success && updateTrackedTags && RegistryUpdateDiscovery.TrackingRangeErrors(request.Packages,
+                    id => result.Items.FirstOrDefault(item => item.PackageId == id)?.Version) is { Length: > 0 } rangeErrors)
+                return new(origin, new(false, [], [], rangeErrors, [], []));
             // Older registries can resolve a compatible strict graph. Bind even that
             // response to the exact catalog, tracking choices and source on this Host.
             if (result.Success && catalogFingerprint is not null)

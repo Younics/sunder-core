@@ -223,6 +223,7 @@ internal static partial class ExecutionRuntimeFixture
         internal Dictionary<string, RegistryResolveInstallPlanResponse> PlansByOrigin { get; } = new(StringComparer.Ordinal);
         internal IReadOnlyDictionary<string, byte[]> Artifacts { get; set; } = new Dictionary<string, byte[]>();
         internal List<Sunder.Registry.Contracts.RegistryResolvePackageChangesRequest> PlansRequested { get; } = [];
+        internal List<RegistryDiscoverPackageUpdatesRequest> Discoveries { get; } = [];
         internal int Downloads { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -232,6 +233,20 @@ internal static partial class ExecutionRuntimeFixture
             {
                 Downloads++;
                 return new(HttpStatusCode.OK) { RequestMessage = request, Content = new ByteArrayContent(bytes) };
+            }
+            if (request.RequestUri.AbsolutePath == RegistryApiRoutes.PackageDiscoverUpdates)
+            {
+                var discovery = (await request.Content!.ReadFromJsonAsync<RegistryDiscoverPackageUpdatesRequest>(token))!;
+                Discoveries.Add(discovery);
+                var plan = PlansByOrigin.GetValueOrDefault(origin) ?? Plan!;
+                var observations = discovery.Selection.Packages.Select(root =>
+                {
+                    var installed = discovery.Selection.InstalledPackages.Single(package => package.PackageId == root.PackageId);
+                    var update = plan.Items.SingleOrDefault(item => item.PackageId == root.PackageId && item.ActionKind == RegistryPackageActionKinds.PackageUpdate);
+                    return new RegistryPackageUpdateObservation(root.PackageId, installed.Version, update?.Version, null,
+                        update is not null && !discovery.PinnedPackageIds.Contains(root.PackageId));
+                }).ToArray();
+                return new(HttpStatusCode.OK) { RequestMessage = request, Content = JsonContent.Create(observations) };
             }
             if (request.RequestUri.AbsolutePath == Sunder.Registry.Contracts.RegistryApiRoutes.PackageResolvePackageChanges)
             {

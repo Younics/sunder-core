@@ -440,10 +440,12 @@ function externalInputPrerequisite(name) {
     SUNDER_DOTNET_TEMPLATE_DEV_PATH: "directory",
     SUNDER_LIVE_PLATFORM_INPUT: "file",
     SUNDER_LIVE_REGISTRY_IMPORTS_INPUT: "file",
+    SUNDER_REGISTRY_UPDATE_INVENTORY: "file",
     SUNDER_LIVE_INSTALLATION_INPUT: "file",
     SUNDER_COMPATIBILITY_CONTEXT: "file",
     SUNDER_LIVE_PLATFORM_PHASE: "environment",
     SUNDER_LIVE_REGISTRY_IMPORTS_PHASE: "environment",
+    SUNDER_REGISTRY_UPDATE_PHASE: "environment",
     SUNDER_LIVE_INSTALLATION_PHASE: "environment",
   };
   const kind = kinds[name];
