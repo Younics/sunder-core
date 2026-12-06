@@ -324,7 +324,10 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
     }
 
     public async Task CancelBackgroundTasksAsync(CancellationToken cancellationToken = default)
-        => await _backgroundTaskQueue.CancelAllAsync(cancellationToken);
+    {
+        _registryPackageInstallService.CancelQueuedReviews();
+        await _backgroundTaskQueue.CancelAllAsync(cancellationToken);
+    }
 
     private SettingsWindow CreateSettingsWindow()
     {

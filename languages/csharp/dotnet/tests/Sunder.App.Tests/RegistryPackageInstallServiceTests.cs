@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Sunder.App.Tests;
 
-public sealed class RegistryPackageInstallServiceTests
+public sealed partial class RegistryPackageInstallServiceTests
 {
     [Fact]
     public async Task CombinedApprovalPrecedesBothJobsAndPreservesExactCapabilityConsent()
@@ -148,8 +148,10 @@ public sealed class RegistryPackageInstallServiceTests
         Assert.Equal(BackgroundTaskState.Completed, job.State);
     }
 
-    [Fact]
-    public async Task ThreeApprovedInstallsReuseTheFirstIdenticalDependencyInOrder()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThreeApprovedInstallsReuseTheFirstIdenticalDependencyInOrder(bool queuedReview)
     {
         await using var queue = new BackgroundTaskQueueService(maxParallelism: 3);
         var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -167,6 +169,7 @@ public sealed class RegistryPackageInstallServiceTests
         {
             var client = new RegistryInstallationTestClient
             {
+                Features = queuedReview ? QueuedFeatures : [],
                 RuntimeReady = true, PackageIds = ["shared", name], Consents = [],
                 TransformPreview = plan => applied.Count == 0 ? plan : plan with
                 {

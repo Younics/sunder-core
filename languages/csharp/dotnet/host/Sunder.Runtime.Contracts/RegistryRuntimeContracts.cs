@@ -104,6 +104,8 @@ public sealed record RuntimeRegistryPackageBatchRequest(
     string? ExpectedResolutionFingerprint = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeQueueReview { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReviewDependents { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
@@ -130,6 +132,15 @@ public sealed record RuntimeRegistryUpdateRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     IReadOnlyList<RuntimeRegistryPackagePlanExpectation>? ExpectedPlans = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeQueueReview { get; init; }
+    private IReadOnlyList<string>? _reviewedRoots;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ReviewedRoots
+    {
+        get => _reviewedRoots;
+        init => _reviewedRoots = value is null ? null : RuntimeContractCollections.FreezeBounded(value, RuntimeExecutionRuntimeManagementLimits.MaximumItems);
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReviewDependents { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -258,6 +269,8 @@ public sealed record RuntimeRegistryResolveInstallPlanResponse(
     [property: JsonRequired] string ResolutionFingerprint = "",
     [property: JsonRequired] DateTimeOffset ExpiresAtUtc = default)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeRegistryQueueReview? QueueReview { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisitePlan? RuntimePrerequisites { get; init; }
 
@@ -306,6 +319,8 @@ public sealed record RuntimeRegistryPackageChangeResult(
     IReadOnlyList<RuntimeRegistryPackageInstallPlanItem> PlanItems,
     IReadOnlyList<PackageCapabilityConsent>? RequiredCapabilityConsents = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeRegistryQueueReview? QueueReview { get; init; }
     private IReadOnlyList<RuntimePackageUpdateObservation>? _updateObservations;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<RuntimePackageUpdateObservation>? UpdateObservations

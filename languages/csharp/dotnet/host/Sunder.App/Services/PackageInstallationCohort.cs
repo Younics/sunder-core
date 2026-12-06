@@ -115,6 +115,9 @@ internal sealed class PackageInstallationCohort
         }
         catch (Exception error)
         {
+            // Client operations can throw with a linked deadline token. Keep caller
+            // cancellation distinguishable from a request timeout or a lost lease.
+            var callerCancelled = error is OperationCanceledException && context.CancellationToken.IsCancellationRequested;
             lock (_gate)
             {
                 _failure ??= _resourceFailure?.Invoke() ?? (error is OperationCanceledException ? null : error);
@@ -122,6 +125,7 @@ internal sealed class PackageInstallationCohort
             }
             // Before this delegate returns/throws and its group slot becomes available.
             _queue.Cancel(_packageId, _failure is null ? "Cancelled — runtime installation cancelled" : $"Cancelled — {_failure.Message}");
+            if (callerCancelled && _failure is null) context.CancellationToken.ThrowIfCancellationRequested();
             throw;
         }
     }

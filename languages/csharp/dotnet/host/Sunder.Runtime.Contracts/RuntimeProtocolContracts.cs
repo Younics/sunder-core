@@ -30,6 +30,7 @@ public static class RuntimeProtocolFeatures
     public const string OfficialRuntimeDownloadsV1 = "official-runtime-downloads.v1";
     public const string PackageInstallResumptionV1 = "package-install-resumption.v1";
     public const string ReviewedPackageUpdatesV1 = "reviewed-package-updates.v1";
+    public const string QueuedPackageApprovalsV1 = "queued-package-approvals.v1";
     public const string BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1";
     public const string AppSessionReconnectV1 = "app-session-reconnect.v1";
 }

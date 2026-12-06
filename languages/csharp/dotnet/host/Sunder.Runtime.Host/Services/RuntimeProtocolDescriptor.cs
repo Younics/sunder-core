@@ -26,6 +26,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
         RuntimeProtocolFeatures.PackageInstallResumptionV1,
         RuntimeProtocolFeatures.ReviewedPackageUpdatesV1,
+        RuntimeProtocolFeatures.QueuedPackageApprovalsV1,
         RuntimeProtocolFeatures.BulkPackageUpdateDiscoveryV1,
         RuntimeProtocolFeatures.AppSessionReconnectV1,
     });

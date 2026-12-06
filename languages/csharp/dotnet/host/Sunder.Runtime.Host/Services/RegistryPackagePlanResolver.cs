@@ -20,12 +20,12 @@ internal sealed class RegistryPackagePlanResolver(
 
     public async Task<RegistryPackagePlanResolution> ResolveAsync(
         RuntimeRegistryPackageBatchRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<InstalledPackageRecord>? catalog = null)
     {
         var origin = RegistryOrigin.Normalize(request.RegistryOrigin);
         try
         {
-            return await ResolveForExecutionAsync(request, request.ExpectedResolutionFingerprint, cancellationToken);
+            return await ResolveForExecutionAsync(request, request.ExpectedResolutionFingerprint, cancellationToken, catalog: catalog);
         }
         catch (HttpRequestException error) when (error.StatusCode.HasValue)
         {
@@ -42,6 +42,10 @@ internal sealed class RegistryPackagePlanResolver(
         {
             return Failed(error.Code);
         }
+        catch (InvalidDataException error)
+        {
+            return Failed(error.Message);
+        }
 
         RegistryPackagePlanResolution Failed(string message) => new(origin, new(false, [], [], [message], [], []));
     }
@@ -49,9 +53,10 @@ internal sealed class RegistryPackagePlanResolver(
     public Task<RegistryPackagePlanResolution> ResolveForExecutionAsync(
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery = null, bool updateTrackedTags = false)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery = null, bool updateTrackedTags = false,
+        IReadOnlyList<InstalledPackageRecord>? catalog = null)
         => WithReadRetryAsync(request.RegistryOrigin, () => ResolveCoreAsync(RegistryOrigin.Normalize(request.RegistryOrigin),
-            request, expectedResolutionFingerprint, cancellationToken, discovery, updateTrackedTags), cancellationToken);
+            request, expectedResolutionFingerprint, cancellationToken, discovery, updateTrackedTags, catalog), cancellationToken);
 
     internal async Task<IReadOnlyList<RegistryPackageUpdateObservation>?> DiscoverAsync(RuntimeRegistryPackageBatchRequest batch,
         RegistryDiscoveryInventory inventory, CancellationToken token)
@@ -95,10 +100,10 @@ internal sealed class RegistryPackagePlanResolver(
         Uri origin,
         RuntimeRegistryPackageBatchRequest request,
         string? expectedResolutionFingerprint,
-        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery, bool updateTrackedTags)
+        CancellationToken cancellationToken, RegistryDiscoveryInventory? discovery, bool updateTrackedTags, IReadOnlyList<InstalledPackageRecord>? catalog)
     {
         var started = Stopwatch.GetTimestamp();
-        var localCatalog = discovery?.Catalog ?? await installedPackages.ListAsync(cancellationToken);
+        var localCatalog = catalog ?? discovery?.Catalog ?? await installedPackages.ListAsync(cancellationToken);
         var installed = await InstalledStatesAsync(origin, request, localCatalog, discovery, cancellationToken);
         var inventoryElapsed = Stopwatch.GetElapsedTime(started);
         var requestStarted = Stopwatch.GetTimestamp();

@@ -243,7 +243,7 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
-    public async Task OpenRefreshRefreshUpdateAll_BatchesTwelvePackagesAndSurvivesFailedPreviews()
+    public Task OpenRefreshRefreshUpdateAll_BatchesTwelvePackagesAndSurvivesFailedPreviews() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var inventory = Enumerable.Range(0, 12).Select(index =>
         {
@@ -317,7 +317,7 @@ public sealed partial class PackagesWindowViewModelTests
         await pending.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("Package change cancelled.", view.Operations.StatusText);
         Assert.Empty(queue.ListTasks(PackageOperationService.PackageStoreGroupKey));
-    }
+    });
 
     [Theory]
     [InlineData(true)]
