@@ -244,6 +244,16 @@ public sealed partial class ProcessRuntimeWorkerTests
             Assert.Equal(PackageCallbackCompletionState.Completed, callbackCompletion.State);
             Assert.Equal("accepted", callbackCompletion.Message);
 
+            var authCallback = worker.CallbackHandlers[PackageCallbackHandlerIds.Authentication];
+            var namedStart = await authCallback.StartCallbackAsync(new PackageCallbackStartContext(
+                "named-auth", new Uri("http://127.0.0.1/auth/callback"),
+                parameters: new Dictionary<string, string> { ["appName"] = "My workstation" }));
+            Assert.Equal("My workstation", namedStart?.Message);
+            Assert.Equal("named-auth", namedStart?.CallbackSessionId);
+            var namedCompletion = await authCallback.CompleteCallbackAsync(new PackageCallbackCompletionContext(
+                "named-auth", new Dictionary<string, string?> { ["code"] = "accepted" }));
+            Assert.Equal(PackageCallbackCompletionState.Completed, namedCompletion.State);
+
             var auth = Assert.IsAssignableFrom<Sunder.Sdk.Abstractions.IPackageAuthHandler>(worker.AuthHandler);
             Assert.Equal(SdkPackageAuthStatusKind.NotConnected, (await auth.GetStatusAsync()).Status);
             var authStart = await auth.StartAuthorizationAsync(new PackageAuthSessionStartContext(

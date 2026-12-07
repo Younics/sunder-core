@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sunder.Package.Format;
 using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Authentication;
 using Sunder.Sdk.Callbacks;
@@ -30,7 +31,12 @@ internal sealed partial class ProcessRuntimeWorker
         if (hasAuthHandler)
         {
             AuthHandler = new ProcessWorkerAuthHandler(this);
-            handlers.Add(PackageCallbackHandlerIds.Authentication, AuthHandler);
+            // The .NET Worker exposes its auth handler through the callback protocol too.
+            // That path carries the caller's parameters; the auth-connect frame cannot.
+            handlers.Add(PackageCallbackHandlerIds.Authentication,
+                _package.SelectedTarget?.ExecutionRuntime?.Id == SunderPackageFormat.DotNetExecutionRuntimeId
+                    ? new ProcessWorkerCallbackHandler(this, PackageCallbackHandlerIds.Authentication)
+                    : AuthHandler);
         }
         CallbackHandlers = handlers;
     }

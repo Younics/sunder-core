@@ -109,6 +109,12 @@ sealed class FixtureCallbackHandler : IPackageCallbackHandler
 
 sealed class FixtureAuthHandler : IPackageAuthHandler
 {
+    public Task<PackageCallbackStartResult?> StartCallbackAsync(
+        PackageCallbackStartContext context, CancellationToken cancellationToken = default)
+        => Task.FromResult<PackageCallbackStartResult?>(new(
+            "test.worker.v1.executable", context.CallbackSessionId, PackageCallbackFlowKind.Browser,
+            "https://example.invalid/auth", context.Parameters.GetValueOrDefault("appName") ?? "Authorize the fixture."));
+
     public ValueTask<PackageAuthStatus> GetStatusAsync(CancellationToken cancellationToken = default)
         => ValueTask.FromResult(Status(PackageAuthStatusKind.NotConnected));
 
