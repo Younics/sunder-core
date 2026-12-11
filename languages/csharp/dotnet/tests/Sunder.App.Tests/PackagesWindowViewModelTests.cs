@@ -1486,6 +1486,56 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
+    public void MarketplaceInstallReviewHidesRoutineNoticesAndKeepsWarnings()
+    {
+        const string packageId = "test.root";
+        const string origin = "https://hub.sunderapp.io/";
+        const string additionalOrigin = "https://downloads.example/";
+        const string warning = "The selected package is deprecated.";
+        const string disableImpact = "test.root: disable test.dependent 1.0.0.";
+        const string trackingImpact = "test.root: change tracking from pin to 1.0.0 to follow latest.";
+        var additionalDownload = $"Allow package downloads from {additionalOrigin}.";
+        RuntimeRegistryReviewImpact[] routineImpacts =
+        [
+            new(packageId, $"{packageId}: follow latest at {origin}", new('a', 64)),
+            new("sunder.core", "Platform catalog sunder.core 1.1.0.", new('b', 64)),
+            new(origin, $"Allow package downloads from {origin}.", new('c', 64)),
+        ];
+        var queueReview = new RuntimeRegistryQueueReview(
+            [new(packageId, origin, Requested: true, Enabled: true, AcquisitionFingerprint: new('d', 64))],
+            routineImpacts);
+        var plan = new RuntimeRegistryResolveInstallPlanResponse(true,
+            [new(packageId, null, "2.0.0", new('e', 64), RegistryPackageActionKinds.PackageInstall, null, [], [], [])],
+            [], [], [], [origin]) { QueueReview = queueReview };
+        RuntimeRegistryPackagePlanExpectation[] sources = [new(origin, false, new('f', 64))];
+
+        var review = new PackageCapabilityConsentViewModel(RegistryPackageChangePreflight.Create(plan, [], sources));
+
+        Assert.False(review.HasWarnings);
+        Assert.Equal(origin, Assert.Single(review.RegistryPlans).RegistryOrigin);
+
+        var planWithWarnings = plan with
+        {
+            Warnings = [warning],
+            TrustedArtifactOrigins = [origin, additionalOrigin],
+            QueueReview = queueReview with
+            {
+                Impacts =
+                [
+                    .. routineImpacts,
+                    new(packageId, disableImpact, new('1', 64)),
+                    new(packageId, trackingImpact, new('2', 64)),
+                    new(origin, additionalDownload, new('3', 64)),
+                ],
+            },
+        };
+        var reviewWithWarnings = new PackageCapabilityConsentViewModel(
+            RegistryPackageChangePreflight.Create(planWithWarnings, [], sources));
+
+        Assert.Equal([warning, disableImpact, trackingImpact, additionalDownload], reviewWithWarnings.Warnings);
+    }
+
+    [Fact]
     public async Task MarketplaceSelection_WhenDetailsContainProfile_PopulatesProfileSections()
     {
         var profile = new RegistryPackageProfile(
