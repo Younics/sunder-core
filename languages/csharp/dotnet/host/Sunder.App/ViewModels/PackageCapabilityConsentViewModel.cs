@@ -59,7 +59,12 @@ public sealed class PackageCapabilityConsentViewModel
                     : $"{RegistryPackageChangePreflight.FormatBytes(runtime.DownloadSize)} download",
                 string.Empty))
             .ToArray();
-        Warnings = preflight.Plan.Warnings.Concat(preflight.Plan.QueueReview?.Impacts.Select(impact => impact.Description) ?? [])
+        // Keep the full impact list in the plan for queued reapproval.
+        Warnings = preflight.Plan.Warnings.Concat(preflight.Plan.QueueReview is { } queueReview
+                ? queueReview.Impacts
+                    .Where(impact => !IsRoutineQueueReviewImpact(impact, queueReview))
+                    .Select(static impact => impact.Description)
+                : [])
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         Items = preflight.Plan.RequiredCapabilityConsents
@@ -107,6 +112,12 @@ public sealed class PackageCapabilityConsentViewModel
     public string ReviewDetails { get; }
     public IReadOnlyList<string> SensitiveAccess { get; }
     public bool HasSensitiveAccess => SensitiveAccess.Count > 0;
+
+    private static bool IsRoutineQueueReviewImpact(RuntimeRegistryReviewImpact impact, RuntimeRegistryQueueReview review)
+        => impact.Description.StartsWith($"Platform catalog {impact.PackageId} ", StringComparison.Ordinal)
+            || impact.Description == $"Allow package downloads from {impact.PackageId}."
+            || review.Packages.Any(package => package.Requested && package.PackageId == impact.PackageId
+                && impact.Description == $"{package.PackageId}: follow latest at {package.RegistryOrigin}");
 
     private static string ExactBytes(long? size) => size is null ? "Size unavailable" : $"{size:N0} bytes";
 
