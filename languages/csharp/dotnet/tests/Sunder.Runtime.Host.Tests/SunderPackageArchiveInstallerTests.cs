@@ -346,6 +346,9 @@ public sealed class SunderPackageArchiveInstallerTests
             var discarded = await service.DiscardPackageStoreStageAsync(stage.StageId!);
 
             Assert.True(discarded);
+            var commit = await service.CommitPackageStoreStageAsync(stage.StageId!);
+            Assert.False(commit.Success);
+            Assert.Contains("discarded before commit", commit.Message);
             Assert.Empty(await store.ListAsync());
             Assert.False(Directory.Exists(paths.GetInstalledPackagePath("test.package", "1.0.0")));
         }

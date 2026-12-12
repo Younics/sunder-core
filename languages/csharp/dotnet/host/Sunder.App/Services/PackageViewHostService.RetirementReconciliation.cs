@@ -49,8 +49,10 @@ public sealed partial class PackageViewHostService
             try { await RetireActivationsAsync(stage.ToArray(), token).ConfigureAwait(false); }
             catch (AppPackageActivationCleanupUnprovenException)
             {
-                // The affected activation stays isolated. Healthy siblings still
-                // need the authoritative snapshot, including after a discarded stage.
+                // This activation cannot acknowledge retirement while this App is open.
+                // Discard the pending store change; reconciliation restores healthy siblings.
+                if (!string.IsNullOrWhiteSpace(stage.Key) && developerServices is not null)
+                    await developerServices.DiscardStoreStageAfterCleanupFailureAsync(stage.Key, token).ConfigureAwait(false);
             }
             // Other Apps may still owe this stage an acknowledgement. The shell owns
             // its terminal-status wait; it must not block later retirement requests.

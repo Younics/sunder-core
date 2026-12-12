@@ -81,6 +81,25 @@ public sealed class AppPackageRetirementReconciliationTests
     }
 
     [Theory]
+    [InlineData(RuntimePackageStageKind.PackageStore, RuntimePackageStageState.Pending, ProbeHandler.StageId, 1)]
+    [InlineData(RuntimePackageStageKind.PackageStore, RuntimePackageStageState.Pending, "different-stage", 0)]
+    [InlineData(RuntimePackageStageKind.PackageStore, RuntimePackageStageState.Committing, ProbeHandler.StageId, 0)]
+    [InlineData(RuntimePackageStageKind.PackageStore, RuntimePackageStageState.Committed, ProbeHandler.StageId, 0)]
+    [InlineData(RuntimePackageStageKind.PackageSession, RuntimePackageStageState.Pending, ProbeHandler.StageId, 0)]
+    public async Task CleanupFailureDiscardsOnlyTheExactPendingStoreStage(
+        RuntimePackageStageKind kind, RuntimePackageStageState state, string stageId, int expectedDiscards)
+    {
+        await using var fixture = new Fixture();
+        var abort = fixture.Backend.DiscardStoreStageAfterCleanupFailureAsync(ProbeHandler.StageId, default);
+        var request = await fixture.Handler.NextAsync();
+        request.Reply(ProbeHandler.Status(state) with { StageId = stageId, Kind = kind });
+        await abort.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(expectedDiscards, fixture.Handler.DiscardRequests);
+        Assert.Equal(0, fixture.Handler.SnapshotReads);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ShutdownCancelsPendingStageAndPreventsAlreadyQueuedUiFromReopening(bool uiAlreadyQueued)
@@ -200,6 +219,7 @@ public sealed class AppPackageRetirementReconciliationTests
         internal int StatusReads;
         internal int SnapshotReads;
         internal int SourceReads;
+        internal int DiscardRequests;
         internal Task<ProbeRequest> NextAsync() => _requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         internal static RuntimePackageStageStatus Status(RuntimePackageStageState state)
             => new(StageId, RuntimePackageStageKind.PackageSession, state, DateTimeOffset.UtcNow,
@@ -220,6 +240,9 @@ public sealed class AppPackageRetirementReconciliationTests
                     var probe = new ProbeRequest(token, PackageContext.Value, AppPackageLoadAdmission.IsCleaningActivation);
                     await _requests.Writer.WriteAsync(probe, token);
                     return await probe.Response.Task.WaitAsync(token);
+                case "/api/v1/packages/store/stage/" + StageId when request.Method == HttpMethod.Delete:
+                    Interlocked.Increment(ref DiscardRequests);
+                    return new(HttpStatusCode.NoContent);
                 case "/api/v1/packages/snapshot":
                     Interlocked.Increment(ref SnapshotReads);
                     return Json(new RuntimePackageSnapshot(RuntimeId, 7, 1, RuntimeBootstrapState.Ready, [], [], [], []));
@@ -275,7 +298,13 @@ public sealed class AppPackageRetirementReconciliationTests
     internal sealed class RecordingBackend : IAppPackageDevelopmentBackend
     {
         internal List<string> Queued { get; } = [];
+        internal List<string> Discarded { get; } = [];
         internal List<Guid> Unavailable { get; } = [];
+        public Task DiscardStoreStageAfterCleanupFailureAsync(string stageId, CancellationToken token)
+        {
+            Discarded.Add(stageId);
+            return Task.CompletedTask;
+        }
         public void QueueRetirementReconciliation(string stageId) => Queued.Add(stageId);
         public void QueueAvailabilityReconciliation(Guid activationId) => Unavailable.Add(activationId);
         public IDevPackageOwnerSession CreateOwner(Guid activationId) => throw new NotSupportedException();

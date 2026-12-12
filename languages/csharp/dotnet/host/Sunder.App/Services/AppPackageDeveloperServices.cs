@@ -22,6 +22,28 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
         if (ReferenceEquals(_launcher, launcher)) _launcher = null;
     }
 
+    async Task IAppPackageDevelopmentBackend.DiscardStoreStageAfterCleanupFailureAsync(string stageId, CancellationToken token)
+    {
+        try
+        {
+            using var client = clients.CreateClient<IRuntimePackageStoreClient>();
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+            request.CancelAfter(TimeSpan.FromSeconds(5));
+            var status = await client.GetPackageStoreStageStatusAsync(stageId, request.Token).ConfigureAwait(false);
+            if (status.StageId == stageId && status.Kind == RuntimePackageStageKind.PackageStore
+                && status.State == RuntimePackageStageState.Pending)
+            {
+                await client.DiscardPackageStoreStageAsync(stageId, request.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            // The Host can deliver the outstanding retirement again if the stage is still pending.
+            AppSessionLog.WriteError($"Could not discard package store stage '{stageId}' after App cleanup failed.", error);
+        }
+    }
+
     void IAppPackageDevelopmentBackend.QueueRetirementReconciliation(string stageId)
     {
         if (_launcher is { } launcher)
