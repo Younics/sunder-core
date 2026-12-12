@@ -30,7 +30,7 @@ internal interface IAppPackageDevelopmentBackend
         => throw new NotSupportedException("The App backend does not support development view discovery.");
     Task ShowDevelopmentViewAsync(string packageId, string viewId, PackageDevelopmentRevision revision, CancellationToken token)
         => throw new NotSupportedException("The App backend does not support development view opening.");
-    void QueueRetirementReconciliation(string stageId) { }
+    void QueueRetirementReconciliation(string stageId, bool cleanupFailed = false) { }
     void QueueAvailabilityReconciliation(Guid activationId) { }
 }
 

@@ -32,7 +32,7 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
     private readonly StacksWindowFactory _stacksWindowFactory;
     private readonly IUiDispatcher _uiDispatcher;
     private readonly OwnedTaskObserver _tasks = new(nameof(WindowLauncher));
-    private readonly Dictionary<string, Task> _retirementReconciliations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Task Work, bool CleanupFailed)> _retirementReconciliations = new(StringComparer.Ordinal);
     private readonly bool _ownsBackgroundTaskQueue;
     private SettingsWindow? _settingsWindow;
     private PackagesWindow? _packagesWindow;
@@ -511,18 +511,29 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
 
     internal bool CanReconcileDevelopment => !Volatile.Read(ref _disposed) && !_packageViewHostService.IsStopping;
 
-    internal Task QueueRetirementReconciliation(string stageId, Func<CancellationToken, Task> reconcile)
+    internal bool HasRetirementCleanupFailed(string stageId)
+    {
+        lock (_retirementReconciliations)
+            return _retirementReconciliations.TryGetValue(stageId, out var stage) && stage.CleanupFailed;
+    }
+
+    internal Task QueueRetirementReconciliation(string stageId, Func<CancellationToken, Task> reconcile, bool cleanupFailed = false)
     {
         lock (_retirementReconciliations)
         {
             if (!CanReconcileDevelopment) return Task.CompletedTask;
-            if (_retirementReconciliations.TryGetValue(stageId, out var existing)) return existing;
+            if (_retirementReconciliations.TryGetValue(stageId, out var existing))
+            {
+                // Another activation can fail after the first one started reconciliation.
+                if (cleanupFailed) _retirementReconciliations[stageId] = (existing.Work, true);
+                return existing.Work;
+            }
             // Keep completed stage identities too: a delayed heartbeat must not
             // rebuild the same presentation again. No package context owns this task.
             Task queued;
             if (ExecutionContext.IsFlowSuppressed()) queued = Schedule();
             else { using (ExecutionContext.SuppressFlow()) queued = Schedule(); }
-            _retirementReconciliations.Add(stageId, queued);
+            _retirementReconciliations.Add(stageId, (queued, cleanupFailed));
             return queued;
         }
 

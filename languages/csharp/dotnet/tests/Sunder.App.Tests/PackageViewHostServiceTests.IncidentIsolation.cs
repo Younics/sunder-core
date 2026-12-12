@@ -149,6 +149,7 @@ public sealed partial class PackageViewHostServiceTests
         var heartbeat = host.RetireRequestedActivationsAsync([requirement, siblingRequirement], backend, default);
         release.SetResult();
         await Task.WhenAll(direct, heartbeat);
+        Assert.Equal(requirement.StageId, Assert.Single(backend.CleanupFailures));
         Assert.Equal(requirement.StageId, Assert.Single(backend.Queued));
         await host.RetireRequestedActivationsAsync([requirement], null, default);
         Assert.Equal(1, failing.Disposals);

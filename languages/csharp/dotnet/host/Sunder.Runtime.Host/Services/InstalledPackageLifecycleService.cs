@@ -804,9 +804,11 @@ internal sealed partial class InstalledPackageLifecycleService
     {
         if (!_stages.Remove(stageId, out var stage))
         {
+            var status = _sessions.GetStageStatus(stageId);
+            if (status is { Kind: RuntimePackageStageKind.PackageStore, State: RuntimePackageStageState.Discarded })
+                return PackageOperationResults.Failure("The staged package changes were discarded before commit.");
             return PackageOperationResults.Failure(
-                _sessions.GetStageStatus(stageId)?.Message
-                ?? $"Package store stage '{stageId}' was not found.");
+                status?.Message ?? $"Package store stage '{stageId}' was not found.");
         }
         if ((stage.Candidate is not null && stage.BaseSessionGeneration != _sessions.Generation)
             || stage.BaseCatalogGeneration != _storeCoordinator.CatalogGeneration)

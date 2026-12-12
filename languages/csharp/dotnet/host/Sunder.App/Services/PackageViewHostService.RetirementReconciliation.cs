@@ -46,15 +46,16 @@ public sealed partial class PackageViewHostService
                         if (notice.ShouldPublishImmediately) notice.Incident.Publish();
                     }
                 }, token).ConfigureAwait(false);
+            var cleanupFailed = false;
             try { await RetireActivationsAsync(stage.ToArray(), token).ConfigureAwait(false); }
             catch (AppPackageActivationCleanupUnprovenException)
             {
-                // The affected activation stays isolated. Healthy siblings still
-                // need the authoritative snapshot, including after a discarded stage.
+                // The failed activation stays quarantined and cannot acknowledge this stage.
+                cleanupFailed = true;
             }
             // Other Apps may still owe this stage an acknowledgement. The shell owns
             // its terminal-status wait; it must not block later retirement requests.
-            if (!string.IsNullOrWhiteSpace(stage.Key)) developerServices?.QueueRetirementReconciliation(stage.Key);
+            if (!string.IsNullOrWhiteSpace(stage.Key)) developerServices?.QueueRetirementReconciliation(stage.Key, cleanupFailed);
             else foreach (var requirement in stage.DistinctBy(item => item.AppActivationId))
                 developerServices?.QueueAvailabilityReconciliation(requirement.AppActivationId);
         }
