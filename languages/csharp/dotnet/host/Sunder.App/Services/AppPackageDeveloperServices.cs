@@ -22,32 +22,11 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
         if (ReferenceEquals(_launcher, launcher)) _launcher = null;
     }
 
-    async Task IAppPackageDevelopmentBackend.DiscardStoreStageAfterCleanupFailureAsync(string stageId, CancellationToken token)
-    {
-        try
-        {
-            using var client = clients.CreateClient<IRuntimePackageStoreClient>();
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
-            request.CancelAfter(TimeSpan.FromSeconds(5));
-            var status = await client.GetPackageStoreStageStatusAsync(stageId, request.Token).ConfigureAwait(false);
-            if (status.StageId == stageId && status.Kind == RuntimePackageStageKind.PackageStore
-                && status.State == RuntimePackageStageState.Pending)
-            {
-                await client.DiscardPackageStoreStageAsync(stageId, request.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
-        {
-            // The Host can deliver the outstanding retirement again if the stage is still pending.
-            AppSessionLog.WriteError($"Could not discard package store stage '{stageId}' after App cleanup failed.", error);
-        }
-    }
-
-    void IAppPackageDevelopmentBackend.QueueRetirementReconciliation(string stageId)
+    void IAppPackageDevelopmentBackend.QueueRetirementReconciliation(string stageId, bool cleanupFailed)
     {
         if (_launcher is { } launcher)
-            _ = launcher.QueueRetirementReconciliation(stageId, token => ReconcileRetirementStageAsync(stageId, launcher, token));
+            _ = launcher.QueueRetirementReconciliation(stageId,
+                token => ReconcileRetirementStageAsync(stageId, launcher, token), cleanupFailed);
     }
 
     void IAppPackageDevelopmentBackend.QueueAvailabilityReconciliation(Guid activationId)
@@ -55,6 +34,38 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
         if (_launcher is { } launcher)
             _ = launcher.QueueRetirementReconciliation($"availability:{activationId:N}",
                 token => ReconcileRetirementStageAsync(null, launcher, token));
+    }
+
+    private async Task<RuntimePackageStageStatus?> ReconcilePendingStageAsync(
+        string stageId, WindowLauncher launcher, CancellationToken token)
+    {
+        using var client = clients.CreateClient<IRuntimePackageStoreClient>();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+        request.CancelAfter(TimeSpan.FromSeconds(5));
+        // This endpoint serves both session and store stages.
+        var status = await client.GetPackageStoreStageStatusAsync(stageId, request.Token).ConfigureAwait(false);
+        if (status.StageId != stageId)
+            throw new InvalidDataException("The Runtime returned a different package stage identity.");
+
+        switch (status.State)
+        {
+            case RuntimePackageStageState.Committed:
+            case RuntimePackageStageState.Failed:
+            case RuntimePackageStageState.Discarded:
+                return status;
+            case RuntimePackageStageState.Pending when status.Kind == RuntimePackageStageKind.PackageStore
+                && launcher.HasRetirementCleanupFailed(stageId):
+                // A successful DELETE is not proof of rollback. Read the terminal receipt before restoring siblings.
+                await client.DiscardPackageStoreStageAsync(stageId, request.Token).ConfigureAwait(false);
+                return null;
+            case RuntimePackageStageState.Pending:
+            case RuntimePackageStageState.Committing:
+                if (status.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+                    throw new InvalidOperationException("The package stage has expired but the Host has not confirmed its terminal state.");
+                return null;
+            default:
+                throw new InvalidDataException("The Runtime returned an unknown package stage state.");
+        }
     }
 
     private async Task ReconcileRetirementStageAsync(string? stageId, WindowLauncher launcher, CancellationToken token)
@@ -67,33 +78,8 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
             var delay = TimeSpan.FromMilliseconds(250);
             try
             {
-                if (terminal is null && stageId is not null)
-                {
-                    using var client = clients.CreateClient<IRuntimePackageStoreClient>();
-                    using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    request.CancelAfter(TimeSpan.FromSeconds(5));
-                    // This capability uses the generic session/store stage endpoint.
-                    var status = await client.GetPackageStoreStageStatusAsync(stageId, request.Token).ConfigureAwait(false);
-                    if (!string.Equals(status.StageId, stageId, StringComparison.Ordinal))
-                        throw new InvalidDataException("The Runtime returned a different package stage identity.");
-                    switch (status.State)
-                    {
-                        case RuntimePackageStageState.Committed:
-                        case RuntimePackageStageState.Failed:
-                        case RuntimePackageStageState.Discarded:
-                            terminal = status;
-                            break;
-                        case RuntimePackageStageState.Pending:
-                        case RuntimePackageStageState.Committing:
-                            // Host TTL/discard owns the admission fence. Expiry alone
-                            // is never evidence that a retiring view can be readmitted.
-                            if (status.ExpiresAtUtc <= DateTimeOffset.UtcNow)
-                                throw new InvalidOperationException("The package stage has expired but the Host has not confirmed its terminal state.");
-                            break;
-                        default:
-                            throw new InvalidDataException("The Runtime returned an unknown package stage state.");
-                    }
-                }
+                if (stageId is not null)
+                    terminal ??= await ReconcilePendingStageAsync(stageId, launcher, token).ConfigureAwait(false);
                 if (terminal is not null || stageId is null)
                 {
                     RuntimePackageUiStartupResult consistent;

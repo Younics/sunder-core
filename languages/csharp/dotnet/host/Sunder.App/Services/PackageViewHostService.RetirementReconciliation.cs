@@ -46,17 +46,16 @@ public sealed partial class PackageViewHostService
                         if (notice.ShouldPublishImmediately) notice.Incident.Publish();
                     }
                 }, token).ConfigureAwait(false);
+            var cleanupFailed = false;
             try { await RetireActivationsAsync(stage.ToArray(), token).ConfigureAwait(false); }
             catch (AppPackageActivationCleanupUnprovenException)
             {
-                // This activation cannot acknowledge retirement while this App is open.
-                // Discard the pending store change; reconciliation restores healthy siblings.
-                if (!string.IsNullOrWhiteSpace(stage.Key) && developerServices is not null)
-                    await developerServices.DiscardStoreStageAfterCleanupFailureAsync(stage.Key, token).ConfigureAwait(false);
+                // The failed activation stays quarantined and cannot acknowledge this stage.
+                cleanupFailed = true;
             }
             // Other Apps may still owe this stage an acknowledgement. The shell owns
             // its terminal-status wait; it must not block later retirement requests.
-            if (!string.IsNullOrWhiteSpace(stage.Key)) developerServices?.QueueRetirementReconciliation(stage.Key);
+            if (!string.IsNullOrWhiteSpace(stage.Key)) developerServices?.QueueRetirementReconciliation(stage.Key, cleanupFailed);
             else foreach (var requirement in stage.DistinctBy(item => item.AppActivationId))
                 developerServices?.QueueAvailabilityReconciliation(requirement.AppActivationId);
         }
