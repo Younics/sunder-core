@@ -1494,6 +1494,7 @@ public sealed partial class PackagesWindowViewModelTests
         const string warning = "The selected package is deprecated.";
         const string disableImpact = "test.root: disable test.dependent 1.0.0.";
         const string trackingImpact = "test.root: change tracking from pin to 1.0.0 to follow latest.";
+        const string catalogWarning = "Platform catalog sunder.core 1.1.0. A required platform contract is missing.";
         var additionalDownload = $"Allow package downloads from {additionalOrigin}.";
         RuntimeRegistryReviewImpact[] routineImpacts =
         [
@@ -1526,13 +1527,17 @@ public sealed partial class PackagesWindowViewModelTests
                     new(packageId, disableImpact, new('1', 64)),
                     new(packageId, trackingImpact, new('2', 64)),
                     new(origin, additionalDownload, new('3', 64)),
+                    new("sunder.core", catalogWarning, new('4', 64)),
                 ],
             },
         };
         var reviewWithWarnings = new PackageCapabilityConsentViewModel(
             RegistryPackageChangePreflight.Create(planWithWarnings, [], sources));
 
-        Assert.Equal([warning, disableImpact, trackingImpact, additionalDownload], reviewWithWarnings.Warnings);
+        Assert.Equal([warning, disableImpact, trackingImpact, additionalDownload, catalogWarning], reviewWithWarnings.Warnings);
+
+        var noDisplayedRegistry = new PackageCapabilityConsentViewModel(RegistryPackageChangePreflight.Create(plan, []));
+        Assert.Equal([routineImpacts[0].Description, routineImpacts[2].Description], noDisplayedRegistry.Warnings);
     }
 
     [Fact]
