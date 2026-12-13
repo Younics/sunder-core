@@ -148,7 +148,7 @@ public sealed class AppPackageUiFaultContainmentTests
         await boundary.OnNavigatedToAsync(new PackageViewNavigationContext(
             "settings:agent",
             new Dictionary<string, string?>()));
-        target.Candidate?.Dispose();
+        if (target.Candidate is not null) await target.Candidate.DisposeAsync();
         await TestSupport.AsyncAssert.WaitForConditionAsync(() => settingsView.IsDisposed);
 
         Assert.True(boundary.IsFaulted);

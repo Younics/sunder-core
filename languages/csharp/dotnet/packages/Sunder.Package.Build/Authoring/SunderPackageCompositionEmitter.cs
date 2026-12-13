@@ -37,15 +37,7 @@ internal static class SunderPackageCompositionEmitter
             output.Append("        services.TryAddSingleton<").Append(api).Append(", ").Append(client).AppendLine(">();");
             EmitCatalogRegistration(output, api, SunderRpcCSharpServiceApiEmitter.CatalogType(contract));
         }
-        foreach (var entry in analysis.Composition!.App)
-        {
-            var view = analysis.RolePlan.Views.SingleOrDefault(view => view.MetadataName == Type(entry.Type));
-            output.Append("        services.TryAdd").Append(entry.Transient ? "Transient" : "Singleton").Append('<').Append(Type(entry.Type)).Append(">(dependencies => ");
-            if (view?.ViewModelMetadataName is null) output.Append(Construct(entry)).AppendLine(");");
-            else output.Append("{ var viewModel = dependencies.GetRequiredService<").Append(view.ViewModelMetadataName)
-                .Append(">(); var view = ").Append(Construct(entry, view.ViewModelMetadataName))
-                .AppendLine("; view.DataContext = viewModel; return view; });");
-        }
+        EmitAppServices(output, analysis);
         output.AppendLine("    }")
             .AppendLine("    public void RegisterAppContributions(global::Sunder.Sdk.Abstractions.ISunderAppContributionRegistry registry, global::System.IServiceProvider services)")
             .AppendLine("    {");
@@ -69,6 +61,37 @@ internal static class SunderPackageCompositionEmitter
         }
         output.AppendLine("}");
         return new("app-module.g.cs", output.ToString());
+    }
+
+    private static void EmitAppServices(StringBuilder output, SunderPackageAuthoringAnalysis analysis)
+    {
+        // Build and the package-local Avalonia SDK are independently versioned.
+        const string factory = "Sunder.Sdk.Avalonia.Hosting.GeneratedAppView";
+        var ownedViews = analysis.Compilation.SourceCompilation!.GetTypeByMetadataName(factory)?.ContainingAssembly.Name == "Sunder.Sdk.Avalonia";
+        var services = analysis.Composition!.App.ToDictionary(entry => Type(entry.Type), StringComparer.Ordinal);
+        var views = analysis.RolePlan.Views.ToDictionary(view => view.MetadataName, StringComparer.Ordinal);
+        foreach (var (type, entry) in services)
+        {
+            var view = views.GetValueOrDefault(type);
+            if (ownedViews && entry.Transient)
+            {
+                // Registering a view also registers its declared model for direct DI consumers.
+                if (view is null) continue;
+                output.Append("        global::").Append(factory).Append(".Register<").Append(type);
+                if (view.ViewModelMetadataName is { } model)
+                    output.Append(", ").Append(model).Append(">(services, dependencies => ").Append(Construct(services[model]))
+                        .Append(", (dependencies, viewModel) => ").Append(Construct(entry, model)).AppendLine(");");
+                else
+                    output.Append(">(services, dependencies => ").Append(Construct(entry)).AppendLine(");");
+                continue;
+            }
+
+            output.Append("        services.TryAdd").Append(entry.Transient ? "Transient" : "Singleton").Append('<').Append(type).Append(">(dependencies => ");
+            if (view?.ViewModelMetadataName is null) output.Append(Construct(entry)).AppendLine(");");
+            else output.Append("{ var viewModel = dependencies.GetRequiredService<").Append(view.ViewModelMetadataName)
+                .Append(">(); var view = ").Append(Construct(entry, view.ViewModelMetadataName))
+                .AppendLine("; view.DataContext = viewModel; return view; });");
+        }
     }
 
     internal static SunderRpcCSharpSourceFile EmitWorker(SunderPackageAuthoringAnalysis analysis)

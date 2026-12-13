@@ -19,13 +19,21 @@ internal sealed class SettingsPackageSelectionCoordinator(
             var navigationTarget = packageViewHostService.GetSettingsViewForNavigation(
                 packageId,
                 requireHostedViewReplacement);
-            var hostedSettingsView = packageViewHostService.CreateHostedViewBoundary(
-                packageId,
-                $"settings:{packageId}",
-                navigationTarget?.View);
-            return hostedSettingsView is null
-                ? new UnavailablePackageSettingsSelection("Package settings view is unavailable.")
-                : new HostedPackageSettingsSelection(hostedSettingsView, navigationTarget?.Candidate);
+            var candidate = navigationTarget?.Candidate;
+            try
+            {
+                var boundary = packageViewHostService.CreateHostedViewBoundary(
+                    packageId, $"settings:{packageId}", navigationTarget?.View);
+                if (boundary is null)
+                    return new UnavailablePackageSettingsSelection("Package settings view is unavailable.");
+                var selection = new HostedPackageSettingsSelection(boundary, candidate);
+                candidate = null;
+                return selection;
+            }
+            finally
+            {
+                if (candidate is not null) await candidate.DisposeAsync();
+            }
         }
 
         if (schema is null)
@@ -43,11 +51,11 @@ internal abstract record SettingsPackageSelectionResult(string StatusText);
 internal sealed record HostedPackageSettingsSelection(
     Control View,
     AppPackageSettingsViewCandidate? Candidate)
-    : SettingsPackageSelectionResult(string.Empty), IDisposable
+    : SettingsPackageSelectionResult(string.Empty), IAsyncDisposable
 {
     public bool PromoteCandidate() => Candidate?.Promote() ?? true;
 
-    public void Dispose() => Candidate?.Dispose();
+    public ValueTask DisposeAsync() => Candidate?.DisposeAsync() ?? ValueTask.CompletedTask;
 }
 
 internal sealed record PackageSettingsFormSelection(IReadOnlyList<SettingsFieldSectionViewModel> Sections)

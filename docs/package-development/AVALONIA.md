@@ -116,9 +116,22 @@ Inject `IPackageSettingsNavigationService` to open global settings or a package 
 
 ## Disposal
 
-On invalidation/unload, App detaches cached controls from common parents. It then disposes a disposable data context (unless it is the control itself), followed by a disposable control. Finally, it disposes the App provider and unloads the package load context.
+For generated views, use `Sunder.Package.Build` 1.2.3 and `Sunder.Sdk.Avalonia` 1.0.5
+or later with App 1.2.8 or later. The App detaches a cached control and awaits its
+release on the UI thread, then releases the model declared with `ViewModel = typeof(...)`.
+This also applies to settings views that are replaced or never presented. Implement
+`IAsyncDisposable` for work that must drain, or `IDisposable` for synchronous cleanup.
+If both are present, asynchronous cleanup takes precedence.
 
-Views and view models should cancel work, unsubscribe events, and implement `IDisposable` when necessary. Do not hold package controls/types in static fields or host-global event handlers.
+The view **borrows** its generated model and injected services. Unsubscribe handlers
+and cancel view-owned work, but do not dispose those dependencies. Replacing
+`DataContext` does not transfer ownership. If the view constructs its own model,
+the view must dispose it. The package provider owns shared services and instances
+resolved directly from DI; it is disposed after view cleanup and before unloading.
+
+Older generated packages and Apps use the legacy V1 path: the App disposes the
+current disposable data context and control, and the provider also tracks disposable
+transients. Keep disposal idempotent when supporting those versions.
 
 ## Semantic Theme Resources
 

@@ -712,16 +712,16 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
                 hasSchema ? schema : null,
                 IsHostedSettingsViewInUse(item.PackageId),
                 request.Token);
+            hostedSelection = result as HostedPackageSettingsSelection;
+            candidateBoundary = hostedSelection?.View as HostedPackageViewBoundary;
             if (!request.IsCurrent || !IsCurrentSelection(item, selectionVersion))
             {
                 return false;
             }
 
-            if (result is HostedPackageSettingsSelection hosted)
+            if (hostedSelection is { } hosted)
             {
-                hostedSelection = hosted;
-                candidateBoundary = hosted.View as HostedPackageViewBoundary
-                    ?? throw new InvalidOperationException("The package settings view host is invalid.");
+                if (candidateBoundary is null) throw new InvalidOperationException("The package settings view host is invalid.");
                 ReleaseStagedHostedSettingsView();
                 StagedHostedSettingsView = candidateBoundary;
 
@@ -810,7 +810,7 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
                     candidateBoundary.Release();
                 }
             }
-            hostedSelection?.Dispose();
+            if (hostedSelection is not null) await hostedSelection.DisposeAsync();
             if (request.IsCurrent && IsCurrentSelection(item, selectionVersion))
             {
                 IsBusy = false;

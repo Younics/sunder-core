@@ -299,7 +299,7 @@ public sealed class SettingsWindowViewModelTests
         await firstBoundary.OnNavigatedToAsync(new PackageViewNavigationContext(
             "settings:agent",
             new Dictionary<string, string?>()));
-        first.Dispose();
+        await first.DisposeAsync();
 
         var retry = Assert.IsType<HostedPackageSettingsSelection>(await coordinator.LoadAsync(
             "agent",
