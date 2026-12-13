@@ -9,12 +9,12 @@ public sealed partial class PackageViewHostService
 
     // Retirement authority must outlive presentation replacement and GC. Keep
     // the actual owner until its exact local drain and Host ack are proven.
-    private sealed record ActivationRegistration(AppPackageGeneration Group, Task Ready)
+    private sealed record ActivationRegistration(AppPackageGeneration Group, RuntimePackagePolicySubject? InstalledSubject, Task Ready)
     {
         internal SemaphoreSlim RetirementGate { get; } = new(1, 1);
     }
 
-    private void RegisterActivation(AppPackageGeneration group, Task ready)
+    private void RegisterActivation(AppPackageGeneration group, PackageUiSnapshotDescriptor source, Task ready)
     {
         foreach (var prior in _activations)
             if (prior.Value.Ready.IsCompletedSuccessfully && prior.Value.Group.ActivePackages is [var package]
@@ -23,7 +23,10 @@ public sealed partial class PackageViewHostService
                 _cooperativelyRetired.TryAdd(prior.Key, package.PackageId);
                 _activations.TryRemove(prior);
             }
-        if (!_activations.TryAdd(group.Composition.ActivationOwnerId, new(group, ready)))
+        // The loaded handle can already be gone when a cancelled caller rejoins
+        // the drain. Installed activations can only be retained for this subject.
+        var installed = source.SourceKind == PackageSourceKind.Installed ? source.PolicySubject : null;
+        if (!_activations.TryAdd(group.Composition.ActivationOwnerId, new(group, installed, ready)))
             throw new InvalidOperationException("An App activation owner was reused.");
     }
 

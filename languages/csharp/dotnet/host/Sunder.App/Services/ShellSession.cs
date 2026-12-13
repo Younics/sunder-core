@@ -238,6 +238,10 @@ public sealed class ShellSession : IAsyncDisposable
                 "handling the initial launch request"
             );
         }
+        else if (!openCoreShell && PackageViewHostService.RecoveringPackageIds.Count > 0)
+        {
+            WindowLauncher.ShowPackages();
+        }
     }
 
     internal static bool ShouldStreamPackageLogs(bool openCoreShell, bool developerLogEnabled)

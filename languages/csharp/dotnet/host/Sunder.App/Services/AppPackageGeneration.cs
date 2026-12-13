@@ -88,6 +88,7 @@ internal sealed class AppPackageGeneration(
 
     public Guid Id { get; } = id;
     internal RuntimePackageStamp? RuntimeStamp { get; set; }
+    internal IReadOnlyList<string> RecoveringPackageIds { get; set; } = [];
     // Accessed under the presentation publisher's commit fence. Retirement retries
     // join the same owner; they cannot supersede another unrelated candidate again.
     internal bool RetirementFenced { get; set; }

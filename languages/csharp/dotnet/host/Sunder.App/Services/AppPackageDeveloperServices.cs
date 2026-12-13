@@ -78,8 +78,12 @@ public sealed partial class AppPackageDeveloperServices(RuntimeClientTransport t
             var delay = TimeSpan.FromMilliseconds(250);
             try
             {
-                if (stageId is not null)
-                    terminal ??= await ReconcilePendingStageAsync(stageId, launcher, token).ConfigureAwait(false);
+                if (stageId is not null && terminal is null)
+                {
+                    terminal = await ReconcilePendingStageAsync(stageId, launcher, token).ConfigureAwait(false);
+                    if (terminal is not null && launcher.HasRetirementCleanupFailed(stageId))
+                        await launcher.OfferPackageRecoveryAsync(terminal, token).ConfigureAwait(false);
+                }
                 if (terminal is not null || stageId is null)
                 {
                     RuntimePackageUiStartupResult consistent;

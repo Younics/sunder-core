@@ -362,6 +362,13 @@ jobs can finish while that review is open. A policy denial or failed file check
 stops the affected job and reports the reason. Older Hosts retain their original
 plan checks and can require a new review after the installed catalog changes.
 
+If an installed package can't close its views and the Host discards the change,
+choose **Restart Sunder** in Packages or quit and reopen the App. On that next
+launch Sunder opens Installed with only the affected builds' views paused.
+Retry the update or uninstall and review the new plan. A replacement build can
+open immediately. To resume unchanged views instead, restart normally. This
+one-launch recovery expires after a day and does not disable package workers.
+
 Choose **Install from Disk**, review the `.sunderpkg` and any required runtime download,
 then select **Trust and install this build**. Approval covers the exact package contents;
 a changed build needs fresh confirmation even at the same version. Once installed,

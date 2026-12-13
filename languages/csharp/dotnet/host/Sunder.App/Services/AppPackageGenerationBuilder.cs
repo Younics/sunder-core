@@ -30,7 +30,7 @@ internal sealed class AppPackageGenerationBuilder(
     IUiDispatcher uiDispatcher,
     IAppPackagePolicy? packagePolicy = null,
     IAppPackageDevelopmentBackend? developerServices = null,
-    Action<AppPackageGeneration, Task>? registerActivation = null,
+    Action<AppPackageGeneration, PackageUiSnapshotDescriptor, Task>? registerActivation = null,
     Func<IReadOnlyList<AppPackageGeneration>>? getActivationOwners = null,
     IAppWebViewFactory? webViewFactory = null)
 {
@@ -75,6 +75,9 @@ internal sealed class AppPackageGenerationBuilder(
             .GroupBy(source => source.PackageId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         var disabledPackageIds = currentGeneration.State.SnapshotDisabledPackageIds();
+        // Recovery is re-evaluated against the complete installed policy subject
+        // on every snapshot, even if the App projection bytes did not change.
+        disabledPackageIds.ExceptWith(currentGeneration.RecoveringPackageIds);
         disabledPackageIds.IntersectWith(activePackages.Select(package => package.PackageId));
         disabledPackageIds.RemoveWhere(packageId =>
             sourcesByPackageId.TryGetValue(packageId, out var source)
@@ -255,7 +258,7 @@ internal sealed class AppPackageGenerationBuilder(
                     activation.ShareDirectory(candidate);
                     activation.State.SetPackageContentHash(package.PackageId, preparedPackage.Source.ContentHash);
                     var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    registerActivation?.Invoke(activation, ready.Task);
+                    registerActivation?.Invoke(activation, preparedPackage.Source, ready.Task);
                     try
                     {
                         await activation.Composition.ActivatePackageAsync(

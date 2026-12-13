@@ -145,6 +145,8 @@ public sealed class AppPackageLifecycleCoordinator
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(retryDisabledPackageIds, StringComparer.OrdinalIgnoreCase);
         var forceDisabledPackageIds = _packageViewHostService.UnprovenRetirementPackages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var recovering = _packageViewHostService.Recovery?.Match(packageSources) ?? [];
+        forceDisabledPackageIds.UnionWith(recovering);
         var quarantineContext = _packageViewHostService.CaptureCandidateQuarantineContext(
             retryDisabledPackageIds);
         while (true)
@@ -164,6 +166,7 @@ public sealed class AppPackageLifecycleCoordinator
                     RejectCandidate,
                     cancellationToken).ConfigureAwait(false);
                 candidate.QuarantineContext = quarantineContext;
+                candidate.RecoveringPackageIds = recovering;
                 candidate.RuntimeStamp = snapshot is null ? null : new(snapshot.RuntimeInstanceId, snapshot.SessionGeneration);
                 await _packageViewHostService.ApplyInheritedQuarantinesAsync(
                     candidate,
@@ -205,6 +208,8 @@ public sealed class AppPackageLifecycleCoordinator
                     commitPresentation,
                     cancellationToken).ConfigureAwait(false);
                 committed = true;
+                if (snapshot is { BootstrapState: RuntimeBootstrapState.Ready } || snapshot is null && activePackages.Count > 0)
+                    _packageViewHostService.Recovery?.OnPublished(recovering);
                 Retirement.Enqueue(retiredGeneration);
                 _packageViewHostService.QueueCommittedQuarantineCleanup(candidate);
                 if (presentation is not null)

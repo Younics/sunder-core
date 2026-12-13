@@ -28,7 +28,7 @@ public sealed partial class PackagesWindowViewModel
         }
         else if (_installedPackages.IsEmpty || _installedPackages.IsDirty)
         {
-            await RefreshInstalledAsync(cancellationToken: cancellationToken);
+            await RefreshInstalledAsync(_viewHost?.RecoveringPackageIds.FirstOrDefault(), cancellationToken);
         }
     }
 
