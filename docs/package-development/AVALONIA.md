@@ -1,6 +1,6 @@
 # Avalonia Views
 
-> **Applies to:** Sunder SDK `1.0.0`, `Sunder.Sdk.Avalonia` `1.0.0`, Avalonia 12, package manifest V1, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK 1.x, `Sunder.Sdk.Avalonia` 1.x, Avalonia 12, package manifest V1, and Runtime protocol revision 1. See [Disposal](#disposal) for the versions that support generated view ownership.
 
 Avalonia UI belongs to the App role. Headless packages should not reference `Sunder.Sdk.Avalonia` or Avalonia.
 
@@ -33,7 +33,10 @@ Generated composition registers the view. For custom App modules, the explicit
 `RegisterPackageView` API remains available in the [.NET SDK reference](DOTNET-SDK-REFERENCE.md#advanced-explicit-contribution-registration).
 View ids are persistent shell/navigation identities. Make them stable, globally unique, and package-prefixed. The current App treats collisions case-insensitively. Placement defaults apply before the user customizes the shell.
 
-The App creates a view lazily with `ActivatorUtilities` from the package App provider, so constructor parameters may be package services or host-provided App services. A view is cached once per view id and App generation until explicitly invalidated, package disable/unload, or generation replacement. Do not assume a new control for each navigation.
+The App creates a view on demand. The generated factory calls the constructors selected
+at build time and resolves their dependencies from the package App provider. The App
+can reuse a cached view across navigations and retain it while the same activation
+stays current. Do not assume a new control for each navigation.
 
 ## Settings UI
 
@@ -45,7 +48,7 @@ For package-specific UI, register one custom settings control:
 registry.RegisterSettingsView<MyPackageSettingsView>();
 ```
 
-Custom settings controls are also resolved from the App provider and cached. Persist values through `IPackageSettings` or `IPackageSecrets`, not through control fields or App-local files. Host-rendered schemas are Runtime contributions; custom settings controls are App contributions and may coexist.
+Generated settings controls use the same factory and [ownership rules](#disposal) as workspace views. Persist values through `IPackageSettings` or `IPackageSecrets`, not through control fields or App-local files. Host-rendered schemas are Runtime contributions; custom settings controls are App contributions and may coexist.
 
 ## Navigation
 
