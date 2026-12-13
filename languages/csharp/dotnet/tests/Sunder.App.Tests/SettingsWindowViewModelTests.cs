@@ -12,6 +12,7 @@ using Xunit;
 
 namespace Sunder.App.Tests;
 
+[Collection(HeadlessAppCollection.Name)]
 public sealed class SettingsWindowViewModelTests
 {
     [Fact]
@@ -51,7 +52,8 @@ public sealed class SettingsWindowViewModelTests
     }
 
     [Fact]
-    public async Task HostedSettings_DirectSelectionAndRestorationNavigateExactlyOnceEach()
+    public Task HostedSettings_DirectSelectionAndRestorationNavigateExactlyOnceEach()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var probe = new SettingsNavigationProbe();
@@ -75,10 +77,11 @@ public sealed class SettingsWindowViewModelTests
         Assert.Equal(2, probe.Contexts.Count);
         Assert.Equal(2, probe.PresentedCount);
         Assert.Equal(0, probe.DataContextNavigationCount);
-    }
+    });
 
     [Fact]
-    public async Task HostedSettings_PreparesInHiddenNonInteractiveSlotBeforePresentation()
+    public Task HostedSettings_PreparesInHiddenNonInteractiveSlotBeforePresentation()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var preparationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,10 +116,11 @@ public sealed class SettingsWindowViewModelTests
         Assert.Null(viewModel.StagedHostedSettingsView);
         Assert.NotNull(viewModel.HostedSettingsView);
         Assert.Equal(1, probe.PresentedCount);
-    }
+    });
 
     [Fact]
-    public async Task HostedSettings_RejectedPreparationKeepsCurrentDestinationPresented()
+    public Task HostedSettings_RejectedPreparationKeepsCurrentDestinationPresented()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var currentProbe = new SettingsNavigationProbe();
@@ -143,10 +147,11 @@ public sealed class SettingsWindowViewModelTests
         Assert.Equal(1, currentProbe.PresentedCount);
         Assert.Equal(0, rejectedProbe.PresentedCount);
         Assert.Contains("rejected navigation", viewModel.StatusText, StringComparison.OrdinalIgnoreCase);
-    }
+    });
 
     [Fact]
-    public async Task HostedSettings_SamePackageRejectionDoesNotPrepareOrMutatePresentedInstance()
+    public Task HostedSettings_SamePackageRejectionDoesNotPrepareOrMutatePresentedInstance()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var probe = new SettingsNavigationProbe();
@@ -175,11 +180,13 @@ public sealed class SettingsWindowViewModelTests
         Assert.Equal("accepted", presentedView.PreparedTarget);
         Assert.Equal("rejected", rejectedView.PreparedTarget);
         Assert.True(rejectedView.IsDisposed);
+        Assert.Null(rejectedView.DataContext);
         Assert.False(presentedView.IsDisposed);
-    }
+    });
 
     [Fact]
-    public async Task HostedSettings_SamePackageSupersessionPresentsOnlyLatestPreparedCandidate()
+    public Task HostedSettings_SamePackageSupersessionPresentsOnlyLatestPreparedCandidate()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -224,11 +231,13 @@ public sealed class SettingsWindowViewModelTests
         Assert.True(initialView.IsDisposed);
         Assert.Equal(3, probe.Views.Count);
         Assert.Single(probe.Views, view => !view.IsDisposed);
+        Assert.All(probe.Views.Where(view => view.IsDisposed), view => Assert.Null(view.DataContext));
         Assert.Equal(2, probe.PresentedCount);
-    }
+    });
 
     [Fact]
-    public async Task SelectPackageSettingsAsync_SnapshotsParametersAndCancelsSupersededNavigation()
+    public Task SelectPackageSettingsAsync_SnapshotsParametersAndCancelsSupersededNavigation()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var probe = new SettingsNavigationProbe();
@@ -274,10 +283,11 @@ public sealed class SettingsWindowViewModelTests
         Assert.Throws<NotSupportedException>(() =>
             Assert.IsAssignableFrom<IDictionary<string, string?>>(probe.Contexts[0].Parameters)["workspace"] = "mutated");
         Assert.Equal(0, probe.DataContextNavigationCount);
-    }
+    });
 
     [Fact]
-    public async Task HostedSettings_AfterViewQuarantine_ReturnsFallbackWithoutNavigationCandidate()
+    public Task HostedSettings_AfterViewQuarantine_ReturnsFallbackWithoutNavigationCandidate()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var probe = new SettingsNavigationProbe
@@ -311,7 +321,7 @@ public sealed class SettingsWindowViewModelTests
         Assert.Null(retry.Candidate);
         Assert.True(fallback.IsFaulted);
         Assert.Null(fallback.HostedView);
-    }
+    });
 
     [Fact]
     public async Task RefreshPackageSectionsAsync_LoadsNewPackageSchemas()
@@ -488,7 +498,8 @@ public sealed class SettingsWindowViewModelTests
     }
 
     [Fact]
-    public async Task HostedSettings_WhenViewFaults_DisplaysFallbackAndRestoresItOnReopen()
+    public Task HostedSettings_WhenViewFaults_DisplaysFallbackAndRestoresItOnReopen()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var probe = new SettingsNavigationProbe
@@ -520,13 +531,14 @@ public sealed class SettingsWindowViewModelTests
         Assert.True(reopenedFallback.IsFaulted);
         Assert.True(viewModel.IsPackageSelection);
         Assert.Single(probe.Views);
-    }
+    });
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HostedSettings_WhenSelectionThrowsFatalFault_PropagatesIt(
+    public Task HostedSettings_WhenSelectionThrowsFatalFault_PropagatesIt(
         bool wrapped)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var runtimeClient = new FakeRuntimeApiClient();
         var fatal = new OutOfMemoryException("fatal settings fault");
@@ -551,7 +563,7 @@ public sealed class SettingsWindowViewModelTests
         Assert.False(viewModel.IsBusy);
         Assert.Null(viewModel.HostedSettingsView);
         Assert.Null(viewModel.StagedHostedSettingsView);
-    }
+    });
 
     [Fact]
     public async Task ApplyAsync_WhenSelectionChangesDuringSave_DoesNotOverwriteCurrentSelectionStatus()
@@ -817,8 +829,7 @@ public sealed class SettingsWindowViewModelTests
             [],
             providers,
             [],
-            sessionFolder: null,
-            uiDispatcher: new ImmediateUiDispatcher());
+            sessionFolder: null);
     }
 
     private static PackageSettingsSchemaDescriptor CreateSchema(
@@ -1017,8 +1028,8 @@ public sealed class SettingsWindowViewModelTests
 
         public void Dispose()
         {
-            IsDisposed = true;
             DataContext = null;
+            IsDisposed = true;
         }
     }
 
@@ -1051,20 +1062,4 @@ public sealed class SettingsWindowViewModelTests
             = static (_, _) => ValueTask.CompletedTask;
     }
 
-    private sealed class ImmediateUiDispatcher : IUiDispatcher
-    {
-        public bool CheckAccess() => true;
-
-        public Task InvokeAsync(Action action)
-        {
-            action();
-            return Task.CompletedTask;
-        }
-
-        public Task InvokeAsync(Func<Task> action) => action();
-
-        public Task<T> InvokeAsync<T>(Func<T> action) => Task.FromResult(action());
-
-        public Task<T> InvokeAsync<T>(Func<Task<T>> action) => action();
-    }
 }

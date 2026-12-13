@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Sunder.App.Tests;
 
+[Collection(HeadlessAppCollection.Name)]
 public sealed class AppPackageUiFaultContainmentTests
 {
     [Fact]
@@ -57,7 +58,8 @@ public sealed class AppPackageUiFaultContainmentTests
     }
 
     [Fact]
-    public async Task KnownViewFault_DrainsAndDisposesOnlyThatView_WhileSiblingAndProviderSurvive()
+    public Task KnownViewFault_DrainsAndDisposesOnlyThatView_WhileSiblingAndProviderSurvive()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var root = CreateTempDirectory();
         var notifications = new NotificationCenterService(Path.Combine(root, "notifications.json"));
@@ -82,8 +84,7 @@ public sealed class AppPackageUiFaultContainmentTests
             [serviceProvider],
             [],
             sessionFolder: null,
-            notificationCenter: notifications,
-            uiDispatcher: ImmediateUiDispatcher.Instance);
+            notificationCenter: notifications);
         var deliveredFaults = 0;
         host.PackageFaulted += (_, _) => throw new InvalidOperationException("subscriber failed");
         host.PackageFaulted += (_, fault) =>
@@ -124,10 +125,11 @@ public sealed class AppPackageUiFaultContainmentTests
         Assert.Equal(PackageNotificationSeverity.Error, notification.Severity);
         Assert.DoesNotContain("private view failure", notification.Message, StringComparison.Ordinal);
         Assert.True(notification.Message.Length <= 150);
-    }
+    });
 
     [Fact]
-    public async Task SettingsViewFault_ClearsBoundaryAndCannotPromoteOrReattachDisposedControl()
+    public Task SettingsViewFault_ClearsBoundaryAndCannotPromoteOrReattachDisposedControl()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var serviceProvider = new ServiceCollection().BuildServiceProvider();
         var registry = new AppPackageViewRegistry();
@@ -137,8 +139,7 @@ public sealed class AppPackageUiFaultContainmentTests
             [],
             [serviceProvider],
             [],
-            sessionFolder: null,
-            uiDispatcher: ImmediateUiDispatcher.Instance);
+            sessionFolder: null);
         var target = Assert.IsType<AppPackageSettingsViewNavigationTarget>(
             host.GetSettingsViewForNavigation("agent", requireReplacement: false));
         var settingsView = Assert.IsType<FaultingSettingsView>(target.View);
@@ -157,7 +158,7 @@ public sealed class AppPackageUiFaultContainmentTests
         Assert.False(target.Candidate?.Promote() ?? false);
         boundary.Measure(new Size(100, 100));
         Assert.DoesNotContain(settingsView, boundary.Children);
-    }
+    });
 
     [Fact]
     public async Task PackageAttributedFault_QuarantinesAppRoleButUnknownFaultIsNotHandled()
