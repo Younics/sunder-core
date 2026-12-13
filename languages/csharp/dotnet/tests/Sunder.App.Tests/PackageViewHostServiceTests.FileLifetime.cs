@@ -11,6 +11,11 @@ namespace Sunder.App.Tests;
 
 public sealed partial class PackageViewHostServiceTests
 {
+    // Keep real controls on Avalonia's dispatcher through retirement. Release
+    // the headless application scope before checking collectible contexts.
+    private static Task RunPackageUiTestAsync(string prefix, Func<TemporaryDirectoryScope, Task> test)
+        => RunPackageTestAsync(prefix, scope => HeadlessAppCollection.DispatchAsync(() => test(scope)));
+
     private static Task RunPackageTestAsync(string prefix, Func<TemporaryDirectoryScope, Task> test,
         bool untilProcessExit = false, object[]? arguments = null, [CallerMemberName] string scenario = "")
         => untilProcessExit

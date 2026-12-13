@@ -1586,7 +1586,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task AttributedPackageFault_AutomaticRecoveryIsFreshOnceAndReplacementFaultIsTerminal()
+    public Task AttributedPackageFault_AutomaticRecoveryIsFreshOnceAndReplacementFaultIsTerminal()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1616,8 +1617,7 @@ public sealed partial class PackageViewHostServiceTests
             sessionFolder,
             notificationCenter: notificationCenter,
             getRuntimeConnectionInfo: runtimeTransport.GetConnectionInfo,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var tasks = new OwnedTaskObserver(nameof(PackageViewHostServiceTests));
         var releaseRecovery = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1761,10 +1761,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AttributedPackageFault_WhenBoundaryDetachmentFails_DoesNotStartOverlappingRecovery()
+    public Task AttributedPackageFault_WhenBoundaryDetachmentFails_DoesNotStartOverlappingRecovery()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1787,8 +1788,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             sessionFolder,
             notificationCenter: notificationCenter,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var tasks = new OwnedTaskObserver(nameof(PackageViewHostServiceTests));
         var recoveryCount = 0;
         AppPackageUiRecoveryRequest? recoveryRequest = null;
@@ -1844,10 +1844,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AutomaticPackageRecovery_SnapshotLifecyclePreservesKnownViewQuarantineWhileRestoringSiblings()
+    public Task AutomaticPackageRecovery_SnapshotLifecyclePreservesKnownViewQuarantineWhileRestoringSiblings()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1872,8 +1873,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1901,10 +1901,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AutomaticPackageRecovery_RetainsOpenSettingsModelAndReplacesHostedSettingsView()
+    public Task AutomaticPackageRecovery_RetainsOpenSettingsModelAndReplacesHostedSettingsView()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1929,8 +1930,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var runtimeClient = new EmptyPackageSettingsClient();
         using var settings = new SettingsWindowViewModel(
             runtimeClient,
@@ -1969,7 +1969,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
     public async Task ApplyPackageGenerationAsync_PreservesVisibleFaultForSamePackageContent()

@@ -8,7 +8,7 @@ public sealed partial class PackageViewHostServiceTests
 {
     [Fact]
     public Task DiscardedInstalledBuildStaysPausedUntilReplacementEvenWithIdenticalAppProjection()
-        => RunPackageTestAsync("app-recover-installed", async temporary =>
+        => RunPackageUiTestAsync("app-recover-installed", async temporary =>
     {
         var runtimeRoot = temporary.GetPath("runtime");
         var source = await InstalledSnapshotAsync(CreateAppPackageSource(temporary.GetPath("agent"), "agent"), runtimeRoot);
@@ -36,7 +36,7 @@ public sealed partial class PackageViewHostServiceTests
         connection.RuntimeUrl = new Uri("http://runtime.test/");
 
         await using var host = new PackageViewHostService(new(), [], [], [], temporary.GetPath("session"),
-            uiDispatcher: TestUiDispatcher, packagePolicy: TestAppPackagePolicy.Instance,
+            packagePolicy: TestAppPackagePolicy.Instance,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
             runtimeStateRootPath: runtimeRoot, recovery: recovery);
         await host.ApplyPackageDeltaAsync([agent, sibling], [source, siblingSource]);
