@@ -18,8 +18,8 @@ public sealed partial class PackageViewHostServiceTests
         await HeadlessAppCollection.Session.Dispatch(async () =>
         {
             using var temporary = TemporaryDirectoryScope.Create("development-view-binding");
-            var registry = new AppPackageViewRegistry(TestUiDispatcher);
-            await using var host = new PackageViewHostService(registry, [], [], [], temporary.RootPath, uiDispatcher: TestUiDispatcher);
+            var registry = new AppPackageViewRegistry();
+            await using var host = new PackageViewHostService(registry, [], [], [], temporary.RootPath);
             var generation = RetentionGeneration(host);
             var package = CreateActivePackage("test.view-owner");
             var source = new PackageUiSnapshotDescriptor(package.PackageId, PackageSourceKind.Dev, 4,
@@ -87,8 +87,8 @@ public sealed partial class PackageViewHostServiceTests
         await HeadlessAppCollection.Session.Dispatch(async () =>
         {
             using var temporary = TemporaryDirectoryScope.Create("development-view-retirement");
-            var registry = new AppPackageViewRegistry(TestUiDispatcher);
-            await using var host = new PackageViewHostService(registry, [], [], [], temporary.RootPath, uiDispatcher: TestUiDispatcher);
+            var registry = new AppPackageViewRegistry();
+            await using var host = new PackageViewHostService(registry, [], [], [], temporary.RootPath);
             var generation = RetentionGeneration(host);
             var package = CreateActivePackage("test.view-owner");
             var source = new PackageUiSnapshotDescriptor(package.PackageId, PackageSourceKind.Dev, 4,

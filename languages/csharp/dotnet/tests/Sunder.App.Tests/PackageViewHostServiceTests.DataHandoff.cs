@@ -17,7 +17,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData("replacement")]
     [InlineData("owner-release")]
     public Task NormalLifecycleSettlesAcceptedDeferredStateBeforeRevocationAndProviderDrain(string operation)
-        => RunPackageTestAsync("app-accepted-state-lifecycle", async temporary =>
+        => RunPackageUiTestAsync("app-accepted-state-lifecycle", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
@@ -45,7 +45,7 @@ public sealed partial class PackageViewHostServiceTests
         };
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         await host.WaitForRetirementsAsync();
@@ -90,6 +90,8 @@ public sealed partial class PackageViewHostServiceTests
         Assert.Equal("old-final", value);
         Assert.False(group.Composition.ServicesPublished);
         Assert.True(GetIsDisposed(view!));
+        Assert.Equal(Environment.CurrentManagedThreadId,
+            view!.GetType().GetProperty(nameof(ShellLifecycleThreadAffinedPackageView.DisposeThreadId))!.GetValue(view));
         Assert.Equal(original.LoadAdmission!.ActivationId, Assert.Single(policy.RetiredActivationIds));
         Assert.Equal(0, host.RetirementFailureCount);
         if (operation == "replacement")
@@ -290,7 +292,7 @@ public sealed partial class PackageViewHostServiceTests
 
     [Fact]
     public Task FailedDataSettlementStillDisposesLocalResourcesButCannotAcknowledgeRetirementOrReplacement()
-        => RunPackageTestAsync("app-state-settlement-failure", async temporary =>
+        => RunPackageUiTestAsync("app-state-settlement-failure", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
@@ -305,7 +307,7 @@ public sealed partial class PackageViewHostServiceTests
         };
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var view = host.GetOrCreateView("agent.chat");

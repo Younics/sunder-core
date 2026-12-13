@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -48,19 +49,20 @@ public static class AppPackageRuntime
         services.AddSingleton<IBackgroundTaskQueue>(_ => new AppBackgroundTasksAdapter(host, channel));
         services.AddSingleton<IPackageNotificationService>(new AppNotificationsAdapter(channel));
         var provider = services.BuildServiceProvider();
+        var registry = new Contributions(provider, contributions, channel);
         try
         {
-            module.RegisterAppContributions(new Contributions(provider, contributions), provider);
-            return new Activation(module, provider);
+            module.RegisterAppContributions(registry, provider);
+            return new Activation(module, provider, registry);
         }
         catch
         {
-            await provider.DisposeAsync().ConfigureAwait(false);
+            await registry.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
-    private sealed class Activation(ISunderAppPackageModule module, ServiceProvider provider) : IAppPackageActivationV1
+    private sealed class Activation(ISunderAppPackageModule module, ServiceProvider provider, Contributions registry) : IAppPackageActivationV1
     {
         public void Start(CancellationToken token)
         {
@@ -70,12 +72,16 @@ public static class AppPackageRuntime
         public async ValueTask DisposeAsync()
         {
             using var resolution = AssemblyLoadContext.EnterContextualReflection(module.GetType().Assembly);
-            await provider.DisposeAsync().ConfigureAwait(false);
+            await registry.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private sealed class Contributions(IServiceProvider services, IAppContributionSinkV1 sink) : IAvaloniaPackageContributionRegistry
+    private sealed class Contributions(ServiceProvider services, IAppContributionSinkV1 sink, AppChannel channel)
+        : IAvaloniaPackageContributionRegistry, IAsyncDisposable
     {
+        private readonly List<Task> _rollbacks = [];
+        private bool? _supportsLifetime;
+
         public void RegisterPackageView<TView>(PackageViewRegistration registration) where TView : Control
             => sink.RegisterView(new(registration.Id, registration.Name, registration.IconAssetPath,
                 (int)registration.DefaultPlacement, registration.ShowInHotbarByDefault), Create<TView>);
@@ -83,12 +89,59 @@ public static class AppPackageRuntime
         private Control Create<TView>() where TView : Control
         {
             using var resolution = AssemblyLoadContext.EnterContextualReflection(typeof(TView).Assembly);
+            if (services.GetService<AppViewFactory<TView>>() is { } factory && (_supportsLifetime ??= SupportsLifetime()))
+            {
+                var lifetime = new AppViewLifetime();
+                try
+                {
+                    var created = lifetime.View = factory.Create(services, lifetime);
+                    if (lifetime.Model is { } model) created.DataContext = model;
+                    AppViewCallbacksV1.Attach(created, new OwnedViewCallbacks(created, lifetime));
+                    return created;
+                }
+                catch
+                {
+                    // A synchronous V1 factory cannot await. Begin rollback here
+                    // on the UI thread and join it before releasing any services.
+                    var rollback = lifetime.DisposeAsync();
+                    if (!rollback.IsCompletedSuccessfully) _rollbacks.Add(rollback.AsTask());
+                    throw;
+                }
+            }
             var view = services.GetService<TView>() ?? ActivatorUtilities.CreateInstance<TView>(services);
             return AttachViewCallbacks(view);
         }
+
+        private bool SupportsLifetime()
+        {
+            try { return channel.Get<bool>("views.owned-lifetime.v1"); }
+            catch (NotSupportedException) { return false; } // Older V1 App owns legacy cleanup.
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            // Rollbacks already started on the dispatcher. Preserve every failure
+            // so a later provider error cannot mask a fatal view or model fault.
+            List<Exception>? failures = null;
+            foreach (var rollback in _rollbacks)
+            {
+                try { await rollback.ConfigureAwait(false); }
+                catch (Exception error) { (failures ??= []).Add(error); }
+            }
+            try { await services.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception error) when (failures is not null) { failures.Add(error); }
+
+            if (failures is [var single]) ExceptionDispatchInfo.Capture(single).Throw();
+            if (failures is not null) throw new AggregateException(failures);
+        }
     }
 
-    private sealed class ViewCallbacks(Control view) : IAppViewCallbacksV1
+    private sealed class OwnedViewCallbacks(Control view, AppViewLifetime lifetime) : ViewCallbacks(view), IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => lifetime.DisposeAsync();
+    }
+
+    private class ViewCallbacks(Control view) : IAppViewCallbacksV1
     {
         private T? Target<T>() where T : class => view as T ?? view.DataContext as T;
         private static PackageViewNavigationContext Context(string id, IReadOnlyDictionary<string, string?> parameters) => new(id, parameters);

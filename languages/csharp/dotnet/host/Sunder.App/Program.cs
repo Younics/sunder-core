@@ -13,6 +13,7 @@ sealed class Program
     public static AppStartupOptions StartupOptions { get; private set; } = new();
 
     internal static AppSingleInstanceCoordinator? SingleInstanceCoordinator { get; private set; }
+    internal static Uri? RecoveryRestartUrl { get; set; }
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
@@ -24,6 +25,7 @@ sealed class Program
     public static void Main(string[] args)
     {
         StartupTimestamp = Stopwatch.GetTimestamp();
+        if (!AppRecoveryRestart.WaitForPreviousProcess()) return;
         var velopackApp = VelopackApp
             .Build()
             .OnFirstRun(_ => RegisterShellAssociationsForCurrentUser());
@@ -59,7 +61,9 @@ sealed class Program
             return;
         }
 
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        var exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        if (exitCode == 0 && RecoveryRestartUrl is { } url)
+            AppRecoveryRestart.Start(StartupOptions, url);
     }
 
     private static async Task<bool> TryForwardLaunchToPrimaryInstanceAsync(string[] args)

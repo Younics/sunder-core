@@ -25,6 +25,7 @@ internal sealed class AppPackageBridgeHost(IServiceProvider services, IPackageCo
             case "workspace.root": return Encode(context.Storage.RoleLocalWorkspace.WorkspaceRootPath);
             case "workspace.path": return Encode(context.Storage.RoleLocalWorkspace.GetLocalPath(Arg<string>(a, "relativePath")));
             case "callbacks.available": return Encode(context.Callbacks.IsAvailable);
+            case "views.owned-lifetime.v1": return Encode(true);
             case "shell.list": return Encode(Service<IPackageShellViewService>().ListHotbarViews());
             case "shell.contains": return Encode(Service<IPackageShellViewService>().IsViewInHotbar(Arg<string>(a, "viewId")));
             case "background.list": return Encode(Service<IBackgroundTaskQueue>().ListTasks(Arg<string?>(a, "groupKey")));

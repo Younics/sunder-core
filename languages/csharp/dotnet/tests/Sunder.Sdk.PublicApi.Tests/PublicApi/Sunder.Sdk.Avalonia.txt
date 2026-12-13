@@ -9,6 +9,9 @@ type public static class Sunder.Sdk.Avalonia.AvaloniaPackageContributionRegistry
   method public static System.Void RegisterSettingsView<TView>(Sunder.Sdk.Abstractions.ISunderAppContributionRegistry registry) where TView : Avalonia.Controls.Control
 type public static class Sunder.Sdk.Avalonia.Hosting.AppPackageRuntime
   method public static System.Threading.Tasks.ValueTask<Sunder.App.Bridge.IAppPackageActivationV1> CreateAsync(Sunder.Sdk.Abstractions.ISunderAppPackageModule module, Sunder.App.Bridge.IAppPackageHostV1 host, Sunder.App.Bridge.IAppContributionSinkV1 contributions)
+type public static class Sunder.Sdk.Avalonia.Hosting.GeneratedAppView
+  method public static System.Void Register<TView, TModel>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Func<System.IServiceProvider, TModel> createModel, System.Func<System.IServiceProvider, TModel, TView> createView) where TView : Avalonia.Controls.Control where TModel : class
+  method public static System.Void Register<TView>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Func<System.IServiceProvider, TView> createView) where TView : Avalonia.Controls.Control
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("contributions.v1")
 type public interface Sunder.Sdk.Avalonia.IAvaloniaPackageContributionRegistry : Sunder.Sdk.Abstractions.ISunderAppContributionRegistry
   attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("views.v1")

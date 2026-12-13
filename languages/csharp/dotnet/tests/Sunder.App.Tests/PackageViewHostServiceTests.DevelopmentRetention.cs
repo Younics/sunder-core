@@ -48,7 +48,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData(false)]
     [InlineData(true)]
     public Task DevelopmentRetentionRevalidatesExactActivationWithoutReplacingUnchangedRpcSessions(bool workerEdited)
-        => RunPackageTestAsync("app-worker-edit-retention", async temporary =>
+        => RunPackageUiTestAsync("app-worker-edit-retention", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var manifestPath = Path.Combine(folder, "manifest", "sunder-package.json");
@@ -64,7 +64,7 @@ public sealed partial class PackageViewHostServiceTests
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         var downloads = 0;
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: (snapshot, destination, token) =>
             {
                 Interlocked.Increment(ref downloads);
@@ -145,7 +145,7 @@ public sealed partial class PackageViewHostServiceTests
         Assert.NotNull(recovery);
         Assert.Equal(source.ContentHash, recovery.ContentHash);
         Assert.Equal(host.CurrentGenerationId, recovery.FaultedGenerationId);
-        await recovery.CleanupCompletion;
+        Assert.Equal(AppPackageUiCleanupOutcome.Proven, await recovery.CleanupCompletion);
         await host.ApplyPackageDeltaAsync([], []);
         await host.WaitForRetirementsAsync();
         Assert.True(GetIsDisposed(view));
@@ -163,7 +163,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData("presentation")]
     [InlineData("cancelled")]
     public Task WorkerOnlyRetentionFailurePreservesPublishedSourceCallerAndBirthOwner(string failure)
-        => RunPackageTestAsync("app-worker-edit-rollback", async temporary =>
+        => RunPackageUiTestAsync("app-worker-edit-rollback", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
@@ -175,7 +175,7 @@ public sealed partial class PackageViewHostServiceTests
         using var handler = new RetentionRpcHandler(policy);
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var view = host.GetOrCreateView("agent.chat");
@@ -232,7 +232,7 @@ public sealed partial class PackageViewHostServiceTests
 
     [Fact]
     public Task UnchangedObservationActivationDoesNotBlockWebViewPublicationReloadAndUnload()
-        => RunPackageTestAsync("app-node-web-retained-sibling", async temporary =>
+        => RunPackageUiTestAsync("app-node-web-retained-sibling", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.GetPath("managed"), "agent");
         var manifestPath = Path.Combine(folder, "manifest", "sunder-package.json");
@@ -245,7 +245,7 @@ public sealed partial class PackageViewHostServiceTests
         using var handler = new RetentionRpcHandler(policy);
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var managedView = host.GetOrCreateView("agent.chat");
@@ -328,7 +328,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     public Task BuilderActivation_LoadReloadUnloadKeepsProviderAndSessionAliveUntilActualOwnerRetirement(bool initialQuarantinedSibling, bool overridesInstalled)
-        => RunPackageTestAsync("app-development-retention", async temporary =>
+        => RunPackageUiTestAsync("app-development-retention", async temporary =>
     {
         var builderFolder = CreateAppPackageSource(Path.Combine(temporary.RootPath, "builder"), "agent");
         var projectFolder = CreateAppPackageSource(Path.Combine(temporary.RootPath, "project"), "project");
@@ -341,7 +341,7 @@ public sealed partial class PackageViewHostServiceTests
         var installedProjectSource = overridesInstalled ? await InstalledSnapshotAsync(projectFolder, runtimeRoot, "project") : null;
         var backend = new RetentionBackend { Installed = overridesInstalled };
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], Path.Combine(temporary.RootPath, "session"),
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync, uiDispatcher: TestUiDispatcher,
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
             packagePolicy: TestAppPackagePolicy.Instance, developerServices: backend, runtimeStateRootPath: runtimeRoot);
         var generation = 0L;
         var projectLoaded = false;
@@ -440,14 +440,14 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData("retry")]
     [InlineData("policy")]
     public Task RetainedActivation_RejectsUnsafeReuseAndSurvivesCandidateRollback(string change)
-        => RunPackageTestAsync("app-retention-fences", async temporary =>
+        => RunPackageUiTestAsync("app-retention-fences", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
         var runtimeRoot = Path.Combine(temporary.RootPath, "runtime-state");
         var source = (await InstalledSnapshotAsync(folder, runtimeRoot)) with { PolicySubject = new("agent", "1.0.0", new('e', 64)) };
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], Path.Combine(temporary.RootPath, "session"),
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync, uiDispatcher: TestUiDispatcher,
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
             packagePolicy: TestAppPackagePolicy.Instance, runtimeStateRootPath: runtimeRoot);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var original = host.GetOrCreateView("agent.chat");
@@ -475,7 +475,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData(false)]
     [InlineData(true)]
     public Task AcknowledgedOwnerWithdrawalRetiresExactActivationAndFencesPendingPublication(bool pendingPublication)
-        => RunPackageTestAsync("app-owner-withdrawal", async temporary =>
+        => RunPackageUiTestAsync("app-owner-withdrawal", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
@@ -487,7 +487,7 @@ public sealed partial class PackageViewHostServiceTests
         using var handler = new RetentionRpcHandler(policy);
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var view = host.GetOrCreateView("agent.chat");
@@ -590,7 +590,7 @@ public sealed partial class PackageViewHostServiceTests
 
     [Fact]
     public Task CandidateActivationRetirementDoesNotDetachPublishedOwnersBoundary()
-        => RunPackageTestAsync("app-retirement-boundary-owner", async temporary =>
+        => RunPackageUiTestAsync("app-retirement-boundary-owner", async temporary =>
     {
         var folder = CreateAppPackageSource(temporary.RootPath, "agent");
         var package = CreateActiveAgentPackage();
@@ -602,7 +602,7 @@ public sealed partial class PackageViewHostServiceTests
         using var handler = new RetentionRpcHandler(policy);
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new AppPackageViewRegistry(), [], [], [], temporary.GetPath("session"),
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy,
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, packagePolicy: policy,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([package], [source]);
         var view = host.GetOrCreateView("agent.chat");

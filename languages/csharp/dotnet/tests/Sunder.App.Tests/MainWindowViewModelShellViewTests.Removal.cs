@@ -147,10 +147,9 @@ public sealed partial class MainWindowViewModelShellViewTests
         ShellPackageView RemovedView(string id, RailPlacement placement)
             => new(id, "dev-output", "Development output", "1.0.0", id, "D", placement,
                 PackageReadinessState.Ready, ShowInHotbarByDefault: true);
-        var dispatcher = AvaloniaUiDispatcher.Instance;
-        var host = CreatePackageViewHostService(dispatcher);
+        var host = CreatePackageViewHostService();
         await using var harness = CreateHarness(root, new ThrowingRuntimeApiClientFactory(), host, host,
-            deferInitialHostedViews: true, initialState: state, uiDispatcher: dispatcher,
+            deferInitialHostedViews: true, initialState: state, uiDispatcher: AvaloniaUiDispatcher.Instance,
             initialViews: [.. current, RemovedView("dev-output.middle", RailPlacement.Middle), RemovedView("dev-output.bottom", RailPlacement.LeftBottom)]);
         using var cancellation = new CancellationTokenSource();
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, folder);

@@ -812,10 +812,12 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task QuitStopsPreloadingWithoutDisposingPresentationOrAllowingAnotherPass()
+    public Task QuitStopsPreloadingWithoutDisposingPresentationOrAllowingAnotherPass()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
-        var host = CreateRegisteredPackageViewHostService(("agent", "agent.workspaces"));
-        using var harness = CreateHarness(CreateTempDirectory(), new ThrowingRuntimeApiClientFactory(), host, host);
+        var dispatcher = AvaloniaUiDispatcher.Instance;
+        var host = CreateRegisteredPackageViewHostService(dispatcher, ("agent", "agent.workspaces"));
+        await using var harness = CreateHarness(CreateTempDirectory(), new ThrowingRuntimeApiClientFactory(), host, host, uiDispatcher: dispatcher);
         var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.ViewModel.StartPackageViewPreloading(async (_, token) =>
@@ -839,7 +841,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.True(await harness.ViewModel.ReloadPackageViewAsync("agent.workspaces"));
         Assert.Same(panel, harness.ViewModel.RightTopPanel);
         Assert.Equal(0, attempts);
-    }
+    });
 
     [Fact]
     public async Task ReloadPackageViewAsync_DoesNotRunPreloadCancellationCallbacksInline()
@@ -1090,15 +1092,18 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task ReloadPackageViewAsync_DoesNotReattachViewClosedDuringDeferredReload()
+    public Task ReloadPackageViewAsync_DoesNotReattachViewClosedDuringDeferredReload()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
-        var packageViewHostService = CreateRegisteredPackageViewHostService();
-        using var harness = CreateHarness(
+        var dispatcher = AvaloniaUiDispatcher.Instance;
+        var packageViewHostService = CreateRegisteredPackageViewHostService(dispatcher);
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService);
+            packageViewHostService,
+            uiDispatcher: dispatcher);
         Assert.True(await harness.ViewModel.OpenPackageViewPanelAsync("agent.chat"));
         var originalView = AssertHostedView<DisposablePackageView>(
             harness.ViewModel.MiddlePanel.HostedView);
@@ -1125,7 +1130,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         Assert.True(originalView.IsDisposed);
         Assert.False(harness.ViewModel.HasMiddleSelection);
         Assert.False(harness.ViewModel.MiddlePanel.HasHostedView);
-    }
+    });
 
     [Fact]
     public Task ReloadPackageViewAsync_DoesNotSupersedeLaterParameterizedOpen() => HeadlessAppCollection.DispatchAsync(async () =>
@@ -1563,7 +1568,8 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task ApplyPackageLifecycleChangesAsync_WhenPackageRemoved_RetiresCachedPackageViewsAfterCommit()
+    public Task ApplyPackageLifecycleChangesAsync_WhenPackageRemoved_RetiresCachedPackageViewsAfterCommit()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -1572,11 +1578,12 @@ public sealed partial class MainWindowViewModelShellViewTests
             [CreateActiveAgentPackage()],
             [RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder)]
         );
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             new EmptyRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance
         );
         Assert.True(await harness.ViewModel.OpenPackageViewPanelAsync("agent.chat"));
         var hostedBoundary = Assert.IsType<HostedPackageViewBoundary>(
@@ -1587,6 +1594,7 @@ public sealed partial class MainWindowViewModelShellViewTests
         await harness.ViewModel.ApplyPackageLifecycleSnapshotAsync(CreateRuntimeSnapshot([], []), []);
         await packageViewHostService.WaitForRetirementsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
+        Assert.Equal(0, packageViewHostService.RetirementFailureCount);
         Assert.True(
             Assert.IsType<bool>(
                 hostedView
@@ -1595,7 +1603,7 @@ public sealed partial class MainWindowViewModelShellViewTests
                     ?.GetValue(hostedView)
             )
         );
-    }
+    });
 
     [Theory]
     [InlineData(true)]
@@ -1614,7 +1622,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             packageSourceFolder
         );
         var dispatcher = AvaloniaUiDispatcher.Instance;
-        var packageViewHostService = CreatePackageViewHostService(dispatcher);
+        var packageViewHostService = CreatePackageViewHostService();
         await packageViewHostService.ApplyPackageDeltaAsync([package], [firstSource]);
         await using var harness = CreateHarness(
             rootPath,
@@ -1735,7 +1743,8 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task SelectedRuntimeBackedChat_RemainsPreparedAcrossInstallUpdateRemoveRetryAndRefresh()
+    public Task SelectedRuntimeBackedChat_RemainsPreparedAcrossInstallUpdateRemoveRetryAndRefresh()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -1755,13 +1764,13 @@ public sealed partial class MainWindowViewModelShellViewTests
             [],
             sessionFolder: null,
             getRuntimeConnectionInfo: runtimeTransport.GetConnectionInfo,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: new ImmediateUiDispatcher());
-        using var harness = CreateHarness(
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
             packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance,
             initialState: new ShellState(),
             initialViews: []);
         Assert.False(harness.ViewModel.HasMiddleSelection);
@@ -1853,12 +1862,13 @@ public sealed partial class MainWindowViewModelShellViewTests
             PackageSourceKind.Dev,
             packageSourceFolder);
         await ApplyAsync(updatedPackage, recoveredSource, generation: 7, ["agent"]);
-    }
+    });
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RetainedRuntimeBackedChat_KeepsVisibleBoundaryAndExactRpcAcrossDevAddRemove(bool exactSourceAuthority)
+    public Task RetainedRuntimeBackedChat_KeepsVisibleBoundaryAndExactRpcAcrossDevAddRemove(bool exactSourceAuthority)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var root = CreateTempDirectory();
         var folder = CreateAppPackageSource(root, "agent");
@@ -1868,9 +1878,8 @@ public sealed partial class MainWindowViewModelShellViewTests
         var handler = new PackageRuntimePingHandler();
         using var transport = new RuntimeClientTransport(() => new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5199"), "test-token"), handler);
         var host = TestAppPackageHost.Create(new AppPackageViewRegistry(), [], [], [], null,
-            getRuntimeConnectionInfo: transport.GetConnectionInfo, downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: new ImmediateUiDispatcher());
-        using var harness = CreateHarness(root, new ThrowingRuntimeApiClientFactory(), host, host);
+            getRuntimeConnectionInfo: transport.GetConnectionInfo, downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
+        await using var harness = CreateHarness(root, new ThrowingRuntimeApiClientFactory(), host, host, uiDispatcher: AvaloniaUiDispatcher.Instance);
         var builder = CreateActiveAgentPackage();
         var project = builder with { PackageId = "project", DisplayName = "Project", Views = [] };
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, folder) with
@@ -1897,10 +1906,11 @@ public sealed partial class MainWindowViewModelShellViewTests
         await ping;
         Assert.Equal(2, handler.RpcRequestCount);
         Assert.Equal(exactSourceAuthority ? [1L, 2L] : new long[] { 1L, 2L, 2L, 3L }, handler.OpenGenerations.ToArray());
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageLifecycleSnapshotAsync_StagesAllSelectionsBeforeExactOnceAttachmentAwareNavigation()
+    public Task ApplyPackageLifecycleSnapshotAsync_StagesAllSelectionsBeforeExactOnceAttachmentAwareNavigation()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -1913,11 +1923,12 @@ public sealed partial class MainWindowViewModelShellViewTests
         );
         var packageViewHostService = CreatePackageViewHostService();
         await packageViewHostService.ApplyPackageDeltaAsync([package], [firstSource]);
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance
         );
         Assert.True(await harness.ViewModel.OpenPackageViewPanelAsync("agent.workspaces"));
         File.WriteAllText(
@@ -1975,10 +1986,11 @@ public sealed partial class MainWindowViewModelShellViewTests
                 .IsType<HostedPackageViewBoundary>(harness.ViewModel.RightTopPanel.HostedView)
                 .HostedView
         );
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageLifecycleSnapshotAsync_WhenAttachmentAwareNavigationFails_DetachesAndDisposesCandidate()
+    public Task ApplyPackageLifecycleSnapshotAsync_WhenAttachmentAwareNavigationFails_DetachesAndDisposesCandidate()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -1991,11 +2003,12 @@ public sealed partial class MainWindowViewModelShellViewTests
         );
         var packageViewHostService = CreatePackageViewHostService();
         await packageViewHostService.ApplyPackageDeltaAsync([package], [firstSource]);
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance
         );
         var originalBoundary = Assert.IsType<HostedPackageViewBoundary>(
             harness.ViewModel.MiddlePanel.HostedView
@@ -2050,10 +2063,11 @@ public sealed partial class MainWindowViewModelShellViewTests
             1,
             File.ReadAllLines(activityPath).Count(line => line == "navigation-started:agent.chat")
         );
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageLifecycleSnapshotAsync_WhenAttachmentAwareNavigationIsCancelled_DetachesAndPreservesCurrentGeneration()
+    public Task ApplyPackageLifecycleSnapshotAsync_WhenAttachmentAwareNavigationIsCancelled_DetachesAndPreservesCurrentGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -2066,11 +2080,12 @@ public sealed partial class MainWindowViewModelShellViewTests
         );
         var packageViewHostService = CreatePackageViewHostService();
         await packageViewHostService.ApplyPackageDeltaAsync([package], [firstSource]);
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             new ThrowingRuntimeApiClientFactory(),
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance
         );
         var originalBoundary = Assert.IsType<HostedPackageViewBoundary>(
             harness.ViewModel.MiddlePanel.HostedView
@@ -2127,12 +2142,13 @@ public sealed partial class MainWindowViewModelShellViewTests
         {
             File.WriteAllText(navigationGatePath + ".release", string.Empty);
         }
-    }
+    });
 
     [Fact]
-    public async Task AutomaticPackageRecoveryLifecycle_PreservesLayoutAndSelectedViews()
+    public Task AutomaticPackageRecoveryLifecycle_PreservesLayoutAndSelectedViews()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
-        using var harness = CreateActivePackageHarness();
+        await using var harness = CreateActivePackageHarness();
         harness.ViewModel.MovePackageView("agent.workspaces", RailPlacement.LeftTop, 0);
 
         Assert.True(harness.ViewModel.HasLeftTopPanelContent);
@@ -2171,7 +2187,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             group => group.Id == "package:agent"
         );
         Assert.Equal("1 package(s) active", harness.ViewModel.SyncStatusText);
-    }
+    });
 
     [Fact]
     public async Task ShellPackageLifecyclePresenter_PreparedCommitRebuildsItemsWithoutRenavigatingStabilizedSelection()
@@ -2326,7 +2342,8 @@ public sealed partial class MainWindowViewModelShellViewTests
     }
 
     [Fact]
-    public async Task ApplyPackageLifecycleChangesAsync_WhenPackageRepeatedlyReinstalled_DoesNotDuplicateHotbarViews()
+    public Task ApplyPackageLifecycleChangesAsync_WhenPackageRepeatedlyReinstalled_DoesNotDuplicateHotbarViews()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = CreateTempDirectory();
         var packageSourceFolder = CreateAppPackageSource(rootPath, "agent");
@@ -2341,11 +2358,12 @@ public sealed partial class MainWindowViewModelShellViewTests
             PackageSources = [packageSource],
         };
         var packageViewHostService = CreatePackageViewHostService();
-        using var harness = CreateHarness(
+        await using var harness = CreateHarness(
             rootPath,
             runtimeApiClientFactory,
             packageViewHostService,
-            packageViewHostService
+            packageViewHostService,
+            uiDispatcher: AvaloniaUiDispatcher.Instance
         );
 
         for (var index = 0; index < 3; index++)
@@ -2388,7 +2406,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             hotbarViewIds,
             viewId => string.Equals(viewId, "agent.subsessions", StringComparison.OrdinalIgnoreCase)
         );
-    }
+    });
 
     [Fact]
     public void MovePackageView_WhenSelectedMiddleViewMovesOut_SelectsFirstRemainingMiddleView()
@@ -2875,6 +2893,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             packageViewHostService,
             packageViewHostService,
             runtimeSnapshot: runtimeSnapshot,
+            uiDispatcher: AvaloniaUiDispatcher.Instance,
             runtimePackageSources: packageSources
         );
     }
@@ -3077,18 +3096,22 @@ public sealed partial class MainWindowViewModelShellViewTests
             onSelect
         );
 
-    private static PackageViewHostService CreatePackageViewHostService(IUiDispatcher? uiDispatcher = null) =>
+    private static PackageViewHostService CreatePackageViewHostService() =>
         TestAppPackageHost.Create(
             new AppPackageViewRegistry(),
             [],
             [],
             [],
             sessionFolder: null,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: uiDispatcher ?? new ImmediateUiDispatcher()
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync
         );
 
     private static PackageViewHostService CreateRegisteredPackageViewHostService(
+        params (string PackageId, string ViewId)[] registrations
+    ) => CreateRegisteredPackageViewHostService(new ImmediateUiDispatcher(), registrations);
+
+    private static PackageViewHostService CreateRegisteredPackageViewHostService(
+        IUiDispatcher dispatcher,
         params (string PackageId, string ViewId)[] registrations
     )
     {
@@ -3114,7 +3137,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             [],
             [],
             sessionFolder: null,
-            uiDispatcher: new ImmediateUiDispatcher()
+            uiDispatcher: dispatcher
         );
     }
 

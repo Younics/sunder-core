@@ -86,7 +86,13 @@ public sealed class ShellState
 
     public string? PreferredRuntimeUrl { get; set; }
     public bool KeepPackageWorkersRunningAfterQuit { get; set; }
+
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal PackageUiRecoveryHint? PackageUiRecovery { get; set; }
 }
+
+internal sealed record PackageUiRecoveryHint(string Profile, DateTimeOffset CreatedAtUtc,
+    Sunder.Runtime.Contracts.RuntimePackagePolicySubject[] Packages);
 
 public sealed class ShellWindowPlacement
 {

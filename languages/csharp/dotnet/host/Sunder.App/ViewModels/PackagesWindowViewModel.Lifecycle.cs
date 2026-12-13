@@ -114,6 +114,7 @@ public sealed partial class PackagesWindowViewModel
     private void RefreshSelectedPackageOperationState()
     {
         Operations.ApplySelectedPackage(GetSelectedPackageOperationPackageId());
+        RefreshPackageRecovery();
     }
 
     private string? GetSelectedPackageOperationPackageId()

@@ -112,13 +112,20 @@ public sealed partial class PackageViewHostServiceTests
         return (requirement, owner);
     }
 
-    [Fact]
+    [Theory]
     [Trait("Capability", "Process")]
-    public Task TerminalLocalCleanupFailureIsQuarantinedOnceAndNeverAcknowledgedAsRetired()
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TerminalLocalCleanupFailureIsQuarantinedOnceAndNeverAcknowledgedAsRetired(bool installed)
         => RunPackageTestAsync("app-terminal-retirement", async temporary =>
     {
-        var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, CreateAppPackageSource(temporary.RootPath, "agent")) with
+        var runtimeRoot = temporary.GetPath("runtime");
+        var folder = CreateAppPackageSource(temporary.GetPath("agent"), "agent");
+        var source = (installed ? await InstalledSnapshotAsync(folder, runtimeRoot)
+            : RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, folder)) with
             { PolicySubject = new("agent", "1.0.0", new('b', 64)) };
+        using var shell = new ShellStateService(temporary.GetPath("shell-state.json"));
+        var recovery = new InstalledPackageUiRecovery(shell, shell.Load(), new(new Uri("http://runtime.test/"), _ => null));
         var policy = new ExactRetentionPolicy(source);
         var sibling = CreateActivePackage("project") with { Views = [] };
         var siblingSource = RuntimeContractTestData.Snapshot("project", PackageSourceKind.Dev, CreateAppPackageSource(temporary.GetPath("project"), "project"))
@@ -129,6 +136,7 @@ public sealed partial class PackageViewHostServiceTests
         using var transport = new RuntimeClientTransport(() => new(new Uri("http://runtime.test/"), "test-token"), handler);
         await using var host = new PackageViewHostService(new(), [], [], [], temporary.GetPath("session"),
             getRuntimeConnectionInfo: transport.GetConnectionInfo, uiDispatcher: TestUiDispatcher, packagePolicy: policy, notificationCenter: notices,
+            runtimeStateRootPath: runtimeRoot, recovery: recovery,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         await host.ApplyPackageDeltaAsync([CreateActiveAgentPackage(), sibling], [source, siblingSource]);
         var healthy = RetentionGeneration(host).State.GetLoadedPackage("project")!;
@@ -144,14 +152,30 @@ public sealed partial class PackageViewHostServiceTests
         var siblingRequirement = new RuntimeAppActivationRetirementRequirement("test-policy", siblingAdmission.ActivationId,
             siblingAdmission.PermitId!, siblingSource.PolicySubject!) { StageId = requirement.StageId };
         var backend = new AppPackageRetirementReconciliationTests.RecordingBackend();
-        var direct = Assert.ThrowsAsync<AppPackageActivationCleanupUnprovenException>(() => host.RetireActivationsAsync([requirement, siblingRequirement], default));
+        using var caller = new CancellationTokenSource();
+        Task RetireAsync() => host.RetireActivationsAsync([requirement, siblingRequirement], caller.Token);
+        Task direct = installed ? Assert.ThrowsAnyAsync<OperationCanceledException>(RetireAsync)
+            : Assert.ThrowsAsync<AppPackageActivationCleanupUnprovenException>(RetireAsync);
         await failing.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        if (installed)
+        {
+            caller.Cancel();
+            await direct;
+        }
+        Assert.Empty(recovery.PendingIds);
         var heartbeat = host.RetireRequestedActivationsAsync([requirement, siblingRequirement], backend, default);
         release.SetResult();
         await Task.WhenAll(direct, heartbeat);
         Assert.Equal(requirement.StageId, Assert.Single(backend.CleanupFailures));
         Assert.Equal(requirement.StageId, Assert.Single(backend.Queued));
-        await host.RetireRequestedActivationsAsync([requirement], null, default);
+        await host.RetireRequestedActivationsAsync([requirement with { StageId = "another-stage" }], null, default);
+        var receipt = new RuntimePackageStageStatus("unrelated", RuntimePackageStageKind.PackageStore,
+            RuntimePackageStageState.Discarded, DateTimeOffset.UtcNow, null, false, false, null);
+        recovery.CompleteStage(receipt);
+        Assert.Empty(recovery.PendingIds);
+        recovery.CompleteStage(receipt with { StageId = requirement.StageId! });
+        if (installed) Assert.Equal("agent", Assert.Single(recovery.PendingIds));
+        else Assert.Empty(recovery.PendingIds);
         Assert.Equal(1, failing.Disposals);
         Assert.Equal(siblingAdmission.ActivationId, Assert.Single(policy.RetiredActivationIds));
         Assert.False(owner.Composition.ServicesPublished);
@@ -160,7 +184,7 @@ public sealed partial class PackageViewHostServiceTests
         Assert.True(host.IsPackageAppUiQuarantined("agent"));
         Assert.Null(RetentionGeneration(host).State.GetLoadedPackage("agent"));
         Assert.NotEqual(siblingAdmission.ActivationId, RetentionGeneration(host).State.GetLoadedPackage("project")!.LoadAdmission!.ActivationId);
-    }, untilProcessExit: true);
+    }, untilProcessExit: true, arguments: [installed]);
 
     private sealed class FailedRetirementLifetime(IAsyncDisposable inner, Task? release = null) : IAsyncDisposable
     {

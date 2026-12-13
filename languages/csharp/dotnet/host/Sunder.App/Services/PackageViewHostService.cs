@@ -58,6 +58,8 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
     private readonly AppPackageLifecycleCoordinator _lifecycleCoordinator;
     private readonly IAppPackagePolicy _packagePolicy;
     private readonly AppBrowserManager _browsers;
+    internal InstalledPackageUiRecovery? Recovery { get; }
+    internal IReadOnlyList<string> RecoveringPackageIds => CurrentGeneration.RecoveringPackageIds;
     private int _browserCleanupFailed;
     private string? _sessionFolder;
     private event EventHandler<PackageViewHostFaultEventArgs>? PackageFaultedHandlers;
@@ -86,8 +88,10 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         Action<Exception>? fatalCleanupFaultHandler = null,
         IAppPackagePolicy? packagePolicy = null,
         IAppPackageDevelopmentBackend? developerServices = null,
-        string? runtimeStateRootPath = null)
+        string? runtimeStateRootPath = null,
+        InstalledPackageUiRecovery? recovery = null)
     {
+        Recovery = recovery;
         _sessionFolder = sessionFolder;
         _packagePolicy = packagePolicy ?? UnavailableAppPackagePolicy.Instance;
         _uiDispatcher = uiDispatcher ?? AvaloniaUiDispatcher.Instance;
@@ -276,7 +280,8 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         IUiDispatcher uiDispatcher,
         CancellationToken cancellationToken = default,
         IAppPackagePolicy? packagePolicy = null,
-        IAppPackageDevelopmentBackend? developerServices = null)
+        IAppPackageDevelopmentBackend? developerServices = null,
+        InstalledPackageUiRecovery? recovery = null)
         => await CreateForPackagesCoreAsync(
             activePackages,
             packageSources,
@@ -287,7 +292,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             resourceAssemblyRegistry,
             getRuntimeConnectionInfo,
             uiDispatcher,
-            cancellationToken, packagePolicy, developerServices).ConfigureAwait(false);
+            cancellationToken, packagePolicy, developerServices, recovery).ConfigureAwait(false);
 
     private static async Task<PackageViewHostService> CreateForPackagesCoreAsync(
         IReadOnlyList<ActivePackageDescriptor> activePackages,
@@ -301,7 +306,8 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         IUiDispatcher? uiDispatcher,
         CancellationToken cancellationToken,
         IAppPackagePolicy? packagePolicy = null,
-        IAppPackageDevelopmentBackend? developerServices = null)
+        IAppPackageDevelopmentBackend? developerServices = null,
+        InstalledPackageUiRecovery? recovery = null)
     {
         AppPackageSessionDirectories.ScheduleStaleSessionCleanup();
         var sessionFolder = activePackages.Count > 0 ? AppPackageSessionDirectories.CreateSessionFolder() : null;
@@ -319,7 +325,8 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             getRuntimeConnectionInfo: getRuntimeConnectionInfo,
             uiDispatcher: uiDispatcher,
             packagePolicy: packagePolicy,
-            developerServices: developerServices);
+            developerServices: developerServices,
+            recovery: recovery);
 
         try
         {

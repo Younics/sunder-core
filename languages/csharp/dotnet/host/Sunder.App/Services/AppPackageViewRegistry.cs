@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Sunder.App.Views.Controls;
 using Sunder.Sdk.Abstractions;
 using Sunder.Runtime.Contracts;
 
@@ -30,6 +29,8 @@ internal sealed class AppPackageViewRegistry
     private readonly Dictionary<string, AppRegisteredSettingsView> _registeredSettingsViews = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> _viewCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> _settingsViewCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<AppPackageSettingsViewCandidate> _settingsCandidates = [];
+    private readonly Dictionary<string, AppPackageViewCleanup> _cleanup = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _quarantinedViewIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PackageSettingsViewDescriptor> _settingsViewPackagesById;
     private readonly Dictionary<string, List<string>> _viewIdsByPackageId = new(StringComparer.OrdinalIgnoreCase);
@@ -195,6 +196,8 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
+        var cleanup = Cleanup(registration.PackageId);
+        using var change = cleanup.BeginChange();
         Control control;
         var startupTrace = AppStartupTrace.BeginPackageViewConstruction(
             registration.PackageId,
@@ -238,7 +241,7 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
-        DisposeCachedControl(unusedControl);
+        if (unusedControl is not null) cleanup.ReleaseAsync(unusedControl);
         return result;
     }
 
@@ -338,6 +341,8 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
+        var cleanup = Cleanup(packageId);
+        using var change = cleanup.BeginChange();
         Control control;
         var startupTrace = AppStartupTrace.BeginPackageViewConstruction(
             registration.PackageId,
@@ -381,7 +386,7 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
-        DisposeCachedControl(unusedControl);
+        if (unusedControl is not null) cleanup.ReleaseAsync(unusedControl);
         return result;
     }
 
@@ -441,6 +446,8 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
+        var cleanup = Cleanup(packageId);
+        using var change = cleanup.BeginChange();
         Control control;
         var startupTrace = AppStartupTrace.BeginPackageViewConstruction(
             registration.PackageId,
@@ -462,26 +469,19 @@ internal sealed class AppPackageViewRegistry
             return null;
         }
 
-        var isCurrent = false;
         lock (_syncRoot)
         {
-            isCurrent = !_quarantinedViewIds.Contains(viewId)
+            if (!_quarantinedViewIds.Contains(viewId)
                 && _registeredSettingsViews.TryGetValue(packageId, out var currentRegistration)
-                && currentRegistration == registration;
+                && currentRegistration == registration)
+            {
+                var candidate = new AppPackageSettingsViewCandidate(this, packageId, registration, control, isPackageDisabled);
+                _settingsCandidates.Add(candidate);
+                return new AppPackageSettingsViewNavigationTarget(control, candidate);
+            }
         }
-        if (!isCurrent)
-        {
-            DisposeCachedControl(control);
-            return null;
-        }
-
-        var candidate = new AppPackageSettingsViewCandidate(
-            this,
-            packageId,
-            registration,
-            control,
-            isPackageDisabled);
-        return new AppPackageSettingsViewNavigationTarget(control, candidate);
+        cleanup.ReleaseAsync(control);
+        return null;
     }
 
     internal bool PromoteSettingsViewCandidate(AppPackageSettingsViewCandidate candidate)
@@ -510,18 +510,21 @@ internal sealed class AppPackageViewRegistry
         }
     }
 
-    internal void ReleaseSettingsViewCandidate(AppPackageSettingsViewCandidate candidate)
+    internal Task ReleaseSettingsViewCandidateAsync(AppPackageSettingsViewCandidate candidate)
+        => _uiDispatcher.CheckAccess() ? ReleaseCandidate(candidate) : _uiDispatcher.InvokeAsync(() => ReleaseCandidate(candidate));
+
+    private Task ReleaseCandidate(AppPackageSettingsViewCandidate candidate)
     {
         Control? controlToDispose;
         lock (_syncRoot)
         {
-            if (!ReferenceEquals(candidate.Owner, this) || !candidate.TryComplete(out controlToDispose))
-            {
-                return;
-            }
+            if (!_settingsCandidates.Remove(candidate) || !candidate.TryComplete(out controlToDispose))
+                return Task.CompletedTask;
         }
-
-        DisposeCachedControl(controlToDispose);
+        if (controlToDispose is null) return Task.CompletedTask;
+        var cleanup = Cleanup(candidate.PackageId);
+        using var change = cleanup.BeginChange();
+        return cleanup.ReleaseAsync(controlToDispose);
     }
 
     internal bool TryQuarantineView(
@@ -577,32 +580,9 @@ internal sealed class AppPackageViewRegistry
     }
 
     public void RemoveCachedViews(string packageId)
-        => RemoveCachedViewsWithOutcome(packageId);
-
-    private bool RemoveCachedViewsWithOutcome(string packageId)
     {
-        if (RetainedPackage(packageId) is { } retained) return retained.RemoveCachedViewsWithOutcome(packageId);
-        var controlsToDispose = new List<Control>();
-        lock (_syncRoot)
-        {
-            if (_viewIdsByPackageId.TryGetValue(packageId, out var viewIds))
-            {
-                foreach (var viewId in viewIds)
-                {
-                    if (_viewCache.Remove(viewId, out var cachedView))
-                    {
-                        controlsToDispose.Add(cachedView);
-                    }
-                }
-            }
-
-            if (_settingsViewCache.Remove(packageId, out var cachedSettingsView))
-            {
-                controlsToDispose.Add(cachedSettingsView);
-            }
-        }
-
-        return DisposeCachedControls(controlsToDispose);
+        if (RetainedPackage(packageId) is { } retained) retained.RemoveCachedViews(packageId);
+        else ReleasePackageViews(packageId, unregister: false);
     }
 
     public async Task<bool> RemoveCachedViewsAsync(
@@ -610,30 +590,14 @@ internal sealed class AppPackageViewRegistry
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_uiDispatcher.CheckAccess())
-        {
-            return RemoveCachedViewsWithOutcome(packageId);
-        }
-
-        return await _uiDispatcher.InvokeAsync(() => RemoveCachedViewsWithOutcome(packageId));
+        if (RetainedPackage(packageId) is { } retained) return await retained.RemoveCachedViewsAsync(packageId, cancellationToken);
+        return (await ReleasePackageViewsAsync(packageId, unregister: false)).CleanupProven;
     }
 
     public bool RemoveCachedView(string viewId)
     {
         if (RetainedView(viewId) is { } retained) return retained.RemoveCachedView(viewId);
-        Control? controlToDispose;
-        lock (_syncRoot)
-        {
-            if (!_viewCache.Remove(viewId, out var cachedView))
-            {
-                return false;
-            }
-
-            controlToDispose = cachedView;
-        }
-
-        DisposeCachedControl(controlToDispose);
-        return true;
+        return GetPackageId(viewId) is { } packageId && RemoveCachedView(packageId, viewId);
     }
 
     internal bool IsWebView(string viewId)
@@ -645,9 +609,10 @@ internal sealed class AppPackageViewRegistry
     internal async Task<bool> RemoveCachedViewAndDrainAsync(string viewId)
     {
         if (RetainedView(viewId) is { } retained) return await retained.RemoveCachedViewAndDrainAsync(viewId);
+        if (GetPackageId(viewId) is not { } packageId) return false;
         AppWebPackageViewControl? web;
         lock (_syncRoot) web = _viewCache.GetValueOrDefault(viewId) as AppWebPackageViewControl;
-        var removed = RemoveCachedView(viewId);
+        var removed = await RemoveCachedViewAsync(packageId, viewId, CancellationToken.None);
         if (web is not null) await web.DisposeAsync();
         return removed;
     }
@@ -655,7 +620,7 @@ internal sealed class AppPackageViewRegistry
     internal bool RemoveCachedView(string packageId, string viewId)
     {
         if (RetainedPackage(packageId) is { } retained) return retained.RemoveCachedView(packageId, viewId);
-        Control? controlToDispose = null;
+        var removed = new List<Control>();
         lock (_syncRoot)
         {
             if (_registeredViews.TryGetValue(viewId, out var registeredView)
@@ -664,7 +629,7 @@ internal sealed class AppPackageViewRegistry
                     packageId,
                     StringComparison.OrdinalIgnoreCase))
             {
-                _viewCache.Remove(viewId, out controlToDispose);
+                if (_viewCache.Remove(viewId, out var view)) removed.Add(view);
             }
             else if (string.Equals(
                     viewId,
@@ -672,7 +637,7 @@ internal sealed class AppPackageViewRegistry
                     StringComparison.OrdinalIgnoreCase)
                 && _registeredSettingsViews.ContainsKey(packageId))
             {
-                _settingsViewCache.Remove(packageId, out controlToDispose);
+                TakeSettingsViews(packageId, removed);
             }
             else
             {
@@ -680,8 +645,8 @@ internal sealed class AppPackageViewRegistry
             }
         }
 
-        DisposeCachedControl(controlToDispose);
-        return controlToDispose is not null;
+        ReleaseViews(packageId, removed);
+        return removed.Count > 0;
     }
 
     internal async Task<bool> RemoveCachedViewAsync(
@@ -690,21 +655,35 @@ internal sealed class AppPackageViewRegistry
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_uiDispatcher.CheckAccess())
-        {
-            return RemoveCachedView(packageId, viewId);
-        }
+        if (RetainedPackage(packageId) is { } retained) return await retained.RemoveCachedViewAsync(packageId, viewId, cancellationToken);
+        return _uiDispatcher.CheckAccess() ? await RemoveAsync() : await _uiDispatcher.InvokeAsync(RemoveAsync);
 
-        return await _uiDispatcher.InvokeAsync(() => RemoveCachedView(packageId, viewId));
+        async Task<bool> RemoveAsync()
+        {
+            var removed = RemoveCachedView(packageId, viewId);
+            await DrainAsync(packageId);
+            return removed;
+        }
     }
 
     public IReadOnlyList<string> UnregisterPackage(string packageId)
-        => UnregisterPackageWithOutcome(packageId).RemovedViewIds;
+        => RetainedPackage(packageId) is { } retained ? retained.UnregisterPackage(packageId)
+            : ReleasePackageViews(packageId, unregister: true);
 
-    private AppPackageViewUnregistrationResult UnregisterPackageWithOutcome(
-        string packageId)
+    // Include unpromoted candidates and displaced settings controls still owned
+    // by a navigation. Its finally block may run after the package retires.
+    private void TakeSettingsViews(string packageId, List<Control> removed)
     {
-        if (RetainedPackage(packageId) is { } retained) return retained.UnregisterPackageWithOutcome(packageId);
+        if (_settingsViewCache.Remove(packageId, out var cached)) removed.Add(cached);
+        foreach (var candidate in _settingsCandidates.Where(item => string.Equals(item.PackageId, packageId, StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            _settingsCandidates.Remove(candidate);
+            if (candidate.TryComplete(out var view) && view is not null) removed.Add(view);
+        }
+    }
+
+    private string[] ReleasePackageViews(string packageId, bool unregister)
+    {
         var controlsToDispose = new List<Control>();
         string[] removedViewIds;
         lock (_syncRoot)
@@ -712,33 +691,35 @@ internal sealed class AppPackageViewRegistry
             removedViewIds = _viewIdsByPackageId.TryGetValue(packageId, out var viewIds) ? viewIds.ToArray() : [];
             foreach (var viewId in removedViewIds)
             {
-                _registeredViews.Remove(viewId);
+                if (unregister)
+                {
+                    _registeredViews.Remove(viewId);
+                    _quarantinedViewIds.Remove(viewId);
+                }
                 if (_viewCache.Remove(viewId, out var cachedView))
                 {
                     controlsToDispose.Add(cachedView);
                 }
             }
 
-            _registeredSettingsViews.Remove(packageId);
-            if (_settingsViewCache.Remove(packageId, out var cachedSettingsView))
+            TakeSettingsViews(packageId, controlsToDispose);
+            if (unregister)
             {
-                controlsToDispose.Add(cachedSettingsView);
+                _registeredSettingsViews.Remove(packageId);
+                _settingsViewPackagesById.Remove(packageId);
+                _viewIdsByPackageId.Remove(packageId);
+                _quarantinedViewIds.Remove(GetSettingsViewId(packageId));
             }
-            _settingsViewPackagesById.Remove(packageId);
-            _viewIdsByPackageId.Remove(packageId);
-            foreach (var removedViewId in removedViewIds)
-            {
-                _quarantinedViewIds.Remove(removedViewId);
-            }
-            _quarantinedViewIds.Remove(GetSettingsViewId(packageId));
         }
 
         // The view registration itself is gone. Notify its lease before the
         // ordinary control disposer submits a reset for a possible reopen.
-        foreach (var view in controlsToDispose.OfType<AppWebPackageViewControl>()) view.Browser.PreventReuse();
-        return new AppPackageViewUnregistrationResult(
-            removedViewIds,
-            DisposeCachedControls(controlsToDispose));
+        if (unregister)
+        {
+            foreach (var view in controlsToDispose.OfType<AppWebPackageViewControl>()) view.Browser.PreventReuse();
+        }
+        ReleaseViews(packageId, controlsToDispose);
+        return removedViewIds;
     }
 
     public async Task<IReadOnlyList<string>> UnregisterPackageAsync(string packageId, CancellationToken cancellationToken)
@@ -750,12 +731,19 @@ internal sealed class AppPackageViewRegistry
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_uiDispatcher.CheckAccess())
-        {
-            return UnregisterPackageWithOutcome(packageId);
-        }
+        if (RetainedPackage(packageId) is { } retained) return await retained.UnregisterPackageWithOutcomeAsync(packageId, cancellationToken);
+        return await ReleasePackageViewsAsync(packageId, unregister: true);
+    }
 
-        return await _uiDispatcher.InvokeAsync(() => UnregisterPackageWithOutcome(packageId));
+    private Task<AppPackageViewUnregistrationResult> ReleasePackageViewsAsync(string packageId, bool unregister)
+    {
+        return _uiDispatcher.CheckAccess() ? ReleaseAsync() : _uiDispatcher.InvokeAsync(ReleaseAsync);
+
+        async Task<AppPackageViewUnregistrationResult> ReleaseAsync()
+        {
+            var ids = ReleasePackageViews(packageId, unregister);
+            return new(ids, await DrainAsync(packageId));
+        }
     }
 
     private void TrackPackageViewId(string packageId, string viewId)
@@ -774,107 +762,23 @@ internal sealed class AppPackageViewRegistry
 
     private static string GetSettingsViewId(string packageId) => $"settings:{packageId}";
 
-    private static bool DisposeCachedControls(IEnumerable<Control> controls)
+    private void ReleaseViews(string packageId, List<Control> controls)
     {
-        var cleanupProven = true;
-        foreach (var control in controls)
-        {
-            cleanupProven &= DisposeCachedControl(control);
-        }
-        return cleanupProven;
+        if (controls.Count == 0) return;
+        var cleanup = Cleanup(packageId);
+        using var change = cleanup.BeginChange();
+        foreach (var control in controls) cleanup.ReleaseAsync(control);
     }
 
-    private static bool DisposeCachedControl(Control? control)
+    private AppPackageViewCleanup Cleanup(string packageId)
     {
-        if (control is null)
-        {
-            return true;
-        }
-
-        var cleanupProven = HostedPackageViewBoundary.IsVisualCleanupProven(control);
-        try
-        {
-            switch (control.Parent)
-            {
-                case ContentControl contentParent when ReferenceEquals(contentParent.Content, control):
-                    contentParent.Content = null;
-                    break;
-                case Decorator decorator when ReferenceEquals(decorator.Child, control):
-                    decorator.Child = null;
-                    break;
-                case Panel panel:
-                    cleanupProven &= panel.Children.Remove(control);
-                    break;
-                case not null:
-                    cleanupProven = false;
-                    break;
-            }
-        }
-        catch (Exception exception) when (
-            AppPackageUiFaultPolicy.IsRecoverable(exception))
-        {
-            cleanupProven = false;
-            AppSessionLog.WriteError("Failed to detach a cached package view from its parent.", exception);
-        }
-
-        try
-        {
-            if (control.Parent is not null)
-            {
-                cleanupProven = false;
-                AppSessionLog.WriteError(
-                    "A cached package view remained attached after cleanup.",
-                    new InvalidOperationException(
-                        "The package view still had a parent after visual detachment."));
-            }
-        }
-        catch (Exception exception) when (
-            AppPackageUiFaultPolicy.IsRecoverable(exception))
-        {
-            cleanupProven = false;
-            AppSessionLog.WriteError(
-                "Failed to verify cached package view detachment.",
-                exception);
-        }
-
-        object? dataContext = null;
-        try
-        {
-            dataContext = control.DataContext;
-        }
-        catch (InvalidOperationException exception) when (
-            AppPackageUiFaultPolicy.IsRecoverable(exception))
-        {
-            // Avalonia controls are thread-affined; cleanup can run after callers leave the owning UI thread.
-        }
-
-        if (dataContext is IDisposable dataContextDisposable && !ReferenceEquals(dataContextDisposable, control))
-        {
-            try
-            {
-                dataContextDisposable.Dispose();
-            }
-            catch (Exception ex) when (AppPackageUiFaultPolicy.IsRecoverable(ex))
-            {
-                cleanupProven = false;
-                AppSessionLog.WriteError("Failed to dispose package view data context.", ex);
-            }
-        }
-
-        if (control is IDisposable controlDisposable)
-        {
-            try
-            {
-                controlDisposable.Dispose();
-            }
-            catch (Exception ex) when (AppPackageUiFaultPolicy.IsRecoverable(ex))
-            {
-                cleanupProven = false;
-                AppSessionLog.WriteError("Failed to dispose package view control.", ex);
-            }
-        }
-        return cleanupProven;
+        if (!_cleanup.TryGetValue(packageId, out var cleanup))
+            _cleanup.Add(packageId, cleanup = new());
+        return cleanup;
     }
+
+    private Task<bool> DrainAsync(string packageId)
+        => _cleanup.GetValueOrDefault(packageId)?.DrainAsync() ?? Task.FromResult(true);
 
     private sealed record AppRegisteredPackageView(
         Func<Control> Factory,
@@ -894,7 +798,7 @@ internal sealed class AppPackageSettingsViewCandidate(
     string packageId,
     object registration,
     Control view,
-    Func<string, bool> isPackageDisabled) : IDisposable
+    Func<string, bool> isPackageDisabled) : IAsyncDisposable
 {
     private Control? _displacedView;
     private bool _promoted;
@@ -930,5 +834,5 @@ internal sealed class AppPackageSettingsViewCandidate(
         return true;
     }
 
-    public void Dispose() => Owner.ReleaseSettingsViewCandidate(this);
+    public ValueTask DisposeAsync() => new(Owner.ReleaseSettingsViewCandidateAsync(this));
 }

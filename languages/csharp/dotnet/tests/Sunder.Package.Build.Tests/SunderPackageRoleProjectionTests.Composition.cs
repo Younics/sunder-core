@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Sunder.App.Bridge;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Build.Rpc.Authoring.CSharp;
 using Sunder.Sdk.Abstractions;
@@ -209,9 +210,16 @@ public sealed partial class SunderPackageRoleProjectionTests
                 public void Dispose() => Disposals++;
             }
             [SunderPackageView("example.view", "View", ViewModel = typeof(ViewModel))]
-            public sealed class View(ViewModel model) : Avalonia.Controls.UserControl { public ViewModel Model => model; }
-            public sealed class ViewModel
+            public sealed class View(ViewModel model) : Avalonia.Controls.UserControl, IDisposable
             {
+                public ViewModel Model => model;
+                public int Disposals { get; private set; }
+                public void Dispose() => Disposals++;
+            }
+            public sealed class ViewModel : IDisposable
+            {
+                public int Disposals { get; private set; }
+                public void Dispose() => Disposals++;
                 public ViewModel() => throw new InvalidOperationException("The selected constructor was ignored.");
                 public ViewModel(Formatter formatter, Sunder.Sdk.Abstractions.IPackageContext context,
                     Sunder.Sdk.Notifications.IPackageNotificationService notifications, Sunder.Sdk.Abstractions.IBackgroundTaskQueue background,
@@ -277,9 +285,67 @@ public sealed partial class SunderPackageRoleProjectionTests
             Assert.Same(view.DataContext, viewType.GetProperty("Model")!.GetValue(view));
             Assert.NotSame(first, view.DataContext);
             await services.DisposeAsync();
-            Assert.Equal(1, formatter.GetType().GetProperty("Disposals")!.GetValue(formatter));
+            Assert.Equal(1, Disposals(view));
+            Assert.Equal(1, Disposals(view.DataContext!));
+            Assert.Equal(1, Disposals(formatter));
+
+            // Exercise the actual generated entry point as well as direct DI. The
+            // two paths must select the same constructors but have different owners.
+            var sink = new AppViewSink();
+            var host = DispatchProxy.Create<IAppPackageHostV1, AppViewHost>();
+            await using var activation = await ((IAppPackageEntryPointV1)module).CreateAsync(host, sink);
+            var hosted = sink.Create();
+            var hostedModel = hosted.DataContext!;
+            Assert.Same(hostedModel, viewType.GetProperty("Model")!.GetValue(hosted));
+            var helper = model.GetProperty("Formatter")!.GetValue(hostedModel)!;
+            hosted.DataContext = helper;
+            var lifetime = Assert.IsAssignableFrom<IAsyncDisposable>(AppViewCallbacksV1.Get(hosted));
+            await lifetime.DisposeAsync();
+            Assert.Equal(1, Disposals(hosted));
+            Assert.Equal(1, Disposals(hostedModel));
+            Assert.Equal(0, Disposals(helper));
+            await activation.DisposeAsync();
+            Assert.Equal(1, Disposals(hosted));
+            Assert.Equal(1, Disposals(hostedModel));
+            Assert.Equal(1, Disposals(helper));
+
+            // A V1 App that predates ownership answers unknown operations with
+            // NotSupportedException. Its cache still expects a DI-created view.
+            ((AppViewHost)host).SupportsLifetime = false;
+            await using var legacy = await ((IAppPackageEntryPointV1)module).CreateAsync(host, sink);
+            var legacyView = sink.Create();
+            Assert.False(AppViewCallbacksV1.Get(legacyView) is IAsyncDisposable);
+            await legacy.DisposeAsync();
+            Assert.Equal(1, Disposals(legacyView));
+            Assert.Equal(1, Disposals(legacyView.DataContext!));
         }
         finally { load.Unload(); }
+
+        static int Disposals(object instance) => (int)instance.GetType().GetProperty("Disposals")!.GetValue(instance)!;
+    }
+
+    private sealed class AppViewSink : IAppContributionSinkV1
+    {
+        public Func<Avalonia.Controls.Control> Create { get; private set; } = null!;
+        public void RegisterView(AppViewRegistrationV1 registration, Func<Avalonia.Controls.Control> factory) => Create = factory;
+        public void RegisterSettingsView(Func<Avalonia.Controls.Control> factory) => throw new NotSupportedException();
+    }
+
+    public class AppViewHost : DispatchProxy
+    {
+        public bool SupportsLifetime { get; set; } = true;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name switch
+        {
+            "get_PackageId" => "example.notes",
+            "get_PackageVersion" => "1.0.0",
+            "get_ContentRootPath" => AppContext.BaseDirectory,
+            "Get" when SupportsLifetime && (string)args![0]! == "views.owned-lifetime.v1" => JsonSerializer.SerializeToElement(true),
+            "SubscribeBackgroundTasks" => new Subscription(),
+            _ => throw new NotSupportedException(method.Name)
+        };
+
+        private sealed class Subscription : IDisposable { public void Dispose() { } }
     }
 
     private static Assembly EmitCompositionRole(AssemblyLoadContext load, SunderPackageAuthoringAnalysis analysis, SunderPackageRoleMembership role)

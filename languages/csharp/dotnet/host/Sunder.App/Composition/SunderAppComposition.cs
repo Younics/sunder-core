@@ -95,6 +95,8 @@ internal static class SunderAppComposition
         {
             PackagePolicy = provider.GetRequiredService<AppProcessPolicyLifetime>().Supervisor,
             DeveloperServices = provider.GetRequiredService<AppPackageDeveloperServices>(),
+            Recovery = new InstalledPackageUiRecovery(provider.GetRequiredService<ShellStateService>(),
+                provider.GetRequiredService<ShellState>(), provider.GetRequiredService<RuntimeConnectionState>()),
         });
         services.AddSingleton<WindowLauncherFactory>();
         services.AddSingleton<MainWindowFactory>();

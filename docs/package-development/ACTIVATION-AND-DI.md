@@ -125,7 +125,9 @@ After leases drain, Runtime requests protocol shutdown and supervises process ex
 
 ## App Retirement
 
-App revokes generation capabilities, cancels and drains view operations, unregisters and detaches cached views, stops generation-owned App background work, disposes view data contexts and controls when they implement `IDisposable`, disposes package providers, and then unloads App load contexts. A known recoverable view fault quarantines only that view. A safely attributed package-level UI fault quarantines the package's App activation, then makes one content-keyed fresh-activation attempt after cleanup and authoritative Runtime presentation are proven. Cleanup uncertainty, timeout, or a repeated fault leaves the package on fallback. Both paths are client-local, generate host-owned sanitized notifications, and do not report a Runtime package fault.
+App revokes generation capabilities, cancels and drains view operations, unregisters and detaches cached views, and awaits [view and model cleanup](AVALONIA.md#disposal). It then stops generation-owned App background work, disposes package providers, and unloads App load contexts.
+
+A known recoverable view fault quarantines only that view. A safely attributed package-level UI fault quarantines the package's App activation, then makes one content-keyed fresh-activation attempt after cleanup and authoritative Runtime presentation are proven. Cleanup uncertainty, timeout, or a repeated fault leaves the package on fallback. Both paths are client-local, generate host-owned sanitized notifications, and do not report a Runtime package fault.
 
 Package services must:
 

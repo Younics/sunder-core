@@ -52,6 +52,14 @@ public sealed partial class PackageViewHostService
             {
                 // The failed activation stays quarantined and cannot acknowledge this stage.
                 cleanupFailed = true;
+                if (!string.IsNullOrWhiteSpace(stage.Key) && Recovery is not null)
+                {
+                    foreach (var request in stage)
+                        if (_unprovenRetirements.ContainsKey(request.AppActivationId)
+                            && _activations.TryGetValue(request.AppActivationId, out var owner)
+                            && owner.InstalledSubject == request.Package)
+                            Recovery.RecordFailure(stage.Key, request.Package);
+                }
             }
             // Other Apps may still owe this stage an acknowledgement. The shell owns
             // its terminal-status wait; it must not block later retirement requests.

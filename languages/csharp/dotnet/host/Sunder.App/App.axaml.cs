@@ -469,6 +469,13 @@ public partial class App : Application
         if (_desktopLifetime is { } desktop) RequestDesktopShutdown(desktop);
     }
 
+    internal void RestartForPackageRecovery(Uri runtimeUrl)
+    {
+        if (_desktopLifetime is not { } desktop || _desktopShutdownTask is not null) return;
+        Program.RecoveryRestartUrl = runtimeUrl;
+        RequestDesktopShutdown(desktop);
+    }
+
     internal void RequestDesktopShutdown(
         IClassicDesktopStyleApplicationLifetime desktop,
         int exitCode = 0,

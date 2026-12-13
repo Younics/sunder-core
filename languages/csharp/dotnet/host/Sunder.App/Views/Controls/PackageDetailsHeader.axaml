@@ -67,7 +67,8 @@
       </WrapPanel>
     </StackPanel>
 
-    <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,8" ItemSpacing="8" LineSpacing="6">
+    <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,8" ItemSpacing="8" LineSpacing="6"
+               IsEnabled="{Binding !SelectedPackageNeedsRestart}">
       <Button Classes="primary-action" Content="Install" Command="{Binding InstallSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceInstallButton}" />
       <Button Classes="primary-action" Content="{Binding SelectedReleaseActionText}" Command="{Binding UpdateSelectedMarketplacePackageCommand}" IsVisible="{Binding ShowMarketplaceUpdateButton}" />
       <Button Classes="primary-action" Content="Update" Command="{Binding UpdateSelectedInstalledPackageCommand}" IsVisible="{Binding ShowUpdateSelectedInstalledPackage}" />

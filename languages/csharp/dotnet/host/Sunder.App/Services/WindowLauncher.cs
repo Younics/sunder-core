@@ -350,6 +350,8 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
         var window = _packagesWindowFactory.Create(
             _packageOperationService,
             PersistBackgroundTaskPopoverSize);
+        if (window.DataContext is PackagesWindowViewModel model)
+            model.SetPackageRecovery(_packageViewHostService, RestartForPackageRecovery);
 
         window.Closed += (_, _) =>
         {
@@ -360,6 +362,33 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
         };
 
         return window;
+    }
+
+    internal Task OfferPackageRecoveryAsync(RuntimePackageStageStatus receipt, CancellationToken token)
+    {
+        if (_packageViewHostService.Recovery is not { } recovery) return Task.CompletedTask;
+        return _uiDispatcher.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!CanReconcileDevelopment) return;
+            try
+            {
+                recovery.CompleteStage(receipt);
+                if (_packagesWindow?.DataContext is PackagesWindowViewModel model)
+                    model.RefreshPackageRecovery();
+            }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+            {
+                AppSessionLog.WriteError("Could not save the package UI recovery request.", error);
+            }
+        });
+    }
+
+    private void RestartForPackageRecovery()
+    {
+        if (!_disposed && _packageViewHostService.Recovery is { PendingIds.Length: > 0 } recovery
+            && _packageOperationService.GetActivePackageStoreOperation() is null && Application.Current is App app)
+            app.RestartForPackageRecovery(recovery.RuntimeUrl);
     }
 
     private StacksWindow CreateStacksWindow()

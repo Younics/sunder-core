@@ -15,6 +15,7 @@ public sealed class PackageViewHostServiceFactory(
 {
     internal IAppPackagePolicy? PackagePolicy { get; init; }
     internal IAppPackageDevelopmentBackend? DeveloperServices { get; init; }
+    internal InstalledPackageUiRecovery? Recovery { get; init; }
     public async Task<PackageViewHostService> CreateForPackagesAsync(
         IReadOnlyList<ActivePackageDescriptor> activePackages,
         IReadOnlyList<PackageUiSnapshotDescriptor> packageSources,
@@ -29,5 +30,5 @@ public sealed class PackageViewHostServiceFactory(
             packageResourceAssemblyRegistry,
             runtimeTransport.GetConnectionInfo,
             uiDispatcher,
-            cancellationToken, PackagePolicy, DeveloperServices).ConfigureAwait(false);
+            cancellationToken, PackagePolicy, DeveloperServices, Recovery).ConfigureAwait(false);
 }

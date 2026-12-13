@@ -51,10 +51,21 @@
       </controls:WindowTitleBar.LeadingContent>
     </controls:WindowTitleBar>
 
-    <Border Grid.Row="1" Classes="review-error" Margin="16,8" IsVisible="{Binding Operations.ShowStatusError}">
-      <TextBlock Text="{Binding Operations.StatusText}" TextWrapping="Wrap" MaxLines="3"
-                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Operations.StatusText}" />
-    </Border>
+    <StackPanel Grid.Row="1">
+      <Border Classes="review-warning" Margin="16,8"
+              IsVisible="{Binding PackageRecoveryMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <TextBlock Text="{Binding PackageRecoveryMessage}" TextWrapping="Wrap" VerticalAlignment="Center"
+                     MaxLines="5" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PackageRecoveryMessage}" />
+          <Button Grid.Column="1" Classes="secondary-action" Content="Restart Sunder"
+                  IsVisible="{Binding ShowPackageRecoveryRestart}" Command="{Binding RestartForPackageRecoveryCommand}" />
+        </Grid>
+      </Border>
+      <Border Classes="review-error" Margin="16,8" IsVisible="{Binding Operations.ShowStatusError}">
+        <TextBlock Text="{Binding Operations.StatusText}" TextWrapping="Wrap" MaxLines="3"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Operations.StatusText}" />
+      </Border>
+    </StackPanel>
     <Grid Grid.Row="2" x:Name="PackagesContentGrid">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="280" MinWidth="240" MaxWidth="900" />

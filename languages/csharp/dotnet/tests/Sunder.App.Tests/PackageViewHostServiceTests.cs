@@ -180,7 +180,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task DisablePackageAsync_CancelsAndDrainsPackageViewOperationsBeforeDisposal()
+    public Task DisablePackageAsync_CancelsAndDrainsPackageViewOperationsBeforeDisposal()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var probe = new WarmupNavigationProbe();
         using var serviceProvider = new ServiceCollection().AddSingleton(probe).BuildServiceProvider();
@@ -194,8 +195,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [serviceProvider],
             [],
-            sessionFolder: null,
-            uiDispatcher: TestUiDispatcher);
+            sessionFolder: null);
         var warmup = hostService.PreloadViewAsync(
             "agent.chat",
             hostService.CurrentGenerationId,
@@ -223,7 +223,7 @@ public sealed partial class PackageViewHostServiceTests
         await disable.WaitAsync(TimeSpan.FromSeconds(2));
         await duplicateDisable.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.True(probe.DisposalObserved.Task.IsCompletedSuccessfully);
-    }
+    });
 
     [Fact]
     public async Task DisablePackageAsync_WaitsForPackageScopedBackgroundTasksToStop()
@@ -569,7 +569,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task ReloadViewAsync_WaitsForInFlightWarmupBeforeReplacingControl()
+    public Task ReloadViewAsync_WaitsForInFlightWarmupBeforeReplacingControl()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var probe = new WarmupNavigationProbe();
         using var serviceProvider = new ServiceCollection().AddSingleton(probe).BuildServiceProvider();
@@ -583,8 +584,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [serviceProvider],
             [],
-            sessionFolder: null,
-            uiDispatcher: TestUiDispatcher);
+            sessionFolder: null);
         var warmup = hostService.PreloadViewAsync(
             "agent.chat",
             hostService.CurrentGenerationId,
@@ -609,7 +609,7 @@ public sealed partial class PackageViewHostServiceTests
         Assert.NotNull(replacement);
         Assert.True(await navigation.AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.True(probe.NavigationStarted.Task.IsCompletedSuccessfully);
-    }
+    });
 
     [Fact]
     public async Task NavigationCallback_CanReenterSameViewPresentationWithoutDeadlock()
@@ -755,7 +755,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task CanceledQueuedReset_PreservesPredecessorBarrierForLaterOperations()
+    public Task CanceledQueuedReset_PreservesPredecessorBarrierForLaterOperations()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var probe = new WarmupNavigationProbe();
         using var serviceProvider = new ServiceCollection().AddSingleton(probe).BuildServiceProvider();
@@ -769,8 +770,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [serviceProvider],
             [],
-            sessionFolder: null,
-            uiDispatcher: TestUiDispatcher);
+            sessionFolder: null);
         var warmup = hostService.PreloadViewAsync(
             "agent.chat",
             hostService.CurrentGenerationId,
@@ -800,7 +800,7 @@ public sealed partial class PackageViewHostServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => canceledReset.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.True(await presentation.WaitAsync(TimeSpan.FromSeconds(2)));
-    }
+    });
 
     [Fact]
     public async Task GenerationFencedNavigation_RevalidatesRequestBeforeCallbackStarts()
@@ -926,7 +926,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenContentIsUnchanged_ReusesVerifiedSnapshotCache()
+    public Task ApplyPackageGenerationAsync_WhenContentIsUnchanged_ReusesVerifiedSnapshotCache()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -945,8 +946,7 @@ public sealed partial class PackageViewHostServiceTests
             {
                 downloadCount++;
                 await RuntimeContractTestData.DownloadSnapshotAsync(snapshot, destination, cancellationToken);
-            },
-            uiDispatcher: TestUiDispatcher);
+            });
 
         try
         {
@@ -962,10 +962,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_KeepsCandidateRegistrationsInvisibleUntilCommit()
+    public Task ApplyPackageGenerationAsync_KeepsCandidateRegistrationsInvisibleUntilCommit()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -976,8 +977,7 @@ public sealed partial class PackageViewHostServiceTests
         var firstSource = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1007,10 +1007,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task InitialCandidateManagedFaultDuringStaging_IsAttributedAndRebuiltDisabled()
+    public Task InitialCandidateManagedFaultDuringStaging_IsAttributedAndRebuiltDisabled()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1020,8 +1021,7 @@ public sealed partial class PackageViewHostServiceTests
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         var initialGenerationId = hostService.CurrentGenerationId;
         Control? faultingCandidateView = null;
         var preparationCount = 0;
@@ -1065,10 +1065,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ChangedContentCandidateManagedFaultDuringStaging_PreservesCurrentGeneration()
+    public Task ChangedContentCandidateManagedFaultDuringStaging_PreservesCurrentGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1078,8 +1079,7 @@ public sealed partial class PackageViewHostServiceTests
         var currentSource = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         Control? faultingCandidateView = null;
         WeakReference? candidateLoadContext = null;
         var handled = false;
@@ -1140,10 +1140,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task RejectedCandidateLateFaultBeforeRetirementCompletes_RemainsContained()
+    public Task RejectedCandidateLateFaultBeforeRetirementCompletes_RemainsContained()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1170,7 +1171,6 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher,
             retireGenerationAsync: RetireAsync);
         Control? rejectedCandidateView = null;
         var firstFaultHandled = false;
@@ -1231,10 +1231,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ChangedContentCandidateManagedFaultAcceptedAtCommit_RollsBackCandidate()
+    public Task ChangedContentCandidateManagedFaultAcceptedAtCommit_RollsBackCandidate()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1244,8 +1245,7 @@ public sealed partial class PackageViewHostServiceTests
         var currentSource = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         Control? faultingCandidateView = null;
         var handled = false;
 
@@ -1293,10 +1293,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_CommitsReplacementBeforeRetiringDetachedGeneration()
+    public Task ApplyPackageGenerationAsync_CommitsReplacementBeforeRetiringDetachedGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1308,8 +1309,7 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             resourceAssemblyRegistry: resourceAssemblies,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1341,6 +1341,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.WaitForRetirementsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.True(GetIsDisposed(oldView));
+            Assert.Equal(0, hostService.RetirementFailureCount);
             Assert.Same(replacementView, hostService.GetOrCreateView("agent.chat"));
         }
         finally
@@ -1348,10 +1349,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenRetiredGenerationCleanupFails_KeepsCommittedCandidateLive()
+    public Task ApplyPackageGenerationAsync_WhenRetiredGenerationCleanupFails_KeepsCommittedCandidateLive()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1362,7 +1364,6 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher,
             retireGenerationAsync: generation => ++retirementCount == 2
                 ? ValueTask.FromException(new InvalidOperationException("retirement fault"))
                 : generation.DisposeAsync());
@@ -1392,10 +1393,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenRetirementHangs_ReturnsAfterCommitAndQuarantinesCleanup()
+    public Task ApplyPackageGenerationAsync_WhenRetirementHangs_ReturnsAfterCommitAndQuarantinesCleanup()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1423,7 +1425,6 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher,
             retireGenerationAsync: RetireAsync,
             retirementBudget: TimeSpan.FromMilliseconds(40),
             retirementDrainBudget: TimeSpan.FromMilliseconds(250));
@@ -1453,10 +1454,11 @@ public sealed partial class PackageViewHostServiceTests
             await quarantinedRetirementCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageDeltaAsync_WhenActivationFails_RollsBackRegisteredViewsBeforeReload()
+    public Task ApplyPackageDeltaAsync_WhenActivationFails_RollsBackRegisteredViewsBeforeReload()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1475,8 +1477,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             sessionFolder,
             notificationCenter: notificationCenter,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1503,10 +1504,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task DisablePackageAsync_WhenPackageLoaded_UnloadsResourcesAndKeepsPackageDisabled()
+    public Task DisablePackageAsync_WhenPackageLoaded_UnloadsResourcesAndKeepsPackageDisabled()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1520,8 +1522,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1543,10 +1544,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageDeltaAsync_WhenPackageDisabled_DoesNotReloadUntilForced()
+    public Task ApplyPackageDeltaAsync_WhenPackageDisabled_DoesNotReloadUntilForced()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1560,8 +1562,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1583,10 +1584,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AttributedPackageFault_AutomaticRecoveryIsFreshOnceAndReplacementFaultIsTerminal()
+    public Task AttributedPackageFault_AutomaticRecoveryIsFreshOnceAndReplacementFaultIsTerminal()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1616,8 +1618,7 @@ public sealed partial class PackageViewHostServiceTests
             sessionFolder,
             notificationCenter: notificationCenter,
             getRuntimeConnectionInfo: runtimeTransport.GetConnectionInfo,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var tasks = new OwnedTaskObserver(nameof(PackageViewHostServiceTests));
         var releaseRecovery = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1761,10 +1762,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AttributedPackageFault_WhenBoundaryDetachmentFails_DoesNotStartOverlappingRecovery()
+    public Task AttributedPackageFault_WhenBoundaryDetachmentFails_DoesNotStartOverlappingRecovery()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1787,8 +1789,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             sessionFolder,
             notificationCenter: notificationCenter,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var tasks = new OwnedTaskObserver(nameof(PackageViewHostServiceTests));
         var recoveryCount = 0;
         AppPackageUiRecoveryRequest? recoveryRequest = null;
@@ -1844,10 +1845,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AutomaticPackageRecovery_SnapshotLifecyclePreservesKnownViewQuarantineWhileRestoringSiblings()
+    public Task AutomaticPackageRecovery_SnapshotLifecyclePreservesKnownViewQuarantineWhileRestoringSiblings()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1872,8 +1874,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -1901,10 +1902,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task AutomaticPackageRecovery_RetainsOpenSettingsModelAndReplacesHostedSettingsView()
+    public Task AutomaticPackageRecovery_RetainsOpenSettingsModelAndReplacesHostedSettingsView()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -1929,8 +1931,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         using var runtimeClient = new EmptyPackageSettingsClient();
         using var settings = new SettingsWindowViewModel(
             runtimeClient,
@@ -1969,10 +1970,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_PreservesVisibleFaultForSamePackageContent()
+    public Task ApplyPackageGenerationAsync_PreservesVisibleFaultForSamePackageContent()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -1985,8 +1987,7 @@ public sealed partial class PackageViewHostServiceTests
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
         var candidateReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseCandidate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var packageFaulted = new TaskCompletionSource<PackageViewHostFaultEventArgs>(
@@ -2031,10 +2032,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenExplicitRetryIsRejected_PreservesViewQuarantineMemory()
+    public Task ApplyPackageGenerationAsync_WhenExplicitRetryIsRejected_PreservesViewQuarantineMemory()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2047,8 +2049,7 @@ public sealed partial class PackageViewHostServiceTests
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -2086,7 +2087,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
     public async Task ApplyPackageGenerationAsync_WhenCurrentPackageFaultsDuringPreparation_QuarantinesCandidate()
@@ -2209,7 +2210,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task ApplyPackageDeltaAsync_WhenQuarantinedPackageContentChanges_LoadsReplacement()
+    public Task ApplyPackageDeltaAsync_WhenQuarantinedPackageContentChanges_LoadsReplacement()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2219,8 +2221,7 @@ public sealed partial class PackageViewHostServiceTests
         var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, packageSourceFolder);
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -2248,12 +2249,13 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task RetiredViewFault_TransfersOnlyToSameContent(bool sameContent)
+    public Task RetiredViewFault_TransfersOnlyToSameContent(bool sameContent)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2283,7 +2285,6 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher,
             retireGenerationAsync: RetireAsync);
 
         try
@@ -2341,12 +2342,13 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task RetiredPackageException_TransfersOnlyToSameContent(bool sameContent)
+    public Task RetiredPackageException_TransfersOnlyToSameContent(bool sameContent)
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2376,7 +2378,6 @@ public sealed partial class PackageViewHostServiceTests
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
             downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher,
             retireGenerationAsync: RetireAsync);
 
         try
@@ -2419,10 +2420,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenCandidateActivationFails_PreservesCurrentGeneration()
+    public Task ApplyPackageGenerationAsync_WhenCandidateActivationFails_PreservesCurrentGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2436,8 +2438,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -2462,7 +2463,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
     public async Task ApplyPackageGenerationAsync_WhenRejected_DiscardsBufferedPackageSideEffects()
@@ -2635,7 +2636,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenPackageRegistersReservedCapability_RejectsCandidateClearly()
+    public Task ApplyPackageGenerationAsync_WhenPackageRegistersReservedCapability_RejectsCandidateClearly()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2644,8 +2646,7 @@ public sealed partial class PackageViewHostServiceTests
         var package = CreateActiveAgentPackage();
         var hostService = TestAppPackageHost.Create(
             new AppPackageViewRegistry(), [], [], [], sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -2668,10 +2669,11 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
-    public async Task ApplyPackageGenerationAsync_WhenCandidateIsCancelled_PreservesCurrentGeneration()
+    public Task ApplyPackageGenerationAsync_WhenCandidateIsCancelled_PreservesCurrentGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         var sessionFolder = Path.Combine(rootPath, "session");
@@ -2691,8 +2693,7 @@ public sealed partial class PackageViewHostServiceTests
                 }
 
                 await RuntimeContractTestData.DownloadSnapshotAsync(snapshot, destination, cancellationToken);
-            },
-            uiDispatcher: TestUiDispatcher);
+            });
 
         try
         {
@@ -2720,7 +2721,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
     public async Task ApplyPackageSnapshotAsync_PublishesReloadIconBeforePresentationAndReleasesRetiredImage()
@@ -2851,7 +2852,8 @@ public sealed partial class PackageViewHostServiceTests
     }
 
     [Fact]
-    public async Task GenerationRetirement_WhenPackageServiceDisposalIsUnproven_QuarantinesGeneration()
+    public Task GenerationRetirement_WhenPackageServiceDisposalIsUnproven_QuarantinesGeneration()
+        => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var rootPath = Path.Combine(
             Path.GetTempPath(),
@@ -2875,8 +2877,7 @@ public sealed partial class PackageViewHostServiceTests
             [],
             [],
             sessionFolder,
-            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync,
-            uiDispatcher: TestUiDispatcher);
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
 
         try
         {
@@ -2903,7 +2904,7 @@ public sealed partial class PackageViewHostServiceTests
             await hostService.DisposeAsync();
             TryDeleteDirectoryBestEffort(rootPath);
         }
-    }
+    });
 
     [Fact]
     public async Task DisposeAsync_WhenRemainingResourceDisposalIsUnproven_QuarantinesGeneration()

@@ -1,6 +1,6 @@
 # Avalonia Views
 
-> **Applies to:** Sunder SDK `1.0.0`, `Sunder.Sdk.Avalonia` `1.0.0`, Avalonia 12, package manifest V1, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK 1.x, `Sunder.Sdk.Avalonia` 1.x, Avalonia 12, package manifest V1, and Runtime protocol revision 1. See [Disposal](#disposal) for the versions that support generated view ownership.
 
 Avalonia UI belongs to the App role. Headless packages should not reference `Sunder.Sdk.Avalonia` or Avalonia.
 
@@ -33,7 +33,10 @@ Generated composition registers the view. For custom App modules, the explicit
 `RegisterPackageView` API remains available in the [.NET SDK reference](DOTNET-SDK-REFERENCE.md#advanced-explicit-contribution-registration).
 View ids are persistent shell/navigation identities. Make them stable, globally unique, and package-prefixed. The current App treats collisions case-insensitively. Placement defaults apply before the user customizes the shell.
 
-The App creates a view lazily with `ActivatorUtilities` from the package App provider, so constructor parameters may be package services or host-provided App services. A view is cached once per view id and App generation until explicitly invalidated, package disable/unload, or generation replacement. Do not assume a new control for each navigation.
+The App creates a view on demand. The generated factory calls the constructors selected
+at build time and resolves their dependencies from the package App provider. The App
+can reuse a cached view across navigations and retain it while the same activation
+stays current. Do not assume a new control for each navigation.
 
 ## Settings UI
 
@@ -45,7 +48,7 @@ For package-specific UI, register one custom settings control:
 registry.RegisterSettingsView<MyPackageSettingsView>();
 ```
 
-Custom settings controls are also resolved from the App provider and cached. Persist values through `IPackageSettings` or `IPackageSecrets`, not through control fields or App-local files. Host-rendered schemas are Runtime contributions; custom settings controls are App contributions and may coexist.
+Generated settings controls use the same factory and [ownership rules](#disposal) as workspace views. Persist values through `IPackageSettings` or `IPackageSecrets`, not through control fields or App-local files. Host-rendered schemas are Runtime contributions; custom settings controls are App contributions and may coexist.
 
 ## Navigation
 
@@ -116,9 +119,22 @@ Inject `IPackageSettingsNavigationService` to open global settings or a package 
 
 ## Disposal
 
-On invalidation/unload, App detaches cached controls from common parents. It then disposes a disposable data context (unless it is the control itself), followed by a disposable control. Finally, it disposes the App provider and unloads the package load context.
+For generated views, use `Sunder.Package.Build` 1.2.3 and `Sunder.Sdk.Avalonia` 1.0.5
+or later with App 1.2.8 or later. The App detaches a cached control and awaits its
+release on the UI thread, then releases the model declared with `ViewModel = typeof(...)`.
+This also applies to settings views that are replaced or never presented. Implement
+`IAsyncDisposable` for work that must drain, or `IDisposable` for synchronous cleanup.
+If both are present, asynchronous cleanup takes precedence.
 
-Views and view models should cancel work, unsubscribe events, and implement `IDisposable` when necessary. Do not hold package controls/types in static fields or host-global event handlers.
+The view **borrows** its generated model and injected services. Unsubscribe handlers
+and cancel view-owned work, but do not dispose those dependencies. Replacing
+`DataContext` does not transfer ownership. If the view constructs its own model,
+the view must dispose it. The package provider owns shared services and instances
+resolved directly from DI; it is disposed after view cleanup and before unloading.
+
+Older generated packages and Apps use the legacy V1 path: the App disposes the
+current disposable data context and control, and the provider also tracks disposable
+transients. Keep disposal idempotent when supporting those versions.
 
 ## Semantic Theme Resources
 
