@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -119,8 +120,19 @@ public static class AppPackageRuntime
 
         public async ValueTask DisposeAsync()
         {
-            try { await Task.WhenAll(_rollbacks).ConfigureAwait(false); }
-            finally { await services.DisposeAsync().ConfigureAwait(false); }
+            // Rollbacks already started on the dispatcher. Preserve every failure
+            // so a later provider error cannot mask a fatal view or model fault.
+            List<Exception>? failures = null;
+            foreach (var rollback in _rollbacks)
+            {
+                try { await rollback.ConfigureAwait(false); }
+                catch (Exception error) { (failures ??= []).Add(error); }
+            }
+            try { await services.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception error) when (failures is not null) { failures.Add(error); }
+
+            if (failures is [var single]) ExceptionDispatchInfo.Capture(single).Throw();
+            if (failures is not null) throw new AggregateException(failures);
         }
     }
 

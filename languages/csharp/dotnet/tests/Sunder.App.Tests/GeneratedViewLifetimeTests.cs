@@ -125,6 +125,30 @@ public sealed class GeneratedViewLifetimeTests
             Assert.Equal(1, module.Dependency.Disposals);
         });
 
+    [Fact]
+    public Task ProviderFailureCannotHideAFatalFactoryRollback()
+        => RunAsync(async (module, registry, activation) =>
+        {
+            var fatal = new OutOfMemoryException("Fatal model cleanup.");
+            var rollback = new IOException("Another model failed.");
+            var provider = new InvalidOperationException("Service cleanup failed.");
+            module.Dependency.DisposalFailure = provider;
+            foreach (var failure in new Exception[] { rollback, fatal })
+            {
+                module.FailConstruction = Task.FromException(failure);
+                Assert.Throws<InvalidOperationException>(() =>
+                    registry.GetOrCreateView("example.view", _ => false, (_, _, _) => false));
+            }
+
+            var error = await Assert.ThrowsAsync<AggregateException>(() => activation.DisposeAsync().AsTask());
+            Assert.False(AppPackageUiFaultPolicy.IsRecoverable(error));
+            var failures = error.Flatten().InnerExceptions;
+            Assert.Contains(fatal, failures);
+            Assert.Contains(rollback, failures);
+            Assert.Contains(provider, failures);
+            Assert.Equal(1, module.Dependency.Disposals);
+        });
+
     private static Task RunAsync(Func<Module, AppPackageViewRegistry, IAppPackageActivationV1, Task> test)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
@@ -172,7 +196,12 @@ public sealed class GeneratedViewLifetimeTests
     private sealed class Dependency : IDisposable
     {
         public int Disposals { get; private set; }
-        public void Dispose() => Disposals++;
+        public Exception? DisposalFailure { get; set; }
+        public void Dispose()
+        {
+            Disposals++;
+            if (DisposalFailure is not null) throw DisposalFailure;
+        }
     }
 
     private sealed class PanelView : Control, IAsyncDisposable
