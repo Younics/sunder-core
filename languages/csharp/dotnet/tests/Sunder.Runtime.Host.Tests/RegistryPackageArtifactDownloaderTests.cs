@@ -580,6 +580,22 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
     private static int ProjectionOrder(string role)
         => role == SunderPackageFormat.RuntimeHostRole ? 0 : 1;
 
+    [Fact]
+    public async Task BatchRejectsOversizedProjectionMetadataBeforeSchedulingTransfers()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var fixture = await CreateProjectionFixtureAsync(root, "oversized-batch", new('a', 64), "oversized-batch");
+            var item = CreatePlanItem(fixture.SharedArtifact with { Size = long.MaxValue }, fixture.RuntimeArtifact, fixture.Targets);
+            await using var provider = CreateProvider(root, fixture.ContentByUrl,
+                (_, _) => throw new InvalidOperationException("An oversized plan must not send any requests."));
+            await Assert.ThrowsAsync<RegistryArtifactTooLargeException>(() => provider.GetRequiredService<RegistryPackageArtifactDownloader>()
+                .DownloadBatchAsync([new(new(Origin), item, RuntimeSelection(), [])], Guid.Empty, null, default));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

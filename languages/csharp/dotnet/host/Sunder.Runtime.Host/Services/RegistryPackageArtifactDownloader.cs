@@ -38,7 +38,7 @@ internal sealed class RegistryPackageArtifactDownloader(
     {
         if (packages.Count == 0) return [];
         var started = Stopwatch.GetTimestamp();
-        var sizes = packages.Select(p => p.Item.Artifacts.Sum(a => a.Size)).ToArray();
+        var sizes = packages.Select(p => MeasureProjectionBytes(p.Item)).ToArray();
         var total = sizes.Sum();
         var uploads = new ContentUploadDescriptor[packages.Count];
         // Completed archives remain reserved until staging. Fall back to the
@@ -98,18 +98,12 @@ internal sealed class RegistryPackageArtifactDownloader(
             item,
             selectedTargets,
             PackageTargetSelection.GetCurrentRuntimeIdentifier());
+        MeasureProjectionBytes(item);
         var allowedOrigins = BuildAllowedOrigins(origin, trustedArtifactOrigins);
         var temporaryRoot = Path.Combine(
             Path.GetTempPath(),
             "Sunder.Registry.Projections",
             Guid.NewGuid().ToString("N"));
-        long remainingBytes = MaxAggregateProjectionBytes;
-        foreach (var artifact in item.Artifacts)
-        {
-            if (artifact.Size < 0 || artifact.Size > MaxArtifactBytes || artifact.Size > remainingBytes)
-                throw new RegistryArtifactTooLargeException($"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds the download limit.");
-            remainingBytes -= artifact.Size;
-        }
         var uploads = new ContentUploadDescriptor?[item.Artifacts.Count];
         try
         {
@@ -181,6 +175,18 @@ internal sealed class RegistryPackageArtifactDownloader(
             }
             TryDeleteDirectory(temporaryRoot);
         }
+    }
+
+    private static long MeasureProjectionBytes(RegistryPackageInstallPlanItem item)
+    {
+        long remainingBytes = MaxAggregateProjectionBytes;
+        foreach (var artifact in item.Artifacts)
+        {
+            if (artifact.Size < 0 || artifact.Size > MaxArtifactBytes || artifact.Size > remainingBytes)
+                throw new RegistryArtifactTooLargeException($"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds the download limit.");
+            remainingBytes -= artifact.Size;
+        }
+        return MaxAggregateProjectionBytes - remainingBytes;
     }
 
     private async Task<ContentUploadDescriptor> DownloadProjectionAsync(
