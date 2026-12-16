@@ -580,16 +580,68 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
     private static int ProjectionOrder(string role)
         => role == SunderPackageFormat.RuntimeHostRole ? 0 : 1;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchOverlapsPackagesUnderOneTransferLimitAndReleasesAllHandles(bool cancel)
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var fixture = await CreateProjectionFixtureAsync(root, "batch", new('a', 64), "batch");
+            var item = CreatePlanItem(fixture.SharedArtifact, fixture.RuntimeArtifact, fixture.Targets);
+            var batch = Enumerable.Repeat(new RegistryArtifactAcquisition(new(Origin), item, RuntimeSelection(), []), 6).ToArray();
+            var saturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var active = 0;
+            await using var provider = CreateProvider(root, fixture.ContentByUrl, async (_, token) =>
+            {
+                var count = Interlocked.Increment(ref active);
+                Assert.InRange(count, 1, 6);
+                if (count == 6) saturated.TrySetResult();
+                try { await release.Task.WaitAsync(token); }
+                finally { Interlocked.Decrement(ref active); }
+            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var events = new RuntimeEventStreamService();
+            var id = Guid.NewGuid();
+            var pending = provider.GetRequiredService<RegistryPackageArtifactDownloader>()
+                .DownloadBatchAsync(batch, id, events, timeout.Token);
+            await saturated.Task.WaitAsync(timeout.Token);
+            if (cancel)
+            {
+                timeout.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            }
+            else
+            {
+                release.SetResult();
+                var uploads = await pending;
+                Assert.Equal(batch.Length, uploads.Select(upload => upload.UploadId).Distinct().Count());
+                var total = batch.Length * item.Artifacts.Sum(a => a.Size);
+                Assert.Equal(new RuntimePackageDownloadProgress(id, total, total, batch.Length, batch.Length),
+                    events.GetSnapshot().Events.Last().DownloadProgress);
+                foreach (var upload in uploads)
+                    provider.GetRequiredService<RuntimeContentTransferStore>().DiscardUpload(upload.UploadId);
+            }
+            Assert.Equal(0, active);
+            var directory = new RuntimePackagePaths(root).TransferRootPath;
+            if (Directory.Exists(directory)) Assert.Empty(Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static ServiceProvider CreateProvider(
         string root,
-        IReadOnlyDictionary<string, byte[]> contentByUrl)
+        IReadOnlyDictionary<string, byte[]> contentByUrl,
+        Func<HttpRequestMessage, CancellationToken, Task>? beforeResponse = null)
     {
         var services = new ServiceCollection();
         services.AddRuntimeHostServices(
             new RuntimePackagePaths(root),
             new RuntimeBearerTokenValidator("test-runtime-token"));
         services.AddHttpClient("registry").ConfigurePrimaryHttpMessageHandler(
-            () => new ArtifactHandler(contentByUrl));
+            () => new ArtifactHandler(contentByUrl, beforeResponse));
         return services.BuildServiceProvider();
     }
 
@@ -641,22 +693,24 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
         return path;
     }
 
-    private sealed class ArtifactHandler(IReadOnlyDictionary<string, byte[]> contentByUrl) : HttpMessageHandler
+    private sealed class ArtifactHandler(IReadOnlyDictionary<string, byte[]> contentByUrl,
+        Func<HttpRequestMessage, CancellationToken, Task>? beforeResponse) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             if (request.RequestUri is null
                 || !contentByUrl.TryGetValue(request.RequestUri.AbsoluteUri, out var content))
             {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
             }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            if (beforeResponse is not null) await beforeResponse(request, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(content),
                 RequestMessage = request,
-            });
+            };
         }
     }
 

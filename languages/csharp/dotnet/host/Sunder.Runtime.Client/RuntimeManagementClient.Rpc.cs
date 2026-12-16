@@ -179,6 +179,24 @@ public sealed partial class RuntimeManagementClient
                 detail: null, errorCode: null,
                 correlationId: httpResponse.Headers.TryGetValues("X-Correlation-ID", out var values) ? values.FirstOrDefault() : null,
                 innerException: null);
+        // A nullable JsonElement loses the distinction between a missing member
+        // and an explicit JSON null (e.g. a browser frame that hasn't changed).
+        // Only recover an unambiguous success. Error envelopes also have value:null.
+        if (result is { Value: null, Error: null })
+        {
+            JsonElement explicitNull = default;
+            foreach (var field in payload.EnumerateObject())
+            {
+                if (!field.Name.Equals("value", StringComparison.OrdinalIgnoreCase)) continue;
+                if (field.Value.ValueKind != JsonValueKind.Null || explicitNull.ValueKind != JsonValueKind.Undefined)
+                {
+                    explicitNull = default;
+                    break;
+                }
+                explicitNull = field.Value;
+            }
+            if (explicitNull.ValueKind == JsonValueKind.Null) result = result with { Value = explicitNull };
+        }
         if (result.Value is { } value)
         {
             _transport.ResourceLimits.EnsureRpcValue(value, "Runtime RPC result value");

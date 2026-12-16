@@ -133,6 +133,9 @@ public sealed record RuntimeRegistryUpdateRequest(
     IReadOnlyList<RuntimeRegistryPackagePlanExpectation>? ExpectedPlans = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid ProgressId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludeQueueReview { get; init; }
     private IReadOnlyList<string>? _reviewedRoots;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

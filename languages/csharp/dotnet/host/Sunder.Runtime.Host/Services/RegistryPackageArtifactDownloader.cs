@@ -8,6 +8,10 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
 
+internal sealed record RegistryArtifactAcquisition(
+    Uri Origin, RegistryPackageInstallPlanItem Item, IReadOnlyList<RegistryPackageTargetRequest> Targets,
+    IReadOnlyList<string> TrustedOrigins);
+
 internal sealed class RegistryPackageArtifactDownloader(
     RegistryHttpClient registryClient,
     RuntimeContentTransferStore transfers,
@@ -24,12 +28,71 @@ internal sealed class RegistryPackageArtifactDownloader(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    // The Registry allows eight concurrent downloads per partition. Reserve
+    // headroom for other consumers and share the limit across package batches.
+    private readonly SemaphoreSlim _transfers = new(6, 6);
+
+    internal async Task<ContentUploadDescriptor[]> DownloadBatchAsync(
+        IReadOnlyList<RegistryArtifactAcquisition> packages,
+        Guid progressId, RuntimeEventStreamService? events, CancellationToken cancellationToken)
+    {
+        if (packages.Count == 0) return [];
+        var started = Stopwatch.GetTimestamp();
+        var sizes = packages.Select(p => p.Item.Artifacts.Sum(a => a.Size)).ToArray();
+        var total = sizes.Sum();
+        var uploads = new ContentUploadDescriptor[packages.Count];
+        // Completed archives remain reserved until staging. Fall back to the
+        // original serial acquisition for batches close to the store limits.
+        var parallelism = total > policy.MaxPendingContentTransferBytes / 2
+            ? 1 : Math.Clamp((policy.MaxPendingContentTransfers - packages.Count) / 3, 1, 4);
+        long received = 0;
+        var prepared = 0;
+        var lastReport = started;
+        var reportGate = new object();
+        void Report(int bytes)
+        {
+            if (progressId == Guid.Empty || events is null) return;
+            lock (reportGate)
+            {
+                received += bytes;
+                if (bytes == 0) prepared++;
+                else if (Stopwatch.GetElapsedTime(lastReport) < TimeSpan.FromMilliseconds(500)) return;
+                lastReport = Stopwatch.GetTimestamp();
+                events.PublishDownloadProgress(new(progressId, received, total, prepared, packages.Count));
+            }
+        }
+
+        try
+        {
+            await Parallel.ForEachAsync(Enumerable.Range(0, packages.Count).OrderByDescending(i => sizes[i]),
+                new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken },
+                async (index, token) =>
+                {
+                    var package = packages[index];
+                    uploads[index] = await DownloadAsync(package.Origin, package.Item, package.Targets,
+                        package.TrustedOrigins, token, Report);
+                    Report(0);
+                });
+            logger.LogInformation("Prepared {Count} Registry packages ({Bytes} bytes) in {ElapsedMs} ms",
+                packages.Count, total, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            return uploads;
+        }
+        catch
+        {
+            // ForEachAsync has joined every worker, including late completions.
+            foreach (var upload in uploads)
+                if (upload is not null) transfers.DiscardUpload(upload.UploadId);
+            throw;
+        }
+    }
+
     public async Task<ContentUploadDescriptor> DownloadAsync(
         Uri origin,
         RegistryPackageInstallPlanItem item,
         IReadOnlyList<RegistryPackageTargetRequest> selectedTargets,
         IReadOnlyList<string> trustedArtifactOrigins,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<int>? reportBytes = null)
     {
         ValidateArtifactInventory(
             item,
@@ -57,9 +120,14 @@ internal sealed class RegistryPackageArtifactDownloader(
                 new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken },
                 async (index, token) =>
                 {
-                    var started = Stopwatch.GetTimestamp();
                     var artifact = item.Artifacts[index];
-                    uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item, artifact, token);
+                    await _transfers.WaitAsync(token);
+                    var started = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item, artifact, token, reportBytes);
+                    }
+                    finally { _transfers.Release(); }
                     logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
                         artifact.Size, item.PackageId, ProjectionKey(artifact), Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 });
@@ -81,6 +149,8 @@ internal sealed class RegistryPackageArtifactDownloader(
                     cancellationToken);
                 ValidateProjection(item, artifact, inspection);
                 projections.Add(inspection);
+                transfers.DiscardUpload(uploads[index]!.UploadId);
+                uploads[index] = null;
             }
 
             ValidateProjectionSourceIdentity(item, projections);
@@ -118,7 +188,8 @@ internal sealed class RegistryPackageArtifactDownloader(
         IReadOnlySet<string> allowedOrigins,
         RegistryPackageInstallPlanItem item,
         RegistryPackageProjectionArtifact artifact,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<int>? reportBytes)
     {
         var artifactUri = ValidateArtifactUri(registryOrigin, artifact.DownloadUrl, allowedOrigins);
         using var timeout = new CancellationTokenSource(policy.RegistryRequestTimeout, timeProvider);
@@ -146,7 +217,8 @@ internal sealed class RegistryPackageArtifactDownloader(
             await using var bounded = new BoundedReadStream(
                 source,
                 artifact.Size,
-                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds its declared {artifact.Size} byte size.");
+                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds its declared {artifact.Size} byte size.",
+                reportBytes);
             var upload = await transfers.CreateUploadAsync(
                 RuntimeUploadKind.Package,
                 bounded,
@@ -544,7 +616,7 @@ internal sealed class RegistryPackageArtifactDownloader(
         }
     }
 
-    private sealed class BoundedReadStream(Stream inner, long maxLength, string limitMessage) : Stream
+    private sealed class BoundedReadStream(Stream inner, long maxLength, string limitMessage, Action<int>? reportBytes) : Stream
     {
         private long _length;
         public override bool CanRead => true;
@@ -572,6 +644,7 @@ internal sealed class RegistryPackageArtifactDownloader(
                 throw new RegistryArtifactTooLargeException(limitMessage);
             }
             _length += read;
+            if (read > 0) reportBytes?.Invoke(read);
             return read;
         }
 

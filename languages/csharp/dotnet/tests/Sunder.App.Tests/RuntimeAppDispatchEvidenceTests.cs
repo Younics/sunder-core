@@ -14,6 +14,20 @@ namespace Sunder.App.Tests;
 public sealed class RuntimeAppDispatchEvidenceTests
 {
     [Fact]
+    public async Task ExplicitNullResultSurvivesHttpWhileMissingResultIsStillAProtocolFailure()
+    {
+        await using var client = Client(new Handler("null-frame"));
+        var request = JsonSerializer.SerializeToElement(new { });
+        var result = await ((ISunderRpcClient)client).InvokeAsync(Provider.Endpoint, "browser-surface", "read-frame", request);
+        Assert.Equal(JsonValueKind.Null, result.ValueKind);
+
+        await using var empty = Client(new Handler("missing-frame"));
+        var error = await Assert.ThrowsAsync<SunderRpcException>(() =>
+            ((ISunderRpcClient)empty).InvokeAsync(Provider.Endpoint, "browser-surface", "read-frame", request).AsTask());
+        Assert.Equal("rpc.transport.empty-response", error.Error.Code);
+    }
+
+    [Fact]
     public async Task ExplicitAuthenticatedInvokeRejectionQualifiesOnlyInsideItsSdkOperation()
     {
         var handler = new Handler("invoke");
@@ -254,6 +268,8 @@ public sealed class RuntimeAppDispatchEvidenceTests
             if (path.EndsWith("/invoke", StringComparison.Ordinal))
             {
                 InvokeRequests++;
+                if (mode == "null-frame") return Json(new RuntimeRpcAppInvokeResponse(JsonSerializer.SerializeToElement<object?>(null), null));
+                if (mode == "missing-frame") return Json(new { });
                 if (mode is "metadata" or "success") return Json(new RuntimeRpcAppInvokeResponse(JsonSerializer.SerializeToElement(1), null));
                 var body = JsonSerializer.SerializeToNode(new RuntimeRpcAppInvokeResponse(null, Rejected()), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
                 var error = body["error"]!.AsObject();

@@ -112,6 +112,16 @@ internal sealed class RuntimeEventStreamService
         }
     }
 
+    public void PublishDownloadProgress(RuntimePackageDownloadProgress progress)
+    {
+        lock (_stateGate)
+        {
+            if (_completed) return;
+            _feed.Publish(sequenceId => CreateEvent(sequenceId, RuntimeEventKind.PackageDownloadProgress,
+                _sessionGeneration, _operationPhase, _bootstrapState, []) with { DownloadProgress = progress });
+        }
+    }
+
     public void PublishExecutionRuntimesChanged()
     {
         lock (_stateGate)
