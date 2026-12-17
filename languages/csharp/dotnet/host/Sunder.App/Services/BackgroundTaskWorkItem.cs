@@ -1,10 +1,13 @@
 using Sunder.Sdk.Abstractions;
+using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
 
 internal sealed class BackgroundTaskWorkItem(Guid taskId, BackgroundTaskRequest request, DateTimeOffset queuedAtUtc, string? queuedStatus = null)
 {
     private ExecutionContext? _submissionContext = ExecutionContext.Capture();
+    private RuntimePackageDownloadProgress? _registryProgress;
+    private Dictionary<string, RuntimePackageArtifactProgress>? _packageProgress;
 
     public Guid TaskId { get; } = taskId;
 
@@ -30,6 +33,8 @@ internal sealed class BackgroundTaskWorkItem(Guid taskId, BackgroundTaskRequest 
     public string StatusText { get; private set; } = string.IsNullOrWhiteSpace(queuedStatus) ? "Queued" : queuedStatus;
 
     public double? ProgressPercent { get; private set; }
+    public bool CanCancel => Request.CanCancel && State is BackgroundTaskState.Queued or BackgroundTaskState.Running
+        && _registryProgress?.CommitStarted != true;
 
     public string? ErrorMessage { get; private set; }
 
@@ -71,6 +76,17 @@ internal sealed class BackgroundTaskWorkItem(Guid taskId, BackgroundTaskRequest 
         {
             ProgressPercent = progressPercent is null ? null : Math.Clamp(progressPercent.Value, 0, 100);
         }
+    }
+
+    internal (RuntimePackageDownloadProgress? Batch, RuntimePackageArtifactProgress? Package) ReadRegistryProgress(string packageId)
+        => (_registryProgress, _packageProgress?.GetValueOrDefault(packageId));
+
+    internal void SetRegistryProgress(RuntimePackageDownloadProgress? progress)
+    {
+        _registryProgress = progress;
+        if (progress is null) _packageProgress = null;
+        if (progress?.Package is { } package)
+            (_packageProgress ??= new(StringComparer.OrdinalIgnoreCase))[package.PackageId] = package;
     }
 
     public void CompleteAfterSuccessfulExecution(DateTimeOffset completedAtUtc)
@@ -119,7 +135,7 @@ internal sealed class BackgroundTaskWorkItem(Guid taskId, BackgroundTaskRequest 
             State,
             StatusText,
             ProgressPercent,
-            Request.CanCancel && State is BackgroundTaskState.Queued or BackgroundTaskState.Running,
+            CanCancel,
             Request.Metadata!,
             ErrorMessage,
             QueuedAtUtc,
@@ -137,6 +153,7 @@ internal sealed class BackgroundTaskWorkItem(Guid taskId, BackgroundTaskRequest 
         CancellationTokenSourceDisposed = true;
         // Retained terminal history is display data, not ownership of package code.
         Request = Request with { ExecuteAsync = static _ => Task.CompletedTask };
+        SetRegistryProgress(null);
         CancellationTokenSource.Dispose();
     }
 }

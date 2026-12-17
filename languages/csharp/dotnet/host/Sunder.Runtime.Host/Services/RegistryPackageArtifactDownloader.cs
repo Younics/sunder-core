@@ -47,18 +47,23 @@ internal sealed class RegistryPackageArtifactDownloader(
             ? 1 : Math.Clamp((policy.MaxPendingContentTransfers - packages.Count) / 3, 1, 4);
         long received = 0;
         var prepared = 0;
-        var lastReport = started;
+        var packageBytes = new long[packages.Count];
+        var lastReports = new long[packages.Count];
         var reportGate = new object();
-        void Report(int bytes)
+        void Report(int index, RuntimePackageArtifactPhase phase, int bytes = 0)
         {
             if (progressId == Guid.Empty || events is null) return;
             lock (reportGate)
             {
                 received += bytes;
-                if (bytes == 0) prepared++;
-                else if (Stopwatch.GetElapsedTime(lastReport) < TimeSpan.FromMilliseconds(500)) return;
-                lastReport = Stopwatch.GetTimestamp();
-                events.PublishDownloadProgress(new(progressId, received, total, prepared, packages.Count));
+                packageBytes[index] += bytes;
+                if (phase == RuntimePackageArtifactPhase.Ready) prepared++;
+                if (bytes != 0 && Stopwatch.GetElapsedTime(lastReports[index]) < TimeSpan.FromMilliseconds(500)) return;
+                lastReports[index] = Stopwatch.GetTimestamp();
+                events.PublishDownloadProgress(new(progressId, received, total, prepared, packages.Count)
+                {
+                    Package = new(packages[index].Item.PackageId, phase, packageBytes[index], sizes[index]),
+                });
             }
         }
 
@@ -69,9 +74,12 @@ internal sealed class RegistryPackageArtifactDownloader(
                 async (index, token) =>
                 {
                     var package = packages[index];
+                    Report(index, RuntimePackageArtifactPhase.Downloading);
                     uploads[index] = await DownloadAsync(package.Origin, package.Item, package.Targets,
-                        package.TrustedOrigins, token, Report);
-                    Report(0);
+                        package.TrustedOrigins, token,
+                        bytes => Report(index, RuntimePackageArtifactPhase.Downloading, bytes),
+                        () => Report(index, RuntimePackageArtifactPhase.Verifying));
+                    Report(index, RuntimePackageArtifactPhase.Ready);
                 });
             logger.LogInformation("Prepared {Count} Registry packages ({Bytes} bytes) in {ElapsedMs} ms",
                 packages.Count, total, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -92,7 +100,8 @@ internal sealed class RegistryPackageArtifactDownloader(
         IReadOnlyList<RegistryPackageTargetRequest> selectedTargets,
         IReadOnlyList<string> trustedArtifactOrigins,
         CancellationToken cancellationToken,
-        Action<int>? reportBytes = null)
+        Action<int>? reportBytes = null,
+        Action? verifying = null)
     {
         ValidateArtifactInventory(
             item,
@@ -125,6 +134,7 @@ internal sealed class RegistryPackageArtifactDownloader(
                     logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
                         artifact.Size, item.PackageId, ProjectionKey(artifact), Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 });
+            verifying?.Invoke();
             var inspectionStarted = Stopwatch.GetTimestamp();
             var projections = new List<SunderPackageProjectionArchiveValidationResult>(item.Artifacts.Count);
             for (var index = 0; index < item.Artifacts.Count; index++)

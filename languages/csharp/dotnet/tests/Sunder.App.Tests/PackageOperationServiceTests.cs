@@ -11,6 +11,52 @@ namespace Sunder.App.Tests;
 
 public sealed partial class PackageOperationServiceTests
 {
+    [Fact]
+    public async Task PackageRowsProjectTheirOwnProgressUntilAtomicCommit()
+    {
+        using var queue = new BackgroundTaskQueueService(maxParallelism: 1);
+        using var service = CreateService(queue, new FakeRuntimeApiClientFactory(new FakeRuntimeApiClient()),
+            (_, _) => Task.CompletedTask, new NotificationCenterService(Path.Combine(CreateTempDirectory(), "notifications.json")));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = new PackageOperationMetadata(null, PackageOperationKind.UpdateAll, "All packages") { PackageIds = ["one", "two"] };
+        var cohort = PackageInstallationCohort.Enqueue(queue, "Update all packages", operation.ToMetadata(), null, async context =>
+        {
+            started.SetResult();
+            await release.Task.WaitAsync(context.CancellationToken);
+        }, default, () => ValueTask.CompletedTask);
+        var taskId = cohort.PackageJob.TaskId;
+        var progressId = Guid.NewGuid();
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            queue.ReportRegistryProgress(taskId, new(progressId, 50, 200, 0, 2)
+            {
+                Package = new("one", RuntimePackageArtifactPhase.Downloading, 50, 100),
+            });
+            Assert.Equal(25, service.GetActivePackageStoreOperation()!.ProgressPercent);
+            Assert.Equal(50, service.GetActiveOperationForPackage("one")!.ProgressPercent);
+            Assert.Equal("Downloading", service.GetActiveOperationForPackage("one")!.StatusText);
+            Assert.Equal("Queued", service.GetActiveOperationForPackage("two")!.StatusText);
+
+            queue.ReportRegistryProgress(taskId, new(progressId, 170, 200, 0, 2)
+            {
+                Package = new("one", RuntimePackageArtifactPhase.Verifying, 100, 100),
+            });
+            Assert.Equal("Verifying", service.GetActiveOperationForPackage("one")!.StatusText);
+            Assert.True(service.GetActiveOperationForPackage("two")!.CanCancel);
+            queue.ReportRegistryProgress(taskId, new(progressId, 200, 200, 2, 2));
+            Assert.Equal("Installing", service.GetActiveOperationForPackage("two")!.StatusText);
+            queue.ReportRegistryProgress(taskId, new(progressId, 0, 0, 2, 2) { CommitStarted = true });
+            Assert.Equal("Finishing…", service.GetActiveOperationForPackage("one")!.StatusText);
+            Assert.False(service.CancelActiveOperationForPackage("two"));
+            Assert.False(service.GetActivePackageStoreOperation()!.CanCancel);
+        }
+        finally { release.TrySetResult(); }
+        Assert.True((await cohort.Completion.WaitAsync(TimeSpan.FromSeconds(5))).Success);
+        Assert.Null(service.GetActiveOperationForPackage("one"));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

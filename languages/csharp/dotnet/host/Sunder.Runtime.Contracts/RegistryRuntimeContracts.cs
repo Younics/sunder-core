@@ -81,6 +81,8 @@ public sealed record RuntimeRegistryPackageRequest(
     string? ExpectedResolutionFingerprint = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid ProgressId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReviewDependents { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
@@ -103,6 +105,8 @@ public sealed record RuntimeRegistryPackageBatchRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     string? ExpectedResolutionFingerprint = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid ProgressId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludeQueueReview { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -171,6 +175,8 @@ public sealed record RuntimeRegistrySourceAdoptionRequest(
     IReadOnlyList<PackageCapabilityConsent>? CapabilityConsents = null,
     string? ExpectedResolutionFingerprint = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid ProgressId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { get; init; }
 }

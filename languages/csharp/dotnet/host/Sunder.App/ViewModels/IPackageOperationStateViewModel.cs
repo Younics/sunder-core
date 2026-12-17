@@ -30,7 +30,7 @@ internal static class PackageOperationStateProjector
         => snapshot.State switch
         {
             BackgroundTaskState.Queued => string.IsNullOrWhiteSpace(snapshot.StatusText) || snapshot.StatusText == "Queued"
-                ? $"Queued: {snapshot.Title}" : snapshot.StatusText,
+                ? "Queued" : snapshot.StatusText,
             BackgroundTaskState.Running => snapshot.StatusText,
             BackgroundTaskState.Cancelling => "Cancelling...",
             _ => snapshot.StatusText,
