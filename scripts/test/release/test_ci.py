@@ -451,6 +451,36 @@ class CiMetadataTests(unittest.TestCase):
             gh.side_effect = subprocess.CalledProcessError(1, "gh")
             self.assertEqual([], report.collect_jobs())
 
+    def test_report_selection_keeps_carried_successes_and_rejects_stale_or_missing_artifacts(self):
+        origin = dict(id=123, head_sha="a" * 40, head_branch="main", repository_id=23, head_repository_id=23)
+        def artifact(name, identifier):
+            return dict(id=identifier, name="sunder-" + name, workflow_run=origin, expired=False, digest="sha256:" + "b" * 64)
+        carried = artifact("results-selected-component-app-attempt-1", 5)
+        old = artifact("results-selected-official-host-osx-arm64-attempt-1", 6)
+        diagnostic = artifact("diagnostics-selected-official-host-osx-arm64-attempt-2", 7)
+        recovered = artifact("results-selected-official-host-osx-arm64-attempt-2", 8)
+        selected = report.select_reports([carried, old, diagnostic, recovered], origin, 2)
+        self.assertEqual([carried["name"], recovered["name"]], list(selected))
+        self.assertEqual(["5", "8"], [value["id"] for value in selected.values()])
+        for bad in (dict(recovered, expired=True), dict(recovered, workflow_run=dict(origin, head_sha="c" * 40)),
+                    dict(recovered, name=recovered["name"][:-1] + "3")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                report.select_reports([old, bad], origin, 2)
+        with self.assertRaises(ValueError):
+            report.select_reports([old, recovered, recovered], origin, 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, incoming, audit = root / "reports.json", root / "incoming", root / "audit"
+            manifest.write_text(json.dumps(selected))
+            (incoming / carried["name"]).mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "differ from the selected"):
+                report.arrange_reports(manifest, incoming, audit)
+            path = incoming / recovered["name"]
+            path.mkdir()
+            (path / "result.trx").write_text("native result")
+            report.arrange_reports(manifest, incoming, audit)
+            self.assertEqual("native result", (audit / selected[recovered["name"]]["path"] / "result.trx").read_text())
+
     def test_fixture_version_changes_select_current_host_leaf_and_preserve_all_rids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
