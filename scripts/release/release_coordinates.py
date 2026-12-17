@@ -8,6 +8,8 @@ import re
 import subprocess
 from urllib.parse import quote
 
+import read_retry
+
 REPOSITORY = "Younics/sunder-core"
 SDK_WORKFLOW = ".github/workflows/sunder-sdk-release.yml"
 
@@ -82,8 +84,9 @@ def command(*args, cwd=None):
 
 
 def gh(endpoint, binary=False):
-    data = command("gh", "api", "-H", "Accept: application/octet-stream" if binary else "Accept: application/vnd.github+json",
-                   "-H", "X-GitHub-Api-Version: 2022-11-28", f"repos/{REPOSITORY}/{endpoint}")
+    data = read_retry.command(["gh", "api", "-H", "Accept: application/octet-stream" if binary else "Accept: application/vnd.github+json",
+                               "-H", "X-GitHub-Api-Version: 2022-11-28", f"repos/{REPOSITORY}/{endpoint}"],
+                              "GitHub release input", timeout=150 if binary else 45)
     return data if binary else decode(data)
 
 

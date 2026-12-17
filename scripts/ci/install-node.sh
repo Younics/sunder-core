@@ -11,8 +11,10 @@ mkdir -p "$destination"
 temporary="$(mktemp -d)"
 trap 'rm -rf -- "$temporary"' EXIT
 if [[ ! -x "$destination/$name/bin/node" ]]; then
-  curl --fail --location --silent --show-error "https://nodejs.org/dist/v$version/$name.tar.xz" -o "$temporary/$name.tar.xz"
-  curl --fail --location --silent --show-error "https://nodejs.org/dist/v$version/SHASUMS256.txt" -o "$temporary/SHASUMS256.txt"
+  download=(curl --disable --fail --location --silent --show-error --proto '=https' --proto-redir '=https'
+    --connect-timeout 10 --max-time 150 --retry 2 --retry-connrefused --retry-max-time 45)
+  "${download[@]}" "https://nodejs.org/dist/v$version/$name.tar.xz" -o "$temporary/$name.tar.xz"
+  "${download[@]}" "https://nodejs.org/dist/v$version/SHASUMS256.txt" -o "$temporary/SHASUMS256.txt"
   python3 - "$temporary" "$name.tar.xz" <<'PY'
 import hashlib
 from pathlib import Path

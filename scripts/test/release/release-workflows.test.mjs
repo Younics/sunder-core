@@ -60,8 +60,9 @@ function shellBlocks(source) {
   return blocks;
 }
 
-test("one workflow retains publisher identity, valid Bash and pinned actions", async () => {
-  assert.deepEqual((await readdir(directory)).filter(name => /\.ya?ml$/u.test(name)), ["sunder-sdk-release.yml"]);
+test("one publisher retains its identity and uses pinned actions and valid Bash", async () => {
+  assert.deepEqual((await readdir(directory)).filter(name => /\.ya?ml$/u.test(name)).sort(),
+    ["sunder-hosted-retry.yml", "sunder-sdk-release.yml"]);
   assert.match(workflow, /^name: Release\n/u);
   assert.doesNotMatch(workflow, /uses: \.\/\.github\/workflows\/|workflow_call:|schedule:|tags:|dispatches|rerun-failed|--clobber|overwrite:\s*true/u);
   for (const { line, script } of shellBlocks(workflow)) {
@@ -73,6 +74,17 @@ test("one workflow retains publisher identity, valid Bash and pinned actions", a
   }
   assert.match(workflow, /'release-main'/u);
   assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/u);
+});
+
+test("the retry observer runs trusted source without release authority", async () => {
+  const retry = await owned(".github/workflows/sunder-hosted-retry.yml");
+  assert.match(retry, /workflow_run:\s+workflows: \[Release\]\s+types: \[completed\]/u);
+  assert.match(retry, /ref: \$\{\{ github.workflow_sha \}\}/u);
+  assert.match(retry, /actions: write/u);
+  assert.doesNotMatch(retry, /environment:|contents: write|id-token: write|secrets\.|schedule:/u);
+  assert.match(jobs.validation, /name: sunder-test-summary-\$\{\{ github.run_attempt \}\}/u);
+  assert.match(jobs["publish-native"], /artifact-ids: \$\{\{ steps.native-artifacts.outputs.ids \}\}/u);
+  assert.doesNotMatch(jobs["publish-native"], /pattern:/u);
 });
 
 test("selection is toolchain-free and PR checks never receive a write-capable job", () => {

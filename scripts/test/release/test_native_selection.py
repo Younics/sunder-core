@@ -218,15 +218,25 @@ class NativeSelectionTests(unittest.TestCase):
                 store = store_for(component)
                 with patch.object(native, "guard"), patch.object(native.assets, "GitHubRelease", return_value=store), \
                      patch.object(store, "api", return_value=dict(artifacts=[])) as api, \
-                     patch.dict(os.environ, GITHUB_OUTPUT=str(root / "outputs")):
+                     patch.dict(os.environ, GITHUB_OUTPUT=str(root / "outputs"), GITHUB_REPOSITORY_ID="37"):
                     self.assertFalse(native.retained(component, "win-x64", root / native.PLAN))
-                    api.assert_called_with("actions/runs/123/artifacts?per_page=100&page=1")
-                    api.return_value = dict(artifacts=[dict(name=native.artifact_name(component, "win-x64"), expired=False)])
+                    api.assert_called_with("actions/runs/123/artifacts?per_page=20&page=1")
+                    origin = dict(id=123, repository_id=37, head_repository_id=37, head_branch="main", head_sha=SOURCE)
+                    artifact = dict(id=77, name=native.artifact_name(component, "win-x64"), expired=False,
+                                    digest="sha256:" + "a" * 64, workflow_run=origin)
+                    api.return_value = dict(artifacts=[artifact])
                     self.assertTrue(native.retained(component, "win-x64", root / native.PLAN))
-                    api.return_value["artifacts"][0]["expired"] = True
-                    with self.assertRaisesRegex(ValueError, "expired"): native.retained(component, "win-x64", root / native.PLAN)
+                    artifact["expired"] = True
+                    with self.assertRaisesRegex(ValueError, "expired"):
+                        native.retained(component, "win-x64", root / native.PLAN)
+                    artifact["expired"] = False
+                    origin["head_sha"] = OLD
+                    with self.assertRaisesRegex(ValueError, "another producer"):
+                        native.retained(component, "win-x64", root / native.PLAN)
+                    origin["head_sha"] = SOURCE
                     api.return_value["artifacts"] *= 2
-                    with self.assertRaisesRegex(ValueError, "Ambiguous"): native.retained(component, "win-x64", root / native.PLAN)
+                    with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                        native.retained(component, "win-x64", root / native.PLAN)
                     self.assertEqual(["reuse=false", "reuse=true"], (root / "outputs").read_text().splitlines())
 
     def test_native_recovery_downloads_complete_original_bytes_and_rejects_tampering(self):

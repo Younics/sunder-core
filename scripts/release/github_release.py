@@ -9,12 +9,12 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 import release_coordinates as c
+import read_retry
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from metadata import platforms
 import bash_runtime
@@ -90,6 +90,12 @@ class GitHubRelease:
                      f"repos/{self.repository}/{suffix}"]
         if value is not None:
             arguments += ["--input", "-"]
+        if method == "GET":
+            try:
+                data = read_retry.command(arguments, "GitHub release metadata")
+            except subprocess.CalledProcessError as error:
+                raise ValueError(f"GitHub GET failed for {suffix}") from error
+            return c.decode(data)
         result = subprocess.run(arguments, input=c.canonical(value) if value is not None else None,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         c.require(result.returncode == 0, f"GitHub {method} failed for {suffix}")
@@ -146,42 +152,14 @@ class GitHubRelease:
         return self.get(value["id"])
 
     def download(self, item, destination):
-        destination = Path(destination)
-        c.require(destination.parent.is_dir() and not destination.is_symlink(), "Unsafe download destination")
-        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".release-", delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                with tempfile.TemporaryFile() as errors:
-                    process = subprocess.Popen(["gh", "api", "--hostname", "github.com", "-H", "Accept: application/octet-stream",
-                        "-H", "X-GitHub-Api-Version: 2022-11-28",
-                        f"repos/{self.repository}/releases/assets/{c.number(item['id'])}"], stdout=subprocess.PIPE, stderr=errors)
-                    timer = threading.Timer(300, process.kill)
-                    timer.start()
-                    try:
-                        size = 0
-                        while data := process.stdout.read(1024 * 1024):
-                            size += len(data)
-                            c.require(size <= item["size"], "Downloaded asset exceeds its declared size")
-                            stream.write(data)
-                        c.require(process.wait(timeout=10) == 0, "Asset download failed")
-                    finally:
-                        timer.cancel()
-                        if process.poll() is None:
-                            process.kill()
-                        process.wait()
-                        process.stdout.close()
-                stream.flush()
-                c.require(file_identity(temporary) == (item["size"], item["digest"]), "Downloaded bytes do not match asset metadata")
-                if destination.exists():
-                    c.require(file_identity(destination) == file_identity(temporary), "Download would replace different local bytes")
-                else:
-                    # Link gives no-replace publication on the same filesystem.
-                    os.link(temporary, destination)
-            finally:
-                # Windows cannot unlink the still-open NamedTemporaryFile. Keep
-                # verification/publication under its handle, then close for cleanup.
-                stream.close()
-                temporary.unlink(missing_ok=True)
+        route = f"repos/{self.repository}/releases/assets/{c.number(item['id'])}"
+        size = item["size"]
+        c.require(type(size) is int and 0 <= size <= MAX_ASSET and item["digest"].startswith("sha256:"),
+                  "Invalid release asset size or SHA-256")
+        read_retry.verified_download(lambda: [
+            "gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
+            "-H", "Accept: application/octet-stream", "-H", "X-GitHub-Api-Version: 2022-11-28", route,
+        ], destination, size, c.sha(item["digest"][7:]), "GitHub release asset", timeout=300, reuse=True)
 
     def upload(self, release_id, paths):
         files = {asset_name(Path(path).name): Path(path) for path in paths}

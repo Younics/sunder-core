@@ -45,4 +45,8 @@ runs:
       shell: bash
       env:
         NPM_VERSION: ${{ steps.versions.outputs.npm }}
-      run: npm install --global "npm@$NPM_VERSION" --registry=https://registry.npmjs.org
+      run: |
+        if [[ "$(npm --version)" != "$NPM_VERSION" ]]; then
+          npm install --global "npm@$NPM_VERSION" --registry=https://registry.npmjs.org
+        fi
+        test "$(npm --version)" = "$NPM_VERSION"

@@ -215,6 +215,31 @@ class GitHubReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError): store.download(item, path)
             self.assertEqual([path], list(Path(directory).iterdir()))
 
+    def test_asset_transport_retry_discards_the_partial_response(self):
+        class Response:
+            def __init__(self, command, *, stderr, **_):
+                calls.append(command[-1])
+                self.returncode = 1 if len(calls) == 1 else 0
+                self.stdout = io.BytesIO(b"art" if self.returncode else b"artifact")
+                if self.returncode:
+                    stderr.write(b"connection reset by peer")
+
+            def wait(self):
+                return self.returncode
+
+            def poll(self):
+                return self.returncode
+
+        calls = []
+        with tempfile.TemporaryDirectory() as temporary, patch.object(release.subprocess, "Popen", Response), \
+             patch.object(release.read_retry.time, "sleep"):
+            path = Path(temporary) / "asset.zip"
+            store = release.GitHubRelease("Younics/sunder-core", "cli/v1.0.0")
+            store.download(dict(id=1, size=8, digest="sha256:" + hashlib.sha256(b"artifact").hexdigest()), path)
+            self.assertEqual(b"artifact", path.read_bytes())
+            self.assertEqual(["repos/Younics/sunder-core/releases/assets/1"] * 2, calls)
+            self.assertEqual([path], list(Path(temporary).iterdir()))
+
     def test_partial_evidence_retry_preserves_original_bytes_and_invocation(self):
         with tempfile.TemporaryDirectory() as directory, self.invocation():
             root = Path(directory); store = MemoryRelease(); evidence = self.candidate(root, store)

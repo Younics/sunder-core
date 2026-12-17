@@ -122,7 +122,9 @@ class PackageReleaseTests(unittest.TestCase):
         worker = archive("Sunder.Sdk.Worker", "2.0.0", '<dependencies><dependency id="Sunder.Sdk" version="[1.5.0]" /></dependencies>')
         def response(url, **kwargs):
             data = worker if "sunder.sdk.worker" in url else archive("Sunder.Sdk", "1.5.0")
-            value = io.BytesIO(data); value.status = 200
+            value = io.BytesIO(data)
+            value.status = 200
+            value.headers = {"Content-Length": str(len(data))}
             return value
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); candidate = root / "candidate"; candidate.mkdir()

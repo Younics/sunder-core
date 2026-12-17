@@ -30,17 +30,23 @@ async function fixture(t, kind, { version = "1.2.3", history = { present: false,
   printf '%s\\n' "$MOCK_HISTORY"
   exit "\${MOCK_HISTORY_STATUS:-0}"
 fi
+if [[ "$3" == verify-published ]]; then
+  printf 'verify-published\\n' >> "$MOCK_LOG"
+  exit "\${MOCK_READBACK_STATUS:-0}"
+fi
 exec "$REAL_PYTHON" "$@"`);
   await tool("npm", `printf 'npm %s\\n' "$*" >> "$MOCK_LOG"
 case "$1" in
   whoami) exit 0 ;;
   publish)
     [[ "$*" != *' --dry-run '* ]] || exit 0
+    printf '%s\\n' "\${MOCK_PUBLISH_ERROR:-}" >&2
     exit "\${MOCK_PUBLISH_STATUS:-0}" ;;
   *) exit 92 ;;
 esac`);
   await tool("dotnet", `printf 'dotnet %s\\n' "$*" >> "$MOCK_LOG"
 [[ "$1 $2" == 'nuget push' ]] || exit 93
+printf '%s\\n' "\${MOCK_PUBLISH_ERROR:-}" >&2
 exit "\${MOCK_PUBLISH_STATUS:-0}"`);
   for (const name of ["curl", "node", "sleep"]) {
     await tool(name, `printf 'forbidden ${name}\\n' >> "$MOCK_LOG"\nexit 94`);
@@ -88,7 +94,8 @@ test("accepted NuGet uploads finish without waiting for download availability", 
   const result = await fixture(t, "nuget");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.commands.length, 2);
-  assert.match(result.commands[1], /^dotnet nuget push .* --skip-duplicate$/u);
+  assert.match(result.commands[1], /^dotnet nuget push /u);
+  assert.doesNotMatch(result.commands[1], /--skip-duplicate/u);
   assert.match(result.stdout, /Registry accepted/u);
 });
 
@@ -107,8 +114,22 @@ test("published versions skip upload without credentials, including older-source
       history: { present: true, newer: false }, GITHUB_SHA: "b".repeat(40), NODE_AUTH_TOKEN: "", NUGET_API_KEY: "",
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.commands, ["history"]);
-    assert.match(result.stdout, /Skipping already published/u);
+    assert.deepEqual(result.commands, ["history", "verify-published"]);
+    assert.match(result.stdout, /Verified already published/u);
+  }
+});
+
+test("ambiguous publishing failures check the original bytes without a second push", async t => {
+  for (const [kind, failure] of [["npm", "npm error code ECONNRESET"], ["nuget", "409 (Conflict)"]]) {
+    for (const readback of ["0", "43"]) {
+      const result = await fixture(t, kind, {
+        MOCK_PUBLISH_STATUS: "42", MOCK_PUBLISH_ERROR: failure, MOCK_READBACK_STATUS: readback,
+      });
+      assert.equal(result.status, Number(readback), result.stderr);
+      assert.equal(result.commands.at(-1), "verify-published");
+      assert.equal(result.commands.filter(command => command.startsWith("dotnet nuget push")
+        || (command.startsWith("npm publish ") && !command.includes("--dry-run"))).length, 1);
+    }
   }
 });
 

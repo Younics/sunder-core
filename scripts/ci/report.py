@@ -28,7 +28,7 @@ def run_url():
 def collect_jobs():
     # --slurp and --jq cannot be combined. Parse the paginated response here.
     endpoint = (f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-                f"/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
+                f"/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=20")
     try:
         pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint], timeout=60))
         rows = []
