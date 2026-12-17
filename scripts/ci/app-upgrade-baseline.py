@@ -11,18 +11,41 @@ import zipfile
 
 # Public assets from app/v1.2.3, producer 3f384c0bc762bf8247d79a85ec30e73955e54e0a.
 RELEASE = "https://github.com/Younics/sunder-core/releases/download/app/v1.2.3"
+RELEASE_ASSETS = "https://api.github.com/repos/Younics/sunder-core/releases/assets"
 IMAGES = {
-    "osx-arm64": "e42237f75d8d722f67488cea143b5d798a9396af4c9aaa6bad4fdc676dff344d",
-    "osx-x64": "263b81d4b552140286a700b4bbd05e6482dd3a117f0d0f098550b52439a44f71",
-    "linux-arm64": "7f9b754c9ba10509f8d4c6e39761219d21779c0e78324deb3f7a2dbc0d6a0bb2",
-    "linux-x64": "fb9f3c5ee93c8e1148a6aeddb3fcbb26eb22882de85621164389d6ffa308963e",
-    "win-arm64": "18213af7956a325959ff245efb89c88a396e2089d6411cf74758661839aec1ef",
-    "win-x64": "d3814235a3c6a02e20f116e887e25aeec4c683a8ddeb7b7f0bb31e1138c8eebc",
+    "osx-arm64": (825406389, "e42237f75d8d722f67488cea143b5d798a9396af4c9aaa6bad4fdc676dff344d"),
+    "osx-x64": (825402998, "263b81d4b552140286a700b4bbd05e6482dd3a117f0d0f098550b52439a44f71"),
+    "linux-arm64": (825401843, "7f9b754c9ba10509f8d4c6e39761219d21779c0e78324deb3f7a2dbc0d6a0bb2"),
+    "linux-x64": (825404142, "fb9f3c5ee93c8e1148a6aeddb3fcbb26eb22882de85621164389d6ffa308963e"),
+    "win-arm64": (825407135, "18213af7956a325959ff245efb89c88a396e2089d6411cf74758661839aec1ef"),
+    "win-x64": (825408433, "d3814235a3c6a02e20f116e887e25aeec4c683a8ddeb7b7f0bb31e1138c8eebc"),
 }
 
 
+def download_image(image, asset_id):
+    partial = image.with_name(image.name + ".partial")
+    command = ["curl", "--disable", "--fail", "--location", "--silent", "--show-error",
+               "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10",
+               "--retry", "2", "--retry-all-errors", "--retry-max-time", "45", "--max-time", "145",
+               "--max-filesize", str(240 * 1024**2), "--output", str(partial)]
+    try:
+        try:
+            subprocess.run([*command, f"{RELEASE}/{image.name}?download={uuid.uuid4().hex}"],
+                           check=True, timeout=165)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # The API serves the same pinned public asset through a different DNS name.
+            partial.unlink(missing_ok=True)
+            print(f"Release page download failed for {image.name}; trying the GitHub asset API.", file=sys.stderr, flush=True)
+            subprocess.run([*command, "--header", "Accept: application/octet-stream",
+                            f"{RELEASE_ASSETS}/{asset_id}?download={uuid.uuid4().hex}"],
+                           check=True, timeout=165)
+        partial.replace(image)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def prepare(root, rid):
-    expected = IMAGES[rid]
+    asset_id, expected = IMAGES[rid]
     if rid.startswith("win-"):
         name = f"Sunder-1.2.3-app-{rid}-stable-full.nupkg"
     else:
@@ -33,10 +56,7 @@ def prepare(root, rid):
     if cached := os.environ.get("SUNDER_TEST_APP_123_ARCHIVE"):
         shutil.copyfile(cached, image)
     else:
-        subprocess.run(["curl", "--disable", "--fail", "--location", "--silent", "--show-error",
-                        "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--max-time", "180",
-                        "--max-filesize", str(240 * 1024**2), "--output", str(image),
-                        f"{RELEASE}/{name}?download={uuid.uuid4().hex}"], check=True, timeout=360)
+        download_image(image, asset_id)
     with image.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("App 1.2.3 image digest mismatch: " + name)
