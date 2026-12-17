@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
@@ -15,7 +16,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
     TimeProvider timeProvider,
     ILogger<RegistryPackageChangeOrchestrator> logger,
     IHostApplicationLifetime? applicationLifetime = null,
-    PackageRuntimePrerequisiteService? prerequisites = null)
+    PackageRuntimePrerequisiteService? prerequisites = null,
+    RuntimeEventStreamService? events = null)
 {
     private const string StalePreviewMessage =
         "The Registry package plan changed after it was previewed. Review the current plan and retry; no package changes were applied.";
@@ -320,7 +322,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             request.DryRun,
             request.CapabilityConsents,
             cancellationToken,
-            installed);
+            installed, request.ProgressId);
         return AddContext(result, warnings, skipped);
     }
 
@@ -415,8 +417,10 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         bool dryRun,
         IReadOnlyList<PackageCapabilityConsent>? providedCapabilityConsents,
         CancellationToken cancellationToken,
-        IReadOnlyList<InstalledPackageRecord>? updateCatalog = null)
+        IReadOnlyList<InstalledPackageRecord>? updateCatalog = null,
+        Guid progressId = default)
     {
+        var started = Stopwatch.GetTimestamp();
         var resolved = new List<ResolvedPackageExecution>(executions.Count);
         IReadOnlyDictionary<string, InstalledPackageRecord> installed =
             new Dictionary<string, InstalledPackageRecord>(StringComparer.OrdinalIgnoreCase);
@@ -605,7 +609,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             });
         }
 
-        var uploadIds = new List<string>();
+        ContentUploadDescriptor[] uploads = [];
         var uploadMetadataById = new Dictionary<string, RegistryPackageUploadMetadata>(StringComparer.Ordinal);
         string? stageId = null;
         var artifactsPrepared = false;
@@ -637,6 +641,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 return ToResult(Failed("A runtime binding changed during installation. Review the selected runtimes again.",
                     RuntimeRegistryErrorCode.StalePlan, planWarnings, planItems: planItems));
             var mutations = new List<PackageStoreMutationRequest>(planItems.Count);
+            var acquisitions = new List<RegistryArtifactAcquisition>(planItems.Count);
             foreach (var resolution in resolved)
             {
                 var selectedTargets = RuntimeRegistryContractMapper.ToRegistry(
@@ -647,7 +652,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 foreach (var item in resolution.Plan.Items)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!exactBindingsByPackageId.TryGetValue(item.PackageId, out var exactBindings))
+                    if (!exactBindingsByPackageId.ContainsKey(item.PackageId))
                     {
                         throw new InvalidDataException(
                             $"Registry plan did not prepare exact execution-runtime bindings for package '{item.PackageId}'.");
@@ -665,13 +670,19 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                             $"Registry action '{item.ActionKind}' for package '{item.PackageId}' is not supported by package transactions.");
                     }
 
-                    var upload = await artifactDownloader.DownloadAsync(
-                        resolution.Origin,
-                        item,
-                        selectedTargets,
-                        resolution.Plan.TrustedArtifactOrigins,
-                        cancellationToken);
-                    uploadIds.Add(upload.UploadId);
+                    acquisitions.Add(new(resolution.Origin, item, selectedTargets, resolution.Plan.TrustedArtifactOrigins));
+                }
+            }
+            logger.LogInformation("Resolved and bound {Count} Registry package changes in {ElapsedMs} ms",
+                acquisitions.Count, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            uploads = await artifactDownloader.DownloadBatchAsync(acquisitions, progressId, events, cancellationToken);
+            var nextUpload = 0;
+            foreach (var resolution in resolved)
+            {
+                foreach (var item in resolution.Plan.Items)
+                {
+                    if (item.ActionKind == RegistryPackageActionKinds.Keep) continue;
+                    var upload = uploads[nextUpload++];
                     uploadMetadataById.Add(
                         upload.UploadId,
                         new RegistryPackageUploadMetadata(
@@ -681,7 +692,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                                 ProjectionFingerprint = PackageRuntimePrerequisiteService.ProjectionFingerprint(item),
                             },
                             item.Artifacts[0].ManifestSha256,
-                            exactBindings)
+                            exactBindingsByPackageId[item.PackageId])
                         {
                             ResolutionPolicy = resolution.Plan.ResolutionPolicy,
                             AcquiredTargets = item.Artifacts.Where(artifact => artifact.Rid is not null)
@@ -722,12 +733,14 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 });
             }
 
+            var stageStarted = Stopwatch.GetTimestamp();
             var stage = await installedPackages.StageRegistryAsync(
                 new PackageStoreStageRequest(mutations),
                 uploadMetadataById,
                 expectedCatalog,
                 cancellationToken, metadata);
             stageId = stage.StageId;
+            logger.LogInformation("Registry staging took {ElapsedMs} ms", Stopwatch.GetElapsedTime(stageStarted).TotalMilliseconds);
             if (!stage.Success || stageId is null)
             {
                 if (stageId is not null)
@@ -750,11 +763,14 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                     planItems) { RuntimePrerequisites = stage.OperationResult.RuntimePrerequisites });
             }
 
+            var commitStarted = Stopwatch.GetTimestamp();
             var commit = await installedPackages.CommitRegistryStageAsync(
                 stageId,
                 (_, token) => ReconfirmResolutionAuthorityAsync(resolved, token),
                 cancellationToken);
             stageId = null;
+            logger.LogInformation("Registry commit took {ElapsedMs} ms; total transaction {TotalMs} ms",
+                Stopwatch.GetElapsedTime(commitStarted).TotalMilliseconds, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             if (!commit.Success && commit.RuntimeSessionReconciliationPending)
             {
                 applicationLifetime?.StopApplication();
@@ -833,9 +849,9 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         }
         finally
         {
-            foreach (var uploadId in uploadIds)
+            foreach (var upload in uploads)
             {
-                transferStore.DiscardUpload(uploadId);
+                transferStore.DiscardUpload(upload.UploadId);
             }
         }
     }

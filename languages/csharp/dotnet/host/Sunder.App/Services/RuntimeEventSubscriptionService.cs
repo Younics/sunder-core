@@ -55,6 +55,7 @@ public sealed class RuntimeEventSubscriptionService(
     private int _disposed;
 
     public event Action? ExecutionRuntimesChanged;
+    internal event Action<RuntimePackageDownloadProgress>? DownloadProgress;
 
     private void NotifyExecutionRuntimesChanged()
     {
@@ -961,6 +962,12 @@ public sealed class RuntimeEventSubscriptionService(
                         break;
                     }
                     sequenceId = runtimeEvent.SequenceId;
+                    if (runtimeEvent is { Kind: RuntimeEventKind.PackageDownloadProgress, DownloadProgress: { } progress })
+                    {
+                        try { DownloadProgress?.Invoke(progress); }
+                        catch (Exception error) { AppSessionLog.WriteError("Package progress notification failed.", error); }
+                        continue;
+                    }
                     if (runtimeEvent.Kind is RuntimeEventKind.ExecutionRuntimesChanged
                         or RuntimeEventKind.Snapshot or RuntimeEventKind.SessionGenerationChanged
                         or RuntimeEventKind.BootstrapStateChanged or RuntimeEventKind.SnapshotDiagnosticsChanged)

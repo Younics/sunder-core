@@ -10,6 +10,7 @@ internal sealed record RegistryInstallationPreview(
     IReadOnlyList<RuntimeRegistryPackagePlanExpectation> ExpectedPlans)
 {
     public RuntimeRegistryResolveInstallPlanResponse? ConfirmationPlan { get; init; }
+    public Guid ProgressId { get; init; }
 }
 
 internal sealed class RegistryReviewRequiredException(RegistryInstallationPreview current, IReadOnlyList<string> changes)
@@ -25,7 +26,8 @@ internal sealed class PreparedRegistryPackageInstallation(
     Func<RegistryInstallationPreview?, CancellationToken, Task<RegistryInstallationPreview>> preview,
     Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
     IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false,
-    Action<RegistryInstallationPreview>? validateSelection = null)
+    Action<RegistryInstallationPreview>? validateSelection = null,
+    RuntimeEventSubscriptionService? events = null)
 {
     private readonly PackageInstallationApproval _runtimes = new(approved.Runtimes);
     public bool NeedsRuntimeInstallation => _runtimes.NeedsRuntimeInstallation;
@@ -33,7 +35,7 @@ internal sealed class PreparedRegistryPackageInstallation(
         .Select(item => item.PackageId).Distinct(StringComparer.Ordinal).ToArray();
 
     public PreparedRegistryPackageInstallation WithApproval(RegistryInstallationPreview reviewed)
-        => new(client, reviewed, preview, apply, requestedPackages, requireReviewedPlan, validateSelection);
+        => new(client, reviewed, preview, apply, requestedPackages, requireReviewedPlan, validateSelection, events);
 
     private async Task<RegistryInstallationPreview> RefreshAsync(CancellationToken token)
     {
@@ -74,12 +76,38 @@ internal sealed class PreparedRegistryPackageInstallation(
             _runtimes.Validate(current.Runtimes, requireReady: true);
             context.ReportIndeterminate(current.Plan.Items.Any(item => item.ActionKind != RegistryPackageActionKinds.Keep)
                 ? "Applying the approved package changes…" : "Checking installed packages…");
-            var result = await apply(current, new(current.Runtimes.SourceFingerprint, current.Runtimes.Rid), context.CancellationToken).ConfigureAwait(false);
+            var result = await ApplyWithProgressAsync(current, context).ConfigureAwait(false);
             if (result.Success) return result;
             // Only an explicit pre-commit rejection can be retried, never an uncertain delivery.
             if (attempt != 0 || approved.Plan.QueueReview is null || result.ErrorCode != RuntimeRegistryErrorCode.StalePlan
                 || result.RuntimeSessionApplied || result.RequiresAppRestart || result.CommittedStamp is not null || result.ImpactedPackageIds.Count != 0)
                 throw new InvalidOperationException(result.Errors.FirstOrDefault() ?? result.Message);
+        }
+    }
+
+    private async Task<RuntimeRegistryPackageChangeResult> ApplyWithProgressAsync(
+        RegistryInstallationPreview current, BackgroundTaskContext context)
+    {
+        var id = events is null ? Guid.Empty : Guid.NewGuid();
+        void Report(RuntimePackageDownloadProgress progress)
+        {
+            if (progress.ProgressId != id || progress.TotalBytes <= 0) return;
+            if (progress.PreparedPackages == progress.TotalPackages)
+                context.ReportIndeterminate($"Installing {progress.TotalPackages} package(s)…");
+            else
+                context.ReportProgress(Math.Clamp(100d * progress.ReceivedBytes / progress.TotalBytes, 0, 100),
+                    $"Downloaded {progress.ReceivedBytes / 1e6:F1} of {progress.TotalBytes / 1e6:F1} MB · "
+                    + $"{progress.PreparedPackages} of {progress.TotalPackages} packages ready");
+        }
+        if (events is not null) events.DownloadProgress += Report;
+        try
+        {
+            return await apply(current with { ProgressId = id }, new(current.Runtimes.SourceFingerprint, current.Runtimes.Rid),
+                context.CancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (events is not null) events.DownloadProgress -= Report;
         }
     }
 }

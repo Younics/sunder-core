@@ -13,7 +13,11 @@ public enum RuntimeEventKind
     PackageRecoverySucceeded = 8,
     PackageRecoverySuspended = 9,
     ExecutionRuntimesChanged = 10,
+    PackageDownloadProgress = 11,
 }
+
+public sealed record RuntimePackageDownloadProgress(
+    Guid ProgressId, long ReceivedBytes, long TotalBytes, int PreparedPackages, int TotalPackages);
 
 public enum RuntimeOperationPhase
 {
@@ -38,6 +42,8 @@ public sealed record RuntimeEventDescriptor(
     string? Message = null)
 {
     public IReadOnlyList<string> PackageIds { get; } = RuntimeContractCollections.Freeze(PackageIds);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimePackageDownloadProgress? DownloadProgress { get; init; }
 }
 
 public sealed record RuntimeEventSnapshot(

@@ -88,7 +88,7 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             error => _notificationCenter.PublishAsync("sunder.app", "Sunder",
                 new Sunder.Sdk.Notifications.PackageNotificationRequest("Installation failed", error.Message,
                     Sunder.Sdk.Notifications.PackageNotificationDisplayMode.ToastAndTray,
-                    Sunder.Sdk.Notifications.PackageNotificationSeverity.Error)).AsTask());
+                    Sunder.Sdk.Notifications.PackageNotificationSeverity.Error)).AsTask(), runtimeEventSubscription);
         _packageOperationService = new PackageOperationService(
             _backgroundTaskQueue,
             _runtimeApiClientFactory,
