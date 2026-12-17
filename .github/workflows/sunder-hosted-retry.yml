@@ -1,0 +1,36 @@
+name: Retry unavailable Core runners
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: retry-hosted-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.repository == 'Younics/sunder-core'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["pull_request","push","workflow_dispatch"]'), github.event.workflow_run.event)
+      && contains(fromJSON('["failure","cancelled","startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Retry isolated hosted runner acquisition failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUN: ${{ github.event.workflow_run.id }}
+          FAILED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 -B scripts/release/retry_hosted_run.py "$FAILED_RUN" "$FAILED_ATTEMPT"

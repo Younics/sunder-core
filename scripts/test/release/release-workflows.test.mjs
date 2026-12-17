@@ -60,8 +60,9 @@ function shellBlocks(source) {
   return blocks;
 }
 
-test("one workflow retains publisher identity, valid Bash and pinned actions", async () => {
-  assert.deepEqual((await readdir(directory)).filter(name => /\.ya?ml$/u.test(name)), ["sunder-sdk-release.yml"]);
+test("one publisher retains its identity and uses pinned actions and valid Bash", async () => {
+  assert.deepEqual((await readdir(directory)).filter(name => /\.ya?ml$/u.test(name)).sort(),
+    ["sunder-hosted-retry.yml", "sunder-sdk-release.yml"]);
   assert.match(workflow, /^name: Release\n/u);
   assert.doesNotMatch(workflow, /uses: \.\/\.github\/workflows\/|workflow_call:|schedule:|tags:|dispatches|rerun-failed|--clobber|overwrite:\s*true/u);
   for (const { line, script } of shellBlocks(workflow)) {
@@ -73,6 +74,22 @@ test("one workflow retains publisher identity, valid Bash and pinned actions", a
   }
   assert.match(workflow, /'release-main'/u);
   assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/u);
+});
+
+test("the retry observer runs trusted source without release authority", async () => {
+  const retry = await owned(".github/workflows/sunder-hosted-retry.yml");
+  assert.match(retry, /workflow_run:\s+workflows: \[Release\]\s+types: \[completed\]/u);
+  assert.match(retry, /ref: \$\{\{ github.workflow_sha \}\}/u);
+  assert.match(retry, /actions: write/u);
+  assert.doesNotMatch(retry, /environment:|contents: write|id-token: write|secrets\.|schedule:/u);
+  assert.match(jobs.validation, /name: sunder-test-summary-\$\{\{ github.run_attempt \}\}/u);
+  assert.match(jobs.validation, /artifact-ids: \$\{\{ steps.report-artifacts.outputs.ids \}\}/u);
+  assert.match(jobs.validation, /report\.py arrange-reports/u);
+  for (const name of ["components", "platform", "native-consumers", "package-consumers"]) {
+    assert.match(jobs[name], /name: sunder-\$\{\{ job\.status == 'success' && 'results' \|\| 'diagnostics' \}\}-selected-[^\n]+-attempt-\$\{\{ github.run_attempt \}\}/u);
+  }
+  assert.match(jobs["publish-native"], /artifact-ids: \$\{\{ steps.native-artifacts.outputs.ids \}\}/u);
+  assert.doesNotMatch(jobs["publish-native"], /pattern:/u);
 });
 
 test("selection is toolchain-free and PR checks never receive a write-capable job", () => {
@@ -218,7 +235,7 @@ test("native validation preserves all partitions, vendor runtimes and the six-ru
   assert.match(jobs.platform, /owned-test-process.test.mjs/u);
   const keystore = workflowStep(jobs.platform, "Install Linux Secret Service prerequisites");
   assert.match(keystore, /runner.os == 'Linux' && matrix.scope == 'host' && matrix.partition == 'main'/u);
-  assert.match(keystore, /apt-get install --yes dbus gnome-keyring libsecret-tools libglib2.0-bin/u);
+  assert.match(keystore, /apt-get -o Acquire::Retries=2 install --yes dbus gnome-keyring libsecret-tools libglib2.0-bin/u);
   assert.ok(jobs.platform.indexOf(keystore) < jobs.platform.indexOf("Build and test selected native component"));
   const browser = workflowStep(jobs.platform, "Install Linux App browser prerequisites");
   assert.match(browser, /runner.os == 'Linux' && matrix.scope == 'app' && matrix.partition == 'main'/u);
@@ -228,7 +245,10 @@ test("native validation preserves all partitions, vendor runtimes and the six-ru
   const smoke = await owned("scripts/test/release/smoke-app-packaging.sh");
   assert.match(smoke, /--strict-release/u);
   assert.match(smoke, /create-sunder-dmg.sh/u);
-  assert.doesNotMatch(jobs.platform + jobs["native-consumers"], /continue-on-error|--allow-missing|--allow-empty/u);
+  const diagnostics = workflowStep(jobs.platform, "Retain process preflight diagnostics");
+  assert.match(diagnostics, /continue-on-error: true/u);
+  assert.doesNotMatch(jobs.platform.replace(diagnostics, "") + jobs["native-consumers"],
+    /continue-on-error|--allow-missing|--allow-empty/u);
 });
 
 test("native packaging reserves its original run and retries reuse its verified platform bytes", () => {

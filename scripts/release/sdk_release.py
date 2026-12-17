@@ -3,6 +3,7 @@
 import argparse
 from contextlib import nullcontext
 import hashlib
+from http.client import IncompleteRead
 import importlib.util
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.error import HTTPError
@@ -20,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 sys.dont_write_bytecode = True
 import github_release as assets
 import package_metadata as metadata
+import read_retry
 import release_coordinates as c
 import bash_runtime
 
@@ -36,12 +39,14 @@ class NoRedirect(HTTPRedirectHandler):
 def registry_json(url):
     """A 404 means absent; service/authentication failures are not absence."""
     c.require(url.startswith(("https://api.nuget.org/", "https://registry.npmjs.org/")), "Unexpected registry")
-    try:
+    def fetch():
         with build_opener(NoRedirect).open(Request(url, headers={"Accept": "application/json"}), timeout=30) as response:
             c.require(response.status == 200, "Registry lookup did not return HTTP 200")
             raw = response.read(8 * 1024 * 1024 + 1)
             c.require(len(raw) <= 8 * 1024 * 1024, "Oversized registry response")
             return c.decode(raw)
+    try:
+        return read_retry.read(fetch, "Public package registry metadata")
     except HTTPError as error:
         code = error.code
         error.close()
@@ -316,19 +321,56 @@ def download_dependency(row, directory):
         c.require(document and document["name"] == row["name"] and document["version"] == row["version"], "Missing published dependency: " + row["name"])
         url, integrity = document["dist"]["tarball"], document["dist"]["integrity"]
         c.require(url.startswith("https://registry.npmjs.org/"), "Unexpected npm download origin")
-    digest = hashlib.sha512()
-    with build_opener(NoRedirect).open(url, timeout=120) as response, (directory / row["archive"]).open("xb") as output:
-        c.require(response.status == 200, "Dependency download did not return HTTP 200")
-        size = 0
-        while data := response.read(1024 * 1024):
-            size += len(data)
-            c.require(size <= assets.MAX_ASSET, "Oversized published dependency")
-            digest.update(data)
-            output.write(data)
-        c.require(size > 0, "Empty published dependency")
-    if integrity:
-        import base64
-        c.require(integrity == "sha512-" + base64.b64encode(digest.digest()).decode(), "Published npm dependency integrity differs")
+    def fetch():
+        with tempfile.TemporaryDirectory(prefix=".dependency-", dir=directory) as temporary:
+            candidate = Path(temporary) / row["archive"]
+            digest = hashlib.sha512()
+            with build_opener(NoRedirect).open(url, timeout=45) as response, candidate.open("xb") as output:
+                c.require(response.status == 200, "Dependency download did not return HTTP 200")
+                content_length = response.headers.get("Content-Length")
+                declared = int(content_length) if content_length is not None else None
+                c.require(declared is None or 0 < declared <= assets.MAX_ASSET, "Invalid published dependency size")
+                size = 0
+                while data := response.read(1024 * 1024):
+                    size += len(data)
+                    c.require(size <= assets.MAX_ASSET, "Oversized published dependency")
+                    digest.update(data)
+                    output.write(data)
+                if declared is not None and size < declared:
+                    raise IncompleteRead(b"", declared - size)
+                c.require(declared is None or size == declared, "Unexpected published dependency size")
+                c.require(size > 0, "Empty published dependency")
+            if integrity:
+                import base64
+                c.require(integrity == "sha512-" + base64.b64encode(digest.digest()).decode(),
+                          "Published npm dependency integrity differs")
+            os.link(candidate, directory / row["archive"])
+
+    read_retry.read(fetch, "Published package dependency")
+
+
+def verify_published(kind, name, version, archive):
+    """Reconcile a duplicate or ambiguous publish against the exact tested package."""
+    archive_name = metadata.archive_name(kind, name, version)
+    c.require(archive.name == archive_name, "Unexpected tested package archive name")
+    identity = assets.file_identity(archive)
+    for delay in (0, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        if package_history(kind, name, version)["present"]:
+            break
+    else:
+        raise ValueError(f"The registry has not confirmed {name}@{version}; retain the original tested package")
+    with tempfile.TemporaryDirectory(prefix="sunder-publication-") as temporary:
+        directory = Path(temporary)
+        download_dependency(dict(kind=kind, name=name, version=version, archive=archive_name), directory)
+        published = directory / archive_name
+        if kind == "nuget":
+            subprocess.run(bash_runtime.command(ROOT / "scripts/release/verify-nuget-package.sh", archive, published),
+                           check=True)
+        else:
+            c.require(assets.file_identity(published) == identity, "Published npm archive differs from the tested bytes")
+    c.require(assets.file_identity(archive) == identity, "Tested upload input changed during verification")
 
 
 def release_directory(directory, row):
@@ -471,10 +513,12 @@ def summary(plan, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("metadata", "history", "select", "pack", "feed", "stage", "download", "npm", "nuget", "finalize", "summary"))
+    parser.add_argument("action", choices=("metadata", "history", "verify-published", "select", "pack", "feed", "stage",
+                                           "download", "npm", "nuget", "finalize", "summary"))
     parser.add_argument("--name")
     parser.add_argument("--version")
     parser.add_argument("--kind", choices=("nuget", "npm"))
+    parser.add_argument("--archive", type=Path)
     parser.add_argument("--plan", type=Path, default=ROOT / "artifacts" / PLAN)
     parser.add_argument("--directory", type=Path, default=ROOT / "artifacts/packages")
     parser.add_argument("--candidate", type=Path, default=ROOT / "artifacts/packages")
@@ -485,6 +529,10 @@ def main():
     if args.action == "history":
         c.require(args.name and args.version and args.kind, "Package history needs kind/name/version")
         print(json.dumps(package_history(args.kind, args.name, args.version)))
+        return
+    if args.action == "verify-published":
+        c.require(args.name and args.version and args.kind and args.archive, "Publication readback needs an exact tested package")
+        verify_published(args.kind, args.name, args.version, args.archive)
         return
     if args.action == "metadata":
         print(json.dumps(metadata.packages(ROOT, evaluate=True)))

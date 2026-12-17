@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -208,26 +209,51 @@ def artifact_name(component, rid):
     return {"app": "sunder-app-release-", "cli": "sunder-cli-", "host": "sunder-runtime-host-"}[component] + rid
 
 
+def platform_artifacts(plan, rids):
+    store = assets.GitHubRelease(c.REPOSITORY, plan["tag"])
+    expected = {artifact_name(plan["component"], rid): rid for rid in rids}
+    found = {}
+    repository = int(c.number(os.environ["GITHUB_REPOSITORY_ID"]))
+    origin = dict(id=int(plan["runId"]), repository_id=repository, head_repository_id=repository,
+                  head_branch="main", head_sha=plan["artifactSourceCommit"])
+    for page in range(1, 101):
+        rows = store.api(f"actions/runs/{plan['runId']}/artifacts?per_page=20&page={page}")["artifacts"]
+        c.require(type(rows) is list and len(rows) <= 20, "Invalid native artifact inventory")
+        for row in rows:
+            rid = expected.get(row["name"])
+            if rid is None:
+                continue
+            artifact = c.number(row["id"])
+            c.require(rid not in found and artifact not in found.values(), "Ambiguous retained native platform artifact")
+            c.require(row["expired"] is False, "Retained native platform artifact expired; cannot replace original bytes")
+            c.require(all(row["workflow_run"].get(key) == value for key, value in origin.items())
+                      and re.fullmatch(r"sha256:[0-9a-f]{64}", row.get("digest") or ""),
+                      "Native artifact has another producer or no digest")
+            found[rid] = artifact
+        if len(rows) < 20:
+            return found
+    raise ValueError("Native artifact pagination limit exceeded")
+
+
 def retained(component, rid, plan_path):
     plan = read_plan(plan_path)
     c.require(plan["component"] == component, "Foreign platform reservation")
     guard(plan)
-    store = assets.GitHubRelease(c.REPOSITORY, plan["tag"])
-    name = artifact_name(component, rid)
-    matches = []
-    for page in range(1, 101):
-        rows = store.api(f"actions/runs/{plan['runId']}/artifacts?per_page=100&page={page}")["artifacts"]
-        matches.extend(row for row in rows if row["name"] == name)
-        if len(rows) < 100:
-            break
-    else:
-        raise ValueError("Native artifact pagination limit exceeded")
-    c.require(len(matches) <= 1, "Ambiguous retained native platform artifact")
-    c.require(not matches or not matches[0]["expired"], "Retained native platform artifact expired; cannot replace original bytes")
+    found = platform_artifacts(plan, [rid])
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
-            stream.write(f"reuse={str(bool(matches)).lower()}\n")
-    return bool(matches)
+            stream.write(f"reuse={str(bool(found)).lower()}\n")
+    return bool(found)
+
+
+def select_artifacts(component, directory):
+    plan = read_plan(directory / PLAN)
+    c.require(plan["component"] == component, "Foreign platform reservation")
+    guard(plan)
+    found = platform_artifacts(plan, assets.RIDS)
+    c.require(found.keys() == set(assets.RIDS), "Native release requires six exact platform artifacts from its original run")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        stream.write("ids=" + ",".join(found[rid] for rid in assets.RIDS) + "\n")
 
 
 def download(component, directory):
@@ -251,7 +277,7 @@ def download(component, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("reserve", "retained", "check", "download", "check-bundled-host"))
+    parser.add_argument("action", choices=("reserve", "retained", "select-artifacts", "check", "download", "check-bundled-host"))
     parser.add_argument("component", choices=tuple(PROJECTS), nargs="?")
     parser.add_argument("--rid", choices=assets.RIDS)
     parser.add_argument("--directory", type=Path)
@@ -271,6 +297,7 @@ def main():
     if args.action == "reserve": reserve(args.component, directory)
     elif args.action == "download": download(args.component, directory)
     elif args.action == "retained": retained(args.component, args.rid, directory / PLAN)
+    elif args.action == "select-artifacts": select_artifacts(args.component, directory)
     else:
         plan = read_plan(directory / PLAN)
         c.require(plan["component"] == args.component, "Foreign native reservation")

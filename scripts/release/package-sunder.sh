@@ -610,10 +610,29 @@ case "$runtime" in
       echo "The Sunder DMG is not signed by the expected Apple team." >&2
       exit 1
     fi
-    xcrun notarytool submit "$dmg_path" \
-      --keychain-profile "$mac_notary_profile" \
-      --keychain "$mac_keychain" \
-      --wait
+    notary_credentials=(--keychain-profile "$mac_notary_profile" --keychain "$mac_keychain")
+    notary_response="$(xcrun notarytool submit "$dmg_path" "${notary_credentials[@]}" --output-format json)"
+    notary_id="$(jq -er '.id | select(test("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))' <<< "$notary_response")"
+    printf 'Waiting for DMG notarization submission %s.\n' "$notary_id"
+    notary_status=""
+    for notary_wait in 15m 10m; do
+      notary_response="$dmg_work_root/notary-status.json"
+      notary_errors="$dmg_work_root/notary-errors.txt"
+      if xcrun notarytool wait "$notary_id" "${notary_credentials[@]}" --timeout "$notary_wait" \
+          --output-format json >"$notary_response" 2>"$notary_errors"; then
+        notary_status="$(jq -er --arg id "$notary_id" 'select(.id == $id) | .status' "$notary_response")"
+        [[ "$notary_status" == "In Progress" ]] || break
+      else
+        cat "$notary_errors" >&2
+        if ! grep -Eiq 'timed out|timeout|network connection was lost|could not connect|temporarily unavailable|HTTP[^0-9]*50[0234]' "$notary_errors"; then
+          exit 1
+        fi
+      fi
+    done
+    if [[ "$notary_status" != Accepted ]]; then
+      printf 'DMG notarization submission %s is %s; acceptance is required.\n' "$notary_id" "${notary_status:-unconfirmed}" >&2
+      exit 1
+    fi
     xcrun stapler staple "$dmg_path"
     xcrun stapler validate "$dmg_path"
     spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg_path"

@@ -254,7 +254,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-results-selected-component-${{ matrix.scope }}
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
           if-no-files-found: error
           retention-days: 14
@@ -262,7 +262,7 @@ jobs:
         if: always()
         env:
           SUNDER_CI_STEPS: ${{ toJSON(steps) }}
-          CI_REPORT_ARTIFACT: sunder-results-selected-component-${{ matrix.scope }}
+          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory "artifacts/test-results/$CI_COMPONENT"
 
   platform:
@@ -297,9 +297,10 @@ jobs:
           node-process-preflight scripts/test-oracles/owned-test-process.test.mjs
       - name: Retain process preflight diagnostics
         if: always() && steps.process_preflight.outcome != 'skipped' && steps.process_preflight.outcome != ''
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-process-preflight-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}
+          name: sunder-process-preflight-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}-attempt-${{ github.run_attempt }}
           path: artifacts/process-preflight
           if-no-files-found: error
           retention-days: 14
@@ -309,13 +310,13 @@ jobs:
       - name: Install Linux Secret Service prerequisites
         if: runner.os == 'Linux' && matrix.scope == 'host' && matrix.partition == 'main'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes dbus gnome-keyring libsecret-tools libglib2.0-bin
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install --yes dbus gnome-keyring libsecret-tools libglib2.0-bin
       - name: Install Linux App browser prerequisites
         if: runner.os == 'Linux' && matrix.scope == 'app' && matrix.partition == 'main'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes dbus xvfb xauth libgtk-3-0 libwebkit2gtk-4.1-0 libsoup-3.0-0 fonts-dejavu-core
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install --yes dbus xvfb xauth libgtk-3-0 libwebkit2gtk-4.1-0 libsoup-3.0-0 fonts-dejavu-core
       - name: Build and test selected native component
         id: platform_tests
         shell: bash
@@ -324,7 +325,7 @@ jobs:
         if: always() && steps.platform_tests.outcome != 'skipped' && steps.platform_tests.outcome != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-results-selected-platform-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-platform-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
           if-no-files-found: error
           retention-days: 14
@@ -333,7 +334,7 @@ jobs:
         shell: bash
         env:
           SUNDER_CI_STEPS: ${{ toJSON(steps) }}
-          CI_REPORT_ARTIFACT: sunder-results-selected-platform-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}
+          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-platform-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory "artifacts/test-results/$CI_COMPONENT"
 
   native-consumers:
@@ -363,8 +364,8 @@ jobs:
       - name: Install Linux packaging prerequisites
         if: matrix.task == 'packaging' && runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes squashfs-tools
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install --yes squashfs-tools
       - name: Install Velopack CLI
         if: matrix.task == 'packaging' && runner.os == 'Linux'
         shell: pwsh
@@ -383,7 +384,7 @@ jobs:
         if: always() && (steps.official_tests.outcome == 'success' || steps.official_tests.outcome == 'failure' || steps.official_tests.outcome == 'cancelled' || steps.packaging.outcome == 'success' || steps.packaging.outcome == 'failure' || steps.packaging.outcome == 'cancelled')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-results-selected-${{ matrix.task }}-${{ matrix.scope }}-${{ matrix.rid }}
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-${{ matrix.task }}-${{ matrix.scope }}-${{ matrix.rid }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
           if-no-files-found: error
           retention-days: 14
@@ -392,7 +393,7 @@ jobs:
         shell: bash
         env:
           SUNDER_CI_STEPS: ${{ toJSON(steps) }}
-          CI_REPORT_ARTIFACT: sunder-results-selected-${{ matrix.task }}-${{ matrix.scope }}-${{ matrix.rid }}
+          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-${{ matrix.task }}-${{ matrix.scope }}-${{ matrix.rid }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory "artifacts/test-results/$CI_COMPONENT"
 
   package-consumers:
@@ -459,7 +460,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-results-selected-consumers-${{ matrix.scenario }}
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-consumers-${{ matrix.scenario }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/sdk
           if-no-files-found: error
           retention-days: 14
@@ -467,7 +468,7 @@ jobs:
         if: always()
         env:
           SUNDER_CI_STEPS: ${{ toJSON(steps) }}
-          CI_REPORT_ARTIFACT: sunder-results-selected-consumers-${{ matrix.scenario }}
+          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-consumers-${{ matrix.scenario }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory artifacts/test-results/sdk
 
   validation:
@@ -490,11 +491,21 @@ jobs:
         with:
           name: core-release-selection
           path: artifacts
+      - name: Select successful reports across attempts
+        id: report-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/ci/report.py select-reports --output "$RUNNER_TEMP/core-test-artifacts.json"
       - name: Download selected test reports
+        if: steps.report-artifacts.outputs.ids != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: sunder-results-selected-*
-          path: artifacts/ci-results/selected
+          artifact-ids: ${{ steps.report-artifacts.outputs.ids }}
+          path: artifacts/ci-results/downloaded
+      - name: Materialize the selected report inventory
+        run: >-
+          python3 -B scripts/ci/report.py arrange-reports --manifest "$RUNNER_TEMP/core-test-artifacts.json"
+          --directory artifacts/ci-results/downloaded --output artifacts/ci-results/selected
       - name: Link test jobs
         if: always()
         env:
@@ -507,9 +518,10 @@ jobs:
         run: node scripts/test-oracles/summarize-core-test-results.mjs artifacts/ci-results/selected --selection artifacts/validation-selection.json --aggregate --component-layout --github-summary
       - name: Retain test summary
         if: always()
+        continue-on-error: true # Audit already verified the required job reports.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sunder-test-summary
+          name: sunder-test-summary-${{ github.run_attempt }}
           path: artifacts/ci-results/selected/core-test-summary.json
           if-no-files-found: error
 
@@ -745,6 +757,7 @@ jobs:
     environment: sunder-github-release-promotion
     permissions:
       contents: write
+      actions: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select.outputs.native_matrix) }}
@@ -771,18 +784,24 @@ jobs:
         if: matrix.action == 'build' && matrix.component == 'app'
         shell: pwsh
         run: ./scripts/release/install-velopack.ps1
-      - name: Download verified platform artifacts
-        if: matrix.action == 'build'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: ${{ matrix.component == 'app' && 'sunder-app-release-*' || matrix.component == 'cli' && 'sunder-cli-*' || 'sunder-runtime-host-*' }}
-          path: artifacts/native-assets
       - name: Download original native reservation
         if: matrix.action == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: core-native-reservations
           path: artifacts/native-reservations
+      - name: Select platform artifacts from the original run
+        id: native-artifacts
+        if: matrix.action == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/native_release.py select-artifacts "$COMPONENT"
+      - name: Download verified platform artifacts
+        if: matrix.action == 'build'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ steps.native-artifacts.outputs.ids }}
+          path: artifacts/native-assets
       - name: Include the source and run reservation
         if: matrix.action == 'build'
         run: cp "artifacts/native-reservations/$COMPONENT/native-release-plan.json" artifacts/native-assets/

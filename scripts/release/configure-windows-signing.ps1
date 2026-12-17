@@ -6,7 +6,10 @@ $policy = Get-Content "$PSScriptRoot/../../eng/release/tooling.json" -Raw | Conv
 $client = $policy.windowsSigningClient
 $archive = Join-Path $env:RUNNER_TEMP 'artifact-signing-client.zip'
 $root = Join-Path $env:RUNNER_TEMP 'artifact-signing-client'
-Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$($client.packageId)/$($client.version)/$($client.packageId).$($client.version).nupkg" -OutFile $archive
+$url = "https://api.nuget.org/v3-flatcontainer/$($client.packageId)/$($client.version)/$($client.packageId).$($client.version).nupkg"
+& curl.exe --disable --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 120 `
+    --retry 2 --retry-connrefused --retry-max-time 45 --output $archive $url
+if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned signing client' }
 if ((Get-FileHash $archive -Algorithm SHA256).Hash -ine $client.sha256) { throw 'Signing client checksum mismatch' }
 Expand-Archive -LiteralPath $archive -DestinationPath $root
 $dlibs = @(Get-ChildItem $root -Filter Azure.CodeSigning.Dlib.dll -Recurse | Where-Object { $_.FullName -match '[\\/]x64[\\/]' })

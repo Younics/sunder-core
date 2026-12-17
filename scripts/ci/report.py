@@ -6,9 +6,16 @@ import html
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 
 from metadata import component_matrices
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import read_retry
+import release_coordinates as coordinates
+
+REPORT_NAME = re.compile(r"(sunder-results-selected-[a-z0-9-]+)-attempt-([1-9][0-9]*)")
 
 
 def escape(value):
@@ -28,9 +35,10 @@ def run_url():
 def collect_jobs():
     # --slurp and --jq cannot be combined. Parse the paginated response here.
     endpoint = (f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-                f"/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
+                f"/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=20")
     try:
-        pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint], timeout=60))
+        pages = json.loads(read_retry.command(["gh", "api", "--paginate", "--slurp", endpoint], "Core job links",
+                                              timeout=30, attempts=2))
         rows = []
         for page in pages:
             for job in page["jobs"]:
@@ -60,6 +68,68 @@ def job_table(rows):
     if not rows:
         lines.append("| Job links unavailable; see the Actions sidebar | — | — |")
     return lines
+
+
+def select_reports(artifacts, origin, attempt):
+    reports = {}
+    seen = set()
+    for artifact in artifacts:
+        match = REPORT_NAME.fullmatch(artifact["name"])
+        if not match:
+            continue
+        name, number = match[1], int(match[2])
+        coordinates.require(number <= attempt and (name, number) not in seen
+                            and all(artifact["workflow_run"].get(key) == value for key, value in origin.items()),
+                            "Ambiguous or foreign successful test report")
+        seen.add((name, number))
+        if name not in reports or reports[name][0] < number:
+            reports[name] = (number, artifact)
+    selected = {}
+    identifiers = set()
+    for name, (_, artifact) in sorted(reports.items()):
+        identifier = coordinates.number(artifact["id"])
+        coordinates.require(identifier not in identifiers and artifact["expired"] is False
+                            and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or ""),
+                            "Successful test report is expired, ambiguous, or missing its digest")
+        identifiers.add(identifier)
+        selected[artifact["name"]] = {"id": identifier, "path": name}
+    return selected
+
+
+def report_artifacts(manifest):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    run_id = coordinates.number(os.environ["GITHUB_RUN_ID"])
+    attempt = int(coordinates.number(os.environ["GITHUB_RUN_ATTEMPT"]))
+    path = f"repos/{repository}/actions/runs/{run_id}"
+
+    def github(endpoint, *options):
+        return coordinates.decode(read_retry.command(["gh", "api", *options, endpoint], "Core test artifact inventory"))
+
+    run = github(path)
+    coordinates.require(str(run["id"]) == run_id and run["repository"]["full_name"] == repository,
+                        "Unexpected test report workflow run")
+    origin = dict(id=run["id"], repository_id=run["repository"]["id"], head_repository_id=run["head_repository"]["id"],
+                  head_sha=run["head_sha"], head_branch=run["head_branch"])
+    pages = github(path + "/artifacts?per_page=50", "--paginate", "--slurp")
+    selected = select_reports((row for page in pages for row in page["artifacts"]), origin, attempt)
+    coordinates.write_new(manifest, selected)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        stream.write("ids=" + ",".join(value["id"] for value in selected.values()) + "\n")
+
+
+def arrange_reports(manifest, directory, output):
+    selected = coordinates.decode(coordinates.read(manifest))
+    actual = {path.name for path in directory.iterdir()} if directory.exists() else set()
+    coordinates.require(actual == selected.keys(), "Downloaded test reports differ from the selected artifact IDs")
+    output.mkdir(parents=True, exist_ok=True)
+    for name, report in selected.items():
+        match = REPORT_NAME.fullmatch(name)
+        source = directory / name
+        coordinates.require(match and report["path"] == match[1] and source.is_dir() and not source.is_symlink(),
+                            "Invalid selected test report directory")
+        destination = output / match[1]
+        coordinates.require(not destination.exists() and not destination.is_symlink(), "Duplicate test report destination")
+        source.rename(destination)
 
 
 def plan(scope):
@@ -118,14 +188,17 @@ def release():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("plan", "job", "jobs", "release"))
+    parser.add_argument("action", choices=("plan", "job", "jobs", "release", "select-reports", "arrange-reports"))
     parser.add_argument("--scope", default="all")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if args.action == "plan": plan(args.scope)
     elif args.action == "job": job(args.directory)
     elif args.action == "release": release()
+    elif args.action == "select-reports": report_artifacts(args.output)
+    elif args.action == "arrange-reports": arrange_reports(args.manifest, args.directory, args.output)
     else:
         rows = collect_jobs()
         if args.output:
