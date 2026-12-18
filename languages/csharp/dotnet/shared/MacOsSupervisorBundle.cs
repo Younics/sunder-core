@@ -1,6 +1,6 @@
-namespace Sunder.Host.Contracts;
+namespace Sunder;
 
-public static class MacOsSupervisorBundle
+internal static class MacOsSupervisorBundle
 {
     public const string Identifier = "dev.sunder.supervisor";
     private const string Name = "Sunder Supervisor.app";

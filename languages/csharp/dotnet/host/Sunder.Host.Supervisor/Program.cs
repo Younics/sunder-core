@@ -13,7 +13,7 @@ var options = HostStartupOptions.Parse(args);
 Environment.SetEnvironmentVariable(RuntimeResourcePolicyEnvironment.PolicyFilePathVariable, null);
 Environment.SetEnvironmentVariable(RuntimeResourcePolicyEnvironment.LaunchPayloadVariable, null);
 var deploymentDirectory = OperatingSystem.IsMacOS()
-    ? MacOsSupervisorBundle.PayloadDirectory(AppContext.BaseDirectory)
+    ? Sunder.MacOsSupervisorBundle.PayloadDirectory(AppContext.BaseDirectory)
     : AppContext.BaseDirectory;
 HostDeploymentIdentityVerifier.Validate(deploymentDirectory, options.DeploymentIdentity);
 var builder = WebApplication.CreateBuilder(args);
