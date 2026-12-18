@@ -6,6 +6,43 @@ namespace Sunder.App.Tests;
 
 public sealed class UserHostPayloadStoreTests
 {
+    [MacOsFact]
+    public void MacOsSupervisorKeepsItsLaunchPathThroughUpgradesAndRollback()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var payloadRoot = Path.Combine(root, "payloads");
+            string? executable = null;
+            string? previousSource = null;
+            for (var version = 1; version <= 3; version++)
+            {
+                var source = Path.Combine(root, $"source-{version}");
+                var bundled = MacOsSupervisorBundle.ExecutablePath(source);
+                Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
+                File.WriteAllText(bundled, $"supervisor-{version}");
+                var store = new UserHostPayloadStore(source, payloadRoot, $"{version}.0.0");
+                using var payload = store.Prepare();
+                if (previousSource is not null) Assert.Equal(previousSource, payload.Previous?.DirectoryPath);
+                var launchPath = store.PrepareExecutableForLaunch(payload);
+                executable ??= launchPath;
+                Assert.Equal(executable, launchPath);
+                Assert.NotEqual(payload.ExecutablePath, launchPath);
+                Assert.Equal($"supervisor-{version}", File.ReadAllText(launchPath));
+                if (payload.Previous is { } previous)
+                {
+                    Assert.Equal(executable, store.PrepareExecutableForLaunch(previous));
+                    Assert.Equal($"supervisor-{version - 1}", File.ReadAllText(executable));
+                    Assert.Equal(executable, store.PrepareExecutableForLaunch(payload));
+                }
+                store.Commit(payload);
+                Assert.Equal($"supervisor-{version}", File.ReadAllText(executable));
+                previousSource = payload.DirectoryPath;
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public void Prepare_StagesCompletePayloadOutsideAppDirectory()
     {

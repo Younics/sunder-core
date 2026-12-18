@@ -48,7 +48,7 @@ internal sealed class RuntimeProtocolDescriptor
             Guid.NewGuid(),
             Features,
             new RuntimeProductVersionDiagnostics(
-                "Sunder.Runtime.Host",
+                assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "Sunder Runtime",
                 productVersion,
                 string.IsNullOrWhiteSpace(informationalVersion) ? productVersion : informationalVersion),
             new RuntimeResourceProfileDescriptor(

@@ -674,6 +674,7 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         public string Kind { get; }
         public string Identity { get; }
         public ExecutionRuntimeProcessObservation ContainmentProcess { get; }
+        public int? GuardianProcessId => ContainmentProcess.ProcessId;
         public Process Process => _payload
                                   ?? throw new InvalidOperationException("The contained payload has not started.");
         public Stream StandardInput => _guardian.StandardInput.BaseStream;

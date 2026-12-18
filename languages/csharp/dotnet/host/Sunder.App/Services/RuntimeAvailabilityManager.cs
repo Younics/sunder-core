@@ -411,6 +411,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 rollbackPayload = payload!.Previous;
             }
+            if (payload is not null) runtimeHostPath = _userHostPayloadStore!.PrepareExecutableForLaunch(payload);
             payloadLaunchAttempted = payload is not null;
             var launchReceipt = await LaunchHostServiceAsync(RuntimeHostStartInfoFactory.Create(
                 runtimeHostPath,
@@ -465,15 +466,16 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 if (payloadLaunchAccepted)
                 {
-                    if (!launchedServiceTerminationWasObserved)
-                    {
-                        await TryStopFailedPayloadAsync(
+                    var stopped = launchedServiceTerminationWasObserved
+                        || await TryStopFailedPayloadAsync(
                                 runtimeUrl,
                                 payload!.DeploymentIdentity,
                                 acceptedLaunchReceipt,
                                 compensationDeadline.Token)
                             .ConfigureAwait(false);
-                    }
+                    if (stopped && UserHostPayloadStore.UsesStableSupervisorPath(payload!))
+                        await TryRestorePreviousPayloadAsync(
+                            rollbackPayload, rollbackRuntimeUrl, compensationDeadline.Token).ConfigureAwait(false);
                 }
                 else if (candidateLaunchWasNotSubmitted
                          || !payloadLaunchAttempted && previousHostStoppedForReplacement)
@@ -526,7 +528,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             }
             var launchReceipt = await LaunchHostServiceAsync(
                     RuntimeHostStartInfoFactory.Create(
-                        previous.ExecutablePath,
+                        _userHostPayloadStore!.PrepareExecutableForLaunch(previous),
                         runtimeUrl,
                      _connectionInfoPath,
                      managedSupervisor: true,
@@ -915,6 +917,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         }
         else
         {
+            if (OperatingSystem.IsMacOS()) yield return MacOsSupervisorBundle.ExecutablePath(directory);
             yield return Path.Combine(directory, "Sunder.Host.Supervisor");
         }
 

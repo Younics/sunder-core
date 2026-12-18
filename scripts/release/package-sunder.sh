@@ -336,6 +336,48 @@ create_macos_icon() {
   printf '%s\n' "$icns"
 }
 
+bundle_macos_supervisor() {
+  local icon="$1"
+  local supervisor_root="$publish_dir/RuntimeHost"
+  local bundle="$supervisor_root/Sunder Supervisor.app"
+  local staging host_version
+  host_version="$(jq -er '.libraries | keys[] | select(startswith("Sunder.Host.Supervisor/")) | split("/")[1] | split("-")[0]' \
+    "$supervisor_root/Sunder.Host.Supervisor.deps.json")"
+  [[ "$host_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  staging="$(mktemp -d "$publish_dir/.supervisor.XXXXXX")"
+  mkdir -p "$staging/Contents/Resources"
+  mv "$supervisor_root" "$staging/Contents/MacOS"
+  cp "$icon" "$staging/Contents/Resources/Sunder.icns"
+  cat > "$staging/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.sunder.supervisor</string>
+  <key>CFBundleName</key>
+  <string>Sunder Supervisor</string>
+  <key>CFBundleDisplayName</key>
+  <string>Sunder Supervisor</string>
+  <key>CFBundleExecutable</key>
+  <string>Sunder.Host.Supervisor</string>
+  <key>CFBundleIconFile</key>
+  <string>Sunder.icns</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$host_version</string>
+  <key>CFBundleVersion</key>
+  <string>$host_version</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+  mkdir "$supervisor_root"
+  mv "$staging" "$bundle"
+}
+
 create_macos_plist() {
   local plist_dir="$artifact_root/macos"
   local plist="$plist_dir/Sunder.Info.plist"
@@ -523,6 +565,12 @@ case "$runtime" in
   osx-*)
     macos_icon="$(create_macos_icon)"
     macos_plist="$(create_macos_plist)"
+    bundle_macos_supervisor "$macos_icon"
+    # The Supervisor is copied out of Sunder.app before launch. Seal that bundle
+    # independently before Velopack signs and notarizes the enclosing App.
+    codesign --force --deep --options runtime --timestamp --sign "$mac_sign_app_identity" \
+      --keychain "$mac_keychain" --entitlements "$script_dir/macos/supervisor.entitlements.plist" \
+      "$publish_dir/RuntimeHost/Sunder Supervisor.app"
     pack_args+=(
       --icon "$macos_icon"
       --plist "$macos_plist"
@@ -596,6 +644,12 @@ case "$runtime" in
       echo "The Velopack-generated Sunder.app is not signed by the expected Apple team." >&2
       exit 1
     fi
+    supervisor_bundle="$app_path/Contents/MacOS/RuntimeHost/Sunder Supervisor.app"
+    [[ -s "$supervisor_bundle/Contents/Resources/Sunder.icns" ]]
+    codesign --verify --deep --strict --verbose=2 "$supervisor_bundle"
+    supervisor_signature="$(codesign --display --verbose=4 "$supervisor_bundle" 2>&1)"
+    grep -Fxq 'Identifier=dev.sunder.supervisor' <<< "$supervisor_signature"
+    grep -Fxq "TeamIdentifier=$mac_team_id" <<< "$supervisor_signature"
     xcrun stapler validate "$app_path"
     spctl --assess --type execute --verbose=4 "$app_path"
 

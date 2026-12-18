@@ -777,9 +777,16 @@ public sealed class RuntimeAvailabilityManagerTests
     [Theory]
     [InlineData((int)HostServiceState.Failed, 0)]
     [InlineData((int)HostServiceState.Absent, 1)]
-    public async Task EnsureStartedAsync_WhenReplacementIsTerminal_PreservesCandidateWithoutRestoringPrevious(
+    public Task EnsureStartedAsync_WhenReplacementIsTerminal_PreservesCandidateWithoutRestoringPrevious(
         int observedState,
         int expectedStopCount)
+        => VerifyTerminalReplacementAsync(observedState, expectedStopCount, bundled: false);
+
+    [MacOsFact]
+    public Task EnsureStartedAsync_WhenBundledReplacementIsTerminal_RestoresPreviousBytesBeforeRelaunch()
+        => VerifyTerminalReplacementAsync((int)HostServiceState.Failed, expectedStopCount: 0, bundled: true);
+
+    private static async Task VerifyTerminalReplacementAsync(int observedState, int expectedStopCount, bool bundled)
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -787,14 +794,15 @@ public sealed class RuntimeAvailabilityManagerTests
         {
             var payloadRoot = Path.Combine(root, "payloads");
             var firstStore = new UserHostPayloadStore(
-                CreateSupervisorPayload(root, "source-v1"),
+                CreateSupervisorPayload(root, "source-v1", bundled),
                 payloadRoot,
                 "1.0.0");
             var first = firstStore.Prepare();
             var firstIdentity = first.DeploymentIdentity;
+            var firstLaunchPath = firstStore.PrepareExecutableForLaunch(first);
             firstStore.Commit(first);
             var secondStore = new UserHostPayloadStore(
-                CreateSupervisorPayload(root, "source-v2"),
+                CreateSupervisorPayload(root, "source-v2", bundled),
                 payloadRoot,
                 "2.0.0");
             var second = secondStore.Prepare();
@@ -808,8 +816,12 @@ public sealed class RuntimeAvailabilityManagerTests
                     4400,
                     19,
                     "process-exit")),
-                (_, _) => runtimeState = serviceManagerLaunchState());
-            int serviceManagerLaunchState() => ++launchState == 1 ? 2 : 3;
+                 (startInfo, _) =>
+                 {
+                     runtimeState = ++launchState == 1 ? 2 : 3;
+                     if (bundled)
+                         Assert.Equal(launchState == 1 ? "source-v2" : "source-v1", File.ReadAllText(startInfo.FileName));
+                 });
             using var manager = new RuntimeAvailabilityManager(
                 new AppStartupOptions(),
                 tryGetRuntimeHandshakeAsync: (_, _) => Task.FromResult<RuntimeHandshakeResponse?>(
@@ -836,11 +848,12 @@ public sealed class RuntimeAvailabilityManagerTests
                 manager.EnsureStartedAsync(new Uri("http://127.0.0.1:54321/")));
 
             Assert.Equal(HostServiceStartupFailure.TerminalState, exception.Failure);
-            Assert.Equal(1, serviceManager.LaunchCount);
-            Assert.Equal([second.ExecutablePath], serviceManager.StartInfos.Select(info => info.FileName));
+            Assert.Equal(bundled ? 2 : 1, serviceManager.LaunchCount);
+            string[] expectedPaths = bundled ? [firstLaunchPath, firstLaunchPath] : [second.ExecutablePath];
+            Assert.Equal(expectedPaths, serviceManager.StartInfos.Select(info => info.FileName));
             Assert.Equal(expectedStopCount, serviceManager.StopCount);
             Assert.True(Directory.Exists(first.DirectoryPath));
-            Assert.True(Directory.Exists(second.DirectoryPath));
+            Assert.Equal(!bundled, Directory.Exists(second.DirectoryPath));
         }
         finally
         {
@@ -2111,14 +2124,14 @@ public sealed class RuntimeAvailabilityManagerTests
             DeploymentIdentity = deploymentIdentity,
         };
 
-    private static string CreateSupervisorPayload(string root, string name)
+    private static string CreateSupervisorPayload(string root, string name, bool bundled = false)
     {
         var source = Path.Combine(root, name);
-        Directory.CreateDirectory(Path.Combine(source, "RuntimeHost"));
-        File.WriteAllText(
-            Path.Combine(source, OperatingSystem.IsWindows() ? "Sunder.Host.Supervisor.exe" : "Sunder.Host.Supervisor"),
-            name);
-        File.WriteAllText(Path.Combine(source, "RuntimeHost", "worker"), name);
+        var executable = bundled ? MacOsSupervisorBundle.ExecutablePath(source)
+            : Path.Combine(source, OperatingSystem.IsWindows() ? "Sunder.Host.Supervisor.exe" : "Sunder.Host.Supervisor");
+        var runtimeDirectory = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(executable)!, "RuntimeHost"));
+        File.WriteAllText(executable, name);
+        File.WriteAllText(Path.Combine(runtimeDirectory.FullName, "worker"), name);
         return source;
     }
 
