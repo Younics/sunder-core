@@ -798,6 +798,7 @@ type public static class Sunder.Sdk.Compatibility.SunderSdkCapabilities
   field public const System.String DevelopmentToolchainV1 = "development-toolchain.v1"
   field public const System.String DockerEnvironmentV1 = "docker-environment.v1"
   field public const System.String LoggingV1 = "logging.v1"
+  field public const System.String NativeBrowserTabsV1 = "native-browser-tabs.v1"
   field public const System.String NotificationsV1 = "notifications.v1"
   field public const System.String PackageDevelopmentFeedbackV1 = "package-development-feedback.v1"
   field public const System.String PackageDevelopmentLogQueriesV1 = "package-development-log-queries.v1"

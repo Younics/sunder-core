@@ -20,6 +20,9 @@ type public interface Sunder.Sdk.Avalonia.IAvaloniaPackageContributionRegistry :
   method public abstract virtual System.Void RegisterSettingsView<TView>() where TView : Avalonia.Controls.Control
   attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("views.v1")
   method public virtual System.Void RegisterPackageView<TView>(System.String viewId) where TView : Avalonia.Controls.Control
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("native-browser-tabs.v1")
+type public interface Sunder.Sdk.Avalonia.IPackageNativeBrowser
+  method public abstract virtual System.Threading.Tasks.Task<Sunder.App.Bridge.IAppNativeBrowserTabV1> CreateTabAsync(System.Threading.CancellationToken cancellationToken = null)
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("theming.v1")
 type public static class Sunder.Sdk.Avalonia.Theming.SunderThemeKeys
   field public const System.String AccentBrush = "Sunder.Brush.Accent"

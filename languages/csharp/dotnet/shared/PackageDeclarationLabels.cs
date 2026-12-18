@@ -21,6 +21,7 @@ internal static class PackageDeclarationLabels
         ["background-services.v1"] = new("background", "Background work", "Runs package-owned background services or tasks."),
         ["background-processes.v1"] = new("background", "Background work", "Reports package-owned tasks through Sunder."),
         ["app-activation-services.v1"] = new("background", "Background work", "Runs desktop-side services independently of view navigation."),
+        ["native-browser-tabs.v1"] = new("views", "Native browser tabs", "Embeds isolated websites with interactive input and package-controlled automation."),
         ["logging.v1"] = new("logs", "Package logging", "Writes package diagnostics to Sunder’s logs."),
         ["auth.v1"] = new("auth", "Authentication", "Integrates its authentication flow with Sunder.", true),
         ["callbacks.v1"] = new("callbacks", "Authentication callbacks", "Receives callbacks routed to this package."),

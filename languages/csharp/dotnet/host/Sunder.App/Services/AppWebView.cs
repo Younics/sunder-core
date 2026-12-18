@@ -27,6 +27,11 @@ internal interface IAppWebView : IDisposable
     void Navigate(Uri uri);
 
     Task<string?> InvokeScriptAsync(string script);
+    Task<string?> EvaluateJsonAsync(string expression)
+        => InvokeScriptAsync($"JSON.stringify(({expression}))");
+    Task SetUserInputEnabledAsync(bool enabled)
+        => throw new NotSupportedException("This native browser backend does not support input ownership.");
+    void DisableWebMessages() { }
     Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
         => throw new NotSupportedException("This native browser backend does not support package capture.");
 
@@ -117,6 +122,7 @@ internal sealed class AppNativeWebView : IAppWebView
     private readonly HashSet<Task> _scripts = [];
     private bool _retiringDocument;
     private bool _failed;
+    private MacOsWebViewInputShield? _inputShield;
 
     public AppNativeWebView(string userDataDirectory, IUiDispatcher? uiDispatcher = null)
     {
@@ -170,6 +176,23 @@ internal sealed class AppNativeWebView : IAppWebView
             finally { _scripts.Remove(operation); }
         });
 
+    public async Task SetUserInputEnabledAsync(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var handle = _webView.TryGetPlatformHandle();
+        if (OperatingSystem.IsMacOS() && handle is IAppleWKWebViewPlatformHandle apple)
+        {
+            if (enabled) { _inputShield?.Dispose(); _inputShield = null; }
+            else _inputShield ??= new(apple.WKWebView);
+        }
+        else if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle gtk)
+            await GtkWebViewDataRetirement.SetSensitiveAsync(gtk.WebKitWebView, enabled);
+        else if (!enabled)
+            throw new InvalidOperationException("Attach the native tab before acquiring automation control.");
+        _webView.Focusable = enabled;
+        _webView.IsHitTestVisible = enabled;
+    }
+
     public bool CanCapture => Volatile.Read(ref _disposed) == 0 && !_failed && ReferenceEquals(_viewport.Child, _webView)
         && _webView.IsEffectivelyVisible && TopLevel.GetTopLevel(_webView) is not null
         && _webView.TryGetPlatformHandle() switch
@@ -180,6 +203,8 @@ internal sealed class AppNativeWebView : IAppWebView
     };
 
     public void Stop() => _webView.Stop();
+
+    public void DisableWebMessages() => _webView.WebMessageReceived -= OnWebMessageReceived;
 
     public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
         => _uiDispatcher.InvokeAsync(async () =>
@@ -312,6 +337,8 @@ internal sealed class AppNativeWebView : IAppWebView
 
     private void DetachNative()
     {
+        if (OperatingSystem.IsMacOS()) _inputShield?.Dispose();
+        _inputShield = null;
         _webView.Stop();
         _viewport.Dispose();
         // ContentControl clearing can defer its visual update until layout. Detach

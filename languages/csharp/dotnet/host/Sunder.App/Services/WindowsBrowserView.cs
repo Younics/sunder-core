@@ -29,6 +29,8 @@ internal sealed class WindowsBrowserView : IAppWebView
     private CoreWebView2Environment? _environment;
     private CoreWebView2Controller? _controller;
     private nint _child;
+    private bool _inputEnabled = true;
+    private bool _allowWebMessages = true;
     private Uri? _requestedUri;
     private bool _disposed, _idle = true, _internalNavigation, _failed;
     private long _presentationEpoch;
@@ -71,13 +73,30 @@ internal sealed class WindowsBrowserView : IAppWebView
         {
             controller.CoreWebView2.Resume();
             controller.CoreWebView2.Settings.IsScriptEnabled = true;
-            controller.CoreWebView2.Settings.IsWebMessageEnabled = true;
+            controller.CoreWebView2.Settings.IsWebMessageEnabled = _allowWebMessages;
             controller.CoreWebView2.IsMuted = false;
             controller.CoreWebView2.Navigate(uri.AbsoluteUri);
         }
         else if (_host.NativeParent is not null) _creation ??= CreateAsync();
         // Native acquisition is demand + attachment, not package registration.
     }
+
+    public Task<string?> EvaluateJsonAsync(string expression) => InvokeScriptAsync($"({expression})");
+
+    public void DisableWebMessages() => _allowWebMessages = false;
+
+    public Task SetUserInputEnabledAsync(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _inputEnabled = enabled;
+        _host.Focusable = enabled;
+        _host.IsHitTestVisible = enabled;
+        if (_child != 0) EnableWindow(_child, enabled);
+        return Task.CompletedTask;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enabled);
 
     private async Task CreateAsync()
     {
@@ -184,9 +203,9 @@ internal sealed class WindowsBrowserView : IAppWebView
         if (_creation is { } creation) await creation;
         ObjectDisposedException.ThrowIf(_disposed || _idle || _failed, this);
         if (_controller is null) throw new InvalidOperationException("The browser document is not ready.");
-        // The host supplies the transport binding, never package lifecycle code.
-        return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2,
-            "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script));
+        // Only trusted package documents receive the transport binding.
+        var source = _allowWebMessages ? "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script : script;
+        return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2, source));
     });
 
     public Task<byte[]> CaptureAsync(Rect bounds, int edge, CancellationToken token)
@@ -495,6 +514,7 @@ internal sealed class WindowsBrowserView : IAppWebView
                 if (owner._child == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             }
             WindowsBrowserEngine.Reparent(owner._child, parent.Handle);
+            if (!owner._inputEnabled) EnableWindow(owner._child, false);
             NativeParent = parent;
             owner._creation ??= owner.CreateAsync();
             return new PlatformHandle(owner._child, "HWND");
@@ -509,6 +529,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         protected override void OnGotFocus(FocusChangedEventArgs e)
         {
             base.OnGotFocus(e);
+            if (!owner._inputEnabled) return;
             owner._controller?.MoveFocus(e.NavigationMethod == NavigationMethod.Tab
                 ? e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? CoreWebView2MoveFocusReason.Previous : CoreWebView2MoveFocusReason.Next
                 : CoreWebView2MoveFocusReason.Programmatic);

@@ -14,7 +14,9 @@
     <Compile Remove="SharedBrowserProcessProbe.cs" />
     <None Include="SharedBrowserProcessProbe.cs" />
     <None Include="WindowsWebViewCaptureProcessProbe.cs" />
-    <_CaptureProbeSources Include="$(MSBuildProjectDirectory)/WindowsWebViewCaptureProcessProbe.cs;$(MSBuildProjectDirectory)/SharedBrowserProcessProbe.cs;$(MSBuildProjectDirectory)/SharedBrowserDocumentProbe.cs;$(MSBuildProjectDirectory)/BrowserProbeDeadline.cs;$(MSBuildProjectDirectory)/WindowsWebViewBrowserProcess.cs" />
+    <Compile Remove="NativeBrowserOwnershipProbe.cs" />
+    <None Include="NativeBrowserOwnershipProbe.cs" />
+    <_CaptureProbeSources Include="$(MSBuildProjectDirectory)/WindowsWebViewCaptureProcessProbe.cs;$(MSBuildProjectDirectory)/SharedBrowserProcessProbe.cs;$(MSBuildProjectDirectory)/SharedBrowserDocumentProbe.cs;$(MSBuildProjectDirectory)/BrowserProbeDeadline.cs;$(MSBuildProjectDirectory)/WindowsWebViewBrowserProcess.cs;$(MSBuildProjectDirectory)/NativeBrowserOwnershipProbe.cs" />
     <Compile Remove="SharedBrowserDocumentProbe.cs" />
     <Compile Remove="InstalledDevelopmentCaptureStartupHook.cs" />
     <None Include="InstalledDevelopmentCaptureStartupHook.cs" />

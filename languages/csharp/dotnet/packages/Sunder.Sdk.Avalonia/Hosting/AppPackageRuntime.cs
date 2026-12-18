@@ -31,7 +31,8 @@ public static class AppPackageRuntime
         var reserved = new[] { typeof(IPackageContext), typeof(IPackageCallbackClient), typeof(ILoggerFactory), typeof(ILogger<>),
             typeof(ISunderRpcClient), typeof(IPackageShellViewService), typeof(IPackageSettingsNavigationService),
             typeof(IPackageDevelopmentService), typeof(IPackageLogNavigationService), typeof(IPackageAppStateUpdates),
-            typeof(IPackageWorkerExecutionObservations), typeof(IBackgroundTaskQueue), typeof(IPackageNotificationService) };
+            typeof(IPackageWorkerExecutionObservations), typeof(IBackgroundTaskQueue), typeof(IPackageNotificationService),
+            typeof(IPackageNativeBrowser) };
         if (services.FirstOrDefault(service => reserved.Contains(service.ServiceType)
                 || service.ServiceType.IsConstructedGenericType && reserved.Contains(service.ServiceType.GetGenericTypeDefinition())) is { } replacement)
             throw new InvalidOperationException($"Package composition cannot replace App-owned capability '{replacement.ServiceType.FullName}'.");
@@ -48,6 +49,8 @@ public static class AppPackageRuntime
         services.AddSingleton<IPackageWorkerExecutionObservations>(new AppWorkerObservationsAdapter(channel));
         services.AddSingleton<IBackgroundTaskQueue>(_ => new AppBackgroundTasksAdapter(host, channel));
         services.AddSingleton<IPackageNotificationService>(new AppNotificationsAdapter(channel));
+        if (host is IAppNativeBrowserV1 { IsAvailable: true } browser)
+            services.AddSingleton<IPackageNativeBrowser>(new NativeBrowserAdapter(browser));
         var provider = services.BuildServiceProvider();
         var registry = new Contributions(provider, contributions, channel);
         try
@@ -60,6 +63,12 @@ public static class AppPackageRuntime
             await registry.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    private sealed class NativeBrowserAdapter(IAppNativeBrowserV1 browser) : IPackageNativeBrowser
+    {
+        public Task<IAppNativeBrowserTabV1> CreateTabAsync(CancellationToken cancellationToken)
+            => browser.CreateTabAsync(cancellationToken);
     }
 
     private sealed class Activation(ISunderAppPackageModule module, ServiceProvider provider, Contributions registry) : IAppPackageActivationV1

@@ -13,6 +13,7 @@ internal sealed class AppDeferredWebView : IAppWebView
     private Uri? _requestedUri;
     private Task? _retirement;
     private bool _disposed;
+    private bool _webMessagesDisabled;
     private Exception? _failure;
 
     internal AppDeferredWebView(Task predecessor, Func<IAppWebView> create)
@@ -45,6 +46,7 @@ internal sealed class AppDeferredWebView : IAppWebView
             browser.ResourceRequested += OnResource;
             browser.MessageReceived += OnMessage;
             browser.Failed += OnFailure;
+            if (_webMessagesDisabled) browser.DisableWebMessages();
             if (_requestedUri is { } uri) browser.Navigate(uri);
             _host.Content = browser.Control;
         }
@@ -70,6 +72,26 @@ internal sealed class AppDeferredWebView : IAppWebView
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_failure is not null) throw new InvalidOperationException("The package browser could not initialize.", _failure);
         return await _browser!.InvokeScriptAsync(script);
+    }
+
+    public async Task<string?> EvaluateJsonAsync(string expression)
+    {
+        await _creation;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return await _browser!.EvaluateJsonAsync(expression);
+    }
+
+    public async Task SetUserInputEnabledAsync(bool enabled)
+    {
+        await _creation;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _browser!.SetUserInputEnabledAsync(enabled);
+    }
+
+    public void DisableWebMessages()
+    {
+        _webMessagesDisabled = true;
+        _browser?.DisableWebMessages();
     }
 
     public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)

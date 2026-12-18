@@ -1,0 +1,302 @@
+using Avalonia.Controls;
+using Sunder.App.Bridge;
+
+namespace Sunder.App.Services;
+
+internal sealed class AppNativeBrowserService(
+    IAppWebViewFactory factory, IUiDispatcher ui, AppPackageGenerationPublication publication)
+    : IAsyncDisposable
+{
+    private readonly string _profileRoot = AppLocalState.GetPath("native-tabs", Guid.NewGuid().ToString("N"));
+    private readonly HashSet<Tab> _tabs = [];
+    private Task? _retirement;
+    private bool _disposed;
+
+    public Task<IAppNativeBrowserTabV1> CreateTabAsync(CancellationToken cancellationToken = default)
+        => ui.InvokeAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RequirePublished();
+            var browser = factory.Create(Path.Combine(_profileRoot, Guid.NewGuid().ToString("N")));
+            browser.PreventReuse();
+            browser.DisableWebMessages();
+            var tab = new Tab(this, browser);
+            _tabs.Add(tab);
+            return Task.FromResult<IAppNativeBrowserTabV1>(tab);
+        });
+
+    private void RequirePublished()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        publication.RevocationToken.ThrowIfCancellationRequested();
+        if (!publication.IsPublished)
+            throw new InvalidOperationException("A native browser tab requires an active App package.");
+    }
+
+    public ValueTask DisposeAsync() => new(ui.InvokeAsync(() => _retirement ??= RetireAsync()));
+
+    private async Task RetireAsync()
+    {
+        _disposed = true;
+        try { await Task.WhenAll(_tabs.ToArray().Select(tab => tab.DisposeAsync().AsTask())); }
+        finally { await factory.RetireActivationAsync(_profileRoot); }
+        if (Directory.Exists(_profileRoot)) Directory.Delete(_profileRoot, recursive: true);
+    }
+
+    private sealed class Tab : IAppNativeBrowserTabV1
+    {
+        private readonly AppNativeBrowserService _owner;
+        private readonly IAppWebView _browser;
+        private readonly IUiDispatcher _ui;
+        private readonly CancellationToken _activation;
+        private Automation? _automation;
+        private Task? _retirement;
+        private bool _closing;
+        private bool _failed;
+
+        public Tab(AppNativeBrowserService owner, IAppWebView browser)
+        {
+            _owner = owner;
+            _browser = browser;
+            _ui = owner.Ui;
+            _activation = owner.RevocationToken;
+            browser.NavigationStarting += OnNavigationStarting;
+            browser.NavigationCompleted += OnNavigationCompleted;
+            browser.NewWindowRequested += OnNewWindowRequested;
+            browser.Failed += OnFailed;
+        }
+
+        public Control View => _browser.Control;
+        public Uri? Address { get; private set; }
+        public long DocumentRevision { get; private set; }
+        public bool IsNavigating { get; private set; }
+        public bool IsAutomating => _automation is not null;
+        public event EventHandler? StateChanged;
+        public event Action<Uri>? NewTabRequested;
+
+        public Task NavigateAsync(Uri address, CancellationToken cancellationToken = default)
+            => _ui.InvokeAsync(() =>
+            {
+                RequireAlive(cancellationToken);
+                if (IsAutomating) throw new InvalidOperationException("Take back control before navigating this tab.");
+                _browser.Navigate(RequirePageAddress(address));
+                return Task.CompletedTask;
+            });
+
+        public Task<T> AutomateAsync<T>(Func<IAppNativeBrowserAutomationV1, CancellationToken, Task<T>> run,
+            CancellationToken cancellationToken = default)
+            => _ui.InvokeAsync(async () =>
+            {
+                ArgumentNullException.ThrowIfNull(run);
+                RequireAlive(cancellationToken);
+                if (IsAutomating) throw new InvalidOperationException("This tab already has an automation owner.");
+                using var automation = new Automation(this, cancellationToken);
+                _automation = automation;
+                var inputLocked = false;
+                try
+                {
+                    await _browser.SetUserInputEnabledAsync(false);
+                    inputLocked = true;
+                    StateChanged?.Invoke(this, EventArgs.Empty);
+                    automation.Token.ThrowIfCancellationRequested();
+                    var result = await run(automation, automation.Token);
+                    automation.Token.ThrowIfCancellationRequested();
+                    return result;
+                }
+                finally
+                {
+                    try
+                    {
+                        await automation.CancelAndDrainAsync();
+                        if (!_closing && !_failed && inputLocked)
+                        {
+                            try { await _browser.SetUserInputEnabledAsync(true); }
+                            catch
+                            {
+                                _failed = true;
+                                Address = null;
+                                throw;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        _automation = null;
+                        automation.Settled.TrySetResult();
+                        if (!_closing && !_activation.IsCancellationRequested) StateChanged?.Invoke(this, EventArgs.Empty);
+                    }
+                }
+            });
+
+        public Task TakeBackControlAsync() => _ui.InvokeAsync(async () =>
+        {
+            if (_automation is not { } automation) return;
+            await automation.CancelAndDrainAsync();
+            await automation.Settled.Task;
+        });
+
+        public ValueTask DisposeAsync() => new(_ui.InvokeAsync(() => _retirement ??= RetireAsync()));
+
+        private async Task RetireAsync()
+        {
+            _closing = true;
+            _browser.NavigationStarting -= OnNavigationStarting;
+            _browser.NavigationCompleted -= OnNavigationCompleted;
+            _browser.NewWindowRequested -= OnNewWindowRequested;
+            _browser.Failed -= OnFailed;
+            try { await TakeBackControlAsync(); }
+            finally
+            {
+                _owner._tabs.Remove(this);
+                _browser.Dispose();
+                await _browser.DrainNativeRetirementAsync();
+            }
+        }
+
+        private void RequireAlive(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            _activation.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(_closing, this);
+            if (_failed) throw new InvalidOperationException("This native tab is unavailable.");
+        }
+
+        private void OnNavigationStarting(object? sender, AppWebNavigationStartingEventArgs args)
+        {
+            args.Cancel = _closing || _failed || _activation.IsCancellationRequested || !IsPageAddress(args.Uri);
+            if (args.Cancel) return;
+            DocumentRevision++;
+            IsNavigating = true;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnNavigationCompleted(object? sender, AppWebNavigationCompletedEventArgs args)
+        {
+            if (_closing || _failed || _activation.IsCancellationRequested || !IsNavigating) return;
+            IsNavigating = false;
+            Address = args.Succeeded && IsPageAddress(args.Uri) ? args.Uri : null;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnFailed(object? sender, AppWebViewFailedEventArgs args)
+        {
+            _failed = true;
+            IsNavigating = false;
+            Address = null;
+            if (!_closing && !_activation.IsCancellationRequested) StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnNewWindowRequested(object? sender, AppWebNewWindowRequestedEventArgs args)
+        {
+            args.Handled = true;
+            if (!_closing && !_failed && !_activation.IsCancellationRequested && IsPageAddress(args.Uri))
+                NewTabRequested?.Invoke(args.Uri!);
+        }
+
+        private void RequireDocument(long expectedRevision)
+        {
+            if (IsNavigating || Address is null || DocumentRevision != expectedRevision)
+                throw new InvalidOperationException("The native tab has navigated. Confirm the current document before retrying.");
+        }
+
+        private static Uri RequirePageAddress(Uri address) => IsPageAddress(address) ? address
+            : throw new ArgumentException("A native browser tab accepts only HTTP(S) addresses without credentials.", nameof(address));
+
+        private static bool IsPageAddress(Uri? address) => address is { IsAbsoluteUri: true, Scheme: "http" or "https" }
+            && address.UserInfo.Length == 0 && address.Host.Length != 0;
+
+        private sealed class Automation(Tab tab, CancellationToken cancellationToken) : IAppNativeBrowserAutomationV1, IDisposable
+        {
+            private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(tab._activation, cancellationToken);
+            private readonly SemaphoreSlim _operation = new(1);
+            private Task? _drain;
+
+            internal CancellationToken Token => _lifetime.Token;
+            internal TaskCompletionSource Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task NavigateAsync(Uri address) => RunAsync(async token =>
+            {
+                if (tab.IsNavigating) throw new InvalidOperationException("A native tab navigation is already in progress.");
+                var revision = tab.DocumentRevision;
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Complete(object? sender, AppWebNavigationCompletedEventArgs args)
+                {
+                    if (tab.DocumentRevision == revision && !tab._failed) return;
+                    if (args.Succeeded && tab.Address is not null) finished.TrySetResult();
+                    else finished.TrySetException(new InvalidOperationException("The native tab could not navigate to this address."));
+                }
+                void Fail(object? sender, AppWebViewFailedEventArgs args) => finished.TrySetException(args.Error);
+                tab._browser.NavigationCompleted += Complete;
+                tab._browser.Failed += Fail;
+                try
+                {
+                    tab._browser.Navigate(RequirePageAddress(address));
+                    await finished.Task.WaitAsync(token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    tab.IsNavigating = false;
+                    tab.Address = null;
+                    tab._browser.Stop();
+                    throw;
+                }
+                finally
+                {
+                    tab._browser.NavigationCompleted -= Complete;
+                    tab._browser.Failed -= Fail;
+                }
+                return true;
+            });
+
+            public Task<string?> EvaluateAsync(long expectedDocumentRevision, string expression) => RunAsync(_ =>
+            {
+                tab.RequireDocument(expectedDocumentRevision);
+                return tab._browser.EvaluateJsonAsync(expression);
+            });
+
+            public Task<byte[]> CaptureAsync(long expectedDocumentRevision, int maximumEdge = 1600) => RunAsync(async token =>
+            {
+                tab.RequireDocument(expectedDocumentRevision);
+                var png = await tab._browser.CaptureAsync(tab._browser.CaptureViewport, maximumEdge, token);
+                tab.RequireDocument(expectedDocumentRevision);
+                return png;
+            });
+
+            private Task<T> RunAsync<T>(Func<CancellationToken, Task<T>> action) => tab._ui.InvokeAsync(async () =>
+            {
+                if (!ReferenceEquals(tab._automation, this)) throw new ObjectDisposedException(nameof(Automation));
+                var token = Token;
+                await _operation.WaitAsync(token);
+                try
+                {
+                    tab.RequireAlive(token);
+                    var value = await action(token);
+                    token.ThrowIfCancellationRequested();
+                    return value;
+                }
+                finally { _operation.Release(); }
+            });
+
+            internal Task CancelAndDrainAsync() => _drain ??= DrainAsync();
+
+            private async Task DrainAsync()
+            {
+                try { await _lifetime.CancelAsync(); }
+                finally
+                {
+                    await _operation.WaitAsync();
+                    _operation.Release();
+                }
+            }
+
+            public void Dispose()
+            {
+                _operation.Dispose();
+                _lifetime.Dispose();
+            }
+        }
+    }
+
+    private IUiDispatcher Ui => ui;
+    private CancellationToken RevocationToken => publication.RevocationToken;
+}

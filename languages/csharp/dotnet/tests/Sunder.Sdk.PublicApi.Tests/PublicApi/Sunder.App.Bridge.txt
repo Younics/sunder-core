@@ -40,6 +40,24 @@ type public sealed class Sunder.App.Bridge.AppViewRegistrationV1 : System.IEquat
 type public interface Sunder.App.Bridge.IAppContributionSinkV1
   method public abstract virtual System.Void RegisterSettingsView(System.Func<Avalonia.Controls.Control> factory)
   method public abstract virtual System.Void RegisterView(Sunder.App.Bridge.AppViewRegistrationV1 registration, System.Func<Avalonia.Controls.Control> factory)
+type public interface Sunder.App.Bridge.IAppNativeBrowserAutomationV1
+  method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address)
+  method public abstract virtual System.Threading.Tasks.Task<System.Byte[]> CaptureAsync(System.Int64 expectedDocumentRevision, System.Int32 maximumEdge = 1600)
+  method public abstract virtual System.Threading.Tasks.Task<System.String?> EvaluateAsync(System.Int64 expectedDocumentRevision, System.String expression)
+type public interface Sunder.App.Bridge.IAppNativeBrowserTabV1 : System.IAsyncDisposable
+  property Avalonia.Controls.Control View { public abstract virtual get; }
+  property System.Boolean IsAutomating { public abstract virtual get; }
+  property System.Boolean IsNavigating { public abstract virtual get; }
+  property System.Int64 DocumentRevision { public abstract virtual get; }
+  property System.Uri? Address { public abstract virtual get; }
+  event System.Action<System.Uri>? NewTabRequested { public abstract virtual add; public abstract virtual remove; }
+  event System.EventHandler? StateChanged { public abstract virtual add; public abstract virtual remove; }
+  method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task TakeBackControlAsync()
+  method public abstract virtual System.Threading.Tasks.Task<T?> AutomateAsync<T>(System.Func<Sunder.App.Bridge.IAppNativeBrowserAutomationV1, System.Threading.CancellationToken, System.Threading.Tasks.Task<T?>> run, System.Threading.CancellationToken cancellationToken = null)
+type public interface Sunder.App.Bridge.IAppNativeBrowserV1
+  property System.Boolean IsAvailable { public abstract virtual get; }
+  method public abstract virtual System.Threading.Tasks.Task<Sunder.App.Bridge.IAppNativeBrowserTabV1> CreateTabAsync(System.Threading.CancellationToken cancellationToken = null)
 type public interface Sunder.App.Bridge.IAppPackageActivationV1 : System.IAsyncDisposable
   method public abstract virtual System.Void Start(System.Threading.CancellationToken revocationToken)
 type public interface Sunder.App.Bridge.IAppPackageEntryPointV1

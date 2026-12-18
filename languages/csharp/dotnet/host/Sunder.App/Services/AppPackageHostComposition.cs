@@ -3,6 +3,7 @@ using Sunder.Package.Hosting;
 using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Compatibility;
 
 namespace Sunder.App.Services;
 
@@ -124,7 +125,9 @@ internal sealed partial class AppPackageHostComposition : IDisposable
             resolvedBackgroundTaskQueue,
             _publication,
             activationOwnerId ?? generationId,
-            developerServices);
+            developerServices,
+            webViewFactory,
+            uiDispatcher);
         _packageActivator = new AppPackageActivator(
             _sharedAssemblyRegistry,
             serviceProviderFactory,
@@ -195,7 +198,8 @@ internal sealed partial class AppPackageHostComposition : IDisposable
         CancellationToken cancellationToken)
     {
         var activation = new AppPackageActivationState();
-        _usesBrowserCleanup |= source.Target.Kind == Sunder.Package.Format.SunderPackageFormat.WebTargetKind;
+        _usesBrowserCleanup |= source.Target.Kind == Sunder.Package.Format.SunderPackageFormat.WebTargetKind
+            || source.Target.RequiredHostCapabilities.Contains(SunderSdkCapabilities.NativeBrowserTabsV1, StringComparer.Ordinal);
         var activated = false;
         var projectionLease = preparedSource.ProjectionLease?.Take();
         try

@@ -13,6 +13,15 @@ internal static class GtkWebViewDataRetirement
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void WeakNotify(nint data, nint value);
     private static readonly Source StartCallback = Start;
     private static readonly Ready Completed = Complete;
+    private static readonly Source ChangeSensitivity = data =>
+    {
+        var root = GCHandle.FromIntPtr(data);
+        var change = (SensitivityChange)root.Target!;
+        root.Free();
+        try { SetSensitive(change.View, change.Sensitive); change.Settled.TrySetResult(); }
+        catch (Exception error) { change.Settled.TrySetException(error); }
+        return 0;
+    };
     private static readonly WeakNotify Finalized = (data, _) =>
     {
         var root = GCHandle.FromIntPtr(data);
@@ -45,6 +54,18 @@ internal static class GtkWebViewDataRetirement
     private sealed record Registration(nint View, GetManager GetContext, GetManager GetManager)
     {
         internal TaskCompletionSource<Task> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed record SensitivityChange(nint View, int Sensitive, TaskCompletionSource Settled);
+
+    [SupportedOSPlatform("linux")]
+    internal static Task SetSensitiveAsync(nint view, bool sensitive)
+    {
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var root = GCHandle.Alloc(new SensitivityChange(view, sensitive ? 1 : 0, settled));
+        if (IdleAdd(0, ChangeSensitivity, GCHandle.ToIntPtr(root), 0) != 0) return settled.Task;
+        root.Free();
+        throw new InvalidOperationException("WebKitGTK input ownership could not be scheduled.");
     }
 
     [SupportedOSPlatform("linux")]
@@ -144,4 +165,5 @@ internal static class GtkWebViewDataRetirement
     [DllImport("libgobject-2.0.so.0", EntryPoint = "g_object_ref")] private static extern nint ObjectRef(nint value);
     [DllImport("libgobject-2.0.so.0", EntryPoint = "g_object_unref")] private static extern void ObjectUnref(nint value);
     [DllImport("libgobject-2.0.so.0", EntryPoint = "g_object_weak_ref")] private static extern void ObjectWeakRef(nint value, WeakNotify notify, nint data);
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_widget_set_sensitive")] private static extern void SetSensitive(nint widget, int sensitive);
 }
