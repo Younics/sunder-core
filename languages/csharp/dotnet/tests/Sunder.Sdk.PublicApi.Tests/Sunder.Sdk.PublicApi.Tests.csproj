@@ -22,6 +22,7 @@
     <Compile Remove="StackContributorRpcMigrationBaselineTests.cs" />
     <None Include="PublicApi\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ApiFidelity\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\libraries\Sunder.App.Bridge\AppBridgeV1.cs" Link="Compatibility\AppBridgeV1.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="RuntimeContracts\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="PolicyContracts\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\..\..\specs\policy\v1\*.json" Link="PolicySpecs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
