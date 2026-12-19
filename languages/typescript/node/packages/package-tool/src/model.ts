@@ -75,6 +75,7 @@ export interface NativeAssetConfig {
 export interface AppConfig {
   readonly root: string;
   readonly entryPoint: string;
+  readonly systemPermissions?: boolean;
   readonly views: readonly AppViewConfig[];
 }
 
@@ -400,7 +401,7 @@ function assertNotExecutionRuntimeAssetPath(path: string, label: string): void {
 
 function validateApp(value: unknown, packageId: string): AppConfig {
   const app = record(value, "app");
-  only(app, "root", "entryPoint", "views");
+  only(app, "root", "entryPoint", "views", "systemPermissions");
   const root = app.root === undefined || app.root === "." ? "." : projectPath(app.root, "app.root", 200, 24);
   const entryPoint = app.entryPoint === undefined ? "index.html" : logicalPath(app.entryPoint, "app.entryPoint");
   if (!entryPoint.endsWith(".html")) throw new Error("app.entryPoint must end with '.html'.");
@@ -437,7 +438,8 @@ function validateApp(value: unknown, packageId: string): AppConfig {
     ids.add(foldedId);
     routes.add(foldedRoute);
   }
-  return { root, entryPoint, views };
+  return { root, entryPoint, views,
+    ...(app.systemPermissions === undefined ? {} : { systemPermissions: boolean(app.systemPermissions, "app.systemPermissions") }) };
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {

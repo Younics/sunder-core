@@ -433,6 +433,35 @@ test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarativ
   }
 });
 
+test("system permissions require an explicit web App opt-in and stay off the Worker", async () => {
+  const root = await createFixture();
+  try {
+    await addWebApp(root);
+    const path = resolve(root, "sunder.package.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    config.app.systemPermissions = "yes";
+    await writeFile(path, JSON.stringify(config));
+    await assert.rejects(() => prepareProject(root), /app\.systemPermissions must be boolean/u);
+    config.app.systemPermissions = true;
+    await writeFile(path, JSON.stringify(config));
+    const project = await prepareProject(root);
+    const app = await buildWebTarget(root, currentRid());
+    const module = resolve(root, "worker.cjs");
+    await writeValidModule(module);
+    const worker = await writeTargetLeaf({ project, rid: currentRid(), modulePath: module,
+      workerNoticePath: workerNoticePath(root), discoveryRoot: targetDiscoveryRoot(project) });
+    const packed = await aggregateAndPack(root, [leafSource(project, worker), leafSource(project, app!)]);
+    const manifestEntry = assertSingle(zipEntries(await readFile(packed.archivePath))
+      .filter(entry => entry.name === "manifest/sunder-package.json"));
+    const manifest = JSON.parse(manifestEntry.data.toString("utf8")) as PackageManifest;
+    assert.deepEqual(assertSingle(manifest.targets.filter(t => t.kind === "web")).requiredHostCapabilities,
+      ["core.v1", "rpc.v1", "system-permissions.v1", "views.v1", "web-bridge.v1"]);
+    assert.ok(!assertSingle(manifest.targets.filter(t => t.kind === "worker")).requiredHostCapabilities.includes("system-permissions.v1"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("web target snapshot waits for a concurrent web-work replacement", async () => {
   const root = await createFixture();
   let releaseGap: (() => void) | undefined;

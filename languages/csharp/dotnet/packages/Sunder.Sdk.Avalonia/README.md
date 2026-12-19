@@ -127,6 +127,7 @@ For preferences, choose the simplest fit:
 | `IPackageViewWarmupTarget` | Cancellable, read-only preparation before first presentation. |
 | `IPackageShellViewService` | Open views and work with shell panels. |
 | `IPackageSettingsNavigationService` | Open global or package settings. |
+| `IPackageSystemPermissions` | Check system access and [offer setup from a view action](https://github.com/Younics/sunder-core/blob/main/docs/package-development/SYSTEM-PERMISSIONS.md). |
 
 Views are created lazily and cached for their App activation. Refresh data on
 navigation when appropriate, keep the UI thread responsive, and cancel/unsubscribe

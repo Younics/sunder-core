@@ -60,6 +60,8 @@ internal sealed class AppPackageActivator(
         activation.LoadAdmission = await (packagePolicy ?? UnavailableAppPackagePolicy.Instance)
             .AcquireLoadAsync(source, appGenerationId, cancellationToken).ConfigureAwait(false);
 
+        var useSystemPermissions = target.RequiredHostCapabilities?.Contains(
+            SunderSdkCapabilities.SystemPermissionsV1, StringComparer.Ordinal) == true;
         if (string.Equals(source.Target.Kind, SunderPackageFormat.WebTargetKind, StringComparison.Ordinal))
         {
             var adapter = new AppWebPackageAdapter(
@@ -69,7 +71,8 @@ internal sealed class AppPackageActivator(
                     ? UnavailableAppWebRpcClient.Instance
                     : (IAppWebRpcClient)await CreateManagedRpcClientAsync(package, source, preparedSource,
                         appGenerationId, activation.LoadAdmission, token).ConfigureAwait(false),
-                externalBrowser ?? new ExternalBrowserService());
+                externalBrowser ?? new ExternalBrowserService(),
+                useSystemPermissions ? serviceProviderFactory.SystemPermissions(package.PackageId) : null);
             await adapter.ActivateAsync(
                 package,
                 source,
@@ -133,7 +136,8 @@ internal sealed class AppPackageActivator(
         try
         {
             serviceProvider = serviceProviderFactory.Create(package, packageContext, rpcClient,
-                target.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.NativeBrowserTabsV1, StringComparer.Ordinal) == true);
+                target.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.NativeBrowserTabsV1, StringComparer.Ordinal) == true,
+                useSystemPermissions);
         }
         catch
         {

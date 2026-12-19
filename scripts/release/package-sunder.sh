@@ -556,11 +556,11 @@ if [[ "$strict_release" == "true" ]]; then
   python3 -B "$script_dir/native_release.py" check-bundled-host --directory "$publish_dir" --rid "$runtime"
 fi
 
+pack_dir="$publish_dir"
 pack_args=(pack \
   --packId Sunder \
   --packTitle Sunder \
   --packVersion "$version" \
-  --packDir "$publish_dir" \
   --mainExe "$main_exe" \
   --runtime "$runtime" \
   --channel "$velopack_channel" \
@@ -573,21 +573,33 @@ case "$runtime" in
   osx-*)
     macos_icon="$(create_macos_icon)"
     macos_plist="$(create_macos_plist)"
+    # Velopack omits symbols and createdump. Filter them before sealing the
+    # Supervisor: the final App signature cannot repair an inner resource seal.
+    find "$publish_dir" -type f \( -name '*.pdb' -o -name createdump \) -delete
     bundle_macos_supervisor "$macos_icon"
-    # Sign native code inside-out before sealing the independent Supervisor.
     supervisor_bundle="$publish_dir/RuntimeHost/Sunder Supervisor.app"
     resources="$supervisor_bundle/Contents/Resources"
     sign_args=(--force --options runtime --timestamp --sign "$mac_sign_app_identity" --keychain "$mac_keychain")
-    for native_dir in "$resources" "$resources/RuntimeHost"; do
-      codesign "${sign_args[@]}" "$native_dir/createdump" "$native_dir"/*.dylib
+    for native_dir in "$resources" "$resources/RuntimeHost" "$publish_dir"; do
+      codesign "${sign_args[@]}" "$native_dir"/*.dylib
     done
     codesign "${sign_args[@]}" --entitlements "$script_dir/macos/supervisor.entitlements.plist" \
-      "$resources/RuntimeHost/Sunder.Runtime.Host" "$supervisor_bundle"
+      "$resources/RuntimeHost/Sunder.Runtime.Host" "$supervisor_bundle" "$publish_dir/Cli/sunder"
     codesign --verify --deep --strict "$supervisor_bundle"
+
+    # Only Mach-O launchers belong in MacOS. The Full ZIP cannot carry the
+    # extended attributes codesign uses for managed assemblies in that directory.
+    pack_dir="$publish_dir.app"
+    rm -rf "$pack_dir"
+    mkdir -p "$pack_dir/Contents/MacOS"
+    mv "$publish_dir/Sunder.App.bundle" "$pack_dir/Contents/MacOS/Sunder.App"
+    rm "$publish_dir/Sunder.App"
+    mv "$publish_dir" "$pack_dir/Contents/Resources"
+    cp "$macos_icon" "$pack_dir/Contents/Resources/Sunder.icns"
+    cp "$macos_plist" "$pack_dir/Contents/Info.plist"
     pack_args+=(
-      --icon "$macos_icon"
-      --plist "$macos_plist"
       --noInst
+      --signDisableDeep
       --signAppIdentity "$mac_sign_app_identity"
       --notaryProfile "$mac_notary_profile"
       --keychain "$mac_keychain"
@@ -595,7 +607,7 @@ case "$runtime" in
     ;;
 esac
 
-vpk "${pack_args[@]}"
+vpk "${pack_args[@]}" --packDir "$pack_dir"
 
 if [[ "$strict_release" == "true" ]]; then
   shopt -s nullglob
@@ -657,7 +669,7 @@ case "$runtime" in
       echo "The Velopack-generated Sunder.app is not signed by the expected Apple team." >&2
       exit 1
     fi
-    supervisor_bundle="$app_path/Contents/MacOS/RuntimeHost/Sunder Supervisor.app"
+    supervisor_bundle="$app_path/Contents/Resources/RuntimeHost/Sunder Supervisor.app"
     cmp "$macos_icon" "$supervisor_bundle/Contents/Resources/Sunder.icns"
     codesign --verify --deep --strict --verbose=2 "$supervisor_bundle"
     supervisor_signature="$(codesign --display --verbose=4 "$supervisor_bundle" 2>&1)"
@@ -676,12 +688,20 @@ case "$runtime" in
       echo "The packaged Supervisor lacks a stable Developer ID designated requirement." >&2
       exit 1
     fi
-    # Check the actual updater payload independently of the portable ZIP/DMG.
-    # Its apphost must carry the identical seal after ordinary ZIP extraction.
+    # Verify both seals using only the bytes carried by the Full update. Restore
+    # Velopack's one known relative link, never an arbitrary archive target.
     update_root="$dmg_work_root/full"
     unzip -q "$release_dir/Sunder-$version-$velopack_channel-full.nupkg" \
-      'lib/app/Contents/MacOS/RuntimeHost/*' -d "$update_root"
-    update_supervisor="$update_root/lib/app/Contents/MacOS/RuntimeHost/Sunder Supervisor.app"
+      'lib/app/Contents/*' -d "$update_root"
+    update_app="$update_root/Sunder.app"
+    mv "$update_root/lib/app" "$update_app"
+    version_link="$update_app/Contents/MacOS/sq.version"
+    printf '%s' '../Resources/sq.version' | cmp - "$version_link.__symlink"
+    rm "$version_link.__symlink"
+    ln -s ../Resources/sq.version "$version_link"
+    cmp "$app_path/Contents/MacOS/Sunder.App" "$update_app/Contents/MacOS/Sunder.App"
+    codesign --verify --deep --strict --verbose=2 -R="$app_requirement" "$update_app"
+    update_supervisor="$update_app/Contents/Resources/RuntimeHost/Sunder Supervisor.app"
     cmp "$supervisor_bundle/Contents/MacOS/Sunder.Host.Supervisor" \
         "$update_supervisor/Contents/MacOS/Sunder.Host.Supervisor"
     codesign --verify --deep --strict --verbose=2 -R="$supervisor_requirement" "$update_supervisor"

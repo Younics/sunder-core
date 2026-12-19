@@ -55,6 +55,7 @@ public sealed class SunderPackageCompositionPlannerTests
     [InlineData("Sunder.Sdk.Abstractions.IPackageDevelopmentService development", "", "di-unresolved")]
     [InlineData("Sunder.Sdk.Abstractions.IPackageLogNavigationService logs", "", "di-unresolved")]
     [InlineData("Sunder.Sdk.Abstractions.IPackageAppStateUpdates updates", "", "di-unresolved")]
+    [InlineData("Sunder.Sdk.Abstractions.IPackageSystemPermissions permissions", "", "di-unresolved")]
     [InlineData("Sunder.Sdk.Avalonia.IPackageNativeBrowser browser", "", "di-unresolved")]
     [InlineData("ref long number", "", "di-parameter-invalid")]
     public void Analyze_RejectsInvalidDefaultConstructorGraphsAtAuthoredSource(string parameters, string helpers, string diagnostic)
@@ -150,16 +151,20 @@ public sealed class SunderPackageCompositionPlannerTests
             public sealed class ViewModel(Sunder.Sdk.Abstractions.IPackageDevelopmentService development,
                 Sunder.Sdk.Abstractions.IPackageLogNavigationService logs,
                 Sunder.Sdk.Abstractions.IPackageAppStateUpdates updates,
+                Sunder.Sdk.Abstractions.IPackageSystemPermissions permissions,
                 Sunder.Sdk.Avalonia.IPackageNativeBrowser browser)
             {
                 public object Development => development;
                 public object Logs => logs;
                 public object Updates => updates;
+                public object Permissions => permissions;
                 public object Browser => browser;
             }
             """);
         Assert.True(analysis.Success, Errors(analysis));
-        Assert.Equal(4, Assert.Single(analysis.Composition!.App, entry => entry.Type.Name == "ViewModel").Arguments.Count);
+        Assert.Equal(5, Assert.Single(analysis.Composition!.App, entry => entry.Type.Name == "ViewModel").Arguments.Count);
+        Assert.Contains("GetRequiredService<global::Sunder.Sdk.Abstractions.IPackageSystemPermissions>()",
+            SunderPackageCompositionEmitter.EmitApp(analysis).Text, StringComparison.Ordinal);
         Assert.Contains("GetRequiredService<global::Sunder.Sdk.Avalonia.IPackageNativeBrowser>()",
             SunderPackageCompositionEmitter.EmitApp(analysis).Text, StringComparison.Ordinal);
     }

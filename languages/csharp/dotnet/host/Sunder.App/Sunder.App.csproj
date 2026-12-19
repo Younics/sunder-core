@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\shared\MacOsSupervisorBundle.cs" Link="MacOsSupervisorBundle.cs" />
+    <Compile Include="..\..\shared\SystemPermissionChecks.cs" Link="SystemPermissionChecks.cs" />
     <AvaloniaResource Include="Assets\**" />
     <Compile Include="..\..\shared\PackageDeclarationLabels.cs" Link="Presentation\PackageDeclarationLabels.cs" />
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
@@ -143,4 +144,6 @@
              Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishSingleFile=$(BundledCliPublishSingleFile);PublishTrimmed=false;PublishDir=$(PublishDir)Cli\"
              RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath;Version;InformationalVersion" />
   </Target>
+
+  <Import Project="..\MacOsBundleAppHost.targets" />
 </Project>

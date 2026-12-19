@@ -62,6 +62,8 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
+if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
+    hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
 builder.Services.AddSingleton(new HostBearerTokenValidator(externalToken));
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
@@ -127,6 +129,17 @@ app.MapGet("/api/host/handshake", () => Results.Ok(new HostHandshakeResponse(
     DeploymentIdentity = options.DeploymentIdentity,
 }));
 app.MapGet("/api/host/v1/status", (RuntimeWorkerCoordinator worker) => Results.Ok(worker.GetStatus()));
+if (hostFeatures.Contains(HostProtocolFeatures.PermissionChecksV1))
+{
+    app.MapGet("/api/host/v1/permissions/{instanceId:guid}/{permission}", (Guid instanceId, string permission, HttpContext context) =>
+    {
+        if (instanceId != supervisorInstanceId) return Results.Conflict();
+        if (!Sunder.SystemPermissionChecks.Supports(permission)) return Results.NotFound();
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(new HostPermissionCheck(supervisorInstanceId, options.DeploymentIdentity,
+            permission, Sunder.SystemPermissionChecks.Check(permission)));
+    });
+}
 app.MapGet("/api/host/v1/operations/{operationId}", (
     string operationId,
     RuntimeWorkerCoordinator worker) =>
