@@ -1,0 +1,14 @@
+<Project>
+  <!-- The packaged App and Supervisor keep managed files in Resources so
+       macOS seals their bytes. Normal builds and standalone publishes stay flat. -->
+  <Target Name="CreateMacOsBundleAppHost" AfterTargets="Publish"
+          Condition="'$(SunderPackageDesktopApp)' == 'true' and ('$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64')">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PublishDir)$(AssemblyName).bundle"
+                   AppBinaryName="../Resources/$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   EnableMacOSCodeSign="true"
+                   DotNetSearchLocations="AppRelative"
+                   AppRelativeDotNet="../Resources" />
+  </Target>
+</Project>
