@@ -8,10 +8,12 @@ internal static class MacOsSupervisorBundle
     public static string ExecutablePath(string payloadDirectory)
         => Path.Combine(payloadDirectory, Name, "Contents", "MacOS", "Sunder.Host.Supervisor");
 
-    public static string PayloadDirectory(string executableDirectory)
+    public static string PayloadDirectory(string directory)
     {
-        var macOs = new DirectoryInfo(Path.GetFullPath(executableDirectory));
-        return macOs.Name == "MacOS" && macOs.Parent is { Name: "Contents", Parent: { Name: Name, Parent: { } payload } }
-            ? payload.FullName : executableDirectory;
+        // launchd sees the native apphost; AppContext sees the managed entry point.
+        var folder = new DirectoryInfo(Path.GetFullPath(directory));
+        return folder.Name is "MacOS" or "Resources"
+            && folder.Parent is { Name: "Contents", Parent: { Name: Name, Parent: { } payload } }
+            ? payload.FullName : directory;
     }
 }

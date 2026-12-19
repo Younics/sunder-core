@@ -25,7 +25,11 @@ On macOS the App also prepares a verified launch copy at
 whole directory atomically. The versioned copies remain available for validation
 and pre-submission recovery. The Supervisor has its own Sunder icon and
 `dev.sunder.supervisor` bundle identifier. Release packaging checks its Developer
-ID designated requirement against the enclosing App's signing policy. Moving
+ID designated requirement against the enclosing App's signing policy. The native
+launcher loads the self-contained Host from `Contents/Resources`, where the
+bundle seals managed files by content. Release packaging extracts the Supervisor
+from the Full update package and verifies its signature and launcher against the
+DMG source. This also covers updates that drop extended attributes. Moving
 from a bare executable to the signed bundle can require a new App Management
 approval. macOS controls the decision and the name shown in System Settings.
 

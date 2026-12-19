@@ -345,8 +345,13 @@ bundle_macos_supervisor() {
     "$supervisor_root/Sunder.Host.Supervisor.deps.json")"
   [[ "$host_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
   staging="$(mktemp -d "$publish_dir/.supervisor.XXXXXX")"
-  mkdir -p "$staging/Contents/Resources"
-  mv "$supervisor_root" "$staging/Contents/MacOS"
+  # Non-Mach-O files under MacOS acquire signatures in extended attributes.
+  # A Full update carries only file bytes. Seal the managed files as resources
+  # and use the SDK apphost bound to the self-contained runtime there.
+  mkdir -p "$staging/Contents/MacOS"
+  mv "$supervisor_root/Sunder.Host.Supervisor.bundle" "$staging/Contents/MacOS/Sunder.Host.Supervisor"
+  rm "$supervisor_root/Sunder.Host.Supervisor"
+  mv "$supervisor_root" "$staging/Contents/Resources"
   cp "$icon" "$staging/Contents/Resources/Sunder.icns"
   cat > "$staging/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -521,6 +526,7 @@ dotnet publish "$project_path" \
   -p:RestoreLockedMode=false \
   -p:NuGetLockFilePath="obj/packages.$runtime.lock.json" \
   -p:PublishSingleFile=false \
+  -p:SunderPackageDesktopApp=true \
   -o "$publish_dir"
 
 published_settings="$publish_dir/appsettings.json"
@@ -566,11 +572,16 @@ case "$runtime" in
     macos_icon="$(create_macos_icon)"
     macos_plist="$(create_macos_plist)"
     bundle_macos_supervisor "$macos_icon"
-    # The Supervisor is copied out of Sunder.app before launch. Seal that bundle
-    # independently before Velopack signs and notarizes the enclosing App.
-    codesign --force --deep --options runtime --timestamp --sign "$mac_sign_app_identity" \
-      --keychain "$mac_keychain" --entitlements "$script_dir/macos/supervisor.entitlements.plist" \
-      "$publish_dir/RuntimeHost/Sunder Supervisor.app"
+    # Sign native code inside-out before sealing the independent Supervisor.
+    supervisor_bundle="$publish_dir/RuntimeHost/Sunder Supervisor.app"
+    resources="$supervisor_bundle/Contents/Resources"
+    sign_args=(--force --options runtime --timestamp --sign "$mac_sign_app_identity" --keychain "$mac_keychain")
+    for native_dir in "$resources" "$resources/RuntimeHost"; do
+      codesign "${sign_args[@]}" "$native_dir/createdump" "$native_dir"/*.dylib
+    done
+    codesign "${sign_args[@]}" --entitlements "$script_dir/macos/supervisor.entitlements.plist" \
+      "$resources/RuntimeHost/Sunder.Runtime.Host" "$supervisor_bundle"
+    codesign --verify --deep --strict "$supervisor_bundle"
     pack_args+=(
       --icon "$macos_icon"
       --plist "$macos_plist"
@@ -645,7 +656,7 @@ case "$runtime" in
       exit 1
     fi
     supervisor_bundle="$app_path/Contents/MacOS/RuntimeHost/Sunder Supervisor.app"
-    [[ -s "$supervisor_bundle/Contents/Resources/Sunder.icns" ]]
+    cmp "$macos_icon" "$supervisor_bundle/Contents/Resources/Sunder.icns"
     codesign --verify --deep --strict --verbose=2 "$supervisor_bundle"
     supervisor_signature="$(codesign --display --verbose=4 "$supervisor_bundle" 2>&1)"
     grep -Fxq 'Identifier=dev.sunder.supervisor' <<< "$supervisor_signature"
@@ -663,6 +674,15 @@ case "$runtime" in
       echo "The packaged Supervisor lacks a stable Developer ID designated requirement." >&2
       exit 1
     fi
+    # Check the actual updater payload independently of the portable ZIP/DMG.
+    # Its apphost must carry the identical seal after ordinary ZIP extraction.
+    update_root="$dmg_work_root/full"
+    unzip -q "$release_dir/Sunder-$version-$velopack_channel-full.nupkg" \
+      'lib/app/Contents/MacOS/RuntimeHost/*' -d "$update_root"
+    update_supervisor="$update_root/lib/app/Contents/MacOS/RuntimeHost/Sunder Supervisor.app"
+    cmp "$supervisor_bundle/Contents/MacOS/Sunder.Host.Supervisor" \
+        "$update_supervisor/Contents/MacOS/Sunder.Host.Supervisor"
+    codesign --verify --deep --strict --verbose=2 -R="$supervisor_requirement" "$update_supervisor"
     xcrun stapler validate "$app_path"
     spctl --assess --type execute --verbose=4 "$app_path"
 

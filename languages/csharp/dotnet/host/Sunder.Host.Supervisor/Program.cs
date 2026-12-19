@@ -46,7 +46,7 @@ HostRuntimeStatePathValidator.Validate(
     runtimeStateRoot,
     externalConnectionPath,
     options.RuntimeHostPath,
-    AppContext.BaseDirectory,
+    deploymentDirectory,
     options.RuntimeResourcePolicyFilePath);
 var workerConnectionPath = Path.Combine(
     hostStateRoot,
