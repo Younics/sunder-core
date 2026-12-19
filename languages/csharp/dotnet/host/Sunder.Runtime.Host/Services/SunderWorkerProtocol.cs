@@ -124,7 +124,7 @@ internal static class SunderWorkerProtocol
 
     public static byte[] SerializeFrameBody(object value, WorkerTransportLimits limits)
     {
-        using var buffer = new FixedPooledBufferWriter(limits.MaximumFrameBytes);
+        using var buffer = new BoundedPooledBufferWriter(limits.MaximumFrameBytes);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
@@ -204,7 +204,7 @@ internal static class SunderWorkerProtocol
     private static byte[] SerializeValue(JsonElement value, WorkerTransportLimits limits)
     {
         ValidateValueBounds(value, limits);
-        using var buffer = new FixedPooledBufferWriter(limits.MaximumRpcValueBytes);
+        using var buffer = new BoundedPooledBufferWriter(limits.MaximumRpcValueBytes);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
@@ -502,15 +502,15 @@ internal static class SunderWorkerProtocol
             => value is >= 'A' and <= 'Z' ? (char)(value + ('a' - 'A')) : value;
     }
 
-    private sealed class FixedPooledBufferWriter : IBufferWriter<byte>, IDisposable
+    private sealed class BoundedPooledBufferWriter : IBufferWriter<byte>, IDisposable
     {
         private readonly int _capacity;
         private byte[]? _buffer;
 
-        public FixedPooledBufferWriter(int capacity)
+        public BoundedPooledBufferWriter(int capacity)
         {
             _capacity = capacity;
-            _buffer = ArrayPool<byte>.Shared.Rent(checked(capacity + EnvelopeReserveBytes));
+            _buffer = ArrayPool<byte>.Shared.Rent(4096);
         }
 
         public int WrittenCount { get; private set; }
@@ -549,11 +549,21 @@ internal static class SunderWorkerProtocol
         {
             if (sizeHint < 0) throw new ArgumentOutOfRangeException(nameof(sizeHint));
             if (sizeHint == 0) sizeHint = 1;
-            if (_buffer is null || sizeHint > _buffer.Length - WrittenCount)
+            if (_buffer is not null && sizeHint <= _buffer.Length - WrittenCount) return;
+            // Utf8JsonWriter can request more scratch space than it advances.
+            // Preserve the original maximum pool bucket and enforce the exact
+            // negotiated limit in Advance, without reserving it on every thread.
+            var maximum = System.Numerics.BitOperations.RoundUpToPowerOf2((uint)checked(_capacity + EnvelopeReserveBytes));
+            var required = (long)WrittenCount + sizeHint;
+            if (_buffer is null || required > maximum)
             {
                 throw new WorkerTransportResourceException(
-                    WorkerTransportFailureKind.FrameBytes, "Worker protocol frame exceeded the negotiated byte limit.", (long)WrittenCount + sizeHint, _capacity);
+                    WorkerTransportFailureKind.FrameBytes, "Worker protocol frame exceeded the negotiated byte limit.", required, _capacity);
             }
+            var next = ArrayPool<byte>.Shared.Rent((int)required);
+            WrittenSpan.CopyTo(next);
+            ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = next;
         }
     }
 }
