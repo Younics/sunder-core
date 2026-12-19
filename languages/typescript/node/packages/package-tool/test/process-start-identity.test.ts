@@ -8,10 +8,11 @@ import { createProcessStartIdentityProbe, PROCESS_IDENTITY_BOOTSTRAP_MILLISECOND
 
 const ticks = "639318872000000001";
 
-function fixture(execute: (file: string, args: string[], timeout: number) => Promise<{ stdout: string; stderr: string }>, exists: () => boolean | undefined = () => true) {
+function fixture(execute: (file: string, args: string[], timeout: number) => Promise<{ stdout: string; stderr: string }>,
+  exists: () => boolean | undefined = () => true, now = () => 6_001) {
   return createProcessStartIdentityProbe({
     platform: "win32", pid: 1234, environment: { SystemRoot: "C:\\Windows" },
-    execute, exists, now: () => 6_001, read: async () => { throw new Error("Unexpected read"); },
+    execute, exists, now, read: async () => { throw new Error("Unexpected read"); },
   });
 }
 
@@ -21,8 +22,7 @@ test("Windows bootstrap shares a cold probe, preserves exact .NET ticks, and cac
   const probe = fixture(async (file, args, timeout) => {
     calls++;
     assert.equal(file, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-    assert.equal(timeout, PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS);
-    assert.ok(timeout > 5_000);
+    assert.equal(timeout, 20_000);
     assert.ok(args.includes("-NoProfile") && args.includes("-NonInteractive"));
     assert.match(args.at(-1)!, /GetProcessById\(1234\).*StartTime.ToUniversalTime\(\).Ticks/u);
     return new Promise((done) => { complete = done; });
@@ -35,23 +35,76 @@ test("Windows bootstrap shares a cold probe, preserves exact .NET ticks, and cac
   assert.equal(calls, 1);
 });
 
+const silentTimeout = () => Object.assign(new Error("timed out"), {
+  killed: true, signal: "SIGTERM", code: null, stdout: "", stderr: "",
+});
+
+test("a silent Windows bootstrap timeout gets one fresh read within the original deadline", async () => {
+  let elapsed = 0;
+  const calls: { file: string; args: string[]; timeout: number }[] = [];
+  const probe = fixture(async (file, args, timeout) => {
+    calls.push({ file, args, timeout });
+    if (calls.length === 1) {
+      elapsed += timeout + 144.25; // Time spent terminating the first child also counts.
+      throw silentTimeout();
+    }
+    return { stdout: ticks, stderr: "" };
+  }, undefined, () => elapsed);
+  const first = probe.currentIdentity();
+  assert.equal(probe.currentIdentity(), first);
+  assert.equal(await first, `windows:${ticks}`);
+  assert.equal(await probe.currentIdentity(), `windows:${ticks}`);
+  assert.equal(calls.length, 2);
+  assert.ok(elapsed < PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS);
+  assert.deepEqual(calls[1], { ...calls[0], timeout: 9_855 });
+});
+
+test("Windows bootstrap stops at two reads or deadline and never retries a contended owner", async () => {
+  for (const [overrun, attempts] of [[0, 2], [10_000, 1], [-1_000, 1]] as const) {
+    let elapsed = 0;
+    const timeouts: number[] = [];
+    const probe = fixture(async (_file, _args, timeout) => {
+      timeouts.push(timeout);
+      elapsed += timeout + overrun;
+      throw silentTimeout();
+    }, undefined, () => elapsed);
+    await assert.rejects(probe.currentIdentity(), (error: Error) => {
+      assert.match(error.message, /budget=30000ms.*signal=SIGTERM; killed=true/u);
+      assert.equal(error.message.includes("first read timed out"), attempts === 2);
+      return true;
+    });
+    assert.equal(timeouts.length, attempts);
+    assert.ok(timeouts.every(t => t > 0) && timeouts.reduce((a, b) => a + b) <= 30_000);
+    timeouts.length = 0;
+    assert.equal((await probe.ownerIdentity(1234, 73)).state, "unknown");
+    assert.deepEqual(timeouts, [73]);
+  }
+});
+
 test("Windows probe failures retain bounded CLI-visible diagnostics and permit later initialization", async () => {
   for (const failure of [
     Object.assign(new Error("timed out"), { killed: true, signal: "SIGTERM", code: null }),
+    Object.assign(silentTimeout(), { stdout: ticks }),
+    Object.assign(silentTimeout(), { stderr: "access denied" }),
+    Object.assign(silentTimeout(), { code: 1 }),
+    Object.assign(silentTimeout(), { signal: "SIGKILL" }),
+    Object.assign(silentTimeout(), { killed: false }),
     Object.assign(new Error("spawn failed"), { code: "ENOENT" }),
     Object.assign(new Error("PowerShell failed"), { code: 1, stderr: "access denied\n" + "x".repeat(10_000) }),
   ]) {
     let calls = 0;
-    const probe = fixture(async () => {
+    let elapsed = 0;
+    const probe = fixture(async (_file, _args, timeout) => {
+      elapsed += timeout;
       if (++calls === 1) throw failure;
       return { stdout: ticks, stderr: "" };
-    });
+    }, undefined, () => elapsed);
     await assert.rejects(probe.currentIdentity(), (error: Error) => {
       assert.match(error.message, /current process start identity.*powershell.exe.*elapsed=.*budget=30000ms/u);
       assert.ok(error.message.includes(failure.message));
       assert.ok(error.message.length < 2_000);
       assert.ok(!error.message.includes("\n"));
-      if (failure.message === "timed out") assert.match(error.message, /signal=SIGTERM; killed=true/u);
+      if ("signal" in failure) assert.ok(error.message.includes(`signal=${failure.signal}; killed=${failure.killed}`));
       if (failure.message === "spawn failed") assert.match(error.message, /code=ENOENT/u);
       return true;
     });
