@@ -132,6 +132,25 @@ Views are created lazily and cached for their App activation. Refresh data on
 navigation when appropriate, keep the UI thread responsive, and cancel/unsubscribe
 owned work during disposal.
 
+## Interactive native tabs
+
+Inject `IPackageNativeBrowser` into an App service to opt into
+`native-browser-tabs.v1`. Create a tab after activation starts and attach its
+`View` to a visible control. The package owns tab selection and navigation.
+Each tab has an isolated profile. Treat page content as untrusted; websites
+cannot call the package bridge.
+
+Use `NavigateAsync` for user navigation. During `AutomateAsync`, disable your
+navigation controls, offer `TakeBackControlAsync`, and honor the callback's
+cancellation token. Check `DocumentRevision` before acting on a previous
+selection. Hand-back waits for accepted operations to settle on the same view.
+Dispose closed tabs, including any that are no longer attached.
+
+For an offline preview, call `SetLocalContentAsync` on a fresh tab and navigate
+to its returned URI. Supply at most 25 relative HTML, CSS, JavaScript or JSON
+files totaling 1 MiB of UTF-8 text. The snapshot has no filesystem access;
+navigation is confined to its supplied HTML documents.
+
 ## Theme building blocks
 
 Use `workspace-surface`, `card-surface`, `page-title`, `section-title`, `muted`,

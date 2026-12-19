@@ -49,8 +49,10 @@ public static class AppPackageRuntime
         services.AddSingleton<IPackageWorkerExecutionObservations>(new AppWorkerObservationsAdapter(channel));
         services.AddSingleton<IBackgroundTaskQueue>(_ => new AppBackgroundTasksAdapter(host, channel));
         services.AddSingleton<IPackageNotificationService>(new AppNotificationsAdapter(channel));
-        if (host is IAppNativeBrowserV1 { IsAvailable: true } browser)
-            services.AddSingleton<IPackageNativeBrowser>(new NativeBrowserAdapter(browser));
+        // Earlier V1 bridges lack the optional tab interfaces. Keep references
+        // to those types out of the JIT path for ordinary packages on older Apps.
+        if (typeof(IAppPackageHostV1).Assembly.GetType("Sunder.App.Bridge.IAppNativeBrowserV1") is not null)
+            AddNativeBrowser(services, host);
         var provider = services.BuildServiceProvider();
         var registry = new Contributions(provider, contributions, channel);
         try
@@ -63,6 +65,13 @@ public static class AppPackageRuntime
             await registry.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void AddNativeBrowser(IServiceCollection services, IAppPackageHostV1 host)
+    {
+        if (host is IAppNativeBrowserV1 { IsAvailable: true } browser)
+            services.AddSingleton<IPackageNativeBrowser>(new NativeBrowserAdapter(browser));
     }
 
     private sealed class Activation(ISunderAppPackageModule module, ServiceProvider provider, Contributions registry) : IAppPackageActivationV1

@@ -34,6 +34,10 @@ The current App and Runtime use protocol revision `1`. RPC V1 clients require th
 - `requiredHostCapabilities`: granular Host requirements for one exact target, inferred from authored SDK usage or declared by non-.NET tooling.
 - Managed App targets also declare `targetFramework`, the resolved `avaloniaVersion`, and `app-bridge.v1`. App implements explicit target frameworks and supports an Avalonia requirement only within the same major and at least the required version.
 - Web App targets require `web-bridge.v1`; Worker targets require `worker-protocol.v2`. These capability names identify independent implementation boundaries.
+- A managed App target that uses `IPackageNativeBrowser` requires `native-browser-tabs.v1`.
+  The SDK adapts this optional extension only when the App admits the capability.
+  Ordinary views can still activate with earlier V1 bridge assemblies. The
+  documents in native tabs receive no package RPC bridge.
 
 Every Manifest V1 Runtime target requires `worker-protocol.v2` and selects exact wire identity `sunder.worker.v2` before process launch. A missing, V1-only, or mixed Worker protocol declaration, or a `dotnet` or `process` target, fails validation. There is no handshake fallback.
 
