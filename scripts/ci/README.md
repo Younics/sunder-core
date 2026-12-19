@@ -139,6 +139,12 @@ include the selection, component and partition. Required-check rules should targ
 `Select checks` and `Verify tests` for PR/merge-queue validation; `Verify tests` is
 intentionally skipped when selection finds no checks.
 
+If a selected report upload fails, the producing job checks that attempt's
+exact artifact name. An absent report gets one upload retry. An existing report
+must match the run, artifact ID, ZIP size and digest, full file list and local
+bytes. The same checks apply if the retry loses its acknowledgement. Recovery
+never reruns tests, replaces artifacts or promotes diagnostics to passed results.
+
 High-level commands keep prepared environment values in their process and clean
 temporary template/runtime workspaces on success or failure. Low-level `templates`
 and `official-inputs` require an explicit `--work` directory when inputs need to
