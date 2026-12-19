@@ -17,7 +17,21 @@ public enum RuntimeEventKind
 }
 
 public sealed record RuntimePackageDownloadProgress(
-    Guid ProgressId, long ReceivedBytes, long TotalBytes, int PreparedPackages, int TotalPackages);
+    Guid ProgressId, long ReceivedBytes, long TotalBytes, int PreparedPackages, int TotalPackages)
+{
+    public RuntimePackageArtifactProgress? Package { get; init; }
+    public bool CommitStarted { get; init; }
+}
+
+public enum RuntimePackageArtifactPhase
+{
+    Downloading,
+    Verifying,
+    Ready,
+}
+
+public sealed record RuntimePackageArtifactProgress(
+    string PackageId, RuntimePackageArtifactPhase Phase, long ReceivedBytes, long TotalBytes);
 
 public enum RuntimeOperationPhase
 {

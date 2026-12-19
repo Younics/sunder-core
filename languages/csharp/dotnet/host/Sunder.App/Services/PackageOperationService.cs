@@ -168,7 +168,33 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
     public BackgroundTaskSnapshot? GetActiveOperationForPackage(string packageId)
     {
         ThrowIfDisposed();
-        return GetActiveOperationForPackageCore(packageId);
+        var operation = GetActiveOperationForPackageCore(packageId);
+        if (operation is not { State: BackgroundTaskState.Running }
+            || operation.Metadata.GetValueOrDefault("sunder.installationPhase") != "package"
+            || !PackageOperationMetadata.TryCreate(operation.Metadata, out var metadata)
+            || metadata.Kind == PackageOperationKind.InstallLocal) return operation;
+
+        var (batch, package) = _backgroundTasks.ReadRegistryProgress(operation.TaskId, packageId);
+        if (batch?.CommitStarted == true)
+            return operation with { StatusText = "Finishing…", ProgressPercent = null, CanCancel = false };
+        if (batch is { TotalPackages: > 0 } && batch.PreparedPackages == batch.TotalPackages)
+            return operation with { StatusText = "Installing", ProgressPercent = null };
+
+        return package switch
+        {
+            { Phase: RuntimePackageArtifactPhase.Downloading } => operation with
+            {
+                StatusText = "Downloading",
+                ProgressPercent = package.TotalBytes > 0 ? Math.Clamp(100d * package.ReceivedBytes / package.TotalBytes, 0, 100) : null,
+            },
+            { Phase: RuntimePackageArtifactPhase.Verifying } => operation with { StatusText = "Verifying", ProgressPercent = null },
+            { Phase: RuntimePackageArtifactPhase.Ready } => operation with { StatusText = "Ready", ProgressPercent = 100 },
+            _ => operation with
+            {
+                StatusText = batch is { TotalBytes: > 0, Package: null } ? "Downloading" : batch is null ? "Preparing" : "Queued",
+                ProgressPercent = null,
+            },
+        };
     }
 
     public BackgroundTaskSnapshot? GetActivePackageStoreOperation()
@@ -189,7 +215,7 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
     public bool CancelActiveOperationForPackage(string packageId)
     {
         ThrowIfDisposed();
-        var operation = GetActiveOperationForPackage(packageId);
+        var operation = GetActiveOperationForPackageCore(packageId);
         return operation is not null && _backgroundTasks.Cancel(operation.TaskId);
     }
 

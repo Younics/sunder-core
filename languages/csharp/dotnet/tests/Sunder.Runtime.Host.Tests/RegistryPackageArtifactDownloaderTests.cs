@@ -634,9 +634,17 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 release.SetResult();
                 var uploads = await pending;
                 Assert.Equal(batch.Length, uploads.Select(upload => upload.UploadId).Distinct().Count());
-                var total = batch.Length * item.Artifacts.Sum(a => a.Size);
-                Assert.Equal(new RuntimePackageDownloadProgress(id, total, total, batch.Length, batch.Length),
-                    events.GetSnapshot().Events.Last().DownloadProgress);
+                var packageBytes = item.Artifacts.Sum(a => a.Size);
+                var total = batch.Length * packageBytes;
+                var reports = events.GetSnapshot().Events.Select(row => row.DownloadProgress).OfType<RuntimePackageDownloadProgress>().ToArray();
+                Assert.All(reports, progress => Assert.Equal(id, progress.ProgressId));
+                Assert.True(reports.Count(progress => progress.Package is
+                    { Phase: RuntimePackageArtifactPhase.Downloading, ReceivedBytes: > 0 }) >= batch.Length);
+                Assert.Equal(new RuntimePackageDownloadProgress(id, total, total, batch.Length, batch.Length)
+                {
+                    Package = new(item.PackageId, RuntimePackageArtifactPhase.Ready, packageBytes, packageBytes),
+                }, reports[^1]);
+                Assert.Equal(batch.Length, reports.Count(progress => progress.Package?.Phase == RuntimePackageArtifactPhase.Verifying));
                 foreach (var upload in uploads)
                     provider.GetRequiredService<RuntimeContentTransferStore>().DiscardUpload(upload.UploadId);
             }

@@ -88,7 +88,10 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             error => _notificationCenter.PublishAsync("sunder.app", "Sunder",
                 new Sunder.Sdk.Notifications.PackageNotificationRequest("Installation failed", error.Message,
                     Sunder.Sdk.Notifications.PackageNotificationDisplayMode.ToastAndTray,
-                    Sunder.Sdk.Notifications.PackageNotificationSeverity.Error)).AsTask(), runtimeEventSubscription);
+                     Sunder.Sdk.Notifications.PackageNotificationSeverity.Error)).AsTask(), runtimeEventSubscription)
+        {
+            UpdateAllConfirmation = ConfirmUpdateAllAsync,
+        };
         _packageOperationService = new PackageOperationService(
             _backgroundTaskQueue,
             _runtimeApiClientFactory,
@@ -433,6 +436,15 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             ?? (_stacksWindow is { IsVisible: true } ? _stacksWindow : null)
             ?? (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
             ?? throw new InvalidOperationException("Open Packages to review this installation.");
+
+    private Task<bool> ConfirmUpdateAllAsync(Func<CancellationToken, Task<RegistryPackageChangePreflight>> prepare,
+        CancellationToken token)
+        => _uiDispatcher.InvokeAsync(async () =>
+        {
+            token.ThrowIfCancellationRequested();
+            var dialog = new PackageCapabilityConsentWindow();
+            return await dialog.ReviewUpdatesAsync(GetPackageDialogOwner(), prepare, token);
+        }).WaitAsync(token);
 
     private DeveloperLogWindow CreateDeveloperLogWindow()
     {
