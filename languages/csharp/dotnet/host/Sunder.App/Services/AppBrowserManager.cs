@@ -214,7 +214,7 @@ internal sealed class AppBrowserManager : IAppWebViewFactory, IAsyncDisposable
         public event EventHandler<AppWebMessageReceivedEventArgs>? MessageReceived { add => browser.MessageReceived += value; remove => browser.MessageReceived -= value; }
         public event EventHandler<AppWebViewFailedEventArgs>? Failed { add => browser.Failed += value; remove => browser.Failed -= value; }
         public void Navigate(Uri uri) { RequireActive(); browser.Navigate(uri); }
-        public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action) { RequireActive(); return browser.TryNavigateHistory(action); }
+        public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) { RequireActive(); return browser.TryNavigateHistoryAsync(action); }
         public Task<string?> InvokeScriptAsync(string script) { RequireActive(); return browser.InvokeScriptAsync(script); }
         public Task<string?> EvaluateJsonAsync(string expression) { RequireActive(); return browser.EvaluateJsonAsync(expression); }
         public Task SetUserInputEnabledAsync(bool enabled) { RequireActive(); return browser.SetUserInputEnabledAsync(enabled); }

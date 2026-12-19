@@ -52,6 +52,7 @@ internal sealed class AppNativeBrowserService(
         private Automation? _automation;
         private AppWebContentServer? _snapshot;
         private bool _navigationRequested;
+        private Task? _userHistory;
         private Task? _retirement;
         private bool _closing;
         private bool _failed;
@@ -106,16 +107,21 @@ internal sealed class AppNativeBrowserService(
             });
 
         public Task<bool> NavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action, CancellationToken cancellationToken = default)
-            => _ui.InvokeAsync(() =>
+            => _ui.InvokeAsync(async () =>
             {
                 RequireUserControl(cancellationToken);
-                return !IsNavigating && Address is not null && _browser.TryNavigateHistory(action);
+                if (IsNavigating || Address is null) return false;
+                var history = _browser.TryNavigateHistoryAsync(action);
+                _userHistory = history;
+                try { return await history; }
+                finally { _userHistory = null; }
             });
 
         private void RequireUserControl(CancellationToken token)
         {
             RequireAlive(token);
             if (IsAutomating) throw new InvalidOperationException("Take back control before navigating this tab.");
+            if (_userHistory is not null) throw new InvalidOperationException("A user history action is in progress.");
         }
 
         public Task<T> AutomateAsync<T>(Func<IAppNativeBrowserAutomationV1, CancellationToken, Task<T>> run,
@@ -123,8 +129,7 @@ internal sealed class AppNativeBrowserService(
             => _ui.InvokeAsync(async () =>
             {
                 ArgumentNullException.ThrowIfNull(run);
-                RequireAlive(cancellationToken);
-                if (IsAutomating) throw new InvalidOperationException("This tab already has an automation owner.");
+                RequireUserControl(cancellationToken);
                 using var automation = new Automation(this, cancellationToken);
                 _automation = automation;
                 var inputLocked = false;
@@ -178,14 +183,22 @@ internal sealed class AppNativeBrowserService(
         private async Task RetireAsync()
         {
             _closing = true;
-            _browser.NavigationStarting -= OnNavigationStarting;
-            _browser.NavigationCompleted -= OnNavigationCompleted;
-            _browser.ResourceRequested -= OnResourceRequested;
-            _browser.NewWindowRequested -= OnNewWindowRequested;
-            _browser.Failed -= OnFailed;
+            if (_userHistory is { } history)
+            {
+                // The GLib callback still owns the native view. Its caller
+                // observes the result; retirement only needs it to settle.
+                try { await history; }
+                catch (Exception) { }
+            }
             try { await TakeBackControlAsync(); }
             finally
             {
+                // Keep refusing new requests until all accepted work has drained.
+                _browser.NavigationStarting -= OnNavigationStarting;
+                _browser.NavigationCompleted -= OnNavigationCompleted;
+                _browser.ResourceRequested -= OnResourceRequested;
+                _browser.NewWindowRequested -= OnNewWindowRequested;
+                _browser.Failed -= OnFailed;
                 _owner._tabs.Remove(this);
                 try
                 {
@@ -275,17 +288,17 @@ internal sealed class AppNativeBrowserService(
             public Task NavigateAsync(Uri address) => RunAsync(token => NavigateAndWaitAsync(() =>
             {
                 tab.Navigate(address);
-                return true;
+                return Task.FromResult(true);
             }, token));
 
             public Task<bool> NavigateHistoryAsync(long expectedDocumentRevision, AppNativeBrowserHistoryActionV1 action)
                 => RunAsync(token =>
                 {
                     tab.RequireDocument(expectedDocumentRevision);
-                    return NavigateAndWaitAsync(() => tab._browser.TryNavigateHistory(action), token);
+                    return NavigateAndWaitAsync(() => tab._browser.TryNavigateHistoryAsync(action), token);
                 });
 
-            private async Task<bool> NavigateAndWaitAsync(Func<bool> start, CancellationToken token)
+            private async Task<bool> NavigateAndWaitAsync(Func<Task<bool>> start, CancellationToken token)
             {
                 if (tab.IsNavigating) throw new InvalidOperationException("A native tab navigation is already in progress.");
                 var revision = tab.DocumentRevision;
@@ -301,7 +314,7 @@ internal sealed class AppNativeBrowserService(
                 tab._browser.Failed += Fail;
                 try
                 {
-                    if (!start()) return false;
+                    if (!await start()) return false;
                     await finished.Task.WaitAsync(token);
                     // WebKitGTK can report a navigation before the parser has
                     // executed the page's scripts. Do not issue an action against

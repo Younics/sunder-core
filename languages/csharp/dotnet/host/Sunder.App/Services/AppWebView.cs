@@ -26,7 +26,7 @@ internal interface IAppWebView : IDisposable
     event EventHandler<AppWebViewFailedEventArgs>? Failed { add { } remove { } }
 
     void Navigate(Uri uri);
-    bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action) => false;
+    Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => Task.FromResult(false);
 
     Task<string?> InvokeScriptAsync(string script);
     Task<string?> EvaluateJsonAsync(string expression)
@@ -169,16 +169,20 @@ internal sealed class AppNativeWebView : IAppWebView
         _webView.Navigate(uri);
     }
 
-    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
+    public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _failed, this);
-        return action switch
+        if (OperatingSystem.IsLinux())
+            return _webView.TryGetPlatformHandle() is IGtkWebViewPlatformHandle gtk
+                ? GtkWebViewInput.TryNavigateHistoryAsync(gtk.WebKitWebView, action)
+                : Task.FromResult(false);
+        return Task.FromResult(action switch
         {
             AppNativeBrowserHistoryActionV1.Back => _webView.GoBack(),
             AppNativeBrowserHistoryActionV1.Forward => _webView.GoForward(),
             AppNativeBrowserHistoryActionV1.Reload => _webView.Refresh(),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
-        };
+        });
     }
 
     public Task<string?> InvokeScriptAsync(string script)
@@ -201,7 +205,7 @@ internal sealed class AppNativeWebView : IAppWebView
             else _inputShield ??= new(apple.WKWebView);
         }
         else if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle gtk)
-            await GtkWebViewDataRetirement.SetSensitiveAsync(gtk.WebKitWebView, enabled);
+            await GtkWebViewInput.SetSensitiveAsync(gtk.WebKitWebView, enabled);
         else if (!enabled)
             throw new InvalidOperationException("Attach the native tab before acquiring automation control.");
         _webView.Focusable = enabled;

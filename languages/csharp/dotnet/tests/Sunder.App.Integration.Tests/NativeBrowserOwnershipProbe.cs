@@ -55,7 +55,10 @@ internal static class NativeBrowserOwnershipProbe
             var navigation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             tab.StateChanged += (_, _) =>
             {
-                if (tab.Address is not null) navigation.TrySetResult();
+                if (navigation.Task.IsCompleted || tab.DocumentRevision == 0) return;
+                if (tab.IsNavigating) Stage("website navigation started");
+                else if (tab.Address == server.BaseUri) navigation.TrySetResult();
+                else navigation.TrySetException(new InvalidOperationException("The first website navigation did not reach the fixture."));
             };
             await tab.NavigateAsync(server.BaseUri, deadline.Token);
             await navigation.Task.WaitAsync(deadline.Token);
@@ -63,6 +66,7 @@ internal static class NativeBrowserOwnershipProbe
             var revision = tab.DocumentRevision;
             Require(!await tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward, deadline.Token)
                     && tab.DocumentRevision == revision, "A missing history entry changed the live document.");
+            Stage("empty history checked");
             const string count = "Number(document.querySelector('button').textContent)";
             var initialMouseTarget = OperatingSystem.IsMacOS() ? HitTestMacTab(tab.View) : 0;
             if (OperatingSystem.IsMacOS())
@@ -77,13 +81,16 @@ internal static class NativeBrowserOwnershipProbe
             {
                 try
                 {
+                    Stage("input locked");
                     Require(await owner.EvaluateAsync(revision, "typeof window.sunder") == "\"undefined\"",
                         "An external document received the package bridge.");
+                    Stage("bridge absent");
                     while (await owner.EvaluateAsync(revision, "typeof document.querySelector('button')?.onclick === 'function'") != "true")
                         await Task.Delay(25, token);
                     Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")")
                             == "1",
                         "Automation did not change the displayed document.");
+                    Stage("automation clicked");
                     Require((await owner.CaptureAsync(revision, 160)).Length > 0, "The displayed tab could not be captured during automation.");
                     Stage("captured");
                     entered.TrySetResult(owner);

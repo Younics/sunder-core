@@ -85,7 +85,10 @@ internal sealed class WindowsBrowserView : IAppWebView
 
     public Task<string?> EvaluateJsonAsync(string expression) => InvokeScriptAsync($"({expression})");
 
-    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
+    public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action)
+        => Task.FromResult(TryNavigateHistory(action));
+
+    private bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
     {
         ObjectDisposedException.ThrowIf(_disposed || _failed, this);
         if (_controller?.CoreWebView2 is not { } web) return false;

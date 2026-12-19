@@ -77,7 +77,8 @@ internal sealed class AppDeferredWebView : IAppWebView
         return await _browser!.InvokeScriptAsync(script);
     }
 
-    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action) => _browser?.TryNavigateHistory(action) == true;
+    public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action)
+        => _browser?.TryNavigateHistoryAsync(action) ?? Task.FromResult(false);
 
     public async Task<string?> EvaluateJsonAsync(string expression)
     {
