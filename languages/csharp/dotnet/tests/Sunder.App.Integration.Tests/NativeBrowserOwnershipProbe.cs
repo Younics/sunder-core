@@ -59,7 +59,11 @@ internal static class NativeBrowserOwnershipProbe
                     && tab.DocumentRevision == revision, "A missing history entry changed the live document.");
             const string count = "Number(document.querySelector('button').textContent)";
             var initialMouseTarget = OperatingSystem.IsMacOS() ? HitTestMacTab(tab.View) : 0;
-            if (OperatingSystem.IsMacOS()) Require(initialMouseTarget != 0, "The native document did not accept pointer hit tests.");
+            if (OperatingSystem.IsMacOS())
+            {
+                Require(initialMouseTarget != 0, "The native document did not accept pointer hit tests.");
+                Require(MacPageHasFocus(tab.View, focus: true), "The native tab could not acquire keyboard focus.");
+            }
 
             var entered = new TaskCompletionSource<IAppNativeBrowserAutomationV1>(TaskCreationOptions.RunContinuationsAsynchronously);
             var settle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -69,6 +73,8 @@ internal static class NativeBrowserOwnershipProbe
                 {
                     Require(await owner.EvaluateAsync(revision, "typeof window.sunder") == "\"undefined\"",
                         "An external document received the package bridge.");
+                    while (await owner.EvaluateAsync(revision, "typeof document.querySelector('button')?.onclick === 'function'") != "true")
+                        await Task.Delay(25, token);
                     Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")")
                             == "1",
                         "Automation did not change the displayed document.");
@@ -90,6 +96,7 @@ internal static class NativeBrowserOwnershipProbe
                         "The native document was still the pointer target during automation.");
                     SendMacClick(tab.View);
                     await Task.Delay(150, deadline.Token);
+                    Require(!MacPageHasFocus(tab.View, focus: false), "The native document retained keyboard focus during automation.");
                 }
                 var handback = tab.TakeBackControlAsync();
                 Require(!handback.IsCompleted && tab.IsAutomating, "Take back did not wait for accepted work.");
@@ -168,6 +175,8 @@ internal static class NativeBrowserOwnershipProbe
                 var revision = local.DocumentRevision;
                 Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")") == "1",
                     "The local tab did not execute an explicitly supplied script.");
+                while (await owner.EvaluateAsync(revision, "typeof window.probe") == "\"undefined\"")
+                    await Task.Delay(25, token);
                 Require(await owner.EvaluateAsync(revision, "window.probe") == "\"blocked\"" && !listener.Pending(),
                     "A local tab could contact an unrelated HTTP server.");
                 try { await owner.NavigateAsync(new Uri(other)); throw new Exception("Local tab left its snapshot."); }
@@ -213,6 +222,18 @@ internal static class NativeBrowserOwnershipProbe
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static bool MacPageHasFocus(Control control, bool focus)
+    {
+        var native = (NativeWebView)((Decorator)control).Child!;
+        var view = ((IAppleWKWebViewPlatformHandle)native.TryGetPlatformHandle()!).WKWebView;
+        var window = Message(view, Selector("window"));
+        if (focus && !Query(window, Selector("makeFirstResponder:"), view)) return false;
+        var responder = Message(window, Selector("firstResponder"));
+        return responder == view || responder != 0 && Query(responder, Selector("isKindOfClass:"), Class("NSView"))
+            && Query(responder, Selector("isDescendantOf:"), view);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
     private static void SendMacClick(Control control)
     {
         // Dispatch both events in this process, addressed only to our own test window.
@@ -239,6 +260,9 @@ internal static class NativeBrowserOwnershipProbe
     private readonly record struct NativePoint(double X, double Y);
     private const string ObjC = "/usr/lib/libobjc.A.dylib";
     [DllImport(ObjC, EntryPoint = "objc_getClass")] private static extern nint Class(string name);
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool Query(nint target, nint selector, nint argument);
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern nint MouseEvent(nint target, nint selector, nint type, NativePoint point, nint flags,
         double time, nint window, nint context, nint number, nint clicks, float pressure);

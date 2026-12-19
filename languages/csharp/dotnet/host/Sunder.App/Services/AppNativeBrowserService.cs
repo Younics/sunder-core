@@ -301,6 +301,23 @@ internal sealed class AppNativeBrowserService(
                 {
                     if (!start()) return false;
                     await finished.Task.WaitAsync(token);
+                    // WebKitGTK can report a navigation before the parser has
+                    // executed the page's scripts. Do not issue an action against
+                    // a partial document or retry that action after it ran.
+                    if (OperatingSystem.IsLinux())
+                    {
+                        var loaded = tab.DocumentRevision;
+                        var readiness = tab._snapshot is null ? "document.readyState !== 'loading'" : "document.readyState === 'complete'";
+                        while (true)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            tab.RequireDocument(loaded);
+                            var ready = await tab._browser.EvaluateJsonAsync($"location.protocol !== 'about:' && {readiness}");
+                            tab.RequireDocument(loaded);
+                            if (ready == "true") break;
+                            await Task.Delay(25, token);
+                        }
+                    }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
