@@ -187,7 +187,8 @@ internal static class NativeBrowserOwnershipProbe
                     await owner.EvaluateAsync(revision, count) == "1", "Page script escaped the local tab.");
                 return true;
             }, deadline.Token);
-            Require(!listener.Pending() && local.Address == entry, "The local document changed after a rejected navigation.");
+            Require(!listener.Pending(), "A rejected navigation opened a network connection outside the snapshot.");
+            Require(local.Address == entry, "The local document changed after a rejected navigation.");
             window.Content = tab.View;
             window.UpdateLayout();
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, Avalonia.Threading.DispatcherPriority.Loaded);

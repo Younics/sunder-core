@@ -15,6 +15,7 @@ internal sealed class AppDeferredWebView : IAppWebView
     private Task? _retirement;
     private bool _disposed;
     private bool _webMessagesDisabled;
+    private int? _snapshotPort;
     private Exception? _failure;
 
     internal AppDeferredWebView(Task predecessor, Func<IAppWebView> create)
@@ -48,6 +49,7 @@ internal sealed class AppDeferredWebView : IAppWebView
             browser.MessageReceived += OnMessage;
             browser.Failed += OnFailure;
             if (_webMessagesDisabled) browser.DisableWebMessages();
+            if (_snapshotPort is { } port) browser.RestrictToSnapshot(port);
             if (_requestedUri is { } uri) browser.Navigate(uri);
             _host.Content = browser.Control;
         }
@@ -95,6 +97,12 @@ internal sealed class AppDeferredWebView : IAppWebView
     {
         _webMessagesDisabled = true;
         _browser?.DisableWebMessages();
+    }
+
+    public void RestrictToSnapshot(int loopbackPort)
+    {
+        _snapshotPort = loopbackPort;
+        _browser?.RestrictToSnapshot(loopbackPort);
     }
 
     public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)

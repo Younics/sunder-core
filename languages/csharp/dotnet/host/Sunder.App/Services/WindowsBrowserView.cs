@@ -21,6 +21,7 @@ namespace Sunder.App.Services;
 internal sealed class WindowsBrowserView : IAppWebView
 {
     private readonly WindowsBrowserEngine _engine;
+    private WindowsBrowserEngine? _snapshotEngine;
     private readonly IUiDispatcher _ui;
     private readonly BrowserHost _host;
     private readonly AppNativeWebViewViewport _viewport;
@@ -108,6 +109,14 @@ internal sealed class WindowsBrowserView : IAppWebView
 
     public void DisableWebMessages() => _allowWebMessages = false;
 
+    public void RestrictToSnapshot(int loopbackPort)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_creation is not null || _snapshotEngine is not null || _allowWebMessages)
+            throw new InvalidOperationException("Only a fresh isolated tab can host a snapshot.");
+        _snapshotEngine = new WindowsBrowserEngine(_ui, loopbackPort);
+    }
+
     public Task SetUserInputEnabledAsync(bool enabled)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -125,7 +134,7 @@ internal sealed class WindowsBrowserView : IAppWebView
     {
         try
         {
-            var acquired = await _engine.CreateAsync(_child, _profile);
+            var acquired = await (_snapshotEngine ?? _engine).CreateAsync(_child, _profile);
             _environment = acquired.Environment;
             _controller = acquired.Controller;
             // A disappearing demand still owns acquisition and final deletion,
@@ -418,6 +427,7 @@ internal sealed class WindowsBrowserView : IAppWebView
             _host.LayoutUpdated -= OnLayout;
             _viewport.Dispose(); _viewport.Child = null;
             WindowsBrowserEngine.DestroyChild(_child); _child = 0;
+            if (_snapshotEngine is not null) await _snapshotEngine.DisposeAsync();
         }
     }
 
@@ -539,7 +549,9 @@ internal sealed class WindowsBrowserView : IAppWebView
             WindowsBrowserEngine.Reparent(owner._child, parent.Handle);
             if (!owner._inputEnabled) EnableWindow(owner._child, false);
             NativeParent = parent;
-            owner._creation ??= owner.CreateAsync();
+            // A package can attach a new tab before it supplies local content.
+            // Select the environment only once its network policy is final.
+            if (owner._allowWebMessages || owner._requestedUri is not null) owner._creation ??= owner.CreateAsync();
             return new PlatformHandle(owner._child, "HWND");
         }
         protected override void DestroyNativeControlCore(IPlatformHandle control)

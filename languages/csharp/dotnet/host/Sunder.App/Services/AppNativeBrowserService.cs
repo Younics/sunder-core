@@ -84,6 +84,8 @@ internal sealed class AppNativeBrowserService(
             if (_snapshot is not null || _navigationRequested)
                 throw new InvalidOperationException("Only a new tab can be configured for local content.");
             _snapshot = AppWebContentServer.StartSnapshot(entryPoint, files);
+            try { _browser.RestrictToSnapshot(_snapshot.Origin.Port); }
+            catch { _failed = true; throw; }
             return _snapshot.SnapshotEntry;
         });
 

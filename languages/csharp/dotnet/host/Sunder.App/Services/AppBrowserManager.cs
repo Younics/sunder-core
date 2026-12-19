@@ -219,6 +219,7 @@ internal sealed class AppBrowserManager : IAppWebViewFactory, IAsyncDisposable
         public Task<string?> EvaluateJsonAsync(string expression) { RequireActive(); return browser.EvaluateJsonAsync(expression); }
         public Task SetUserInputEnabledAsync(bool enabled) { RequireActive(); return browser.SetUserInputEnabledAsync(enabled); }
         public void DisableWebMessages() { RequireActive(); browser.DisableWebMessages(); }
+        public void RestrictToSnapshot(int loopbackPort) { RequireActive(); browser.RestrictToSnapshot(loopbackPort); }
         public Task<byte[]> CaptureAsync(Rect bounds, int edge, CancellationToken token) { RequireActive(); return browser.CaptureAsync(bounds, edge, token); }
         public void Stop() { if (_retirement is null) browser.Stop(); }
         public Task RetireAsync() => _retirement ??= owner.ReleaseAsync(this);

@@ -34,6 +34,7 @@ internal interface IAppWebView : IDisposable
     Task SetUserInputEnabledAsync(bool enabled)
         => throw new NotSupportedException("This native browser backend does not support input ownership.");
     void DisableWebMessages() { }
+    void RestrictToSnapshot(int loopbackPort) { }
     Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
         => throw new NotSupportedException("This native browser backend does not support package capture.");
 
