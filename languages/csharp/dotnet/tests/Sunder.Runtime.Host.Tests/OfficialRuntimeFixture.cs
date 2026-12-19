@@ -275,8 +275,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         {
             if (_receipts.TryGetValue(key, out var receipt)) return receipt;
             var artifact = await ResolveOfficialArtifactAsync(key);
-            var archivePath = await GetVerifiedOfficialArchiveAsync(artifact);
-            var installed = await Store.EnsureAsync(new ExecutionRuntimeAcquisitionPlan(artifact), archivePath);
+            var installed = await InstallOfficialArtifactAsync(artifact);
             var verification = await Store.VerifyAsync(installed.Receipt.Identity, deep: true);
             if (!verification.Healthy)
             {
@@ -301,7 +300,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         return await resolver.ResolveAsync(requirement, key.Rid, CancellationToken.None, key.Version);
     }
 
-    private async Task<string> GetVerifiedOfficialArchiveAsync(RuntimeExecutionRuntimeVendorArtifact artifact)
+    private async Task<ExecutionRuntimeEnsureResult> InstallOfficialArtifactAsync(RuntimeExecutionRuntimeVendorArtifact artifact)
     {
         var cacheRoot = Environment.GetEnvironmentVariable(ArchiveCacheVariableName);
         if (string.IsNullOrWhiteSpace(cacheRoot))
@@ -314,27 +313,28 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         if (File.Exists(cachePath))
         {
             VerifyVendorChecksum(artifact, cachePath);
-            return cachePath;
+            return await Store.EnsureAsync(new ExecutionRuntimeAcquisitionPlan(artifact), cachePath);
         }
 
-        var downloadRoot = Path.Combine(RootPath, "official-downloads");
-        Directory.CreateDirectory(downloadRoot);
-        var downloadPath = Path.Combine(downloadRoot, Path.GetFileName(cachePath));
+        // Exercise the same bounded download, retry and verification path as the host.
         using var http = new OfficialRuntimeHttpClient(new DefaultHttpClientFactory());
-        using var response = await http.OpenAsync(
-            new Uri(artifact.Distribution.DownloadUrl),
-            artifact.Identity.SourceId,
-            CancellationToken.None,
-            artifact.Identity.VendorVersion,
-            artifact.Identity.Rid);
-        await using (var source = await response.Content.ReadAsStreamAsync())
-        await using (var destination = new FileStream(downloadPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        var downloader = new ExecutionRuntimeArtifactDownloader(http, Store, TimeProvider.System, _telemetry);
+        var installed = await downloader.DownloadAsync(artifact, CancellationToken.None);
+
+        // Other test processes can share the cache. Publish only a complete, verified copy.
+        var temporary = Path.Combine(cacheRoot, $"{Guid.NewGuid():N}.tmp");
+        try
         {
-            await CopyBoundedAsync(source, destination, OfficialRuntimeSourcePolicy.MaxArchiveBytes, CancellationToken.None);
+            File.Copy(Layout.GetArchivePath(installed.Receipt.ArchiveSha256), temporary);
+            VerifyVendorChecksum(artifact, temporary);
+            try { File.Move(temporary, cachePath); }
+            catch (IOException) when (File.Exists(cachePath)) { VerifyVendorChecksum(artifact, cachePath); }
         }
-        VerifyVendorChecksum(artifact, downloadPath);
-        File.Copy(downloadPath, cachePath, overwrite: true);
-        return cachePath;
+        finally
+        {
+            File.Delete(temporary);
+        }
+        return installed;
     }
 
     private static void VerifyVendorChecksum(RuntimeExecutionRuntimeVendorArtifact artifact, string path)
@@ -345,20 +345,6 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
         if (!string.Equals(digest, artifact.Identity.VendorChecksumDigest, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException("Cached official runtime archive failed vendor checksum verification.");
-        }
-    }
-
-    private static async Task CopyBoundedAsync(Stream source, Stream destination, long limit, CancellationToken token)
-    {
-        var buffer = new byte[128 * 1024];
-        long copied = 0;
-        while (true)
-        {
-            var read = await source.ReadAsync(buffer, token);
-            if (read == 0) return;
-            copied += read;
-            if (copied > limit) throw new InvalidDataException("Official runtime archive exceeds its byte limit.");
-            await destination.WriteAsync(buffer.AsMemory(0, read), token);
         }
     }
 

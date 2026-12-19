@@ -77,19 +77,23 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
         fixture.AssertNoTransientState();
     }
 
-    [Fact]
-    public async Task DownloadAsync_RetriesTransientTransportAndHttpFailuresThenSucceeds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DownloadAsync_RetriesTransientTransportAndHttpFailuresThenSucceeds(bool responseEnded)
     {
         var logs = new RecordingLogSink();
         var telemetry = new ExecutionRuntimePhaseTelemetry(logs.CreateLogger<ExecutionRuntimePhaseTelemetry>());
         using var fixture = await DownloaderFixture.CreateAsync(telemetry: telemetry);
         var failedBody = new PrefixThenThrowingStream(
             fixture.ArchiveBytes.AsMemory(0, Math.Min(32, fixture.ArchiveBytes.Length)),
-            new HttpRequestException("The response transport failed."));
+            responseEnded ? new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.")
+                : new HttpRequestException("The response transport failed."));
         var attempt = 0;
         var handler = new RecordingHandler((request, _) =>
         {
             var current = Interlocked.Increment(ref attempt);
+            Assert.Equal(fixture.OfficialDownloadUri(), request.RequestUri);
             if (current > 1)
             {
                 Assert.True(failedBody.IsDisposed);
@@ -108,6 +112,7 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
 
         Assert.False(result.AlreadyPresent);
         Assert.Equal(3, handler.RequestCount);
+        Assert.Equal(fixture.ArchiveSha256, result.Receipt.ArchiveSha256);
         Assert.True(failedBody.IsDisposed);
         var download = RecordedRuntimePhaseAssertions.Single(logs, ExecutionRuntimePhaseNames.Download);
         RecordedRuntimePhaseAssertions.Completed(download, ExecutionRuntimePhaseNames.Download);
@@ -229,6 +234,7 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
             var runtime = Assert.IsType<RuntimeExecutionRuntimeException>(exception);
             Assert.Equal(ExecutionRuntimeErrorCodes.IntegrityFailed, runtime.Code);
         }
+        Assert.Equal(1, handler.RequestCount);
         fixture.AssertNoStorePublication();
         fixture.AssertNoTransientState();
     }
