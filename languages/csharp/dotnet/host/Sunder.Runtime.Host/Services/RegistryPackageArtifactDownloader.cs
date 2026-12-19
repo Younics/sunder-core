@@ -58,8 +58,13 @@ internal sealed class RegistryPackageArtifactDownloader(
                 received += bytes;
                 packageBytes[index] += bytes;
                 if (phase == RuntimePackageArtifactPhase.Ready) prepared++;
-                if (bytes != 0 && Stopwatch.GetElapsedTime(lastReports[index]) < TimeSpan.FromMilliseconds(500)) return;
-                lastReports[index] = Stopwatch.GetTimestamp();
+                // A transfer can stall after its first read. Always publish that
+                // read even when the Downloading phase was announced just now.
+                if (bytes != 0)
+                {
+                    if (lastReports[index] != 0 && Stopwatch.GetElapsedTime(lastReports[index]) < TimeSpan.FromMilliseconds(500)) return;
+                    lastReports[index] = Stopwatch.GetTimestamp();
+                }
                 events.PublishDownloadProgress(new(progressId, received, total, prepared, packages.Count)
                 {
                     Package = new(packages[index].Item.PackageId, phase, packageBytes[index], sizes[index]),

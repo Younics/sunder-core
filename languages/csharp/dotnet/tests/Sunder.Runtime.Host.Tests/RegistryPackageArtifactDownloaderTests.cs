@@ -638,6 +638,8 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 var total = batch.Length * packageBytes;
                 var reports = events.GetSnapshot().Events.Select(row => row.DownloadProgress).OfType<RuntimePackageDownloadProgress>().ToArray();
                 Assert.All(reports, progress => Assert.Equal(id, progress.ProgressId));
+                Assert.True(reports.Count(progress => progress.Package is
+                    { Phase: RuntimePackageArtifactPhase.Downloading, ReceivedBytes: > 0 }) >= batch.Length);
                 Assert.Equal(new RuntimePackageDownloadProgress(id, total, total, batch.Length, batch.Length)
                 {
                     Package = new(item.PackageId, RuntimePackageArtifactPhase.Ready, packageBytes, packageBytes),
