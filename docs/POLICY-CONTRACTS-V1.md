@@ -258,6 +258,11 @@ recovered; a fenced activation cannot be revived. Legacy untracked callers fail
 package-local availability checks. Unrelated package RPC and permits remain usable.
 Loss of process-supervision proof retains the independent process-containment rules above.
 
+During Runtime shutdown, draining the provider catalog revokes the old RPC sessions.
+The outgoing Host keeps existing retirement requests but issues no new ones for
+provider loss during shutdown. Open views can reconnect after the replacement
+Runtime checks their packages and grants fresh permits.
+
 ### Acknowledged App activation retirement
 
 Managed and web App loads supply `appActivationId` (the actual activation owner, not

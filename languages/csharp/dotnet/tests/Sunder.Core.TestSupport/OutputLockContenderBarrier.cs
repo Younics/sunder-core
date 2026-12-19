@@ -9,7 +9,10 @@ public sealed class OutputLockContenderBarrier<T> : IDisposable
         _describe = describe;
         // Only this contender can report its attempt. Filesystem notifications
         // may describe another owner's earlier acquisition/release transition.
-        Completion = Task.Run(() => acquire(() => _attempting.TrySetResult()));
+        // Acquisition is synchronous and can block until the observing test
+        // resumes. Leave the pool available for that continuation and its timers.
+        Completion = Task.Factory.StartNew(() => acquire(() => _attempting.TrySetResult()),
+            CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     public Task<T> Completion { get; }

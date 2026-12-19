@@ -215,6 +215,7 @@ public sealed class TestSupportFaultProbeTests
         using var barrier = OutputLockContenderBarrier<object>.Start(
             _ =>
             {
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread, "A blocking contender consumed a test runner pool worker.");
                 if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("The seeded contender was not released.");
                 File.WriteAllText(scope.GetPath("unlocked-output.txt"), "seeded mutation");
                 return new object();
