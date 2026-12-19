@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 // cold Windows PowerShell is not a five-second lock-owner probe. Callers still
 // bound the complete tool process; do not retry whole build/publish operations.
 export const PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS = 30_000;
+const WINDOWS_FIRST_READ_MILLISECONDS = 20_000;
 const OWNER_PROBE_MILLISECONDS = 5_000;
 const execFileAsync = promisify(execFile);
 
@@ -16,24 +17,33 @@ export type ProcessStartIdentity =
 
 export class ProcessStartIdentityError extends Error {}
 
+type ProbeError = Error & { code?: unknown; signal?: unknown; killed?: unknown; stdout?: unknown; stderr?: unknown };
+
 /** Internal dependency boundary, also used to exercise Windows failures off Windows. */
 export function createProcessStartIdentityProbe(dependencies = {
   platform: process.platform,
   pid: process.pid,
   environment: process.env,
-  execute: async (file: string, args: string[], timeout: number) => execFileAsync(file, args, {
-    encoding: "utf8", timeout, windowsHide: true, maxBuffer: 4_096,
-    env: process.platform === "darwin" ? { ...process.env, LANG: "C", LC_ALL: "C", TZ: "UTC" } : process.env,
-  }),
+  execute: async (file: string, args: string[], timeout: number) => {
+    const pending = execFileAsync(file, args, {
+      encoding: "utf8", timeout, windowsHide: true, maxBuffer: 4_096,
+      env: process.platform === "darwin" ? { ...process.env, LANG: "C", LC_ALL: "C", TZ: "UTC" } : process.env,
+    });
+    // The complete PowerShell command is in argv. Never leave a redirected input open.
+    if (process.platform === "win32") pending.child.stdin?.end();
+    return pending;
+  },
   read: (path: string) => readFile(path, "utf8"),
   exists: processExists,
   now: () => performance.now(),
 }) {
   let current: Promise<string> | undefined;
 
-  async function probe(pid: number, timeout = OWNER_PROBE_MILLISECONDS): Promise<ProcessStartIdentity> {
+  async function probe(pid: number, ownerTimeout?: number): Promise<ProcessStartIdentity> {
+    const timeout = ownerTimeout ?? PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS;
     const started = dependencies.now();
     let executable = "process metadata";
+    let retried = false;
     try {
       if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid process id.");
       if (timeout <= 0) throw new Error("The lock-owner probe deadline expired.");
@@ -61,7 +71,18 @@ export function createProcessStartIdentityProbe(dependencies = {
           `$p = [System.Diagnostics.Process]::GetProcessById(${pid})`,
           "$p.StartTime.ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture)",
         ].join("; ");
-        const { stdout } = await dependencies.execute(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], timeout);
+        const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+        const { stdout } = await dependencies.execute(executable, args, ownerTimeout ?? WINDOWS_FIRST_READ_MILLISECONDS)
+          .catch((error: unknown) => {
+            // Only a silent timeout reading our own immutable start time can be
+            // repeated. No owner inspection, lock mutation or build is replayed.
+            const elapsed = dependencies.now() - started;
+            const remaining = Math.floor(timeout - elapsed);
+            if (ownerTimeout !== undefined || elapsed < WINDOWS_FIRST_READ_MILLISECONDS || remaining <= 0
+              || !isSilentTimeout(error)) throw error;
+            retried = true;
+            return dependencies.execute(executable, args, remaining);
+          });
         const ticks = stdout.trim();
         // Keep the exact .NET ticks as text: a JS number would lose precision.
         if (!/^\d{1,19}$/u.test(ticks) || BigInt(ticks) <= 0n || BigInt(ticks) > 3155378975999999999n) {
@@ -80,8 +101,9 @@ export function createProcessStartIdentityProbe(dependencies = {
     } catch (error) {
       // Failure to inspect a process is never evidence that its PID is dead.
       if (dependencies.exists(pid) === false) return { state: "absent" };
-      const details = error as Error & { code?: unknown; signal?: unknown; killed?: unknown; stdout?: unknown; stderr?: unknown };
+      const details = error as ProbeError;
       return { state: "unknown", diagnostic: `${executable}; elapsed=${Math.round(dependencies.now() - started)}ms; budget=${timeout}ms; `
+        + (retried ? "first read timed out without output; " : "")
         + `code=${boundedText(details.code)}; signal=${boundedText(details.signal)}; killed=${details.killed === true}; `
         + `${boundedText(details.message)}; stdout=${boundedText(details.stdout)}; stderr=${boundedText(details.stderr)}` };
     }
@@ -89,7 +111,7 @@ export function createProcessStartIdentityProbe(dependencies = {
 
   function currentIdentity(): Promise<string> {
     if (current !== undefined) return current;
-    const pending = probe(dependencies.pid, PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS).then((result) => {
+    const pending = probe(dependencies.pid).then((result) => {
       if (result.state !== "known") {
         throw new ProcessStartIdentityError("Could not establish the current process start identity for generated output locking. "
           + (result.state === "unknown" ? result.diagnostic : "The current process was reported absent."));
@@ -108,6 +130,13 @@ export function createProcessStartIdentityProbe(dependencies = {
     ownerIdentity: (pid: number, remainingMilliseconds = OWNER_PROBE_MILLISECONDS) =>
       probe(pid, Math.min(OWNER_PROBE_MILLISECONDS, remainingMilliseconds)),
   };
+}
+
+function isSilentTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const failure = error as ProbeError;
+  return failure.killed === true && failure.signal === "SIGTERM" && failure.code === null
+    && failure.stdout === "" && failure.stderr === "";
 }
 
 function boundedText(value: unknown): string {
