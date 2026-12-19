@@ -411,9 +411,19 @@ internal static class StartupHook
         await UntilAsync(() => (view = window.GetVisualDescendants().OfType<AppWebPackageViewControl>().FirstOrDefault())
             is { CanCapture: true, Bridge.CurrentDevelopmentDocument: not null }, token);
         var browser = view!.Browser;
-        Require(await browser.InvokeScriptAsync("globalThis.startupReady === true").WaitAsync(token) == "true",
-            "The startup fixture did not run its page script.");
-        return browser;
+        // The bridge's document identity becomes observable before the page's
+        // own script is necessarily ready. Require the exact page to finish
+        // initializing before the upgrade test starts interacting with it.
+        try
+        {
+            while (await browser.InvokeScriptAsync("globalThis.startupReady === true").WaitAsync(token) != "true")
+                await Task.Delay(25, token);
+            return browser;
+        }
+        catch (OperationCanceledException error) when (token.IsCancellationRequested)
+        {
+            throw new TimeoutException("The startup fixture did not run its page script.", error);
+        }
     }
 
     private static async Task UntilAsync(Func<bool> ready, CancellationToken token,

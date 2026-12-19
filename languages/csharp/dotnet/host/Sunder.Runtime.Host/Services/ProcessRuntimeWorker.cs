@@ -219,6 +219,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 // Startup instrumentation must not change Worker launch behavior.
             }
             _package.StartupTrace?.RecordProcessStarted(process.Id, processStartedAtUtc);
+            _logger.LogInformation("Sunder Worker ({PackageId}) started with PID {ProcessId}; containment guardian PID {GuardianProcessId}",
+                _package.PackageId, process.Id, containedProcess.GuardianProcessId);
             _writes = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(_policy.MaxWriteQueueMessages)
             {
                 FullMode = BoundedChannelFullMode.Wait,
