@@ -371,10 +371,12 @@ The Windows x64/ARM64 platform jobs additionally require the real .NET/Node
 generated-output-lock interoperability case. Mocked Node process-identity regressions
 run once in the ordinary Node suite, not again as native Windows evidence. Windows
 self-identity bootstrap has a separate, one-time 30-second budget before contention
-waiting starts; owner probes remain capped at five seconds and the remaining lock
-wait. Tests signal contention only after their own bootstrap completes. Unknown
-owners are preserved, not treated as dead, and the whole test/tool processes remain
-bounded. A local macOS pass is not native Windows qualification.
+waiting starts. If the first PowerShell read times out after 20 seconds with no
+output on either stream, a fresh process can read the same start time once within
+the remaining budget. Owner probes run once per inspection, capped at five seconds
+and the remaining lock wait. Tests signal contention only after their own bootstrap
+completes. Unknown owners retain their locks. Test and tool processes still have
+overall deadlines. Windows qualification requires native execution.
 
 Windows platform/process and App-output validation runs natively on both `win-x64`
 (`windows-2025`) and `win-arm64` (`windows-11-arm`), with RID-labelled jobs and
