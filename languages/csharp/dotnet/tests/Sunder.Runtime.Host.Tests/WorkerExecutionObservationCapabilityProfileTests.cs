@@ -16,6 +16,7 @@ public sealed class WorkerExecutionObservationCapabilityProfileTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentViewsV1)]
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1)]
+    [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1)]
     public void ObservationCapabilitiesAreAppOnlyAndRejectedBeforeWorkerLaunch(string capability)
     {
         var app = new SunderPackageTargetManifest
@@ -44,6 +45,7 @@ public sealed class WorkerExecutionObservationCapabilityProfileTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentViewsV1)]
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1)]
+    [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1)]
     public void DotnetAppObservationCapabilitiesCannotBeAdvertisedForWebTargets(string capability)
     {
         var web = new SunderPackageTargetManifest

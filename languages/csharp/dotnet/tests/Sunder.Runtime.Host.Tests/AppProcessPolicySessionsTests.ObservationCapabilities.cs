@@ -26,6 +26,8 @@ public sealed partial class AppProcessPolicySessionsTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1, true)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1, false)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1, true)]
+    [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1, false)]
+    [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1, true)]
     public async Task OlderAppCannotObtainAnObservationTargetPermitWithoutItsImplementedCapability(string capability, bool tracked)
     {
         using var fixture = new Fixture();
@@ -62,6 +64,7 @@ public sealed partial class AppProcessPolicySessionsTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentViewsV1)]
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1)]
+    [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1)]
     [InlineData("both")]
     public async Task CurrentAppCanObtainExactTrackedPermitWithItsImplementedCapabilities(string selection)
     {

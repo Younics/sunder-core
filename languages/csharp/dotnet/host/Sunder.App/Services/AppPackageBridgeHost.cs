@@ -10,12 +10,19 @@ using Sunder.Sdk.Rpc;
 namespace Sunder.App.Services;
 
 internal sealed class AppPackageBridgeHost(IServiceProvider services, IPackageContext context, ISunderRpcClient rpc)
-    : AppBridgeServiceChannel(rpc), IAppPackageHostV1
+    : AppBridgeServiceChannel(rpc), IAppPackageHostV1, IAppNativeBrowserV1
 {
     public string PackageId => context.PackageId;
     public string PackageVersion => context.Version;
     public string ContentRootPath => context.ContentRootPath;
+    bool IAppNativeBrowserV1.IsAvailable => services.GetService<AppNativeBrowserService>() is not null;
     private T Service<T>() where T : notnull => services.GetRequiredService<T>();
+
+    Task<IAppNativeBrowserTabV1> IAppNativeBrowserV1.CreateTabAsync(CancellationToken cancellationToken)
+    {
+        RequireAlive();
+        return Service<AppNativeBrowserService>().CreateTabAsync(cancellationToken);
+    }
 
     protected override JsonElement GetCore(string operation, JsonElement a)
     {
