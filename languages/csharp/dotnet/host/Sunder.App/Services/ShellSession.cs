@@ -24,6 +24,8 @@ public sealed class ShellSession : IAsyncDisposable
     private ServiceProvider? _serviceProvider;
     private AppSingleInstanceCoordinator? _singleInstanceCoordinator;
     private AboutSunderWindow? _aboutSunderWindow;
+    private MacOsAppManagementGuide? _appManagementGuide;
+    private MacOsAppManagementWindow? _appManagementWindow;
     private int _disposed;
 
     internal ShellSession(
@@ -227,6 +229,10 @@ public sealed class ShellSession : IAsyncDisposable
             }
         }
 
+        if (OperatingSystem.IsMacOS() && !openCoreShell && _devPackageOwnerSession is null)
+        {
+            _appManagementGuide = _serviceProvider?.GetService<RuntimeAvailabilityManager>()?.CreateAppManagementGuide();
+        }
         if (initialLaunchRequest.Kind != AppLaunchRequestKind.None)
         {
             _tasks.Run(
@@ -241,6 +247,10 @@ public sealed class ShellSession : IAsyncDisposable
         else if (!openCoreShell && PackageViewHostService.RecoveringPackageIds.Count > 0)
         {
             WindowLauncher.ShowPackages();
+        }
+        else if (_appManagementGuide is { ShouldOffer: true } && MainWindow.IsVisible)
+        {
+            ShowAppManagementGuide();
         }
     }
 
@@ -260,6 +270,24 @@ public sealed class ShellSession : IAsyncDisposable
     internal void ShowStacks() => WindowLauncher.ShowStacks();
 
     internal void ShowPackages() => WindowLauncher.ShowPackages();
+
+    internal bool HasAppManagementGuide => _appManagementGuide is not null;
+
+    internal void ShowAppManagementGuide()
+    {
+        if (_appManagementGuide is null || Volatile.Read(ref _disposed) != 0) return;
+        if (_appManagementWindow is not null)
+        {
+            _appManagementWindow.Activate();
+            return;
+        }
+        var window = new MacOsAppManagementWindow(_appManagementGuide);
+        _appManagementWindow = window;
+        window.Closed += (_, _) => _appManagementWindow = null;
+        // Keep the helper independent so dragging from it doesn't raise the
+        // entire shell over System Settings.
+        window.Show();
+    }
 
     internal void ShowAboutSunderWindow()
     {
@@ -524,11 +552,15 @@ public sealed class ShellSession : IAsyncDisposable
         }
 
         WindowLauncher.CloseForShutdown();
+        _appManagementWindow?.Close();
         CloseAboutSunderWindow();
     }
 
-    private void MainWindow_OnHidingForClose(object? sender, EventArgs e) =>
+    private void MainWindow_OnHidingForClose(object? sender, EventArgs e)
+    {
+        _appManagementWindow?.Close();
         CloseAboutSunderWindow();
+    }
 
     private void CloseAboutSunderWindow()
     {

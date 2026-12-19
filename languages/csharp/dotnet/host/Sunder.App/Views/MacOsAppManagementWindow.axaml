@@ -1,0 +1,74 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Sunder.App.Views.Controls"
+        x:Class="Sunder.App.Views.MacOsAppManagementWindow"
+        Title="App Management" Width="504" SizeToContent="Height"
+        Icon="avares://Sunder.App/Assets/Images/app.ico"
+        WindowStartupLocation="CenterScreen" CanResize="False"
+        WindowDecorations="BorderOnly" ExtendClientAreaToDecorationsHint="True"
+        ShowInTaskbar="False" Classes="secondary-window">
+  <StackPanel Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
+    <StackPanel x:Name="Introduction">
+      <controls:WindowTitleBar Height="52">
+        <controls:WindowTitleBar.CenterContent>
+          <TextBlock Classes="section-title" VerticalAlignment="Center" Text="App Management" />
+        </controls:WindowTitleBar.CenterContent>
+      </controls:WindowTitleBar>
+      <StackPanel Margin="24,18,24,22" Spacing="16">
+        <StackPanel Spacing="7">
+          <TextBlock Classes="page-title" Text="Allow changes to other apps?" TextWrapping="Wrap" />
+          <TextBlock TextWrapping="Wrap" LineHeight="20"
+                     Text="This lets Sunder Supervisor and the packages it runs modify other apps on your Mac. You can skip this if you don’t need it." />
+        </StackPanel>
+        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="10">
+          <Border Classes="wizard-step-number"><TextBlock Text="1" /></Border>
+          <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                     Text="Open App Management in System Settings." />
+          <Border Grid.Row="1" Classes="wizard-step-number"><TextBlock Text="2" /></Border>
+          <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                     Text="Drag Sunder Supervisor into the list of apps." />
+          <Border Grid.Row="2" Classes="wizard-step-number"><TextBlock Text="3" /></Border>
+          <TextBlock Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                     Text="Turn on Sunder Supervisor, then click Done." />
+        </Grid>
+        <TextBlock Classes="caption" TextWrapping="Wrap"
+                   Text="You can reopen this guide from Sunder → App Management." />
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+          <Button x:Name="SkipButton" Classes="secondary-action" Content="Skip setup" Click="Acknowledge" />
+          <Button x:Name="EnabledButton" Grid.Column="2" Classes="secondary-action" Content="Already enabled" Click="Acknowledge" />
+          <Button x:Name="OpenButton" Grid.Column="3" Classes="primary-action" Content="Open App Management" Click="OpenSettings" />
+        </Grid>
+      </StackPanel>
+    </StackPanel>
+    <Grid x:Name="Helper" IsVisible="False" Margin="12" RowDefinitions="Auto,Auto" RowSpacing="9"
+          Background="Transparent" PointerPressed="MoveHelper">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <Border x:Name="DragTarget" Padding="12,8" Cursor="Hand" BorderThickness="1"
+                CornerRadius="{DynamicResource Sunder.Radius.Medium}"
+                Background="{DynamicResource Sunder.Brush.Surface.Popover}"
+                BorderBrush="{DynamicResource Sunder.Brush.Accent}" PointerPressed="DragSupervisor">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <Image Width="38" Height="38" Source="avares://Sunder.App/Assets/Images/logo.png"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+              <TextBlock Classes="section-title" Text="Sunder Supervisor" />
+              <TextBlock Classes="caption" Text="Drag into App Management" />
+            </StackPanel>
+            <Path Grid.Column="2" x:Name="DragArrow" VerticalAlignment="Center" Width="18" Height="20"
+                  Data="M 9,19 V 2 M 2,9 L 9,2 16,9" StrokeThickness="2"
+                  Stroke="{DynamicResource Sunder.Brush.Accent}" />
+          </Grid>
+        </Border>
+        <Button Grid.Column="1" VerticalAlignment="Top" Content="✕" Padding="7,4"
+                AutomationProperties.Name="Close guide" Click="CloseHelper" />
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
+        <Button x:Name="RevealButton" Classes="secondary-action compact-action"
+                Content="Show in Finder" Click="RevealSupervisor" />
+        <TextBlock Grid.Column="1" Classes="caption" VerticalAlignment="Center" Text="Turn it on, then click Done." TextWrapping="Wrap" />
+        <Button x:Name="DoneButton" Grid.Column="2" Classes="primary-action compact-action" Content="Done" Click="Acknowledge" />
+      </Grid>
+    </Grid>
+    <TextBlock x:Name="Problem" Margin="16,0,16,14" Classes="caption" IsVisible="False" TextWrapping="Wrap" />
+  </StackPanel>
+</Window>
