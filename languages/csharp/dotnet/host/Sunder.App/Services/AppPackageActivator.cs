@@ -6,6 +6,7 @@ using Sunder.Package.Format;
 using Sunder.Package.Hosting;
 using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
+using Sunder.Sdk.Compatibility;
 using Sunder.Sdk.Rpc;
 
 namespace Sunder.App.Services;
@@ -131,7 +132,8 @@ internal sealed class AppPackageActivator(
         ServiceProvider serviceProvider;
         try
         {
-            serviceProvider = serviceProviderFactory.Create(package, packageContext, rpcClient);
+            serviceProvider = serviceProviderFactory.Create(package, packageContext, rpcClient,
+                target.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.NativeBrowserTabsV1, StringComparer.Ordinal) == true);
         }
         catch
         {

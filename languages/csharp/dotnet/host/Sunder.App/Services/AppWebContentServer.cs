@@ -6,7 +6,7 @@ using Sunder.Package.Format;
 
 namespace Sunder.App.Services;
 
-internal sealed class AppWebContentServer : IAsyncDisposable
+internal sealed partial class AppWebContentServer : IAsyncDisposable
 {
     private const int MaxHeaderBytes = 16 * 1024;
     private const int MaxConcurrentRequests = 32;
@@ -33,12 +33,14 @@ internal sealed class AppWebContentServer : IAsyncDisposable
         string pathToken,
         IReadOnlyDictionary<string, ContentFile> files,
         IReadOnlySet<string> routes,
-        string entryPoint)
+        string entryPoint,
+        IReadOnlyDictionary<string, SnapshotFile>? snapshot = null)
     {
         _listener = listener;
         _files = files;
         _routes = routes;
         _entryPoint = entryPoint;
+        _snapshot = snapshot;
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         Origin = new Uri($"http://127.0.0.1:{endpoint.Port}/", UriKind.Absolute);
         BasePath = $"/{pathToken}/";
@@ -83,13 +85,19 @@ internal sealed class AppWebContentServer : IAsyncDisposable
             }
         }
 
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start(128);
+        return Start(files, routes, entryPoint);
+    }
+
+    private static AppWebContentServer Start(IReadOnlyDictionary<string, ContentFile> files,
+        IReadOnlySet<string> routes, string entryPoint, IReadOnlyDictionary<string, SnapshotFile>? snapshot = null)
+    {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
-        return new AppWebContentServer(listener, token, files, routes, entryPoint);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start(128);
+        return new AppWebContentServer(listener, token, files, routes, entryPoint, snapshot);
     }
 
     public Uri GetRouteUri(string route)
@@ -228,6 +236,11 @@ internal sealed class AppWebContentServer : IAsyncDisposable
         }
 
         var rawTarget = request[1];
+        if (_snapshot is not null)
+        {
+            await WriteSnapshotAsync(stream, method, rawTarget, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (rawTarget.Contains('?', StringComparison.Ordinal)
             || rawTarget.Contains('#', StringComparison.Ordinal)
             || rawTarget.Contains('%', StringComparison.Ordinal)

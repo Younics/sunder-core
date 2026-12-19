@@ -39,6 +39,8 @@ public static class SunderSdkCapabilities
     public const string AppStateUpdatesV1 = "app-state-updates.v1";
     /// <summary>App-owned services started after publication, independently of view navigation.</summary>
     public const string AppActivationServicesV1 = "app-activation-services.v1";
+    /// <summary>Isolated interactive native browser tabs owned by a managed App activation.</summary>
+    public const string NativeBrowserTabsV1 = "native-browser-tabs.v1";
     /// <summary>Activation-scoped worker background service contracts.</summary>
     public const string BackgroundServicesV1 = "background-services.v1";
     /// <summary>Staged worker generation lifecycle contracts.</summary>

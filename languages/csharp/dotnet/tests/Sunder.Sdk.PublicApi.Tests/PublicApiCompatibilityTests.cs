@@ -2,6 +2,11 @@ using System.Reflection;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.Extensions.DependencyInjection;
+using Sunder.App.Bridge;
+using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Avalonia;
+using Sunder.Sdk.Avalonia.Hosting;
 using Xunit;
 
 namespace Sunder.Sdk.PublicApi.Tests;
@@ -23,6 +28,49 @@ public sealed partial class PublicApiCompatibilityTests
         public sealed class Package : Base, IEndpoint { public int Read() => Seed(); }
         public static class Entry { public static int Run() => new Package().Read(); }
         """;
+
+    [Fact]
+    public async Task OrdinaryAppActivationDoesNotRequireOptionalBrowserBridgeTypes()
+    {
+        // Compile just the V1 host contract. A host stub in the current default
+        // context would still let the JIT resolve optional types from the new bridge.
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Compatibility", "AppBridgeV1.cs"));
+        var bridge = Emit(CreateCompilation("Sunder.App.Bridge",
+            "using System; using System.Collections.Generic; using System.IO; using System.Threading; using System.Threading.Tasks;\n"
+            + source.Replace("namespace Sunder.App.Bridge;", """
+                [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+                namespace Sunder.App.Bridge;
+                """, StringComparison.Ordinal)));
+        var context = new AssemblyLoadContext("base-app-bridge", isCollectible: true);
+        try
+        {
+            using var stream = new MemoryStream(bridge);
+            context.LoadFromStream(stream);
+            context.LoadFromAssemblyPath(typeof(AppPackageRuntime).Assembly.Location);
+            var probe = context.LoadFromAssemblyPath(typeof(OrdinaryModule).Assembly.Location)
+                .GetType(typeof(OrdinaryModule).FullName!, throwOnError: true)!;
+            await (Task)probe.GetMethod(nameof(OrdinaryModule.ActivateAsync))!.Invoke(null, null)!;
+        }
+        finally { context.Unload(); }
+    }
+
+    private sealed class OrdinaryModule : ISunderAppPackageModule
+    {
+        public static async Task ActivateAsync()
+        {
+            Assert.Null(typeof(IAppPackageHostV1).Assembly.GetType("Sunder.App.Bridge.IAppNativeBrowserV1"));
+            await using var activation = await AppPackageRuntime.CreateAsync(new OrdinaryModule(), null!, null!);
+            activation.Start(default);
+        }
+
+        public void ConfigureAppServices(IServiceCollection services, IPackageContext context) { }
+
+        public void RegisterAppContributions(ISunderAppContributionRegistry registry, IServiceProvider services)
+        {
+            Assert.NotNull(services.GetService<IPackageContext>());
+            Assert.Null(services.GetService<IPackageNativeBrowser>());
+        }
+    }
 
     [Fact]
     public void OldSourceAndUnmodifiedConsumerBinaryWorkWithAdditiveContract()

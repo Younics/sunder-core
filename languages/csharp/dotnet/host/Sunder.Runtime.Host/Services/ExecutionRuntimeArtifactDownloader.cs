@@ -121,6 +121,7 @@ internal sealed class ExecutionRuntimeArtifactDownloader(
     }
 
     private static bool IsTransient(Exception error) => error is TimeoutException
+        || error is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
         || error is HttpRequestException request && (request.StatusCode is null
             or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)request.StatusCode >= 500);
 }
