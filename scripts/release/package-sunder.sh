@@ -650,6 +650,19 @@ case "$runtime" in
     supervisor_signature="$(codesign --display --verbose=4 "$supervisor_bundle" 2>&1)"
     grep -Fxq 'Identifier=dev.sunder.supervisor' <<< "$supervisor_signature"
     grep -Fxq "TeamIdentifier=$mac_team_id" <<< "$supervisor_signature"
+    # The bundle is launched independently after copying it out of the App.
+    # Require the same Developer ID trust policy as the enclosing App, with
+    # only the bundle identifier changed. A build-specific cdhash would force
+    # macOS to identify each upgrade as a different caller.
+    app_requirement="$(codesign -dr- "$app_path" 2>&1 | sed -n 's/^designated => //p')"
+    supervisor_requirement="$(codesign -dr- "$supervisor_bundle" 2>&1 | sed -n 's/^designated => //p')"
+    if [[ "$app_requirement" != "identifier \"$mac_bundle_id\" and anchor apple generic and "* ||
+          "$app_requirement" != *"certificate leaf[subject.OU] = $mac_team_id" ||
+          "$app_requirement" == *cdhash* ||
+          "$supervisor_requirement" != "${app_requirement/\"$mac_bundle_id\"/\"dev.sunder.supervisor\"}" ]]; then
+      echo "The packaged Supervisor lacks a stable Developer ID designated requirement." >&2
+      exit 1
+    fi
     xcrun stapler validate "$app_path"
     spctl --assess --type execute --verbose=4 "$app_path"
 

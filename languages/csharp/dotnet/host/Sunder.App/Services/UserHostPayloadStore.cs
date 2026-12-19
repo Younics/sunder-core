@@ -148,9 +148,6 @@ internal sealed class UserHostPayloadStore
         }
     }
 
-    internal static bool UsesStableSupervisorPath(UserHostPayload payload)
-        => IsMacOsBundle(payload.DirectoryPath, payload.ExecutablePath);
-
     public void Commit(UserHostPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);

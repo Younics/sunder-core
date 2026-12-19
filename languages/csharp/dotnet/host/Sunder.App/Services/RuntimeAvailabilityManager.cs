@@ -466,16 +466,17 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 if (payloadLaunchAccepted)
                 {
-                    var stopped = launchedServiceTerminationWasObserved
-                        || await TryStopFailedPayloadAsync(
+                    // An accepted candidate may have written newer durable
+                    // state, even if launchd has already observed its exit.
+                    if (!launchedServiceTerminationWasObserved)
+                    {
+                        await TryStopFailedPayloadAsync(
                                 runtimeUrl,
                                 payload!.DeploymentIdentity,
                                 acceptedLaunchReceipt,
                                 compensationDeadline.Token)
                             .ConfigureAwait(false);
-                    if (stopped && UserHostPayloadStore.UsesStableSupervisorPath(payload!))
-                        await TryRestorePreviousPayloadAsync(
-                            rollbackPayload, rollbackRuntimeUrl, compensationDeadline.Token).ConfigureAwait(false);
+                    }
                 }
                 else if (candidateLaunchWasNotSubmitted
                          || !payloadLaunchAttempted && previousHostStoppedForReplacement)
