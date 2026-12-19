@@ -65,12 +65,6 @@ public static class AppPackageRuntime
         }
     }
 
-    private sealed class NativeBrowserAdapter(IAppNativeBrowserV1 browser) : IPackageNativeBrowser
-    {
-        public Task<IAppNativeBrowserTabV1> CreateTabAsync(CancellationToken cancellationToken)
-            => browser.CreateTabAsync(cancellationToken);
-    }
-
     private sealed class Activation(ISunderAppPackageModule module, ServiceProvider provider, Contributions registry) : IAppPackageActivationV1
     {
         public void Start(CancellationToken token)

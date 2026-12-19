@@ -22,7 +22,33 @@ type public interface Sunder.Sdk.Avalonia.IAvaloniaPackageContributionRegistry :
   method public virtual System.Void RegisterPackageView<TView>(System.String viewId) where TView : Avalonia.Controls.Control
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("native-browser-tabs.v1")
 type public interface Sunder.Sdk.Avalonia.IPackageNativeBrowser
-  method public abstract virtual System.Threading.Tasks.Task<Sunder.App.Bridge.IAppNativeBrowserTabV1> CreateTabAsync(System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task<Sunder.Sdk.Avalonia.IPackageNativeBrowserTab> CreateTabAsync(System.Threading.CancellationToken cancellationToken = null)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("native-browser-tabs.v1")
+type public interface Sunder.Sdk.Avalonia.IPackageNativeBrowserAutomation
+  method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address)
+  method public abstract virtual System.Threading.Tasks.Task<System.Boolean> NavigateHistoryAsync(System.Int64 expectedDocumentRevision, Sunder.Sdk.Avalonia.PackageBrowserHistoryAction action)
+  method public abstract virtual System.Threading.Tasks.Task<System.Byte[]> CaptureAsync(System.Int64 expectedDocumentRevision, System.Int32 maximumEdge = 1600)
+  method public abstract virtual System.Threading.Tasks.Task<System.String?> EvaluateAsync(System.Int64 expectedDocumentRevision, System.String expression)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("native-browser-tabs.v1")
+type public interface Sunder.Sdk.Avalonia.IPackageNativeBrowserTab : System.IAsyncDisposable
+  property Avalonia.Controls.Control View { public abstract virtual get; }
+  property System.Boolean IsAutomating { public abstract virtual get; }
+  property System.Boolean IsNavigating { public abstract virtual get; }
+  property System.Int64 DocumentRevision { public abstract virtual get; }
+  property System.Uri? Address { public abstract virtual get; }
+  event System.Action<System.Uri>? NewTabRequested { public abstract virtual add; public abstract virtual remove; }
+  event System.EventHandler? StateChanged { public abstract virtual add; public abstract virtual remove; }
+  method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task TakeBackControlAsync()
+  method public abstract virtual System.Threading.Tasks.Task<System.Boolean> NavigateHistoryAsync(Sunder.Sdk.Avalonia.PackageBrowserHistoryAction action, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task<System.Uri> SetLocalContentAsync(System.String entryPoint, System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> files, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task<T?> AutomateAsync<T>(System.Func<Sunder.Sdk.Avalonia.IPackageNativeBrowserAutomation, System.Threading.CancellationToken, System.Threading.Tasks.Task<T?>> run, System.Threading.CancellationToken cancellationToken = null)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("native-browser-tabs.v1")
+type public enum Sunder.Sdk.Avalonia.PackageBrowserHistoryAction : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Sdk.Avalonia.PackageBrowserHistoryAction Back = 0
+  field public const Sunder.Sdk.Avalonia.PackageBrowserHistoryAction Forward = 1
+  field public const Sunder.Sdk.Avalonia.PackageBrowserHistoryAction Reload = 2
+  field public System.Int32 value__
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("theming.v1")
 type public static class Sunder.Sdk.Avalonia.Theming.SunderThemeKeys
   field public const System.String AccentBrush = "Sunder.Brush.Accent"
