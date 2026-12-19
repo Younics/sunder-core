@@ -144,4 +144,6 @@
              Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);IncludeSourceRevisionInInformationalVersion=false;ContinuousIntegrationBuild=$(ContinuousIntegrationBuild);PublishSingleFile=$(BundledCliPublishSingleFile);PublishTrimmed=false;PublishDir=$(PublishDir)Cli\"
              RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath;Version;InformationalVersion" />
   </Target>
+
+  <Import Project="..\MacOsBundleAppHost.targets" />
 </Project>

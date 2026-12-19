@@ -53,16 +53,5 @@
              RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath" />
   </Target>
 
-  <!-- Only the packaged desktop App relocates the managed files. Keep the
-       normal build and standalone Host publish next to their apphost. -->
-  <Target Name="CreateMacOsSupervisorAppHost" AfterTargets="Publish"
-          Condition="'$(SunderPackageDesktopApp)' == 'true' and ('$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64')">
-    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
-                   AppHostDestinationPath="$(PublishDir)$(AssemblyName).bundle"
-                   AppBinaryName="../Resources/$(AssemblyName)$(TargetExt)"
-                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
-                   EnableMacOSCodeSign="true"
-                   DotNetSearchLocations="AppRelative"
-                   AppRelativeDotNet="../Resources" />
-  </Target>
+  <Import Project="..\MacOsBundleAppHost.targets" />
 </Project>

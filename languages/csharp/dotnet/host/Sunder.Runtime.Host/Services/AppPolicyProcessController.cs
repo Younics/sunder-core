@@ -81,12 +81,28 @@ internal sealed class AppPolicyProcessController : IAppPolicyProcessController
             // accepted merely because it supplies an App assembly's build identity.
             if (Path.GetFileNameWithoutExtension(executable) != "Sunder.App" && Path.GetFileName(executable) != "Sunder.App")
                 throw new InvalidDataException("An App apphost process is required.");
-            var assembly = Path.Combine(Path.GetDirectoryName(executable)!, "Sunder.App.dll");
+            var assembly = ResolveAppAssembly(executable, OperatingSystem.IsMacOS());
             if (RuntimeProcessIdentity.ReadBuildIdentity(assembly, "Sunder.App") != identity.AppBuildIdentity)
                 throw new InvalidDataException("App build identity differs from its process image.");
             return handle;
         }
         catch { handle.Dispose(); throw; }
+    }
+
+    internal static string ResolveAppAssembly(string executable, bool macOS)
+    {
+        // Derive both supported layouts from the kernel-reported image path.
+        // Never take an assembly path from the connecting process.
+        var directory = new DirectoryInfo(Path.GetDirectoryName(executable)!);
+        var adjacent = Path.Combine(directory.FullName, "Sunder.App.dll");
+        if (!macOS || directory.Name != "MacOS" || directory.Parent is not { Name: "Contents" } contents
+            || contents.Parent?.Extension != ".app")
+            return adjacent;
+
+        var bundled = Path.Combine(contents.FullName, "Resources", "Sunder.App.dll");
+        if (!File.Exists(bundled)) return adjacent; // Older packaged Apps.
+        if (File.Exists(adjacent)) throw new InvalidDataException("Ambiguous App assembly location.");
+        return bundled;
     }
 }
 
