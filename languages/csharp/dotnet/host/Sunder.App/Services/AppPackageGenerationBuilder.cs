@@ -32,7 +32,8 @@ internal sealed class AppPackageGenerationBuilder(
     IAppPackageDevelopmentBackend? developerServices = null,
     Action<AppPackageGeneration, PackageUiSnapshotDescriptor, Task>? registerActivation = null,
     Func<IReadOnlyList<AppPackageGeneration>>? getActivationOwners = null,
-    IAppWebViewFactory? webViewFactory = null)
+    IAppWebViewFactory? webViewFactory = null,
+    SystemPermissionCoordinator? permissions = null)
 {
     public AppPackageGeneration CreateInitialGeneration(
         AppPackageViewRegistry viewRegistry,
@@ -393,7 +394,8 @@ internal sealed class AppPackageGenerationBuilder(
                 : new RuntimeAppWebRpcClientFactory(getRuntimeConnectionInfo),
             packagePolicy: packagePolicy,
             developerServices: developerServices,
-            activationOwnerId: activationOwnerId);
+            activationOwnerId: activationOwnerId,
+            permissions: permissions);
         return new AppPackageGeneration(
             generationId,
             folder,

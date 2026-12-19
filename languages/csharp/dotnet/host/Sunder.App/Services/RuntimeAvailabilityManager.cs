@@ -184,6 +184,22 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     internal Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
         => _tryGetHostStatusAsync(_runtimeConnectionState.RuntimeUrl, token);
 
+    internal MacOsAppManagementGuide? CreateAppManagementGuide() =>
+        OperatingSystem.IsMacOSVersionAtLeast(10, 15)
+        && !_startupOptions.HasExplicitRuntimeUrl
+        && _runtimeConnectionState.RuntimeUrl == _startupOptions.RuntimeUrl
+        && _userHostPayloadStore is { HasMacOsSupervisor: true } store
+            ? new MacOsAppManagementGuide(store.GetVerifiedMacOsSupervisor)
+            : null;
+
+    internal Task<bool?> CheckSupervisorPermissionAsync(string permission, CancellationToken token)
+    {
+        if (_startupOptions.HasExplicitRuntimeUrl || _runtimeConnectionState.RuntimeUrl != _startupOptions.RuntimeUrl
+            || _healthProbe is null || _userHostPayloadStore?.CommittedDeploymentIdentity is not { } deployment)
+            throw new InvalidOperationException("No local App-managed Supervisor.");
+        return _healthProbe.CheckSupervisorPermissionAsync(_startupOptions.RuntimeUrl, deployment, permission, token);
+    }
+
     internal async Task RestartAsync(Uri runtimeUrl, CancellationToken token)
     {
         if (_healthProbe is null || !await _healthProbe.TryRestartSupervisedRuntimeAsync(runtimeUrl, token).ConfigureAwait(false))

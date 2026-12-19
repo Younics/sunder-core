@@ -9,7 +9,8 @@ internal sealed class AppWebPackageAdapter(
     AppPackageViewRegistry viewRegistry,
     IAppWebViewFactory webViewFactory,
     Func<CancellationToken, Task<IAppWebRpcClient>> openRpc,
-    ExternalBrowserService externalBrowser)
+    ExternalBrowserService externalBrowser,
+    AppPackageSystemPermissions? permissions = null)
 {
     public async Task ActivateAsync(
         ActivePackageDescriptor package,
@@ -58,7 +59,7 @@ internal sealed class AppWebPackageAdapter(
                 contracts,
                 viewRegistry,
                 webViewFactory,
-                externalBrowser);
+                externalBrowser, permissions);
             activation.TargetLifetime = lifetime;
             contentServer = null;
             rpcClient = null;
@@ -102,6 +103,7 @@ internal sealed class AppWebPackageLifetime : IAsyncDisposable
     private readonly AppPackageViewRegistry _viewRegistry;
     private readonly IAppWebViewFactory _webViewFactory;
     private readonly ExternalBrowserService _externalBrowser;
+    private readonly AppPackageSystemPermissions? _permissions;
     private readonly object _gate = new();
     private readonly HashSet<AppWebPackageViewControl> _views = [];
     private readonly List<Exception> _viewRetirementFailures = [];
@@ -116,7 +118,8 @@ internal sealed class AppWebPackageLifetime : IAsyncDisposable
         AppWebRpcContractCatalog contracts,
         AppPackageViewRegistry viewRegistry,
         IAppWebViewFactory webViewFactory,
-        ExternalBrowserService externalBrowser)
+        ExternalBrowserService externalBrowser,
+        AppPackageSystemPermissions? permissions = null)
     {
         _packageId = packageId;
         _userDataRoot = AppWebViewProfile.ForPackage(
@@ -127,6 +130,7 @@ internal sealed class AppWebPackageLifetime : IAsyncDisposable
         _viewRegistry = viewRegistry;
         _webViewFactory = webViewFactory;
         _externalBrowser = externalBrowser;
+        _permissions = permissions;
         _disposal = new(DisposeCoreAsync);
     }
 
@@ -151,7 +155,7 @@ internal sealed class AppWebPackageLifetime : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed != 0, this);
             var control = new AppWebPackageViewControl(
                 _contentServer.GetRouteUri(view.Route!), AppWebViewProfile.ForView(_userDataRoot, view.ViewId!), _contentServer,
-                _webViewFactory, new NonDisposingAppWebRpcClient(_rpcClient), _contracts, _externalBrowser);
+                _webViewFactory, new NonDisposingAppWebRpcClient(_rpcClient), _contracts, _externalBrowser, _permissions);
             _views.Add(control);
             _ = ReleaseRetiredViewAsync(control);
             return control;

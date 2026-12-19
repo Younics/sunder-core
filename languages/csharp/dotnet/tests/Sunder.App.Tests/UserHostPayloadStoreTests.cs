@@ -47,8 +47,13 @@ public sealed class UserHostPayloadStoreTests
                     Assert.Equal($"managed-{version - 1}", File.ReadAllText(Path.Combine(managedDirectory, "Sunder.Host.Supervisor.dll")));
                     Assert.Equal(executable, store.PrepareExecutableForLaunch(payload));
                 }
+                Assert.Null(store.GetVerifiedMacOsSupervisor());
                 store.Commit(payload);
+                var activeBundle = Directory.GetParent(launcherDirectory)!.Parent!.FullName;
+                Assert.Equal(activeBundle, store.GetVerifiedMacOsSupervisor());
                 Assert.Equal($"supervisor-{version}", File.ReadAllText(executable));
+                File.WriteAllText(launchPath, "changed after commit");
+                Assert.Null(store.GetVerifiedMacOsSupervisor());
                 previousSource = payload.DirectoryPath;
             }
         }

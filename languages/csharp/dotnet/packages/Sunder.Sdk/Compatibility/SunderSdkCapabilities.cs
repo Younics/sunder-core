@@ -41,6 +41,8 @@ public static class SunderSdkCapabilities
     public const string AppActivationServicesV1 = "app-activation-services.v1";
     /// <summary>Isolated interactive native browser tabs owned by a managed App activation.</summary>
     public const string NativeBrowserTabsV1 = "native-browser-tabs.v1";
+    /// <summary>On-demand desktop guidance and process-specific system permission checks.</summary>
+    public const string SystemPermissionsV1 = "system-permissions.v1";
     /// <summary>Activation-scoped worker background service contracts.</summary>
     public const string BackgroundServicesV1 = "background-services.v1";
     /// <summary>Staged worker generation lifecycle contracts.</summary>

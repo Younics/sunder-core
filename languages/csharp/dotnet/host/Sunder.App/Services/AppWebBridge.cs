@@ -8,7 +8,7 @@ using Sunder.Sdk.Rpc;
 
 namespace Sunder.App.Services;
 
-internal sealed class AppWebBridge : IAsyncDisposable
+internal sealed partial class AppWebBridge : IAsyncDisposable
 {
     internal const string Protocol = "sunder.bridge.v1";
     internal const int ProtocolVersion = 1;
@@ -17,6 +17,7 @@ internal sealed class AppWebBridge : IAsyncDisposable
     private readonly IAppWebRpcClient _rpc;
     private readonly AppWebRpcContractCatalog _contracts;
     private readonly ExternalBrowserService _externalBrowser;
+    private readonly AppPackageSystemPermissions? _permissions;
     private readonly Action<Uri> _navigate;
     private readonly RuntimeClientResourceLimits _limits;
     private readonly JsonSerializerOptions _boundedJsonOptions;
@@ -41,13 +42,15 @@ internal sealed class AppWebBridge : IAsyncDisposable
         AppWebRpcContractCatalog contracts,
         ExternalBrowserService externalBrowser,
         Action<Uri> navigate,
-        RuntimeClientResourceLimits? resourceLimits = null)
+        RuntimeClientResourceLimits? resourceLimits = null,
+        AppPackageSystemPermissions? permissions = null)
     {
         _webView = webView;
         _contentServer = contentServer;
         _rpc = rpc;
         _contracts = contracts;
         _externalBrowser = externalBrowser;
+        _permissions = permissions;
         _navigate = navigate;
         _limits = resourceLimits ?? rpc.ResourceLimits;
         _pendingRequests = new AppWebPendingRequestRegistry(_gate);
@@ -147,7 +150,7 @@ internal sealed class AppWebBridge : IAsyncDisposable
                 ProtocolVersion,
                 _origin,
                 nonce,
-                _limits);
+                _limits, _permissions is not null);
         }
         try
         {
@@ -491,6 +494,10 @@ internal sealed class AppWebBridge : IAsyncDisposable
                         await FinishCompleteAsync(request.RequestId, pending).ConfigureAwait(false);
                         return;
                     }
+                case "permissions.check" or "permissions.request" or "permissions.settings" when _permissions is not null:
+                    var result = await HandlePermissionAsync(_permissions, request, pending).ConfigureAwait(false);
+                    await FinishResultAsync(request.RequestId, pending, result).ConfigureAwait(false);
+                    return;
                 case "host.openExternal":
                     {
                         var payload = RequireObject(request.Payload, "external link payload", "url");

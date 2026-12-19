@@ -11,6 +11,40 @@ namespace Sunder.Host.Client.Tests;
 public sealed class HostManagementClientTests
 {
     [Fact]
+    public async Task PermissionChecksRequireACompatibleInstanceAndExactReply()
+    {
+        var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),
+            [HostProtocolFeatures.RuntimeGatewayV1, HostProtocolFeatures.RuntimeLifecycleV1,
+                HostProtocolFeatures.DurableOperationsV1, HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
+                HostProtocolFeatures.PermissionChecksV1], new("Supervisor", "1.2.7", "1.2.7"))
+        { DeploymentIdentity = HostDeploymentIdentity.FromSha256(new string('b', 64)) };
+        var expected = new HostPermissionCheck(host.SupervisorInstanceId, host.DeploymentIdentity, "Accessibility", true);
+        var reply = expected;
+        var count = 0;
+        using var client = new HostManagementClient(
+            () => new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "client-token"),
+            new RecordingHandler(request =>
+            {
+                Assert.Equal("Bearer client-token", request.Headers.Authorization?.ToString());
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal($"/api/host/v1/permissions/{host.SupervisorInstanceId:D}/Accessibility", request.RequestUri!.AbsolutePath);
+                count++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply) });
+            }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.CheckPermissionAsync(
+            host with { SupportedFeatures = host.SupportedFeatures.SkipLast(1).ToArray() }, expected.Permission));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CheckPermissionAsync(host, "../status"));
+        Assert.Equal(0, count);
+        Assert.Equal(expected, await client.CheckPermissionAsync(host, expected.Permission));
+        foreach (var changed in new[] { expected with { SupervisorInstanceId = Guid.NewGuid() },
+            expected with { Permission = "InputMonitoring" }, expected with { DeploymentIdentity = null } })
+        {
+            reply = changed;
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.CheckPermissionAsync(host, expected.Permission));
+        }
+    }
+
+    [Fact]
     public async Task ExpandedServerRange_PreservesV1RoutesAndRequiredFeatures()
     {
         var paths = new List<string>();

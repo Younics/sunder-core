@@ -61,6 +61,9 @@ public sealed class PackageCapabilityInferenceTests
     [InlineData("IPackageDevelopmentService", SunderSdkCapabilities.PackageDevelopmentV1)]
     [InlineData("IPackageLogNavigationService", SunderSdkCapabilities.PackageLogNavigationV1)]
     [InlineData("IPackageAppStateUpdates", SunderSdkCapabilities.AppStateUpdatesV1)]
+    [InlineData("IPackageSystemPermissions", SunderSdkCapabilities.SystemPermissionsV1)]
+    [InlineData("SystemPermissionTarget", SunderSdkCapabilities.SystemPermissionsV1)]
+    [InlineData("SystemPermissionResult", SunderSdkCapabilities.SystemPermissionsV1)]
     [InlineData("IBackgroundTaskQueue", SunderSdkCapabilities.BackgroundProcessesV1)]
     public void SdkCapabilityCatalog_ResolvesCurrentAnnotatedServiceCapabilities(
         string typeName,

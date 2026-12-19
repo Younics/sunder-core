@@ -30,6 +30,7 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.AppStateUpdatesV1,
         SunderSdkCapabilities.AppActivationServicesV1,
         SunderSdkCapabilities.NativeBrowserTabsV1,
+        SunderSdkCapabilities.SystemPermissionsV1,
         SunderSdkCapabilities.BackgroundServicesV1,
         SunderSdkCapabilities.RuntimeGenerationsV1,
         SunderSdkCapabilities.BackgroundProcessesV1,
@@ -78,6 +79,7 @@ public static class PackageHostCompatibility
             [SunderSdkCapabilities.AppStateUpdatesV1] = false,
             [SunderSdkCapabilities.AppActivationServicesV1] = false,
             [SunderSdkCapabilities.NativeBrowserTabsV1] = false,
+            [SunderSdkCapabilities.SystemPermissionsV1] = false,
             [SunderSdkCapabilities.BackgroundServicesV1] = true,
             [SunderSdkCapabilities.RuntimeGenerationsV1] = true,
             [SunderSdkCapabilities.BackgroundProcessesV1] = false,
@@ -122,7 +124,8 @@ public static class PackageHostCompatibility
                 .Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),
         new("app", "web", new[] { 1 }.ToFrozenSet(),
-            new[] { "core.v1", "views.v1", "web-bridge.v1", "rpc.v1", "rpc.consumer-requirements.v1", "rpc.call-ownership.v1", "rpc.extended-deadline.v1" }.ToFrozenSet(StringComparer.Ordinal),
+            new[] { "core.v1", "views.v1", "web-bridge.v1", "rpc.v1", "rpc.consumer-requirements.v1", "rpc.call-ownership.v1",
+                "rpc.extended-deadline.v1", SunderSdkCapabilities.SystemPermissionsV1 }.ToFrozenSet(StringComparer.Ordinal),
             Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
     ]);
 
