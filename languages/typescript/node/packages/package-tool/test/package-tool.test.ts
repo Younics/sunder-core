@@ -422,8 +422,8 @@ test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarativ
     assert.match(webNotice, /react@19\.2\.8/u);
     assert.match(webNotice, /react-dom@19\.2\.8/u);
     assert.match(webNotice, /scheduler@0\.27\.0/u);
-    assert.match(webNotice, /vite@8\.2\.0/u);
-    assert.match(webNotice, /rolldown@1\.2\.1/u);
+    assert.match(webNotice, /vite@8\.2\.6/u);
+    assert.match(webNotice, /rolldown@1\.2\.19/u);
     assert.match(webNotice, /fixture-bundled-dependency@2\.3\.4/u);
     assert.match(webNotice, /nested fixture notice/u);
     assert.doesNotMatch(webNotice, /build-only-dependency/u);
@@ -613,7 +613,7 @@ test("public package tooling contains no embedded Node or SEA production surface
   const lock = JSON.parse(await readFile(resolve(packageRoot, "..", "..", "package-lock.json"), "utf8")) as PackageLock;
   assert.equal(lock.packages["node_modules/esbuild"]?.version, "0.28.1");
   assert.equal(lock.packages["node_modules/postject"], undefined);
-  assert.equal(lock.packages["node_modules/vite"]?.version, "8.2.0");
+  assert.equal(lock.packages["node_modules/vite"]?.version, "8.2.6");
   assert.equal((await readFile(resolve(packageRoot, "..", "..", ".nvmrc"), "utf8")).trim(), "24.22.1");
   const toolPackage = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as PackageJson;
   assert.equal(toolPackage.dependencies?.postject, undefined);
