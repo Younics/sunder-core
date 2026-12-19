@@ -22,6 +22,8 @@ internal sealed class UserHostPayloadStore
     private readonly string _payloadRoot;
     private readonly string _installationLockPath;
     private readonly string _payloadVersion;
+    private volatile string? _committedMacOsDigest;
+    internal string? CommittedDeploymentIdentity { get; private set; }
 
     public UserHostPayloadStore(
         string? sourceDirectory = null,
@@ -38,6 +40,18 @@ internal sealed class UserHostPayloadStore
     }
 
     internal string InstallationLockPath => _installationLockPath;
+
+    internal bool HasMacOsSupervisor => _committedMacOsDigest is not null;
+
+    internal string? GetVerifiedMacOsSupervisor()
+    {
+        // Use the digest accepted by this App session, never a path or digest
+        // supplied by the package, Launch Services or the on-disk marker alone.
+        var active = GetActiveMacOsPath();
+        return _committedMacOsDigest is { } digest && IsCompletePayload(active, _payloadVersion, digest)
+            && File.Exists(MacOsSupervisorBundle.ExecutablePath(active))
+            ? MacOsSupervisorBundle.BundlePath(active) : null;
+    }
 
     public UserHostPayload Prepare()
     {
@@ -186,6 +200,9 @@ internal sealed class UserHostPayloadStore
             payload.Version,
             payload.DirectoryPath);
         WriteJsonAtomically(GetDescriptorPath(), descriptor);
+        CommittedDeploymentIdentity = payload.DeploymentIdentity;
+        _committedMacOsDigest = IsMacOsBundle(payload.DirectoryPath, payload.ExecutablePath)
+            ? payload.ContentSha256 : null;
 
         foreach (var directory in safeStaleDirectories)
         {

@@ -78,6 +78,10 @@ internal sealed class AppPackageBridgeHost(IServiceProvider services, IPackageCo
             case "navigation.settings": return Encode(await Service<IPackageSettingsNavigationService>().OpenSettingsAsync(Parameters(a), token).ConfigureAwait(false));
             case "navigation.package-settings": return Encode(await Service<IPackageSettingsNavigationService>().OpenPackageSettingsAsync(Arg<string>(a, "packageId"), Parameters(a), token).ConfigureAwait(false));
             case "navigation.logs": await Service<IPackageLogNavigationService>().OpenPackageLogsAsync(Arg<string>(a, "packageId"), token).ConfigureAwait(false); break;
+            case "permissions.check": return Encode(await Service<IPackageSystemPermissions>().CheckAsync(Decode<SystemPermissionTarget>(a), token).ConfigureAwait(false));
+            case "permissions.request": return Encode(await Service<IPackageSystemPermissions>().RequestAsync(
+                Arg<SystemPermissionTarget[]>(a, "targets"), Arg<bool>(a, "afterAccessDenied"), token).ConfigureAwait(false));
+            case "permissions.settings": return Encode(await Service<IPackageSystemPermissions>().OpenSettingsAsync(Decode<SystemPermissionTarget>(a), token).ConfigureAwait(false));
             case "notifications.publish": await Service<IPackageNotificationService>().PublishAsync(Decode<PackageNotificationRequest>(a), token).ConfigureAwait(false); break;
             case "logging.event": await context.Logging.Events.WriteAsync(Arg<PackageLogLevel>(a, "level"), Arg<string>(a, "eventName"), Arg<string>(a, "message"), Arg<IReadOnlyDictionary<string, object?>?>(a, "attributes"), ReadException(a), token).ConfigureAwait(false); break;
             case "development.logs": return Encode(await Service<IPackageDevelopmentService>().GetLogsAsync(Arg<string>(a, "packageId"), Arg<PackageDevelopmentLogQuery>(a, "query"), token).ConfigureAwait(false));

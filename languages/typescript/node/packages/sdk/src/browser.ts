@@ -138,12 +138,35 @@ export interface SunderBrowserResourceProfile {
   readonly effectivePolicy: SunderBrowserResourcePolicy;
 }
 
+export type SystemPermission = "appManagement" | "accessibility" | "screenRecording" | "inputMonitoring" | "camera" | "microphone";
+export type SystemPermissionOwner = "supervisor" | "desktop";
+export interface SystemPermissionTarget {
+  readonly permission: SystemPermission;
+  /** Defaults to the local Sunder Supervisor. */
+  readonly owner?: SystemPermissionOwner;
+}
+export interface SystemPermissionResult {
+  readonly target: Required<SystemPermissionTarget>;
+  readonly status: "granted" | "denied" | "unknown" | "unavailable" | "notApplicable";
+  /** Guide completion is never proof of OS access. */
+  readonly setupAcknowledged: boolean;
+  readonly canOpenSettings: boolean;
+}
+export interface SunderBrowserSystemPermissions {
+  check(target: SystemPermissionTarget, options?: BrowserCallOptions): Promise<SystemPermissionResult>;
+  /** Call from an input handler. Set afterAccessDenied only following an actual failed operation. */
+  request(targets: readonly SystemPermissionTarget[], options?: BrowserCallOptions & { readonly afterAccessDenied?: boolean }): Promise<readonly SystemPermissionResult[]>;
+  openSettings(target: SystemPermissionTarget, options?: BrowserCallOptions): Promise<boolean>;
+}
+
 export interface SunderBrowserApi {
   readonly version: 1;
   readonly protocol: "sunder.bridge.v1";
   readonly signal: AbortSignal;
   readonly resourceProfile: SunderBrowserResourceProfile;
   readonly rpc: SunderBrowserRpc;
+  /** Available on web App targets that require system-permissions.v1. */
+  readonly systemPermissions?: SunderBrowserSystemPermissions;
   openExternal(url: string, options?: BrowserCallOptions): Promise<{ readonly opened: boolean }>;
   getNavigationState(options?: BrowserCallOptions): Promise<{ readonly route: string }>;
   navigate(route: string, options?: BrowserCallOptions): Promise<{ readonly accepted: boolean }>;
@@ -157,6 +180,7 @@ export function getSunder(): SunderBrowserApi {
   return adaptBrowserApi(candidate);
 }
 function adaptBrowserApi(candidate: SunderBrowserApi): SunderBrowserApi {
+  const permissions = candidate.systemPermissions;
   const rpc: SunderBrowserRpc = Object.freeze({
     ...(candidate.rpc.getProvider?{getProvider:(target:string,options?:BrowserCallOptions)=>candidate.rpc.getProvider!(target,outboundOptions(options))}:{}),
     ...(candidate.rpc.reportInvariantViolation?{reportInvariantViolation:(target:string,error:unknown,options?:BrowserCallOptions)=>candidate.rpc.reportInvariantViolation!(target,error,outboundOptions(options))}:{}),
@@ -188,6 +212,11 @@ function adaptBrowserApi(candidate: SunderBrowserApi): SunderBrowserApi {
     signal: candidate.signal,
     resourceProfile: candidate.resourceProfile,
     rpc,
+    ...(permissions ? { systemPermissions: Object.freeze<SunderBrowserSystemPermissions>({
+      check: (target, options) => permissions.check(target, outboundOptions(options)),
+      request: (targets, options) => permissions.request(targets, outboundOptions(options)),
+      openSettings: (target, options) => permissions.openSettings(target, outboundOptions(options)),
+    }) } : {}),
     openExternal: (url: string, options?: BrowserCallOptions) => candidate.openExternal(url, outboundOptions(options)),
     getNavigationState: (options?: BrowserCallOptions) => candidate.getNavigationState(outboundOptions(options)),
     navigate: (route: string, options?: BrowserCallOptions) => candidate.navigate(route, outboundOptions(options)),

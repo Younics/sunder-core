@@ -1,4 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Sunder.App.Views.Controls;
 using Sunder.Package.Hosting;
 using Sunder.Runtime.Client;
@@ -58,6 +61,9 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
     private readonly AppPackageLifecycleCoordinator _lifecycleCoordinator;
     private readonly IAppPackagePolicy _packagePolicy;
     private readonly AppBrowserManager _browsers;
+    internal SystemPermissionCoordinator Permissions { get; }
+    private WeakReference<HostedPackageViewBoundary>? _lastInputView;
+    private long _lastInputTime;
     internal InstalledPackageUiRecovery? Recovery { get; }
     internal IReadOnlyList<string> RecoveringPackageIds => CurrentGeneration.RecoveringPackageIds;
     private int _browserCleanupFailed;
@@ -96,6 +102,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
         _packagePolicy = packagePolicy ?? UnavailableAppPackagePolicy.Instance;
         _uiDispatcher = uiDispatcher ?? AvaloniaUiDispatcher.Instance;
         _browsers = new AppBrowserManager(_uiDispatcher);
+        Permissions = new(_uiDispatcher);
         viewRegistry.SetUiDispatcher(_uiDispatcher);
         _propagateFatalCleanupFault = fatalCleanupFaultHandler
             ?? AppPackageFatalCleanupPropagation.PostToDispatcher;
@@ -174,7 +181,7 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             developerServices,
             RegisterActivation,
             () => _activations.Values.Select(registration => registration.Group).ToArray(),
-            _browsers);
+            _browsers, Permissions);
         var initialGeneration = _generationBuilder.CreateInitialGeneration(
             viewRegistry,
             disabledPackageIds,
@@ -782,6 +789,43 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             && boundary.ViewId == viewId && IsCurrentBoundary(boundary, control) && boundary.Children.Contains(control)
             && ReferenceEquals(CurrentGeneration.ViewRegistry.GetCachedPackageView(boundary.PackageId, viewId), control);
 
+    private void RecordPackageInput(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not HostedPackageViewBoundary boundary || TopLevel.GetTopLevel(boundary) is not Window { IsActive: true }) return;
+        if (e is KeyEventArgs { Key: Key.Escape })
+        {
+            ClearPackageInput();
+            return;
+        }
+        if (_lastInputView is null) _lastInputView = new(boundary);
+        else _lastInputView.SetTarget(boundary);
+        _lastInputTime = Environment.TickCount64;
+    }
+
+    internal void ClearPackageInput() => _lastInputView = null;
+
+    internal Func<bool>? TakePackageInput(string packageId, Guid activation, Control? webControl)
+    {
+        // Native web controls receive OS input outside Avalonia's routed
+        // events. Their bridge has already consumed a document-bound gesture.
+        var view = webControl?.FindAncestorOfType<HostedPackageViewBoundary>();
+        var timestamp = Environment.TickCount64;
+        if (webControl is null)
+        {
+            if (_lastInputView is null || !_lastInputView.TryGetTarget(out view)) return null;
+            timestamp = _lastInputTime;
+        }
+        if (view is null || view.PackageId != packageId || view.ActivationOwnerId != activation) return null;
+        if (webControl is null) ClearPackageInput();
+        bool Current() => Environment.TickCount64 - timestamp <= 5000 && !view.IsFaulted
+            && view.IsEffectivelyVisible && TopLevel.GetTopLevel(view) is Window { IsActive: true }
+            && view.HostedView is { IsEffectivelyVisible: true } hosted && view.Children.Contains(hosted)
+            && (webControl is null || webControl.IsEffectivelyVisible
+                && webControl.FindAncestorOfType<HostedPackageViewBoundary>() == view)
+            && IsCurrentBoundary(view, hosted);
+        return Current() ? Current : null;
+    }
+
     internal HostedPackageViewBoundary? CreateHostedViewBoundary(string packageId, string viewId, Control? hostedView)
     {
         ThrowIfDisposed();
@@ -821,6 +865,8 @@ public sealed partial class PackageViewHostService : IAsyncDisposable
             ActivationOwnerId = activation?.Composition.ActivationOwnerId,
         };
         RegisterBoundary(generationId, boundary);
+        boundary.AddHandler(InputElement.PointerPressedEvent, RecordPackageInput, RoutingStrategies.Tunnel, true);
+        boundary.AddHandler(InputElement.KeyDownEvent, RecordPackageInput, RoutingStrategies.Tunnel, true);
         if (packageQuarantined)
         {
             boundary.QuarantinePackage();

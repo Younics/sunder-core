@@ -16,18 +16,25 @@ internal sealed class AppPackageServiceProviderFactory(
     Guid ownerId,
     IAppPackageDevelopmentBackend? developerServices = null,
     IAppWebViewFactory? webViewFactory = null,
-    IUiDispatcher? uiDispatcher = null)
+    IUiDispatcher? uiDispatcher = null,
+    SystemPermissionCoordinator? permissions = null)
 {
     internal AppPackageGenerationPublication Publication => publication;
+
+    internal AppPackageSystemPermissions? SystemPermissions(string packageId) =>
+        permissions is null ? null : new(packageId, ownerId, publication, permissions);
 
     public ServiceProvider Create(
         ActivePackageDescriptor package,
         AppPackageContext packageContext,
         ISunderRpcClient rpcClient,
-        bool useNativeBrowser = false)
+        bool useNativeBrowser = false,
+        bool useSystemPermissions = false)
     {
         var services = new ServiceCollection();
         services.AddSingleton<AppPackageBridgeLifetime>();
+        if (useSystemPermissions && SystemPermissions(package.PackageId) is { } systemPermissions)
+            services.AddSingleton<IPackageSystemPermissions>(systemPermissions);
         if (useNativeBrowser)
         {
             services.AddSingleton(_ => new AppNativeBrowserService(
