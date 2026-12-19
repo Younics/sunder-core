@@ -984,6 +984,9 @@ public sealed partial class AppWebBridgeTests
                 secondNonce,
                 firstBootstrap,
                 secondBootstrap,
+                permissionBootstrap = AppWebBootstrapScriptGenerator.Generate(AppWebBridge.Protocol,
+                    AppWebBridge.ProtocolVersion, origin, firstNonce, RuntimeClientResourceLimits.Standard,
+                    systemPermissions: true),
                 firstRetirement,
                 responses = new
                 {
@@ -1035,6 +1038,12 @@ public sealed partial class AppWebBridgeTests
                 new VmExpectedRequest("second", Request(secondNonce, origin, "b_1", "navigation.getState", new { })),
                 new VmExpectedRequest("second", Request(secondNonce, origin, "b_2", "navigation.getState", new { })),
                 new VmExpectedRequest("second", Request(secondNonce, origin, "b_2", "bridge.cancel", new { targetRequestId = "b_2" })),
+                new VmExpectedRequest("permissions", Request(firstNonce, origin, "b_1", "permissions.check", new { permission = "appManagement" })),
+                new VmExpectedRequest("permissions", Request(firstNonce, origin, "b_2", "permissions.settings", new { permission = "appManagement" })),
+                new VmExpectedRequest("permissions", Request(firstNonce, origin, "b_3", "permissions.request",
+                    new { targets = new[] { new { permission = "appManagement" } }, afterAccessDenied = true })),
+                new VmExpectedRequest("permissions", Request(firstNonce, origin, "b_4", "permissions.settings", new { permission = "appManagement" })),
+                new VmExpectedRequest("permissions", Request(firstNonce, origin, "b_5", "permissions.settings", new { permission = "appManagement" })),
             };
             var actualRequests = result.GetProperty("requests").EnumerateArray().ToArray();
             Assert.Equal(expectedRequests.Length, actualRequests.Length);
@@ -1120,7 +1129,11 @@ public sealed partial class AppWebBridgeTests
             set(key, value) { this.sets++; return super.set(key, value); }
           }
           const sandbox = { TextEncoder, AbortController, Event, CustomEvent, queueMicrotask, Map: ObservedMap,
-            addEventListener: events.addEventListener.bind(events),
+            performance, document: { hasFocus: () => true, hidden: false },
+            addEventListener(type, listener, ...options) {
+              if (type === "pointerdown") sandbox.pointerDown = listener;
+              events.addEventListener(type, listener, ...options);
+            },
             removeEventListener: events.removeEventListener.bind(events),
             dispatchEvent: events.dispatchEvent.bind(events),
             setTimeout(callback, delay) {
@@ -1415,6 +1428,31 @@ public sealed partial class AppWebBridgeTests
           invariant(second.window.sunder.signal.aborted && pageHideCall.state.error?.error.code === "rpc.bridge.retired",
             "pagehide did not retire the browser lifetime.");
           invariant(second.timers.size === 0 && second.maps.every(map => map.size === 0), "pagehide retained pending call state.");
+
+          invariant(!second.window.sunder.systemPermissions, "An ordinary web view acquired a permission service.");
+          const page = createDocument("permissions", configuration.permissionBootstrap, configuration.origin);
+          const permissions = page.window.sunder.systemPermissions;
+          const take = page.window.__sunderTakePermissionInput;
+          const target = { permission: "appManagement" };
+          invariant(Object.isFrozen(permissions), "Mutable permission service.");
+          const check = permissions.check(target);
+          page.window.dispatchEvent(new Event("pointerdown"));
+          const synthetic = permissions.openSettings(target);
+          page.window.pointerDown({ isTrusted: true });
+          invariant(!take(configuration.firstNonce, "b_2"), "An earlier call borrowed a later click or synthetic input.");
+          const request = permissions.request([target], { afterAccessDenied: true });
+          const repeat = permissions.openSettings(target);
+          invariant(!take(configuration.secondNonce, "b_3"), "A different document consumed input.");
+          invariant(take(configuration.firstNonce, "b_3"), "Input was lost.");
+          invariant(!take(configuration.firstNonce, "b_3") && !take(configuration.firstNonce, "b_4"), "Input was reused.");
+          page.window.pointerDown({ isTrusted: true });
+          const blurred = permissions.openSettings(target);
+          page.window.dispatchEvent(new Event("blur"));
+          invariant(!take(configuration.firstNonce, "b_5"), "A pending call retained input after focus left the document.");
+          feed(page, configuration.firstRetirement, "retire permissions");
+          const calls = await Promise.allSettled([check, synthetic, request, repeat, blurred]);
+          invariant(calls.every(call => call.reason?.error.code === "rpc.bridge.retired"), "A permission request survived retirement.");
+          invariant(page.timers.size === 0 && page.maps.every(map => map.size === 0), "Retained permission request.");
 
           process.stdout.write(JSON.stringify({
             requests,

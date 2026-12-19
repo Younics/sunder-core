@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
@@ -29,6 +31,7 @@ public sealed partial class PackageViewHostServiceTests
     [InlineData("package-development-log-queries.v1")]
     [InlineData("package-development-views.v1")]
     [InlineData("app-activation-services.v1")]
+    [InlineData("system-permissions.v1")]
     public void ObservationTargetsRequireTrackedCallerRetentionRatherThanNullLifetimeFallback(string? capability)
     {
         var package = CreateActiveAgentPackage();
@@ -43,6 +46,56 @@ public sealed partial class PackageViewHostServiceTests
         var handle = new AppLoadedPackageHandle(package, source, "unused", null, null);
         Assert.Equal(capability is null, AppPackageGenerationBuilder.CanRetain(handle, package, source));
     }
+
+    [Fact]
+    public Task PermissionInputBelongsToOneCurrentVisibleActivation() => RunPackageUiTestAsync("app-permission-input", async scope =>
+    {
+        var folder = CreateAppPackageSource(scope.RootPath, "agent");
+        var source = RuntimeContractTestData.Snapshot("agent", PackageSourceKind.Dev, folder);
+        await using var host = TestAppPackageHost.Create(new AppPackageViewRegistry(), [], [], [], scope.GetPath("session"),
+            downloadPackageUiSnapshotAsync: RuntimeContractTestData.DownloadSnapshotAsync);
+        await host.ApplyPackageDeltaAsync([CreateActiveAgentPackage()], [source]);
+        // Use a framework control for the event route. Styling a collectible
+        // package type in a Window populates the process-wide style cache.
+        var web = new Border();
+        var control = new Border { Child = web };
+        using var boundary = host.CreateHostedViewBoundary("agent", "agent.chat", control)!;
+        var activation = boundary.ActivationOwnerId!.Value;
+        var window = new Window { Content = boundary };
+        try
+        {
+            window.Show();
+            // The headless backend does not send the native activation callback.
+            typeof(WindowBase).GetMethod("HandleActivated", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+            window.UpdateLayout();
+            Assert.True(window.IsActive);
+            Assert.Same(window, TopLevel.GetTopLevel(control));
+            Assert.True(host.IsCurrentBoundary(boundary, control));
+            Assert.Null(host.TakePackageInput("agent", activation, null));
+            control.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            control.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            Assert.Null(host.TakePackageInput("agent", activation, null));
+            control.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Assert.Null(host.TakePackageInput("other", activation, null));
+            Assert.Null(host.TakePackageInput("agent", Guid.NewGuid(), null));
+            var current = host.TakePackageInput("agent", activation, null);
+            Assert.NotNull(current);
+            Assert.True(current());
+            Assert.Null(host.TakePackageInput("agent", activation, null));
+            Assert.Null(host.TakePackageInput("agent", activation, new Border()));
+            var fromDocument = host.TakePackageInput("agent", activation, web);
+            Assert.NotNull(fromDocument);
+            Assert.True(fromDocument());
+            control.Child = null;
+            Assert.False(fromDocument());
+            control.IsVisible = false;
+            Assert.False(current());
+            control.IsVisible = true;
+            boundary.Release();
+            Assert.False(current());
+        }
+        finally { window.Content = null; window.Close(); }
+    });
 
     [Theory]
     [InlineData(false)]

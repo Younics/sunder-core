@@ -18,7 +18,8 @@ internal sealed class AppWebPackageViewControl : ContentControl, IDisposable, IA
         IAppWebViewFactory webViewFactory,
         IAppWebRpcClient rpcClient,
         AppWebRpcContractCatalog contracts,
-        ExternalBrowserService externalBrowser)
+        ExternalBrowserService externalBrowser,
+        AppPackageSystemPermissions? permissions = null)
     {
         _contentServer = contentServer;
         _webView = webViewFactory.Create(userDataDirectory);
@@ -28,7 +29,7 @@ internal sealed class AppWebPackageViewControl : ContentControl, IDisposable, IA
             rpcClient,
             contracts,
             externalBrowser,
-            Navigate);
+            Navigate, permissions: permissions);
         DevelopmentDocument = new AppWebDevelopmentDocument(_webView, _bridge, this);
         Content = _webView.Control;
         _webView.NavigationStarting += OnNavigationStarting;

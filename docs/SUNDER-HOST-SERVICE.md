@@ -35,24 +35,33 @@ approval. macOS controls the decision and the name shown in System Settings.
 
 ### App Management on macOS
 
-App Management lets Sunder Supervisor and the packages it runs modify other
-apps on the Mac. Skip setup if you don't use that functionality. On macOS 13
-or later, the desktop App offers a guide after opening the normal shell with
-its bundled Supervisor. You can also choose **Sunder → App Management…**.
+App Management lets Sunder Supervisor update or delete other apps on your Mac.
+Sunder doesn't ask for it at startup. On macOS 13 or later, a package can offer
+setup when you use a feature that needs it. You can also reopen the guide from
+**Sunder → App Management…** when using the bundled Supervisor.
 
-1. Select **Open App Management**. If the pane doesn't open, go to **System
+1. Select **Open Settings** next to **App Management**. If the pane doesn't open, go to **System
    Settings → Privacy & Security → App Management**.
 2. Drag **Sunder Supervisor** from the small window into the list. **Show in
    Finder** reveals the same verified active bundle if you prefer to drag it
    from Finder. If it is listed already, use the existing switch.
 3. Enable the switch, confirm any macOS prompt and click **Done** in Sunder.
 
-**Already enabled**, **Done** and **Skip setup** hide the startup guide across
-upgrades for this App profile. Closing the guide defers it. macOS doesn't
-expose a public status check for another process's App Management switch, so
-the App remembers your choice about the guide. A drop alone never confirms
-access. If you change the switch later, reopen the guide from the Sunder menu.
+macOS provides no supported silent check for this switch. **Done** remembers
+that you finished setup for this App profile across packages and upgrades.
+Closing the guide or dragging the tile alone doesn't save that preference.
+If access fails later, the package can offer setup again on your next request.
 The guide needs no Accessibility, screen recording or Full Disk Access permission.
+
+### System permission checks
+
+For [package requests](package-development/SYSTEM-PERMISSIONS.md) the desktop
+checks its own access locally. App-managed Supervisors on macOS and Windows
+advertise `HostProtocolFeatures.PermissionChecksV1` and check their own process
+through authenticated `GET /api/host/v1/permissions/{instanceId}/{permission}`.
+The App verifies the connection, Supervisor instance, committed deployment and
+returned permission. The route accepts fixed controls only. It cannot open
+Settings, change access, inspect an arbitrary PID or request elevation.
 
 ### Host upgrades
 

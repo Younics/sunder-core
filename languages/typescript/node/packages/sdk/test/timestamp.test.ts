@@ -63,6 +63,22 @@ test("all advertised browser calls use the host round-trip deadline shape", asyn
         return emptyStream<TEvent>();
       },
     },
+    systemPermissions: {
+      check: async (target, options) => {
+        received.set("check", options);
+        return { target: { ...target, owner: target.owner ?? "supervisor" }, status: "unknown", setupAcknowledged: true, canOpenSettings: true };
+      },
+      request: async (targets, options) => {
+        received.set("request", options);
+        assert.equal(options?.afterAccessDenied, true);
+        assert.deepEqual(targets, [{ permission: "appManagement" }]);
+        return [];
+      },
+      openSettings: async (_target, options) => {
+        received.set("openSettings", options);
+        return false;
+      },
+    },
     openExternal: async (_url, options) => {
       received.set("openExternal", options);
       return { opened: true };
@@ -85,6 +101,11 @@ test("all advertised browser calls use the host round-trip deadline shape", asyn
     api.rpc.watch(0, 0, options);
     await api.rpc.invoke("provider", "service", "method", null, options);
     api.rpc.subscribe("provider", "service", "method", null, options);
+    const permissions = api.systemPermissions!;
+    assert.ok(Object.isFrozen(permissions));
+    assert.equal((await permissions.check({ permission: "appManagement" }, options)).status, "unknown");
+    await permissions.request([{ permission: "appManagement" }], { ...options, afterAccessDenied: true });
+    assert.equal(await permissions.openSettings({ permission: "camera", owner: "desktop" }, options), false);
     await api.openExternal("https://example.test", options);
     await api.getNavigationState(options);
     await api.navigate("/next", options);
@@ -93,6 +114,9 @@ test("all advertised browser calls use the host round-trip deadline shape", asyn
       "watch",
       "invoke",
       "subscribe",
+      "check",
+      "request",
+      "openSettings",
       "openExternal",
       "getNavigationState",
       "navigate",

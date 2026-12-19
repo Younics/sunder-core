@@ -319,11 +319,12 @@ internal sealed partial class AppProcessPolicySupervisor : IAppPackagePolicy, IA
         // no new JSON member to older strict Hosts.
         var required = target.RequiredHostCapabilities.Where(capability => capability is
             SunderSdkCapabilities.WorkerExecutionObservationsV1 or SunderSdkCapabilities.PackageDevelopmentRevisionsV1 or SunderSdkCapabilities.PackageDevelopmentReloadV1 or SunderSdkCapabilities.PackageDevelopmentLogsV1 or SunderSdkCapabilities.PackageDevelopmentLogQueriesV1 or SunderSdkCapabilities.PackageDevelopmentViewsV1 or SunderSdkCapabilities.PackageDevelopmentFeedbackV1 or SunderSdkCapabilities.AppActivationServicesV1
-            or SunderSdkCapabilities.NativeBrowserTabsV1)
+            or SunderSdkCapabilities.NativeBrowserTabsV1 or SunderSdkCapabilities.SystemPermissionsV1)
             .Distinct(StringComparer.Ordinal).ToArray();
         if (required.Length == 0) return null;
-        if (target.Role != "app" || target.Kind != "avalonia")
-            throw new InvalidDataException("Observation capabilities require a managed App target.");
+        if (target.Role != "app" || target.Kind != "avalonia"
+            && !(target.Kind == "web" && required is [SunderSdkCapabilities.SystemPermissionsV1]))
+            throw new InvalidDataException("The selected App target cannot implement these capabilities.");
         return required;
     }
 
