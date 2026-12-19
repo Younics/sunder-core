@@ -71,7 +71,8 @@ internal sealed partial class AppPackageHostComposition : IDisposable
         ExternalBrowserService? externalBrowser = null,
         IAppPackagePolicy? packagePolicy = null,
         IAppPackageDevelopmentBackend? developerServices = null,
-        Guid? activationOwnerId = null)
+        Guid? activationOwnerId = null,
+        SystemPermissionCoordinator? permissions = null)
     {
         _eventSender = eventSender;
         _generationId = generationId;
@@ -127,7 +128,7 @@ internal sealed partial class AppPackageHostComposition : IDisposable
             activationOwnerId ?? generationId,
             developerServices,
             webViewFactory,
-            uiDispatcher);
+            uiDispatcher, permissions);
         _packageActivator = new AppPackageActivator(
             _sharedAssemblyRegistry,
             serviceProviderFactory,

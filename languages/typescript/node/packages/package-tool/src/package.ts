@@ -1183,8 +1183,11 @@ async function copyDirectory(source: string, destination: string): Promise<void>
   }
 }
 
-function webTargetCapabilities(config:SunderNodePackageConfig):readonly string[]{
-  return ["core.v1","rpc.v1","views.v1","web-bridge.v1",...(config.workerCapabilities.includes("rpc.extended-deadline.v1")?["rpc.extended-deadline.v1"]:[])].sort(ordinal);
+function webTargetCapabilities(config: SunderNodePackageConfig): readonly string[] {
+  const capabilities = ["core.v1", "rpc.v1", "views.v1", "web-bridge.v1"];
+  if (config.workerCapabilities.includes("rpc.extended-deadline.v1")) capabilities.push("rpc.extended-deadline.v1");
+  if (config.app?.systemPermissions) capabilities.push("system-permissions.v1");
+  return capabilities.sort(ordinal);
 }
 function webTarget(app: AppConfig, rid: SunderRid, project: LoadedProject): TargetManifest {
   const compatibility = project.sdk;

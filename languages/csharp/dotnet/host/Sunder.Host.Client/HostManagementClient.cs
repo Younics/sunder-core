@@ -34,6 +34,23 @@ public sealed class HostManagementClient : IDisposable
     public Task<HostRuntimeStatus> GetStatusAsync(CancellationToken cancellationToken = default)
         => GetRequiredAsync<HostRuntimeStatus>("v1/status", cancellationToken);
 
+    public async Task<HostPermissionCheck> CheckPermissionAsync(HostHandshakeResponse host, string permission,
+        CancellationToken cancellationToken = default)
+    {
+        if (host.SupervisorInstanceId == Guid.Empty || !HostDeploymentIdentity.IsValid(host.DeploymentIdentity)
+            || HostProtocolCompatibility.GetManagedSupervisorIncompatibility(host) is not null
+            || !host.SupportedFeatures.Contains(HostProtocolFeatures.PermissionChecksV1, StringComparer.Ordinal))
+            throw new InvalidOperationException("The managed Supervisor cannot check permissions.");
+        if (string.IsNullOrEmpty(permission) || permission.Length > 32 || !permission.All(char.IsAsciiLetter))
+            throw new ArgumentException("Invalid permission name.", nameof(permission));
+        var result = await GetRequiredAsync<HostPermissionCheck>(
+            $"v1/permissions/{host.SupervisorInstanceId:D}/{permission}", cancellationToken).ConfigureAwait(false);
+        if (result.SupervisorInstanceId != host.SupervisorInstanceId || result.DeploymentIdentity != host.DeploymentIdentity
+            || result.Permission != permission)
+            throw new InvalidDataException("The Supervisor permission check no longer matches the request.");
+        return result;
+    }
+
     public Task<HostLifecycleSubmission> SubmitStartRuntimeAsync(
         HostLifecycleRequest request,
         CancellationToken cancellationToken = default)

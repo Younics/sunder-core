@@ -334,6 +334,14 @@ The App contains CLI, Supervisor and Runtime from its own source commit. On firs
 use it copies the Host bundle into a stable, versioned current-user payload directory.
 Standalone CLI/Host versions remain independent.
 
+On macOS the desktop launcher is `Contents/MacOS/Sunder.App`. Its managed
+entry point, self-contained runtime, settings, `Cli/` and `RuntimeHost/` live
+in `Contents/Resources/`. The independent Supervisor bundle uses the same
+layout. This lets macOS seal managed bytes without extended attributes that
+would disappear from a Full update. Packaging verifies both signatures and
+designated requirements again from the actual Full archive, restoring only
+Velopack's `sq.version` link.
+
 Strict packaging imports no mutable Velopack history and rejects Delta packages.
 The release contains six Full nupkgs, six channel manifests, two Windows Setups,
 two Linux AppImages and two macOS DMGs. Portable ZIPs are local macOS intermediates

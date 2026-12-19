@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <Version>1.2.6</Version>
+    <Version>1.2.7</Version>
     <AssemblyTitle>Sunder Supervisor</AssemblyTitle>
     <ApplicationIcon>..\Sunder.App\Assets\Images\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
     <Compile Include="..\..\shared\MacOsSupervisorBundle.cs" Link="MacOsSupervisorBundle.cs" />
+    <Compile Include="..\..\shared\SystemPermissionChecks.cs" Link="SystemPermissionChecks.cs" />
     <ProjectReference Include="..\Sunder.Host.Contracts\Sunder.Host.Contracts.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.Client\Sunder.Runtime.Client.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
@@ -52,16 +53,5 @@
              RemoveProperties="OutputPath;OutDir;IntermediateOutputPath;BaseIntermediateOutputPath" />
   </Target>
 
-  <!-- Only the packaged desktop App relocates the managed files. Keep the
-       normal build and standalone Host publish next to their apphost. -->
-  <Target Name="CreateMacOsSupervisorAppHost" AfterTargets="Publish"
-          Condition="'$(SunderPackageDesktopApp)' == 'true' and ('$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64')">
-    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
-                   AppHostDestinationPath="$(PublishDir)$(AssemblyName).bundle"
-                   AppBinaryName="../Resources/$(AssemblyName)$(TargetExt)"
-                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
-                   EnableMacOSCodeSign="true"
-                   DotNetSearchLocations="AppRelative"
-                   AppRelativeDotNet="../Resources" />
-  </Target>
+  <Import Project="..\MacOsBundleAppHost.targets" />
 </Project>

@@ -1,6 +1,6 @@
 {
   "name": "@younics/sunder-package-tool",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Generate typed APIs, build Node services and web views, watch source changes, and package Sunder extensions for distribution.",
   "keywords": ["sunder", "build", "tooling", "typescript", "javascript", "extensions"],
   "license": "GPL-3.0-only",
@@ -41,6 +41,6 @@
     "@types/node": "24.13.3",
     "esbuild": "0.28.1",
     "typescript": "6.0.3",
-    "vite": "8.2.0"
+    "vite": "8.2.6"
   }
 }

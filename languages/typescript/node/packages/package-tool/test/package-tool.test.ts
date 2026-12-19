@@ -422,12 +422,41 @@ test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarativ
     assert.match(webNotice, /react@19\.2\.8/u);
     assert.match(webNotice, /react-dom@19\.2\.8/u);
     assert.match(webNotice, /scheduler@0\.27\.0/u);
-    assert.match(webNotice, /vite@8\.2\.0/u);
-    assert.match(webNotice, /rolldown@1\.2\.1/u);
+    assert.match(webNotice, /vite@8\.2\.6/u);
+    assert.match(webNotice, /rolldown@1\.2\.19/u);
     assert.match(webNotice, /fixture-bundled-dependency@2\.3\.4/u);
     assert.match(webNotice, /nested fixture notice/u);
     assert.doesNotMatch(webNotice, /build-only-dependency/u);
     assert.doesNotMatch(webNotice, new RegExp(escapeRegExp(root), "u"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("system permissions require an explicit web App opt-in and stay off the Worker", async () => {
+  const root = await createFixture();
+  try {
+    await addWebApp(root);
+    const path = resolve(root, "sunder.package.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    config.app.systemPermissions = "yes";
+    await writeFile(path, JSON.stringify(config));
+    await assert.rejects(() => prepareProject(root), /app\.systemPermissions must be boolean/u);
+    config.app.systemPermissions = true;
+    await writeFile(path, JSON.stringify(config));
+    const project = await prepareProject(root);
+    const app = await buildWebTarget(root, currentRid());
+    const module = resolve(root, "worker.cjs");
+    await writeValidModule(module);
+    const worker = await writeTargetLeaf({ project, rid: currentRid(), modulePath: module,
+      workerNoticePath: workerNoticePath(root), discoveryRoot: targetDiscoveryRoot(project) });
+    const packed = await aggregateAndPack(root, [leafSource(project, worker), leafSource(project, app!)]);
+    const manifestEntry = assertSingle(zipEntries(await readFile(packed.archivePath))
+      .filter(entry => entry.name === "manifest/sunder-package.json"));
+    const manifest = JSON.parse(manifestEntry.data.toString("utf8")) as PackageManifest;
+    assert.deepEqual(assertSingle(manifest.targets.filter(t => t.kind === "web")).requiredHostCapabilities,
+      ["core.v1", "rpc.v1", "system-permissions.v1", "views.v1", "web-bridge.v1"]);
+    assert.ok(!assertSingle(manifest.targets.filter(t => t.kind === "worker")).requiredHostCapabilities.includes("system-permissions.v1"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -584,7 +613,7 @@ test("public package tooling contains no embedded Node or SEA production surface
   const lock = JSON.parse(await readFile(resolve(packageRoot, "..", "..", "package-lock.json"), "utf8")) as PackageLock;
   assert.equal(lock.packages["node_modules/esbuild"]?.version, "0.28.1");
   assert.equal(lock.packages["node_modules/postject"], undefined);
-  assert.equal(lock.packages["node_modules/vite"]?.version, "8.2.0");
+  assert.equal(lock.packages["node_modules/vite"]?.version, "8.2.6");
   assert.equal((await readFile(resolve(packageRoot, "..", "..", ".nvmrc"), "utf8")).trim(), "24.22.1");
   const toolPackage = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as PackageJson;
   assert.equal(toolPackage.dependencies?.postject, undefined);

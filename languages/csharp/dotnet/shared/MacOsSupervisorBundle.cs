@@ -5,8 +5,10 @@ internal static class MacOsSupervisorBundle
     public const string Identifier = "dev.sunder.supervisor";
     private const string Name = "Sunder Supervisor.app";
 
+    public static string BundlePath(string payloadDirectory) => Path.Combine(payloadDirectory, Name);
+
     public static string ExecutablePath(string payloadDirectory)
-        => Path.Combine(payloadDirectory, Name, "Contents", "MacOS", "Sunder.Host.Supervisor");
+        => Path.Combine(BundlePath(payloadDirectory), "Contents", "MacOS", "Sunder.Host.Supervisor");
 
     // Revealing the Supervisor in Finder can create this file between staging
     // and launch. Never exclude metadata inside the signed bundle.

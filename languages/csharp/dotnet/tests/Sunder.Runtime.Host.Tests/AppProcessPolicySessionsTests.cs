@@ -24,6 +24,29 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class AppProcessPolicySessionsTests
 {
     [Fact]
+    public void AppIdentityAcceptsOnlyOneAssemblyInTheLaunchersOwnBundle()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var contents = root.CreateSubdirectory("Renamed Sunder.app/Contents");
+            var launcher = Path.Combine(contents.CreateSubdirectory("MacOS").FullName, "Sunder.App");
+            var adjacent = launcher + ".dll";
+            var managed = Path.Combine(contents.CreateSubdirectory("Resources").FullName, "Sunder.App.dll");
+            File.WriteAllText(adjacent, "legacy");
+            Assert.Equal(adjacent, AppPolicyProcessController.ResolveAppAssembly(launcher, macOS: true));
+            File.WriteAllText(managed, "bundled");
+            Assert.Throws<InvalidDataException>(() => AppPolicyProcessController.ResolveAppAssembly(launcher, macOS: true));
+            Assert.Equal(adjacent, AppPolicyProcessController.ResolveAppAssembly(launcher, macOS: false));
+            File.Delete(adjacent);
+            Assert.Equal(managed, AppPolicyProcessController.ResolveAppAssembly(launcher, macOS: true));
+            var flat = Path.Combine(contents.CreateSubdirectory("bin").FullName, "Sunder.App");
+            Assert.Equal(flat + ".dll", AppPolicyProcessController.ResolveAppAssembly(flat, macOS: true));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task RegistryInstalledAppBindsItsLocalPermitToTheNormalizedSourceOrigin()
     {
         using var fixture = new Fixture();

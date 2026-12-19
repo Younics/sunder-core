@@ -220,7 +220,7 @@ internal static class SunderPackageCompositionPlanner
         return (name is "Sunder.Sdk.Abstractions.IPackageContext" or "Sunder.Sdk.Rpc.ISunderRpcClient"
                 || role == SunderPackageRoleMembership.App && name is "Sunder.Sdk.Notifications.IPackageNotificationService"
                     or "Sunder.Sdk.Abstractions.IBackgroundTaskQueue" or "Sunder.Sdk.Abstractions.IPackageSettingsNavigationService"
-                    or "Sunder.Sdk.Abstractions.IPackageShellViewService"
+                    or "Sunder.Sdk.Abstractions.IPackageShellViewService" or "Sunder.Sdk.Abstractions.IPackageSystemPermissions"
                     or "Sunder.Sdk.Abstractions.IPackageDevelopmentService" or "Sunder.Sdk.Abstractions.IPackageLogNavigationService"
                     or "Sunder.Sdk.Abstractions.IPackageAppStateUpdates" or "Sunder.Sdk.Abstractions.IPackageWorkerExecutionObservations")
             && assembly.Name == "Sunder.Sdk";
