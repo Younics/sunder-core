@@ -206,6 +206,11 @@ attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("storage.key-mig
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("storage.v1")
 type public interface Sunder.Sdk.Abstractions.IPackageStorageKeyMigrator
   method public abstract virtual System.Threading.Tasks.Task MigrateKeysAsync(System.Collections.Generic.IReadOnlyList<Sunder.Sdk.Storage.PackageStorageKeyMigration> migrations, System.Threading.CancellationToken cancellationToken = null)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public interface Sunder.Sdk.Abstractions.IPackageSystemPermissions
+  method public abstract virtual System.Threading.Tasks.ValueTask<Sunder.Sdk.Abstractions.SystemPermissionResult> CheckAsync(Sunder.Sdk.Abstractions.SystemPermissionTarget target, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.ValueTask<System.Boolean> OpenSettingsAsync(Sunder.Sdk.Abstractions.SystemPermissionTarget target, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Sunder.Sdk.Abstractions.SystemPermissionResult>> RequestAsync(System.Collections.Generic.IReadOnlyList<Sunder.Sdk.Abstractions.SystemPermissionTarget> targets, System.Boolean afterAccessDenied = false, System.Threading.CancellationToken cancellationToken = null)
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("shell-view.v1")
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("view-navigation-preparation.v1")
 type public interface Sunder.Sdk.Abstractions.IPackageViewNavigationPreparationTarget
@@ -596,6 +601,56 @@ type public sealed class Sunder.Sdk.Abstractions.SunderDevelopmentToolchain : Sy
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Sdk.Abstractions.SunderDevelopmentToolchain? left, Sunder.Sdk.Abstractions.SunderDevelopmentToolchain? right)
   method public static System.Boolean op_Inequality(Sunder.Sdk.Abstractions.SunderDevelopmentToolchain? left, Sunder.Sdk.Abstractions.SunderDevelopmentToolchain? right)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public enum Sunder.Sdk.Abstractions.SystemPermission : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Sdk.Abstractions.SystemPermission Accessibility = 2
+  field public const Sunder.Sdk.Abstractions.SystemPermission AppManagement = 1
+  field public const Sunder.Sdk.Abstractions.SystemPermission Camera = 5
+  field public const Sunder.Sdk.Abstractions.SystemPermission InputMonitoring = 4
+  field public const Sunder.Sdk.Abstractions.SystemPermission Microphone = 6
+  field public const Sunder.Sdk.Abstractions.SystemPermission ScreenRecording = 3
+  field public System.Int32 value__
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public enum Sunder.Sdk.Abstractions.SystemPermissionOwner : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Sdk.Abstractions.SystemPermissionOwner Desktop = 2
+  field public const Sunder.Sdk.Abstractions.SystemPermissionOwner Supervisor = 1
+  field public System.Int32 value__
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public sealed class Sunder.Sdk.Abstractions.SystemPermissionResult : System.IEquatable<Sunder.Sdk.Abstractions.SystemPermissionResult>
+  method public .ctor(Sunder.Sdk.Abstractions.SystemPermissionTarget Target, Sunder.Sdk.Abstractions.SystemPermissionStatus Status, System.Boolean SetupAcknowledged, System.Boolean CanOpenSettings)
+  property System.Boolean CanOpenSettings { public get; public init; }
+  property System.Boolean SetupAcknowledged { public get; public init; }
+  property Sunder.Sdk.Abstractions.SystemPermissionStatus Status { public get; public init; }
+  property Sunder.Sdk.Abstractions.SystemPermissionTarget Target { public get; public init; }
+  method public Sunder.Sdk.Abstractions.SystemPermissionResult <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Sdk.Abstractions.SystemPermissionTarget Target, out Sunder.Sdk.Abstractions.SystemPermissionStatus Status, out System.Boolean SetupAcknowledged, out System.Boolean CanOpenSettings)
+  method public final virtual System.Boolean Equals(Sunder.Sdk.Abstractions.SystemPermissionResult? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Sdk.Abstractions.SystemPermissionResult? left, Sunder.Sdk.Abstractions.SystemPermissionResult? right)
+  method public static System.Boolean op_Inequality(Sunder.Sdk.Abstractions.SystemPermissionResult? left, Sunder.Sdk.Abstractions.SystemPermissionResult? right)
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public enum Sunder.Sdk.Abstractions.SystemPermissionStatus : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Sdk.Abstractions.SystemPermissionStatus Denied = 2
+  field public const Sunder.Sdk.Abstractions.SystemPermissionStatus Granted = 1
+  field public const Sunder.Sdk.Abstractions.SystemPermissionStatus NotApplicable = 4
+  field public const Sunder.Sdk.Abstractions.SystemPermissionStatus Unavailable = 3
+  field public const Sunder.Sdk.Abstractions.SystemPermissionStatus Unknown = 0
+  field public System.Int32 value__
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("system-permissions.v1")
+type public sealed class Sunder.Sdk.Abstractions.SystemPermissionTarget : System.IEquatable<Sunder.Sdk.Abstractions.SystemPermissionTarget>
+  method public .ctor(Sunder.Sdk.Abstractions.SystemPermission Permission, Sunder.Sdk.Abstractions.SystemPermissionOwner Owner = Supervisor)
+  property Sunder.Sdk.Abstractions.SystemPermission Permission { public get; public init; }
+  property Sunder.Sdk.Abstractions.SystemPermissionOwner Owner { public get; public init; }
+  method public Sunder.Sdk.Abstractions.SystemPermissionTarget <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Sdk.Abstractions.SystemPermission Permission, out Sunder.Sdk.Abstractions.SystemPermissionOwner Owner)
+  method public final virtual System.Boolean Equals(Sunder.Sdk.Abstractions.SystemPermissionTarget? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Sdk.Abstractions.SystemPermissionTarget? left, Sunder.Sdk.Abstractions.SystemPermissionTarget? right)
+  method public static System.Boolean op_Inequality(Sunder.Sdk.Abstractions.SystemPermissionTarget? left, Sunder.Sdk.Abstractions.SystemPermissionTarget? right)
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("auth.v1")
 type public enum Sunder.Sdk.Authentication.PackageAuthFlowKind : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
   field public const Sunder.Sdk.Authentication.PackageAuthFlowKind Browser = 0
@@ -825,6 +880,7 @@ type public static class Sunder.Sdk.Compatibility.SunderSdkCapabilities
   field public const System.String StacksV1 = "stacks.v1"
   field public const System.String StorageKeyMigrationV1 = "storage.key-migration.v1"
   field public const System.String StorageV1 = "storage.v1"
+  field public const System.String SystemPermissionsV1 = "system-permissions.v1"
   field public const System.String ThemingV1 = "theming.v1"
   field public const System.String ViewNavigationPreparationV1 = "view-navigation-preparation.v1"
   field public const System.String ViewsV1 = "views.v1"

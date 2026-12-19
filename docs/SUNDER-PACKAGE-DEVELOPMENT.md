@@ -14,7 +14,7 @@ The guides below cover development, testing, data, user interfaces, and distribu
 2. [Package Anatomy](package-development/PACKAGE-ANATOMY.md): choose exact App/Runtime targets or a shared-only protocol package.
 3. [Activation, DI, And Disposal](package-development/ACTIVATION-AND-DI.md): lifecycle, host services, availability, threading, and unload behavior.
 4. [Data And Logging](package-development/DATA-AND-LOGGING.md): storage, settings, secrets, logging, exact limits, and errors.
-5. [Avalonia Views](package-development/AVALONIA.md): views, settings UI, navigation, warmup, caching, and theme resources.
+5. [Avalonia Views](package-development/AVALONIA.md): views, settings UI, navigation, warmup, caching, and theme resources. [System Permissions](package-development/SYSTEM-PERMISSIONS.md) covers on-demand setup from Avalonia and web views.
 6. [Ordinary Services](package-development/ORDINARY-SERVICES.md) and [Node Services](SUNDER-NODE-PROCESS-PACKAGES.md): source-derived APIs and framework-appropriate managed consumption.
 7. [Implementation-First RPC](package-development/IMPLEMENTATION-FIRST-RPC.md): current C#, TypeScript, JavaScript, lock, generation and public/private lifecycle rules. [Advanced owner RPC](package-development/RUNTIME-OPERATIONS.md) covers explicit requests, discovery, scopes, limits and errors.
 8. [Callbacks And Auth](package-development/CALLBACKS-AND-AUTH.md): host-routed browser callbacks and package authorization.

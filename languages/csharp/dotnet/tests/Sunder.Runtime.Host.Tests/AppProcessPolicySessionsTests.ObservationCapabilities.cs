@@ -28,6 +28,8 @@ public sealed partial class AppProcessPolicySessionsTests
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1, true)]
     [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1, false)]
     [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1, true)]
+    [InlineData(SunderSdkCapabilities.SystemPermissionsV1, false)]
+    [InlineData(SunderSdkCapabilities.SystemPermissionsV1, true)]
     public async Task OlderAppCannotObtainAnObservationTargetPermitWithoutItsImplementedCapability(string capability, bool tracked)
     {
         using var fixture = new Fixture();
@@ -65,6 +67,7 @@ public sealed partial class AppProcessPolicySessionsTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1)]
     [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1)]
+    [InlineData(SunderSdkCapabilities.SystemPermissionsV1)]
     [InlineData("both")]
     public async Task CurrentAppCanObtainExactTrackedPermitWithItsImplementedCapabilities(string selection)
     {
@@ -112,17 +115,36 @@ public sealed partial class AppProcessPolicySessionsTests
         Assert.Empty((await fixture.Sessions.HeartbeatAsync(request.Session, fixture.Peer, default)).LoadedPackages);
     }
 
-    private static PackageTargetDescriptor SetObservationTarget(Fixture fixture, params string[] capabilities)
+    [Fact]
+    public async Task PermissionWebTargetRequiresItsOwnTrackedAppCapability()
     {
-        _ = SetTrackedTarget(fixture, development: true, web: false);
+        using var fixture = new Fixture();
+        await fixture.Policy.RefreshAsync(platforms: [Platform]);
+        var target = SetAppTarget(fixture, true, [SunderSdkCapabilities.SystemPermissionsV1]);
+        var session = await fixture.OpenAsync();
+        var request = fixture.Request(session) with { AppActivationId = Guid.NewGuid(), AppTarget = target };
+        await Assert.ThrowsAsync<RuntimeValidationException>(() => fixture.Sessions.PermitAsync(request, fixture.Peer, default));
+        var permit = await fixture.Sessions.PermitAsync(request with
+        {
+            AppImplementedCapabilities = [SunderSdkCapabilities.SystemPermissionsV1],
+        }, fixture.Peer, default);
+        Assert.True(permit.Allowed);
+    }
+
+    private static PackageTargetDescriptor SetObservationTarget(Fixture fixture, params string[] capabilities) =>
+        SetAppTarget(fixture, false, capabilities);
+
+    private static PackageTargetDescriptor SetAppTarget(Fixture fixture, bool web, string[] capabilities)
+    {
+        _ = SetTrackedTarget(fixture, development: true, web);
         var source = fixture.Snapshots.Source!;
         var original = Assert.IsType<SunderPackageTargetManifest>(Assert.Single(source.Manifest!.Targets!));
         var target = new SunderPackageTargetManifest
         {
             Role = original.Role, Rid = original.Rid, Kind = original.Kind, EntryPoint = original.EntryPoint,
             TargetFramework = original.TargetFramework, SdkVersion = original.SdkVersion,
-            RequiredHostCapabilities = ["app-bridge.v1", .. capabilities],
-            AvaloniaVersion = "12.1.4",
+            RequiredHostCapabilities = [web ? "web-bridge.v1" : "app-bridge.v1", .. capabilities],
+            AvaloniaVersion = web ? null : "12.1.4",
         };
         fixture.Snapshots.Source = source with
         {

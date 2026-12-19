@@ -21,6 +21,19 @@ internal sealed class AppShellAdapter(AppChannel channel) : IPackageShellViewSer
         => channel.Call<bool>("shell.close", new { viewId }, cancellationToken);
 }
 
+internal sealed class AppSystemPermissionsAdapter(AppChannel channel) : IPackageSystemPermissions
+{
+    public ValueTask<SystemPermissionResult> CheckAsync(SystemPermissionTarget target, CancellationToken cancellationToken = default)
+        => channel.Call<SystemPermissionResult>("permissions.check", target, cancellationToken);
+
+    public ValueTask<IReadOnlyList<SystemPermissionResult>> RequestAsync(IReadOnlyList<SystemPermissionTarget> targets,
+        bool afterAccessDenied = false, CancellationToken cancellationToken = default)
+        => channel.Call<IReadOnlyList<SystemPermissionResult>>("permissions.request", new { targets, afterAccessDenied }, cancellationToken);
+
+    public ValueTask<bool> OpenSettingsAsync(SystemPermissionTarget target, CancellationToken cancellationToken = default)
+        => channel.Call<bool>("permissions.settings", target, cancellationToken);
+}
+
 internal sealed class AppSettingsNavigationAdapter(AppChannel channel) : IPackageSettingsNavigationService
 {
     public ValueTask<bool> OpenSettingsAsync(IReadOnlyDictionary<string, string?>? parameters = null, CancellationToken cancellationToken = default)

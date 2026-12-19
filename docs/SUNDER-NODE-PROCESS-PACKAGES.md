@@ -241,6 +241,11 @@ reference. Invocation still requires that document's handle, origin and nonce;
 raw broker references cannot be used as handles. Navigation retires those aliases.
 Do not treat a document-local alias as a portable broker endpoint.
 
+For [system permission checks and setup](package-development/SYSTEM-PERMISSIONS.md),
+set `app.systemPermissions` to `true` in `sunder.package.json`. This adds
+`system-permissions.v1` only to web App targets. Call `getSunder().systemPermissions`
+from the active package document. Navigation cancels its pending requests.
+
 ## Browser And React Lifetimes
 
 These examples consume the `greeting` service above. A plain DOM view owns one

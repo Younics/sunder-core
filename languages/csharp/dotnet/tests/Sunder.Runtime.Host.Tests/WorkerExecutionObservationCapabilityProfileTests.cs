@@ -17,6 +17,7 @@ public sealed class WorkerExecutionObservationCapabilityProfileTests
     [InlineData(SunderSdkCapabilities.PackageDevelopmentFeedbackV1)]
     [InlineData(SunderSdkCapabilities.AppActivationServicesV1)]
     [InlineData(SunderSdkCapabilities.NativeBrowserTabsV1)]
+    [InlineData(SunderSdkCapabilities.SystemPermissionsV1)]
     public void ObservationCapabilitiesAreAppOnlyAndRejectedBeforeWorkerLaunch(string capability)
     {
         var app = new SunderPackageTargetManifest

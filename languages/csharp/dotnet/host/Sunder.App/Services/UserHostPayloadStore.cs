@@ -23,6 +23,7 @@ internal sealed class UserHostPayloadStore
     private readonly string _installationLockPath;
     private readonly string _payloadVersion;
     private volatile string? _committedMacOsDigest;
+    internal string? CommittedDeploymentIdentity { get; private set; }
 
     public UserHostPayloadStore(
         string? sourceDirectory = null,
@@ -199,6 +200,7 @@ internal sealed class UserHostPayloadStore
             payload.Version,
             payload.DirectoryPath);
         WriteJsonAtomically(GetDescriptorPath(), descriptor);
+        CommittedDeploymentIdentity = payload.DeploymentIdentity;
         _committedMacOsDigest = IsMacOsBundle(payload.DirectoryPath, payload.ExecutablePath)
             ? payload.ContentSha256 : null;
 

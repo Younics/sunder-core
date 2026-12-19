@@ -24,8 +24,7 @@ public sealed class ShellSession : IAsyncDisposable
     private ServiceProvider? _serviceProvider;
     private AppSingleInstanceCoordinator? _singleInstanceCoordinator;
     private AboutSunderWindow? _aboutSunderWindow;
-    private MacOsAppManagementGuide? _appManagementGuide;
-    private MacOsAppManagementWindow? _appManagementWindow;
+    private SystemPermissionPlatform? _permissionPlatform;
     private int _disposed;
 
     internal ShellSession(
@@ -229,9 +228,13 @@ public sealed class ShellSession : IAsyncDisposable
             }
         }
 
-        if (OperatingSystem.IsMacOS() && !openCoreShell && _devPackageOwnerSession is null)
+        if (!openCoreShell)
         {
-            _appManagementGuide = _serviceProvider?.GetService<RuntimeAvailabilityManager>()?.CreateAppManagementGuide();
+            var runtime = _serviceProvider?.GetService<RuntimeAvailabilityManager>();
+            _permissionPlatform = new(SystemPermissionPlatform.CurrentDesktop, AppLocalState.RootPath,
+                () => runtime?.CreateAppManagementGuide(), uri => MainWindow.Launcher.LaunchUriAsync(uri),
+                runtime is null ? null : runtime.CheckSupervisorPermissionAsync);
+            PackageViewHostService.Permissions.Attach(_permissionPlatform, PackageViewHostService.TakePackageInput);
         }
         if (initialLaunchRequest.Kind != AppLaunchRequestKind.None)
         {
@@ -247,10 +250,6 @@ public sealed class ShellSession : IAsyncDisposable
         else if (!openCoreShell && PackageViewHostService.RecoveringPackageIds.Count > 0)
         {
             WindowLauncher.ShowPackages();
-        }
-        else if (_appManagementGuide is { ShouldOffer: true } && MainWindow.IsVisible)
-        {
-            ShowAppManagementGuide();
         }
     }
 
@@ -271,22 +270,11 @@ public sealed class ShellSession : IAsyncDisposable
 
     internal void ShowPackages() => WindowLauncher.ShowPackages();
 
-    internal bool HasAppManagementGuide => _appManagementGuide is not null;
+    internal bool HasAppManagementGuide => OperatingSystem.IsMacOSVersionAtLeast(13) && _permissionPlatform?.Supervisor is not null;
 
     internal void ShowAppManagementGuide()
     {
-        if (_appManagementGuide is null || Volatile.Read(ref _disposed) != 0) return;
-        if (_appManagementWindow is not null)
-        {
-            _appManagementWindow.Activate();
-            return;
-        }
-        var window = new MacOsAppManagementWindow(_appManagementGuide);
-        _appManagementWindow = window;
-        window.Closed += (_, _) => _appManagementWindow = null;
-        // Keep the helper independent so dragging from it doesn't raise the
-        // entire shell over System Settings.
-        window.Show();
+        if (Volatile.Read(ref _disposed) == 0) PackageViewHostService.Permissions.ShowAppManagement();
     }
 
     internal void ShowAboutSunderWindow()
@@ -552,13 +540,14 @@ public sealed class ShellSession : IAsyncDisposable
         }
 
         WindowLauncher.CloseForShutdown();
-        _appManagementWindow?.Close();
+        PackageViewHostService.Permissions.Close(shutdown: true);
         CloseAboutSunderWindow();
     }
 
     private void MainWindow_OnHidingForClose(object? sender, EventArgs e)
     {
-        _appManagementWindow?.Close();
+        PackageViewHostService.Permissions.Close();
+        PackageViewHostService.ClearPackageInput();
         CloseAboutSunderWindow();
     }
 

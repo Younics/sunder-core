@@ -32,7 +32,7 @@ public static class AppPackageRuntime
             typeof(ISunderRpcClient), typeof(IPackageShellViewService), typeof(IPackageSettingsNavigationService),
             typeof(IPackageDevelopmentService), typeof(IPackageLogNavigationService), typeof(IPackageAppStateUpdates),
             typeof(IPackageWorkerExecutionObservations), typeof(IBackgroundTaskQueue), typeof(IPackageNotificationService),
-            typeof(IPackageNativeBrowser) };
+            typeof(IPackageNativeBrowser), typeof(IPackageSystemPermissions) };
         if (services.FirstOrDefault(service => reserved.Contains(service.ServiceType)
                 || service.ServiceType.IsConstructedGenericType && reserved.Contains(service.ServiceType.GetGenericTypeDefinition())) is { } replacement)
             throw new InvalidOperationException($"Package composition cannot replace App-owned capability '{replacement.ServiceType.FullName}'.");
@@ -49,6 +49,7 @@ public static class AppPackageRuntime
         services.AddSingleton<IPackageWorkerExecutionObservations>(new AppWorkerObservationsAdapter(channel));
         services.AddSingleton<IBackgroundTaskQueue>(_ => new AppBackgroundTasksAdapter(host, channel));
         services.AddSingleton<IPackageNotificationService>(new AppNotificationsAdapter(channel));
+        services.AddSingleton<IPackageSystemPermissions>(new AppSystemPermissionsAdapter(channel));
         // Earlier V1 bridges lack the optional tab interfaces. Keep references
         // to those types out of the JIT path for ordinary packages on older Apps.
         if (typeof(IAppPackageHostV1).Assembly.GetType("Sunder.App.Bridge.IAppNativeBrowserV1") is not null)

@@ -38,6 +38,10 @@ The current App and Runtime use protocol revision `1`. RPC V1 clients require th
   The SDK adapts this optional extension only when the App admits the capability.
   Ordinary views can still activate with earlier V1 bridge assemblies. The
   documents in native tabs receive no package RPC bridge.
+- [System permission checks and setup](package-development/SYSTEM-PERMISSIONS.md)
+  require `system-permissions.v1` on the exact Avalonia or web App target.
+  The Runtime requires the App to confirm implementation when acquiring its load
+  permit. A Worker cannot declare this capability.
 
 Every Manifest V1 Runtime target requires `worker-protocol.v2` and selects exact wire identity `sunder.worker.v2` before process launch. A missing, V1-only, or mixed Worker protocol declaration, or a `dotnet` or `process` target, fails validation. There is no handshake fallback.
 
@@ -332,6 +336,7 @@ Current SDK capabilities are:
 | --- | --- |
 | `app-bridge.v1` | managed App bridge activation and scoped host channels |
 | `web-bridge.v1` | browser App bridge |
+| `system-permissions.v1` | `IPackageSystemPermissions` and the opt-in web App `systemPermissions` service |
 | `core.v1` | `ISunderAppPackageModule`, `IPackageContext`, and Worker context contracts |
 | `packaging.v1` | canonical package id, strict SemVer, version-range primitives, and package metadata attributes |
 | `contributions.v1` | `ISunderAppContributionRegistry` and immutable Worker contribution options |
