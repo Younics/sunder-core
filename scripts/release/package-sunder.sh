@@ -360,6 +360,8 @@ bundle_macos_supervisor() {
 <dict>
   <key>CFBundleIdentifier</key>
   <string>dev.sunder.supervisor</string>
+  <key>NSAppBundlesUsageDescription</key>
+  <string>Sunder Supervisor lets the packages you run update or modify other apps on your Mac.</string>
   <key>CFBundleName</key>
   <string>Sunder Supervisor</string>
   <key>CFBundleDisplayName</key>

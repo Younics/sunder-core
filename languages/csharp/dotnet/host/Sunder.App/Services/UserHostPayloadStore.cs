@@ -725,7 +725,7 @@ internal sealed class UserHostPayloadStore
         var markerPath = Path.Combine(directory, MarkerFileName);
         var buffer = new byte[81920];
         foreach (var filePath in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                     .Where(path => !PathEquals(path, markerPath))
+                     .Where(path => !PathEquals(path, markerPath) && !MacOsSupervisorBundle.IsFinderMetadata(directory, path))
                      .OrderBy(path => Path.GetRelativePath(directory, path), StringComparer.Ordinal))
         {
             var relativePath = Path.GetRelativePath(directory, filePath)
