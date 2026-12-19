@@ -61,6 +61,7 @@ type public interface Sunder.App.Bridge.IAppNativeBrowserTabV1 : System.IAsyncDi
   method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address, System.Threading.CancellationToken cancellationToken = null)
   method public abstract virtual System.Threading.Tasks.Task TakeBackControlAsync()
   method public abstract virtual System.Threading.Tasks.Task<System.Boolean> NavigateHistoryAsync(Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 action, System.Threading.CancellationToken cancellationToken = null)
+  method public abstract virtual System.Threading.Tasks.Task<System.Uri> SetLocalContentAsync(System.String entryPoint, System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> files, System.Threading.CancellationToken cancellationToken = null)
   method public abstract virtual System.Threading.Tasks.Task<T?> AutomateAsync<T>(System.Func<Sunder.App.Bridge.IAppNativeBrowserAutomationV1, System.Threading.CancellationToken, System.Threading.Tasks.Task<T?>> run, System.Threading.CancellationToken cancellationToken = null)
 type public interface Sunder.App.Bridge.IAppNativeBrowserV1
   property System.Boolean IsAvailable { public abstract virtual get; }

@@ -345,7 +345,13 @@ internal sealed class AppNativeWebView : IAppWebView
         }
         _retiringDocument = true;
         _webView.NavigationCompleted += Navigated;
-        try { _webView.Navigate(new Uri("about:blank")); await completed.Task; }
+        try
+        {
+            _webView.Navigate(new Uri("about:blank"));
+            // An isolated browsing context can suppress the completion event.
+            // Surface that failure and still clear data and release the adapter.
+            await completed.Task.WaitAsync(AppShutdownBudgets.BrowserCleanup);
+        }
         finally { _retiringDocument = false; _webView.NavigationCompleted -= Navigated; }
     }
 

@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -127,7 +130,43 @@ internal static class NativeBrowserOwnershipProbe
                         && tab.Address == next, "Native reload did not settle on this tab's document.");
                 return true;
             }, deadline.Token);
-            Console.WriteLine("shared-native-tab; no-package-bridge; automation-canceled; same-document");
+            await using var local = await browser.CreateTabAsync(deadline.Token);
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var other = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/forbidden";
+            var entry = await local.SetLocalContentAsync("index.html", new Dictionary<string, string>
+            {
+                ["index.html"] = "<!doctype html><button>0</button><script src='sub/local.js'></script>",
+                ["sub/local.js"] = "document.querySelector('button').onclick = e => e.target.textContent = '1';" +
+                    $"fetch('{other}').then(() => window.probe = 'sent', () => window.probe = 'blocked');",
+            }, deadline.Token);
+            window.Content = local.View;
+            window.UpdateLayout();
+            var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            local.StateChanged += (_, _) => { if (local.Address == entry) loaded.TrySetResult(); };
+            await local.NavigateAsync(entry, deadline.Token);
+            await loaded.Task.WaitAsync(deadline.Token);
+            var popups = 0;
+            local.NewTabRequested += _ => popups++;
+            await local.AutomateAsync(async (owner, token) =>
+            {
+                var revision = local.DocumentRevision;
+                Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")") == "1",
+                    "The local tab did not execute an explicitly supplied script.");
+                Require(await owner.EvaluateAsync(revision, "window.probe") == "\"blocked\"" && !listener.Pending(),
+                    "A local tab could contact an unrelated HTTP server.");
+                try { await owner.NavigateAsync(new Uri(other)); throw new Exception("Local tab left its snapshot."); }
+                catch (ArgumentException) { }
+                await owner.EvaluateAsync(revision, $"(window.open('{other}'),location.assign('{other}'),true)");
+                await Task.Delay(200, token);
+                Require(popups == 0 && local.DocumentRevision == revision &&
+                    await owner.EvaluateAsync(revision, count) == "1", "Page script escaped the local tab.");
+                return true;
+            }, deadline.Token);
+            Require(!listener.Pending() && local.Address == entry, "The local document changed after a rejected navigation.");
+            await local.DisposeAsync();
+            await tab.DisposeAsync();
+            Console.WriteLine("shared-native-tab; no-package-bridge; automation-canceled; same-document; local-snapshot");
         }
         finally
         {

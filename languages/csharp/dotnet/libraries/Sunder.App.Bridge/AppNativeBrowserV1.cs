@@ -31,6 +31,11 @@ public interface IAppNativeBrowserTabV1 : IAsyncDisposable
     event EventHandler? StateChanged;
     event Action<Uri>? NewTabRequested;
 
+    /// <summary>Before first navigation, restricts the tab to an immutable set of HTML, CSS, JS and JSON files.
+    /// Returns the private entry address. The tab cannot leave the snapshot or open other tabs.</summary>
+    Task<Uri> SetLocalContentAsync(string entryPoint, IReadOnlyDictionary<string, string> files,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Navigates from the package's user interface. Unavailable during automation.</summary>
     Task NavigateAsync(Uri address, CancellationToken cancellationToken = default);
 

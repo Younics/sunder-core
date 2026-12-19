@@ -50,6 +50,8 @@ internal sealed class AppNativeBrowserService(
         private readonly IUiDispatcher _ui;
         private readonly CancellationToken _activation;
         private Automation? _automation;
+        private AppWebContentServer? _snapshot;
+        private bool _navigationRequested;
         private Task? _retirement;
         private bool _closing;
         private bool _failed;
@@ -75,11 +77,29 @@ internal sealed class AppNativeBrowserService(
         public event EventHandler? StateChanged;
         public event Action<Uri>? NewTabRequested;
 
+        public Task<Uri> SetLocalContentAsync(string entryPoint, IReadOnlyDictionary<string, string> files,
+            CancellationToken cancellationToken = default) => _ui.InvokeAsync(() =>
+        {
+            RequireUserControl(cancellationToken);
+            if (_snapshot is not null || _navigationRequested)
+                throw new InvalidOperationException("Only a new tab can be configured for local content.");
+            _snapshot = AppWebContentServer.StartSnapshot(entryPoint, files);
+            return _snapshot.SnapshotEntry;
+        });
+
+        private void Navigate(Uri address)
+        {
+            if (!IsAllowedDocument(address))
+                throw new ArgumentException("This address is outside the tab's allowed documents.", nameof(address));
+            _navigationRequested = true;
+            _browser.Navigate(address);
+        }
+
         public Task NavigateAsync(Uri address, CancellationToken cancellationToken = default)
             => _ui.InvokeAsync(() =>
             {
                 RequireUserControl(cancellationToken);
-                _browser.Navigate(RequirePageAddress(address));
+                Navigate(address);
                 return Task.CompletedTask;
             });
 
@@ -165,8 +185,15 @@ internal sealed class AppNativeBrowserService(
             finally
             {
                 _owner._tabs.Remove(this);
-                _browser.Dispose();
-                await _browser.DrainNativeRetirementAsync();
+                try
+                {
+                    _browser.Dispose();
+                    await _browser.DrainNativeRetirementAsync();
+                }
+                finally
+                {
+                    if (_snapshot is not null) await _snapshot.DisposeAsync();
+                }
             }
         }
 
@@ -180,8 +207,9 @@ internal sealed class AppNativeBrowserService(
 
         private void OnNavigationStarting(object? sender, AppWebNavigationStartingEventArgs args)
         {
-            args.Cancel = _closing || _failed || _activation.IsCancellationRequested || !IsPageAddress(args.Uri);
+            args.Cancel = _closing || _failed || _activation.IsCancellationRequested || !IsAllowedDocument(args.Uri);
             if (args.Cancel) return;
+            _navigationRequested = true;
             DocumentRevision++;
             IsNavigating = true;
             StateChanged?.Invoke(this, EventArgs.Empty);
@@ -191,7 +219,7 @@ internal sealed class AppNativeBrowserService(
         {
             if (_closing || _failed || _activation.IsCancellationRequested || !IsNavigating) return;
             IsNavigating = false;
-            Address = args.Succeeded && IsPageAddress(args.Uri) ? args.Uri : null;
+            Address = args.Succeeded && IsAllowedDocument(args.Uri) ? args.Uri : null;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -205,15 +233,19 @@ internal sealed class AppNativeBrowserService(
         }
 
         private void OnResourceRequested(object? sender, AppWebResourceRequestedEventArgs args)
-            => args.Cancel = _closing || _failed || _activation.IsCancellationRequested
-                || !(IsPageAddress(args.Uri)
+        {
+            if (_closing || _failed || _activation.IsCancellationRequested) { args.Cancel = true; return; }
+            args.Cancel = _snapshot is not null
+                ? args.Method != "GET" || !(_snapshot.ContainsSnapshotFile(args.Uri, document: false) || args.Uri.Scheme == "data")
+                : !(IsPageAddress(args.Uri)
                     || args.Uri is { IsAbsoluteUri: true, Scheme: "data" or "blob" or "ws" or "wss" }
                     || args.Uri is { IsAbsoluteUri: true, AbsoluteUri: "about:blank" or "about:srcdoc" });
+        }
 
         private void OnNewWindowRequested(object? sender, AppWebNewWindowRequestedEventArgs args)
         {
             args.Handled = true;
-            if (!_closing && !_failed && !_activation.IsCancellationRequested && IsPageAddress(args.Uri))
+            if (_snapshot is null && !_closing && !_failed && !_activation.IsCancellationRequested && IsPageAddress(args.Uri))
                 NewTabRequested?.Invoke(args.Uri!);
         }
 
@@ -223,8 +255,8 @@ internal sealed class AppNativeBrowserService(
                 throw new InvalidOperationException("The native tab has navigated. Confirm the current document before retrying.");
         }
 
-        private static Uri RequirePageAddress(Uri address) => IsPageAddress(address) ? address
-            : throw new ArgumentException("A native browser tab accepts only HTTP(S) addresses without credentials.", nameof(address));
+        private bool IsAllowedDocument(Uri? address) => IsPageAddress(address)
+            && (_snapshot is null || _snapshot.ContainsSnapshotFile(address!, document: true));
 
         private static bool IsPageAddress(Uri? address) => address is { IsAbsoluteUri: true, Scheme: "http" or "https" }
             && address.UserInfo.Length == 0 && address.Host.Length != 0;
@@ -240,7 +272,7 @@ internal sealed class AppNativeBrowserService(
 
             public Task NavigateAsync(Uri address) => RunAsync(token => NavigateAndWaitAsync(() =>
             {
-                tab._browser.Navigate(RequirePageAddress(address));
+                tab.Navigate(address);
                 return true;
             }, token));
 
