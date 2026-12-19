@@ -30,7 +30,8 @@ internal sealed record AppPolicyActivationRecord(Guid ActivationId, string State
 internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths, RuntimeProtocolDescriptor protocol, IAppPolicySnapshotSource snapshots,
     IPolicyContinuousClock clock, TimeProvider time,
     IAppPolicyProcessController processes, ILogger<AppProcessPolicySessions> logger,
-    PackageSessionState? runtimeSessions = null, RuntimeRpcReadinessEvaluator? readiness = null) : BackgroundService
+    PackageSessionState? runtimeSessions = null, RuntimeRpcReadinessEvaluator? readiness = null,
+    IHostApplicationLifetime? hostLifetime = null) : BackgroundService
 {
     private static readonly JsonSerializerOptions Json = new(RegistryActivePolicyClient.Json) { IncludeFields = true };
     private readonly SemaphoreSlim _gate = new(1);
