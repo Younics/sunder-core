@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 using Microsoft.Web.WebView2.Core;
+using Sunder.App.Bridge;
 using Rect = Avalonia.Rect;
 using Size = Avalonia.Size;
 
@@ -20,6 +21,7 @@ namespace Sunder.App.Services;
 internal sealed class WindowsBrowserView : IAppWebView
 {
     private readonly WindowsBrowserEngine _engine;
+    private WindowsBrowserEngine? _snapshotEngine;
     private readonly IUiDispatcher _ui;
     private readonly BrowserHost _host;
     private readonly AppNativeWebViewViewport _viewport;
@@ -29,6 +31,8 @@ internal sealed class WindowsBrowserView : IAppWebView
     private CoreWebView2Environment? _environment;
     private CoreWebView2Controller? _controller;
     private nint _child;
+    private bool _inputEnabled = true;
+    private bool _allowWebMessages = true;
     private Uri? _requestedUri;
     private bool _disposed, _idle = true, _internalNavigation, _failed;
     private long _presentationEpoch;
@@ -71,7 +75,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         {
             controller.CoreWebView2.Resume();
             controller.CoreWebView2.Settings.IsScriptEnabled = true;
-            controller.CoreWebView2.Settings.IsWebMessageEnabled = true;
+            controller.CoreWebView2.Settings.IsWebMessageEnabled = _allowWebMessages;
             controller.CoreWebView2.IsMuted = false;
             controller.CoreWebView2.Navigate(uri.AbsoluteUri);
         }
@@ -79,11 +83,61 @@ internal sealed class WindowsBrowserView : IAppWebView
         // Native acquisition is demand + attachment, not package registration.
     }
 
+    public Task<string?> EvaluateJsonAsync(string expression) => InvokeScriptAsync($"({expression})");
+
+    public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action)
+        => Task.FromResult(TryNavigateHistory(action));
+
+    private bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
+    {
+        ObjectDisposedException.ThrowIf(_disposed || _failed, this);
+        if (_controller?.CoreWebView2 is not { } web) return false;
+        switch (action)
+        {
+            case AppNativeBrowserHistoryActionV1.Back:
+                if (!web.CanGoBack) return false;
+                web.GoBack();
+                return true;
+            case AppNativeBrowserHistoryActionV1.Forward:
+                if (!web.CanGoForward) return false;
+                web.GoForward();
+                return true;
+            case AppNativeBrowserHistoryActionV1.Reload:
+                web.Reload();
+                return true;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(action));
+        }
+    }
+
+    public void DisableWebMessages() => _allowWebMessages = false;
+
+    public void RestrictToSnapshot(int loopbackPort)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_creation is not null || _snapshotEngine is not null || _allowWebMessages)
+            throw new InvalidOperationException("Only a fresh isolated tab can host a snapshot.");
+        _snapshotEngine = new WindowsBrowserEngine(_ui, loopbackPort);
+    }
+
+    public Task SetUserInputEnabledAsync(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _inputEnabled = enabled;
+        _host.Focusable = enabled;
+        _host.IsHitTestVisible = enabled;
+        if (_child != 0) EnableWindow(_child, enabled);
+        return Task.CompletedTask;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enabled);
+
     private async Task CreateAsync()
     {
         try
         {
-            var acquired = await _engine.CreateAsync(_child, _profile);
+            var acquired = await (_snapshotEngine ?? _engine).CreateAsync(_child, _profile);
             _environment = acquired.Environment;
             _controller = acquired.Controller;
             // A disappearing demand still owns acquisition and final deletion,
@@ -184,9 +238,9 @@ internal sealed class WindowsBrowserView : IAppWebView
         if (_creation is { } creation) await creation;
         ObjectDisposedException.ThrowIf(_disposed || _idle || _failed, this);
         if (_controller is null) throw new InvalidOperationException("The browser document is not ready.");
-        // The host supplies the transport binding, never package lifecycle code.
-        return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2,
-            "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script));
+        // Only trusted package documents receive the transport binding.
+        var source = _allowWebMessages ? "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script : script;
+        return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2, source));
     });
 
     public Task<byte[]> CaptureAsync(Rect bounds, int edge, CancellationToken token)
@@ -376,6 +430,7 @@ internal sealed class WindowsBrowserView : IAppWebView
             _host.LayoutUpdated -= OnLayout;
             _viewport.Dispose(); _viewport.Child = null;
             WindowsBrowserEngine.DestroyChild(_child); _child = 0;
+            if (_snapshotEngine is not null) await _snapshotEngine.DisposeAsync();
         }
     }
 
@@ -495,8 +550,11 @@ internal sealed class WindowsBrowserView : IAppWebView
                 if (owner._child == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             }
             WindowsBrowserEngine.Reparent(owner._child, parent.Handle);
+            if (!owner._inputEnabled) EnableWindow(owner._child, false);
             NativeParent = parent;
-            owner._creation ??= owner.CreateAsync();
+            // A package can attach a new tab before it supplies local content.
+            // Select the environment only once its network policy is final.
+            if (owner._allowWebMessages || owner._requestedUri is not null) owner._creation ??= owner.CreateAsync();
             return new PlatformHandle(owner._child, "HWND");
         }
         protected override void DestroyNativeControlCore(IPlatformHandle control)
@@ -509,6 +567,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         protected override void OnGotFocus(FocusChangedEventArgs e)
         {
             base.OnGotFocus(e);
+            if (!owner._inputEnabled) return;
             owner._controller?.MoveFocus(e.NavigationMethod == NavigationMethod.Tab
                 ? e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? CoreWebView2MoveFocusReason.Previous : CoreWebView2MoveFocusReason.Next
                 : CoreWebView2MoveFocusReason.Programmatic);

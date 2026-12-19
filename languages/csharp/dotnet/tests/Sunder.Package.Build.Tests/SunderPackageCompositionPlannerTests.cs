@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Build.Rpc.Authoring.CSharp;
+using Sunder.Sdk.Avalonia;
 using Sunder.Sdk.Packaging;
 using Sunder.Sdk.Worker;
 using Xunit;
@@ -54,6 +55,7 @@ public sealed class SunderPackageCompositionPlannerTests
     [InlineData("Sunder.Sdk.Abstractions.IPackageDevelopmentService development", "", "di-unresolved")]
     [InlineData("Sunder.Sdk.Abstractions.IPackageLogNavigationService logs", "", "di-unresolved")]
     [InlineData("Sunder.Sdk.Abstractions.IPackageAppStateUpdates updates", "", "di-unresolved")]
+    [InlineData("Sunder.Sdk.Avalonia.IPackageNativeBrowser browser", "", "di-unresolved")]
     [InlineData("ref long number", "", "di-parameter-invalid")]
     public void Analyze_RejectsInvalidDefaultConstructorGraphsAtAuthoredSource(string parameters, string helpers, string diagnostic)
     {
@@ -147,15 +149,19 @@ public sealed class SunderPackageCompositionPlannerTests
             public sealed class View : Avalonia.Controls.UserControl;
             public sealed class ViewModel(Sunder.Sdk.Abstractions.IPackageDevelopmentService development,
                 Sunder.Sdk.Abstractions.IPackageLogNavigationService logs,
-                Sunder.Sdk.Abstractions.IPackageAppStateUpdates updates)
+                Sunder.Sdk.Abstractions.IPackageAppStateUpdates updates,
+                Sunder.Sdk.Avalonia.IPackageNativeBrowser browser)
             {
                 public object Development => development;
                 public object Logs => logs;
                 public object Updates => updates;
+                public object Browser => browser;
             }
             """);
         Assert.True(analysis.Success, Errors(analysis));
-        Assert.Equal(3, Assert.Single(analysis.Composition!.App, entry => entry.Type.Name == "ViewModel").Arguments.Count);
+        Assert.Equal(4, Assert.Single(analysis.Composition!.App, entry => entry.Type.Name == "ViewModel").Arguments.Count);
+        Assert.Contains("GetRequiredService<global::Sunder.Sdk.Avalonia.IPackageNativeBrowser>()",
+            SunderPackageCompositionEmitter.EmitApp(analysis).Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -209,7 +215,8 @@ public sealed class SunderPackageCompositionPlannerTests
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Concat([typeof(SunderPackageCodeRoleAttribute).Assembly.Location, typeof(SunderWorker).Assembly.Location,
-                typeof(Control).Assembly.Location, typeof(Avalonia.AvaloniaObject).Assembly.Location]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                typeof(Control).Assembly.Location, typeof(Avalonia.AvaloniaObject).Assembly.Location,
+                typeof(IPackageNativeBrowser).Assembly.Location]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return SunderPackageAuthoringCompiler.Analyze(new("example.notes", "1.0.0", [new("composition.cs", source)], references, AssemblyName: "Example.Composition"));
     }
     private static string Errors(SunderPackageAuthoringAnalysis value) => string.Join(Environment.NewLine,
