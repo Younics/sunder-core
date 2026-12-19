@@ -36,6 +36,10 @@ public sealed class UserHostPayloadStoreTests
                     MacOsSupervisorBundle.PayloadDirectory(managedDirectory + Path.DirectorySeparatorChar));
                 Assert.Equal($"supervisor-{version}", File.ReadAllText(launchPath));
                 Assert.Equal($"managed-{version}", File.ReadAllText(Path.Combine(managedDirectory, "Sunder.Host.Supervisor.dll")));
+                var finderMetadata = Path.Combine(MacOsSupervisorBundle.PayloadDirectory(launcherDirectory), ".DS_Store");
+                File.WriteAllText(finderMetadata, "Finder");
+                Assert.Equal(launchPath, store.PrepareExecutableForLaunch(payload));
+                Assert.True(File.Exists(finderMetadata)); // No unnecessary swap after revealing the bundle.
                 if (payload.Previous is { } previous)
                 {
                     Assert.Equal(executable, store.PrepareExecutableForLaunch(previous));

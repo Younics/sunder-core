@@ -151,6 +151,16 @@ public sealed partial class HostSupervisorFoundationTests
             var identity = HostDeploymentIdentityVerifier.Compute(root);
 
             HostDeploymentIdentityVerifier.Validate(root, identity);
+            if (OperatingSystem.IsMacOS())
+            {
+                File.WriteAllText(Path.Combine(root, ".DS_Store"), "Finder");
+                HostDeploymentIdentityVerifier.Validate(root, identity);
+                var resources = Directory.CreateDirectory(Path.Combine(root, "Sunder Supervisor.app", "Contents", "Resources"));
+                var nestedFile = Path.Combine(resources.FullName, ".DS_Store");
+                File.WriteAllText(nestedFile, "unexpected content");
+                Assert.Throws<InvalidDataException>(() => HostDeploymentIdentityVerifier.Validate(root, identity));
+                File.Delete(nestedFile);
+            }
             File.WriteAllText(file, "two");
 
             Assert.Throws<InvalidDataException>(() =>

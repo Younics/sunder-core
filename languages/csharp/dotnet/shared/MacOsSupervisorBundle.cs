@@ -8,6 +8,12 @@ internal static class MacOsSupervisorBundle
     public static string ExecutablePath(string payloadDirectory)
         => Path.Combine(payloadDirectory, Name, "Contents", "MacOS", "Sunder.Host.Supervisor");
 
+    // Revealing the Supervisor in Finder can create this file between staging
+    // and launch. Never exclude metadata inside the signed bundle.
+    public static bool IsFinderMetadata(string payloadDirectory, string file)
+        => OperatingSystem.IsMacOS()
+            && string.Equals(file, Path.Combine(payloadDirectory, ".DS_Store"), StringComparison.Ordinal);
+
     public static string PayloadDirectory(string directory)
     {
         // launchd sees the native apphost; AppContext sees the managed entry point.
