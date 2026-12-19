@@ -184,6 +184,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     internal Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
         => _tryGetHostStatusAsync(_runtimeConnectionState.RuntimeUrl, token);
 
+    internal MacOsAppManagementGuide? CreateAppManagementGuide() =>
+        OperatingSystem.IsMacOSVersionAtLeast(13)
+        && !_startupOptions.HasExplicitRuntimeUrl
+        && _startupOptions.DevPackageFolders.Count == 0
+        && _userHostPayloadStore is { HasMacOsSupervisor: true } store
+            ? new MacOsAppManagementGuide(store.GetVerifiedMacOsSupervisor, AppLocalState.RootPath)
+            : null;
+
     internal async Task RestartAsync(Uri runtimeUrl, CancellationToken token)
     {
         if (_healthProbe is null || !await _healthProbe.TryRestartSupervisedRuntimeAsync(runtimeUrl, token).ConfigureAwait(false))
@@ -411,6 +419,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 rollbackPayload = payload!.Previous;
             }
+            if (payload is not null) runtimeHostPath = _userHostPayloadStore!.PrepareExecutableForLaunch(payload);
             payloadLaunchAttempted = payload is not null;
             var launchReceipt = await LaunchHostServiceAsync(RuntimeHostStartInfoFactory.Create(
                 runtimeHostPath,
@@ -465,6 +474,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             {
                 if (payloadLaunchAccepted)
                 {
+                    // An accepted candidate may have written newer durable
+                    // state, even if launchd has already observed its exit.
                     if (!launchedServiceTerminationWasObserved)
                     {
                         await TryStopFailedPayloadAsync(
@@ -526,7 +537,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             }
             var launchReceipt = await LaunchHostServiceAsync(
                     RuntimeHostStartInfoFactory.Create(
-                        previous.ExecutablePath,
+                        _userHostPayloadStore!.PrepareExecutableForLaunch(previous),
                         runtimeUrl,
                      _connectionInfoPath,
                      managedSupervisor: true,
@@ -915,6 +926,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         }
         else
         {
+            if (OperatingSystem.IsMacOS()) yield return MacOsSupervisorBundle.ExecutablePath(directory);
             yield return Path.Combine(directory, "Sunder.Host.Supervisor");
         }
 

@@ -85,6 +85,7 @@ internal interface IExecutionRuntimeProcessController
 internal interface IExecutionRuntimeContainedProcess : IAsyncDisposable
 {
     Process Process { get; }
+    int? GuardianProcessId => null;
 
     Stream StandardInput { get; }
 

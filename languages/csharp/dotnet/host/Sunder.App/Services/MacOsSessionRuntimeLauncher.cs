@@ -100,6 +100,12 @@ internal sealed class MacOsSessionRuntimeLauncher : RuntimePersistentLauncherBas
         }
         catch (Exception exception)
         {
+            // App-managed bundle replacement must restore the previous files
+            // before launching the old definition at the same stable path.
+            if (!candidateLaunchSubmitted && previousDefinition is not null
+                && IsBundledSupervisor(startInfo.FileName))
+                throw HostServiceReplacementFailure.Wrap(exception);
+
             if (!candidateLaunchSubmitted
                 && !await TryRestoreDefinitionAsync(previousDefinition, loaded).ConfigureAwait(false)
                 && loaded)
@@ -540,6 +546,12 @@ internal sealed class MacOsSessionRuntimeLauncher : RuntimePersistentLauncherBas
                     new XElement("integer", "10"),
                     new XElement("key", "Umask"),
                     new XElement("integer", "63"))));
+        if (IsBundledSupervisor(executable))
+        {
+            document.Root!.Element("dict")!.Add(
+                new XElement("key", "AssociatedBundleIdentifiers"),
+                new XElement("array", new XElement("string", MacOsSupervisorBundle.Identifier)));
+        }
         using var stream = new MemoryStream();
         using (var writer = XmlWriter.Create(stream, new XmlWriterSettings
         {
@@ -551,6 +563,12 @@ internal sealed class MacOsSessionRuntimeLauncher : RuntimePersistentLauncherBas
             document.Save(writer);
         }
         return stream.ToArray();
+    }
+
+    private static bool IsBundledSupervisor(string executable)
+    {
+        var directory = Path.GetDirectoryName(executable);
+        return directory is not null && MacOsSupervisorBundle.PayloadDirectory(directory) != directory;
     }
 
     private static long? TryReadLaunchdValue(string output, string name)
