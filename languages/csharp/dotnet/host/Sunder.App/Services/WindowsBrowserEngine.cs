@@ -5,10 +5,10 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Sunder.App.Services;
 
-// One environment per App session. Controllers/profiles are view-owned; keeping
-// this object alive neither grants package authority nor proves browser liveness.
+// Regular views share an environment. Offline tabs need their own network
+// configuration and its lifetime must be contained within the snapshot's.
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsBrowserEngine(IUiDispatcher ui) : IAsyncDisposable
+internal sealed class WindowsBrowserEngine(IUiDispatcher ui, int? snapshotPort = null) : IAsyncDisposable
 {
     private readonly string _root = AppLocalState.GetPath("webview-engines", Guid.NewGuid().ToString("N"));
     private readonly Dictionary<int, Process> _processes = [];
@@ -64,8 +64,19 @@ internal sealed class WindowsBrowserEngine(IUiDispatcher ui) : IAsyncDisposable
     {
         var started = Stopwatch.GetTimestamp();
         AppWebViewProfile.ValidateWindowsPath(_root, AppWebViewProfile.WindowsMaximumSharedUserDataPathLength);
-        var environment = await CoreWebView2Environment.CreateAsync(null, _root,
-            new CoreWebView2EnvironmentOptions { AllowSingleSignOnUsingOSPrimaryAccount = false });
+        var options = new CoreWebView2EnvironmentOptions { AllowSingleSignOnUsingOSPrimaryAccount = false };
+        if (snapshotPort is { } port)
+        {
+            // WebView2 can start a GET before NavigationStarting.Cancel is
+            // processed. Route even speculative connections to our own private
+            // listener, which rejects proxy requests (absolute URLs and CONNECT)
+            // and never forwards them. Remove Chromium's implicit local bypass
+            // and exempt only the exact snapshot endpoint for origin-form GETs.
+            options.AdditionalBrowserArguments = $"--proxy-server=http://127.0.0.1:{port} " +
+                $"--proxy-bypass-list=<-loopback>;127.0.0.1:{port} --disable-quic " +
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+        }
+        var environment = await CoreWebView2Environment.CreateAsync(null, _root, options);
         AppSessionLog.WriteInfo($"Shared browser environment ready; elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:0.###}; utc={DateTime.UtcNow:O}; root={_root}.", visibleInDeveloperLog: false);
         environment.BrowserProcessExited += (_, args) =>
             AppSessionLog.WriteInfo($"Shared package browser exited; pid={args.BrowserProcessId}; kind={args.BrowserProcessExitKind}.", visibleInDeveloperLog: false);

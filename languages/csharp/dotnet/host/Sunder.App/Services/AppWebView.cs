@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 using System.Runtime.InteropServices;
+using Sunder.App.Bridge;
 
 namespace Sunder.App.Services;
 
@@ -25,8 +26,15 @@ internal interface IAppWebView : IDisposable
     event EventHandler<AppWebViewFailedEventArgs>? Failed { add { } remove { } }
 
     void Navigate(Uri uri);
+    Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => Task.FromResult(false);
 
     Task<string?> InvokeScriptAsync(string script);
+    Task<string?> EvaluateJsonAsync(string expression)
+        => InvokeScriptAsync($"JSON.stringify(({expression}))");
+    Task SetUserInputEnabledAsync(bool enabled)
+        => throw new NotSupportedException("This native browser backend does not support input ownership.");
+    void DisableWebMessages() { }
+    void RestrictToSnapshot(int loopbackPort) { }
     Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
         => throw new NotSupportedException("This native browser backend does not support package capture.");
 
@@ -117,6 +125,7 @@ internal sealed class AppNativeWebView : IAppWebView
     private readonly HashSet<Task> _scripts = [];
     private bool _retiringDocument;
     private bool _failed;
+    private MacOsWebViewInputShield? _inputShield;
 
     public AppNativeWebView(string userDataDirectory, IUiDispatcher? uiDispatcher = null)
     {
@@ -160,6 +169,22 @@ internal sealed class AppNativeWebView : IAppWebView
         _webView.Navigate(uri);
     }
 
+    public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _failed, this);
+        if (OperatingSystem.IsLinux())
+            return _webView.TryGetPlatformHandle() is IGtkWebViewPlatformHandle gtk
+                ? GtkWebViewInput.TryNavigateHistoryAsync(gtk.WebKitWebView, action)
+                : Task.FromResult(false);
+        return Task.FromResult(action switch
+        {
+            AppNativeBrowserHistoryActionV1.Back => _webView.GoBack(),
+            AppNativeBrowserHistoryActionV1.Forward => _webView.GoForward(),
+            AppNativeBrowserHistoryActionV1.Reload => _webView.Refresh(),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        });
+    }
+
     public Task<string?> InvokeScriptAsync(string script)
         => _uiDispatcher.InvokeAsync(async () =>
         {
@@ -169,6 +194,23 @@ internal sealed class AppNativeWebView : IAppWebView
             try { return await operation; }
             finally { _scripts.Remove(operation); }
         });
+
+    public async Task SetUserInputEnabledAsync(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var handle = _webView.TryGetPlatformHandle();
+        if (OperatingSystem.IsMacOS() && handle is IAppleWKWebViewPlatformHandle apple)
+        {
+            if (enabled) { _inputShield?.Dispose(); _inputShield = null; }
+            else _inputShield ??= new(apple.WKWebView);
+        }
+        else if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle gtk)
+            await GtkWebViewInput.SetSensitiveAsync(gtk.WebKitWebView, enabled);
+        else if (!enabled)
+            throw new InvalidOperationException("Attach the native tab before acquiring automation control.");
+        _webView.Focusable = enabled;
+        _webView.IsHitTestVisible = enabled;
+    }
 
     public bool CanCapture => Volatile.Read(ref _disposed) == 0 && !_failed && ReferenceEquals(_viewport.Child, _webView)
         && _webView.IsEffectivelyVisible && TopLevel.GetTopLevel(_webView) is not null
@@ -180,6 +222,8 @@ internal sealed class AppNativeWebView : IAppWebView
     };
 
     public void Stop() => _webView.Stop();
+
+    public void DisableWebMessages() => _webView.WebMessageReceived -= OnWebMessageReceived;
 
     public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
         => _uiDispatcher.InvokeAsync(async () =>
@@ -306,12 +350,20 @@ internal sealed class AppNativeWebView : IAppWebView
         }
         _retiringDocument = true;
         _webView.NavigationCompleted += Navigated;
-        try { _webView.Navigate(new Uri("about:blank")); await completed.Task; }
+        try
+        {
+            _webView.Navigate(new Uri("about:blank"));
+            // An isolated browsing context can suppress the completion event.
+            // Surface that failure and still clear data and release the adapter.
+            await completed.Task.WaitAsync(AppShutdownBudgets.BrowserCleanup);
+        }
         finally { _retiringDocument = false; _webView.NavigationCompleted -= Navigated; }
     }
 
     private void DetachNative()
     {
+        if (OperatingSystem.IsMacOS()) _inputShield?.Dispose();
+        _inputShield = null;
         _webView.Stop();
         _viewport.Dispose();
         // ContentControl clearing can defer its visual update until layout. Detach

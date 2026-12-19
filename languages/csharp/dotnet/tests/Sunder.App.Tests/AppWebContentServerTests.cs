@@ -49,6 +49,41 @@ public sealed class AppWebContentServerTests
     }
 
     [Fact]
+    public async Task LocalTabOnlyServesTheOriginalNamedFilesAndRejectsOtherPathsAndOrigins()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["home.htm"] = "<title>Local</title>",
+            ["assets/a b.js"] = "window.loaded = true;",
+        };
+        await using var server = AppWebContentServer.StartSnapshot("home.htm", files);
+        files["assets/a b.js"] = "changed";
+        files["unlisted.html"] = "private";
+        using var client = new HttpClient();
+        using var page = await client.GetAsync(server.SnapshotEntry);
+        Assert.Equal("<title>Local</title>", await page.Content.ReadAsStringAsync());
+        var policy = Header(page, "Content-Security-Policy");
+        Assert.Contains("sandbox allow-scripts", policy);
+        Assert.Contains("connect-src 'none'", policy);
+        Assert.Contains("worker-src 'none'", policy);
+        Assert.Contains("form-action 'none'", policy);
+        Assert.True(server.ContainsSnapshotFile(server.SnapshotEntry, document: true));
+        var asset = new Uri(server.BaseUri, "assets/a%20b.js");
+        Assert.False(server.ContainsSnapshotFile(asset, document: true));
+        Assert.Equal("window.loaded = true;", await client.GetStringAsync(asset));
+        foreach (var path in new[] { "unlisted.html", "home.htm?x=1", "HOME.HTM", "/home.htm", "assets%2Fa%20b.js" })
+        {
+            var uri = new Uri(server.BaseUri, path);
+            Assert.False(server.ContainsSnapshotFile(uri, document: false));
+            using var response = await client.GetAsync(uri);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        Assert.False(server.ContainsSnapshotFile(new UriBuilder(server.SnapshotEntry) { Host = "localhost" }.Uri, true));
+        Assert.Throws<ArgumentException>(() => AppWebContentServer.StartSnapshot("home.htm", new Dictionary<string, string>(files) { ["../secret.js"] = "" }));
+        Assert.Throws<ArgumentException>(() => AppWebContentServer.StartSnapshot("home.htm", new Dictionary<string, string>(files) { ["big.js"] = new string('x', 1024 * 1024) }));
+    }
+
+    [Fact]
     public async Task ServesOnlyHashedPackageOriginWithStrictHeadersRoutesAndMethods()
     {
         var root = CreateRoot();

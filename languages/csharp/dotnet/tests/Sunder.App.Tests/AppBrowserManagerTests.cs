@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Sunder.App.Bridge;
 using Sunder.App.Services;
 using Sunder.App.Tests.TestSupport;
 using Sunder.Package.Format;
@@ -9,6 +10,34 @@ namespace Sunder.App.Tests;
 
 public sealed class AppBrowserManagerTests
 {
+    [Fact]
+    public Task NativeTabDrainsAnAcceptedHistoryCheckBeforeReleasingTheView() => RunAsync(async () =>
+    {
+        var ui = new InlineDispatcher();
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var browser = new Browser { History = pending.Task };
+        var publication = new AppPackageGenerationPublication();
+        publication.Publish();
+        await using var manager = new AppBrowserManager(ui, _ => browser);
+        await using var service = new AppNativeBrowserService(manager, ui, publication);
+        var tab = await service.CreateTabAsync();
+        browser.FinishNavigation(new Uri("https://example.invalid/"));
+        var history = tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward);
+        Task retirement;
+        try
+        {
+            Assert.False(history.IsCompleted);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => tab.AutomateAsync((_, _) => Task.FromResult(true)));
+            retirement = tab.DisposeAsync().AsTask();
+            Assert.False(retirement.IsCompleted);
+            Assert.False(browser.Closed);
+        }
+        finally { pending.TrySetResult(false); }
+        Assert.False(await history);
+        await retirement;
+        Assert.True(browser.Closed);
+    });
+
     [Fact]
     public Task UnregisteringWebPackageDrainsItsNativeLeaseWithoutPreparingItForReuse() => RunAsync(async () =>
     {
@@ -324,15 +353,22 @@ public sealed class AppBrowserManagerTests
         internal int Resets;
         internal Task NativeDrain = Task.CompletedTask;
         internal Task DocumentDrain = Task.CompletedTask;
+        internal Task<bool> History = Task.FromResult(false);
         internal Action? OnNavigate;
         public Task ResetAsync() { Resets++; return FailReset ? Task.FromException(new InvalidOperationException("reset failed")) : DocumentDrain; }
         public Task DrainNativeRetirementAsync() => NativeDrain;
         public void Dispose() => Closed = true;
         public void Navigate(Uri uri) => OnNavigate?.Invoke();
+        public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => History;
+        internal void FinishNavigation(Uri uri)
+        {
+            NavigationStarting?.Invoke(this, new(uri));
+            NavigationCompleted?.Invoke(this, new(uri, true));
+        }
         public void Stop() { }
         public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>("true");
-        public event EventHandler<AppWebNavigationStartingEventArgs>? NavigationStarting { add { } remove { } }
-        public event EventHandler<AppWebNavigationCompletedEventArgs>? NavigationCompleted { add { } remove { } }
+        public event EventHandler<AppWebNavigationStartingEventArgs>? NavigationStarting;
+        public event EventHandler<AppWebNavigationCompletedEventArgs>? NavigationCompleted;
         public event EventHandler<AppWebNewWindowRequestedEventArgs>? NewWindowRequested { add { } remove { } }
         public event EventHandler<AppWebResourceRequestedEventArgs>? ResourceRequested { add { } remove { } }
         public event EventHandler<AppWebMessageReceivedEventArgs>? MessageReceived { add { } remove { } }

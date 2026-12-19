@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Sunder.App.Bridge;
 
 namespace Sunder.App.Services;
 
@@ -213,7 +214,12 @@ internal sealed class AppBrowserManager : IAppWebViewFactory, IAsyncDisposable
         public event EventHandler<AppWebMessageReceivedEventArgs>? MessageReceived { add => browser.MessageReceived += value; remove => browser.MessageReceived -= value; }
         public event EventHandler<AppWebViewFailedEventArgs>? Failed { add => browser.Failed += value; remove => browser.Failed -= value; }
         public void Navigate(Uri uri) { RequireActive(); browser.Navigate(uri); }
+        public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) { RequireActive(); return browser.TryNavigateHistoryAsync(action); }
         public Task<string?> InvokeScriptAsync(string script) { RequireActive(); return browser.InvokeScriptAsync(script); }
+        public Task<string?> EvaluateJsonAsync(string expression) { RequireActive(); return browser.EvaluateJsonAsync(expression); }
+        public Task SetUserInputEnabledAsync(bool enabled) { RequireActive(); return browser.SetUserInputEnabledAsync(enabled); }
+        public void DisableWebMessages() { RequireActive(); browser.DisableWebMessages(); }
+        public void RestrictToSnapshot(int loopbackPort) { RequireActive(); browser.RestrictToSnapshot(loopbackPort); }
         public Task<byte[]> CaptureAsync(Rect bounds, int edge, CancellationToken token) { RequireActive(); return browser.CaptureAsync(bounds, edge, token); }
         public void Stop() { if (_retirement is null) browser.Stop(); }
         public Task RetireAsync() => _retirement ??= owner.ReleaseAsync(this);

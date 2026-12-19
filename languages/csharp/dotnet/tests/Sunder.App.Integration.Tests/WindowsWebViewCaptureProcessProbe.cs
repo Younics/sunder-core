@@ -14,6 +14,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Sunder.App.Integration.Tests;
 using Sunder.App.Services;
 using Sunder.Package.Format;
 using Sunder.Sdk.Abstractions;
@@ -58,6 +59,7 @@ internal static class WindowsWebViewCaptureProcessProbe
     private static async Task RunAsync(IClassicDesktopStyleApplicationLifetime desktop, string root, string backend)
     {
         Environment.SetEnvironmentVariable("SUNDER_APP_STATE_ROOT", Path.Combine(root, "state"));
+        if (backend == "interactive") { await NativeBrowserOwnershipProbe.RunAsync(desktop, root); return; }
         if (backend is "shared" or "webview2") { await SharedBrowserProcessProbe.RunAsync(desktop, root); return; }
         if (backend == "webview2-pending-reset") { await SharedBrowserProcessProbe.PendingResetRetirementAsync(desktop, root); return; }
         var started = Stopwatch.GetTimestamp();

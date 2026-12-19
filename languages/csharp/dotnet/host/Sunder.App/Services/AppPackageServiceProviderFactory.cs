@@ -14,17 +14,25 @@ internal sealed class AppPackageServiceProviderFactory(
     BackgroundTaskQueueService backgroundTaskQueue,
     AppPackageGenerationPublication publication,
     Guid ownerId,
-    IAppPackageDevelopmentBackend? developerServices = null)
+    IAppPackageDevelopmentBackend? developerServices = null,
+    IAppWebViewFactory? webViewFactory = null,
+    IUiDispatcher? uiDispatcher = null)
 {
     internal AppPackageGenerationPublication Publication => publication;
 
     public ServiceProvider Create(
         ActivePackageDescriptor package,
         AppPackageContext packageContext,
-        ISunderRpcClient rpcClient)
+        ISunderRpcClient rpcClient,
+        bool useNativeBrowser = false)
     {
         var services = new ServiceCollection();
         services.AddSingleton<AppPackageBridgeLifetime>();
+        if (useNativeBrowser)
+        {
+            services.AddSingleton(_ => new AppNativeBrowserService(
+                webViewFactory ?? new AppNativeWebViewFactory(uiDispatcher), uiDispatcher ?? AvaloniaUiDispatcher.Instance, publication));
+        }
         services.AddSingleton<IPackageContext>(_ => packageContext);
         services.AddSingleton<IPackageCallbackClient>(packageContext.Callbacks);
         services.AddSingleton<ILoggerFactory>(packageContext.Logging.LoggerFactory);
@@ -54,6 +62,9 @@ internal sealed class AppPackageServiceProviderFactory(
             : new AppPackageNotificationService(notificationCenter, package.PackageId, package.DisplayName, publication));
         var provider = services.BuildServiceProvider();
         _ = provider.GetRequiredService<IPackageContext>();
+        // Register disposal before the package bridge lifetime, so the package
+        // can settle its own commands before the native session owner retires.
+        if (useNativeBrowser) _ = provider.GetRequiredService<AppNativeBrowserService>();
         return provider;
     }
 }
