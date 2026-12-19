@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -19,6 +20,9 @@ internal static class NativeBrowserOwnershipProbe
 {
     internal static async Task RunAsync(IClassicDesktopStyleApplicationLifetime desktop, string root)
     {
+        var started = Stopwatch.GetTimestamp();
+        void Stage(string stage) => Console.WriteLine($"native-tab: {stage}; elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:0}");
+        Stage("preparing");
         var content = Directory.CreateDirectory(Path.Combine(root, "page")).FullName;
         await File.WriteAllTextAsync(Path.Combine(content, "index.html"),
             "<!doctype html><title>Shared native tab</title><button id='count' style='position:fixed;inset:0;width:100%;height:100%'>0</button><script src='page.js'></script>");
@@ -44,6 +48,7 @@ internal static class NativeBrowserOwnershipProbe
         var window = new Window { Title = "Sunder native tab ownership", Width = 560, Height = 360, Content = tab.View };
         desktop.MainWindow = window;
         window.Show();
+        Stage("attached");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75));
         try
         {
@@ -54,6 +59,7 @@ internal static class NativeBrowserOwnershipProbe
             };
             await tab.NavigateAsync(server.BaseUri, deadline.Token);
             await navigation.Task.WaitAsync(deadline.Token);
+            Stage("website loaded");
             var revision = tab.DocumentRevision;
             Require(!await tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward, deadline.Token)
                     && tab.DocumentRevision == revision, "A missing history entry changed the live document.");
@@ -79,11 +85,17 @@ internal static class NativeBrowserOwnershipProbe
                             == "1",
                         "Automation did not change the displayed document.");
                     Require((await owner.CaptureAsync(revision, 160)).Length > 0, "The displayed tab could not be captured during automation.");
+                    Stage("captured");
                     entered.TrySetResult(owner);
                     await Task.Delay(Timeout.Infinite, token);
                     return true;
                 }
-                finally { await settle.Task; }
+                finally
+                {
+                    // Only the accepted operation is held for the hand-back
+                    // check. Propagate earlier failures to the waiting probe.
+                    if (entered.Task.IsCompletedSuccessfully) await settle.Task;
+                }
             }, deadline.Token);
             try
             {
@@ -111,6 +123,7 @@ internal static class NativeBrowserOwnershipProbe
                 try { await automation; throw new InvalidOperationException("Revoked automation returned success."); }
                 catch (OperationCanceledException) { }
                 Require(!tab.IsAutomating, "The tab did not hand control back to the user.");
+                Stage("handed back");
                 var value = await tab.AutomateAsync((owner, _) =>
                     owner.EvaluateAsync(revision, count), deadline.Token);
                 Require(value == "1", $"Expected one automation click and no user clicks while locked; observed {value}.");
@@ -141,13 +154,17 @@ internal static class NativeBrowserOwnershipProbe
             {
                 var next = server.GetRouteUri("/next");
                 await owner.NavigateAsync(next);
+                Stage("next document");
                 Require(tab.Address == next, "The native navigation did not settle on its requested document.");
                 Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Back)
                         && tab.Address == server.BaseUri, "Native back did not follow this tab's history.");
+                Stage("back");
                 Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Forward)
                         && tab.Address == next, "Native forward did not follow this tab's history.");
+                Stage("forward");
                 Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Reload)
                         && tab.Address == next, "Native reload did not settle on this tab's document.");
+                Stage("reloaded");
                 return true;
             }, deadline.Token);
             await using var local = await browser.CreateTabAsync(deadline.Token);
@@ -167,11 +184,13 @@ internal static class NativeBrowserOwnershipProbe
             window.UpdateLayout();
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, Avalonia.Threading.DispatcherPriority.Loaded);
             var popups = 0;
+            Stage("snapshot attached");
             local.NewTabRequested += _ => popups++;
             await local.AutomateAsync(async (owner, token) =>
             {
                 // A newly selected tab can be under Agent control from its very first navigation.
                 await owner.NavigateAsync(entry);
+                Stage("snapshot loaded");
                 var revision = local.DocumentRevision;
                 Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")") == "1",
                     "The local tab did not execute an explicitly supplied script.");
@@ -189,13 +208,17 @@ internal static class NativeBrowserOwnershipProbe
             }, deadline.Token);
             Require(!listener.Pending(), "A rejected navigation opened a network connection outside the snapshot.");
             Require(local.Address == entry, "The local document changed after a rejected navigation.");
+            Stage("snapshot isolated");
             window.Content = tab.View;
             window.UpdateLayout();
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, Avalonia.Threading.DispatcherPriority.Loaded);
             Require(await tab.AutomateAsync((owner, _) => owner.EvaluateAsync(siteRevision, "globalThis.retained"), deadline.Token)
                 == "\"same page\"", "Switching tabs reloaded the website.");
+            Stage("website reattached");
             await local.DisposeAsync();
+            Stage("detached snapshot retired");
             await tab.DisposeAsync();
+            Stage("website retired");
             Console.WriteLine("shared-native-tab; no-package-bridge; automation-canceled; same-document; local-snapshot");
         }
         finally
