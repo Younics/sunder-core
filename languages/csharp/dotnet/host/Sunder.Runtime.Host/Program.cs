@@ -9,10 +9,12 @@ using Sunder.Runtime.LocalState;
 
 if (ExecutionRuntimeProcessGuardian.IsInvocation(args))
 {
+    Sunder.LinuxProcessDisplayName.Set("Sunder Guardian");
     Environment.ExitCode = await ExecutionRuntimeProcessGuardian.RunAsync(args);
     return;
 }
 
+Sunder.LinuxProcessDisplayName.Set("Sunder Runtime");
 var startupPhaseStarted = Stopwatch.GetTimestamp();
 var runtimeResourcePolicy = RuntimeResourcePolicyLaunch.ReadAndClearEnvironment();
 var startupDiagnostics = RuntimeStartupDiagnosticReporter.StartFromEnvironment();

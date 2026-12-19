@@ -6,6 +6,55 @@ namespace Sunder.App.Tests;
 
 public sealed class UserHostPayloadStoreTests
 {
+    [MacOsFact]
+    public void MacOsSupervisorKeepsItsLaunchPathThroughUpgradesAndRollback()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var payloadRoot = Path.Combine(root, "payloads");
+            string? executable = null;
+            string? previousSource = null;
+            for (var version = 1; version <= 3; version++)
+            {
+                var source = Path.Combine(root, $"source-{version}");
+                var bundled = MacOsSupervisorBundle.ExecutablePath(source);
+                Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
+                File.WriteAllText(bundled, $"supervisor-{version}");
+                var resources = Directory.CreateDirectory(Path.Combine(source, "Sunder Supervisor.app", "Contents", "Resources"));
+                File.WriteAllText(Path.Combine(resources.FullName, "Sunder.Host.Supervisor.dll"), $"managed-{version}");
+                var store = new UserHostPayloadStore(source, payloadRoot, $"{version}.0.0");
+                using var payload = store.Prepare();
+                if (previousSource is not null) Assert.Equal(previousSource, payload.Previous?.DirectoryPath);
+                var launchPath = store.PrepareExecutableForLaunch(payload);
+                executable ??= launchPath;
+                Assert.Equal(executable, launchPath);
+                Assert.NotEqual(payload.ExecutablePath, launchPath);
+                var launcherDirectory = Path.GetDirectoryName(launchPath)!;
+                var managedDirectory = Path.Combine(Directory.GetParent(launcherDirectory)!.FullName, "Resources");
+                Assert.Equal(MacOsSupervisorBundle.PayloadDirectory(launcherDirectory),
+                    MacOsSupervisorBundle.PayloadDirectory(managedDirectory + Path.DirectorySeparatorChar));
+                Assert.Equal($"supervisor-{version}", File.ReadAllText(launchPath));
+                Assert.Equal($"managed-{version}", File.ReadAllText(Path.Combine(managedDirectory, "Sunder.Host.Supervisor.dll")));
+                var finderMetadata = Path.Combine(MacOsSupervisorBundle.PayloadDirectory(launcherDirectory), ".DS_Store");
+                File.WriteAllText(finderMetadata, "Finder");
+                Assert.Equal(launchPath, store.PrepareExecutableForLaunch(payload));
+                Assert.True(File.Exists(finderMetadata)); // No unnecessary swap after revealing the bundle.
+                if (payload.Previous is { } previous)
+                {
+                    Assert.Equal(executable, store.PrepareExecutableForLaunch(previous));
+                    Assert.Equal($"supervisor-{version - 1}", File.ReadAllText(executable));
+                    Assert.Equal($"managed-{version - 1}", File.ReadAllText(Path.Combine(managedDirectory, "Sunder.Host.Supervisor.dll")));
+                    Assert.Equal(executable, store.PrepareExecutableForLaunch(payload));
+                }
+                store.Commit(payload);
+                Assert.Equal($"supervisor-{version}", File.ReadAllText(executable));
+                previousSource = payload.DirectoryPath;
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public void Prepare_StagesCompletePayloadOutsideAppDirectory()
     {

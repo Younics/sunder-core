@@ -2,9 +2,12 @@
 
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyTitle>Sunder Runtime</AssemblyTitle>
+    <ApplicationIcon>..\Sunder.App\Assets\Images\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>

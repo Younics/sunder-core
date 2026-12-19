@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Net.Sockets;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Sunder.Host.Client;
@@ -14,6 +15,8 @@ internal sealed class UserHostPayloadStore
     private const string MarkerFileName = ".sunder-host-payload.json";
     private const string RootMarkerFileName = ".sunder-host-payload-root.json";
     private const string RootMarkerIdentity = "dev.sunder.host-payload-root";
+    private const string ActiveMacOsPayloadName = ".active-supervisor";
+    private const uint RenameSwap = 0x00000002;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _sourceDirectory;
     private readonly string _payloadRoot;
@@ -86,7 +89,9 @@ internal sealed class UserHostPayloadStore
                 previous = null;
             }
             var replacesCurrent = stagedRepair
-                                  || (currentPath is not null && !PathEquals(currentPath, destination));
+                                  || (currentPath is not null && (!PathEquals(currentPath, destination)
+                                      || IsMacOsBundle(destination, executablePath)
+                                      && !IsCompletePayload(GetActiveMacOsPath(), _payloadVersion, contentSha256)));
             return new UserHostPayload(
                 _payloadVersion,
                 contentSha256,
@@ -103,6 +108,46 @@ internal sealed class UserHostPayloadStore
         }
     }
 
+    public string PrepareExecutableForLaunch(UserHostPayload payload)
+    {
+        payload.ActivationLease.EnsureActiveFor(_installationLockPath);
+        if (!IsMacOsBundle(payload.DirectoryPath, payload.ExecutablePath)) return payload.ExecutablePath;
+
+        var active = GetActiveMacOsPath();
+        if (IsCompletePayload(active, payload.Version, payload.ContentSha256))
+            return MacOsSupervisorBundle.ExecutablePath(active);
+        if (!IsCompletePayload(payload.DirectoryPath, payload.Version, payload.ContentSha256))
+            throw new InvalidDataException("The signed Sunder Supervisor payload changed before launch.");
+
+        var staging = Path.Combine(_payloadRoot, $".stage-supervisor-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(staging);
+        SetPrivateDirectoryMode(staging);
+        try
+        {
+            CopyDirectory(payload.DirectoryPath, staging);
+            if (!IsCompletePayload(staging, payload.Version, payload.ContentSha256))
+                throw new InvalidDataException("The signed Sunder Supervisor changed while preparing its launch location.");
+
+            // Replace the directory as one operation. launchd and macOS privacy
+            // see the same executable path on every upgrade.
+            var activeDirectory = new DirectoryInfo(active);
+            if (activeDirectory.LinkTarget is not null)
+                throw new InvalidDataException("The Sunder Supervisor launch directory cannot be a symbolic link.");
+            if (!activeDirectory.Exists) Directory.Move(staging, active);
+            else
+            {
+                EnsureSafePayloadDirectory(active);
+                if (RenameDirectory(staging, active, RenameSwap) != 0)
+                    throw new IOException($"Could not replace the Sunder Supervisor launch directory (errno {Marshal.GetLastPInvokeError()}).");
+            }
+            return MacOsSupervisorBundle.ExecutablePath(active);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
     public void Commit(UserHostPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
@@ -115,7 +160,8 @@ internal sealed class UserHostPayloadStore
         }
         EnsurePayloadRootMarker();
         var staleDirectories = Directory.EnumerateDirectories(_payloadRoot)
-            .Where(directory => !PathEquals(directory, payload.DirectoryPath))
+            .Where(directory => !PathEquals(directory, payload.DirectoryPath)
+                                && !(OperatingSystem.IsMacOS() && PathEquals(directory, GetActiveMacOsPath())))
             .ToArray();
         var safeStaleDirectories = new List<string>(staleDirectories.Length);
         foreach (var directory in staleDirectories)
@@ -656,11 +702,22 @@ internal sealed class UserHostPayloadStore
 
     private static string? ResolveSupervisorExecutable(string directory)
     {
+        if (OperatingSystem.IsMacOS() && File.Exists(MacOsSupervisorBundle.ExecutablePath(directory)))
+            return MacOsSupervisorBundle.ExecutablePath(directory);
         var names = OperatingSystem.IsWindows()
             ? new[] { "Sunder.Host.Supervisor.exe", "Sunder.Host.Supervisor.dll" }
             : new[] { "Sunder.Host.Supervisor", "Sunder.Host.Supervisor.dll" };
         return names.Select(name => Path.Combine(directory, name)).FirstOrDefault(File.Exists);
     }
+
+    private string GetActiveMacOsPath() => Path.Combine(_payloadRoot, ActiveMacOsPayloadName);
+
+    private static bool IsMacOsBundle(string directory, string executable)
+        => OperatingSystem.IsMacOS() && PathEquals(MacOsSupervisorBundle.ExecutablePath(directory), executable);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "renamex_np", SetLastError = true)]
+    private static extern int RenameDirectory(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, uint flags);
 
     private static string ComputePayloadContentSha256(string directory)
     {
@@ -668,7 +725,7 @@ internal sealed class UserHostPayloadStore
         var markerPath = Path.Combine(directory, MarkerFileName);
         var buffer = new byte[81920];
         foreach (var filePath in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                     .Where(path => !PathEquals(path, markerPath))
+                     .Where(path => !PathEquals(path, markerPath) && !MacOsSupervisorBundle.IsFinderMetadata(directory, path))
                      .OrderBy(path => Path.GetRelativePath(directory, path), StringComparer.Ordinal))
         {
             var relativePath = Path.GetRelativePath(directory, filePath)
