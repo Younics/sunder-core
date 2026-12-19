@@ -161,6 +161,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.components) }}
@@ -252,12 +253,10 @@ jobs:
         run: python3 -B scripts/ci/core_ci.py step-results --scope "$CI_COMPONENT"
       - name: Retain component reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: ./.github/actions/retain-test-report
         with:
           name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
-          if-no-files-found: error
-          retention-days: 14
       - name: Summarize component results
         if: always()
         env:
@@ -273,6 +272,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -323,12 +323,10 @@ jobs:
         run: python3 -B scripts/ci/core_ci.py platform --scope "$CI_COMPONENT" --partition "$NATIVE_PARTITION"
       - name: Retain platform test results
         if: always() && steps.platform_tests.outcome != 'skipped' && steps.platform_tests.outcome != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: ./.github/actions/retain-test-report
         with:
           name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-platform-${{ matrix.scope }}-${{ matrix.rid }}${{ matrix.artifact_suffix }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
-          if-no-files-found: error
-          retention-days: 14
       - name: Summarize native execution
         if: always()
         shell: bash
@@ -345,6 +343,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -382,12 +381,10 @@ jobs:
         run: python3 -B scripts/ci/core_ci.py packaging --scope app --rid "$RID"
       - name: Retain native consumer results
         if: always() && (steps.official_tests.outcome == 'success' || steps.official_tests.outcome == 'failure' || steps.official_tests.outcome == 'cancelled' || steps.packaging.outcome == 'success' || steps.packaging.outcome == 'failure' || steps.packaging.outcome == 'cancelled')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: ./.github/actions/retain-test-report
         with:
           name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-${{ matrix.task }}-${{ matrix.scope }}-${{ matrix.rid }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
-          if-no-files-found: error
-          retention-days: 14
       - name: Summarize native consumers
         if: always()
         shell: bash
@@ -404,6 +401,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.scenarios) }}
@@ -458,12 +456,10 @@ jobs:
           retention-days: 90
       - name: Retain consumer reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: ./.github/actions/retain-test-report
         with:
           name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-consumers-${{ matrix.scenario }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/sdk
-          if-no-files-found: error
-          retention-days: 14
       - name: Summarize package consumers
         if: always()
         env:

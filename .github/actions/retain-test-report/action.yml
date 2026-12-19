@@ -1,0 +1,52 @@
+name: Retain Core test report
+description: Retry an absent report once and require exact readback for an ambiguous upload.
+inputs:
+  name:
+    description: Unique report or diagnostics name for this attempt.
+    required: true
+  path:
+    description: One completed report directory.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: first
+      if: always()
+      continue-on-error: true
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 14
+    - id: lookup
+      if: ${{ !cancelled() && steps.first.outcome == 'failure' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPORT_NAME: ${{ inputs.name }}
+        REPORT_DIR: ${{ inputs.path }}
+      run: python3 -B scripts/ci/reconcile_report.py "$REPORT_NAME" "$REPORT_DIR" --allow-absent
+    - id: retry
+      if: ${{ !cancelled() && steps.lookup.outcome == 'success' && steps.lookup.outputs.artifact_id == '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 14
+    - id: recovered
+      if: ${{ !cancelled() && steps.retry.outcome == 'failure' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPORT_NAME: ${{ inputs.name }}
+        REPORT_DIR: ${{ inputs.path }}
+      run: python3 -B scripts/ci/reconcile_report.py "$REPORT_NAME" "$REPORT_DIR"
+    - name: Require a successful or byte-verified report
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        REPORT_ID: ${{ steps.first.outcome == 'success' && steps.first.outputs.artifact-id || steps.lookup.outputs.artifact_id || steps.retry.outcome == 'success' && steps.retry.outputs.artifact-id || steps.recovered.outputs.artifact_id }}
+      run: '[[ "$REPORT_ID" =~ ^[1-9][0-9]*$ ]]'

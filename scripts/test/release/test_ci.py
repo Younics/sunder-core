@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import unittest
 import subprocess
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
 import metadata
 import core_ci
 import report
+import reconcile_report
 import bash_runtime
 import linux_secret_service
 
@@ -450,6 +452,45 @@ class CiMetadataTests(unittest.TestCase):
             self.assertIn("no runner assigned; no steps ran", "\n".join(report.job_table(rows)))
             gh.side_effect = subprocess.CalledProcessError(1, "gh")
             self.assertEqual([], report.collect_jobs())
+
+    def test_failed_report_upload_only_retries_absence_and_recovers_exact_current_attempt_bytes(self):
+        name = "sunder-results-selected-official-host-osx-x64-attempt-2"
+        origin = dict(id=42, repository_id=9, head_repository_id=7, head_sha="a" * 40, head_branch="fix/example")
+        row = dict(name=name, id=52, workflow_run=origin, expired=False, size_in_bytes=201, digest="sha256:" + "d" * 64)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2",
+                GITHUB_REPOSITORY="Younics/sunder-core"), patch.object(report, "run_origin", return_value=("runs/42", origin)), \
+                patch.object(report, "github") as lookup, patch.object(report.read_retry, "verified_download") as download:
+            root = Path(tmp)
+            (root / "test").mkdir()
+            (root / "test/result.trx").write_bytes(b"pass")
+            (root / ".hidden").write_bytes(b"excluded")
+            lookup.return_value = dict(total_count=0, artifacts=[])
+            self.assertIsNone(reconcile_report.reconcile(name, root, allow_absent=True))
+            lookup.assert_called_once_with(f"runs/42/artifacts?name={name}&per_page=2")
+            with self.assertRaisesRegex(ValueError, "did not retain"):
+                reconcile_report.reconcile(name, root, allow_absent=False)
+            with self.assertRaisesRegex(ValueError, "current attempt"):
+                reconcile_report.reconcile(name[:-1] + "1", root, allow_absent=True)
+            for rows in ([row, row], [dict(row, expired=True)], [dict(row, name="other")],
+                         [dict(row, workflow_run=dict(origin, head_sha="b" * 40))], [dict(row, digest="")]):
+                lookup.return_value = dict(total_count=len(rows), artifacts=rows)
+                with self.subTest(rows=rows), self.assertRaises(ValueError):
+                    reconcile_report.reconcile(name, root, allow_absent=True)
+            download.assert_not_called()
+            lookup.return_value = dict(total_count=1, artifacts=[row])
+            def fetch(command, path, size, digest, _label):
+                self.assertEqual("repos/Younics/sunder-core/actions/artifacts/52/zip", command()[-1])
+                self.assertEqual((201, "d" * 64), (size, digest))
+                with ZipFile(path, "w") as archive:
+                    for key, value in content.items():
+                        archive.writestr(key, value)
+            download.side_effect = fetch
+            content = {"test/result.trx": b"pass"}
+            for first in (True, False):
+                self.assertEqual("52", reconcile_report.reconcile(name, root, allow_absent=first))
+            for content in ({}, {"test/result.trx": b"fail"}, {"test/result.trx": b"pass", "extra": b""}):
+                with self.subTest(content=content), self.assertRaises(ValueError):
+                    reconcile_report.reconcile(name, root, allow_absent=True)
 
     def test_report_selection_keeps_carried_successes_and_rejects_stale_or_missing_artifacts(self):
         origin = dict(id=123, head_sha="a" * 40, head_branch="main", repository_id=23, head_repository_id=23)
