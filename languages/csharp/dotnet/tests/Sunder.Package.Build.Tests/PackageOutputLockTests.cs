@@ -138,7 +138,7 @@ public sealed class PackageOutputLockTests
     {
         var root = CreateTempDirectory();
         var output = Path.Combine(root, "shared-output");
-        var holder = AcquireGeneratedOutputLock(output);
+        using var holder = AcquireGeneratedOutputLock(output);
         var heartbeatPath = Path.Combine(output + ".sunder-output.lock", "owner.json");
         File.SetLastWriteTimeUtc(heartbeatPath, DateTime.UtcNow.AddMinutes(-10));
         using var waiter = OutputLockContenderBarrier<IDisposable>.Start(
@@ -163,30 +163,45 @@ public sealed class PackageOutputLockTests
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
         };
         var order = new System.Collections.Concurrent.ConcurrentQueue<int>();
-        var release = new[] { new ManualResetEventSlim(), new ManualResetEventSlim() };
-        var reclaimers = Enumerable.Range(0, 2).Select(index =>
+        using var release = new ManualResetEventSlim();
+        OutputLockContenderBarrier<object?> Reclaim(int index) =>
             OutputLockContenderBarrier<object?>.Start(attempting =>
             {
-                using var outputLock = GeneratedOutputLock.Acquire([output], waitingForOutput: _ => attempting());
+                using var outputLock = GeneratedOutputLock.Acquire([output], TimeSpan.FromSeconds(10), waitingForOutput: path =>
+                {
+                    // Competing for the stale transition guard alone does not
+                    // prove that the loser waited for the new output owner.
+                    if (path.EndsWith(GeneratedOutputLock.LockSuffix, StringComparison.Ordinal)) attempting();
+                });
                 attempting(); // The winner can acquire without having to wait.
                 order.Enqueue(index);
                 acquired[index].TrySetResult();
-                release[index].Wait(TimeSpan.FromSeconds(10));
+                if (!release.Wait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException($"Reclaimer {index} was not released by the test.");
+                outputLock.VerifyHeld();
                 return null;
-            }, () => $"reclaimer={index}; acquired={string.Join(',', order)}; lock={output + GeneratedOutputLock.LockSuffix}"))
-            .ToArray();
-        await Task.WhenAll(reclaimers.Select(reclaimer => reclaimer.WaitForAttemptAsync(TimeSpan.FromSeconds(5))));
-        await Task.WhenAny(acquired.Select(signal => signal.Task)).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.True(order.TryPeek(out var first));
-        await Eventually.AssertPendingAsync(
-            acquired[first == 0 ? 1 : 0].Task,
-            () => $"Both stale-lock reclaimers acquired before release; order={string.Join(',', order)}");
-        Assert.Single(order);
-        release[first].Set();
-        await acquired[first == 0 ? 1 : 0].Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(2, order.Count);
-        release[first == 0 ? 1 : 0].Set();
-        await Task.WhenAll(reclaimers.Select(reclaimer => reclaimer.Completion)).WaitAsync(TimeSpan.FromSeconds(10));
+            }, () => $"reclaimer={index}; acquired={string.Join(',', order)}; lock={output + GeneratedOutputLock.LockSuffix}");
+        using var left = Reclaim(0);
+        using var right = Reclaim(1);
+        try
+        {
+            await Task.WhenAll(left.WaitForAttemptAsync(TimeSpan.FromSeconds(5)), right.WaitForAttemptAsync(TimeSpan.FromSeconds(5)));
+            await Task.WhenAny(acquired.Select(signal => signal.Task)).WaitAsync(TimeSpan.FromSeconds(5));
+            var first = Assert.Single(order);
+            var second = acquired[1 - first].Task;
+            await Eventually.AssertPendingAsync(
+                second,
+                () => $"Both stale-lock reclaimers acquired before release; order={string.Join(',', order)}");
+            Assert.Single(order);
+            release.Set();
+            await second.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, order.Count);
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(left.Completion, right.Completion).WaitAsync(TimeSpan.FromSeconds(10));
+        }
         Assert.False(Directory.Exists(output + ".sunder-output.lock"));
         Assert.False(Directory.Exists(output + ".sunder-output.lock.transition"));
         Assert.Single(Directory.EnumerateDirectories(root, "shared-output.sunder-output.lock.transition.stale-*"));
