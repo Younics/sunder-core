@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using Sunder.Package.Format;
@@ -25,7 +26,8 @@ internal static class RuntimeRpcBrokerFixture
         private PackageTargetDescriptor _target = null!;
         private RuntimeRpcPermissionStore _permissions = null!;
         private RuntimeContentTransferStore _content = null!;
-        internal static async Task<RetiringRpcFixture> CreateAsync(TestHandler handler, IAppPolicyProcessController? process = null)
+        internal static async Task<RetiringRpcFixture> CreateAsync(TestHandler handler, IAppPolicyProcessController? process = null,
+            IHostApplicationLifetime? hostLifetime = null)
         {
             var value = new RetiringRpcFixture();
             var published = await value.Raw.PublishAsync(handler, webCaller: true, callerSourceKind: PackageSourceKind.Dev,
@@ -36,7 +38,8 @@ internal static class RuntimeRpcBrokerFixture
             value._content = new(value.Policy.Paths);
             var protocol = new RuntimeProtocolDescriptor();
             value.Policies = new(value.Policy.Paths, protocol, new RequiredProviderSnapshots(value._source),
-                value.Policy.Clock, value.Policy.Time, process ?? new RequiredProviderProcess(), NullLogger<AppProcessPolicySessions>.Instance, value.Raw.Owner.State, new(value._permissions));
+                value.Policy.Clock, value.Policy.Time, process ?? new RequiredProviderProcess(), NullLogger<AppProcessPolicySessions>.Instance,
+                value.Raw.Owner.State, new(value._permissions), hostLifetime);
             var identity = new RuntimeAppProcessIdentity(123, "birth", new('a', 64), "test", Guid.NewGuid(), protocol.RuntimeInstanceId);
             var session = await value.Policies.OpenAsync(new(identity), value.Peer, default);
             value.Session = new(session.SessionId, identity.AppGenerationId, protocol.RuntimeInstanceId);

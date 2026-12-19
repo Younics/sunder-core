@@ -21,7 +21,10 @@ internal sealed partial class AppProcessPolicySessions
                 return !PredicatesSatisfied(loaded.Package.Version, loaded.Development, loaded.ManifestSha256,
                     loaded.RequiredProviders, loaded.OwnerOnlyContracts);
             })).ToArray();
-        if (unavailable.Length == 0) return;
+        // Shutdown clears the catalog before the last heartbeat. Check after
+        // reading providers so a sweep racing that clear cannot retire views
+        // that must reconnect to the replacement Runtime.
+        if (unavailable.Length == 0 || hostLifetime?.ApplicationStopping.IsCancellationRequested == true) return;
         foreach (var activation in unavailable)
         {
             var permit = activation.Permits[^1];
