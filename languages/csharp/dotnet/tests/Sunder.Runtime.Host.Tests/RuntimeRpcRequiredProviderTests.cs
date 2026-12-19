@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sunder.Package.Format;
@@ -6,6 +7,7 @@ using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Infrastructure.Storage;
 using Sunder.Runtime.Host.Services;
+using Sunder.Sdk.Rpc;
 using Xunit;
 using static Sunder.Runtime.Host.Tests.RuntimeRpcBrokerFixture;
 using static Sunder.Runtime.Host.Tests.RuntimeRpcTestPackages;
@@ -327,6 +329,38 @@ public sealed class RuntimeRpcRequiredProviderTests
         Assert.False(readiness.AppPredicatesSatisfied(CreateSession(), "1.0.0", true, null, [predicate]));
         Assert.False(readiness.AppPredicatesSatisfied(CreateSession(second), "1.0.0", true, null,
             [predicate with { Contract = predicate.Contract with { DescriptorSha256 = new('f', 64) } }]));
+    }
+
+    [Fact]
+    public async Task ShutdownWithAnEmptyCatalogDoesNotRequestRetirementOfReconnectingViews()
+    {
+        await using var host = WebApplication.CreateSlimBuilder().Build();
+        var process = new RequiredProviderProcess();
+        await using var fixture = await RetiringRpcFixture.CreateAsync(new TestHandler(), process, host.Lifetime);
+        var activation = Guid.NewGuid();
+        var permit = await fixture.PermitAsync(activation);
+        var caller = await fixture.OpenAsync(activation, permit);
+
+        // The last policy tick and heartbeat can both run after providers
+        // have drained but before the Runtime stops serving requests.
+        host.Lifetime.StopApplication();
+        await fixture.Raw.Owner.State.ClearActiveSessionAsync();
+        await fixture.Policies.EnforceAsync(default);
+        var status = await fixture.Policies.HeartbeatAsync(fixture.Session, fixture.Peer, default);
+        Assert.Empty(status.Retirements);
+        Assert.False(status.ShutdownRequired);
+        Assert.Single(status.LoadedPackages);
+        var failure = Assert.Throws<SunderRpcException>(() => fixture.Manager.GetRequired(caller.SessionId));
+        Assert.Equal("rpc.app-session.retired", failure.Error.Code);
+
+        // Requests from an explicit package change still require cleanup.
+        var pending = Assert.Single(fixture.Policies.RegisterRetirementStage("disable", fixture.Raw.Owner.State.ActiveSession));
+        Assert.Equal(activation, pending.AppActivationId);
+        Assert.Equal(pending, Assert.Single((await fixture.Policies.HeartbeatAsync(fixture.Session, fixture.Peer, default)).Retirements));
+
+        process.State = AppPolicyProcessState.ExitProven;
+        await fixture.Policies.EnforceAsync(default);
+        Assert.Empty(fixture.Policies.GetLoadedPackages());
     }
 
     [Theory]
