@@ -96,20 +96,25 @@ def select_reports(artifacts, origin, attempt):
     return selected
 
 
-def report_artifacts(manifest):
+def run_origin():
     repository = os.environ["GITHUB_REPOSITORY"]
     run_id = coordinates.number(os.environ["GITHUB_RUN_ID"])
-    attempt = int(coordinates.number(os.environ["GITHUB_RUN_ATTEMPT"]))
     path = f"repos/{repository}/actions/runs/{run_id}"
-
-    def github(endpoint, *options):
-        return coordinates.decode(read_retry.command(["gh", "api", *options, endpoint], "Core test artifact inventory"))
-
     run = github(path)
     coordinates.require(str(run["id"]) == run_id and run["repository"]["full_name"] == repository,
                         "Unexpected test report workflow run")
     origin = dict(id=run["id"], repository_id=run["repository"]["id"], head_repository_id=run["head_repository"]["id"],
                   head_sha=run["head_sha"], head_branch=run["head_branch"])
+    return path, origin
+
+
+def github(endpoint, *options):
+    return coordinates.decode(read_retry.command(["gh", "api", *options, endpoint], "Core test artifact inventory"))
+
+
+def report_artifacts(manifest):
+    path, origin = run_origin()
+    attempt = int(coordinates.number(os.environ["GITHUB_RUN_ATTEMPT"]))
     pages = github(path + "/artifacts?per_page=50", "--paginate", "--slurp")
     selected = select_reports((row for page in pages for row in page["artifacts"]), origin, attempt)
     coordinates.write_new(manifest, selected)

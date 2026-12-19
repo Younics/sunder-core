@@ -15,6 +15,45 @@ namespace Sunder.App.Tests;
 public sealed partial class PackagesWindowViewModelTests
 {
     [Fact]
+    public async Task UpdateAllShowsClosableReviewWhileThePreviewIsPending()
+    {
+        await HeadlessAppCollection.Session.Dispatch(async () =>
+        {
+            var owner = new Window();
+            owner.Show();
+            try
+            {
+                var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var plan = new TaskCompletionSource<RegistryPackageChangePreflight>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var dialog = new PackageCapabilityConsentWindow();
+                var review = dialog.ReviewUpdatesAsync(owner, token =>
+                {
+                    started.SetResult(token);
+                    return plan.Task; // Simulate a delayed response that doesn't honor cancellation.
+                }, default);
+                var previewToken = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                dialog.UpdateLayout();
+                Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
+                    text => text.IsEffectivelyVisible && text.Text == "Update All");
+                Assert.True(dialog.FindControl<ProgressBar>("PreparationProgress")!.IsEffectivelyVisible);
+                Assert.False(dialog.FindControl<Button>("ApproveButton")!.IsEffectivelyVisible);
+                var close = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button =>
+                    button.IsEffectivelyVisible && (button.Classes.Contains("close-button") || Equals(ToolTip.GetTip(button), "Close")));
+                ManagementWindowAssert.Click(dialog, close);
+                Assert.False(await review.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.True(previewToken.IsCancellationRequested);
+
+                plan.SetResult(RegistryPackageChangePreflight.Create(new(true, [], [], [], [], []), []));
+                await new ShellUiWorkScheduler().RunBelowInputPriorityAsync(_ => Task.CompletedTask, default);
+                Assert.False(dialog.IsVisible);
+                Assert.Null(dialog.DataContext);
+            }
+            finally { owner.Close(); }
+            return true;
+        }, default);
+    }
+
+    [Fact]
     public async Task BoundTechnicalTabKeepsTheReviewedReleaseAcrossRefreshAndCancelledInstall()
     {
         await HeadlessAppCollection.Session.Dispatch(async () =>

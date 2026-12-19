@@ -30,6 +30,12 @@ public sealed partial class RegistryPackageInstallService : IDisposable
     private readonly Func<Exception, Task>? _notifyFailure;
     private readonly RuntimeEventSubscriptionService? _events;
 
+    internal Func<Func<CancellationToken, Task<RegistryPackageChangePreflight>>, CancellationToken, Task<bool>>? UpdateAllConfirmation
+    {
+        private get;
+        init;
+    }
+
     public RegistryPackageInstallService(
         Func<RegistryPackageChangePreflight, CancellationToken, Task<bool>>? confirmationPrompt = null,
         BackgroundTaskQueueService? backgroundTasks = null,
@@ -73,8 +79,8 @@ public sealed partial class RegistryPackageInstallService : IDisposable
             (preview, ready, cancellation) => client.InstallRegistryPackageAsync(new(batch.RegistryOrigin, packageId, version,
                 selectedTag, VersionRange: change.VersionRange, IncludePrerelease: batch.IncludePrerelease, AllowDowngrade: allowDowngrade, Reinstall: reinstall,
                 CapabilityConsents: preview.Plan.RequiredCapabilityConsents, ExpectedResolutionFingerprint: preview.Plan.ResolutionFingerprint)
-             { RuntimePrerequisiteExpectation = ready, ReviewDependents = batch.ReviewDependents }, cancellation), token,
-             reinstall ? null : new HashSet<string>(StringComparer.Ordinal) { packageId }, batch.ReviewDependents, ValidateDisplayed, features.Queued);
+              { ProgressId = preview.ProgressId, RuntimePrerequisiteExpectation = ready, ReviewDependents = batch.ReviewDependents }, cancellation), token,
+              reinstall ? null : new HashSet<string>(StringComparer.Ordinal) { packageId }, batch.ReviewDependents, ValidateDisplayed, features.Queued);
     }
 
     internal async Task<PreparedRegistryPackageInstallation?> PrepareBatchAsync(IReadOnlyList<SunderStackPackageRequirement> packages,
@@ -90,9 +96,10 @@ public sealed partial class RegistryPackageInstallService : IDisposable
                 throw new InvalidOperationException("The Stack package plan changed. Refresh and review it before installation.");
             return preview;
         },
-            (preview, ready, cancellation) => client.ApplyRegistryPackagePlanAsync(request with
-            {
-                CapabilityConsents = preview.Plan.RequiredCapabilityConsents,
+             (preview, ready, cancellation) => client.ApplyRegistryPackagePlanAsync(request with
+             {
+                 ProgressId = preview.ProgressId,
+                 CapabilityConsents = preview.Plan.RequiredCapabilityConsents,
                 ExpectedResolutionFingerprint = preview.Plan.ResolutionFingerprint,
                 RuntimePrerequisiteExpectation = ready,
              }, cancellation), token, request.Packages.Select(change => change.PackageId).ToHashSet(StringComparer.Ordinal), queued, expectQueueReview: queued);
@@ -100,6 +107,27 @@ public sealed partial class RegistryPackageInstallService : IDisposable
 
     internal async Task<PreparedRegistryPackageInstallation?> PrepareUpdateAsync(string? packageId, IRuntimeRegistryPackageClient client, CancellationToken token,
         string? selectedVersion = null)
+    {
+        if (packageId is not null || UpdateAllConfirmation is null)
+        {
+            var review = await ReadUpdateReviewAsync(packageId, client, token, selectedVersion).ConfigureAwait(false);
+            return await ConfirmAsync(review, token).ConfigureAwait(false);
+        }
+
+        InstallationReview? loaded = null;
+        if (!await UpdateAllConfirmation(LoadReviewAsync, token).WaitAsync(token).ConfigureAwait(false)) return null;
+        token.ThrowIfCancellationRequested();
+        return loaded?.Installation ?? throw new InvalidOperationException("The update plan must be loaded before it can be approved.");
+
+        async Task<RegistryPackageChangePreflight> LoadReviewAsync(CancellationToken cancellationToken)
+        {
+            loaded = await ReadUpdateReviewAsync(null, client, cancellationToken, selectedVersion).ConfigureAwait(false);
+            return loaded.Preflight;
+        }
+    }
+
+    private async Task<InstallationReview> ReadUpdateReviewAsync(string? packageId, IRuntimeRegistryPackageClient client,
+        CancellationToken token, string? selectedVersion)
     {
         // Keep one backend update transaction, including multi-origin/package batches.
         var features = await ReviewFeaturesAsync(client, token).ConfigureAwait(false);
@@ -110,7 +138,7 @@ public sealed partial class RegistryPackageInstallService : IDisposable
             {
                 ReviewedRoots = review.Plan.QueueReview!.Packages.Where(item => item.Requested).Select(item => item.PackageId).ToArray(),
             };
-        return await PrepareAsync(client, async (approved, cancellation) =>
+        return await ReadReviewAsync(client, async (approved, cancellation) =>
         {
             var result = await client.UpdateRegistryPackagesAsync(SelectReviewedRoots(approved), cancellation).ConfigureAwait(false);
             RequireSuccessfulPreview(result);
@@ -140,7 +168,7 @@ public sealed partial class RegistryPackageInstallService : IDisposable
             if (selectedVersion is not null && !preview.Plan.Items.Any(item => item.PackageId == packageId
                 && item.Version == selectedVersion && item.ActionKind == RegistryPackageActionKinds.PackageUpdate))
                 throw new InvalidOperationException($"The update to {packageId} {selectedVersion} is no longer available as shown. Refresh and review it again.");
-        }, expectQueueReview: features.Queued, events: _events);
+        }, expectQueueReview: features.Queued);
     }
 
     private static async Task<(bool Reviewed, bool Queued)> ReviewFeaturesAsync(IRuntimeRegistryPackageClient client, CancellationToken token)
@@ -177,6 +205,7 @@ public sealed partial class RegistryPackageInstallService : IDisposable
             return new(FromPreview(result) with { ResolutionFingerprint = result.PlanExpectations[0].ExpectedResolutionFingerprint }, runtimes, result.PlanExpectations);
         }, (preview, ready, cancellation) => client.AdoptRegistryPackageSourceAsync(request with
         {
+            ProgressId = preview.ProgressId,
             DryRun = false, Confirm = true,
             CapabilityConsents = preview.Plan.RequiredCapabilityConsents,
             ExpectedResolutionFingerprint = preview.ExpectedPlans[0].ExpectedResolutionFingerprint,
@@ -188,8 +217,18 @@ public sealed partial class RegistryPackageInstallService : IDisposable
         Func<RegistryInstallationPreview?, CancellationToken, Task<RegistryInstallationPreview>> preview,
         Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
         CancellationToken token, IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false,
-        Action<RegistryInstallationPreview>? validateSelection = null, bool expectQueueReview = false,
-        RuntimeEventSubscriptionService? events = null)
+        Action<RegistryInstallationPreview>? validateSelection = null, bool expectQueueReview = false)
+    {
+        var review = await ReadReviewAsync(client, preview, apply, token, requestedPackages, requireReviewedPlan,
+            validateSelection, expectQueueReview).ConfigureAwait(false);
+        return await ConfirmAsync(review, token).ConfigureAwait(false);
+    }
+
+    private async Task<InstallationReview> ReadReviewAsync(IRuntimeRegistryPackageClient client,
+        Func<RegistryInstallationPreview?, CancellationToken, Task<RegistryInstallationPreview>> preview,
+        Func<RegistryInstallationPreview, RuntimePackageRuntimePrerequisiteExpectation, CancellationToken, Task<RuntimeRegistryPackageChangeResult>> apply,
+        CancellationToken token, IReadOnlySet<string>? requestedPackages = null, bool requireReviewedPlan = false,
+        Action<RegistryInstallationPreview>? validateSelection = null, bool expectQueueReview = false)
     {
         var selected = await preview(null, token).ConfigureAwait(false);
         ValidateRuntimePreview(selected.Runtimes);
@@ -198,12 +237,19 @@ public sealed partial class RegistryPackageInstallService : IDisposable
         validateSelection?.Invoke(selected);
         var review = await RegistryPackageChangePreflight.CreateAsync(selected.ConfirmationPlan ?? selected.Plan, client, token, selected.ExpectedPlans,
             selected.Runtimes).ConfigureAwait(false);
-        if (_confirmation is null) throw new InvalidOperationException("Package confirmation is unavailable. Open Packages to review the installation.");
-        if (!await _confirmation(review, token).WaitAsync(token).ConfigureAwait(false)) return null;
-        token.ThrowIfCancellationRequested();
-        return new(client, selected, preview, apply, requestedPackages, requireReviewedPlan,
-            selected.Plan.QueueReview is null ? validateSelection : null, events);
+        return new(review, new(client, selected, preview, apply, requestedPackages, requireReviewedPlan,
+            selected.Plan.QueueReview is null ? validateSelection : null, _events));
     }
+
+    private async Task<PreparedRegistryPackageInstallation?> ConfirmAsync(InstallationReview review, CancellationToken token)
+    {
+        if (_confirmation is null) throw new InvalidOperationException("Package confirmation is unavailable. Open Packages to review the installation.");
+        if (!await _confirmation(review.Preflight, token).WaitAsync(token).ConfigureAwait(false)) return null;
+        token.ThrowIfCancellationRequested();
+        return review.Installation;
+    }
+
+    private sealed record InstallationReview(RegistryPackageChangePreflight Preflight, PreparedRegistryPackageInstallation Installation);
 
     private static async Task<RegistryInstallationPreview> PreviewBatchAsync(IRuntimeRegistryPackageClient client,
         RuntimeRegistryPackageBatchRequest request, CancellationToken token)

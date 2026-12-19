@@ -67,16 +67,16 @@ internal sealed class PreparedRegistryPackageInstallation(
     public Task InstallRuntimesAsync(BackgroundTaskContext context)
         => _runtimes.InstallRuntimesAsync(client, async token => (await RefreshAsync(token).ConfigureAwait(false)).Runtimes, context);
 
-    public async Task<RuntimeRegistryPackageChangeResult> ApplyAsync(BackgroundTaskContext context)
+    public async Task<RuntimeRegistryPackageChangeResult> ApplyAsync(BackgroundTaskContext context, Action<RuntimePackageDownloadProgress?> report)
     {
-        context.ReportIndeterminate("Rechecking the approved package changes…");
         for (var attempt = 0; ; attempt++)
         {
+            report(null);
             var current = await RefreshAsync(context.CancellationToken).ConfigureAwait(false);
             _runtimes.Validate(current.Runtimes, requireReady: true);
             context.ReportIndeterminate(current.Plan.Items.Any(item => item.ActionKind != RegistryPackageActionKinds.Keep)
                 ? "Applying the approved package changes…" : "Checking installed packages…");
-            var result = await ApplyWithProgressAsync(current, context).ConfigureAwait(false);
+            var result = await ApplyWithProgressAsync(current, context.CancellationToken, report).ConfigureAwait(false);
             if (result.Success) return result;
             // Only an explicit pre-commit rejection can be retried, never an uncertain delivery.
             if (attempt != 0 || approved.Plan.QueueReview is null || result.ErrorCode != RuntimeRegistryErrorCode.StalePlan
@@ -86,28 +86,29 @@ internal sealed class PreparedRegistryPackageInstallation(
     }
 
     private async Task<RuntimeRegistryPackageChangeResult> ApplyWithProgressAsync(
-        RegistryInstallationPreview current, BackgroundTaskContext context)
+        RegistryInstallationPreview current, CancellationToken cancellationToken, Action<RuntimePackageDownloadProgress?> report)
     {
         var id = events is null ? Guid.Empty : Guid.NewGuid();
+        var gate = new object();
+        var finished = false;
         void Report(RuntimePackageDownloadProgress progress)
         {
-            if (progress.ProgressId != id || progress.TotalBytes <= 0) return;
-            if (progress.PreparedPackages == progress.TotalPackages)
-                context.ReportIndeterminate($"Installing {progress.TotalPackages} package(s)…");
-            else
-                context.ReportProgress(Math.Clamp(100d * progress.ReceivedBytes / progress.TotalBytes, 0, 100),
-                    $"Downloaded {progress.ReceivedBytes / 1e6:F1} of {progress.TotalBytes / 1e6:F1} MB · "
-                    + $"{progress.PreparedPackages} of {progress.TotalPackages} packages ready");
+            if (progress.ProgressId != id) return;
+            lock (gate)
+            {
+                if (!finished) report(progress);
+            }
         }
         if (events is not null) events.DownloadProgress += Report;
         try
         {
             return await apply(current with { ProgressId = id }, new(current.Runtimes.SourceFingerprint, current.Runtimes.Rid),
-                context.CancellationToken).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             if (events is not null) events.DownloadProgress -= Report;
+            lock (gate) finished = true;
         }
     }
 }

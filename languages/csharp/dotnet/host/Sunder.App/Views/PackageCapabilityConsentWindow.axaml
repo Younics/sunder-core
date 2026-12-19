@@ -30,7 +30,12 @@
       </controls:WindowTitleBar.CenterContent>
     </controls:WindowTitleBar>
 
-    <ScrollViewer Grid.Row="1"
+    <StackPanel x:Name="PreparingReview" Grid.Row="1" IsVisible="False" Margin="20,16" Spacing="12">
+      <TextBlock x:Name="PreparationStatus" Classes="page-title" Text="Checking for updates…" TextWrapping="Wrap" />
+      <ProgressBar x:Name="PreparationProgress" IsIndeterminate="True" Height="4" />
+    </StackPanel>
+
+    <ScrollViewer x:Name="ReviewContent" Grid.Row="1"
                   Margin="20,12,20,8"
                   HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="14">
@@ -168,7 +173,7 @@
     <Border Grid.Row="2" Classes="window-footer">
       <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="4">
         <Button Classes="secondary-action" Content="Cancel" Click="CancelButton_OnClick" />
-        <Button Classes="primary-action" Content="{Binding ApproveText}" Click="ApproveButton_OnClick" />
+        <Button x:Name="ApproveButton" Classes="primary-action" Content="{Binding ApproveText}" Click="ApproveButton_OnClick" />
       </WrapPanel>
     </Border>
   </Grid>

@@ -268,7 +268,19 @@ test("native packaging reserves its original run and retries reuse its verified 
   assert.doesNotMatch(jobs["publish-native"], /GITHUB_REF_NAME|GITHUB_REF:/u);
 });
 
-test("failed and cancelled execution retains diagnostics and selection-driven audits do not rebuild", () => {
+test("failed and cancelled execution retains diagnostics and selection-driven audits do not rebuild", async () => {
+  const retain = await owned(".github/actions/retain-test-report/action.yml");
+  assert.equal((retain.match(/uses: actions\/upload-artifact@[a-f0-9]{40}/gu) ?? []).length, 2);
+  assert.equal((retain.match(/if-no-files-found: error/gu) ?? []).length, 2);
+  assert.equal((retain.match(/retention-days: 14/gu) ?? []).length, 2);
+  assert.match(retain, /!cancelled\(\) && steps\.lookup\.outcome == 'success' && steps\.lookup\.outputs\.artifact_id == ''/u);
+  assert.match(retain, /!cancelled\(\) && steps\.retry\.outcome == 'failure'/u);
+  assert.equal((retain.match(/--allow-absent/gu) ?? []).length, 1);
+  assert.doesNotMatch(retain, /overwrite:|dotnet test|actions: write/u);
+  for (const job of ["components", "platform", "native-consumers", "package-consumers"]) {
+    assert.match(jobs[job], /actions: read/u);
+    assert.match(jobs[job], /uses: \.\/\.github\/actions\/retain-test-report\n +with:\n +name: sunder-.*'results' \|\| 'diagnostics'.*-attempt-/u);
+  }
   for (const [name, identity] of [["Retain process preflight diagnostics", "process_preflight"], ["Retain platform test results", "platform_tests"]]) {
     const block = workflowStep(jobs.platform, name);
     const condition = /\n\s+if: ([^\n]+)/u.exec(block)[1];
@@ -276,7 +288,7 @@ test("failed and cancelled execution retains diagnostics and selection-driven au
     for (const outcome of ["success", "failure", "cancelled", "skipped", ""]) {
       assert.equal(shouldRun(() => true, { [identity]: { outcome } }), ["success", "failure", "cancelled"].includes(outcome));
     }
-    assert.match(block, /if-no-files-found: error/u);
+    if (identity === "process_preflight") assert.match(block, /if-no-files-found: error/u);
   }
   for (const [job, name] of [["components", "Retain component reports"], ["package-consumers", "Retain consumer reports"]]) {
     assert.match(workflowStep(jobs[job], name), /if: always\(\)/u);

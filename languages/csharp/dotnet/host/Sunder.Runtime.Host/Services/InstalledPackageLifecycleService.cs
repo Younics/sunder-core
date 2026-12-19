@@ -748,17 +748,19 @@ internal sealed partial class InstalledPackageLifecycleService
     internal async Task<PackageOperationResult> CommitRegistryStageAsync(
         string stageId,
         Func<PackageAuthorityConfirmationPhase, CancellationToken, Task> authorityConfirmation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? durableCommitStarted = null)
     {
         ArgumentNullException.ThrowIfNull(authorityConfirmation);
-        return await CommitStageAsync(stageId, authorityConfirmation, cancellationToken);
+        return await CommitStageAsync(stageId, authorityConfirmation, cancellationToken, durableCommitStarted: durableCommitStarted);
     }
 
     private async Task<PackageOperationResult> CommitStageAsync(
         string stageId,
         Func<PackageAuthorityConfirmationPhase, CancellationToken, Task>? authorityConfirmation,
         CancellationToken cancellationToken,
-        bool waitingForApp = false)
+        bool waitingForApp = false,
+        Action? durableCommitStarted = null)
     {
         try
         {
@@ -770,7 +772,7 @@ internal sealed partial class InstalledPackageLifecycleService
                     await SweepStagesCoreAsync(_timeProvider.GetUtcNow());
                     if (_appPolicies is null || !_stages.TryGetValue(stageId, out var stage) || stage.Candidate is null
                         || _appPolicies.RegisterRetirementStage(stageId, stage.Candidate.Session).Count == 0)
-                        return await CommitStageCoreAsync(stageId, authorityConfirmation, operation.CancellationToken);
+                        return await CommitStageCoreAsync(stageId, authorityConfirmation, operation.CancellationToken, durableCommitStarted);
                     waitingForApp = true;
                     pending = stage;
                 }
@@ -800,7 +802,8 @@ internal sealed partial class InstalledPackageLifecycleService
     private async Task<PackageOperationResult> CommitStageCoreAsync(
         string stageId,
         Func<PackageAuthorityConfirmationPhase, CancellationToken, Task>? authorityConfirmation,
-        CancellationToken operationToken)
+        CancellationToken operationToken,
+        Action? durableCommitStarted = null)
     {
         if (!_stages.Remove(stageId, out var stage))
         {
@@ -909,7 +912,11 @@ internal sealed partial class InstalledPackageLifecycleService
                         stageId,
                         CancellationToken.None,
                         retainCutoverForPublication: true,
-                        durableCommitStarted: () => storeCommitAttempted = true,
+                        durableCommitStarted: () =>
+                        {
+                            storeCommitAttempted = true;
+                            durableCommitStarted?.Invoke();
+                        },
                         packagePolicyFenceHeld: true).ConfigureAwait(false);
                 }).ConfigureAwait(false);
             storeResult = storeCommit.OperationResult;

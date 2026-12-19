@@ -45,13 +45,15 @@ public sealed partial class RegistryPackageInstallService
         PackageInstallationCohort Enqueue(PreparedRegistryPackageInstallation approved)
         {
             revisedPlan = null;
+            var taskId = Guid.NewGuid();
             return PackageInstallationCohort.Enqueue(_queue, title, (metadata with { PackageIds = approved.PackageIds }).ToMetadata(),
                 approved.NeedsRuntimeInstallation ? context => RunPhaseAsync(context, approved.InstallRuntimesAsync) : null,
-                context => RunPhaseAsync(context, ApplyAsync), lifetime.Token, () => ValueTask.CompletedTask);
+                context => RunPhaseAsync(context, ApplyAsync), lifetime.Token, () => ValueTask.CompletedTask, packageTaskId: taskId);
 
             async Task ApplyAsync(BackgroundTaskContext context)
             {
-                var result = ToAppResult(await approved.ApplyAsync(context).ConfigureAwait(false));
+                var result = ToAppResult(await approved.ApplyAsync(context, progress => _queue.ReportRegistryProgress(taskId, progress))
+                    .ConfigureAwait(false));
                 if (applied is not null) await applied(context, result).ConfigureAwait(false);
                 else context.ReportProgress(100, result.Message);
             }

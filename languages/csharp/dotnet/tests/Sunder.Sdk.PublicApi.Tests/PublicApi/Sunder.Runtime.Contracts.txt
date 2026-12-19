@@ -2063,12 +2063,33 @@ type public enum Sunder.Runtime.Contracts.RuntimeOperationPhase : System.Int32, 
   field public const Sunder.Runtime.Contracts.RuntimeOperationPhase PackageOperation = 4
   field public const Sunder.Runtime.Contracts.RuntimeOperationPhase ShuttingDown = 5
   field public System.Int32 value__
+type public enum Sunder.Runtime.Contracts.RuntimePackageArtifactPhase : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Downloading = 0
+  field public const Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Ready = 2
+  field public const Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Verifying = 1
+  field public System.Int32 value__
+type public sealed class Sunder.Runtime.Contracts.RuntimePackageArtifactProgress : System.IEquatable<Sunder.Runtime.Contracts.RuntimePackageArtifactProgress>
+  method public .ctor(System.String PackageId, Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Phase, System.Int64 ReceivedBytes, System.Int64 TotalBytes)
+  property System.Int64 ReceivedBytes { public get; public init; }
+  property System.Int64 TotalBytes { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Phase { public get; public init; }
+  property System.String PackageId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimePackageArtifactProgress <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out Sunder.Runtime.Contracts.RuntimePackageArtifactPhase Phase, out System.Int64 ReceivedBytes, out System.Int64 TotalBytes)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? left, Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? left, Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimePackageDownloadProgress : System.IEquatable<Sunder.Runtime.Contracts.RuntimePackageDownloadProgress>
   method public .ctor(System.Guid ProgressId, System.Int64 ReceivedBytes, System.Int64 TotalBytes, System.Int32 PreparedPackages, System.Int32 TotalPackages)
+  property System.Boolean CommitStarted { public get; public init; }
   property System.Int32 PreparedPackages { public get; public init; }
   property System.Int32 TotalPackages { public get; public init; }
   property System.Int64 ReceivedBytes { public get; public init; }
   property System.Int64 TotalBytes { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimePackageArtifactProgress? Package { public get; public init; }
   property System.Guid ProgressId { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimePackageDownloadProgress <Clone>$()
   method public System.Void Deconstruct(out System.Guid ProgressId, out System.Int64 ReceivedBytes, out System.Int64 TotalBytes, out System.Int32 PreparedPackages, out System.Int32 TotalPackages)
@@ -2629,6 +2650,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageBatchReq
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent> CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageChangeRequest> Packages { public get; }
+  property System.Guid ProgressId { public get; public init; }
   property System.String? ExpectedResolutionFingerprint { public get; public init; }
   property System.String RegistryOrigin { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimeRegistryPackageBatchRequest <Clone>$()
@@ -2812,6 +2834,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistryPackageRequest 
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent>? CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageTargetRequest>? DesiredTargets { public get; public init; }
+  property System.Guid ProgressId { public get; public init; }
   property System.String? ExpectedResolutionFingerprint { public get; public init; }
   property System.String PackageId { public get; public init; }
   property System.String RegistryOrigin { public get; public init; }
@@ -2972,6 +2995,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeRegistrySourceAdoptionR
   property Sunder.Runtime.Contracts.RuntimePackageRuntimePrerequisiteExpectation? RuntimePrerequisiteExpectation { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.PackageCapabilityConsent>? CapabilityConsents { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeRegistryPackageTargetRequest>? DesiredTargets { public get; public init; }
+  property System.Guid ProgressId { public get; public init; }
   property System.String? ExpectedResolutionFingerprint { public get; public init; }
   property System.String PackageId { public get; public init; }
   property System.String RegistryOrigin { public get; public init; }

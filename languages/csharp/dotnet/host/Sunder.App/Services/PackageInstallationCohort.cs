@@ -9,7 +9,7 @@ internal sealed class PackageInstallationCohort
 {
     private readonly BackgroundTaskQueueService _queue;
     private readonly Guid? _runtimeId;
-    private readonly Guid _packageId = Guid.NewGuid();
+    private readonly Guid _packageId;
     private readonly object _gate = new();
     private readonly Dictionary<Guid, BackgroundTaskSnapshot> _terminal = [];
     private readonly Func<ValueTask> _release;
@@ -23,9 +23,11 @@ internal sealed class PackageInstallationCohort
     private bool _finishing;
 
     private PackageInstallationCohort(BackgroundTaskQueueService queue, bool hasRuntime,
-        Func<ValueTask> release, Func<Exception, Task>? notifyFailure, Func<Exception?>? resourceFailure)
+        Func<ValueTask> release, Func<Exception, Task>? notifyFailure, Func<Exception?>? resourceFailure,
+        Guid? packageTaskId)
     {
         _queue = queue;
+        _packageId = packageTaskId ?? Guid.NewGuid();
         _runtimeId = hasRuntime ? Guid.NewGuid() : null;
         _release = release;
         _notifyFailure = notifyFailure;
@@ -42,10 +44,10 @@ internal sealed class PackageInstallationCohort
         Func<BackgroundTaskContext, Task> installPackage,
         CancellationToken ownerToken, Func<ValueTask> release,
         Func<Exception, Task>? notifyFailure = null, Func<Exception?>? resourceFailure = null,
-        BackgroundTaskIndicator indicator = BackgroundTaskIndicator.Packages)
+        BackgroundTaskIndicator indicator = BackgroundTaskIndicator.Packages, Guid? packageTaskId = null)
     {
         ownerToken.ThrowIfCancellationRequested();
-        var cohort = new PackageInstallationCohort(queue, installRuntime is not null, release, notifyFailure, resourceFailure);
+        var cohort = new PackageInstallationCohort(queue, installRuntime is not null, release, notifyFailure, resourceFailure, packageTaskId);
         var installationId = Guid.NewGuid().ToString("N");
         var requests = new List<QueuedBackgroundTask>();
         if (installRuntime is not null)

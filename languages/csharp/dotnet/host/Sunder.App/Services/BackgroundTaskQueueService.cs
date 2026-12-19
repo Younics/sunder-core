@@ -1,3 +1,4 @@
+using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Abstractions;
 
 namespace Sunder.App.Services;
@@ -81,6 +82,37 @@ public sealed class BackgroundTaskQueueService : IBackgroundTaskQueue, IDisposab
         {
             return _processes.FirstOrDefault(process => process.TaskId == taskId)?.ToSnapshot();
         }
+    }
+
+    internal (RuntimePackageDownloadProgress? Batch, RuntimePackageArtifactProgress? Package) ReadRegistryProgress(Guid taskId, string packageId)
+    {
+        lock (_syncRoot)
+        {
+            return _processes.FirstOrDefault(process => process.TaskId == taskId)?.ReadRegistryProgress(packageId) ?? default;
+        }
+    }
+
+    internal void ReportRegistryProgress(Guid taskId, RuntimePackageDownloadProgress? progress)
+    {
+        BackgroundTaskSnapshot snapshot;
+        lock (_syncRoot)
+        {
+            var item = _processes.FirstOrDefault(process => process.TaskId == taskId);
+            if (item is not { State: BackgroundTaskState.Running }) return;
+            item.SetRegistryProgress(progress);
+            if (progress is null)
+                item.Update("Rechecking the approved package changes…", null, updateProgress: true);
+            else if (progress.CommitStarted)
+                item.Update("Finishing package changes…", null, updateProgress: true);
+            else if (progress.PreparedPackages == progress.TotalPackages)
+                item.Update($"Installing {progress.TotalPackages} package(s)…", null, updateProgress: true);
+            else if (progress.TotalBytes > 0)
+                item.Update($"Downloaded {progress.ReceivedBytes / 1e6:F1} of {progress.TotalBytes / 1e6:F1} MB · "
+                    + $"{progress.PreparedPackages} of {progress.TotalPackages} packages ready",
+                    100d * progress.ReceivedBytes / progress.TotalBytes, updateProgress: true);
+            snapshot = item.ToSnapshot();
+        }
+        Publish(snapshot);
     }
 
     public bool Cancel(Guid taskId)
@@ -311,7 +343,7 @@ public sealed class BackgroundTaskQueueService : IBackgroundTaskQueue, IDisposab
                 return false;
             }
 
-            if (!force && !item.Request.CanCancel)
+            if (!force && !item.CanCancel)
             {
                 return false;
             }

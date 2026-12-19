@@ -118,6 +118,20 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
+    public void WorkerTransport_GrowingFramePreservesPrefixAndEnforcesExactByteLimit()
+    {
+        var limits = WorkerTransportLimits.Create(RuntimeResourcePolicies.CustomMinimums, maximumHeaderBytes: 8192);
+        var value = Enumerable.Range(0, 64).Select(i => new string((char)('a' + i % 26), 920)).ToArray();
+        var message = new { type = "host.result", value };
+        var expected = JsonSerializer.SerializeToUtf8Bytes(message, WorkerJson.Options);
+        var exact = limits with { MaximumFrameBytes = expected.Length };
+        Assert.Equal(expected, SunderWorkerProtocol.SerializeFrameBody(message, exact));
+        var error = Assert.Throws<WorkerTransportResourceException>(() =>
+            SunderWorkerProtocol.SerializeFrameBody(message, limits with { MaximumFrameBytes = expected.Length - 1 }));
+        Assert.Equal(WorkerTransportFailureKind.FrameBytes, error.Kind);
+    }
+
+    [Fact]
     public async Task WorkerTransport_EnforcesNegotiatedValueNodeAndObjectMemberLimits()
     {
         var limits = WorkerTransportLimits.Create(RuntimeResourcePolicies.CustomMinimums, maximumHeaderBytes: 8192);

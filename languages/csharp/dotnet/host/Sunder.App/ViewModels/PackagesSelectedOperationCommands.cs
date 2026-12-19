@@ -113,7 +113,7 @@ internal sealed class PackagesSelectedOperationCommands(
         if (operationState.CancelActiveOperationForPackage(packageId))
         {
             refreshPackageOperationState();
-            setStatusText($"Cancelling package operation for {packageId}...");
+            setStatusText("Cancelling package changes…");
         }
     }
 }

@@ -86,7 +86,12 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                 request.AllowDowngrade,
                 request.Reinstall,
                 request.CapabilityConsents,
-                request.ExpectedResolutionFingerprint) { RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation, ReviewDependents = request.ReviewDependents },
+                request.ExpectedResolutionFingerprint)
+            {
+                ProgressId = request.ProgressId,
+                RuntimePrerequisiteExpectation = request.RuntimePrerequisiteExpectation,
+                ReviewDependents = request.ReviewDependents,
+            },
             cancellationToken);
 
     public async Task<RuntimeRegistryPackageChangeResult> UpdateAsync(
@@ -390,7 +395,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             [new PackageExecutionRequest(batch, adoptedPackageIds, NoPrereleasePolicyOverrides)],
             request.DryRun,
             request.CapabilityConsents,
-            cancellationToken);
+            cancellationToken,
+            progressId: request.ProgressId);
         if (!result.Success)
         {
             return result;
@@ -410,7 +416,8 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             [new PackageExecutionRequest(request, NoSourceAdoptions, NoPrereleasePolicyOverrides)],
             dryRun: false,
             providedCapabilityConsents: request.CapabilityConsents,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken,
+            progressId: request.ProgressId);
 
     private async Task<RuntimeRegistryPackageChangeResult> ExecuteAtomicAsync(
         IReadOnlyList<PackageExecutionRequest> executions,
@@ -767,7 +774,9 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             var commit = await installedPackages.CommitRegistryStageAsync(
                 stageId,
                 (_, token) => ReconfirmResolutionAuthorityAsync(resolved, token),
-                cancellationToken);
+                cancellationToken,
+                durableCommitStarted: progressId == Guid.Empty || events is null ? null : () =>
+                    events.PublishDownloadProgress(new(progressId, 0, 0, acquisitions.Count, acquisitions.Count) { CommitStarted = true }));
             stageId = null;
             logger.LogInformation("Registry commit took {ElapsedMs} ms; total transaction {TotalMs} ms",
                 Stopwatch.GetElapsedTime(commitStarted).TotalMilliseconds, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
