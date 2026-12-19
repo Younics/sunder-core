@@ -161,6 +161,17 @@ public sealed class RuntimeHostStartupIntegrationTests
             var handshake = await client.GetHandshakeAsync(timeout.Token);
 
             Assert.Equal(expectedIdentity, handshake.DeploymentIdentity);
+            Assert.NotNull(await manager.CheckSupervisorPermissionAsync("Accessibility", timeout.Token));
+            Assert.Null(await manager.CheckSupervisorPermissionAsync("AppManagement", timeout.Token));
+            using var probe = new RuntimeHealthProbe(new RuntimeConnectionState(runtimeUrl, _ => connection));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => probe.CheckSupervisorPermissionAsync(
+                runtimeUrl, HostDeploymentIdentity.FromSha256(new string('0', 64)), "Accessibility", timeout.Token));
+            var reads = 0;
+            var replaced = connection with { AppManagedSupervisorInstanceId = Guid.NewGuid() };
+            var rotating = new RuntimeConnectionState(runtimeUrl, _ => ++reads > 2 ? replaced : connection);
+            using var stale = new RuntimeHealthProbe(rotating);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => stale.CheckSupervisorPermissionAsync(
+                runtimeUrl, expectedIdentity, "Accessibility", timeout.Token));
             using var gateway = new RuntimeClientTransport(() => connection);
             using var direct = new AppRuntimeProcessTransport(gateway);
             var directHandshake = await direct.HandshakeAsync(timeout.Token);

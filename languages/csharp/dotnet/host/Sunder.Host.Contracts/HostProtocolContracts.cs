@@ -17,7 +17,11 @@ public static class HostProtocolFeatures
     public const string DurableOperationsV1 = "durable-operations.v1";
     public const string RuntimeStartupDiagnosticsV1 = "runtime-startup-diagnostics.v1";
     public const string AppManagedQuitV1 = "app-managed-quit.v1";
+    public const string PermissionChecksV1 = "permission-checks.v1";
 }
+
+public sealed record HostPermissionCheck(Guid SupervisorInstanceId, string? DeploymentIdentity,
+    string Permission, bool? Granted);
 
 public static class HostDeploymentIdentity
 {

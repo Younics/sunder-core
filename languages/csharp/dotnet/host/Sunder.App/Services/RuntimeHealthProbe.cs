@@ -76,6 +76,25 @@ internal sealed class RuntimeHealthProbe : IDisposable
     public async Task<bool> IsRuntimeHealthyAsync(Uri runtimeUrl, CancellationToken cancellationToken)
         => await CanConnectAsync(runtimeUrl, cancellationToken);
 
+    internal async Task<bool?> CheckSupervisorPermissionAsync(Uri runtimeUrl, string expectedDeployment,
+        string permission, CancellationToken token)
+    {
+        var connection = _connectionState.GetConnectionInfo();
+        if (!runtimeUrl.IsLoopback || connection?.AppManagedSupervisorInstanceId is not { } instance || instance == Guid.Empty
+            || !connection.Matches(runtimeUrl) || connection.IpcEndpoint is not null)
+            throw new InvalidOperationException("The local Supervisor is unavailable.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        using var client = new HostManagementClient(() => connection);
+        var host = await client.GetHandshakeAsync(deadline.Token).ConfigureAwait(false);
+        if (host.SupervisorInstanceId != instance || host.DeploymentIdentity != expectedDeployment)
+            throw new InvalidOperationException("The active Supervisor deployment changed.");
+        var result = await client.CheckPermissionAsync(host, permission, deadline.Token).ConfigureAwait(false);
+        if (_connectionState.GetConnectionInfo() != connection)
+            throw new InvalidOperationException("The active Supervisor changed during the permission check.");
+        return result.Granted;
+    }
+
     internal async Task<HostRuntimeStatus?> TryGetHostStatusAsync(
         Uri runtimeUrl,
         CancellationToken cancellationToken)

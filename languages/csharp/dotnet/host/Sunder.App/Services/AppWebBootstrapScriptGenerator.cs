@@ -10,7 +10,8 @@ internal static class AppWebBootstrapScriptGenerator
         int protocolVersion,
         string expectedOrigin,
         string sessionNonce,
-        RuntimeClientResourceLimits resourceProfile)
+        RuntimeClientResourceLimits resourceProfile,
+        bool systemPermissions = false)
     {
         var protocol = JsonSerializer.Serialize(protocolName);
         var nonce = JsonSerializer.Serialize(sessionNonce);
@@ -50,9 +51,33 @@ internal static class AppWebBootstrapScriptGenerator
               if (window[marker] === true && window.sunder?.protocol === protocol && window.sunder?.version === version && typeof window.__sunderReceive === 'function') return window.sunder.signal.aborted === false;
               if (Object.prototype.hasOwnProperty.call(window, 'sunder')) return false;
               const lifetime = new AbortController();
+              const permissionsEnabled = {{{(systemPermissions ? "true" : "false")}}};
               let retired = false;
               let sequence = 0;
               const pending = new Map();
+              let permissionInput = null;
+              const onInput = event => {
+                if (event.isTrusted) permissionInput = event.repeat || event.key === 'Escape' ? null : performance.now();
+              };
+              const clearInput = () => {
+                permissionInput = null;
+                for (const call of pending.values()) call.input = null;
+              };
+              if (permissionsEnabled) {
+                window.addEventListener('pointerdown', onInput, true);
+                window.addEventListener('keydown', onInput, true);
+                window.addEventListener('blur', clearInput);
+                // The native side consumes input from this pending call in this
+                // document. No bridge payload field can assert user interaction.
+                Object.defineProperty(window, '__sunderTakePermissionInput', { value(documentNonce, requestId) {
+                  if (retired || documentNonce !== nonce) return false;
+                  const call = pending.get(requestId);
+                  if (call?.input == null) return false;
+                  const timestamp = call.input;
+                  call.input = null;
+                  return performance.now() - timestamp <= 5000 && document.hasFocus() && !document.hidden;
+                }});
+              }
               let queuedEventBytes = 0;
               const freezeJson = (value) => {
                 if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -143,6 +168,10 @@ internal static class AppWebBootstrapScriptGenerator
                 let reject = () => {};
                 const promise = stream ? null : new Promise((ok, fail) => { resolve = ok; reject = fail; });
                 const state = { requestId, resolve, reject, stream, queue: [], waiters: [], done: false, error: null, signal, dispatched: false, cancelSent: false, timer: null };
+                if (permissionsEnabled && (method === 'permissions.request' || method === 'permissions.settings')) {
+                  state.input = permissionInput;
+                  permissionInput = null;
+                }
                 const notifyCancel = () => {
                   if (state.done || state.cancelSent || !state.dispatched) return;
                   state.cancelSent = true;
@@ -202,6 +231,12 @@ internal static class AppWebBootstrapScriptGenerator
                 if (retired) return;
                 retired = true;
                 window.removeEventListener('pagehide', pageHidden);
+                if (permissionsEnabled) {
+                  window.removeEventListener('pointerdown', onInput, true);
+                  window.removeEventListener('keydown', onInput, true);
+                  window.removeEventListener('blur', clearInput);
+                  clearInput();
+                }
                 for (const state of [...pending.values()]) {
                   if (notifyNative) state.notifyCancel();
                   finish(state, failure('unavailable', 'rpc.bridge.retired', 'The browser bridge document has retired.', state.dispatched ? 'possibly-dispatched' : 'not-dispatched', state.dispatched ? 'unsafe' : 'safe'));
@@ -298,6 +333,12 @@ internal static class AppWebBootstrapScriptGenerator
                 signal: lifetime.signal,
                 resourceProfile,
                 rpc,
+                ...(permissionsEnabled ? { systemPermissions: Object.freeze({
+                  check: (target, options) => send('permissions.check', target, options, false),
+                  request: (targets, options) => send('permissions.request',
+                    { targets, afterAccessDenied: options?.afterAccessDenied ?? false }, options, false),
+                  openSettings: (target, options) => send('permissions.settings', target, options, false)
+                }) } : {}),
                 openExternal: (url, options) => send('host.openExternal', { url }, options, false),
                 getNavigationState: (options) => send('navigation.getState', {}, options, false),
                 navigate: (route, options) => send('navigation.navigate', { route }, options, false)

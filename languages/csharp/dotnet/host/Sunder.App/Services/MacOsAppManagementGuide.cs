@@ -1,25 +1,7 @@
 namespace Sunder.App.Services;
 
-internal sealed class MacOsAppManagementGuide(Func<string?> getVerifiedBundle, string stateRoot)
+internal sealed class MacOsAppManagementGuide(Func<string?> getVerifiedBundle)
 {
-    internal static readonly Uri SettingsUri =
-        new("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AppBundles");
-
-    // macOS has no public, non-prompting App Management preflight for another
-    // process. This records only the user's choice about the guide. Never use
-    // it to authorize an operation or infer the result of a drop.
-    private readonly string _acknowledgement =
-        Path.Combine(stateRoot, $"{MacOsSupervisorBundle.Identifier}.app-management-guide");
-
-    internal bool ShouldOffer => !File.Exists(_acknowledgement);
-
-    internal void Acknowledge()
-    {
-        AppLocalState.EnsureInitialized(stateRoot);
-        if (ShouldOffer)
-            File.Open(_acknowledgement, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
-    }
-
     internal async Task<string> VerifyBundleAsync(CancellationToken token)
     {
         var path = await Task.Run(getVerifiedBundle, token).ConfigureAwait(false);

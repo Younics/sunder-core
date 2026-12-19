@@ -71,6 +71,7 @@ public sealed class HostSupervisorProcessIntegrationTests
             Assert.Equal(deploymentIdentity, hostHandshake.DeploymentIdentity);
             Assert.Null(connection.AppManagedSupervisorInstanceId);
             Assert.DoesNotContain(HostProtocolFeatures.AppManagedQuitV1, hostHandshake.SupportedFeatures);
+            Assert.DoesNotContain(HostProtocolFeatures.PermissionChecksV1, hostHandshake.SupportedFeatures);
             using (var appQuit = await authenticated.PostAsync($"api/host/v1/app-quit/{hostHandshake.SupervisorInstanceId:D}", null, timeout.Token))
                 Assert.Equal(HttpStatusCode.NotFound, appQuit.StatusCode);
             var repeatedHandshake = await authenticated.GetFromJsonAsync<HostHandshakeResponse>(
@@ -226,6 +227,31 @@ public sealed class HostSupervisorProcessIntegrationTests
         Assert.NotNull(handshake);
         Assert.Contains(HostProtocolFeatures.AppManagedQuitV1, handshake.SupportedFeatures);
         Assert.Equal(handshake.SupervisorInstanceId, connection.AppManagedSupervisorInstanceId);
+        var supportsChecks = OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
+        Assert.Equal(supportsChecks, handshake.SupportedFeatures.Contains(HostProtocolFeatures.PermissionChecksV1));
+        if (supportsChecks && !manuallyStopped)
+        {
+            var route = $"api/host/v1/permissions/{handshake.SupervisorInstanceId:D}/";
+            using var anonymous = new HttpClient { BaseAddress = connection.RuntimeUrl };
+            using var denied = await anonymous.GetAsync(route + "Accessibility", timeout.Token);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            using var wrong = await client.GetAsync($"api/host/v1/permissions/{Guid.NewGuid():D}/Accessibility", timeout.Token);
+            Assert.Equal(HttpStatusCode.Conflict, wrong.StatusCode);
+            using var unknown = await client.GetAsync(route + "Other", timeout.Token);
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            var permissions = OperatingSystem.IsMacOS()
+                ? new[] { "Accessibility", "InputMonitoring", "ScreenRecording", "AppManagement" }
+                : new[] { "Camera", "Microphone" };
+            foreach (var permission in permissions)
+            {
+                var result = await client.GetFromJsonAsync<HostPermissionCheck>(route + permission, timeout.Token);
+                Assert.NotNull(result);
+                Assert.Equal(handshake.SupervisorInstanceId, result.SupervisorInstanceId);
+                Assert.Equal(identity, result.DeploymentIdentity);
+                Assert.Equal(permission, result.Permission);
+                if (OperatingSystem.IsMacOS()) Assert.Equal(permission != "AppManagement", result.Granted.HasValue);
+            }
+        }
         using (var stale = await client.PostAsync($"api/host/v1/app-quit/{Guid.NewGuid():D}", null, timeout.Token))
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         var ready = await WaitForHostStateAsync(client, HostRuntimeState.Ready, host, timeout.Token);

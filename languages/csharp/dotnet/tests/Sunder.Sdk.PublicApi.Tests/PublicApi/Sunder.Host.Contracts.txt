@@ -75,6 +75,20 @@ type public enum Sunder.Host.Contracts.HostOperationState : System.Int32, System
   field public const Sunder.Host.Contracts.HostOperationState Running = 1
   field public const Sunder.Host.Contracts.HostOperationState Succeeded = 2
   field public System.Int32 value__
+type public sealed class Sunder.Host.Contracts.HostPermissionCheck : System.IEquatable<Sunder.Host.Contracts.HostPermissionCheck>
+  method public .ctor(System.Guid SupervisorInstanceId, System.String? DeploymentIdentity, System.String Permission, System.Boolean? Granted)
+  property System.Guid SupervisorInstanceId { public get; public init; }
+  property System.Boolean? Granted { public get; public init; }
+  property System.String? DeploymentIdentity { public get; public init; }
+  property System.String Permission { public get; public init; }
+  method public Sunder.Host.Contracts.HostPermissionCheck <Clone>$()
+  method public System.Void Deconstruct(out System.Guid SupervisorInstanceId, out System.String? DeploymentIdentity, out System.String Permission, out System.Boolean? Granted)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostPermissionCheck? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostPermissionCheck? left, Sunder.Host.Contracts.HostPermissionCheck? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostPermissionCheck? left, Sunder.Host.Contracts.HostPermissionCheck? right)
 type public sealed class Sunder.Host.Contracts.HostProductVersionDiagnostics : System.IEquatable<Sunder.Host.Contracts.HostProductVersionDiagnostics>
   method public .ctor(System.String ProductName, System.String ProductVersion, System.String InformationalVersion)
   property System.String InformationalVersion { public get; public init; }
@@ -96,6 +110,7 @@ type public static class Sunder.Host.Contracts.HostProtocol
 type public static class Sunder.Host.Contracts.HostProtocolFeatures
   field public const System.String AppManagedQuitV1 = "app-managed-quit.v1"
   field public const System.String DurableOperationsV1 = "durable-operations.v1"
+  field public const System.String PermissionChecksV1 = "permission-checks.v1"
   field public const System.String RuntimeGatewayV1 = "runtime-gateway.v1"
   field public const System.String RuntimeLifecycleV1 = "runtime-lifecycle.v1"
   field public const System.String RuntimeStartupDiagnosticsV1 = "runtime-startup-diagnostics.v1"
