@@ -20,6 +20,19 @@ Sunder/host/payloads/host-<version-hash>/
 
 The App rejects links and reparse points while staging, preserves executable modes on Unix, and writes the active payload descriptor atomically. This stable location prevents AppImage unmounts, moved macOS bundles, Velopack version cleanup, or App replacement from invalidating a running Host path.
 
+On macOS the App also prepares a verified launch copy at
+`Sunder/host/payloads/.active-supervisor/Sunder Supervisor.app`. It swaps the
+whole directory atomically. The versioned copies remain available for validation
+and pre-submission recovery. The Supervisor has its own Sunder icon and
+`dev.sunder.supervisor` bundle identifier. Release packaging checks its Developer
+ID designated requirement against the enclosing App's signing policy. The native
+launcher loads the self-contained Host from `Contents/Resources`, where the
+bundle seals managed files by content. Release packaging extracts the Supervisor
+from the Full update package and verifies its signature and launcher against the
+DMG source. This also covers updates that drop extended attributes. Moving
+from a bare executable to the signed bundle can require a new App Management
+approval. macOS controls the decision and the name shown in System Settings.
+
 When the bundled Host version changes, the App:
 
 1. Stages the new payload without changing the active descriptor.
@@ -37,6 +50,12 @@ Durable Host and Runtime state are not stored with executable payloads and survi
 - macOS submits a `launchctl` job in the current login session from an app-private definition. It does not install a login-start LaunchAgent.
 
 These launchers keep the Host independent from the App UI without registering login-start or machine-wide services.
+
+Process viewers can show **Sunder Supervisor** and **Sunder Runtime** or their
+executable names. For a package process, look for `Sunder Worker (<package ID>)`
+in the Runtime log. The startup entry records both the Worker PID and its separate
+containment guardian PID. Match the PID from the same activation when comparing
+CPU and memory across upgrades or restarts.
 
 ## State And Authentication
 

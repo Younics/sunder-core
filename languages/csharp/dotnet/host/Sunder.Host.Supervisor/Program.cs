@@ -8,10 +8,14 @@ using Sunder.Host.Supervisor;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.LocalState;
 
+Sunder.LinuxProcessDisplayName.Set("Sunder Supervis");
 var options = HostStartupOptions.Parse(args);
 Environment.SetEnvironmentVariable(RuntimeResourcePolicyEnvironment.PolicyFilePathVariable, null);
 Environment.SetEnvironmentVariable(RuntimeResourcePolicyEnvironment.LaunchPayloadVariable, null);
-HostDeploymentIdentityVerifier.Validate(AppContext.BaseDirectory, options.DeploymentIdentity);
+var deploymentDirectory = OperatingSystem.IsMacOS()
+    ? Sunder.MacOsSupervisorBundle.PayloadDirectory(AppContext.BaseDirectory)
+    : AppContext.BaseDirectory;
+HostDeploymentIdentityVerifier.Validate(deploymentDirectory, options.DeploymentIdentity);
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.Limits.MaxRequestBodySize = RuntimeRequestSizeLimits.DefaultMaxRequestBodyBytes);
@@ -42,7 +46,7 @@ HostRuntimeStatePathValidator.Validate(
     runtimeStateRoot,
     externalConnectionPath,
     options.RuntimeHostPath,
-    AppContext.BaseDirectory,
+    deploymentDirectory,
     options.RuntimeResourcePolicyFilePath);
 var workerConnectionPath = Path.Combine(
     hostStateRoot,
@@ -294,11 +298,10 @@ finally
 static HostProductVersionDiagnostics CreateProductDiagnostics()
 {
     var assembly = Assembly.GetExecutingAssembly();
-    var name = assembly.GetName();
     var productVersion = FileVersionInfo.GetVersionInfo(assembly.Location).ProductVersion;
     var informationalVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
     return new HostProductVersionDiagnostics(
-        name.Name ?? "Sunder.Host.Supervisor",
+        assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "Sunder Supervisor",
         string.IsNullOrWhiteSpace(productVersion) ? "Development" : productVersion,
         string.IsNullOrWhiteSpace(informationalVersion) ? "Development" : informationalVersion);
 }
