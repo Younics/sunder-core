@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 using System.Runtime.InteropServices;
+using Sunder.App.Bridge;
 
 namespace Sunder.App.Services;
 
@@ -25,6 +26,7 @@ internal interface IAppWebView : IDisposable
     event EventHandler<AppWebViewFailedEventArgs>? Failed { add { } remove { } }
 
     void Navigate(Uri uri);
+    bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action) => false;
 
     Task<string?> InvokeScriptAsync(string script);
     Task<string?> EvaluateJsonAsync(string expression)
@@ -164,6 +166,18 @@ internal sealed class AppNativeWebView : IAppWebView
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _failed, this);
         _webView.Navigate(uri);
+    }
+
+    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _failed, this);
+        return action switch
+        {
+            AppNativeBrowserHistoryActionV1.Back => _webView.GoBack(),
+            AppNativeBrowserHistoryActionV1.Forward => _webView.GoForward(),
+            AppNativeBrowserHistoryActionV1.Reload => _webView.Refresh(),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
     }
 
     public Task<string?> InvokeScriptAsync(string script)

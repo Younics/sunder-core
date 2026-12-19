@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Sunder.App.Bridge;
 
 namespace Sunder.App.Services;
 
@@ -73,6 +74,8 @@ internal sealed class AppDeferredWebView : IAppWebView
         if (_failure is not null) throw new InvalidOperationException("The package browser could not initialize.", _failure);
         return await _browser!.InvokeScriptAsync(script);
     }
+
+    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action) => _browser?.TryNavigateHistory(action) == true;
 
     public async Task<string?> EvaluateJsonAsync(string expression)
     {

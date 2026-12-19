@@ -2,6 +2,14 @@ using Avalonia.Controls;
 
 namespace Sunder.App.Bridge;
 
+/// <summary>Navigation actions that use this native tab's own session history.</summary>
+public enum AppNativeBrowserHistoryActionV1
+{
+    Back,
+    Forward,
+    Reload,
+}
+
 /// <summary>Optional App service for embedding an isolated, interactive HTTP(S) tab in a package view.</summary>
 public interface IAppNativeBrowserV1
 {
@@ -26,6 +34,9 @@ public interface IAppNativeBrowserTabV1 : IAsyncDisposable
     /// <summary>Navigates from the package's user interface. Unavailable during automation.</summary>
     Task NavigateAsync(Uri address, CancellationToken cancellationToken = default);
 
+    /// <summary>Starts a user history action, or returns false when the target entry is unavailable.</summary>
+    Task<bool> NavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action, CancellationToken cancellationToken = default);
+
     /// <summary>Grants exclusive, revocable automation of the same tab displayed to the user.</summary>
     Task<T> AutomateAsync<T>(Func<IAppNativeBrowserAutomationV1, CancellationToken, Task<T>> run,
         CancellationToken cancellationToken = default);
@@ -38,6 +49,8 @@ public interface IAppNativeBrowserTabV1 : IAsyncDisposable
 public interface IAppNativeBrowserAutomationV1
 {
     Task NavigateAsync(Uri address);
+    /// <summary>Runs a history action against the expected document and waits if a navigation was started.</summary>
+    Task<bool> NavigateHistoryAsync(long expectedDocumentRevision, AppNativeBrowserHistoryActionV1 action);
     /// <summary>Evaluates a package-supplied expression against the expected settled document and returns its JSON value.</summary>
     Task<string?> EvaluateAsync(long expectedDocumentRevision, string expression);
     /// <summary>Captures the current viewport as a PNG when it is attached and visible.</summary>

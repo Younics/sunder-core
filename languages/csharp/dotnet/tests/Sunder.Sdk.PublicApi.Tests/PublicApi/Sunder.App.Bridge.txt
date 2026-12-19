@@ -14,6 +14,11 @@ type public sealed class Sunder.App.Bridge.AppBackgroundTaskContextV1 : System.I
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.App.Bridge.AppBackgroundTaskContextV1? left, Sunder.App.Bridge.AppBackgroundTaskContextV1? right)
   method public static System.Boolean op_Inequality(Sunder.App.Bridge.AppBackgroundTaskContextV1? left, Sunder.App.Bridge.AppBackgroundTaskContextV1? right)
+type public enum Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 Back = 0
+  field public const Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 Forward = 1
+  field public const Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 Reload = 2
+  field public System.Int32 value__
 type public sealed class Sunder.App.Bridge.AppServiceExceptionV1 : System.Exception, System.Runtime.Serialization.ISerializable
   method public .ctor(System.String domain, System.Text.Json.JsonElement error, System.String message)
   property System.Boolean HostAuthenticated { public get; }
@@ -42,6 +47,7 @@ type public interface Sunder.App.Bridge.IAppContributionSinkV1
   method public abstract virtual System.Void RegisterView(Sunder.App.Bridge.AppViewRegistrationV1 registration, System.Func<Avalonia.Controls.Control> factory)
 type public interface Sunder.App.Bridge.IAppNativeBrowserAutomationV1
   method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address)
+  method public abstract virtual System.Threading.Tasks.Task<System.Boolean> NavigateHistoryAsync(System.Int64 expectedDocumentRevision, Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 action)
   method public abstract virtual System.Threading.Tasks.Task<System.Byte[]> CaptureAsync(System.Int64 expectedDocumentRevision, System.Int32 maximumEdge = 1600)
   method public abstract virtual System.Threading.Tasks.Task<System.String?> EvaluateAsync(System.Int64 expectedDocumentRevision, System.String expression)
 type public interface Sunder.App.Bridge.IAppNativeBrowserTabV1 : System.IAsyncDisposable
@@ -54,6 +60,7 @@ type public interface Sunder.App.Bridge.IAppNativeBrowserTabV1 : System.IAsyncDi
   event System.EventHandler? StateChanged { public abstract virtual add; public abstract virtual remove; }
   method public abstract virtual System.Threading.Tasks.Task NavigateAsync(System.Uri address, System.Threading.CancellationToken cancellationToken = null)
   method public abstract virtual System.Threading.Tasks.Task TakeBackControlAsync()
+  method public abstract virtual System.Threading.Tasks.Task<System.Boolean> NavigateHistoryAsync(Sunder.App.Bridge.AppNativeBrowserHistoryActionV1 action, System.Threading.CancellationToken cancellationToken = null)
   method public abstract virtual System.Threading.Tasks.Task<T?> AutomateAsync<T>(System.Func<Sunder.App.Bridge.IAppNativeBrowserAutomationV1, System.Threading.CancellationToken, System.Threading.Tasks.Task<T?>> run, System.Threading.CancellationToken cancellationToken = null)
 type public interface Sunder.App.Bridge.IAppNativeBrowserV1
   property System.Boolean IsAvailable { public abstract virtual get; }

@@ -25,7 +25,11 @@ internal static class NativeBrowserOwnershipProbe
         {
             Role = "app", Rid = RuntimeInformation.RuntimeIdentifier, Kind = "web",
             EntryPoint = "index.html", RequiredHostCapabilities = ["core.v1"],
-            Views = [new() { ViewId = "native", DisplayName = "Native", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true }],
+            Views =
+            [
+                new() { ViewId = "native", DisplayName = "Native", Route = "/", DefaultPlacement = "middle", ShowInHotbar = true },
+                new() { ViewId = "next", DisplayName = "Next", Route = "/next", DefaultPlacement = "middle", ShowInHotbar = true },
+            ],
         };
         await using var server = await AppWebContentServer.StartAsync(content, target, default);
         var ui = AvaloniaUiDispatcher.Instance;
@@ -48,6 +52,8 @@ internal static class NativeBrowserOwnershipProbe
             await tab.NavigateAsync(server.BaseUri, deadline.Token);
             await navigation.Task.WaitAsync(deadline.Token);
             var revision = tab.DocumentRevision;
+            Require(!await tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward, deadline.Token)
+                    && tab.DocumentRevision == revision, "A missing history entry changed the live document.");
             const string count = "Number(document.querySelector('button').textContent)";
             var initialMouseTarget = OperatingSystem.IsMacOS() ? HitTestMacTab(tab.View) : 0;
             if (OperatingSystem.IsMacOS()) Require(initialMouseTarget != 0, "The native document did not accept pointer hit tests.");
@@ -108,6 +114,19 @@ internal static class NativeBrowserOwnershipProbe
                 catch (InvalidOperationException) { }
             }
             finally { settle.TrySetResult(); }
+            await tab.AutomateAsync(async (owner, _) =>
+            {
+                var next = server.GetRouteUri("/next");
+                await owner.NavigateAsync(next);
+                Require(tab.Address == next, "The native navigation did not settle on its requested document.");
+                Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Back)
+                        && tab.Address == server.BaseUri, "Native back did not follow this tab's history.");
+                Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Forward)
+                        && tab.Address == next, "Native forward did not follow this tab's history.");
+                Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Reload)
+                        && tab.Address == next, "Native reload did not settle on this tab's document.");
+                return true;
+            }, deadline.Token);
             Console.WriteLine("shared-native-tab; no-package-bridge; automation-canceled; same-document");
         }
         finally

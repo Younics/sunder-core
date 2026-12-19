@@ -212,14 +212,18 @@ internal static class SunderPackageCompositionPlanner
         // Otherwise an optional nullable dependency silently receives its null
         // default even when the owning Host registered the exact SDK service.
         var name = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString();
+        var assembly = type.ContainingAssembly.Identity;
+        if (assembly.Version != typeof(Sunder.Sdk.Abstractions.IPackageContext).Assembly.GetName().Version)
+            return false;
+        if (assembly.Name == "Sunder.Sdk.Avalonia")
+            return role == SunderPackageRoleMembership.App && name == "Sunder.Sdk.Avalonia.IPackageNativeBrowser";
         return (name is "Sunder.Sdk.Abstractions.IPackageContext" or "Sunder.Sdk.Rpc.ISunderRpcClient"
                 || role == SunderPackageRoleMembership.App && name is "Sunder.Sdk.Notifications.IPackageNotificationService"
                     or "Sunder.Sdk.Abstractions.IBackgroundTaskQueue" or "Sunder.Sdk.Abstractions.IPackageSettingsNavigationService"
                     or "Sunder.Sdk.Abstractions.IPackageShellViewService"
                     or "Sunder.Sdk.Abstractions.IPackageDevelopmentService" or "Sunder.Sdk.Abstractions.IPackageLogNavigationService"
                     or "Sunder.Sdk.Abstractions.IPackageAppStateUpdates" or "Sunder.Sdk.Abstractions.IPackageWorkerExecutionObservations")
-            && type.ContainingAssembly.Identity.Name == "Sunder.Sdk"
-            && type.ContainingAssembly.Identity.Version == typeof(Sunder.Sdk.Abstractions.IPackageContext).Assembly.GetName().Version;
+            && assembly.Name == "Sunder.Sdk";
     }
 
     private static bool IsProviderCatalog(INamedTypeSymbol type)

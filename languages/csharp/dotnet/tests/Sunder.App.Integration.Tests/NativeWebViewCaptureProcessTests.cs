@@ -26,7 +26,8 @@ public sealed class NativeWebViewCaptureProcessTests
         => RunAsync("interactive");
 
     private static Task RunAsync(string backend)
-        => TemporaryDirectoryScope.RunAsync("sunder-native-capture", async temporary =>
+        // Leave space for WebView2's session and profile paths under the test root.
+        => TemporaryDirectoryScope.RunAsync("snc", async temporary =>
         {
             var probe = Path.Combine(AppContext.BaseDirectory, "webview-capture-probe", "Sunder.App.Tests.dll");
             Assert.True(File.Exists(probe), "The owning build did not compile the native browser capture probe.");

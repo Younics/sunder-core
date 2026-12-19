@@ -62,6 +62,7 @@ internal sealed class AppNativeBrowserService(
             _activation = owner.RevocationToken;
             browser.NavigationStarting += OnNavigationStarting;
             browser.NavigationCompleted += OnNavigationCompleted;
+            browser.ResourceRequested += OnResourceRequested;
             browser.NewWindowRequested += OnNewWindowRequested;
             browser.Failed += OnFailed;
         }
@@ -77,11 +78,23 @@ internal sealed class AppNativeBrowserService(
         public Task NavigateAsync(Uri address, CancellationToken cancellationToken = default)
             => _ui.InvokeAsync(() =>
             {
-                RequireAlive(cancellationToken);
-                if (IsAutomating) throw new InvalidOperationException("Take back control before navigating this tab.");
+                RequireUserControl(cancellationToken);
                 _browser.Navigate(RequirePageAddress(address));
                 return Task.CompletedTask;
             });
+
+        public Task<bool> NavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action, CancellationToken cancellationToken = default)
+            => _ui.InvokeAsync(() =>
+            {
+                RequireUserControl(cancellationToken);
+                return !IsNavigating && Address is not null && _browser.TryNavigateHistory(action);
+            });
+
+        private void RequireUserControl(CancellationToken token)
+        {
+            RequireAlive(token);
+            if (IsAutomating) throw new InvalidOperationException("Take back control before navigating this tab.");
+        }
 
         public Task<T> AutomateAsync<T>(Func<IAppNativeBrowserAutomationV1, CancellationToken, Task<T>> run,
             CancellationToken cancellationToken = default)
@@ -105,25 +118,28 @@ internal sealed class AppNativeBrowserService(
                 }
                 finally
                 {
-                    try
-                    {
-                        await automation.CancelAndDrainAsync();
-                        if (!_closing && !_failed && inputLocked)
-                        {
-                            try { await _browser.SetUserInputEnabledAsync(true); }
-                            catch
-                            {
-                                _failed = true;
-                                Address = null;
-                                throw;
-                            }
-                        }
-                    }
+                    try { await automation.CancelAndDrainAsync(); }
                     finally
                     {
-                        _automation = null;
-                        automation.Settled.TrySetResult();
-                        if (!_closing && !_activation.IsCancellationRequested) StateChanged?.Invoke(this, EventArgs.Empty);
+                        try
+                        {
+                            if (!_closing && !_failed && inputLocked)
+                            {
+                                try { await _browser.SetUserInputEnabledAsync(true); }
+                                catch
+                                {
+                                    _failed = true;
+                                    Address = null;
+                                    throw;
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            _automation = null;
+                            automation.Settled.TrySetResult();
+                            if (!_closing && !_activation.IsCancellationRequested) StateChanged?.Invoke(this, EventArgs.Empty);
+                        }
                     }
                 }
             });
@@ -131,8 +147,8 @@ internal sealed class AppNativeBrowserService(
         public Task TakeBackControlAsync() => _ui.InvokeAsync(async () =>
         {
             if (_automation is not { } automation) return;
-            await automation.CancelAndDrainAsync();
-            await automation.Settled.Task;
+            try { await automation.CancelAndDrainAsync(); }
+            finally { await automation.Settled.Task; }
         });
 
         public ValueTask DisposeAsync() => new(_ui.InvokeAsync(() => _retirement ??= RetireAsync()));
@@ -142,6 +158,7 @@ internal sealed class AppNativeBrowserService(
             _closing = true;
             _browser.NavigationStarting -= OnNavigationStarting;
             _browser.NavigationCompleted -= OnNavigationCompleted;
+            _browser.ResourceRequested -= OnResourceRequested;
             _browser.NewWindowRequested -= OnNewWindowRequested;
             _browser.Failed -= OnFailed;
             try { await TakeBackControlAsync(); }
@@ -183,8 +200,15 @@ internal sealed class AppNativeBrowserService(
             _failed = true;
             IsNavigating = false;
             Address = null;
+            if (_automation is { } automation) _ = automation.CancelAndDrainAsync();
             if (!_closing && !_activation.IsCancellationRequested) StateChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        private void OnResourceRequested(object? sender, AppWebResourceRequestedEventArgs args)
+            => args.Cancel = _closing || _failed || _activation.IsCancellationRequested
+                || !(IsPageAddress(args.Uri)
+                    || args.Uri is { IsAbsoluteUri: true, Scheme: "data" or "blob" or "ws" or "wss" }
+                    || args.Uri is { IsAbsoluteUri: true, AbsoluteUri: "about:blank" or "about:srcdoc" });
 
         private void OnNewWindowRequested(object? sender, AppWebNewWindowRequestedEventArgs args)
         {
@@ -214,7 +238,20 @@ internal sealed class AppNativeBrowserService(
             internal CancellationToken Token => _lifetime.Token;
             internal TaskCompletionSource Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public Task NavigateAsync(Uri address) => RunAsync(async token =>
+            public Task NavigateAsync(Uri address) => RunAsync(token => NavigateAndWaitAsync(() =>
+            {
+                tab._browser.Navigate(RequirePageAddress(address));
+                return true;
+            }, token));
+
+            public Task<bool> NavigateHistoryAsync(long expectedDocumentRevision, AppNativeBrowserHistoryActionV1 action)
+                => RunAsync(token =>
+                {
+                    tab.RequireDocument(expectedDocumentRevision);
+                    return NavigateAndWaitAsync(() => tab._browser.TryNavigateHistory(action), token);
+                });
+
+            private async Task<bool> NavigateAndWaitAsync(Func<bool> start, CancellationToken token)
             {
                 if (tab.IsNavigating) throw new InvalidOperationException("A native tab navigation is already in progress.");
                 var revision = tab.DocumentRevision;
@@ -230,7 +267,7 @@ internal sealed class AppNativeBrowserService(
                 tab._browser.Failed += Fail;
                 try
                 {
-                    tab._browser.Navigate(RequirePageAddress(address));
+                    if (!start()) return false;
                     await finished.Task.WaitAsync(token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -246,12 +283,14 @@ internal sealed class AppNativeBrowserService(
                     tab._browser.Failed -= Fail;
                 }
                 return true;
-            });
+            }
 
-            public Task<string?> EvaluateAsync(long expectedDocumentRevision, string expression) => RunAsync(_ =>
+            public Task<string?> EvaluateAsync(long expectedDocumentRevision, string expression) => RunAsync(async _ =>
             {
                 tab.RequireDocument(expectedDocumentRevision);
-                return tab._browser.EvaluateJsonAsync(expression);
+                var result = await tab._browser.EvaluateJsonAsync(expression);
+                tab.RequireDocument(expectedDocumentRevision);
+                return result;
             });
 
             public Task<byte[]> CaptureAsync(long expectedDocumentRevision, int maximumEdge = 1600) => RunAsync(async token =>

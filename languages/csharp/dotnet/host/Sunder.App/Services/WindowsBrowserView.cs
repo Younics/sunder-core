@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 using Microsoft.Web.WebView2.Core;
+using Sunder.App.Bridge;
 using Rect = Avalonia.Rect;
 using Size = Avalonia.Size;
 
@@ -82,6 +83,28 @@ internal sealed class WindowsBrowserView : IAppWebView
     }
 
     public Task<string?> EvaluateJsonAsync(string expression) => InvokeScriptAsync($"({expression})");
+
+    public bool TryNavigateHistory(AppNativeBrowserHistoryActionV1 action)
+    {
+        ObjectDisposedException.ThrowIf(_disposed || _failed, this);
+        if (_controller?.CoreWebView2 is not { } web) return false;
+        switch (action)
+        {
+            case AppNativeBrowserHistoryActionV1.Back:
+                if (!web.CanGoBack) return false;
+                web.GoBack();
+                return true;
+            case AppNativeBrowserHistoryActionV1.Forward:
+                if (!web.CanGoForward) return false;
+                web.GoForward();
+                return true;
+            case AppNativeBrowserHistoryActionV1.Reload:
+                web.Reload();
+                return true;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(action));
+        }
+    }
 
     public void DisableWebMessages() => _allowWebMessages = false;
 
