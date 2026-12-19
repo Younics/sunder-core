@@ -112,7 +112,7 @@ internal sealed partial class RuntimeRpcBroker
     {
         if (_readiness is not null && caller.SourceKind is not null
             && !(caller is RuntimeRpcPackageActivation candidate && _catalog.IsCandidateCaller(candidate))
-            && _readiness.UnsatisfiedConsumers(_sessions.ActiveSession, caller.Role).Contains(caller.PackageId, StringComparer.Ordinal))
+            && _readiness.IsConsumerUnsatisfied(_sessions.ActiveSession, caller.PackageId, caller.Role))
             throw Unavailable(Sunder.Registry.Contracts.RpcReadinessErrorCodes.RequiredProviderUnsatisfied, "A required provider is no longer available.");
     }
 

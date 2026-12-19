@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Packaging;
@@ -7,6 +9,9 @@ namespace Sunder.Runtime.Host.Services;
 
 internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore permissions)
 {
+    private readonly ConditionalWeakTable<RuntimePackageSource,
+        ConditionalWeakTable<RuntimeRpcProviderRegistration, ConcurrentDictionary<SunderPackageContractUseManifest, bool>>> _compatibility = new();
+
     internal static IReadOnlyList<string> AppOwnerOnlyContracts(RuntimePackageSource source)
         => (source.Manifest?.ContractBundles ?? []).Where(bundle => bundle?.Exposure == SunderPackageFormat.PackageContractExposure)
             .Select(bundle => bundle!.ContractId + "\0" + bundle.Version).Order(StringComparer.Ordinal).ToArray();
@@ -47,14 +52,35 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
     internal IReadOnlyList<string> UnsatisfiedConsumers(ActivePackageSession session, string role)
     {
         if (session.RequiredProviderPlan is null) return [];
-        var providers = session.LoadedPackageMap.Values.Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
-            .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration))).ToArray();
-        return session.GetSessionPackages().Where(package => package.IsEnabled && package.Readiness is PackageReadinessState.Ready or PackageReadinessState.Degraded
-            && session.TryGetPackageSource(package.PackageId, out var source) && source is not null
-            && package.RpcContractUses.Where(use => use.Required && use.Role == role).Any(use => !IsAvailable(package, source,
-                session.TryGetLoadedPackage(package.PackageId, out var loaded) ? loaded : null, use, providers)))
+        var providers = GetActiveProviders(session);
+        return session.GetSessionPackages().Where(package => IsUnsatisfied(session, package, role, providers))
             .Select(package => package.PackageId).Order(StringComparer.Ordinal).ToArray();
     }
+
+    internal bool IsConsumerUnsatisfied(ActivePackageSession session, string packageId, string role)
+        => session.RequiredProviderPlan is not null
+           && session.TryGetSessionPackage(packageId, out var package)
+           && package?.PackageId == packageId
+           && IsUnsatisfied(session, package, role);
+
+    private bool IsUnsatisfied(ActivePackageSession session, SessionPackageDescriptor package, string role,
+        IReadOnlyList<ActiveProvider>? providers = null)
+    {
+        if (!package.IsEnabled || package.Readiness is not (PackageReadinessState.Ready or PackageReadinessState.Degraded)
+            || !session.TryGetPackageSource(package.PackageId, out var source) || source is null) return false;
+        foreach (var use in package.RpcContractUses)
+        {
+            if (!use.Required || use.Role != role) continue;
+            session.TryGetLoadedPackage(package.PackageId, out var loaded);
+            if (!IsAvailable(package, source, loaded, use, providers ??= GetActiveProviders(session))) return true;
+        }
+        return false;
+    }
+
+    private static ActiveProvider[] GetActiveProviders(ActivePackageSession session)
+        => session.LoadedPackageMap.Values.Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
+            .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration)))
+            .ToArray();
 
     internal RuntimeRequiredProviderPlan Plan(ActivePackageSession session, IReadOnlySet<RuntimeRpcPermissionKey>? installGrants = null)
     {
@@ -203,7 +229,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
                && string.Equals(registration.Contract.Sha256, declaration.DescriptorSha256, StringComparison.Ordinal);
     }
 
-    private static bool MatchesSource(RuntimePackageSource source, string role, string id, string version, string? hash,
+    private bool MatchesSource(RuntimePackageSource source, string role, string id, string version, string? hash,
         string abi, RuntimeRpcProviderRegistration provider)
     {
         if (!PackageCompatibilityAuthority.DevelopmentUseEnabled(source, role, id, version)) return false;
@@ -211,12 +237,27 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         if (use?.ConsumerRequirements is null)
             return provider.ContractVersion == version && provider.DescriptorSha256 == hash && provider.Contract.AbiSha256 == abi;
         var bundle = source.Manifest!.ContractBundles!.Single(bundle => bundle?.ContractId == id && bundle.Version == version)!;
+        if (bundle.DescriptorSha256 != hash || bundle.AbiSha256 != abi) return false;
+        if (source.RpcContracts?.ContainsKey(PackageSessionPreparer.ContractKey(id, version)) != true || source.RpcModelProjection is null)
+            return ProveCompatibility(source, bundle, use, provider);
+
+        // Only memoize a proof over prepared, verified content and this exact
+        // registration. Availability and live permissions are checked separately.
+        var proofs = _compatibility.GetOrCreateValue(source).GetValue(provider, static _ => new(ReferenceEqualityComparer.Instance));
+        return proofs.GetOrAdd(use, static (use, inputs) =>
+            ProveCompatibility(inputs.Source, inputs.Bundle, use, inputs.Provider),
+            (Source: source, Bundle: bundle, Provider: provider));
+    }
+
+    private static bool ProveCompatibility(RuntimePackageSource source, SunderPackageContractBundleManifest bundle,
+        SunderPackageContractUseManifest use, RuntimeRpcProviderRegistration provider)
+    {
         var descriptor = PackageCompatibilityAuthority.ReadContract(source, bundle);
-        var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements.Value, descriptor);
-        return bundle.DescriptorSha256 == hash && bundle.AbiSha256 == abi
-            && SunderRpcConsumerCompatibility.Matches(descriptor, provider.Contract, use.ConsumerRequirements)
-            && (requirements.ExactOutputDefinitions.Count == 0 && provider.ModelProjection.ServiceReferences.Count == 0
-                || SunderRpcConsumerCompatibility.MatchesProjection(requirements, PackageCompatibilityAuthority.ReadProjection(source, id), provider.ModelProjection));
+        if (descriptor.ContractId != provider.Contract.ContractId) return false;
+        var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptor);
+        return SunderRpcContractCompatibility.Satisfies(requirements, provider.Contract).Kind != SunderRpcContractChangeKind.Major
+               && (requirements.ExactOutputDefinitions.Count == 0 && provider.ModelProjection.ServiceReferences.Count == 0
+                   || SunderRpcConsumerCompatibility.MatchesProjection(requirements, PackageCompatibilityAuthority.ReadProjection(source, descriptor.ContractId), provider.ModelProjection));
     }
 
     private static bool IsOwnerProvider(string callerPackageId, ActiveProvider provider)

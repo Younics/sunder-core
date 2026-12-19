@@ -39,7 +39,7 @@ internal static class WorkerJson
 
     public static byte[] Serialize(WorkerLimits limits, Action<Utf8JsonWriter> write)
     {
-        using var buffer = new FixedPooledBufferWriter(limits.MaximumFrameBytes);
+        using var buffer = new BoundedPooledBufferWriter(limits.MaximumFrameBytes);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
@@ -103,7 +103,7 @@ internal static class WorkerJson
     private static byte[] SerializeValue(JsonElement value, WorkerLimits limits)
     {
         ValidateValueBounds(value, limits);
-        using var buffer = new FixedPooledBufferWriter(limits.MaximumRpcValueBytes);
+        using var buffer = new BoundedPooledBufferWriter(limits.MaximumRpcValueBytes);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
@@ -372,15 +372,15 @@ internal static class WorkerJson
         }
     }
 
-    private sealed class FixedPooledBufferWriter : IBufferWriter<byte>, IDisposable
+    private sealed class BoundedPooledBufferWriter : IBufferWriter<byte>, IDisposable
     {
         private byte[]? _buffer;
         private readonly int _capacity;
 
-        public FixedPooledBufferWriter(int capacity)
+        public BoundedPooledBufferWriter(int capacity)
         {
             _capacity = capacity;
-            _buffer = ArrayPool<byte>.Shared.Rent(checked(capacity + WorkerProtocol.EnvelopeReserveBytes));
+            _buffer = ArrayPool<byte>.Shared.Rent(4096);
         }
 
         public int WrittenCount { get; private set; }
@@ -418,10 +418,19 @@ internal static class WorkerJson
         {
             if (sizeHint < 0) throw new ArgumentOutOfRangeException(nameof(sizeHint));
             if (sizeHint == 0) sizeHint = 1;
-            if (_buffer is null || sizeHint > _buffer.Length - WrittenCount)
+            if (_buffer is not null && sizeHint <= _buffer.Length - WrittenCount) return;
+            // Match the host's maximum scratch bucket. Advance checks the
+            // negotiated byte limit independently of the writer's size hint.
+            var maximum = System.Numerics.BitOperations.RoundUpToPowerOf2((uint)checked(_capacity + WorkerProtocol.EnvelopeReserveBytes));
+            var required = (long)WrittenCount + sizeHint;
+            if (_buffer is null || required > maximum)
             {
                 throw new WorkerTransportResourceException("Worker protocol frame exceeded the configured limit.");
             }
+            var next = ArrayPool<byte>.Shared.Rent((int)required);
+            WrittenSpan.CopyTo(next);
+            ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = next;
         }
     }
 }
