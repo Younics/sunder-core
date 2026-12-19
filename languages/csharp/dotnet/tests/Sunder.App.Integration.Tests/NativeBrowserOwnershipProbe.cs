@@ -21,9 +21,9 @@ internal static class NativeBrowserOwnershipProbe
     {
         var content = Directory.CreateDirectory(Path.Combine(root, "page")).FullName;
         await File.WriteAllTextAsync(Path.Combine(content, "index.html"),
-            "<!doctype html><title>Shared native tab</title><button id='count'>0</button><script src='page.js'></script>");
+            "<!doctype html><title>Shared native tab</title><button id='count' style='position:fixed;inset:0;width:100%;height:100%'>0</button><script src='page.js'></script>");
         await File.WriteAllTextAsync(Path.Combine(content, "page.js"),
-            "document.querySelector('button').onclick = event => event.target.textContent = Number(event.target.textContent) + 1;");
+            "document.querySelector('button').onclick = event => { window.trusted = event.isTrusted; event.target.textContent = Number(event.target.textContent) + 1; };");
         var target = new SunderPackageTargetManifest
         {
             Role = "app", Rid = RuntimeInformation.RuntimeIdentifier, Kind = "web",
@@ -85,8 +85,12 @@ internal static class NativeBrowserOwnershipProbe
                 var lease = await entered.Task.WaitAsync(deadline.Token);
                 Require(tab.IsAutomating, "The tab handed back input before the automation owner released it.");
                 if (OperatingSystem.IsMacOS())
+                {
                     Require(HitTestMacTab(tab.View) != initialMouseTarget,
                         "The native document was still the pointer target during automation.");
+                    SendMacClick(tab.View);
+                    await Task.Delay(150, deadline.Token);
+                }
                 var handback = tab.TakeBackControlAsync();
                 Require(!handback.IsCompleted && tab.IsAutomating, "Take back did not wait for accepted work.");
                 try
@@ -102,12 +106,21 @@ internal static class NativeBrowserOwnershipProbe
                 Require(!tab.IsAutomating, "The tab did not hand control back to the user.");
                 var value = await tab.AutomateAsync((owner, _) =>
                     owner.EvaluateAsync(revision, count), deadline.Token);
-                Require(value == "1", "Control hand-back replaced the live document.");
+                Require(value == "1", $"Expected one automation click and no user clicks while locked; observed {value}.");
                 if (OperatingSystem.IsMacOS())
                 {
                     Require(HitTestMacTab(tab.View) == initialMouseTarget,
                         "The native document did not regain its pointer target after hand-back.");
-                    Console.WriteLine("native-pointer-target: document, shield, same document");
+                    SendMacClick(tab.View);
+                    var native = (NativeWebView)((Decorator)tab.View).Child!;
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    while (await native.InvokeScript($"String(window.trusted) + ':' + {count}") is var response && response != "true:2")
+                    {
+                        Require(timer.Elapsed < TimeSpan.FromSeconds(5), $"WebKit did not see exactly one trusted user click: {response}.");
+                        await Task.Delay(40, deadline.Token);
+                    }
+                    Require(tab.DocumentRevision == revision, "Pointer input replaced the document.");
+                    Console.WriteLine("native-pointer: blocked during automation, trusted click after hand-back");
                 }
                 try
                 {
@@ -131,6 +144,9 @@ internal static class NativeBrowserOwnershipProbe
                 return true;
             }, deadline.Token);
             await using var local = await browser.CreateTabAsync(deadline.Token);
+            var siteRevision = tab.DocumentRevision;
+            const string mark = "globalThis.retained = 'same page'";
+            await tab.AutomateAsync((owner, _) => owner.EvaluateAsync(siteRevision, mark), deadline.Token);
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var other = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/forbidden";
@@ -142,14 +158,13 @@ internal static class NativeBrowserOwnershipProbe
             }, deadline.Token);
             window.Content = local.View;
             window.UpdateLayout();
-            var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            local.StateChanged += (_, _) => { if (local.Address == entry) loaded.TrySetResult(); };
-            await local.NavigateAsync(entry, deadline.Token);
-            await loaded.Task.WaitAsync(deadline.Token);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, Avalonia.Threading.DispatcherPriority.Loaded);
             var popups = 0;
             local.NewTabRequested += _ => popups++;
             await local.AutomateAsync(async (owner, token) =>
             {
+                // A newly selected tab can be under Agent control from its very first navigation.
+                await owner.NavigateAsync(entry);
                 var revision = local.DocumentRevision;
                 Require(await owner.EvaluateAsync(revision, "(document.querySelector('button').click(), " + count + ")") == "1",
                     "The local tab did not execute an explicitly supplied script.");
@@ -164,6 +179,11 @@ internal static class NativeBrowserOwnershipProbe
                 return true;
             }, deadline.Token);
             Require(!listener.Pending() && local.Address == entry, "The local document changed after a rejected navigation.");
+            window.Content = tab.View;
+            window.UpdateLayout();
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, Avalonia.Threading.DispatcherPriority.Loaded);
+            Require(await tab.AutomateAsync((owner, _) => owner.EvaluateAsync(siteRevision, "globalThis.retained"), deadline.Token)
+                == "\"same page\"", "Switching tabs reloaded the website.");
             await local.DisposeAsync();
             await tab.DisposeAsync();
             Console.WriteLine("shared-native-tab; no-package-bridge; automation-canceled; same-document; local-snapshot");
@@ -192,9 +212,39 @@ internal static class NativeBrowserOwnershipProbe
         return HitTest(view, Selector("hitTest:"), location);
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static void SendMacClick(Control control)
+    {
+        // Dispatch both events in this process, addressed only to our own test window.
+        // AppKit performs the hit test and WebKit receives a trusted pointer event.
+        var native = (NativeWebView)((Decorator)control).Child!;
+        var view = ((IAppleWKWebViewPlatformHandle)native.TryGetPlatformHandle()!).WKWebView;
+        var window = Message(view, Selector("window"));
+        var point = new NativePoint(native.Bounds.Width / 2, native.Bounds.Height / 2);
+        var location = ConvertPoint(view, Selector("convertPoint:toView:"), point, 0);
+        var number = Message(window, Selector("windowNumber"));
+        var time = Uptime(Message(Class("NSProcessInfo"), Selector("processInfo")), Selector("systemUptime"));
+        var eventNumber = (nint)(time * 1000);
+        var create = Selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:");
+        for (var type = 1; type <= 2; type++)
+        {
+            var input = MouseEvent(Class("NSEvent"), create, type, location, 0, time + type * 0.001,
+                number, 0, eventNumber, 1, type == 1 ? 1f : 0f);
+            Require(input != 0 && window != 0, "The test window could not receive an AppKit event.");
+            SendEvent(window, Selector("sendEvent:"), input);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct NativePoint(double X, double Y);
     private const string ObjC = "/usr/lib/libobjc.A.dylib";
+    [DllImport(ObjC, EntryPoint = "objc_getClass")] private static extern nint Class(string name);
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern nint MouseEvent(nint target, nint selector, nint type, NativePoint point, nint flags,
+        double time, nint window, nint context, nint number, nint clicks, float pressure);
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern void SendEvent(nint target, nint selector, nint input);
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern double Uptime(nint target, nint selector);
     [DllImport(ObjC, EntryPoint = "sel_registerName")] private static extern nint Selector(string name);
     [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint Message(nint target, nint selector);
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
