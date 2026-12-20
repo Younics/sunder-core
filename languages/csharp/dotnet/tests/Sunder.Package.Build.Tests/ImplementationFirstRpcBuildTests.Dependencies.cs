@@ -99,8 +99,12 @@ public sealed partial class ImplementationFirstRpcBuildTests
         using (var plan = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "obj/Debug/net11.0/sunder-analysis", RuntimeInformation.RuntimeIdentifier, "sunder-rpc/package-role-plan.v1.json"))))
         {
             Assert.Equal(Path.Combine(root, "obj", "sunder-package-compilations"), plan.RootElement.GetProperty("compilationCacheRoot").GetString());
-            Assert.Contains(plan.RootElement.GetProperty("workerDependencies").GetProperty("libraries").EnumerateArray(), value => value.GetString()!.StartsWith("SQLitePCLRaw.lib.e_sqlite3/", StringComparison.Ordinal));
-            Assert.DoesNotContain(plan.RootElement.GetProperty("appDependencies").GetProperty("libraries").EnumerateArray(), value => value.GetString()!.StartsWith("Backend.Library/", StringComparison.Ordinal));
+            // SQLitePCLRaw 3 sources the native e_sqlite3 assets from the SQLite package.
+            var workerLibraries = plan.RootElement.GetProperty("workerDependencies").GetProperty("libraries").EnumerateArray();
+            var appLibraries = plan.RootElement.GetProperty("appDependencies").GetProperty("libraries").EnumerateArray();
+            Assert.Contains(workerLibraries, value => value.GetString()!.StartsWith("SQLite/", StringComparison.Ordinal));
+            Assert.DoesNotContain(appLibraries, value => value.GetString()!.StartsWith("SQLite/", StringComparison.Ordinal)
+                || value.GetString()!.StartsWith("Backend.Library/", StringComparison.Ordinal));
         }
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet", offline]));
         var archive = Path.Combine(root, "bin/Debug/net11.0/RestoreRoles.7.6.5.sunderpkg");
