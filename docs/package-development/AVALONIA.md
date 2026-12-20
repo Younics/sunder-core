@@ -119,7 +119,7 @@ Inject `IPackageSettingsNavigationService` to open global settings or a package 
 
 ## Disposal
 
-For generated views, use `Sunder.Package.Build` 1.2.3 and `Sunder.Sdk.Avalonia` 1.0.5
+For generated views, use `Sunder.Package.Build` 1.3.0 and `Sunder.Sdk.Avalonia` 1.3.0
 or later with App 1.2.8 or later. The App detaches a cached control and awaits its
 release on the UI thread, then releases the model declared with `ViewModel = typeof(...)`.
 This also applies to settings views that are replaced or never presented. Implement

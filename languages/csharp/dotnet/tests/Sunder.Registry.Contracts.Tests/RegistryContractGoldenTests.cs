@@ -265,10 +265,10 @@ public sealed class RegistryContractGoldenTests
             ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"], [])], "win-x64");
 
     private static RegistryExecutionRuntimeRequirement Requirement()
-        => new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+        => new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
 
     private static RegistryPackageTarget Target()
-        => new("runtime", "win-x64", "worker", "bin/sample-worker.dll", "net10.0", "1.0.0",
+        => new("runtime", "win-x64", "worker", "bin/sample-worker.dll", "net11.0", "1.0.0",
             ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"], ExecutionRuntime: Requirement());
 
     private static RegistryResolveInstallPlanResponse Plan()

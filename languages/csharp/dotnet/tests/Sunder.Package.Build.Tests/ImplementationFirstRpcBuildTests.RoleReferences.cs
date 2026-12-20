@@ -19,8 +19,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var root = ResolvePhysicalTemporaryPath(scope.GetPath("fixture"));
         var project = await CreateSingleProjectFixtureAsync(root, immutableTasks: true);
         var source = Path.Combine(root, "Mixed.cs");
-        var worker = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
+        var worker = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
         var consumer = await AssertRoleProjectReferencesAsync(scope.GetPath("consumer"), project, source, worker, app);
         await File.WriteAllTextAsync(source, SingleProjectSource[..SingleProjectSource.IndexOf("[SunderPackageView", StringComparison.Ordinal)]);
         AssertSuccess(await RunDotnetAsync(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"]));
@@ -40,7 +40,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var project = Path.Combine(root, "RoleConsumer.csproj");
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="{{SecurityElement.Escape(packageProject)}}" Targets="GetSunderPackageRoleReference"
                                   ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false"
@@ -77,7 +77,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         AssertSuccess(await Build(false));
         AssertResolvedRoles();
         AssertCompilerRoles();
-        using (var deps = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "bin/Debug/net10.0/RoleConsumer.deps.json"))))
+        using (var deps = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "bin/Debug/net11.0/RoleConsumer.deps.json"))))
         {
             var runtimeAssets = deps.RootElement.GetProperty("targets").EnumerateObject().SelectMany(target => target.Value.EnumerateObject())
                 .Where(library => library.Value.TryGetProperty("runtime", out _))
@@ -85,9 +85,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.Single(runtimeAssets, name => name == "SingleProject.dll");
             Assert.Single(runtimeAssets, name => name == "SingleProject.App.dll");
         }
-        var execution = await RunDotnetAsync(root, [Path.Combine(root, "bin/Debug/net10.0/RoleConsumer.dll")]);
+        var execution = await RunDotnetAsync(root, [Path.Combine(root, "bin/Debug/net11.0/RoleConsumer.dll")]);
         AssertSuccess(execution); Assert.Equal("True", execution.StandardOutput.Trim());
-        using (var stream = File.OpenRead(Path.Combine(root, "bin/Debug/net10.0/RoleConsumer.dll")))
+        using (var stream = File.OpenRead(Path.Combine(root, "bin/Debug/net11.0/RoleConsumer.dll")))
         using (var pe = new PEReader(stream))
         {
             var metadata = pe.GetMetadataReader();
@@ -141,7 +141,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.Empty(File.ReadAllLines(Path.Combine(root, "project-references.txt")));
             Assert.Equal(new[] { "false|Reference|false|App", "false|Reference|false|Worker" },
                 File.ReadAllLines(Path.Combine(root, "reference-metadata.txt")).Order(StringComparer.Ordinal));
-            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(packageProject)!, "bin/Debug/net10.0/SingleProject.dll")));
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(packageProject)!, "bin/Debug/net11.0/SingleProject.dll")));
         }
         void AssertCompilerRoles()
         {

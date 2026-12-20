@@ -160,7 +160,8 @@ export function auditCoreTestReports(reports, model = loadCoreTestModel(), requi
     catch (error) { if (issues === undefined) throw error; issues.push(error.message); }
   };
   for (const name of expectedScriptReports(model)) {
-    const expected = options.componentLayout ? componentModels(model).filter(component => expectedScriptReports(component).includes(name)).length : 1;
+    const expected = options.componentLayout ? componentModels(model).reduce((count, component) =>
+      count + (expectedScriptReports(component).includes(name) ? componentPlatforms(model, component.scope).length : 0), 0) : 1;
     check(() => { if (reports.filter((report) => basename(report.source) === name).length !== expected) {
       throw new Error(`Core aggregate requires exactly ${expected === 1 ? "one" : expected} '${name}' report(s) from its owning jobs.`);
     } });
@@ -533,7 +534,9 @@ export function summarizeResults(directory, model, options = {}) {
 
 export function selectedModel(model, selection) {
   const allowed = ["npm", "dotnet", "host", "cli", "app", "repository"];
-  if (selection.schemaVersion !== 1 || Object.keys(selection).sort().join(",") !== "candidatePackages,components,scenarios,schemaVersion"
+  const { portablePlatforms = false, ...base } = selection;
+  if (selection.schemaVersion !== 1 || typeof portablePlatforms !== "boolean"
+      || Object.keys(base).sort().join(",") !== "candidatePackages,components,scenarios,schemaVersion"
       || !Array.isArray(selection.components) || selection.components.length === 0
       || new Set(selection.components).size !== selection.components.length || selection.components.some(scope => !allowed.includes(scope))
       || !Array.isArray(selection.scenarios) || new Set(selection.scenarios).size !== selection.scenarios.length
@@ -549,7 +552,14 @@ export function selectedModel(model, selection) {
   // They contribute their exact required declarations, not that component's other jobs.
   const scopes = { ...model.policy.scopes, selected: [...new Set(declarations.map(test => test.component))] };
   return { ...model, scope: "selected", declarations, policy: { ...model.policy, scopes },
-    componentScopes: selection.components, selectedScenarios: selection.scenarios };
+    componentScopes: selection.components, selectedScenarios: selection.scenarios,
+    portablePlatforms: portablePlatforms ? JSON.parse(readFileSync(resolve(repositoryRoot, "eng/ci/platforms.json"), "utf8"))
+      .platforms.map(row => row.rid) : [] };
+}
+
+function componentPlatforms(model, scope) {
+  return (scope === "npm" || scope === "cli") && model.portablePlatforms?.length
+    ? model.portablePlatforms : [undefined];
 }
 
 function componentModels(model) {
@@ -566,8 +576,13 @@ function auditComponentStages(directory, model, reports, issues) {
     if (Array.isArray(value)) hosted = value.filter(job => typeof job?.name === "string" && typeof job.html_url === "string");
   } catch { /* An unavailable Actions API must not hide the actual audit. */ }
   const labels = { npm: "Node packages", dotnet: ".NET packages", repository: "Release tooling", app: "App", host: "Host", cli: "CLI" };
-  return componentModels(model).map(component => {
-    const prefix = `sunder-results-${model.scope}-component-${component.scope}/`;
+  const jobs = componentModels(model).flatMap(component =>
+    componentPlatforms(model, component.scope).map(rid => ({ component, rid })));
+  return jobs.map(({ component, rid }) => {
+    const suffix = rid && rid !== "linux-x64" ? `-${rid}` : "";
+    const prefix = `sunder-results-${model.scope}-component-${component.scope}${suffix}/`;
+    const owner = rid ? `${component.scope} ${rid}` : component.scope;
+    const name = labels[component.scope] + (rid ? ` · ${rid}` : "");
     const path = resolve(directory, prefix, "steps.json");
     const rows = reports.filter(report => report.source.startsWith(prefix));
     let job;
@@ -586,13 +601,18 @@ function auditComponentStages(directory, model, reports, issues) {
         if (matches.length === 1) job = matches[0];
       }
       for (const step of steps.filter(step => ["failure", "cancelled"].includes(step.outcome))) {
-        issues.push(`${labels[component.scope]} / ${step.stage}: ${step.outcome}.`);
+        issues.push(`${name} / ${step.stage}: ${step.outcome}.`);
       }
       // Recheck each script owner's report separately. A sibling's result cannot
       // substitute for a missing component or introduce a foreign source.
-      if (rows.length) ownedResults(rows, component);
-    } catch (error) { issues.push(`${component.scope}: missing or invalid component results (${error.message}).`); }
-    return { component: component.scope, name: labels[component.scope], steps,
+      if (rid) {
+        buildCoreTestEvidence(rows, component, {
+          operatingSystem: ({ win: "Windows", linux: "Linux", osx: "MacOS" })[rid.split("-")[0]],
+          allowPartial: true, requiredPrimaryLanes: [component.scope === "cli" ? "dotnet-linux" : "node"],
+        });
+      } else if (rows.length) ownedResults(rows, component);
+    } catch (error) { issues.push(`${owner}: missing or invalid component results (${error.message}).`); }
+    return { component: component.scope, rid, name, steps,
       counts: counts(rows.flatMap(report => report.results)), url: job?.html_url };
   });
 }

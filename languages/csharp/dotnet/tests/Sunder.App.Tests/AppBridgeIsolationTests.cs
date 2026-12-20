@@ -122,7 +122,7 @@ public sealed partial class AppBridgeIsolationTests
     }
 
     private static void WriteDeps(string folder, int major) => File.WriteAllText(Path.Combine(folder, "Package.deps.json"), """
-        {"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"},"targets":{".NETCoreApp,Version=v10.0":{
+        {"runtimeTarget":{"name":".NETCoreApp,Version=v11.0"},"targets":{".NETCoreApp,Version=v11.0":{
           "Package/1.0.0":{"dependencies":{"Sunder.Sdk":"SDK_VERSION"},"runtime":{"Package.dll":{}}},
           "Sunder.Sdk/SDK_VERSION":{"runtime":{"Sunder.Sdk.dll":{}}}}},"libraries":{
           "Package/1.0.0":{"type":"project","serviceable":false,"sha512":""},

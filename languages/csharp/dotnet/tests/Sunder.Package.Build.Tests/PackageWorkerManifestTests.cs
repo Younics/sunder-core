@@ -126,7 +126,7 @@ public sealed class PackageWorkerManifestTests
             "WorkerV2Executable",
             "bin",
             ResolveConfiguration(),
-            "net10.0",
+            "net11.0",
             System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier,
             "sunder-dev");
 

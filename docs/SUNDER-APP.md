@@ -172,19 +172,19 @@ Exact-target selection keeps dependency readiness and order while avoiding unnec
 Load a development package folder:
 
 ```powershell
-Sunder.App.exe --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Load multiple development package folders:
 
 ```powershell
-Sunder.App.exe --dev-package C:\Packages\Host\bin\Debug\net10.0\sunder-dev --dev-package C:\Packages\Extension\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --dev-package C:\Packages\Host\bin\Debug\net11.0\sunder-dev --dev-package C:\Packages\Extension\bin\Debug\net11.0\sunder-dev
 ```
 
 Connect to an explicit runtime URL:
 
 ```powershell
-Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Point the app at a runtime host executable or folder:
@@ -229,7 +229,7 @@ Sunder.Runtime.Host.exe --wait-for-debugger --urls http://127.0.0.1:5276
 Start the app against that runtime:
 
 ```powershell
-Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Runtime host also supports:

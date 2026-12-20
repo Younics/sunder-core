@@ -47,17 +47,17 @@ public sealed partial class SunderRpcModelProjectionEvidenceTests
         Assert.DoesNotContain("\"timeoutSeconds\": 900", Encoding.UTF8.GetString(sidecar.ToCanonicalUtf8()), StringComparison.Ordinal);
         Assert.NotEqual(sidecar.ModelProjectionSha256, SunderRpcModelProjectionDocument.Parse(SunderRpcAuthoringDocuments.PublicModelProjectionBytes(plainParsed)).ModelProjectionSha256);
         var baseline = new SunderRpcOwnedPackageBaseline("example.projection", new Dictionary<string, SunderRpcOwnedContractBaseline>(), [], Fingerprint);
-        string SourceFingerprint(string text) => SunderRpcAuthoringDocuments.ComputeInputFingerprint("example.projection", "1.0.0", "Fixture", "Debug", "net10.0", true,
+        string SourceFingerprint(string text) => SunderRpcAuthoringDocuments.ComputeInputFingerprint("example.projection", "1.0.0", "Fixture", "Debug", "net11.0", true,
             [], [new("Source.cs", text)], [], baseline, contractLock);
         Assert.NotEqual(SourceFingerprint(Source), SourceFingerprint(timedSource));
 
         var path = temporary.GetPath(SunderRpcAuthoringDocuments.PackageExportFileName);
-        File.WriteAllBytes(path, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net10.0", Fingerprint,
+        File.WriteAllBytes(path, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net11.0", Fingerprint,
             contractLock.Sha256, "example.projection", "1.0.0", timed.Contracts));
-        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net10.0", "example.projection", "1.0.0");
+        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net11.0", "example.projection", "1.0.0");
         Assert.All(export.Contracts, contract => Assert.True(SunderRpcAuthoringDocuments.SameMethodPolicies(
             timed.Contracts.Single(value => value.ContractKey == contract.ContractKey).MethodPolicies, contract.MethodPolicies)));
-        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net10.0",
+        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net11.0",
             "example.projection", "1.0.0", contractLock.Sha256, plain.Contracts));
         var app = SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(SunderRpcAuthoringDocuments.WriteProjectImportReceipt("1.0.0", Fingerprint,
             contractLock.Sha256, "example.projection", "1.0.0", export.Contracts), contractLock.Sha256, "example.projection", "1.0.0");

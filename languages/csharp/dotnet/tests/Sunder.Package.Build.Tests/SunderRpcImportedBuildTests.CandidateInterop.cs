@@ -85,7 +85,7 @@ public sealed partial class SunderRpcImportedBuildTests
     private static string CanonicalInspectorCli()
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var directory = Path.Combine(RepositoryRoot(), "languages/csharp/dotnet/host/Sunder.Cli/bin", configuration, "net10.0");
+        var directory = Path.Combine(RepositoryRoot(), "languages/csharp/dotnet/host/Sunder.Cli/bin", configuration, "net11.0");
         var cli = Path.Combine(directory, OperatingSystem.IsWindows() ? "sunder.exe" : "sunder");
         Assert.True(File.Exists(cli), "Build Sunder.Cli before canonical candidate interop.");
         foreach (var assembly in new[] { typeof(Sunder.Package.Format.SunderPackageArchiveInspector).Assembly,

@@ -97,7 +97,8 @@ public sealed class ExecutionRuntimeLaunchResolverTests
     }
 
     [Theory]
-    [InlineData(false, 11)]
+    [InlineData(false, 10)]
+    [InlineData(false, 12)]
     [InlineData(true, 26)]
     public async Task Resolve_ValidHistoricalReceiptCannotAuthorizeAnUnsupportedMajor(bool nodeStyle, int major)
     {
@@ -124,7 +125,7 @@ public sealed class ExecutionRuntimeLaunchResolverTests
         internal LaunchFixture(bool node, RuntimeExecutionRuntimeSupportState support = RuntimeExecutionRuntimeSupportState.Supported, int? major = null)
         {
             var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
-            var runtimeMajor = major ?? (node ? 24 : 10);
+            var runtimeMajor = major ?? (node ? 24 : 11);
             var version = node ? $"{runtimeMajor}.21.0" : $"{runtimeMajor}.0.12";
             var identity = new RuntimeExecutionRuntimeIdentity(node ? ConfiguredOfficialSourceId.Node : ConfiguredOfficialSourceId.DotNet,
                 node ? SunderPackageFormat.NodeExecutionRuntimeId : SunderPackageFormat.DotNetExecutionRuntimeId,

@@ -79,9 +79,9 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
       "rid": "win-x64",
       "kind": "avalonia",
       "entryPoint": "lib/Example.Notes.App.dll",
-      "targetFramework": "net10.0",
+      "targetFramework": "net11.0",
       "sdkVersion": "1.0.0",
-      "avaloniaVersion": "12.1.4",
+      "avaloniaVersion": "12.2.2",
       "requiredHostCapabilities": [
         "app-bridge.v1",
         "core.v1",
@@ -94,7 +94,7 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
       "rid": "win-x64",
       "kind": "worker",
       "entryPoint": "lib/Example.Notes.Worker.dll",
-      "targetFramework": "net10.0",
+      "targetFramework": "net11.0",
       "sdkVersion": "1.0.0",
       "requiredHostCapabilities": [
         "core.v1",
@@ -105,7 +105,7 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
       ],
       "executionRuntime": {
         "id": "sunder.runtime.dotnet",
-        "versionRange": ">=10.0.0 <11.0.0",
+        "versionRange": ">=11.0.0 <12.0.0",
         "moduleAbi": "sunder.dotnet-worker-module.v1"
       }
     }

@@ -23,7 +23,7 @@ public sealed partial class PackageViewHostServiceTests
             var generation = RetentionGeneration(host);
             var package = CreateActivePackage("test.view-owner");
             var source = new PackageUiSnapshotDescriptor(package.PackageId, PackageSourceKind.Dev, 4,
-                new("app", "osx-arm64", "avalonia", "App.dll", "net10.0", "1.1.0", ["views.v1"]),
+                new("app", "osx-arm64", "avalonia", "App.dll", "net11.0", "1.1.0", ["views.v1"]),
                 new('c', 64), "snapshot", "packages/ui-snapshots/snapshot")
             { SourceContentIdentity = new('a', 64), ActivationFingerprint = new('b', 64) };
             generation.State.SetLoadedPackage(package.PackageId, new(package, source, temporary.RootPath, null, null)
@@ -92,7 +92,7 @@ public sealed partial class PackageViewHostServiceTests
             var generation = RetentionGeneration(host);
             var package = CreateActivePackage("test.view-owner");
             var source = new PackageUiSnapshotDescriptor(package.PackageId, PackageSourceKind.Dev, 4,
-                new("app", "osx-arm64", "avalonia", "App.dll", "net10.0", "1.1.0", ["views.v1"]),
+                new("app", "osx-arm64", "avalonia", "App.dll", "net11.0", "1.1.0", ["views.v1"]),
                 new('c', 64), "snapshot", "packages/ui-snapshots/snapshot")
             { SourceContentIdentity = new('a', 64), ActivationFingerprint = new('b', 64) };
             var loaded = new AppLoadedPackageHandle(package, source, temporary.RootPath, null, null)

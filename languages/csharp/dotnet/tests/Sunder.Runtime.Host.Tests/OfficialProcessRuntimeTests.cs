@@ -154,7 +154,7 @@ public sealed partial class OfficialProcessRuntimeTests(
     public async Task OfficialStore_IsolatesVersionsAndAlternateRidWhileLaunchingOnlyCurrentRid()
     {
         var dotNet = await fixture.EnsureDotNetAsync();
-        var alternate = await fixture.EnsureDotNetAsync("10.0.10");
+        var alternate = await fixture.EnsureDotNetAsync("11.0.0");
         var node = await fixture.EnsureNodeAsync();
         Assert.Equal(dotNet.Identity.RuntimeId, alternate.Identity.RuntimeId);
         Assert.NotEqual(dotNet.Identity, alternate.Identity);

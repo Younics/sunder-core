@@ -36,7 +36,7 @@ public sealed partial class SunderRpcCSharpModelProjectionTests
         AssertCompiles(SunderRpcCSharpImportPrepass.PrepareOwnedPackageApi(ProjectExport(before), "1.0.0").Append(new("consumer.cs", consumer)));
         var sources = SunderRpcCSharpImportPrepass.PrepareOwnedPackageApi(ProjectExport(after), "1.0.0").Append(new("consumer.cs", consumer));
         var compilation = CSharpCompilation.Create("RemovedMemberProbe", sources.Select(source => CSharpSyntaxTree.ParseText(source.Text,
-            new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)), References().Select(path => MetadataReference.CreateFromFile(path)),
+            new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)), References().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Id == "CS1061"
             && diagnostic.GetMessage().Contains("Legacy", StringComparison.Ordinal));

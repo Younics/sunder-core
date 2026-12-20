@@ -44,7 +44,7 @@
         "project": { "$ref": "#/$defs/text" },
         "projectIdentity": { "$ref": "#/$defs/text" },
         "configuration": { "$ref": "#/$defs/text" },
-        "targetFramework": { "const": "net10.0" },
+        "targetFramework": { "const": "net11.0" },
         "runtimeIdentifier": { "$ref": "#/$defs/rid" },
         "assemblyName": { "$ref": "#/$defs/text" },
         "ownedBaseline": { "$ref": "#/$defs/text" },

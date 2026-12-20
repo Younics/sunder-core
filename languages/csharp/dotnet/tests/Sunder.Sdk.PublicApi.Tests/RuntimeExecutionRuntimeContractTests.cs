@@ -19,7 +19,7 @@ public sealed class RuntimeExecutionRuntimeContractTests
         {
             "runtime-rebind-result.json",
             new ExecutionRuntimeRebindResult(true, null, "The package now uses the resolved execution runtime.",
-                "sunder.package.sample", "1.2.3", "package-content-identity-123", Binding(Identity("10.0.0", 'f')),
+                "sunder.package.sample", "1.2.3", "package-content-identity-123", Binding(Identity("11.0.0", 'f')),
                 Binding(Identity()), true, Impact()),
             typeof(ExecutionRuntimeRebindResult)
         },
@@ -61,7 +61,7 @@ public sealed class RuntimeExecutionRuntimeContractTests
     public void RuntimeApiRoutes_BindEveryVendorIdentityComponentAndEscapeSegments()
     {
         var identity = Identity();
-        var path = "/api/v1/execution-runtimes/sources/dotnet/sunder.runtime.dotnet/versions/10.0.1/win-x64/abis/sunder.dotnet-worker-module.v1/checksums/sha512/" + new string('a', 128);
+        var path = "/api/v1/execution-runtimes/sources/dotnet/sunder.runtime.dotnet/versions/11.0.1/win-x64/abis/sunder.dotnet-worker-module.v1/checksums/sha512/" + new string('a', 128);
         Assert.Equal("/api/v1", RuntimeApiRoutes.Root);
         Assert.Equal("/api/v1/execution-runtimes", RuntimeApiRoutes.ExecutionRuntimes);
         Assert.Equal("/api/v1/execution-runtimes/ensure", RuntimeApiRoutes.ExecutionRuntimeEnsure);
@@ -76,7 +76,7 @@ public sealed class RuntimeExecutionRuntimeContractTests
         foreach (var changed in new[]
         {
             identity with { SourceId = ConfiguredOfficialSourceId.Node },
-            identity with { RuntimeId = "other/runtime" }, identity with { VendorVersion = "10.0.2" },
+            identity with { RuntimeId = "other/runtime" }, identity with { VendorVersion = "11.0.2" },
             identity with { Rid = "linux-x64" }, identity with { ModuleAbi = "different/abi" },
             identity with { VendorChecksumAlgorithm = RuntimeExecutionRuntimeChecksumAlgorithm.Sha256 },
             identity with { VendorChecksumDigest = new string('f', 128) },
@@ -200,9 +200,9 @@ public sealed class RuntimeExecutionRuntimeContractTests
     }
 
     private static RuntimeExecutionRuntimeRequirement Requirement()
-        => new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+        => new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
 
-    private static RuntimeExecutionRuntimeIdentity Identity(string version = "10.0.1", char digest = 'a')
+    private static RuntimeExecutionRuntimeIdentity Identity(string version = "11.0.1", char digest = 'a')
         => new(ConfiguredOfficialSourceId.DotNet, "sunder.runtime.dotnet", version, "win-x64",
             "sunder.dotnet-worker-module.v1", RuntimeExecutionRuntimeChecksumAlgorithm.Sha512, new string(digest, 128));
 
@@ -213,13 +213,13 @@ public sealed class RuntimeExecutionRuntimeContractTests
     private static RuntimeExecutionRuntimeDistribution Distribution(RuntimeExecutionRuntimeIdentity identity)
         => identity.SourceId == ConfiguredOfficialSourceId.DotNet
             ? new($"https://builds.dotnet.microsoft.com/dotnet/Runtime/{identity.VendorVersion}/dotnet-runtime-{identity.VendorVersion}-win-x64.zip",
-                "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json", Hash('d'), null, null,
+                "https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json", Hash('d'), null, null,
                 RuntimeExecutionRuntimeArchiveFormat.Zip, "dotnet-runtime.v1", null)
             : new($"https://nodejs.org/dist/v{identity.VendorVersion}/node-v{identity.VendorVersion}-linux-arm64.tar.gz",
                 "https://nodejs.org/dist/index.json", Hash('d'), $"https://nodejs.org/dist/v{identity.VendorVersion}/SHASUMS256.txt", Hash('e'),
                 RuntimeExecutionRuntimeArchiveFormat.TarGzip, "node-runtime.v1", null);
 
-    private static RuntimeExecutionRuntimeSupportStatus Support(string line = "10.0")
+    private static RuntimeExecutionRuntimeSupportStatus Support(string line = "11.0")
         => new(RuntimeExecutionRuntimeSupportState.Supported, line, Observed, null, null);
 
     private static RuntimeExecutionRuntimeInstalledArtifact InstalledArtifact(RuntimeExecutionRuntimeIdentity identity)

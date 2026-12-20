@@ -112,8 +112,8 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         var original = await fixture.EnsureAndBindPackageAsync("official.update");
         await fixture.RefreshPackagePolicyAsync();
         var package = Assert.Single(await fixture.InstalledPackages.ListAsync());
-        fixture.Handler.Version = "10.0.2";
-        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
         var preview = await fixture.Updates.PreviewAsync(new(), default);
         var prepared = await fixture.Updates.PrepareAsync(new(preview.Plan!.PlanId, preview.Plan.Fingerprint), default);
         Assert.True(prepared.Success, prepared.Message);
@@ -213,8 +213,8 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await using var fixture = await ManagementFixture.CreateAsync();
         var receipt = await fixture.EnsureAndBindPackageAsync("update.package");
         var before = Assert.Single(await fixture.Management.GetPackageBindingsAsync("update.package", CancellationToken.None));
-        fixture.Handler.Version = "10.0.2";
-        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
 
         var preview = await fixture.Updates.PreviewAsync(new(Runtime: receipt.Identity.ToContract()), CancellationToken.None);
         Assert.True(preview.Success);
@@ -225,7 +225,7 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
 
         Assert.True(prepared.Success, fixture.Failure(prepared));
         Assert.Equal(RuntimeExecutionRuntimeUpdateState.Prepared, prepared.State);
-        Assert.Equal("10.0.2", Assert.Single(prepared.Update!.Runtimes).Resolution.Artifact.Identity.VendorVersion);
+        Assert.Equal("11.0.2", Assert.Single(prepared.Update!.Runtimes).Resolution.Artifact.Identity.VendorVersion);
         var after = Assert.Single(await fixture.Management.GetPackageBindingsAsync("update.package", CancellationToken.None));
         Assert.Equal(before.Runtime, after.Runtime);
         Assert.Equal(before.InstalledArtifact, after.InstalledArtifact);
@@ -238,8 +238,8 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await using var fixture = await ManagementFixture.CreateAsync();
         var receipt = await fixture.EnsureAndBindPackageAsync("update.package");
         await fixture.ManagementState.UpdateSettingsAsync(new(1, false), CancellationToken.None);
-        fixture.Handler.Version = "10.0.2";
-        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
 
         var events = fixture.Provider.GetRequiredService<RuntimeEventStreamService>();
         var before = events.GetSnapshot().SequenceId;

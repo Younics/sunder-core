@@ -16,7 +16,7 @@ public sealed class ExecutionRuntimeCommandTests
         var hash = new string('a', 64);
         var prerequisites = new RuntimePackageRuntimePrerequisitePlan(true, false, "execution-runtime.missing", "Install runtime first.", hash, "osx-arm64",
             [new(new("example.package", "1.0.0", hash, "runtime", "osx-arm64"), hash,
-                new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"), false, "execution-runtime.missing", null,
+                new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"), false, "execution-runtime.missing", null,
                 new(false, "unavailable", "Host=private;Password=do-not-print", null, null, true))], []);
         if (registry) CliRenderers.RegistryPackageChange(output,
             new(false, RuntimeRegistryErrorCode.RuntimePrerequisitesRequired, "Runtime is required.", false, false, [], [], [], []) { RuntimePrerequisites = prerequisites });
@@ -55,7 +55,7 @@ public sealed class ExecutionRuntimeCommandTests
                 return Task.FromResult(Success(RuntimeExecutionRuntimeOperationActions.Install));
             },
         };
-        string[] arguments = ["runtime", "install", "sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"];
+        string[] arguments = ["runtime", "install", "sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"];
         Assert.Equal(CliExitCodes.Success, (await CliTestHost.RunAsync(arguments, runtime)).ExitCode);
         Assert.Equal(0, applied);
         Assert.Equal(CliExitCodes.Success, (await CliTestHost.RunAsync([.. arguments, "--yes"], runtime)).ExitCode);

@@ -32,12 +32,12 @@ public sealed class PrimaryPackageIntegrationTests
             "Sunder.Package.Build.TestFixtures",
             "WorkerV2Executable");
         var project = Path.Combine(fixtureDirectory, "WorkerV2Executable.csproj");
-        var sharedRoot = Path.Combine(fixtureDirectory, "bin", ResolveConfiguration(), "net10.0", RuntimeInformation.RuntimeIdentifier);
+        var sharedRoot = Path.Combine(fixtureDirectory, "bin", ResolveConfiguration(), "net11.0", RuntimeInformation.RuntimeIdentifier);
         var sharedFiles = new[] { "WorkerV2Executable.runtimeconfig.json", "WorkerV2Executable.deps.json" }
             .ToDictionary(name => Path.Combine(sharedRoot, name), name => File.ReadAllBytes(Path.Combine(sharedRoot, name)));
         // Build and Clean must never consume the test project's shared fixture outputs.
         var configuration = "PrimaryIntegration-" + Guid.NewGuid().ToString("N");
-        var outputRoot = Path.Combine(fixtureDirectory, "bin", configuration, "net10.0");
+        var outputRoot = Path.Combine(fixtureDirectory, "bin", configuration, "net11.0");
         var composed = Path.Combine(outputRoot, "sunder-dev");
         var currentLeaf = Path.Combine(outputRoot, RuntimeInformation.RuntimeIdentifier, "sunder-dev");
         var root = CreateTempDirectory();
@@ -118,8 +118,8 @@ public sealed class PrimaryPackageIntegrationTests
                 Assert.Contains("lib/WorkerV2Executable.runtimeconfig.json", logicalPaths);
                 Assert.Contains("lib/WorkerV2Executable.deps.json", logicalPaths);
                 Assert.Contains("lib/Sunder.Sdk.Worker.dll", logicalPaths);
-                Assert.Contains("lib/Microsoft.Extensions.DependencyInjection.Abstractions.dll", logicalPaths);
-                Assert.Contains("lib/Microsoft.Extensions.Logging.Abstractions.dll", logicalPaths);
+                Assert.DoesNotContain("lib/Microsoft.Extensions.DependencyInjection.Abstractions.dll", logicalPaths);
+                Assert.DoesNotContain("lib/Microsoft.Extensions.Logging.Abstractions.dll", logicalPaths);
             }
             var universalBytes = await File.ReadAllBytesAsync(archivePath);
 

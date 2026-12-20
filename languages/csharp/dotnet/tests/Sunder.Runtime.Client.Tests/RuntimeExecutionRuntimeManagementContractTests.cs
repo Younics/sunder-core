@@ -14,7 +14,7 @@ public sealed partial class RuntimeExecutionRuntimeManagementContractTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string Hash = new('a', 64);
     private static readonly RuntimeExecutionRuntimeRequirement Requirement = new(
-        "sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+        "sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
 
     [Fact]
     public void MutationWireRequiresConfirmationAndDefaultsToNoRestart()
@@ -112,7 +112,7 @@ public sealed partial class RuntimeExecutionRuntimeManagementContractTests
         var identity = new RuntimeExecutionRuntimeIdentity(
             ConfiguredOfficialSourceId.DotNet,
             Requirement.RuntimeId,
-            "10.0.1",
+            "11.0.1",
             "osx-arm64",
             Requirement.ModuleAbi,
             RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,

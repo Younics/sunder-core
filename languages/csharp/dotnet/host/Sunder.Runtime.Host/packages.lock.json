@@ -1,17 +1,17 @@
 {
   "version": 2,
   "dependencies": {
-    "net10.0": {
+    "net11.0": {
       "System.Security.Cryptography.ProtectedData": {
         "type": "Direct",
-        "requested": "[10.0.13, )",
-        "resolved": "10.0.13",
-        "contentHash": "aUSmC6cPjFLSE0rDTsmkR3wvUOnscqewebOaaELEToh12sNmoltZqT3f0C81mJ1zhxKjWco25soHTvYwsXCsUw=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "+gV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP+PP/+xVdBi8uERH31u4nJk0lhKOh75yyA=="
       },
       "sunder.package.format": {
         "type": "Project",
         "dependencies": {
-          "Sunder.Sdk": "[1.0.2, )"
+          "Sunder.Sdk": "[1.3.0, )"
         }
       },
       "sunder.package.hosting": {
@@ -19,7 +19,7 @@
         "dependencies": {
           "Sunder.Package.Format": "[1.0.0, )",
           "Sunder.Registry.Contracts": "[1.0.0, )",
-          "Sunder.Sdk": "[1.0.2, )"
+          "Sunder.Sdk": "[1.3.0, )"
         }
       },
       "sunder.package.projections": {
@@ -37,7 +37,7 @@
       "sunder.runtime.localstate": {
         "type": "Project",
         "dependencies": {
-          "System.Security.Cryptography.ProtectedData": "[10.0.13, )"
+          "System.Security.Cryptography.ProtectedData": "[11.0.1, )"
         }
       },
       "sunder.sdk": {
@@ -46,7 +46,7 @@
       "sunder.sdk.stacks": {
         "type": "Project",
         "dependencies": {
-          "Sunder.Sdk": "[1.0.2, )"
+          "Sunder.Sdk": "[1.3.0, )"
         }
       }
     }

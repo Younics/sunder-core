@@ -108,8 +108,8 @@ Manage official .NET/Node runtimes used by package Workers:
 sunder runtime list
 sunder runtime settings
 sunder runtime settings --automatic-updates false
-sunder runtime install sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime install sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 sunder runtime update
 sunder runtime gc
 ```

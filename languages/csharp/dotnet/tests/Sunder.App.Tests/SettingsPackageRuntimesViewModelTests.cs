@@ -13,9 +13,8 @@ public sealed class SettingsPackageRuntimesViewModelTests
     public void ANewRuntimeMajorIsNotPresentedAsAnUpdateToAnOlderPackageRuntime()
     {
         var family = new PackageRuntimeFamilyViewModel(ConfiguredOfficialSourceId.DotNet, ".NET", "Package runtime");
-        var installed = new InstalledPackageRuntimeItem(Installed(), null);
-        var available = new AvailablePackageRuntimeItem(new("Future major", Resolution().Artifact with
-            { Identity = Identity with { VendorVersion = "11.0.0" } }, false));
+        var installed = new InstalledPackageRuntimeItem(Installed() with { Identity = Identity with { VendorVersion = "10.0.13" } }, null);
+        var available = new AvailablePackageRuntimeItem(new("Current major", Resolution().Artifact, false));
         family.Apply(installed, available, null, true, null, ["10.0.9"]);
         Assert.Equal("Installed", family.Status);
         Assert.False(family.HasPrimaryAction);
@@ -25,10 +24,10 @@ public sealed class SettingsPackageRuntimesViewModelTests
     [Fact]
     public async Task RuntimeFamilies_ShowTwoStableCardsAndOnlyTheLatestReleaseOfEachSource()
     {
-        var current = Installed() with { Identity = Identity with { VendorVersion = "10.0.12" } };
+        var current = Installed() with { Identity = Identity with { VendorVersion = "11.0.12" } };
         var client = new RuntimeManagementTestClient
         {
-            Inventory = [Installed() with { Identity = Identity with { VendorVersion = "10.0.9" } }, current, Installed()],
+            Inventory = [Installed() with { Identity = Identity with { VendorVersion = "11.0.9" } }, current, Installed()],
             LoadCatalog = (request, _) => Task.FromResult(new RuntimeExecutionRuntimeCatalogPage(Identity.Rid, 0, 1, 50,
                 [new(request.SourceId!.Value.ToString(), request.SourceId == ConfiguredOfficialSourceId.DotNet
                     ? Resolution().Artifact with { Identity = current.Identity }
@@ -101,7 +100,7 @@ public sealed class SettingsPackageRuntimesViewModelTests
             LoadCatalog = (_, _) => Task.FromResult(new RuntimeExecutionRuntimeCatalogPage(Identity.Rid, 0, 1, 1,
                 [new("End of support", Resolution().Artifact with
                 {
-                    Identity = Identity with { VendorVersion = "10.0.99" },
+                    Identity = Identity with { VendorVersion = "11.0.99" },
                     Support = Support() with { State = RuntimeExecutionRuntimeSupportState.EndOfLife },
                 }, false)])),
         };

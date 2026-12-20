@@ -1,6 +1,6 @@
 # Package runtimes in Sunder
 
-**Settings → Package Runtimes** manages the .NET Runtime 10 and Node.js 24 runtimes
+**Settings → Package Runtimes** manages the .NET Runtime 11 and Node.js 24 runtimes
 used by packages. Downloads come from Host-configured official vendor sources.
 These runtimes are separate from Agent Builder's development SDKs and Sunder app updates.
 Runtime Registry-source selection and `.sunderruntime` import are not part of this model.
@@ -53,7 +53,7 @@ revived: select the original package again for a new upload and review.
 The page has two stable cards: **.NET** and **Node.js**. Each shows whether the runtime
 is installed, needs repair, has an update, or is waiting to apply a downloaded update.
 Actions select the latest Host-supported LTS release compatible with package requirements
-(currently .NET 10 and Node 24). Installing another major version is not an automatic
+(currently .NET 11 and Node 24). Installing another major version is not an automatic
 upgrade of a package's declared requirement. Exact versions are secondary information;
 there is no paginated release catalogue on this page.
 

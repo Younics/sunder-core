@@ -39,7 +39,7 @@ public sealed class SunderRpcAuthoringParityTests
             var source = Encoding.UTF8.GetString(bytes);
             Assert.Contains("using Sunder.Sdk.Services;", source, StringComparison.Ordinal);
             Assert.DoesNotContain("SunderRpcService(", source, StringComparison.Ordinal);
-            var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp14));
+            var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp15));
             Assert.DoesNotContain(tree.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
             if (!fixture.TryGetProperty("spans", out var spans)) continue;
             foreach (var span in spans.EnumerateArray())

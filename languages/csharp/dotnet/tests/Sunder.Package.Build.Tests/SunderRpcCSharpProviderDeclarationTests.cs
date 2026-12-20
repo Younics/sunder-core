@@ -54,7 +54,7 @@ public sealed class SunderRpcCSharpProviderDeclarationTests
         var verified = compiler.Compile(input with { SupplementalSources = [new("generated.cs", generated)], RequireGeneratedMembersResolved = true });
         Assert.True(verified.Success, string.Join(Environment.NewLine, verified.Diagnostics));
         var assembly = CSharpCompilation.Create("ProviderDeclaration", new[] { Source, generated }.Select(text => CSharpSyntaxTree.ParseText(text,
-            new CSharpParseOptions(LanguageVersion.CSharp14))), input.ReferencePaths.Select(path => MetadataReference.CreateFromFile(path)),
+            new CSharpParseOptions(LanguageVersion.CSharp15))), input.ReferencePaths.Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable,
                 generalDiagnosticOption: ReportDiagnostic.Error));
         using var stream = new MemoryStream();

@@ -20,8 +20,6 @@ public sealed partial class TaskShadowStagingTests
     [
         "Microsoft.CodeAnalysis.CSharp.dll",
         "Microsoft.CodeAnalysis.dll",
-        "Microsoft.Extensions.DependencyInjection.Abstractions.dll",
-        "Microsoft.Extensions.Logging.Abstractions.dll",
         "Sunder.Package.Build.dll",
         "Sunder.Package.Build.Editor.dll",
         "Sunder.Package.Format.dll",
@@ -191,12 +189,12 @@ public sealed partial class TaskShadowStagingTests
     [Trait("Category", "Artifact")]
     [Trait("Capability", "Process")]
     [Trait("Capability", "Filesystem")]
-    public async Task PackagedTargets_WithPlatformQualifiedConsumerTfm_LoadNet10ImmutableTaskSet()
+    public async Task PackagedTargets_WithPlatformQualifiedConsumerTfm_LoadCanonicalImmutableTaskSet()
     {
         await using var scope = TemporaryDirectoryScope.Create("sunder-task-shadow-packaged-tfm");
         var source = CopyCurrentTaskSet(scope);
         var packageRoot = scope.CreateDirectory("package");
-        var packageTasks = scope.CreateDirectory("package", "tasks", "net10.0");
+        var packageTasks = scope.CreateDirectory("package", "tasks", "net11.0");
         var buildTransitive = scope.CreateDirectory("package", "buildTransitive");
         var targetDirectory = scope.CreateDirectory("target");
         foreach (var fileName in TaskFileNames)
@@ -212,7 +210,7 @@ public sealed partial class TaskShadowStagingTests
             "packages",
             "Sunder.Package.Build",
             "build");
-        foreach (var fileName in new[] { "Sunder.Package.Build.targets", "Sunder.Package.Build.SourceLock.targets", "Sunder.Package.Build.Contracts.Restore.targets",
+        foreach (var fileName in new[] { "Sunder.Toolchains.props", "Sunder.Package.Build.targets", "Sunder.Package.Build.SourceLock.targets", "Sunder.Package.Build.Contracts.Restore.targets",
                      "Sunder.Package.Build.Authoring.targets", "Sunder.Package.Build.Authoring.Outer.targets",
                      "Sunder.Package.Build.Authoring.Dispatch.targets", "Sunder.Package.Build.Authoring.CrossTargeting.targets" })
         {
@@ -226,7 +224,7 @@ public sealed partial class TaskShadowStagingTests
         var consumer = scope.WriteAllText("PackagedConsumer.csproj", $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0-windows</TargetFramework>
+                <TargetFramework>net11.0-windows</TargetFramework>
                 <EnableWindowsTargeting>true</EnableWindowsTargeting>
                 <SunderPackageProject>false</SunderPackageProject>
                 <SunderPackageBuildTaskShadowRoot>{{longShadowRoot}}</SunderPackageBuildTaskShadowRoot>
@@ -249,8 +247,8 @@ public sealed partial class TaskShadowStagingTests
 
         AssertSuccess(result);
         var fields = (await File.ReadAllTextAsync(probeOutput)).Trim().Split('|', 4);
-        Assert.Equal("net10.0", fields[0]);
-        Assert.Equal(Path.Combine(packageRoot, "tasks", "net10.0", "Sunder.Package.Build.dll"), fields[1]);
+        Assert.Equal("net11.0", fields[0]);
+        Assert.Equal(Path.Combine(packageRoot, "tasks", "net11.0", "Sunder.Package.Build.dll"), fields[1]);
         Assert.Equal("true", fields[2], ignoreCase: true);
         Assert.True(Path.Combine(fields[3], "Sunder.Package.Build.dll").Length > 260);
         AssertPublishedSet(fields[3], source);
@@ -294,7 +292,7 @@ public sealed partial class TaskShadowStagingTests
         var redirectedIntermediate = scope.GetPath("redirected-obj") + Path.DirectorySeparatorChar;
 
         AssertSuccess(await RunDotnetAsync(scope.RootPath, "restore", taskProject, "--disable-parallel", "--nologo"));
-        var taskOutput = Path.Combine(fixture, "Sunder.Package.Build", "bin", "Debug", "net10.0");
+        var taskOutput = Path.Combine(fixture, "Sunder.Package.Build", "bin", "Debug", "net11.0");
         Assert.False(File.Exists(Path.Combine(taskOutput, "Sunder.Package.Build.dll")));
 
         AssertSuccess(await RunMsbuildAsync(
@@ -340,7 +338,7 @@ public sealed partial class TaskShadowStagingTests
         var taskDirectory = scope.CreateDirectory("MutableTask");
         var targetDirectory = scope.CreateDirectory("target");
         var taskProject = Path.Combine(taskDirectory, "MutableTask.csproj");
-        var taskAssembly = Path.Combine(taskDirectory, "bin", "Debug", "net10.0", "Sunder.Package.Build.dll");
+        var taskAssembly = Path.Combine(taskDirectory, "bin", "Debug", "net11.0", "Sunder.Package.Build.dll");
         var firstConsumerProject = scope.GetPath("Consumer.First.csproj");
         var secondConsumerProject = scope.GetPath("Consumer.Second.csproj");
         var driverProject = scope.GetPath("Driver.proj");
@@ -361,7 +359,7 @@ public sealed partial class TaskShadowStagingTests
         await File.WriteAllTextAsync(taskProject, """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <AssemblyName>Sunder.Package.Build</AssemblyName>
                 <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
                 <Implementation Condition="'$(Implementation)' == ''">First</Implementation>
@@ -376,7 +374,7 @@ public sealed partial class TaskShadowStagingTests
               </Target>
               <Target Name="CopyTaskCompanions" AfterTargets="Build">
                 <ItemGroup>
-                  <_TaskCompanion Include="Sunder.Package.Build.Editor.dll;Sunder.Package.Format.dll;Sunder.Sdk.dll;Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll;Microsoft.Extensions.DependencyInjection.Abstractions.dll;Microsoft.Extensions.Logging.Abstractions.dll" />
+                  <_TaskCompanion Include="Sunder.Package.Build.Editor.dll;Sunder.Package.Format.dll;Sunder.Sdk.dll;Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll" />
                 </ItemGroup>
                 <Copy SourceFiles="@(_TaskCompanion->'$(TargetPath)')" DestinationFiles="@(_TaskCompanion->'$(TargetDir)%(Identity)')" />
               </Target>
@@ -385,7 +383,7 @@ public sealed partial class TaskShadowStagingTests
         var consumerProjectContents = $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
                 <SunderPackageProject>false</SunderPackageProject>
                 <SunderPackageBuildProject>{{taskProject}}</SunderPackageBuildProject>
@@ -426,7 +424,7 @@ public sealed partial class TaskShadowStagingTests
         Assert.Equal("first", (await File.ReadAllTextAsync(firstOutput)).Trim());
         Assert.Equal("second", (await File.ReadAllTextAsync(secondOutput)).Trim());
 
-        var shadowRoot = Path.Combine(scope.RootPath, "obj", "sunder-package-build-tasks", "Debug", "net10.0");
+        var shadowRoot = Path.Combine(scope.RootPath, "obj", "sunder-package-build-tasks", "Debug", "net11.0");
         Assert.True(Directory.EnumerateFiles(shadowRoot, MarkerFileName, SearchOption.AllDirectories).Count() >= 2);
         var markerCount = Directory.EnumerateFiles(shadowRoot, MarkerFileName, SearchOption.AllDirectories).Count();
         AssertSuccess(await RunMsbuildAsync(
@@ -559,7 +557,7 @@ public sealed partial class TaskShadowStagingTests
         {
             Assert.Equal("first", (await File.ReadAllTextAsync(scope.GetPath($"probe-{index}.txt"))).Trim());
             var shadow = Path.Combine(fixture, "obj", "consumer", "task-shadow", $"graph-{index}");
-            AssertPublishedSet(shadow, Path.Combine(fixture, "Sunder.Package.Build", "bin", $"Debug-{index % configurationCount}", "net10.0"));
+            AssertPublishedSet(shadow, Path.Combine(fixture, "Sunder.Package.Build", "bin", $"Debug-{index % configurationCount}", "net11.0"));
             Assert.Contains(snapshots, snapshot => ReadFingerprint(snapshot) == ReadFingerprint(shadow));
         }
     }
@@ -645,7 +643,7 @@ public sealed partial class TaskShadowStagingTests
             <Project>
               <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <SunderPackageBuildTaskSourceLockOwner>true</SunderPackageBuildTaskSourceLockOwner>
               </PropertyGroup>
               <Import Project="{{sourceLockTargets}}" />
@@ -749,7 +747,7 @@ public sealed partial class TaskShadowStagingTests
         var targetsPath = Path.Combine(packageBuildRoot, "build", "Sunder.Package.Build.targets");
         var sourceLockTargets = Path.Combine(packageBuildRoot, "build", "Sunder.Package.Build.SourceLock.targets");
         var configuration = useDefaultTaskAssembly ? "Debug-sunder-bootstrap" : "Debug";
-        var taskAssembly = Path.Combine(fixture, "Sunder.Package.Build", "bin", configuration, "net10.0", "Sunder.Package.Build.dll");
+        var taskAssembly = Path.Combine(fixture, "Sunder.Package.Build", "bin", configuration, "net11.0", "Sunder.Package.Build.dll");
         var probeOutput = scope.GetPath("probe.txt");
         var holderStarted = scope.GetPath("holder-started.txt");
         var holderContinue = scope.GetPath("holder-continue.txt");
@@ -819,7 +817,7 @@ public sealed partial class TaskShadowStagingTests
             fixture);
         var owner = Path.Combine(fixture, "Sunder.Package.Build", "Sunder.Package.Build.csproj");
         var dependency = Path.Combine(fixture, "Sunder.Package.Format", "Sunder.Package.Format.csproj");
-        var reference = Path.Combine(fixture, "Sunder.Package.Format", "obj", "Debug", "net10.0", "ref", "Sunder.Package.Format.dll");
+        var reference = Path.Combine(fixture, "Sunder.Package.Format", "obj", "Debug", "net11.0", "ref", "Sunder.Package.Format.dll");
         var sourceLockTargets = Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Package.Build", "build", "Sunder.Package.Build.SourceLock.targets");
         // Direct project Rebuild owns reference scheduling. Externally scheduled
         // references (BuildProjectReferences=false) are covered by the concurrent
@@ -901,7 +899,7 @@ public sealed partial class TaskShadowStagingTests
             Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "tests", "Sunder.Package.Build.TestFixtures", "TaskShadowCleanBuild"),
             fixture);
         var owner = Path.Combine(fixture, "Sunder.Package.Build", "Sunder.Package.Build.csproj");
-        var reference = Path.Combine(fixture, "Sunder.Package.Build", "obj", "Debug", "net10.0", "ref", "Sunder.Package.Build.dll");
+        var reference = Path.Combine(fixture, "Sunder.Package.Build", "obj", "Debug", "net11.0", "ref", "Sunder.Package.Build.dll");
         var sourceLockTargets = Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Package.Build", "build", "Sunder.Package.Build.SourceLock.targets");
         var consumers = new[] { "First", "Second" }.Select(name =>
         {
@@ -909,7 +907,7 @@ public sealed partial class TaskShadowStagingTests
             return GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(scope.WriteAllText($"{name}/{name}.csproj", $$"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
+                    <TargetFramework>net11.0</TargetFramework>
                     <IsPackable>false</IsPackable>
                     <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
                   </PropertyGroup>
@@ -974,9 +972,9 @@ public sealed partial class TaskShadowStagingTests
             "Sunder.Package.Build",
             "build",
             "Sunder.Package.Build.SourceLock.targets");
-        var taskAssembly = Path.Combine(fixture, "Sunder.Package.Build", "bin", "Debug", "net10.0", "Sunder.Package.Build.dll");
-        var dependencyAssembly = Path.Combine(fixture, "Sunder.Package.Format", "bin", "Debug", "net10.0", "Sunder.Package.Format.dll");
-        var dependencyReferenceAssembly = Path.Combine(fixture, "Sunder.Package.Format", "obj", "Debug", "net10.0", "ref", "Sunder.Package.Format.dll");
+        var taskAssembly = Path.Combine(fixture, "Sunder.Package.Build", "bin", "Debug", "net11.0", "Sunder.Package.Build.dll");
+        var dependencyAssembly = Path.Combine(fixture, "Sunder.Package.Format", "bin", "Debug", "net11.0", "Sunder.Package.Format.dll");
+        var dependencyReferenceAssembly = Path.Combine(fixture, "Sunder.Package.Format", "obj", "Debug", "net11.0", "ref", "Sunder.Package.Format.dll");
 
         AssertSuccess(await RunDotnetAsync(scope.RootPath, "restore", taskProject, "--disable-parallel", "--nologo"));
         AssertSuccess(await RunMsbuildAsync(
@@ -1074,7 +1072,7 @@ public sealed partial class TaskShadowStagingTests
         var appProject = scope.WriteAllText("App.proj", """
             <Project>
               <PropertyGroup>
-                <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+                <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
               </PropertyGroup>
               <Target Name="Build">
                 <WriteLinesToFile File="$(InvocationRecord)" Lines="build" Overwrite="false" />
@@ -1086,7 +1084,7 @@ public sealed partial class TaskShadowStagingTests
             <Project>
               <PropertyGroup>
                 <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <SunderPackagePrimaryProject>true</SunderPackagePrimaryProject>
                 <SunderPackageAppProject>{{appProject}}</SunderPackageAppProject>
                 <SunderPackageComposeRuntimeIdentifiers>osx-arm64</SunderPackageComposeRuntimeIdentifiers>
@@ -1189,7 +1187,7 @@ public sealed partial class TaskShadowStagingTests
 
         Assert.All(results, AssertSuccess);
         Assert.Empty(Directory.EnumerateFiles(taskProjectDirectory, "*.nupkg", SearchOption.AllDirectories));
-        Assert.False(File.Exists(Path.Combine(taskProjectDirectory, "bin", "Debug", "net10.0", "Sunder.Package.Build.dll")));
+        Assert.False(File.Exists(Path.Combine(taskProjectDirectory, "bin", "Debug", "net11.0", "Sunder.Package.Build.dll")));
     }
 
     [Fact]
@@ -1467,7 +1465,7 @@ public sealed partial class TaskShadowStagingTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <BaseIntermediateOutputPath>obj/</BaseIntermediateOutputPath>
                 <TargetDir>{{targetDirectory}}{{Path.DirectorySeparatorChar}}</TargetDir>
                 <SunderPackageBuildTaskSourceIsImmutable>false</SunderPackageBuildTaskSourceIsImmutable>
@@ -1521,10 +1519,10 @@ public sealed partial class TaskShadowStagingTests
         await File.WriteAllTextAsync(consumerProject, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <SunderPackageProject>false</SunderPackageProject>
                 <SunderPackageBuildProject>{{taskProject}}</SunderPackageBuildProject>
-                <SunderPackageBuildTaskAssembly>{{Path.Combine(taskDirectory, "bin", "Debug", "net10.0", "Sunder.Package.Build.dll")}}</SunderPackageBuildTaskAssembly>
+                <SunderPackageBuildTaskAssembly>{{Path.Combine(taskDirectory, "bin", "Debug", "net11.0", "Sunder.Package.Build.dll")}}</SunderPackageBuildTaskAssembly>
                 <SunderPackageBuildTaskSourceIsImmutable>false</SunderPackageBuildTaskSourceIsImmutable>
               </PropertyGroup>
               <ItemGroup>
@@ -1632,7 +1630,7 @@ public sealed partial class TaskShadowStagingTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <BaseIntermediateOutputPath>obj/</BaseIntermediateOutputPath>
                 <TargetDir>{{targetDirectory}}{{Path.DirectorySeparatorChar}}</TargetDir>
                 <SunderPackageBuildProject>{{scope.GetPath("missing.csproj")}}</SunderPackageBuildProject>

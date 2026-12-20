@@ -356,7 +356,7 @@ public sealed partial class SunderPackageRoleProjectionTests
             .Concat(role == SunderPackageRoleMembership.Worker ? SunderPackageCompositionEmitter.EmitWorkerClients(analysis, "example.notes", "1.0.0")
                 : SunderRpcCSharpServiceApiEmitter.EmitAppClients(analysis.Compilation.Contracts, "example.notes", "1.0.0"));
         var compilation = CSharpCompilation.Create("Example.Composition." + role,
-            files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp14), file.Path)),
+            files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp15), file.Path)),
             References().Select(path => MetadataReference.CreateFromFile(path)), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var bytes = new MemoryStream(); var result = compilation.Emit(bytes);
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));

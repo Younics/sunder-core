@@ -11,7 +11,7 @@
 > **Decision date:** 2026-09-05
 > **Compatible Installation decision:** Explicitly selected by the user on 2026-09-11.
 >
-> **Applies to:** Sunder SDK `1.0.0`, package manifest V1, RPC descriptor V1,
+> **Applies to:** Sunder SDK `1.3.0`, package manifest V1, RPC descriptor V1,
 > Worker protocol V2, TypeScript 6.0.3, and ES2023.
 
 **Current ordinary-service authoring:** [Ordinary C# services](ORDINARY-SERVICES.md) and the
@@ -1427,7 +1427,7 @@ complete baseline validation. SDK builds supply the actual evaluated `@(Compile)
 set, including `AutoGen` inputs except this generator's own output,
 `@(ReferencePathWithRefAssemblies)`, defines, nullable settings, configuration, and
 target framework. Explicit lifecycle commands retain bounded recursive ordinary
-SDK source and curated references in a fixed RID-neutral `net10.0` Release context.
+SDK source and curated references in a fixed RID-neutral `net11.0` Release context.
 Neither path extracts the descriptor oracle or loads Runtime Host or compiled Stack
 assemblies. Transport uses immutable configuration/content-hash output under `obj`,
 marker ownership, leases, and atomic no-overwrite publication. Cancellable leases,

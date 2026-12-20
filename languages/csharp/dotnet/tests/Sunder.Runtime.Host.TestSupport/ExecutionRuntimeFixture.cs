@@ -45,7 +45,7 @@ internal static partial class ExecutionRuntimeFixture
             PackageLifecycle = provider.GetRequiredService<InstalledPackageLifecycleService>();
             Projections = provider.GetRequiredService<PackageProjectionCache>();
             Logger = (CapturingLogger<ExecutionRuntimeManagementService>)provider.GetRequiredService<ILogger<ExecutionRuntimeManagementService>>();
-            EnsureRequest = new(new RuntimeExecutionRuntimeRequirement(artifact.Identity.RuntimeId, ">=10.0.0 <11.0.0", artifact.Identity.ModuleAbi));
+            EnsureRequest = new(new RuntimeExecutionRuntimeRequirement(artifact.Identity.RuntimeId, ">=11.0.0 <12.0.0", artifact.Identity.ModuleAbi));
         }
 
         internal string Root { get; }
@@ -67,7 +67,7 @@ internal static partial class ExecutionRuntimeFixture
         internal CapturingLogger<ExecutionRuntimeManagementService> Logger { get; }
         internal RuntimeExecutionRuntimeEnsureRequest EnsureRequest { get; }
 
-        internal static async Task<ManagementFixture> CreateAsync(string version = "10.0.1", byte payloadByte = 0x42,
+        internal static async Task<ManagementFixture> CreateAsync(string version = "11.0.1", byte payloadByte = 0x42,
             IPackageStoreFaultInjector? packageFault = null, TimeProvider? timeProvider = null)
         {
             var root = Path.Combine(Path.GetTempPath(), "SunderExecutionRuntimeManagementTests", Guid.NewGuid().ToString("N"));
@@ -197,7 +197,7 @@ internal static partial class ExecutionRuntimeFixture
                     Sha256(metadata), null, null,
                     rid.StartsWith("win-", StringComparison.Ordinal) ? RuntimeExecutionRuntimeArchiveFormat.Zip : RuntimeExecutionRuntimeArchiveFormat.TarGzip,
                     OfficialRuntimeSourcePolicy.Profile(ConfiguredOfficialSourceId.DotNet), null),
-                new(RuntimeExecutionRuntimeSupportState.Supported, "10.0 LTS", Now, DateTimeOffset.Parse("2028-11-10T00:00:00Z"), null));
+                new(RuntimeExecutionRuntimeSupportState.Supported, "11.0 STS", Now, DateTimeOffset.Parse("2028-11-14T00:00:00Z"), null));
         }
 
         internal string Failure(RuntimeExecutionRuntimeOperationResult result)
@@ -356,10 +356,10 @@ internal static partial class ExecutionRuntimeFixture
             var url = $"https://builds.dotnet.microsoft.com/dotnet/Runtime/{version}/{archiveName}";
             return $$"""
                 {
-                  "channel-version": "10.0",
-                  "release-type": "lts",
+                  "channel-version": "11.0",
+                  "release-type": "sts",
                   "support-phase": "{{supportPhase}}",
-                  "eol-date": "2028-11-10",
+                  "eol-date": "2028-11-14",
                   "releases": [
                     {
                       "runtime": {

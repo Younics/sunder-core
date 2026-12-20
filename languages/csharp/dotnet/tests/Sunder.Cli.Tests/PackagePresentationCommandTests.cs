@@ -507,7 +507,7 @@ public sealed class PackagePresentationCommandTests
                 [new RuntimePackageRuntimePrerequisite(
                     new RuntimeExecutionRuntimePackageReference("demo", "2.0.0", new string('f', 64), "runtime", "win-x64"),
                     new string('f', 64),
-                    new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"),
+                    new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"),
                     runtimeAlreadyInstalled,
                     runtimeAlreadyInstalled ? null : "execution-runtime.missing",
                     runtimeAlreadyInstalled ? artifact.Identity : null,
@@ -517,7 +517,7 @@ public sealed class PackagePresentationCommandTests
                         runtimeAlreadyInstalled ? "Runtime already installed." : "Runtime installation required.",
                         null,
                         new RuntimeExecutionRuntimeResolution(
-                            new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"),
+                            new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"),
                             artifact,
                             new string('8', 64),
                             DateTimeOffset.UnixEpoch.AddHours(1),
@@ -533,7 +533,7 @@ public sealed class PackagePresentationCommandTests
             new RuntimeExecutionRuntimeIdentity(
                 ConfiguredOfficialSourceId.DotNet,
                 "sunder.runtime.dotnet",
-                "10.0.1",
+                "11.0.1",
                 "win-x64",
                 "sunder.dotnet-worker-module.v1",
                 RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
@@ -549,7 +549,7 @@ public sealed class PackagePresentationCommandTests
                 50L * 1024L * 1024L),
             new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0",
+                "11.0",
                 DateTimeOffset.UnixEpoch,
                 null,
                 null));
@@ -557,7 +557,7 @@ public sealed class PackagePresentationCommandTests
     private static RuntimeRegistryExecutionRuntimeRequirement Requirement()
         => new(
             "sunder.runtime.dotnet",
-            ">=10.0.0 <11.0.0",
+            ">=11.0.0 <12.0.0",
             "sunder.dotnet-worker-module.v1");
 
     private static InstalledPackageDescriptor ManagedPackage()

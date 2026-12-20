@@ -316,7 +316,7 @@ are qualified when a supported package actually uses them.
 ### Live editor integration
 
 Sunder is IDE-independent. The shared implementation uses a portable `netstandard2.0`
-incremental analyzer and the standard C# 14/Roslyn 5 compiler contracts. No IDE add-on,
+incremental analyzer and the standard C# 15/Roslyn 5.12 compiler contracts. No IDE add-on,
 installation or editor-created file is required for ordinary CLI builds. Editor-specific
 smoke checks can investigate compatibility issues without gating the package workflow.
 
@@ -395,7 +395,7 @@ rather than silently omitted.
 
 ### Framework, RID and preview selection
 
-Worker V2 requires `net10.0`. The current single-project build uses that framework
+Worker V2 requires `net11.0`. The current single-project build uses that framework
 for both roles and rejects unsupported frameworks before role compilation. A project
 with `TargetFrameworks` must explicitly select `TargetFramework` for Pack or preview.
 A platform-qualified App framework paired with a separate Worker framework remains
@@ -431,7 +431,7 @@ TFM and RID. `AvaloniaFilePreview` uses those App inputs and `APreviewFile`, wit
 `APreviewerUrl` defaulting to `http://127.0.0.1:6001`:
 
 ```sh
-dotnet msbuild Example.csproj -p:TargetFramework=net10.0 -t:AvaloniaFilePreview -p:APreviewFile="Views/ExampleView.axaml"
+dotnet msbuild Example.csproj -p:TargetFramework=net11.0 -t:AvaloniaFilePreview -p:APreviewFile="Views/ExampleView.axaml"
 ```
 
 Foreign-RID or headless preview requests fail with `package-authoring.preview-*`

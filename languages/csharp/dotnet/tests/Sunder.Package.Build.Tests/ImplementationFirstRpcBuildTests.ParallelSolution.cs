@@ -28,7 +28,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var helperRoot = Path.Combine(root, "helper"); Directory.CreateDirectory(helperRoot);
         await File.WriteAllTextAsync(Path.Combine(helperRoot, "Helper.csproj"), """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
               <Target Name="RejectLeakedRoleGlobals" BeforeTargets="PrepareForBuild;CoreClean;GetTargetPath">
                 <Error Condition="'$(RuntimeIdentifier)' != '' or '$(SunderPackageCompilationRole)' != '' or '$(SunderPackageReferenceRole)' != '' or '$(SunderPackageAnalysisGlobalUsingsFile)' != ''"
                        Text="Generated role properties leaked to the source helper." />
@@ -51,10 +51,10 @@ public sealed partial class ImplementationFirstRpcBuildTests
         foreach (var name in names)
         {
             var directory = Path.Combine(root, name); Directory.CreateDirectory(directory);
-            var framework = name == "First" ? ";TargetFramework=net10.0" : name == "Second" ? ";Platform=AnyCPU" : string.Empty;
+            var framework = name == "First" ? ";TargetFramework=net11.0" : name == "Second" ? ";Platform=AnyCPU" : string.Empty;
             await File.WriteAllTextAsync(Path.Combine(directory, name + ".csproj"), $$"""
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
                   <ItemGroup>
                     <ProjectReference Include="{{SecurityElement.Escape(package)}}" Targets="GetSunderPackageRoleReference"
                                       AdditionalProperties="SunderPackageReferenceRole=worker{{framework}}" Aliases="Worker" />
@@ -89,7 +89,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var observed = await File.ReadAllTextAsync(Path.Combine(packageRoot, "observed-preserved.txt"));
         Assert.Equal("probe=preserved" + Environment.NewLine + "role=", observed.Trim());
         var source = Path.Combine(packageRoot, "Mixed.cs");
-        var dev = Path.Combine(packageRoot, "bin/Debug/net10.0/sunder-dev");
+        var dev = Path.Combine(packageRoot, "bin/Debug/net11.0/sunder-dev");
         var before = HashTree(dev);
         await File.WriteAllTextAsync(source, "invalid complete package source");
         var failed = await Build();
@@ -105,13 +105,13 @@ public sealed partial class ImplementationFirstRpcBuildTests
 
         async Task AssertOutputs()
         {
-            Assert.False(File.Exists(Path.Combine(packageRoot, "bin/Debug/net10.0/SingleProject.dll")));
-            var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(Path.Combine(packageRoot, "bin/Debug/net10.0/sunder-dev"));
+            Assert.False(File.Exists(Path.Combine(packageRoot, "bin/Debug/net11.0/SingleProject.dll")));
+            var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(Path.Combine(packageRoot, "bin/Debug/net11.0/sunder-dev"));
             Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
             Assert.Equal(2, validation.Manifest!.Targets!.Count);
             foreach (var name in names)
             {
-                var output = Path.Combine(root, name, "bin/Debug/net10.0", name);
+                var output = Path.Combine(root, name, "bin/Debug/net11.0", name);
                 var run = await RunDotnetAsync(root, [output + ".dll"]); AssertSuccess(run);
                 Assert.Equal(new[] { "SingleProject", "SingleProject.App", "True" }, run.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
                 using var deps = JsonDocument.Parse(await File.ReadAllTextAsync(output + ".deps.json"));
@@ -122,7 +122,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 Assert.Single(assets, asset => asset == "SingleProject.App.dll");
             }
             foreach (var role in new[] { "worker", "app" }) Assert.True(Directory.Exists(Path.Combine(packageRoot,
-                "bin/Debug/net10.0/sunder-roles", role, RuntimeInformation.RuntimeIdentifier)));
+                "bin/Debug/net11.0/sunder-roles", role, RuntimeInformation.RuntimeIdentifier)));
         }
     }
 }

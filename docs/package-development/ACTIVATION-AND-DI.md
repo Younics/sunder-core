@@ -1,6 +1,6 @@
 # Activation, DI, And Disposal
 
-> **Applies to:** Sunder SDK `1.0.0`, package manifest V1, .NET 10, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
 
 Activation is generation-based. Sunder prepares a complete candidate package graph, publishes it atomically, and retires replaced activations only after in-flight leased work drains. App can retain an unchanged managed package activation across graph changes when Host-issued source/dependency fingerprints and current process policy agree; see [App activation retention](APP-DEVELOPMENT-SESSIONS.md#activation-retention-across-development-changes).
 

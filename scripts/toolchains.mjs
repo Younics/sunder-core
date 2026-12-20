@@ -10,7 +10,7 @@ for (const key of ["dotnetSdk", "dotnetRuntime", "node", "npm"])
 if (Number(policy.dotnetRuntime.split(".")[0]) !== policy.dotnetRuntimeMajor)
   throw new Error("The Host runtime and SDK must use the current .NET major.");
 for (const [current, supported, version, floor] of [
-  ["dotnetRuntimeMajor", "supportedDotnetRuntimeMajors", "dotnetSdk", 10],
+  ["dotnetRuntimeMajor", "supportedDotnetRuntimeMajors", "dotnetSdk", 11],
   ["nodeRuntimeMajor", "supportedNodeRuntimeMajors", "node", 24],
 ]) {
   const majors = policy[supported];

@@ -104,7 +104,7 @@ still applies across all selected artifacts, including other RID inputs.
   requires separate Registry policy; this adapter does not manufacture that policy.
   Rejection uses that same development admission boundary, before target launch.
   Extracted payload hashes are rechecked after shutdown.
-* **Host (`kind: host`)**: ZIP of a complete framework-dependent .NET 10
+* **Host (`kind: host`)**: ZIP of a complete framework-dependent .NET 11
   `Sunder.Runtime.Host` output, with `Sunder.Runtime.Host.dll`, `.deps.json`,
   `.runtimeconfig.json` and all runtime dependencies at the archive root. This
   profile starts **that DLL** with the runner's `dotnet`, isolated local state,
@@ -164,7 +164,7 @@ For `old-source-new-sdk`, replace `packageArtifactId` and `hosts` with exactly:
 {
   "sourceArtifactId": "<selected source artifact id>",
   "project": "<relative/path/to/canonical.csproj>",
-  "packageOutput": "bin/Release/net10.0/<actual-output-name>.sunderpkg"
+  "packageOutput": "bin/Release/net11.0/<actual-output-name>.sunderpkg"
 }
 ```
 

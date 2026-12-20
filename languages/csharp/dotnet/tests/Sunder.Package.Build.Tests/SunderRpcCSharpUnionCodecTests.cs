@@ -529,7 +529,7 @@ public sealed class SunderRpcCSharpUnionCodecTests
         var (contract, generated) = CompileContract();
         var compilation = CSharpCompilation.Create("UnionCodecs_" + Guid.NewGuid().ToString("N"),
             new SunderRpcCSharpSourceFile[] { new("Unions.cs", Source), new("Partial.cs", PartialSource), new("authoring.g.cs", generated) }
-                .Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)),
+                .Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)),
             References().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable, generalDiagnosticOption: ReportDiagnostic.Error));

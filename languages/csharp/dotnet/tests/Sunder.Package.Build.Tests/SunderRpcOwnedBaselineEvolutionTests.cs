@@ -634,7 +634,7 @@ public sealed partial class SunderRpcOwnedBaselineEvolutionTests
         var baseline = Baseline(Snapshot(Original.Value, state));
         var original = baseline.Contracts[Key].Current!;
 
-        foreach (var packageVersion in new[] { ReleaseVersion, "9.8.8", "10.0.0", "9.8.7+different" })
+        foreach (var packageVersion in new[] { ReleaseVersion, "9.8.8", "11.0.0", "9.8.7+different" })
         {
             var bytes = Freeze(baseline, [Original.Value], packageVersion);
             Assert.Equal(baseline.ExactBytes, bytes);

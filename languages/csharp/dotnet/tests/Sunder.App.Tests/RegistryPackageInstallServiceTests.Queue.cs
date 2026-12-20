@@ -33,7 +33,7 @@ public sealed partial class RegistryPackageInstallServiceTests
             if (review.Plan.Items[0].PackageId == "demo")
             {
                 client.PackageVersion = "1.1.0";
-                client.SelectedRuntime = client.SelectedRuntime with { VendorVersion = "10.0.2" };
+                client.SelectedRuntime = client.SelectedRuntime with { VendorVersion = "11.0.2" };
                 client.Consents = [new("demo", "1.1.0", RuntimeManagementTestClient.Hash, ["docker.environment.v1"])];
                 client.TransformPreview = plan => plan with { QueueReview = plan.QueueReview! with { Impacts =
                     [new("pinned.consumer", "demo: disable pinned.consumer 1.0.0.", new('b', 64))] } };
@@ -45,7 +45,7 @@ public sealed partial class RegistryPackageInstallServiceTests
         var nextReview = await revised.Task.WaitAsync(timeout.Token);
         Assert.Contains(nextReview.ChangesSinceApproval, line => line.Contains("1.0.0") && line.Contains("1.1.0"));
         Assert.Contains(nextReview.ChangesSinceApproval, line => line.Contains("docker.environment.v1"));
-        Assert.Contains(nextReview.ChangesSinceApproval, line => line.Contains("10.0.2"));
+        Assert.Contains(nextReview.ChangesSinceApproval, line => line.Contains("11.0.2"));
         Assert.Contains(nextReview.ChangesSinceApproval, line => line.Contains("disable pinned.consumer"));
         Assert.Empty(client.Installs);
         Assert.True((await service.InstallPackageAsync("other", "1.0.0", null, false, false, new Registry(), independent,

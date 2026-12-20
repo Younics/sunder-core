@@ -84,9 +84,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
             fixture,
             "obj",
             configuration,
-            "net10.0",
+            "net11.0",
             RuntimeInformation.RuntimeIdentifier);
-        var neutralIntermediate = Path.Combine(fixture, "obj", configuration, "net10.0");
+        var neutralIntermediate = Path.Combine(fixture, "obj", configuration, "net11.0");
         var generated = Path.Combine(intermediate, GenerateSunderRpcBindingsTask.GeneratedDirectoryName);
         var marker = GenerateSunderRpcBindingsTask.GetOwnershipMarkerPath(generated);
         var projectExportGenerated = Path.Combine(
@@ -97,7 +97,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             fixture,
             "bin",
             configuration,
-            "net10.0",
+            "net11.0",
             RuntimeInformation.RuntimeIdentifier,
             "ImplementationFirstRpc.dll");
         var manifest = Path.Combine(intermediate, "sunder-package.json");
@@ -105,7 +105,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             fixture,
             "bin",
             configuration,
-            "net10.0",
+            "net11.0",
             RuntimeInformation.RuntimeIdentifier,
             "sunder-dev");
         var exportPath = Path.Combine(projectExportGenerated, SunderRpcAuthoringDocuments.PackageExportFileName);
@@ -143,7 +143,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 Path.Combine(authoringSchemaRoot, "package-project-export.schema.json"),
                 export.RootElement);
             var contract = Assert.Single(export.RootElement.GetProperty("contracts").EnumerateArray());
-            Assert.Equal("net10.0", export.RootElement.GetProperty("targetFramework").GetString());
+            Assert.Equal("net11.0", export.RootElement.GetProperty("targetFramework").GetString());
             Assert.Equal(lockSha256, export.RootElement.GetProperty("lockSha256").GetString());
             Assert.Equal(accepted.Sha256, contract.GetProperty("descriptorSha256").GetString());
             Assert.Equal(accepted.AbiSha256, contract.GetProperty("abiSha256").GetString());
@@ -202,7 +202,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.Equal(exportTimestampBeforeAppBuild, File.GetLastWriteTimeUtc(exportPath));
         Assert.Equal(exportBytesBeforeAppBuild, await File.ReadAllBytesAsync(exportPath));
 
-        var appIntermediate = Path.Combine(fixture, "App", "obj", configuration, "net10.0");
+        var appIntermediate = Path.Combine(fixture, "App", "obj", configuration, "net11.0");
         var appGenerated = Path.Combine(appIntermediate, GenerateSunderRpcBindingsTask.GeneratedDirectoryName);
         var appMarker = GenerateSunderRpcBindingsTask.GetOwnershipMarkerPath(appGenerated);
         var appAssembly = Path.Combine(
@@ -210,7 +210,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             "App",
             "bin",
             configuration,
-            "net10.0",
+            "net11.0",
             "ImplementationFirstRpc.App.dll");
         var appReceiptPath = Path.Combine(appGenerated, SunderRpcAuthoringDocuments.AuthoringReceiptFileName);
         var appBindingPath = Path.Combine(appGenerated, "bindings", "imports", "example.generated.greeting.g.cs");
@@ -223,7 +223,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             "App",
             "bin",
             configuration,
-            "net10.0",
+            "net11.0",
             "Sunder.Sdk.Worker.dll")));
         Assert.Contains(
             "internal sealed class GreetingClient",
@@ -247,7 +247,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         }
         Assert.Equal(projectExportBytes, ReadTreeBytes(projectExportGenerated, projectExportMarker));
         Assert.Equal(projectExportTimestamps, ReadTreeTimestamps(projectExportGenerated, projectExportMarker));
-        var appDevOutput = Path.Combine(fixture, "App", "bin", configuration, "net10.0", "sunder-dev");
+        var appDevOutput = Path.Combine(fixture, "App", "bin", configuration, "net11.0", "sunder-dev");
         var appValidation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(appDevOutput);
         Assert.True(appValidation.Success, string.Join(Environment.NewLine, appValidation.Errors));
         Assert.Single(appValidation.Manifest!.ContractBundles!);

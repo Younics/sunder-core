@@ -83,9 +83,12 @@ def github_releases(store):
     raise ValueError("Release pagination limit exceeded")
 
 
-def select(packages, source, releases, get=registry_json):
+def select(packages, source, releases, get=registry_json, *, eligible=None):
     rows = []
     for package in packages:
+        if eligible is not None and package["name"] not in eligible:
+            rows.append(dict(package, selected=False, latest=None))
+            continue
         history = package_history(package["kind"], package["name"], package["version"], get)
         # Published GitHub archives also cover historical combined sdk/v releases.
         published = []
@@ -152,11 +155,12 @@ def store_for(row):
     return assets.GitHubRelease(c.REPOSITORY, row["tag"])
 
 
-def prepare(path, *, releases=None):
+def prepare(path, *, releases=None, eligible=None):
     packages = metadata.packages(ROOT)
     source = c.sha(os.environ["GITHUB_SHA"], 40)
     releases = github_releases(store_for(packages[0])) if releases is None else releases
-    drafts = [release for release in releases if release["draft"] and release["tag_name"] in {row["tag"] for row in packages}]
+    tags = {row["tag"] for row in packages if eligible is None or row["name"] in eligible}
+    drafts = [release for release in releases if release["draft"] and release["tag_name"] in tags]
     recover = bool(drafts)
     if recover:
         first = drafts[0]
@@ -165,6 +169,8 @@ def prepare(path, *, releases=None):
         store.download(item, path)
         plan = load(path)
         source_guard(plan, retained=True)
+        c.require(eligible is None or {row["name"] for row in selected(plan)} <= eligible,
+                  "Retained release includes unchanged packages; resume it with an explicit dispatch")
         c.require({release["tag_name"] for release in drafts} <= {row["tag"] for row in selected(plan)},
                   "Conflicting unfinished package release plans")
         by_tag = {release["tag_name"]: release for release in releases}
@@ -175,7 +181,7 @@ def prepare(path, *, releases=None):
                       "Staging was interrupted; rerun the original failed job with its retained tested artifacts")
         print(f"Recovering retained packages from {plan['artifactSourceCommit']} using workflow {source}; no rebuild.")
     else:
-        plan = select(packages, source, releases)
+        plan = select(packages, source, releases, eligible=eligible)
         source_guard(plan)
         c.write_new(path, plan)
     outputs = dict(selected_count=len(selected(plan)), nuget_count=len(selected(plan, "nuget")), npm_count=len(selected(plan, "npm")), recover=str(recover).lower())

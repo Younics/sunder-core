@@ -1,10 +1,10 @@
 <Project>
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <BaseIntermediateOutputPath>obj/consumer/</BaseIntermediateOutputPath>
     <SunderPackageBuildProject>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)Sunder.Package.Build/Sunder.Package.Build.csproj'))</SunderPackageBuildProject>
-    <SunderPackageBuildTaskAssembly Condition="'$(TaskShadowUseDefaultTaskAssembly)' != 'true'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)Sunder.Package.Build/bin/$(Configuration)/net10.0/Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
+    <SunderPackageBuildTaskAssembly Condition="'$(TaskShadowUseDefaultTaskAssembly)' != 'true'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)Sunder.Package.Build/bin/$(Configuration)/net11.0/Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
     <SunderPackageBuildTaskSourceIsImmutable>false</SunderPackageBuildTaskSourceIsImmutable>
     <SunderPackageBuildTaskShadowRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/consumer/task-shadow'))</SunderPackageBuildTaskShadowRoot>
     <SunderPackageBuildTaskShadowStamp Condition="'$(SunderPackageBuildTaskShadowStamp)' == ''">clean-build</SunderPackageBuildTaskShadowStamp>

@@ -43,7 +43,7 @@ public sealed class AgentCurrentInputsTests
         File.WriteAllText(catalog, "synthetic catalog input bytes");
         var package = new ActivePackageDescriptor("agent", "Agent", "2.0.0", PackageHostRoles.App, null, true, PackageReadinessState.Ready, []);
         var snapshot = new PackageUiSnapshotDescriptor("agent", PackageSourceKind.Dev, 1,
-            new("app", "win-x64", "dotnet", "Agent.dll", "net10.0", null, []), "snapshot-hash", "old-alias", "old-uri");
+            new("app", "win-x64", "dotnet", "Agent.dll", "net11.0", null, []), "snapshot-hash", "old-alias", "old-uri");
         var handoff = new AgentFamilyArtifactHandoff(2, AgentFamilyArtifactHandoff.DevelopmentProfile, false, package, snapshot,
             "inventory-hash", "contracts-hash", AgentFamilyArtifactHandoff.Hash(catalog),
             archives.Select(pair => AgentFamilyArchiveInput.Read(pair.Key, pair.Value)).ToArray());

@@ -89,7 +89,7 @@ class NativeSelectionTests(unittest.TestCase):
             host = root / "RuntimeHost"
             worker = host / "RuntimeHost"
             worker.mkdir(parents=True)
-            target = ".NETCoreApp,Version=v10.0/linux-arm64"
+            target = ".NETCoreApp,Version=v11.0/linux-arm64"
 
             def write_deps(folder, name, version):
                 libraries = {f"{name}/{version}": {}}

@@ -25,7 +25,7 @@ internal static class SunderRpcCSharpOwnedClientPrepass
         var sourceCompilation = discovered.SourceCompilation!;
         sourceCompilation = sourceCompilation.RemoveSyntaxTrees(sourceCompilation.SyntaxTrees.Where(tree => tree.FilePath == "service-forward-types.g.cs"));
         var framework = frameworkGenerator is null ? [] : frameworkGenerator(sourceCompilation.AddSyntaxTrees(sources.Select(source => CSharpSyntaxTree.ParseText(source.Text,
-            new CSharpParseOptions(LanguageVersion.CSharp14, preprocessorSymbols: input.DefineConstants ?? []), source.Path))));
+            new CSharpParseOptions(LanguageVersion.CSharp15, preprocessorSymbols: input.DefineConstants ?? []), source.Path))));
         var compiled = compiler.Compile(input with
         {
             SupplementalSources = (input.SupplementalSources ?? []).Concat(sources).Concat(framework).ToArray(),

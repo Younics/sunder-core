@@ -31,7 +31,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
                 references));
             Assert.True(candidate.Success, string.Join(Environment.NewLine, candidate.Diagnostics));
             WriteSourceAuthoringState(root, Assert.Single(candidate.Contracts));
-            var intermediateOutputPath = Path.Combine(root, "obj", "Debug", "net10.0");
+            var intermediateOutputPath = Path.Combine(root, "obj", "Debug", "net11.0");
             var first = CreateSourceTask(root, intermediateOutputPath, sourcePath, references);
 
             Assert.True(first.Execute(), string.Join(Environment.NewLine, ((TestBuildEngine)first.BuildEngine).Errors));
@@ -180,7 +180,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
 
             var exportTask = CreateSourceTask(
                 root,
-                Path.Combine(root, "obj", "Debug", "net10.0"),
+                Path.Combine(root, "obj", "Debug", "net11.0"),
                 sourcePath,
                 references);
             exportTask.GenerationMode = "ProjectExport";
@@ -241,7 +241,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
                 PackageVersion = "7.6.5",
                 ProjectIdentity = "ImplementationFirstRpc.App",
                 Configuration = "Debug",
-                TargetFramework = "net10.0-app",
+                TargetFramework = "net11.0-app",
                 ProjectDirectory = Path.Combine(root, "App"),
                 IntermediateOutputPath = overlappingIntermediate,
             };
@@ -250,7 +250,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
                 error.Contains("distinct producer and local", StringComparison.Ordinal));
             Assert.True(File.Exists(exportPath));
 
-            var appIntermediate = Path.Combine(root, "App", "obj", "Debug", "net10.0");
+            var appIntermediate = Path.Combine(root, "App", "obj", "Debug", "net11.0");
             var importTask = new GenerateSunderRpcBindingsTask
             {
                 BuildEngine = new TestBuildEngine(),
@@ -259,7 +259,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
                 PackageVersion = "7.6.5",
                 ProjectIdentity = "ImplementationFirstRpc.App",
                 Configuration = "Debug",
-                TargetFramework = "net10.0-app",
+                TargetFramework = "net11.0-app",
                 ProjectDirectory = Path.Combine(root, "App"),
                 IntermediateOutputPath = appIntermediate,
             };
@@ -325,7 +325,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
                 PackageVersion = "7.6.5",
                 ProjectIdentity = "ImplementationFirstRpc.App",
                 Configuration = "Debug",
-                TargetFramework = "net10.0-app",
+                TargetFramework = "net11.0-app",
                 ProjectDirectory = Path.Combine(root, "App"),
                 IntermediateOutputPath = appIntermediate,
             };
@@ -362,7 +362,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
         {
             var lockSha256 = new string('b', 64);
             var contents = Encoding.UTF8.GetString(SunderRpcAuthoringDocuments.WritePackageExport(
-                "1.0.0", "ImplementationFirstRpc", "Debug", "net10.0", new string('a', 64),
+                "1.0.0", "ImplementationFirstRpc", "Debug", "net11.0", new string('a', 64),
                 lockSha256, "example.generated", "7.6.5", []));
             var lockLine = $"  \"lockSha256\": \"{lockSha256}\",\n";
             const string packageLine = "  \"packageId\": \"example.generated\",\n";
@@ -382,7 +382,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             File.WriteAllText(path, contents);
 
             var exception = Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ReadPackageProjectExport(
-                path, "1.0.0", "ImplementationFirstRpc", "Debug", "net10.0", "example.generated", "7.6.5"));
+                path, "1.0.0", "ImplementationFirstRpc", "Debug", "net11.0", "example.generated", "7.6.5"));
             Assert.Contains(expectedError, exception.Message, StringComparison.Ordinal);
         }
         finally
@@ -410,12 +410,12 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             Assert.True(candidate.Success, string.Join(Environment.NewLine, candidate.Diagnostics));
             WriteSourceAuthoringState(root, Assert.Single(candidate.Contracts));
             var exportTask = CreateSourceTask(
-                root, Path.Combine(root, "obj", "Debug", "net10.0"), sourcePath, references);
+                root, Path.Combine(root, "obj", "Debug", "net11.0"), sourcePath, references);
             exportTask.GenerationMode = "ProjectExport";
             Assert.True(exportTask.Execute(), string.Join(Environment.NewLine, ((TestBuildEngine)exportTask.BuildEngine).Errors));
             var exportItem = Assert.Single(exportTask.PackageProjectExports);
 
-            var intermediate = Path.Combine(root, "obj", "Debug", "net10.0", "linux-x64");
+            var intermediate = Path.Combine(root, "obj", "Debug", "net11.0", "linux-x64");
             var generated = Path.Combine(intermediate, GenerateSunderRpcBindingsTask.GeneratedDirectoryName);
             string[]? before = null;
             string[]? timestamps = null;
@@ -523,7 +523,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
         try
         {
             var descriptorPath = WriteDescriptor(root, "test.binding");
-            var intermediateOutputPath = Path.Combine(root, "obj", "Debug", "net10.0");
+            var intermediateOutputPath = Path.Combine(root, "obj", "Debug", "net11.0");
             var binding = Binding(descriptorPath, "Test.Binding.Generated");
             var first = CreateTask(root, intermediateOutputPath, binding);
 
@@ -1185,7 +1185,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             PackageVersion = "7.6.5",
             ProjectIdentity = "ImplementationFirstRpc",
             Configuration = "Debug",
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
             NullableEnabled = true,
         };
 

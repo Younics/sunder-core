@@ -606,11 +606,11 @@ public sealed partial class CoreStackTransportGenerationTests
         {
             var capture = await Build(configuration, inspect: true);
             var toolRoot = Path.Combine(tree.Root, "languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build");
-            var bootstrapTool = Path.Combine(toolRoot, "bin", configuration + "-sunder-core-transport", "net10.0", "Sunder.ExecutionRuntime.Build.dll");
+            var bootstrapTool = Path.Combine(toolRoot, "bin", configuration + "-sunder-core-transport", "net11.0", "Sunder.ExecutionRuntime.Build.dll");
             Assert.True(File.Exists(bootstrapTool));
-            Assert.False(File.Exists(Path.Combine(toolRoot, "bin", configuration, "net10.0", "Sunder.ExecutionRuntime.Build.dll")));
+            Assert.False(File.Exists(Path.Combine(toolRoot, "bin", configuration, "net11.0", "Sunder.ExecutionRuntime.Build.dll")));
             var bootstrapReference = Path.Combine(tree.Root, "languages/csharp/dotnet/packages/Sunder.Package.Build/obj",
-                configuration + "-sunder-core-transport", "net10.0/ref/Sunder.Package.Build.dll");
+                configuration + "-sunder-core-transport", "net11.0/ref/Sunder.Package.Build.dll");
             var referenceHash = SHA256.HashData(File.ReadAllBytes(bootstrapReference));
             using var captured = JsonDocument.Parse(capture.StandardOutput[capture.StandardOutput.IndexOf('{')..]);
             var items = captured.RootElement.GetProperty("Items");
@@ -627,7 +627,7 @@ public sealed partial class CoreStackTransportGenerationTests
             var properties = captured.RootElement.GetProperty("Properties");
             var defines = properties.GetProperty("DefineConstants").GetString()!.Split([';', ','], StringSplitOptions.RemoveEmptyEntries).Select(value => value.Trim());
             var expectedRequest = new[] { "sunder.core.stack-transport.request.v1", Line("configuration", configuration),
-                    Line("target-framework", "net10.0"), Line("nullable", "enable"),
+                    Line("target-framework", "net11.0"), Line("nullable", "enable"),
                     Line("intermediate-output", GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(
                         Path.GetFullPath(properties.GetProperty("IntermediateOutputPath").GetString()!.Replace('\\', Path.DirectorySeparatorChar), tree.Sources))) }
                 .Concat(new[] { "GeneratedGlobalUsingsFile", "GeneratedAssemblyInfoFile", "TargetFrameworkMonikerAssemblyAttributesPath" }
@@ -653,7 +653,7 @@ public sealed partial class CoreStackTransportGenerationTests
             if (debugBytes is null) debugBytes = generated;
             else Assert.Equal(debugBytes, generated);
             var stamp = File.GetLastWriteTimeUtc(path);
-            var assembly = Path.Combine(tree.Sources, "bin", configuration, "net10.0", "Sunder.Sdk.Stacks.dll");
+            var assembly = Path.Combine(tree.Sources, "bin", configuration, "net11.0", "Sunder.Sdk.Stacks.dll");
             var assemblyStamp = File.GetLastWriteTimeUtc(assembly);
             Assert.DoesNotContain(Directory.GetFileSystemEntries(Path.GetDirectoryName(assembly)!),
                 file => Path.GetFileName(file).StartsWith("Sunder.ExecutionRuntime.Build", StringComparison.Ordinal));
@@ -764,7 +764,7 @@ public sealed partial class CoreStackTransportGenerationTests
         internal string Root { get; }
         internal string Sources => Path.Combine(Root, ProjectRelativePath);
         internal string Baseline => Path.Combine(Root, "eng/platform-contracts/sunder-contracts.owned.json");
-        internal string Output(string configuration = "Debug") => Path.Combine(Sources, "obj", $"sunder-core-transport-{configuration}-net10.0");
+        internal string Output(string configuration = "Debug") => Path.Combine(Sources, "obj", $"sunder-core-transport-{configuration}-net11.0");
 
         internal CoreTree()
         {
@@ -798,7 +798,7 @@ public sealed partial class CoreStackTransportGenerationTests
             {
                 ["ProjectDirectory"] = Sources, ["RequestPath"] = path, ["Configuration"] = configuration,
                 ["IntermediateOutputDirectory"] = Path.Combine(Sources, "obj"),
-                ["TargetFramework"] = "net10.0", ["Nullable"] = "enable", ["DefineConstants"] = configuration == "Debug" ? "NET10_0;DEBUG" : "NET10_0",
+                ["TargetFramework"] = "net11.0", ["Nullable"] = "enable", ["DefineConstants"] = configuration == "Debug" ? "NET10_0;DEBUG" : "NET10_0",
                 ["Sources"] = Directory.GetFiles(Sources, "*.cs").Append(usings).Select(source => new TaskItem(source)).ToArray(),
                 ["References"] = PlatformContractSourceOperations.ReferencePaths().Select(reference => new TaskItem(reference)).ToArray(),
             }) RequestWriter.Value.GetProperty(name)!.SetValue(writer, value);
@@ -848,7 +848,7 @@ public sealed partial class CoreStackTransportGenerationTests
             .Where(path => Path.GetFileName(path) != "Sunder.Sdk.dll")
             .Append(typeof(IBuildEngine).Assembly.Location).Append(typeof(Microsoft.Build.Utilities.Task).Assembly.Location);
         var compilation = CSharpCompilation.Create("CorePrivateRequestWriter",
-            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp14))],
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp15))],
             references.Select(path => MetadataReference.CreateFromFile(path)), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var stream = new MemoryStream();
         var result = compilation.Emit(stream);

@@ -146,8 +146,8 @@ public sealed class RegistryCombinedApprovalTests
         if (missingRuntime)
         {
             fixture.CorruptInstalledContent(originalRuntime);
-            fixture.Handler.Version = "10.0.2";
-            fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+            fixture.Handler.Version = "11.0.2";
+            fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
         }
         fixture.Handler.Operations.Clear();
         var releaseDownload = fixture.Handler.BlockNextDownload();
@@ -237,7 +237,7 @@ public sealed class RegistryCombinedApprovalTests
             Assert.Equal(InstalledPackageVersionPolicy.FollowTag, updated.Provenance.VersionPolicy);
             Assert.Contains(updated.CapabilityGrants, grant => grant.Capability == SunderSdkCapabilities.DockerEnvironmentV1
                 && grant.PackageVersion == updated.Version && grant.ManifestSha256 == consent.ManifestSha256);
-            Assert.Equal(missingRuntime ? "10.0.2" : originalRuntime.Identity.VendorVersion, Assert.Single(updated.ExecutionRuntimeBindings).Runtime.VendorVersion);
+            Assert.Equal(missingRuntime ? "11.0.2" : originalRuntime.Identity.VendorVersion, Assert.Single(updated.ExecutionRuntimeBindings).Runtime.VendorVersion);
             var retainedPin = packages.Single(package => package.PackageId == pinned.PackageId);
             Assert.Equal(pinned.Version, retainedPin.Version);
             Assert.Equal(pinned.ContentIdentity, retainedPin.ContentIdentity);

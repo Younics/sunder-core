@@ -79,12 +79,13 @@ public sealed class RuntimePackageManifestValidatorTests
     }
 
     [Theory]
-    [InlineData("net10.0", "12.1.0", true)]
-    [InlineData("net10.0", "12.1.4", true)]
-    [InlineData("net10.0", "12.1.5", false)]
-    [InlineData("net10.0", "11.3.0", false)]
-    [InlineData("net10.0", "13.0.0", false)]
-    [InlineData("net11.0", "12.1.4", false)]
+    [InlineData("net11.0", "12.1.0", true)]
+    [InlineData("net11.0", "12.2.2", true)]
+    [InlineData("net11.0", "12.2.3", false)]
+    [InlineData("net11.0", "11.3.0", false)]
+    [InlineData("net11.0", "13.0.0", false)]
+    [InlineData("net10.0", "12.2.2", false)]
+    [InlineData("net12.0", "12.2.2", false)]
     public void ManagedAppAdmission_RequiresImplementedSharedFrameworks(string framework, string avalonia, bool accepted)
     {
         var target = new SunderPackageTargetManifest
@@ -362,7 +363,7 @@ public sealed class RuntimePackageManifestValidatorTests
             var target = Assert.Single(validation.Manifest!.Targets ?? [])!;
             Assert.Equal("lib/Sunder.Runtime.Host.TestWorker.dll", target.EntryPoint);
             Assert.Equal("sunder.runtime.dotnet", target.ExecutionRuntime!.Id);
-            Assert.Equal(">=10.0.0 <11.0.0", target.ExecutionRuntime.VersionRange);
+            Assert.Equal(">=11.0.0 <12.0.0", target.ExecutionRuntime.VersionRange);
             Assert.Equal("sunder.dotnet-worker-module.v1", target.ExecutionRuntime.ModuleAbi);
             var payloadFiles = Directory.EnumerateFiles(
                     Path.Combine(root, "payload", "runtime", currentRid, "lib"))
@@ -474,9 +475,9 @@ public sealed class RuntimePackageManifestValidatorTests
             Rid = rid,
             Kind = kind,
             EntryPoint = "lib/Test.Package.dll",
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
             SdkVersion = sdkVersion,
-            AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
+            AvaloniaVersion = kind == "avalonia" ? "12.2.2" : null,
             RequiredHostCapabilities = capabilities ?? (role == SunderPackageFormat.RuntimeHostRole
                 ? ["core.v1", "rpc.v1", "worker-protocol.v2"]
                 : ["app-bridge.v1", "core.v1"]),

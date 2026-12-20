@@ -307,19 +307,23 @@ commands retain binlogs and execution sidecars even when tests have not started;
 profile sidecars begin incomplete so cancellation cannot imply successful execution.
 
 The single **Release** workflow at `.github/workflows/sunder-sdk-release.yml` selects
-versions before toolchain setup. Main releases compare against published history;
-read-only PR/merge-queue checks compare against their base commit. Manual
+checks before toolchain setup. Main pushes compare version increases since the
+push's `before` commit against published history. Read-only PR and merge-queue
+checks compare paths and versions against their base commit. Manual
 `mode: validate` selects a scope, defaulting to `all`. The policy's
 `releaseValidation` and `packageConsumers` entries map selected versions to existing
-owners and exact consumer scenarios, deduplicating shared coverage. Source changes
-without version changes do not select component tests. Tooling/configuration changes
-can select repository checks; a no-op stops after selection.
+owners and exact consumer scenarios, deduplicating shared coverage. Source and test
+changes select their owners even when versions stay the same. SDK changes also
+exercise candidate packages and generated templates. A push with no version
+increase stops after selection.
 
 The **Verify tests** job runs with `always()` when checks were selected, downloads
 available reports and runs `summarize-core-test-results.mjs <directory> --selection
 artifacts/validation-selection.json --aggregate --component-layout --github-summary`.
 It requires only the selected component jobs and exact additional scenarios, including
-`cli-clients` when CLI is selected without Host. CLI has no native test lane.
+`cli-clients` when CLI is selected without Host. PR and merge-queue validation
+run the CLI and Node component tests on each supported RID. The Linux x64 job
+owns candidate packing; the aggregate checks each additional RID separately.
 Report paths and artifact names include `selected`, the component and partition.
 This checks selected ordinary .NET declarations, required CI scenarios, script fixtures,
 Node source coverage and owning reports without rebuilding or rerunning suites.
@@ -401,8 +405,9 @@ This avoids a misleading missing-directory error without accepting missing repor
 successful native validation requires every lane owned by its scope. SDK/Host scopes
 require platform/process and official-runtime checks; App scopes require platform,
 bundled-output and installer checks. App releases require both App and Host validation.
-Superseded PR runs are cancelled. Main release runs share a serialized concurrency
-group; manual validation uses independent run groups.
+Superseded PR runs are cancelled. Main releases queue in a shared concurrency
+group so a later push preserves earlier version increases. Manual validation
+uses independent run groups.
 
 The historical Core/Stack migration ledgers are inert preserved archives. Current API snapshots
 and independently retained supported-release references keep their own gates.

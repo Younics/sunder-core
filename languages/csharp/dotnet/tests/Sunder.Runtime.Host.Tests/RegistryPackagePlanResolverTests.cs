@@ -100,7 +100,7 @@ public sealed class RegistryPackagePlanResolverTests
             "role" => [binding with { Role = "app" }],
             "rid" => [binding with { Rid = otherRid }],
             "requirement" => [binding with { Requirement = binding.Requirement with { ModuleAbi = SunderPackageFormat.NodeWorkerModuleAbi } }],
-            _ => [binding with { Runtime = binding.Runtime with { VendorVersion = "11.0.0" } }],
+            _ => [binding with { Runtime = binding.Runtime with { VendorVersion = "10.0.13" } }],
         };
         Assert.Throws<InvalidDataException>(() => RegistryPackagePlanResolver.ValidateRuntimeBindings(package with { ExecutionRuntimeBindings = changed }, manifest));
     }

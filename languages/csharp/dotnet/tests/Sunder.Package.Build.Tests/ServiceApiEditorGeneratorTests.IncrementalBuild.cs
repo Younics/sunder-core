@@ -24,17 +24,16 @@ public sealed partial class ServiceApiEditorGeneratorTests
         new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             XElement.Parse("""
                 <PropertyGroup>
-                  <TargetFramework>net10.0</TargetFramework>
+                  <TargetFramework>net11.0</TargetFramework>
                   <NuGetAudit>false</NuGetAudit>
                 </PropertyGroup>
                 """),
             XElement.Parse("""
                 <ItemGroup>
-                  <PackageReference Include="NETStandard.Library" Version="2.0.3" ExcludeAssets="all" GeneratePathProperty="true" />
-                  <PackageReference Include="System.Collections.Immutable" Version="$(ImmutableContractVersion)"
-                                    ExcludeAssets="all" GeneratePathProperty="true" NoWarn="NU1510" />
+                  <PackageDownload Include="NETStandard.Library" Version="[2.0.3]" />
+                  <PackageDownload Include="System.Collections.Immutable" Version="[$(ImmutableContractVersion)]" />
                   <_SunderEditorSource Include="Contract.cs" />
-                  <_SunderEditorReference Include="$(PkgNETStandard_Library)/build/netstandard2.0/ref/*.dll;$(PkgSystem_Collections_Immutable)/lib/netstandard2.0/System.Collections.Immutable.dll" />
+                  <_SunderEditorReference Include="$(NuGetPackageRoot)netstandard.library/2.0.3/build/netstandard2.0/ref/*.dll;$(NuGetPackageRoot)system.collections.immutable/$(ImmutableContractVersion)/lib/netstandard2.0/System.Collections.Immutable.dll" />
                 </ItemGroup>
                 """),
             new XElement("Target", new XAttribute("Name", "_AcquireSunderPackageBuildTaskSourceLockForOwner")),
@@ -45,12 +44,12 @@ public sealed partial class ServiceApiEditorGeneratorTests
                 public static System.Collections.Immutable.ImmutableArray<int> Value => default;
             }
             """);
-        var output = scope.GetPath("obj/Debug/net10.0/sunder-editor-generator/Sunder.Package.Build.Editor.dll");
-        await Restore("10.0.13");
-        await Build("10.0.13");
-        Assert.Equal(new Version(10, 0, 0, 0), ImmutableVersion());
+        var output = scope.GetPath("obj/Debug/net11.0/sunder-editor-generator/Sunder.Package.Build.Editor.dll");
+        await Restore("11.0.1");
+        await Build("11.0.1");
+        Assert.Equal(new Version(11, 0, 0, 0), ImmutableVersion());
         var stamp = File.GetLastWriteTimeUtc(output);
-        await Build("10.0.13");
+        await Build("11.0.1");
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(output));
 
         var projectStamp = File.GetLastWriteTimeUtc(project);

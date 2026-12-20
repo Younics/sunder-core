@@ -38,7 +38,7 @@ public sealed partial class SunderRpcOwnedBaselineEvolutionTests
         var currentSource = AtVersion(candidate, "3.0.0");
         SunderRpcAuthoringDocuments.ValidateCompiledContracts(accepted, [currentSource]);
         var frozen = SunderRpcAuthoringDocuments.ParseOwnedPackageBaseline(Freeze(accepted, [currentSource]));
-        Assert.Equal(frozen.ExactBytes, Freeze(frozen, [currentSource], "10.0.0"));
+        Assert.Equal(frozen.ExactBytes, Freeze(frozen, [currentSource], "11.0.0"));
         AssertSchema(frozen.ExactBytes);
     }
 

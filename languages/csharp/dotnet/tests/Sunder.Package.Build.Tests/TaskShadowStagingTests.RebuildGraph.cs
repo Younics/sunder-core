@@ -65,7 +65,7 @@ public sealed partial class TaskShadowStagingTests
         CopyDirectory(Path.Combine(root, "languages/csharp/dotnet/tests/Sunder.Package.Build.TestFixtures/TaskShadowCleanBuild"), fixture);
         var owner = Path.Combine(fixture, "Sunder.Package.Build/Sunder.Package.Build.csproj");
         var dependency = Path.Combine(fixture, "Sunder.Package.Format/Sunder.Package.Format.csproj");
-        var reference = Path.Combine(fixture, "Sunder.Package.Format/obj/Debug/net10.0/ref/Sunder.Package.Format.dll");
+        var reference = Path.Combine(fixture, "Sunder.Package.Format/obj/Debug/net11.0/ref/Sunder.Package.Format.dll");
         var sourceLock = Path.Combine(root, "languages/csharp/dotnet/packages/Sunder.Package.Build/build/Sunder.Package.Build.SourceLock.targets");
         var consumerReady = scope.GetPath("consumer-ready.txt");
         var ownerComplete = scope.GetPath("owner-complete.txt");
@@ -111,7 +111,7 @@ public sealed partial class TaskShadowStagingTests
             """);
         var consumer = scope.WriteAllText("Consumer/Consumer.csproj", $$"""
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
               <ItemGroup><ProjectReference Include="{{dependency}}" /></ItemGroup>
               <Import Project="{{barrier}}" />
               <Target Name="HoldResolvedReferences" BeforeTargets="CoreCompile">
@@ -157,6 +157,6 @@ public sealed partial class TaskShadowStagingTests
         AssertSuccess(result);
         Assert.Equal("complete", File.ReadAllText(ownerComplete).Trim());
         Assert.True(File.Exists(reference));
-        Assert.True(File.Exists(Path.Combine(scope.RootPath, "Consumer/bin/Debug/net10.0/Consumer.dll")));
+        Assert.True(File.Exists(Path.Combine(scope.RootPath, "Consumer/bin/Debug/net11.0/Consumer.dll")));
     }
 }

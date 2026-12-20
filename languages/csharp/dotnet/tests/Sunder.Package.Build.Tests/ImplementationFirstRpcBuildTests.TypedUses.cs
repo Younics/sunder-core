@@ -49,9 +49,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.DoesNotContain("IUnrelatedService", composition.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("IPackageApi", composition.Text, StringComparison.Ordinal);
         var compilation = analysis.Compilation.SourceCompilation!.AddSyntaxTrees(CSharpSyntaxTree.ParseText(composition.Text,
-            new CSharpParseOptions(LanguageVersion.CSharp14), composition.Path))
+            new CSharpParseOptions(LanguageVersion.CSharp15), composition.Path))
             .AddSyntaxTrees(SunderPackageCompositionEmitter.EmitWorkerClients(analysis, "example.consumer", "1.0.0")
-                .Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp14), file.Path)));
+                .Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp15), file.Path)));
         using var bytes = new MemoryStream();
         var emitted = compilation.Emit(bytes);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
@@ -148,9 +148,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var exportPath = scope.GetPath("package-export.v1.json");
         var evidence = compiled.ImportedUses.Select(intent => intent.Evidence).ToArray();
         Assert.Equal("Sunder.Generated.Packages.Example_Models_Services.CExample_Models_Target.ITargetService", Assert.Single(evidence).ServiceType);
-        await File.WriteAllBytesAsync(exportPath, SunderRpcAuthoringDocuments.WritePackageExport("1.1.0", "consumer", "Debug", "net10.0", new string('a', 64),
+        await File.WriteAllBytesAsync(exportPath, SunderRpcAuthoringDocuments.WritePackageExport("1.1.0", "consumer", "Debug", "net11.0", new string('a', 64),
             selected.Sha256, "example.consumer", "1.0.0", compiled.Contracts, evidence));
-        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net10.0", "example.consumer", "1.0.0");
+        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net11.0", "example.consumer", "1.0.0");
         var schemaRoot = Path.Combine(FindRepositoryRoot(), "specs/rpc/v1/authoring");
         foreach (var (name, json) in new[] { ("authoring-receipt.schema.json", receiptBytes), ("package-project-export.schema.json", await File.ReadAllBytesAsync(exportPath)) })
         {
@@ -159,9 +159,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.True(ModelProjectionTestEvidence.MatchesAuthoringSchema(schema.RootElement, instance.RootElement, Path.Combine(schemaRoot, "rpc-model-projection.schema.json")), name);
         }
         Assert.Equal(evidence.Select(SunderRpcAuthoringDocuments.RoleUseIdentity), export.RoleUses.Select(SunderRpcAuthoringDocuments.RoleUseIdentity));
-        Assert.Equal(export.Sha256, SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net10.0",
+        Assert.Equal(export.Sha256, SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net11.0",
             "example.consumer", "1.0.0", selected.Sha256, compiled.Contracts, evidence));
-        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net10.0",
+        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.1.0", "consumer", "Debug", "net11.0",
             "example.consumer", "1.0.0", selected.Sha256, compiled.Contracts));
         var appBytes = SunderRpcAuthoringDocuments.WriteAuthoringReceipt("1.1.0", new string('a', 64), selected, "example.consumer", "1.0.0", compiled, imports, "app");
         var app = SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(appBytes, selected.Sha256, "example.consumer", "1.0.0");

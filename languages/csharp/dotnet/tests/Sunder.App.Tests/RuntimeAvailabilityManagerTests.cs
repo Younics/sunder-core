@@ -2064,13 +2064,13 @@ public sealed class RuntimeAvailabilityManagerTests
     public void ResolveRuntimeHostPath_DoesNotProbeSiblingDefaultDebugOutput()
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-app-tests", Guid.NewGuid().ToString("N"));
-        var appBase = Path.Combine(root, "Sunder.App", "alternate-bin", "Debug", "net10.0");
+        var appBase = Path.Combine(root, "Sunder.App", "alternate-bin", "Debug", "net11.0");
         var staleSupervisor = Path.Combine(
             root,
             "Sunder.Host.Supervisor",
             "bin",
             "Debug",
-            "net10.0");
+            "net11.0");
         Directory.CreateDirectory(appBase);
         Directory.CreateDirectory(staleSupervisor);
         File.WriteAllText(

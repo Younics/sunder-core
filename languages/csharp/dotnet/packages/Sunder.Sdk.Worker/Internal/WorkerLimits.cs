@@ -1,6 +1,6 @@
 namespace Sunder.Sdk.Worker.Internal;
 
-internal sealed record WorkerLimits
+internal sealed record WorkerLimits : Sunder.Package.Hosting.IWorkerFrameLimits
 {
     private const int Mebibyte = 1024 * 1024;
 

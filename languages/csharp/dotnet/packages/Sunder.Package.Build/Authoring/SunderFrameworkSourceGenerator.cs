@@ -62,7 +62,7 @@ internal sealed class SunderFrameworkSourceGenerator : IDisposable
         // The strict prepass rechecks the same source after generated members have
         // resolved. Previous output is not a new input to the SDK generator.
         compilation = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => IsRoleGenerated(tree.FilePath)));
-        var parse = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? new(LanguageVersion.CSharp14);
+        var parse = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? new(LanguageVersion.CSharp15);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(_generators, parseOptions: parse, optionsProvider: _options);
         var result = driver.RunGenerators(compilation).GetRunResult();
         foreach (var diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))

@@ -177,7 +177,7 @@ public sealed partial class PackageTemplateTests
             var consumer = Path.Combine(root, "independent-consumer", "Independent.Consumer.csproj");
             Directory.CreateDirectory(Path.GetDirectoryName(consumer)!);
             new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
-                new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"), new XElement("Version", TestVersion)),
+                new XElement("PropertyGroup", new XElement("TargetFramework", "net11.0"), new XElement("Version", TestVersion)),
                 new XElement("ItemGroup", new XElement("ProjectReference", new XAttribute("Include", sdkProject))))).Save(consumer);
             AssertSuccess(await RunDotnetAsync(root, "restore", consumer, "--no-dependencies",
                 "--source", "https://api.nuget.org/v3/index.json", "-p:NuGetAudit=false"));
@@ -330,7 +330,7 @@ public sealed partial class PackageTemplateTests
             var catalog = Path.Combine(root, "core-platform-catalog.json");
             if (shapeName == "Stacks")
             {
-                var tool = Path.Combine(repositoryRoot, "languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/bin", toolConfiguration + "-sunder-core-transport", "net10.0/Sunder.ExecutionRuntime.Build.dll");
+                var tool = Path.Combine(repositoryRoot, "languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/bin", toolConfiguration + "-sunder-core-transport", "net11.0/Sunder.ExecutionRuntime.Build.dll");
                 Assert.True(File.Exists(tool), "The Stack SDK build did not retain its transport producer: " + tool);
                 AssertSuccess(await RunDotnetAsync(repositoryRoot, tool, "platform-contracts", "export", "--core-root", repositoryRoot,
                     "--catalog-release", "1.1.0", "--output", catalog));
@@ -404,7 +404,7 @@ public sealed partial class PackageTemplateTests
                     Assert.Contains("platform-api.local-input-required", originRequired.StandardOutput + originRequired.StandardError, StringComparison.Ordinal);
                     Assert.Equal(emptyLock, await File.ReadAllBytesAsync(Path.Combine(output, "sunder-contracts.lock.json")));
                     await AssertTemplateInputsAsync(output, stackInputs);
-                    Assert.False(Directory.Exists(Path.Combine(output, "bin", "Debug", "net10.0", "sunder-dev")));
+                    Assert.False(Directory.Exists(Path.Combine(output, "bin", "Debug", "net11.0", "sunder-dev")));
                     AssertSuccess(await RunDotnetAsync(output, "msbuild", primaryProject, "-t:ImplementSunderPlatformApi", "-nr:false", "-nologo",
                         "-p:SunderContractId=sunder.stack.contributor", "-p:SunderPlatformCatalogPath=" + catalog));
                 }
@@ -419,8 +419,8 @@ public sealed partial class PackageTemplateTests
                 Assert.False(Directory.Exists(Path.Combine(output, projectName + ".Protocol")));
                 Assert.False(File.Exists(Path.Combine(output, "sunder-contracts.owned.json")));
                 var descriptor = SunderRpcContractDescriptor.Parse(await File.ReadAllBytesAsync(Path.Combine(output,
-                    "bin/Debug/net10.0/sunder-dev/payload/shared/contracts/sample.rpc.json")));
-                var generatedBindingPath = Path.Combine(output, "obj", "Debug", "net10.0",
+                    "bin/Debug/net11.0/sunder-dev/payload/shared/contracts/sample.rpc.json")));
+                var generatedBindingPath = Path.Combine(output, "obj", "Debug", "net11.0",
                     "sunder-analysis", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "sunder-rpc", "bindings", "sample.g.cs");
                 Assert.True(File.Exists(generatedBindingPath), $"RPC binding was not generated: {generatedBindingPath}");
                 Assert.Equal(SunderRpcProtocol.DescriptorVersion, descriptor.DescriptorVersion);
@@ -445,7 +445,7 @@ public sealed partial class PackageTemplateTests
                         $"Restore did not create a lock file for {generatedProject}.");
                 }
 
-                var primaryOutput = Path.Combine(output, "bin", "Debug", "net10.0");
+                var primaryOutput = Path.Combine(output, "bin", "Debug", "net11.0");
                 var devPackage = Path.Combine(primaryOutput, "sunder-dev");
                 var workerLeaf = Path.Combine(
                     primaryOutput,
@@ -711,7 +711,7 @@ public sealed partial class PackageTemplateTests
         await File.WriteAllTextAsync(projectPath, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <ImplicitUsings>enable</ImplicitUsings>
                 <Nullable>enable</Nullable>
                 <SunderPackageProject>false</SunderPackageProject>
@@ -761,7 +761,7 @@ public sealed partial class PackageTemplateTests
             consumerDirectory,
             "obj",
             "Debug",
-            "net10.0",
+            "net11.0",
             "sunder-rpc",
             "Binding.g.cs");
         var generated = await File.ReadAllTextAsync(generatedPath);

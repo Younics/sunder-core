@@ -59,7 +59,7 @@ public sealed class AgentSourceArtifactTestTask : Microsoft.Build.Utilities.Task
                 {
                     BuildEngine = BuildEngine, ProjectDirectory = ProjectDirectory, PackageVersion = "2.0.0",
                     SourceFiles = SourceFiles, ReferencePaths = ReferencePaths, AssemblyName = AssemblyName, ProjectIdentity = ProjectIdentity,
-                    Configuration = "Debug", TargetFramework = "net10.0", OutputType = OutputType, DefineConstants = DefineConstants,
+                    Configuration = "Debug", TargetFramework = "net11.0", OutputType = OutputType, DefineConstants = DefineConstants,
                     IntermediateOutputPath = IntermediateOutputPath,
                 };
                 var request = new SunderRpcPackageApiRequest(Operation, "younics.ai.agent",
@@ -78,7 +78,7 @@ public sealed class AgentSourceArtifactTestTask : Microsoft.Build.Utilities.Task
             var generation = new GenerateSunderRpcBindingsTask
             {
                 BuildEngine = BuildEngine, ProjectDirectory = ProjectDirectory, PackageId = PackageId, PackageVersion = "2.0.0",
-                AssemblyName = AssemblyName, ProjectIdentity = ProjectIdentity, Configuration = "Debug", TargetFramework = "net10.0",
+                AssemblyName = AssemblyName, ProjectIdentity = ProjectIdentity, Configuration = "Debug", TargetFramework = "net11.0",
                 OutputType = OutputType, DefineConstants = DefineConstants, IntermediateOutputPath = IntermediateOutputPath,
                 SourceFiles = SourceFiles, ReferencePaths = ReferencePaths, ContractCacheRoot = cache,
                 ContractOperation = Operation == "Generate" ? "" : Operation,

@@ -1,7 +1,7 @@
 <Project>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>Sunder.Package.Build</AssemblyName>
     <RootNamespace>Sunder.Package.Build.Tasks</RootNamespace>
     <SunderPackageBuildTaskSourceLockOwner>true</SunderPackageBuildTaskSourceLockOwner>
@@ -129,10 +129,6 @@
           DestinationFiles="$(TargetDir)Sunder.Package.Build.Editor.dll" />
     <Copy SourceFiles="$(TargetDir)Sunder.Package.Format.dll"
           DestinationFiles="$(TargetDir)Sunder.Sdk.dll" />
-    <Copy SourceFiles="$(TargetDir)Sunder.Package.Format.dll"
-          DestinationFiles="$(TargetDir)Microsoft.Extensions.DependencyInjection.Abstractions.dll" />
-    <Copy SourceFiles="$(TargetDir)Sunder.Package.Format.dll"
-          DestinationFiles="$(TargetDir)Microsoft.Extensions.Logging.Abstractions.dll" />
     <Copy SourceFiles="$(TargetDir)Sunder.Package.Format.dll"
           DestinationFiles="$(TargetDir)Microsoft.CodeAnalysis.dll" />
     <Copy SourceFiles="$(TargetDir)Sunder.Package.Format.dll"

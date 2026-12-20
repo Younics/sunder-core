@@ -153,7 +153,7 @@ public sealed partial class CoreStackTransportGenerationTests
         var assembly = Path.Combine(artifacts, "bin", "Sunder.Sdk.Stacks", "release", "Sunder.Sdk.Stacks.dll");
         using (var archive = ZipFile.OpenRead(Assert.Single(Directory.GetFiles(feed, "Sunder.Sdk.Stacks.*.nupkg"))))
         {
-            using var packed = archive.GetEntry("lib/net10.0/Sunder.Sdk.Stacks.dll")!.Open();
+            using var packed = archive.GetEntry("lib/net11.0/Sunder.Sdk.Stacks.dll")!.Open();
             Assert.Equal(SHA256.HashData(File.ReadAllBytes(assembly)), SHA256.HashData(packed));
             Assert.DoesNotContain(archive.Entries, entry => entry.FullName.Contains("Sunder.ExecutionRuntime.Build", StringComparison.Ordinal));
         }

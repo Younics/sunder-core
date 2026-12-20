@@ -196,7 +196,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.Equal(4, data.GetProperty("runtime").GetProperty("sessionGeneration").GetInt64());
         var executionRuntime = Assert.Single(data.GetProperty("executionRuntimes").EnumerateArray());
         Assert.Equal("sunder.runtime.dotnet", executionRuntime.GetProperty("binding").GetProperty("runtimeId").GetString());
-        Assert.Equal("10.0.1", executionRuntime.GetProperty("binding").GetProperty("vendorVersion").GetString());
+        Assert.Equal("11.0.1", executionRuntime.GetProperty("binding").GetProperty("vendorVersion").GetString());
         Assert.Equal("dotnet", executionRuntime.GetProperty("binding").GetProperty("sourceId").GetString());
         Assert.Equal("win-x64", executionRuntime.GetProperty("binding").GetProperty("rid").GetString());
         Assert.Equal("sunder.dotnet-worker-module.v1", executionRuntime.GetProperty("binding").GetProperty("moduleAbi").GetString());
@@ -229,7 +229,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.True(actions.GetProperty("ensureRequired").GetBoolean());
         Assert.True(actions.GetProperty("rebindRequired").GetBoolean());
         Assert.Equal(
-            "sunder runtime ensure sunder.runtime.dotnet \">=10.0.0 <11.0.0\" sunder.dotnet-worker-module.v1",
+            "sunder runtime ensure sunder.runtime.dotnet \">=11.0.0 <12.0.0\" sunder.dotnet-worker-module.v1",
             actions.GetProperty("ensureCommand").GetString());
         Assert.Equal(
             new[] { "demo", "dependent" },
@@ -269,7 +269,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
             .GetProperty("actions");
         Assert.True(actions.GetProperty("repairRequired").GetBoolean());
         Assert.Equal(
-            "sunder runtime repair dotnet sunder.runtime.dotnet 10.0.1 win-x64 sunder.dotnet-worker-module.v1 sha512 " + new string('b', 128) + " --yes",
+            "sunder runtime repair dotnet sunder.runtime.dotnet 11.0.1 win-x64 sunder.dotnet-worker-module.v1 sha512 " + new string('b', 128) + " --yes",
             actions.GetProperty("repairCommand").GetString());
         Assert.Contains("2 package(s)", actions.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
@@ -306,12 +306,12 @@ public sealed class RuntimeAndPackageStatusCommandTests
             "win-x64",
             new RuntimeExecutionRuntimeRequirement(
                 "sunder.runtime.dotnet",
-                ">=10.0.0 <11.0.0",
+                ">=11.0.0 <12.0.0",
                 "sunder.dotnet-worker-module.v1"),
             new RuntimeExecutionRuntimeIdentity(
                 ConfiguredOfficialSourceId.DotNet,
                 "sunder.runtime.dotnet",
-                "10.0.1",
+                "11.0.1",
                 "win-x64",
                 "sunder.dotnet-worker-module.v1",
                 RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
@@ -335,7 +335,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
                 null),
             new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0",
+                "11.0",
                 DateTimeOffset.UnixEpoch,
                 null,
                 null),

@@ -31,7 +31,7 @@ internal sealed class OfficialRuntimePlatformProbe : IOfficialRuntimePlatformPro
                     || source == ConfiguredOfficialSourceId.Node && Environment.OSVersion.Version < new Version(4, 18))
                     throw Missing(source == ConfiguredOfficialSourceId.Node
                         ? "Official Node 24 requires Linux kernel 4.18+ and glibc 2.28+."
-                        : "Official .NET 10 requires glibc 2.27+.");
+                        : "Official .NET 11 requires glibc 2.27+.");
             }
             finally { NativeLibrary.Free(libc); }
         }
@@ -40,7 +40,7 @@ internal sealed class OfficialRuntimePlatformProbe : IOfficialRuntimePlatformPro
         if (OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13, 5))
             throw Missing("Official Node 24 requires macOS 13.5 or later.");
         if (source == ConfiguredOfficialSourceId.DotNet && OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(15))
-            throw Missing("The current supported .NET 10 macOS line requires macOS 15 or later.");
+            throw Missing("The current supported .NET 11 macOS line requires macOS 15 or later.");
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

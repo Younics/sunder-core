@@ -10,17 +10,17 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class OfficialRuntimeSourcePolicyTests
 {
     [Theory]
-    [InlineData("http://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz")]
-    [InlineData("https://builds.dotnet.microsoft.com.evil.example/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz")]
-    [InlineData("https://user:password@builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz")]
-    [InlineData("https://builds.dotnet.microsoft.com:8443/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz")]
-    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz")]
-    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-arm64.tar.gz")]
-    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz?token=x")]
-    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/%64otnet-runtime-10.0.12-linux-x64.tar.gz")]
+    [InlineData("http://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz")]
+    [InlineData("https://builds.dotnet.microsoft.com.evil.example/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz")]
+    [InlineData("https://user:password@builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz")]
+    [InlineData("https://builds.dotnet.microsoft.com:8443/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz")]
+    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz")]
+    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-arm64.tar.gz")]
+    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz?token=x")]
+    [InlineData("https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/%64otnet-runtime-11.0.1-linux-x64.tar.gz")]
     public void OfficialUrlPolicy_DoesNotGrantOriginOnlyOrClientSuppliedAuthority(string url)
         => Assert.Equal(ExecutionRuntimeErrorCodes.SourceNotAllowed, Assert.Throws<RuntimeExecutionRuntimeException>(() =>
-            OfficialRuntimeSourcePolicy.ValidateUri(new(url), ConfiguredOfficialSourceId.DotNet, "10.0.12", "linux-x64")).Code);
+            OfficialRuntimeSourcePolicy.ValidateUri(new(url), ConfiguredOfficialSourceId.DotNet, "11.0.1", "linux-x64")).Code);
 
     [Theory]
     [InlineData(false)]
@@ -34,13 +34,13 @@ public sealed class OfficialRuntimeSourcePolicyTests
             Assert.Null(request.Headers.Authorization);
             Assert.False(request.Headers.Contains("Cookie"));
             var location = allowFirstCdn && requests.Count == 1
-                ? "https://dotnetcli.azureedge.net/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz"
+                ? "https://dotnetcli.azureedge.net/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz"
                 : "https://other.example/stolen-runtime.tar.gz";
             return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(location) } };
         });
         var error = await Assert.ThrowsAsync<RuntimeExecutionRuntimeException>(() => http.OpenAsync(
-            new("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-linux-x64.tar.gz"),
-            ConfiguredOfficialSourceId.DotNet, default, "10.0.12", "linux-x64"));
+            new("https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-linux-x64.tar.gz"),
+            ConfiguredOfficialSourceId.DotNet, default, "11.0.1", "linux-x64"));
         Assert.Equal(ExecutionRuntimeErrorCodes.SourceNotAllowed, error.Code);
         Assert.Equal(allowFirstCdn ? 2 : 1, requests.Count);
         Assert.DoesNotContain(requests, uri => uri.Host == "other.example");
@@ -70,8 +70,8 @@ public sealed class OfficialRuntimeSourcePolicyTests
         var metadata = DotNetMetadata(rid, extension, hash);
         using var http = Create(_ => Json(metadata));
         var artifact = await new OfficialRuntimeResolver(http, new Clock()).ResolveAsync(
-            new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"), rid, default);
-        Assert.Equal("10.0.12", artifact.Identity.VendorVersion);
+            new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"), rid, default);
+        Assert.Equal("11.0.1", artifact.Identity.VendorVersion);
         Assert.Equal(RuntimeExecutionRuntimeChecksumAlgorithm.Sha512, artifact.Identity.VendorChecksumAlgorithm);
         Assert.Equal(hash, artifact.Identity.VendorChecksumDigest);
         Assert.Equal(rid, artifact.Identity.Rid);
@@ -121,27 +121,27 @@ public sealed class OfficialRuntimeSourcePolicyTests
         var metadata = DotNetMetadata("linux-x64", "tar.gz", new('a', 128)).Replace("\"hash\":", "\"hash\":\"bad\",\"hash\":", StringComparison.Ordinal);
         using var http = Create(_ => Json(metadata));
         await Assert.ThrowsAsync<InvalidDataException>(() => new OfficialRuntimeResolver(http, new Clock()).ResolveAsync(
-            new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"), "linux-x64", default));
+            new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"), "linux-x64", default));
     }
 
     [Fact]
     public async Task DotNetSupportedMajorsCoexistAndResolveOnlyWithinThePackageMajor()
     {
         var metadata = DotNetMetadata("linux-x64", "tar.gz", new('a', 128));
-        using var http = Create(request => Json(request.RequestUri!.AbsolutePath.Contains("/11.0/", StringComparison.Ordinal)
-            ? metadata.Replace("10.0", "11.0", StringComparison.Ordinal).Replace("\"lts\"", "\"sts\"", StringComparison.Ordinal) : metadata));
+        using var http = Create(request => Json(request.RequestUri!.AbsolutePath.Contains("/10.0/", StringComparison.Ordinal)
+            ? metadata.Replace("11.0", "10.0", StringComparison.Ordinal).Replace("\"sts\"", "\"lts\"", StringComparison.Ordinal) : metadata));
         var resolver = new OfficialRuntimeResolver(http, new Clock(), dotnetMajors: [10, 11]);
         var catalog = await resolver.CatalogAsync(ConfiguredOfficialSourceId.DotNet, "linux-x64", 0, 10, default);
-        Assert.Equal(new[] { "11.0.12", "10.0.12" }, catalog.Items.Select(item => item.Identity.VendorVersion));
+        Assert.Equal(new[] { "11.0.1", "10.0.1" }, catalog.Items.Select(item => item.Identity.VendorVersion));
         foreach (var major in new[] { 10, 11 })
         {
             var result = await resolver.ResolveAsync(new("sunder.runtime.dotnet", $">={major}.0.0 <{major + 1}.0.0", "sunder.dotnet-worker-module.v1"), "linux-x64", default);
-            Assert.Equal($"{major}.0.12", result.Identity.VendorVersion);
+            Assert.Equal($"{major}.0.1", result.Identity.VendorVersion);
             Assert.Equal($"dotnet-runtime-{major}.v1", result.Distribution.MaterializationProfile);
             Assert.Contains($"/{major}.0/", result.Distribution.MetadataUrl);
         }
         var unsupported = await Assert.ThrowsAsync<RuntimeExecutionRuntimeException>(() => new OfficialRuntimeResolver(http, new Clock())
-            .ResolveAsync(new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"), "linux-x64", default));
+            .ResolveAsync(new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"), "linux-x64", default));
         Assert.Equal(ExecutionRuntimeErrorCodes.Unsupported, unsupported.Code);
     }
 
@@ -174,11 +174,11 @@ public sealed class OfficialRuntimeSourcePolicyTests
     }
 
     private static string DotNetMetadata(string rid, string extension, string hash) => $$$"""
-        {"channel-version":"10.0","support-phase":"active","release-type":"lts","eol-date":"2028-11-14","releases":[
-        {"runtime":{"version":"10.0.13-preview.1","files":[]}},
-        {"sdk":{"version":"10.0.999"},"runtime":{"version":"10.0.12","files":[
+        {"channel-version":"11.0","support-phase":"active","release-type":"sts","eol-date":"2028-11-14","releases":[
+        {"runtime":{"version":"11.0.2-preview.1","files":[]}},
+        {"sdk":{"version":"11.0.999"},"runtime":{"version":"11.0.1","files":[
         {"name":"dotnet-apphost-pack-{{{rid}}}.{{{extension}}}","rid":"{{{rid}}}","url":"https://untrusted.example/pack","hash":"{{{hash}}}"},
-        {"name":"dotnet-runtime-{{{rid}}}.{{{extension}}}","rid":"{{{rid}}}","url":"https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.12/dotnet-runtime-10.0.12-{{{rid}}}.{{{extension}}}","hash":"{{{hash}}}"}]}}]}
+        {"name":"dotnet-runtime-{{{rid}}}.{{{extension}}}","rid":"{{{rid}}}","url":"https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-{{{rid}}}.{{{extension}}}","hash":"{{{hash}}}"}]}}]}
         """;
 
     private static HttpResponseMessage Json(string value) => new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8) };

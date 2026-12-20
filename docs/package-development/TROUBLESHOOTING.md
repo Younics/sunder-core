@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> **Applies to:** Sunder SDK `1.0.0`, package manifest V1, .NET 10, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
 
 Start with the first failing boundary: build, archive validation, Runtime activation, App activation, or a leased call. Keep the correlation id from CLI/App errors and inspect Runtime package logs or the App session log without copying secrets into diagnostics.
 
@@ -10,7 +10,7 @@ Start with the first failing boundary: build, archive validation, Runtime activa
 
 - Verify the package references `Sunder.Package.Build` with `PrivateAssets="all"`.
 - Check that build/publish completed successfully and was not a design-time build.
-- Look under the actual configuration/target-framework output: `bin/Debug/net10.0/sunder-dev`, the canonical pack output under `bin/Release/net10.0`, or the publish directory only when the pipeline explicitly used `dotnet publish`.
+- Look under the actual configuration/target-framework output: `bin/Debug/net11.0/sunder-dev`, the canonical pack output under `bin/Release/net11.0`, or the publish directory only when the pipeline explicitly used `dotnet publish`.
 - Do not add a source `sunder-package.json`; metadata must come from `[assembly: SunderPackage(...)]`.
 
 ### Package Metadata, App Module, Or Worker Target Fails

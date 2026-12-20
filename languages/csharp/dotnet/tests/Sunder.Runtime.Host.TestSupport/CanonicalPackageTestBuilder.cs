@@ -63,9 +63,9 @@ internal static class CanonicalPackageTestBuilder
                 EntryPoint = role == SunderPackageFormat.AppHostRole
                     ? appEntryPoint ?? $"lib/{entryAssemblyName}"
                     : runtimeEntryPoint ?? "lib/Sunder.Runtime.Host.TestWorker.dll",
-                TargetFramework = "net10.0",
+                TargetFramework = "net11.0",
                 SdkVersion = "1.0.0",
-                AvaloniaVersion = role == "app" && appTargetKind == "avalonia" ? "12.1.4" : null,
+                AvaloniaVersion = role == "app" && appTargetKind == "avalonia" ? "12.2.2" : null,
                 RequiredHostCapabilities = role == SunderPackageFormat.RuntimeHostRole
                     ? CreateRuntimeRequiredHostCapabilities(
                         runtimeRequiredHostCapabilities,
@@ -76,7 +76,7 @@ internal static class CanonicalPackageTestBuilder
                     ? new SunderPackageExecutionRuntimeManifest
                     {
                         Id = SunderPackageFormat.DotNetExecutionRuntimeId,
-                        VersionRange = ">=10.0.0 <11.0.0",
+                        VersionRange = ">=11.0.0 <12.0.0",
                         ModuleAbi = SunderPackageFormat.DotNetWorkerModuleAbi,
                     }
                     : null,
@@ -267,14 +267,14 @@ internal static class CanonicalPackageTestBuilder
                 var identity = new RuntimeExecutionRuntimeIdentity(
                     ConfiguredOfficialSourceId.DotNet,
                     requirement.RuntimeId,
-                    "10.0.1",
+                    "11.0.1",
                     target.Rid!,
                     requirement.ModuleAbi,
                     RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
                     new string('a', 128));
                 var distribution = new RuntimeExecutionRuntimeDistribution(
-                    "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.1/"
-                        + OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, "10.0.1", target.Rid!),
+                    "https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/"
+                        + OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, "11.0.1", target.Rid!),
                     OfficialRuntimeSourcePolicy.DotNetMetadata,
                     new string('b', 64),
                     null,

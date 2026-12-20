@@ -18,7 +18,7 @@ clients and DI. `QuickstartSettings` supplies the existing settings schema throu
 `ISunderWorkerSettingsSchemaProvider`. The greeting's state, logging, cancellation,
 navigation and warmup behavior are retained.
 
-Build emits a composed current-RID package at `bin/Debug/net10.0/sunder-dev`, with
+Build emits a composed current-RID package at `bin/Debug/net11.0/sunder-dev`, with
 isolated implementation outputs under `sunder-roles/<role>/<rid>`. Direct
 `PackSunderPackage` builds all six declared RIDs into a universal `.sunderpkg`.
 `dotnet run --project <Quickstart.csproj>` delegates to the Sunder CLI's Host-backed

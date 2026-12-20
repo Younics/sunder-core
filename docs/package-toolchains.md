@@ -18,7 +18,7 @@ it; `node scripts/toolchains.mjs` checks the generated files and CI pins.
   its compatible runtime major, provided that major remains supported. Runtime
   servicing does not cross major lines, and SDK cleanup does not remove Worker runtimes.
 
-The initial supported execution majors remain .NET 10 and Node 24. Adding another
+The initial supported execution majors remain .NET 11 and Node 24. Adding another
 major requires qualification, then adding it alongside retained supported majors.
 Archive recognition and historical receipts are independent of current execution
 eligibility; an unsupported runtime is not made executable merely by retaining its receipt.

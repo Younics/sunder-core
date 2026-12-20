@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue.svg"></a>
-    <img alt=".NET 10" src="https://img.shields.io/badge/.NET-10.0-512BD4.svg">
+    <img alt=".NET 11" src="https://img.shields.io/badge/.NET-11.0-512BD4.svg">
     <a href="https://www.nuget.org/packages/Sunder.Sdk"><img alt="Sunder.Sdk NuGet" src="https://img.shields.io/nuget/v/Sunder.Sdk?label=Sunder.Sdk"></a>
     <a href="https://www.nuget.org/packages/Sunder.Sdk.Stacks"><img alt="Sunder.Sdk.Stacks NuGet" src="https://img.shields.io/nuget/v/Sunder.Sdk.Stacks?label=Stacks"></a>
     <a href="https://www.nuget.org/packages/Sunder.Sdk.Worker"><img alt="Sunder.Sdk.Worker NuGet" src="https://img.shields.io/nuget/v/Sunder.Sdk.Worker?label=Worker"></a>
@@ -55,13 +55,13 @@ dotnet build .\MyPackage\MyPackage.csproj --no-restore
 The build emits an unpacked development package:
 
 ```text
-MyPackage/bin/Debug/net10.0/sunder-dev/
+MyPackage/bin/Debug/net11.0/sunder-dev/
 ```
 
 Load it into Sunder App during development:
 
 ```powershell
-Sunder.App.exe --dev-package .\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --dev-package .\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Set the package version in `MyPackage/MyPackage.csproj` and create the archive.
@@ -69,7 +69,7 @@ The starter service is private and needs no Accept/Freeze step:
 
 ```powershell
 dotnet msbuild .\MyPackage\MyPackage.csproj -t:PackSunderPackage -p:Configuration=Release
-sunder dev package validate .\MyPackage\bin\Release\net10.0\MyPackage.1.0.0.sunderpkg
+sunder dev package validate .\MyPackage\bin\Release\net11.0\MyPackage.1.0.0.sunderpkg
 ```
 
 Runtime authoring is Worker-only. The canonical V1 package model uses module entry points launched by exact bound execution runtimes. The TypeScript preset emits a thin CommonJS Worker V2 module bound to the separately trusted Node 24 runtime. Avalonia and framework-agnostic web App modules remain role-isolated, in-process extensions of `Sunder.App`, with React/Vite as one web template. The package format is not tied to those presets, and future worker toolchains can participate when they emit the canonical archive and use a Host-supported target, protocol, and module ABI.
@@ -121,7 +121,7 @@ dotnet restore Sunder.Core.slnx
 dotnet build Sunder.Core.slnx --no-restore
 ```
 
-Most projects target `.NET 10`.
+Use the .NET 11 SDK pinned in `global.json`. C# packages target `net11.0`.
 
 ## Tests
 

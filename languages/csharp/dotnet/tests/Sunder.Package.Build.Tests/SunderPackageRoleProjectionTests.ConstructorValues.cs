@@ -109,7 +109,7 @@ public sealed partial class SunderPackageRoleProjectionTests
         Assembly Emit(string name, IEnumerable<SunderRpcCSharpSourceFile> files)
         {
             var compilation = CSharpCompilation.Create(name,
-                files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp14), file.Path)),
+                files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp15), file.Path)),
                 References().Where(path => !name.EndsWith(".App", StringComparison.Ordinal) || Path.GetFileName(path) != "Sunder.Sdk.Worker.dll")
                     .Select(path => MetadataReference.CreateFromFile(path)),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

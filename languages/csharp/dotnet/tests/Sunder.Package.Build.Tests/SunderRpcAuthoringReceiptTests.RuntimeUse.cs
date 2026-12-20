@@ -45,11 +45,11 @@ public sealed partial class SunderRpcAuthoringReceiptTests
         Assert.Equal(required, receipt.GetProperty("contracts")[0].GetProperty("runtimeUse").GetProperty("required").GetBoolean());
 
         var exportPath = _temporary.GetPath("runtime-policy-export.json");
-        File.WriteAllBytes(exportPath, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Owner", "Debug", "net10.0", Fingerprint, contractLock.Sha256, PackageId, PackageVersion, compiled.Contracts));
-        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion);
+        File.WriteAllBytes(exportPath, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Owner", "Debug", "net11.0", Fingerprint, contractLock.Sha256, PackageId, PackageVersion, compiled.Contracts));
+        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion);
         Assert.True(SunderRpcAuthoringDocuments.SameUsePolicy(contract.RuntimeUse, Assert.Single(export.Contracts).RuntimeUse));
-        _ = SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion, contractLock.Sha256, compiled.Contracts);
-        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion, contractLock.Sha256, original.Contracts));
+        _ = SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion, contractLock.Sha256, compiled.Contracts);
+        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion, contractLock.Sha256, original.Contracts));
         using var exportJson = JsonDocument.Parse(File.ReadAllBytes(exportPath));
         using var exportSchema = JsonDocument.Parse(File.ReadAllBytes(Fixture("authoring/package-project-export.schema.json")));
         Assert.True(MatchesAuthoringSchema(exportSchema.RootElement, exportJson.RootElement));

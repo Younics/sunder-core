@@ -47,7 +47,7 @@
           Outputs="$(TargetDir)app-policy-hook/Sunder.App.Tests.dll;$(TargetDir)sunder-policy-app-target-path.txt">
     <Error Condition="'@(_PolicyAppTargetPath->Count())' != '1'" Text="The native App policy tests require one exact App build output." />
     <MakeDir Directories="$(TargetDir)app-policy-hook" />
-    <Csc Sources="$(MSBuildProjectDirectory)/AppPolicyStartupHook.cs" References="@(ReferencePathWithRefAssemblies)"
+    <Csc Sources="$(MSBuildProjectDirectory)/AppPolicyStartupHook.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)app-policy-hook/Sunder.App.Tests.dll" TargetType="Library"
          TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"

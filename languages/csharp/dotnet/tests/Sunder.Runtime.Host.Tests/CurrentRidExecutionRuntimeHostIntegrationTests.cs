@@ -31,7 +31,7 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests : IAsyncLifetime
     public async Task OfficialCurrentRidDotNetRuntime_LifecycleFaultDrainsRealSdkHandlerBeforeDisposal()
     {
         const string packageId = "sunder.interop.lifecycle";
-        var receipt = await _executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var receipt = await _executionRuntimes.EnsureDotNetAsync();
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot("dotnet-lifecycle-fault");
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
         var transfers = new RuntimeContentTransferStore(paths);
@@ -73,8 +73,8 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests : IAsyncLifetime
     [Trait("Category", "CurrentRidExecutionRuntime")]
     public async Task OfficialCurrentRidDotNetRuntime_LaunchesThinWorkerAndRebindIsAtomic()
     {
-        const string firstRuntimeVersion = "10.0.11";
-        const string secondRuntimeVersion = "10.0.12";
+        const string firstRuntimeVersion = "11.0.0";
+        const string secondRuntimeVersion = "11.0.1";
         var firstReceipt = await _executionRuntimes.EnsureDotNetAsync(firstRuntimeVersion);
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot("dotnet");
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
@@ -248,7 +248,7 @@ public sealed class CurrentRidNodeRuntimeHostIntegrationTests(
         var node = Node24Availability.Current;
         Assert.True(node.IsAvailable, node.UnavailableReason);
         var nodeReceipt = await executionRuntimes.EnsureNodeAsync("24.21.0");
-        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync();
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot("node24");
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
         var installedStore = new InstalledPackageStore(paths);
@@ -410,7 +410,7 @@ internal static class CurrentRidRuntimeHostTestSupport
         var path = Path.Combine(
             WorkerReleaseMetrics.FindRepositoryRoot(),
             "languages", "csharp", "dotnet", "tests", "Sunder.Runtime.Host.InteropWorker",
-            "bin", ResolveConfiguration(), "net10.0",
+            "bin", ResolveConfiguration(), "net11.0",
             PackageTargetSelection.GetCurrentRuntimeIdentifier(),
             "sunder-dev");
         Assert.True(Directory.Exists(path), $"Thin .NET Worker V2 package does not exist: {path}");

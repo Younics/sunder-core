@@ -36,12 +36,12 @@ point is the managed `.dll` loaded by the exact bound execution runtime:
 ```xml
 <PropertyGroup>
   <OutputType>Exe</OutputType>
-  <TargetFramework>net10.0</TargetFramework>
+  <TargetFramework>net11.0</TargetFramework>
   <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
-  <PackageReference Include="Sunder.Package.Build" Version="1.0.0" PrivateAssets="all" />
+  <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
+  <PackageReference Include="Sunder.Package.Build" Version="1.3.0" PrivateAssets="all" />
   <SunderPackageTarget Include="runtime/$(RuntimeIdentifier)"
                        Role="runtime"
                        Rid="$(RuntimeIdentifier)"

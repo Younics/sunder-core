@@ -17,11 +17,11 @@ public sealed class BuildFixtureSdkTests
         var parent = scope.CreateDirectory("fixture");
         var child = Path.Combine(parent, "child");
         Directory.CreateDirectory(child);
-        var repositoryBytes = "{\"sdk\":{\"version\":\"10.0.403\",\"rollForward\":\"disable\",\"allowPrerelease\":false}}"u8.ToArray();
+        var repositoryBytes = "{\"sdk\":{\"version\":\"11.0.101\",\"rollForward\":\"disable\",\"allowPrerelease\":false}}"u8.ToArray();
         await File.WriteAllBytesAsync(Path.Combine(repository, "global.json"), repositoryBytes);
         var authored = selection == "sdk-map"
             ? "{\"msbuild-sdks\":{\"Sunder.Package.Build\":\"1.1.0-test\"}}"u8.ToArray()
-            : "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"u8.ToArray();
+            : "{\"sdk\":{\"version\":\"11.0.100\",\"rollForward\":\"disable\"}}"u8.ToArray();
         var selectedPath = Path.Combine(selection == "parent" ? parent : child, "global.json");
         if (selection is not null) await File.WriteAllBytesAsync(selectedPath, authored);
 

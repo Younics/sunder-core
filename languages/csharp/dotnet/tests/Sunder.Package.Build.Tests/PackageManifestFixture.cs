@@ -26,7 +26,7 @@ internal static class PackageManifestFixture
             EntryAssembly = Path.GetFileName(ManifestAssemblyPath),
             PackageVersion = "1.2.3",
             ProjectDirectory = Path.GetDirectoryName(ManifestAssemblyPath)!,
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
             SdkCapabilities = [new MSBuildTaskItem(SunderSdkCapabilities.CallbacksV1)],
             ReferencePaths = SdkReferencePaths(includeAvalonia: true, includeStacks: true),
         };
@@ -44,7 +44,7 @@ internal static class PackageManifestFixture
             EntryAssembly = Path.GetFileName(assemblyPath),
             PackageVersion = "1.2.3",
             ProjectDirectory = Path.GetDirectoryName(assemblyPath)!,
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
         };
         ConfigureWorkerTask(task, "linux-x64");
         return task;
@@ -84,11 +84,11 @@ internal static class PackageManifestFixture
         if (!File.Exists(modulePath)) File.WriteAllText(modulePath, "worker");
         var moduleName = Path.GetFileName(modulePath);
         var moduleIdentity = Path.GetFileNameWithoutExtension(moduleName);
-        var runtimeTarget = $".NETCoreApp,Version=v10.0/{rid}";
+        var runtimeTarget = $".NETCoreApp,Version=v11.0/{rid}";
         var runtimeConfigPath = Path.ChangeExtension(modulePath, ".runtimeconfig.json");
         var depsPath = Path.ChangeExtension(modulePath, ".deps.json");
         File.WriteAllText(runtimeConfigPath, """
-            {"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}
+            {"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
             """);
         File.WriteAllText(depsPath, $$"""
             {

@@ -41,18 +41,18 @@ internal sealed class TestExecutionRuntimeLaunchResolver :
         var now = DateTimeOffset.UtcNow;
         var requirement = new RuntimeExecutionRuntimeRequirement(
             SunderPackageFormat.DotNetExecutionRuntimeId,
-            ">=10.0.0 <11.0.0",
+            ">=11.0.0 <12.0.0",
             SunderPackageFormat.DotNetWorkerModuleAbi);
         var identity = new RuntimeExecutionRuntimeIdentity(
             ConfiguredOfficialSourceId.DotNet,
             requirement.RuntimeId,
-            "10.0.0",
+            "11.0.0",
             rid,
             requirement.ModuleAbi,
             RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
             new string('a', 128));
         var distribution = new RuntimeExecutionRuntimeDistribution(
-            $"https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.0/{OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, "10.0.0", rid)}",
+            $"https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.0/{OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, "11.0.0", rid)}",
             OfficialRuntimeSourcePolicy.DotNetMetadata,
             new string('b', 64),
             null,
@@ -109,7 +109,7 @@ internal sealed class TestExecutionRuntimeLaunchResolver :
         cancellationToken.ThrowIfCancellationRequested();
         var requirement = target.ExecutionRuntime
                           ?? throw new InvalidDataException("A test Runtime target is missing its execution-runtime requirement.");
-        var loadedVersion = typeof(object).Assembly.GetName().Version?.ToString(3) ?? "10.0.0";
+        var loadedVersion = typeof(object).Assembly.GetName().Version?.ToString(3) ?? "11.0.0";
         var runtimeVersion = PackageVersionRange.IsSatisfiedBy(loadedVersion, requirement.VersionRange!)
             ? loadedVersion
             : PackageVersionRange.IsSatisfiedBy("1.0.0", requirement.VersionRange!)

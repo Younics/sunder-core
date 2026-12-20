@@ -372,7 +372,7 @@ public sealed class RuntimeRpcRequiredProviderTests
         using var permissions = new RuntimeRpcPermissionStore(new(CreateRoot()));
         var readiness = new RuntimeRpcReadinessEvaluator(permissions); var descriptor = Contract();
         var target = new SunderPackageTargetManifest { Role = "app", Rid = "osx-arm64", Kind = web ? "web" : "avalonia",
-            EntryPoint = web ? "index.html" : "lib/App.dll", TargetFramework = web ? null : "net10.0", SdkVersion = "1.1.0", RequiredHostCapabilities = [] };
+            EntryPoint = web ? "index.html" : "lib/App.dll", TargetFramework = web ? null : "net11.0", SdkVersion = "1.1.0", RequiredHostCapabilities = [] };
         var source = new RuntimePackageSource("app.package", PackageSourceKind.Dev, CreateRoot(), ContentIdentity: new('a', 64), Manifest: new()
         {
             Id = "app.package", Version = "1.0.0",

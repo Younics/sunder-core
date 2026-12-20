@@ -48,7 +48,7 @@ Lifecycle code must drain in-flight work before disposing the services it uses.
 
 ## Execution Runtime Management
 
-Host installs supported official .NET 10 Runtime and Node 24 LTS archives into private
+Host installs supported official .NET 11 Runtime and Node 24 LTS archives into private
 roots. Exact identities include source, runtime ID, vendor version, RID, module ABI
 and vendor checksum. Launch uses the absolute verified launcher and a controlled
 environment; it performs no implicit acquisition or ambient runtime search.

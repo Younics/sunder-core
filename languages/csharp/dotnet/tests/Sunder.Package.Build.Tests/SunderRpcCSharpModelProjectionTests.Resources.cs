@@ -210,7 +210,7 @@ public sealed partial class SunderRpcCSharpModelProjectionTests
     private static (AssemblyLoadContext Load, Type Probe) LoadProjectionProbe(IEnumerable<SunderRpcCSharpSourceFile> sources, string probeName, string? assemblyName = null)
     {
         var compilation = CSharpCompilation.Create(assemblyName ?? "ResourceProjection_" + Guid.NewGuid().ToString("N"),
-            sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)),
+            sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)),
             References().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var binary = new MemoryStream(); var emitted = compilation.Emit(binary);

@@ -535,7 +535,7 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
   const exitCode = process.exitCode;
   const full = loadCoreTestModel();
   const model = selectedModel(full, { schemaVersion: 1, components: ["npm", "dotnet", "host", "cli", "app", "repository"],
-    scenarios: ["interop"], candidatePackages: false });
+    scenarios: ["interop"], candidatePackages: false, portablePlatforms: true });
   const xml = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   async function reportsFor(directory, declarations) {
     await mkdir(resolve(root, directory), { recursive: true });
@@ -567,8 +567,15 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
       const directory = `sunder-results-selected-component-${scope}`;
       await reportsFor(directory, leaf.declarations.filter(test => test.framework !== "dotnet"
         || test.primaryLane === "dotnet-linux" && test.externalEnvironment === undefined));
-      await writeFile(resolve(root, directory, "steps.json"), JSON.stringify({ component: scope,
-        steps: [{ stage: "build", outcome: "success" }, { stage: "test", outcome: "success" }] }));
+      const steps = JSON.stringify({ component: scope,
+        steps: [{ stage: "build", outcome: "success" }, { stage: "test", outcome: "success" }] });
+      await writeFile(resolve(root, directory, "steps.json"), steps);
+      if (["cli", "npm"].includes(owner)) {
+        for (const { rid } of platforms.filter(row => row.rid !== "linux-x64")) {
+          await reportsFor(`${directory}-${rid}`, leaf.declarations);
+          await writeFile(resolve(root, `${directory}-${rid}`, "steps.json"), steps);
+        }
+      }
       if (!["dotnet", "host", "app"].includes(owner)) continue;
       for (const { rid } of platforms) {
         const operatingSystem = { win: "Windows", linux: "Linux", osx: "MacOS" }[rid.split("-")[0]];
@@ -605,12 +612,19 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
       .map(name => [name, { result: "success" }])));
     const result = summarizeResults(root, model, { aggregate: true, componentLayout: true });
     assert.equal(result.accepted, true, result.issues.join("\n"));
-    assert.equal(result.components.length, 6);
+    for (const scope of ["cli", "npm"]) {
+      assert.deepEqual(result.components.filter(row => row.component === scope && row.counts.passed > 0).map(row => row.rid),
+        platforms.map(row => row.rid));
+    }
     const path = resolve(root, "sunder-results-selected-official-host-osx-x64/official/Sunder.Runtime.Host.Tests.trx");
     await rm(path);
+    await rm(resolve(root, "sunder-results-selected-component-cli-win-arm64/Sunder.Cli.Tests.trx"));
+    await rm(resolve(root, "sunder-results-selected-component-npm-osx-x64/steps.json"));
     const missing = summarizeResults(root, model, { aggregate: true, componentLayout: true });
     assert.equal(missing.accepted, false);
     assert.match(missing.issues.join("\n"), /official-host-osx-x64/u);
+    assert.match(missing.issues.join("\n"), /cli win-arm64/u);
+    assert.match(missing.issues.join("\n"), /npm osx-x64/u);
 
     const cli = selectedModel(full, { schemaVersion: 1, components: ["cli", "repository"],
       scenarios: ["cli-clients"], candidatePackages: false });

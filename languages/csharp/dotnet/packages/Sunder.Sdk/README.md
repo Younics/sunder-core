@@ -20,7 +20,7 @@ and its worker process.
 - A file-processing or automation tool with cancellable operations.
 - A reusable service that other packages can explicitly select and call.
 
-The SDK targets **.NET 10**. Use the .NET 10 SDK to develop; install Sunder and put
+The SDK targets **.NET 11**. Use the .NET 11 SDK to develop; install Sunder and put
 the `sunder` CLI on your PATH to run packages. Sunder manages the execution runtime
 used by installed workers separately from your development SDK.
 
@@ -99,7 +99,7 @@ worker through Sunder; the UI does not instantiate `SampleService`.
 
 ```sh
 dotnet build
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
 

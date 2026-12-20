@@ -73,6 +73,7 @@ test("one publisher retains its identity and uses pinned actions and valid Bash"
     assert.match(action, /^(?:\.\/\.github\/actions\/[\w.-]+|[\w-]+\/[\w-]+@[a-f0-9]{40})$/u);
   }
   assert.match(workflow, /'release-main'/u);
+  assert.match(workflow, /queue: \$\{\{ github.event_name == 'pull_request' && 'single' \|\| 'max' \}\}/u);
   assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/u);
 });
 

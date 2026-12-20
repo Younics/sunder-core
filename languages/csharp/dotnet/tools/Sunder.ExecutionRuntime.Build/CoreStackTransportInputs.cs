@@ -36,7 +36,7 @@ internal static class CoreStackTransportInputs
         if (generated.Length > 3 || generated.Distinct(StringComparer.Ordinal).Count() != generated.Length
             || generated.Any(path => Path.GetDirectoryName(path) != intermediate || !sources.Contains(path, StringComparer.Ordinal)
                 || Path.GetFileName(path) is not ("Sunder.Sdk.Stacks.GlobalUsings.g.cs" or "Sunder.Sdk.Stacks.AssemblyInfo.cs"
-                    or ".NETCoreApp,Version=v10.0.AssemblyAttributes.cs")))
+                    or ".NETCoreApp,Version=v11.0.AssemblyAttributes.cs")))
             throw new InvalidDataException("Core transport requires the exact evaluated SDK-generated Compile inputs within its intermediate output.");
         if (sources.Any(path => !GeneratedOutputPathSafety.IsDescendantOf(path, project) && !generated.Contains(path, StringComparer.Ordinal)))
             throw new InvalidDataException("Core transport source inputs must belong to the Stack project or its exact evaluated SDK-generated Compile set.");

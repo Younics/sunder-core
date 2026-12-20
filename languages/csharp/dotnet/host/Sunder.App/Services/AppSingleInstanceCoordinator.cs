@@ -12,22 +12,20 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
     private readonly object _gate = new();
     private readonly Queue<AppLaunchRequest> _pendingLaunchRequests = [];
     private readonly HashSet<Task> _dispatchTasks = [];
-    private readonly Mutex _mutex;
-    private readonly bool _ownsMutex;
+    private readonly Mutex? _instanceMarker;
     private readonly string _pipeName;
     private CancellationTokenSource? _serverCancellation;
     private Task? _serverTask;
     private Func<AppLaunchRequest, CancellationToken, Task>? _launchRequestHandler;
     private bool _disposed;
 
-    private AppSingleInstanceCoordinator(Mutex mutex, bool ownsMutex, string pipeName)
+    private AppSingleInstanceCoordinator(Mutex? instanceMarker, string pipeName)
     {
-        _mutex = mutex;
-        _ownsMutex = ownsMutex;
+        _instanceMarker = instanceMarker;
         _pipeName = pipeName;
     }
 
-    public bool IsPrimary => _ownsMutex;
+    public bool IsPrimary => _instanceMarker is not null;
 
     public static AppSingleInstanceCoordinator CreateForCurrentUser()
         => Create(BuildCurrentUserScope(Environment.GetEnvironmentVariable(AppLocalState.StateRootEnvironmentVariable)));
@@ -35,8 +33,11 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
     internal static AppSingleInstanceCoordinator Create(string scope)
     {
         var instanceId = ComputeInstanceId(scope);
-        var mutex = new Mutex(true, $"Sunder.App.{instanceId}", out var ownsMutex);
-        return new AppSingleInstanceCoordinator(mutex, ownsMutex, $"sunder-app-{instanceId}");
+        // Creating the named object elects the primary atomically. Its handle can
+        // be closed after an await on any thread. Only the primary keeps it alive.
+        var marker = new Mutex(initiallyOwned: false, $"Sunder.App.{instanceId}", out var created);
+        if (!created) marker.Dispose();
+        return new AppSingleInstanceCoordinator(created ? marker : null, $"sunder-app-{instanceId}");
     }
 
     public void StartListening()
@@ -285,18 +286,7 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
         }
 
         _serverCancellation?.Dispose();
-        if (_ownsMutex)
-        {
-            try
-            {
-                _mutex.ReleaseMutex();
-            }
-            catch (ApplicationException)
-            {
-            }
-        }
-
-        _mutex.Dispose();
+        _instanceMarker?.Dispose();
     }
 
     private sealed record LaunchArgumentsEnvelope(string[] Arguments);

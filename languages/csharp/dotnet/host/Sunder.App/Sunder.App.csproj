@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.2.10</Version>
+    <Version>1.3.0</Version>
     <OutputType>WinExe</OutputType>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -14,6 +14,7 @@
     <AvaloniaResource Include="Assets\**" />
     <Compile Include="..\..\shared\PackageDeclarationLabels.cs" Link="Presentation\PackageDeclarationLabels.cs" />
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
+    <Compile Include="..\..\shared\PackageSessionDirectories.cs" Link="Services\PackageSessionDirectories.cs" />
   </ItemGroup>
 
   <ItemGroup>

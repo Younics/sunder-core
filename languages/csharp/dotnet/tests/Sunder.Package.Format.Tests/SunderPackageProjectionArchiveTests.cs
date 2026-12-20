@@ -1018,9 +1018,9 @@ public sealed partial class SunderPackageProjectionArchiveTests
             Rid = rid,
             Kind = kind,
             EntryPoint = entryPoint,
-            TargetFramework = kind == SunderPackageFormat.WorkerTargetKind ? "node24" : "net10.0",
+            TargetFramework = kind == SunderPackageFormat.WorkerTargetKind ? "node24" : "net11.0",
             SdkVersion = "1.0.0",
-            AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
+            AvaloniaVersion = kind == "avalonia" ? "12.2.2" : null,
             RequiredHostCapabilities = role == SunderPackageFormat.RuntimeHostRole
                 ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"]
                 : [kind == "web" ? "web-bridge.v1" : "app-bridge.v1", "core.v1"],

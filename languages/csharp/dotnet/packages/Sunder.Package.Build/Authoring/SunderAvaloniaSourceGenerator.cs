@@ -42,7 +42,7 @@ internal sealed class SunderAvaloniaSourceGenerator : IDisposable
 
     internal IReadOnlyList<SunderRpcCSharpSourceFile> Generate(CSharpCompilation compilation)
     {
-        var parse = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? new(LanguageVersion.CSharp14);
+        var parse = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? new(LanguageVersion.CSharp15);
         GeneratorDriver driver = CSharpGeneratorDriver.Create([_generator], _texts, parse, _options);
         driver = driver.RunGenerators(compilation);
         var result = driver.GetRunResult();

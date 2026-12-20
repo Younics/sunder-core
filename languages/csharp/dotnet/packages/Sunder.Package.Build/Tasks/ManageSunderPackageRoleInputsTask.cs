@@ -186,7 +186,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
         foreach (var property in Properties) properties.Add(property.ItemSpec, property.GetMetadata("Value"));
         var toolDirectory = Path.GetDirectoryName(typeof(ManageSunderPackageRoleInputsTask).Assembly.Location)!;
         var tools = new[] { "Sunder.Package.Build.dll", "Sunder.Package.Build.Editor.dll", "Sunder.Package.Format.dll", "Sunder.Sdk.dll",
-            "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll", "Microsoft.Extensions.DependencyInjection.Abstractions.dll", "Microsoft.Extensions.Logging.Abstractions.dll" }
+            "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll" }
             .Order(StringComparer.Ordinal).Select(name => File(Path.Combine(toolDirectory, name), name, 64 * 1024 * 1024, _cancellation.Token)).ToArray();
         if (items.Count > MaximumFiles || external.Count > MaximumFiles) throw Invalid("Evaluated inputs exceed their item budget.");
         var frame = new SunderPrebuiltFrame(baseline?.PackageId ?? string.Empty, PackageVersion, Relative(sourceRoot, ProjectFile), ProjectIdentity,

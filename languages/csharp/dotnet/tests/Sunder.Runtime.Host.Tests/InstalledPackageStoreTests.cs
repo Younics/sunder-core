@@ -407,7 +407,7 @@ public sealed class InstalledPackageStoreTests
             target["executionRuntime"] = new JsonObject
             {
                 ["id"] = SunderPackageFormat.DotNetExecutionRuntimeId,
-                ["versionRange"] = ">=10.0.0 <11.0.0",
+                ["versionRange"] = ">=11.0.0 <12.0.0",
                 ["moduleAbi"] = SunderPackageFormat.DotNetWorkerModuleAbi,
             };
         }

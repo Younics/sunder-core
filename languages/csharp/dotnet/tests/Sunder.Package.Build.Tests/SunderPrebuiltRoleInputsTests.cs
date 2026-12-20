@@ -122,8 +122,8 @@ public sealed class SunderPrebuiltRoleInputsTests
     {
         static SunderPrebuiltFile Record(string path, char hash = 'a') => new(path, 100, new string(hash, 64));
         var properties = new SortedDictionary<string, string>(StringComparer.Ordinal)
-            { [SunderPrebuiltSdkInputs.HostProperty] = "linux-x64", ["SdkVersion"] = "10.0.403" };
-        var current = new SunderPrebuiltFrame("example.package", "1.0.0", "Package.csproj", "Package", "Release", "net10.0", "win-x64", "Package",
+            { [SunderPrebuiltSdkInputs.HostProperty] = "linux-x64", ["SdkVersion"] = "11.0.101" };
+        var current = new SunderPrebuiltFrame("example.package", "1.0.0", "Package.csproj", "Package", "Release", "net11.0", "win-x64", "Package",
             "sunder-contracts.owned.json", new string('b', 64), "sunder-contracts.lock.json", new string('c', 64), properties, [],
             [Record("Source.cs")], [Record("Sunder.Package.Build.dll")],
             [Record("generator:Emitting.dll"), Record("import:Microsoft.TestPlatform.ImportAfter.targets"),
@@ -140,7 +140,7 @@ public sealed class SunderPrebuiltRoleInputsTests
         Assert.Equal(retained, SunderPrebuiltRoleInputs.Write(native));
         Assert.Throws<InvalidDataException>(() => SunderPrebuiltSdkInputs.RequireEqual(current, native with { Properties = properties }));
         Assert.Throws<InvalidDataException>(() => SunderPrebuiltSdkInputs.RequireEqual(current, native with
-            { Properties = new(native.Properties, StringComparer.Ordinal) { ["SdkVersion"] = "10.0.402" } }));
+            { Properties = new(native.Properties, StringComparer.Ordinal) { ["SdkVersion"] = "11.0.100" } }));
         Assert.Throws<InvalidDataException>(() => SunderPrebuiltSdkInputs.RequireEqual(current, native with { Toolset = [Record("Sunder.Package.Build.dll", 'e')] }));
         foreach (var name in current.ExternalInputs.Where(file => !file.Path.StartsWith("import:", StringComparison.Ordinal)
                      && !file.Path.StartsWith(SunderPrebuiltSdkInputs.DiagnosticBytes, StringComparison.Ordinal)).Select(file => file.Path))
@@ -193,25 +193,25 @@ public sealed class SunderPrebuiltRoleInputsTests
         var firstGraph = scope.WriteAllText("native/RuntimeGraph.json", "{\"runtimes\":{}}");
         var secondGraph = scope.WriteAllText("fanin/RuntimeGraph.json", "{\"runtimes\":{}}");
         var assets = JsonNode.Parse("""
-            {"version":3,"targets":{"net10.0":{"Helper/1.0.0":{"type":"project"},"Dependency/2.3.4":{"type":"package"}},"net10.0/linux-x64":{"Helper/1.0.0":{"type":"project"},"Dependency/2.3.4":{"type":"package","runtime":{"lib/net10.0/Dependency.dll":{}}}}},"libraries":{"Helper/1.0.0":{"type":"project","path":"/native/Helper.csproj","msbuildProject":"/native/Helper.csproj"},"Dependency/2.3.4":{"type":"package","sha512":"pinned-content","path":"dependency/2.3.4","files":["lib/net10.0/Dependency.dll"]}},"project":{"frameworks":{"net10.0":{"targetAlias":"net10.0"}}}}
+            {"version":3,"targets":{"net11.0":{"Helper/1.0.0":{"type":"project"},"Dependency/2.3.4":{"type":"package"}},"net11.0/linux-x64":{"Helper/1.0.0":{"type":"project"},"Dependency/2.3.4":{"type":"package","runtime":{"lib/net11.0/Dependency.dll":{}}}}},"libraries":{"Helper/1.0.0":{"type":"project","path":"/native/Helper.csproj","msbuildProject":"/native/Helper.csproj"},"Dependency/2.3.4":{"type":"package","sha512":"pinned-content","path":"dependency/2.3.4","files":["lib/net11.0/Dependency.dll"]}},"project":{"frameworks":{"net11.0":{"targetAlias":"net11.0"}}}}
             """)!;
         assets["version"] = format;
-        if (format == 4) assets["project"]!["frameworks"]!["net10.0"]!["framework"] = "net10.0";
-        assets["project"]!["frameworks"]!["net10.0"]!["runtimeIdentifierGraphPath"] = firstGraph;
+        if (format == 4) assets["project"]!["frameworks"]!["net11.0"]!["framework"] = "net11.0";
+        assets["project"]!["frameworks"]!["net11.0"]!["runtimeIdentifierGraphPath"] = firstGraph;
         var first = scope.WriteAllText("native/project.assets.json", assets.ToJsonString());
-        var expected = SunderPrebuiltRestoreInputs.Capture(first, "net10.0", "linux-x64", default);
+        var expected = SunderPrebuiltRestoreInputs.Capture(first, "net11.0", "linux-x64", default);
         assets["libraries"]!["Helper/1.0.0"]!["path"] = "C:\\fanin\\Helper.csproj";
         assets["libraries"]!["Helper/1.0.0"]!["msbuildProject"] = "C:\\fanin\\Helper.csproj";
-        assets["project"]!["frameworks"]!["net10.0"]!["runtimeIdentifierGraphPath"] = secondGraph;
+        assets["project"]!["frameworks"]!["net11.0"]!["runtimeIdentifierGraphPath"] = secondGraph;
         var second = scope.WriteAllText("fanin/project.assets.json", assets.ToJsonString());
-        Assert.Equal(expected, SunderPrebuiltRestoreInputs.Capture(second, "net10.0", "linux-x64", default));
+        Assert.Equal(expected, SunderPrebuiltRestoreInputs.Capture(second, "net11.0", "linux-x64", default));
         File.WriteAllText(secondGraph, "{\"runtimes\":{\"linux-x64\":{}}}");
-        Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(second, "net10.0", "linux-x64", default).Sha256);
+        Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(second, "net11.0", "linux-x64", default).Sha256);
         File.WriteAllText(secondGraph, "{\"runtimes\":{}}");
         assets["libraries"]!["Dependency/2.3.4"]!["sha512"] = "different-content";
         File.WriteAllText(second, assets.ToJsonString());
-        Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(second, "net10.0", "linux-x64", default).Sha256);
-        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(second, "net10.0", "win-x64", default));
+        Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(second, "net11.0", "linux-x64", default).Sha256);
+        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(second, "net11.0", "win-x64", default));
     }
 
     [Fact]
@@ -220,27 +220,27 @@ public sealed class SunderPrebuiltRoleInputsTests
         using var scope = TemporaryDirectoryScope.Create("sunder-prebuilt-assets-v4");
         var assets = Sdk10AssetsV4();
         var path = scope.WriteAllText("project.assets.json", assets.ToJsonString());
-        var actual = SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default);
+        var actual = SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default);
         var legacy = assets.DeepClone(); legacy["version"] = 3;
-        legacy["project"]!["frameworks"]!["net10.0"]!.AsObject().Remove("framework");
+        legacy["project"]!["frameworks"]!["net11.0"]!.AsObject().Remove("framework");
         File.WriteAllText(path, legacy.ToJsonString());
-        Assert.Equal(actual, SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default));
+        Assert.Equal(actual, SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default));
         // Modern NuGet also adds framework when explicitly emitting legacy V3.
-        legacy["project"]!["frameworks"]!["net10.0"]!["framework"] = "net10.0";
+        legacy["project"]!["frameworks"]!["net11.0"]!["framework"] = "net11.0";
         File.WriteAllText(path, legacy.ToJsonString());
-        Assert.Equal(actual, SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default));
+        Assert.Equal(actual, SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default));
 
         foreach (var (group, original, replacement) in new[]
         {
-            ("compile", "ref/net10.0/Avalonia.Controls.dll", "lib/net10.0/Avalonia.Controls.dll"),
-            ("runtime", "lib/net10.0/Avalonia.Controls.dll", "ref/net10.0/Avalonia.Controls.dll"),
+            ("compile", "ref/net11.0/Avalonia.Controls.dll", "lib/net11.0/Avalonia.Controls.dll"),
+            ("runtime", "lib/net11.0/Avalonia.Controls.dll", "ref/net11.0/Avalonia.Controls.dll"),
         })
         {
             var changed = assets.DeepClone();
-            var entries = changed["targets"]!["net10.0/osx-arm64"]!["Avalonia/12.0.3"]![group]!.AsObject();
+            var entries = changed["targets"]!["net11.0/osx-arm64"]!["Avalonia/12.0.3"]![group]!.AsObject();
             entries.Remove(original, out var metadata); entries[replacement] = metadata;
             File.WriteAllText(path, changed.ToJsonString());
-            Assert.NotEqual(actual.Sha256, SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default).Sha256);
+            Assert.NotEqual(actual.Sha256, SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default).Sha256);
         }
     }
 
@@ -250,19 +250,19 @@ public sealed class SunderPrebuiltRoleInputsTests
         using var scope = TemporaryDirectoryScope.Create("sunder-prebuilt-assets-alias");
         var assets = Sdk10AssetsV4();
         var frameworks = assets["project"]!["frameworks"]!.AsObject();
-        frameworks.Remove("net10.0", out var selected); selected!["targetAlias"] = "production";
+        frameworks.Remove("net11.0", out var selected); selected!["targetAlias"] = "production";
         frameworks["production"] = selected;
         var targets = assets["targets"]!.AsObject();
-        targets.Remove("net10.0", out var neutral); targets.Remove("net10.0/osx-arm64", out var runtime);
+        targets.Remove("net11.0", out var neutral); targets.Remove("net11.0/osx-arm64", out var runtime);
         targets["production"] = neutral; targets["production/osx-arm64"] = runtime;
         var path = scope.WriteAllText("project.assets.json", assets.ToJsonString());
         var expected = SunderPrebuiltRestoreInputs.Capture(path, "production", "osx-arm64", default);
         // A legacy V3 alias points to effective-TFM keys and has the same selection evidence.
         var legacy = assets.DeepClone(); legacy["version"] = 3;
         var oldFrameworks = legacy["project"]!["frameworks"]!.AsObject(); oldFrameworks.Remove("production", out var oldFramework);
-        oldFramework!.AsObject().Remove("framework"); oldFrameworks["net10.0"] = oldFramework;
+        oldFramework!.AsObject().Remove("framework"); oldFrameworks["net11.0"] = oldFramework;
         var oldTargets = legacy["targets"]!.AsObject(); oldTargets.Remove("production", out var oldNeutral); oldTargets.Remove("production/osx-arm64", out var oldRuntime);
-        oldTargets["net10.0"] = oldNeutral; oldTargets["net10.0/osx-arm64"] = oldRuntime;
+        oldTargets["net11.0"] = oldNeutral; oldTargets["net11.0/osx-arm64"] = oldRuntime;
         File.WriteAllText(path, legacy.ToJsonString());
         Assert.Equal(expected, SunderPrebuiltRestoreInputs.Capture(path, "production", "osx-arm64", default));
 
@@ -271,7 +271,7 @@ public sealed class SunderPrebuiltRoleInputsTests
         File.WriteAllText(path, assets.ToJsonString());
         Assert.Equal(expected, SunderPrebuiltRestoreInputs.Capture(path, "production", "osx-arm64", default));
         Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(path, "development", "osx-arm64", default).Sha256);
-        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default));
+        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default));
         frameworks["production"]!["framework"] = "net9.0";
         File.WriteAllText(path, assets.ToJsonString());
         Assert.NotEqual(expected.Sha256, SunderPrebuiltRestoreInputs.Capture(path, "production", "osx-arm64", default).Sha256);
@@ -290,7 +290,7 @@ public sealed class SunderPrebuiltRoleInputsTests
         using var scope = TemporaryDirectoryScope.Create("sunder-prebuilt-assets-version");
         var assets = Sdk10AssetsV4(); assets["version"] = JsonNode.Parse(version);
         var path = scope.WriteAllText("project.assets.json", assets.ToJsonString());
-        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default));
+        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default));
     }
 
     [Theory]
@@ -314,22 +314,22 @@ public sealed class SunderPrebuiltRoleInputsTests
     {
         using var scope = TemporaryDirectoryScope.Create("sunder-prebuilt-assets-corrupt");
         var assets = Sdk10AssetsV4();
-        var framework = assets["project"]!["frameworks"]!["net10.0"]!.AsObject();
+        var framework = assets["project"]!["frameworks"]!["net11.0"]!.AsObject();
         var library = assets["libraries"]!["Avalonia/12.0.3"]!.AsObject();
-        var target = assets["targets"]!["net10.0/osx-arm64"]!["Avalonia/12.0.3"]!.AsObject();
+        var target = assets["targets"]!["net11.0/osx-arm64"]!["Avalonia/12.0.3"]!.AsObject();
         switch (fault)
         {
             case "missing-framework": framework.Remove("framework"); break;
             case "alias-mismatch": framework["targetAlias"] = "another"; break;
-            case "missing-rid": assets["targets"]!.AsObject().Remove("net10.0/osx-arm64"); break;
-            case "null-target": assets["targets"]!["net10.0/osx-arm64"] = null; break;
+            case "missing-rid": assets["targets"]!.AsObject().Remove("net11.0/osx-arm64"); break;
+            case "null-target": assets["targets"]!["net11.0/osx-arm64"] = null; break;
             case "missing-library": assets["libraries"]!.AsObject().Remove("Avalonia/12.0.3"); break;
             case "unknown-kind": library["type"] = "unknown"; target["type"] = "unknown"; break;
             case "kind-mismatch": library["type"] = "project"; break;
             case "missing-package-hash": library.Remove("sha512"); break;
             case "invalid-files": library["files"] = new JsonArray(17); break;
             case "invalid-compile": target["compile"] = new JsonArray(); break;
-            case "invalid-asset-metadata": target["runtime"]!["lib/net10.0/Avalonia.Controls.dll"] = null; break;
+            case "invalid-asset-metadata": target["runtime"]!["lib/net11.0/Avalonia.Controls.dll"] = null; break;
             case "invalid-dependencies": target["dependencies"] = new JsonArray(); break;
             case "restore-error": assets["logs"] = JsonNode.Parse("[{\"level\":\"Error\",\"code\":\"NU1101\"}]"); break;
             case "invalid-logs": assets["logs"] = new JsonObject(); break;
@@ -337,7 +337,7 @@ public sealed class SunderPrebuiltRoleInputsTests
             case "case-collision": assets["Version"] = 4; break;
         }
         var path = scope.WriteAllText("project.assets.json", assets.ToJsonString());
-        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net10.0", "osx-arm64", default));
+        Assert.Throws<InvalidDataException>(() => SunderPrebuiltRestoreInputs.Capture(path, "net11.0", "osx-arm64", default));
     }
 
     private static JsonNode Sdk10AssetsV4()
@@ -350,11 +350,11 @@ public sealed class SunderPrebuiltRoleInputsTests
             {
               "version": 4,
               "targets": {
-                "net10.0": {
+                "net11.0": {
                   "Avalonia/12.0.3": {
                     "type": "package",
-                    "compile": { "ref/net10.0/Avalonia.Controls.dll": { "related": ".xml" } },
-                    "runtime": { "lib/net10.0/Avalonia.Controls.dll": { "related": ".xml" } },
+                    "compile": { "ref/net11.0/Avalonia.Controls.dll": { "related": ".xml" } },
+                    "runtime": { "lib/net11.0/Avalonia.Controls.dll": { "related": ".xml" } },
                     "build": { "buildTransitive/Avalonia.props": {}, "buildTransitive/Avalonia.targets": {} }
                   }
                 }
@@ -365,13 +365,13 @@ public sealed class SunderPrebuiltRoleInputsTests
                   "type": "package",
                   "path": "avalonia/12.0.3",
                   "hasTools": true,
-                  "files": [".nupkg.metadata", ".signature.p7s", "buildTransitive/Avalonia.props", "buildTransitive/Avalonia.targets", "lib/net10.0/Avalonia.Controls.dll", "lib/net10.0/Avalonia.Controls.xml", "ref/net10.0/Avalonia.Controls.dll", "ref/net10.0/Avalonia.Controls.xml"]
+                  "files": [".nupkg.metadata", ".signature.p7s", "buildTransitive/Avalonia.props", "buildTransitive/Avalonia.targets", "lib/net11.0/Avalonia.Controls.dll", "lib/net11.0/Avalonia.Controls.xml", "ref/net11.0/Avalonia.Controls.dll", "ref/net11.0/Avalonia.Controls.xml"]
                 }
               },
               "project": {
                 "frameworks": {
-                  "net10.0": {
-                    "framework": "net10.0", "targetAlias": "net10.0",
+                  "net11.0": {
+                    "framework": "net11.0", "targetAlias": "net11.0",
                     "imports": ["net461", "net462", "net47", "net471", "net472", "net48", "net481"],
                     "assetTargetFallback": true, "warn": true,
                     "frameworkReferences": { "Microsoft.NETCore.App": { "privateAssets": "all" } }
@@ -380,7 +380,7 @@ public sealed class SunderPrebuiltRoleInputsTests
               }
             }
             """)!;
-        assets["targets"]!["net10.0/osx-arm64"] = assets["targets"]!["net10.0"]!.DeepClone();
+        assets["targets"]!["net11.0/osx-arm64"] = assets["targets"]!["net11.0"]!.DeepClone();
         return assets;
     }
 }

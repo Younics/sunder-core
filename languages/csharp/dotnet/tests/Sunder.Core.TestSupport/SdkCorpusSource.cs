@@ -155,7 +155,7 @@ public sealed class SdkCorpusSource
             "Candidate SDK, Worker and Build were not all consumed.");
         var build = Input.Candidates.Single(x => Text(x, "assetName") == $"Sunder.Package.Build.{Input.Version}.nupkg");
         using var package = ZipFile.OpenRead(Text(build, "path"));
-        using var task = package.GetEntry("tasks/net10.0/Sunder.Package.Build.dll")!.Open();
+        using var task = package.GetEntry("tasks/net11.0/Sunder.Package.Build.dll")!.Open();
         var expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(task));
         var markers = Directory.GetFiles(Path.Combine(ProjectRoot, "obj"), ".sunder-task-set", SearchOption.AllDirectories);
         Require(markers.Length > 0 && markers.All(marker => Hash(Path.Combine(Path.GetDirectoryName(marker)!, "Sunder.Package.Build.dll")) == expected),

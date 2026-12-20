@@ -21,7 +21,7 @@ dotnet build Package.csproj --no-restore -c Release -r linux-x64
 Ordinary Build automatically exports this bundle:
 
 ```text
-bin/Release/net10.0/sunder-targets/linux-x64/
+bin/Release/net11.0/sunder-targets/linux-x64/
   sunder-dev/                   complete canonical Worker + optional App RID leaf
   role-inputs.v1.json            compact closed qualification evidence
   role-inputs.v1.json.sha256     lowercase evidence digest plus LF

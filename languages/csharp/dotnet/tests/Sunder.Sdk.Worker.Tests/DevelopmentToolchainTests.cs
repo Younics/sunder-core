@@ -11,16 +11,16 @@ public sealed class DevelopmentToolchainTests
     {
         var environment = EnvironmentValues();
         Assert.Null(WorkerEnvironment.Capture(environment.GetValueOrDefault).DevelopmentToolchain);
-        var expected = new SunderDevelopmentToolchain("10.0.403", "24.22.1", "11.19.1");
+        var expected = new SunderDevelopmentToolchain("11.0.101", "24.22.1", "11.19.1");
         environment["SUNDER_DEVELOPMENT_TOOLCHAIN"] = JsonSerializer.Serialize(expected);
         Assert.Equal(expected, WorkerEnvironment.Capture(environment.GetValueOrDefault).DevelopmentToolchain);
     }
 
     [Theory]
-    [InlineData("10.0.403-preview.1", "24.22.1", "11.19.1")]
-    [InlineData("10.0.403", "lts/*", "11.19.1")]
-    [InlineData("10.0.403", "24.22.1", "latest")]
-    [InlineData("10.0.403+unqualified", "24.22.1", "11.19.1")]
+    [InlineData("11.0.101-preview.1", "24.22.1", "11.19.1")]
+    [InlineData("11.0.101", "lts/*", "11.19.1")]
+    [InlineData("11.0.101", "24.22.1", "latest")]
+    [InlineData("11.0.101+unqualified", "24.22.1", "11.19.1")]
     public void FloatingOrPrereleaseToolchainsAreRejected(string dotnet, string node, string npm)
     {
         var environment = EnvironmentValues();

@@ -54,7 +54,7 @@ public sealed class CorePublicPackageContractTests
             Assert.Equal(
                 package.IncludeBuildOutput ? "true" : "false",
                 evaluation.Properties.GetProperty("IncludeBuildOutput").GetString());
-            Assert.Equal("net10.0", evaluation.Properties.GetProperty("TargetFramework").GetString());
+            Assert.Equal("net11.0", evaluation.Properties.GetProperty("TargetFramework").GetString());
             if (evaluation.Items.TryGetProperty("ProjectReference", out var references))
             {
                 Assert.DoesNotContain(references.EnumerateArray(), reference =>
@@ -122,7 +122,7 @@ public sealed class CorePublicPackageContractTests
                         .Order(StringComparer.Ordinal));
             }
             var documentationEntry = package.PackageId is "Sunder.Sdk" or "Sunder.Sdk.Avalonia" or "Sunder.Sdk.Stacks" or "Sunder.Sdk.Worker"
-                ? $"lib/net10.0/{package.PackageId}.xml" : null;
+                ? $"lib/net11.0/{package.PackageId}.xml" : null;
             if (documentationEntry is not null)
             {
                 var documentation = archive.GetEntry(documentationEntry)!;
@@ -192,9 +192,9 @@ public sealed class CorePublicPackageContractTests
     }
 
     [Theory]
-    [InlineData("Sunder.Sdk", "lib/net10.0/Sunder.Sdk.dll")]
-    [InlineData("Sunder.Sdk", "lib/net10.0/Sunder.Sdk.xml")]
-    [InlineData("Sunder.Package.Build", "tasks/net10.0/Sunder.Package.Format.dll")]
+    [InlineData("Sunder.Sdk", "lib/net11.0/Sunder.Sdk.dll")]
+    [InlineData("Sunder.Sdk", "lib/net11.0/Sunder.Sdk.xml")]
+    [InlineData("Sunder.Package.Build", "tasks/net11.0/Sunder.Package.Format.dll")]
     [Trait("Category", "Artifact")]
     [Trait("Size", "Small")]
     public void PublicNugetOracle_RejectsSeededMissingRequiredArtifact(string packageId, string missingEntry)
@@ -300,7 +300,7 @@ public sealed class CorePublicPackageContractTests
     {
         var assembly = Assert.Single(
             archive.Entries,
-            static entry => entry.FullName == "lib/net10.0/Sunder.Sdk.Stacks.dll");
+            static entry => entry.FullName == "lib/net11.0/Sunder.Sdk.Stacks.dll");
         using var bytes = new MemoryStream();
         using (var content = assembly.Open()) content.CopyTo(bytes);
         bytes.Position = 0;

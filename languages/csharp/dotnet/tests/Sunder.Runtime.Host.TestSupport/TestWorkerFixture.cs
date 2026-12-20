@@ -151,7 +151,7 @@ internal static class TestWorkerFixture
                       ?? throw new InvalidDataException("The test Worker dependency manifest has no target graph.");
         var targetGraph = targets[sourceTargetName]
                           ?? throw new InvalidDataException("The test Worker dependency manifest has no selected target graph.");
-        var targetName = $".NETCoreApp,Version=v10.0/{rid}";
+        var targetName = $".NETCoreApp,Version=v11.0/{rid}";
         if (!string.Equals(sourceTargetName, targetName, StringComparison.Ordinal))
         {
             targets.Remove(sourceTargetName);

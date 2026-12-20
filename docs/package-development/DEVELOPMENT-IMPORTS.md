@@ -5,7 +5,7 @@ platform contracts without a Registry. For C# packages, select and restore exact
 inputs, build, then pass the generated `sunder-dev` directory to the App as usual:
 
 ```sh
-Sunder.App --dev-package ./bin/Debug/net10.0/sunder-dev
+Sunder.App --dev-package ./bin/Debug/net11.0/sunder-dev
 ```
 
 `Sunder.Package.Build` emits `sunder-dev.imports.v1.json` beside that directory. It carries
@@ -69,15 +69,15 @@ directory:
 dotnet watch build
 
 # Load the first successful build and keep watching its generated output.
-Sunder.App --dev-package ./bin/Debug/net10.0/sunder-dev --watch
+Sunder.App --dev-package ./bin/Debug/net11.0/sunder-dev --watch
 ```
 
 The CLI equivalent for the second command is
-`sunder dev package run ./bin/Debug/net10.0/sunder-dev --watch`.
+`sunder dev package run ./bin/Debug/net11.0/sunder-dev --watch`.
 Start it after the first build has produced the directory. `--watch` on the App/CLI
 enables output reload; `dotnet watch` compiles source changes. This performs a staged
 package/Worker/App replacement, so an in-memory view or Worker session may be recreated.
-With the pinned .NET 10 SDK, run `dotnet watch build` from the project directory:
+With the pinned .NET 11 SDK, run `dotnet watch build` from the project directory:
 `--project` is forwarded to `dotnet build`, which does not accept that switch.
 
 The build tooling includes Avalonia XAML, linked UI resources, package assets, copied

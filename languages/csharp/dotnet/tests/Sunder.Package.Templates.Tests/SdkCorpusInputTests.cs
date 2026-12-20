@@ -130,7 +130,7 @@ public sealed class SdkCorpusInputTests
         File.AppendAllText(Path.Combine(source.ProjectRoot, "sunder-contracts.lock.json"), " ");
         Assert.Throws<InvalidDataException>(source.VerifyAuthoredInputs);
         File.WriteAllText(Path.Combine(source.ProjectRoot, "sunder-contracts.lock.json"), "{}");
-        File.WriteAllText(Path.Combine(source.ProjectRoot, "packages.lock.json"), """{"dependencies":{"net10.0":{"Other":{"resolved":"2.0.0"}}}}""");
+        File.WriteAllText(Path.Combine(source.ProjectRoot, "packages.lock.json"), """{"dependencies":{"net11.0":{"Other":{"resolved":"2.0.0"}}}}""");
         Assert.Throws<InvalidDataException>(source.VerifyAuthoredInputs);
         Assert.Equal(before, Hash(fixture.SourceArchive));
     }
@@ -248,7 +248,7 @@ public sealed class SdkCorpusInputTests
             new PackageArchiveFixtureBuilder()
                 .AddText("source/Consumer.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Sunder.Sdk.Worker" Version="[1.0.0]"/><PackageReference Include="Sunder.Package.Build" Version="[1.0.0]"/></ItemGroup></Project>""")
                 .AddText("source/Service.cs", "public class Original { }")
-                .AddText("source/packages.lock.json", """{"dependencies":{"net10.0":{"Other":{"resolved":"1.0.0"}}}}""")
+                .AddText("source/packages.lock.json", """{"dependencies":{"net11.0":{"Other":{"resolved":"1.0.0"}}}}""")
                 .AddText("source/sunder-contracts.lock.json", "{}")
                 .AddBytes("feed/Other.1.0.0.nupkg", File.ReadAllBytes(originalDependency))
                 .WriteArchive(SourceArchive);
@@ -257,7 +257,7 @@ public sealed class SdkCorpusInputTests
             var layoutPath = Work.WriteAllText("inputs/corpus/corpus-layout/corpus-layout.json", """
                 {"schemaVersion":1,"referenceId":"unit-fixture","corpusId":"source-fixture","profile":"dotnet-worker-v1",
                  "packageId":"unit.fixture","packageVersion":"1.0.0","sourceArtifactId":"source","project":"Consumer.csproj",
-                 "packageOutput":"bin/Release/net10.0/Consumer.1.0.0.sunderpkg"}
+                 "packageOutput":"bin/Release/net11.0/Consumer.1.0.0.sunderpkg"}
                 """);
             inputs.Add(Record(layoutPath, "corpus-layout", "other"));
             inputs.Add(Record(SourceArchive, "source", "source"));

@@ -30,7 +30,7 @@
           Inputs="$(MSBuildProjectDirectory)/SdkCorpusAppProbe.cs;$(MSBuildProjectDirectory)/TestAppPackageHost.cs;$(MSBuildProjectDirectory)/RuntimeContractTestData.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)corpus-probe/Sunder.App.Tests.dll">
     <MakeDir Directories="$(TargetDir)corpus-probe" />
-    <Csc Sources="SdkCorpusAppProbe.cs;TestAppPackageHost.cs;RuntimeContractTestData.cs"
+    <Csc Sources="SdkCorpusAppProbe.cs;TestAppPackageHost.cs;RuntimeContractTestData.cs" DisabledWarnings="$(NoWarn)"
          References="@(ReferencePathWithRefAssemblies)" OutputAssembly="$(TargetDir)corpus-probe/Sunder.App.Tests.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
@@ -41,7 +41,7 @@
           Inputs="$(MSBuildProjectDirectory)/PolicyHeartbeatProcessProbe.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)policy-heartbeat-probe/Sunder.App.Tests.dll">
     <MakeDir Directories="$(TargetDir)policy-heartbeat-probe" />
-    <Csc Sources="PolicyHeartbeatProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)"
+    <Csc Sources="PolicyHeartbeatProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)policy-heartbeat-probe/Sunder.App.Tests.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
@@ -52,7 +52,7 @@
           Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)/PackageLifetimeProcessProbe.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)package-lifetime-probe/Sunder.App.PackageLifetimeProbe.dll">
     <MakeDir Directories="$(TargetDir)package-lifetime-probe" />
-    <Csc Sources="PackageLifetimeProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)"
+    <Csc Sources="PackageLifetimeProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)package-lifetime-probe/Sunder.App.PackageLifetimeProbe.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
@@ -63,7 +63,7 @@
           Inputs="$(MSBuildProjectDirectory)/MacOsWindowDelegateProcessProbe.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)window-delegate-probe/Sunder.App.Tests.dll">
     <MakeDir Directories="$(TargetDir)window-delegate-probe" />
-    <Csc Sources="MacOsWindowDelegateProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)"
+    <Csc Sources="MacOsWindowDelegateProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)window-delegate-probe/Sunder.App.Tests.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
@@ -85,16 +85,16 @@
           Condition="'%(Filename)' != 'Sunder.Sdk' and '%(Filename)' != 'Sunder.Sdk.Avalonia' and '%(Filename)' != 'Sunder.Sdk.Stacks'" />
     </ItemGroup>
     <MakeDir Directories="$(TargetDir)bridge-fixtures/one;$(TargetDir)bridge-fixtures/two" />
-    <Csc Sources="Fixtures/AppBridge/Sdk.cs" References="@(_BridgeFixtureReference)"
+    <Csc Sources="Fixtures/AppBridge/Sdk.cs" References="@(_BridgeFixtureReference)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)bridge-fixtures/one/Sunder.Sdk.dll" TargetType="Library" Nullable="enable"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true" />
-    <Csc Sources="Fixtures/AppBridge/Sdk.cs" References="@(_BridgeFixtureReference)" DefineConstants="SDK_TWO"
+    <Csc Sources="Fixtures/AppBridge/Sdk.cs" References="@(_BridgeFixtureReference)" DefineConstants="SDK_TWO" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)bridge-fixtures/two/Sunder.Sdk.dll" TargetType="Library" Nullable="enable"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true" />
-    <Csc Sources="Fixtures/AppBridge/Package.cs" References="@(_BridgeFixtureReference);$(TargetDir)bridge-fixtures/one/Sunder.Sdk.dll"
+    <Csc Sources="Fixtures/AppBridge/Package.cs" References="@(_BridgeFixtureReference);$(TargetDir)bridge-fixtures/one/Sunder.Sdk.dll" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)bridge-fixtures/one/Package.dll" TargetType="Library" Nullable="enable"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true" />
-    <Csc Sources="Fixtures/AppBridge/Package.cs" References="@(_BridgeFixtureReference);$(TargetDir)bridge-fixtures/two/Sunder.Sdk.dll" DefineConstants="SDK_TWO"
+    <Csc Sources="Fixtures/AppBridge/Package.cs" References="@(_BridgeFixtureReference);$(TargetDir)bridge-fixtures/two/Sunder.Sdk.dll" DefineConstants="SDK_TWO" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)bridge-fixtures/two/Package.dll" TargetType="Library" Nullable="enable"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true" />
   </Target>

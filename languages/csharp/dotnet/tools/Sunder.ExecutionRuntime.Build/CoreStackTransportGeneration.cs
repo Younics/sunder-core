@@ -54,8 +54,8 @@ internal static class CoreStackTransportGeneration
                 throw new InvalidDataException("Core transport request contains an unknown field.");
             var configuration = Single("configuration");
             if (configuration.Length is < 1 or > 64 || configuration.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-'))
-                || Single("target-framework") != "net10.0")
-                throw new InvalidDataException("Core transport requires a safe configuration name and net10.0.");
+                || Single("target-framework") != "net11.0")
+                throw new InvalidDataException("Core transport requires a safe configuration name and net11.0.");
             var nullable = Single("nullable") switch
             {
                 "enable" => NullableContextOptions.Enable, "disable" => NullableContextOptions.Disable,
@@ -68,7 +68,10 @@ internal static class CoreStackTransportGeneration
             if (references.Any(path => Path.GetFileName(path) is not ("Sunder.Sdk.dll" or "mscorlib.dll" or "netstandard.dll" or "WindowsBase.dll"
                         or "Microsoft.Win32.Primitives.dll" or "Microsoft.Win32.Registry.dll"
                         or "Microsoft.CSharp.dll" or "Microsoft.VisualBasic.dll" or "Microsoft.VisualBasic.Core.dll"
-                        or "Microsoft.Extensions.DependencyInjection.Abstractions.dll" or "Microsoft.Extensions.Logging.Abstractions.dll")
+                        or "Microsoft.Extensions.Caching.Abstractions.dll" or "Microsoft.Extensions.Configuration.Abstractions.dll"
+                        or "Microsoft.Extensions.DependencyInjection.Abstractions.dll" or "Microsoft.Extensions.Diagnostics.Abstractions.dll"
+                        or "Microsoft.Extensions.FileProviders.Abstractions.dll" or "Microsoft.Extensions.Hosting.Abstractions.dll"
+                        or "Microsoft.Extensions.Logging.Abstractions.dll" or "Microsoft.Extensions.Options.dll" or "Microsoft.Extensions.Primitives.dll")
                     && !(Path.GetFileName(path).StartsWith("System.", StringComparison.Ordinal) && path.EndsWith(".dll", StringComparison.Ordinal))))
                 throw new InvalidDataException("Core transport accepts only this Stack project's sources and evaluated BCL/SDK dependency references.");
             var defines = fields["define"].ToArray();
@@ -80,7 +83,7 @@ internal static class CoreStackTransportGeneration
             var generated = Encoding.UTF8.GetBytes(hostClient ? operation.GenerateHostTransport() : operation.GenerateTransport());
             var sha256 = Convert.ToHexStringLower(SHA256.HashData(generated));
             var marker = Encoding.UTF8.GetBytes((hostClient ? "Sunder.Core Stack host transport v1\n" : MarkerPrefix) + sha256 + "\n");
-            var parent = Path.Combine(project, "obj", $"sunder-core-{(hostClient ? "host-" : "")}transport-{configuration}-net10.0");
+            var parent = Path.Combine(project, "obj", $"sunder-core-{(hostClient ? "host-" : "")}transport-{configuration}-net11.0");
             var output = Path.Combine(parent, sha256);
             GeneratedOutputPathSafety.EnsureSafeAncestors(parent, includeLeaf: true, "Core transport configuration directory");
             // Completed immutable trees require no writes, including no lease files inside a read-only tree.

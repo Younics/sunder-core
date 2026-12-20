@@ -37,9 +37,10 @@ public sealed partial class PackageViewHostServiceTests
 
     [Theory]
     [InlineData("sdkVersion", "2.0.0", "supported SDK majors")]
-    [InlineData("targetFramework", "net11.0", "Target framework")]
+    [InlineData("targetFramework", "net10.0", "Target framework")]
+    [InlineData("targetFramework", "net12.0", "Target framework")]
     [InlineData("avaloniaVersion", "13.0.0", "Avalonia")]
-    [InlineData("avaloniaVersion", "12.1.5", "Avalonia")]
+    [InlineData("avaloniaVersion", "12.2.3", "Avalonia")]
     public async Task UnsupportedTargetIsRejectedBeforeLoadingItsAssembly(string field, string value, string diagnostic)
     {
         using var scope = TemporaryDirectoryScope.Create("sunder-app-admission");

@@ -81,7 +81,7 @@ public sealed class PackageStoreCoordinatorTests
         var fixture = await CreateFixtureAsync();
         var validArchive = CreatePackageArchive(fixture.Root, "test.valid", "1.0.0");
         var mismatchedArchive = CreatePackageArchive(fixture.Root, "test.mismatch", "1.0.0");
-        var mismatchedBinding = CreateRuntimeBinding(runtimeVersion: "11.0.0");
+        var mismatchedBinding = CreateRuntimeBinding(runtimeVersion: "10.0.13");
 
         var preparation = await fixture.Coordinator.PrepareStageAsync([
             new PackageStoreMutation(
@@ -112,7 +112,7 @@ public sealed class PackageStoreCoordinatorTests
         var removal = PackageStorePolicy.CreateUninstallPlan(before.PackageId, [before]);
         var filesBefore = SnapshotPackageFiles(before.InstallPath);
         var desiredBinding = CreateRuntimeBinding(
-            runtimeVersion: "10.0.2",
+            runtimeVersion: "11.0.2",
             artifactOrdinal: 2,
             manifestHash: 'c',
             artifactHash: 'd',
@@ -158,7 +158,7 @@ public sealed class PackageStoreCoordinatorTests
         var current = Assert.Single(await fixture.Store.ListAsync());
         var staleExpected = current with { InstalledAtUtc = current.InstalledAtUtc.AddTicks(1) };
         var desiredBinding = CreateRuntimeBinding(
-            runtimeVersion: "10.0.2",
+            runtimeVersion: "11.0.2",
             artifactOrdinal: 2,
             manifestHash: 'c',
             artifactHash: 'd',
@@ -583,7 +583,7 @@ public sealed class PackageStoreCoordinatorTests
     {
         var previousBinding = CreateRuntimeBinding();
         var desiredBinding = CreateRuntimeBinding(
-            runtimeVersion: "10.0.2",
+            runtimeVersion: "11.0.2",
             artifactOrdinal: 2,
             manifestHash: 'c',
             artifactHash: 'd',
@@ -670,7 +670,7 @@ public sealed class PackageStoreCoordinatorTests
         var faultPoint = (PackageStoreFaultPoint)faultPointValue;
         var initialBinding = CreateRuntimeBinding();
         var desiredBinding = CreateRuntimeBinding(
-            runtimeVersion: "10.0.2",
+            runtimeVersion: "11.0.2",
             artifactOrdinal: 2,
             manifestHash: 'c',
             artifactHash: 'd',
@@ -1495,7 +1495,7 @@ public sealed class PackageStoreCoordinatorTests
             "test-content.txt"));
 
     private static InstalledPackageExecutionRuntimeBindingRecord CreateRuntimeBinding(
-        string runtimeVersion = "10.0.1",
+        string runtimeVersion = "11.0.1",
         int artifactOrdinal = 1,
         char manifestHash = 'a',
         char artifactHash = 'b',
@@ -1530,7 +1530,7 @@ public sealed class PackageStoreCoordinatorTests
         return new(
             SunderPackageFormat.RuntimeHostRole,
             identity.Rid,
-            new RuntimeExecutionRuntimeRequirement(identity.RuntimeId, ">=10.0.0 <11.0.0", identity.ModuleAbi),
+            new RuntimeExecutionRuntimeRequirement(identity.RuntimeId, ">=11.0.0 <12.0.0", identity.ModuleAbi),
             identity,
             installed,
             retrievedAtUtc.AddMinutes(1));

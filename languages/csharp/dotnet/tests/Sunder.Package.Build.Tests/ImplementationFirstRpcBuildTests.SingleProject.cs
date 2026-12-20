@@ -35,12 +35,12 @@ public sealed partial class ImplementationFirstRpcBuildTests
             }
             """);
         AssertSuccess(await Build());
-        var worker = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
-        var analysis = Path.Combine(root, "obj/Debug/net10.0/sunder-analysis", RuntimeInformation.RuntimeIdentifier, "sunder-rpc");
+        var worker = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
+        var analysis = Path.Combine(root, "obj/Debug/net11.0/sunder-analysis", RuntimeInformation.RuntimeIdentifier, "sunder-rpc");
         Assert.True(File.Exists(worker), worker); Assert.True(File.Exists(app), app);
         Assert.True(File.Exists(Path.Combine(analysis, "package-role-plan.v1.json")));
-        Assert.False(File.Exists(Path.Combine(root, "bin/Debug/net10.0/SingleProject.dll")));
+        Assert.False(File.Exists(Path.Combine(root, "bin/Debug/net11.0/SingleProject.dll")));
         foreach (var path in new[] { worker, app })
         {
             using var pdb = File.OpenRead(Path.ChangeExtension(path, ".pdb"));
@@ -54,7 +54,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(worker)!, "Avalonia.Controls.dll")));
         Assert.DoesNotContain("Sunder.Sdk.Worker", await File.ReadAllTextAsync(Path.ChangeExtension(app, ".deps.json")), StringComparison.Ordinal);
         Assert.DoesNotContain("Avalonia", await File.ReadAllTextAsync(Path.ChangeExtension(worker, ".deps.json")), StringComparison.Ordinal);
-        var dev = Path.Combine(root, "bin/Debug/net10.0/sunder-dev");
+        var dev = Path.Combine(root, "bin/Debug/net11.0/sunder-dev");
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(dev);
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         Assert.Equal(2, validation.Manifest!.Targets!.Count);
@@ -91,7 +91,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.True(File.Exists(worker)); Assert.True(File.Exists(app));
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet"]));
         Assert.False(File.Exists(Path.Combine(root, "sunder-contracts.owned.json")));
-        var archive = Path.Combine(root, "bin/Debug/net10.0/SingleProject.7.6.5.sunderpkg");
+        var archive = Path.Combine(root, "bin/Debug/net11.0/SingleProject.7.6.5.sunderpkg");
         Assert.True(File.Exists(archive));
         var packed = await SunderPackageArchiveInspector.ExtractAndValidateAsync(archive, Path.Combine(root, "extracted"));
         Assert.True(packed.Success, string.Join(Environment.NewLine, packed.Errors));
@@ -105,9 +105,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.Equal("runtime", Assert.Single(headless.Manifest!.Targets!)!.Role);
         AssertSuccess(await RunDotnetAsync(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
         Assert.False(File.Exists(worker)); Assert.False(File.Exists(app));
-        Assert.False(Directory.Exists(Path.Combine(root, "obj/Debug/net10.0/sunder-rpc")));
+        Assert.False(Directory.Exists(Path.Combine(root, "obj/Debug/net11.0/sunder-rpc")));
         Assert.False(Directory.Exists(analysis));
-        Assert.False(Directory.Exists(Path.Combine(root, "bin/Debug/net10.0/sunder-targets", RuntimeInformation.RuntimeIdentifier, "sunder-dev")));
+        Assert.False(Directory.Exists(Path.Combine(root, "bin/Debug/net11.0/sunder-targets", RuntimeInformation.RuntimeIdentifier, "sunder-dev")));
         Assert.False(Directory.Exists(dev));
 
         Task<ProcessResult> Build() => RunDotnetAsync(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"]);
@@ -132,7 +132,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+                <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
                 <Version>7.6.5</Version><SunderPackageProject>true</SunderPackageProject>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers>
                 <SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>

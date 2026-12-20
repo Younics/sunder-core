@@ -23,7 +23,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             var project = Path.Combine(FindRepositoryRoot(), "languages/csharp/dotnet/packages", owner);
             using var assets = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(project, "obj/project.assets.json")));
             using var locked = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(project, "packages.lock.json")));
-            var dependencies = locked.RootElement.GetProperty("dependencies").GetProperty("net10.0");
+            var dependencies = locked.RootElement.GetProperty("dependencies").GetProperty("net11.0");
             foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
             {
                 if (library.Value.GetProperty("type").GetString() != "package"

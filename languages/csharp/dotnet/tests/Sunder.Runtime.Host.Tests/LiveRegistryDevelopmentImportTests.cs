@@ -100,7 +100,7 @@ public sealed class LiveRegistryDevelopmentImportTests
         RuntimePackageSessionTestHost? host = null; int[] processIds = [];
         try
         {
-            var dotnet = await runtimes.EnsureDotNetAsync("10.0.12");
+            var dotnet = await runtimes.EnsureDotNetAsync();
             var node = Node24Availability.Current; Assert.True(node.IsAvailable, node.UnavailableReason);
             var nodeRuntime = await runtimes.EnsureNodeAsync("24.21.0");
             var logs = new RecordingLogSink();

@@ -163,7 +163,7 @@ public sealed class StackContributorSourceParityTests
             Assert.DoesNotContain(forbidden, generated, StringComparison.Ordinal);
         var compilation = CSharpCompilation.Create("NeutralStackTransport",
             sources.Append(new("CoreStackTransport.g.cs", generated)).Select(source =>
-                CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)),
+                CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)),
             GetReferencePaths().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var stream = new MemoryStream();
@@ -749,7 +749,7 @@ public sealed class StackContributorSourceParityTests
                 }
                 """;
             var compilation = CSharpCompilation.Create("Sunder.Runtime.Host.Tests",
-                [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp14))],
+                [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp15))],
                 GetReferencePaths().Select(path => MetadataReference.CreateFromFile(path)),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             using var stream = new MemoryStream();

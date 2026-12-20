@@ -144,7 +144,7 @@ public sealed partial class AppProcessPolicySessionsTests
             Role = original.Role, Rid = original.Rid, Kind = original.Kind, EntryPoint = original.EntryPoint,
             TargetFramework = original.TargetFramework, SdkVersion = original.SdkVersion,
             RequiredHostCapabilities = [web ? "web-bridge.v1" : "app-bridge.v1", .. capabilities],
-            AvaloniaVersion = web ? null : "12.1.4",
+            AvaloniaVersion = web ? null : "12.2.2",
         };
         fixture.Snapshots.Source = source with
         {

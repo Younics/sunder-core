@@ -106,8 +106,23 @@ class ReleaseSelectionTests(unittest.TestCase):
                 selection.select("release", "all")
             self.assertIn("work=false", outputs.read_text())
             self.assertEqual([], json.loads((root / "artifacts/validation-selection.json").read_text())["components"])
-            self.assertTrue(all(call.kwargs == {} for call in version.call_args_list))
-            sdk.assert_called_once_with(root / "artifacts/release-plan.json", releases=[])
+            self.assertEqual(3, sum(call.kwargs.get("source") == BASE for call in version.call_args_list))
+            sdk.assert_not_called()
+
+    def test_push_selects_only_increases_in_this_merge_even_if_an_unchanged_version_is_unpublished(self):
+        current = [dict(row) for row in self.rows]
+        current[0]["version"] = "9.0.0"
+        current[1]["version"] = "0.1.0"
+        def version(component, **options):
+            return "2.0.0" if component == "app" and not options else "1.0.0"
+        with patch.object(selection.packages, "packages", return_value=self.rows), \
+             patch.object(selection.native, "authored_version", side_effect=version):
+            rows, versions = selection.changes_since(BASE, current, increases_only=True)
+        self.assertEqual({"app": "2.0.0"}, versions)
+        eligible = {row["name"] for row in rows if row["selected"]}
+        self.assertEqual({current[0]["name"]}, eligible)
+        plan = selection.sdk.select(current, SOURCE, [], lambda _: None, eligible=eligible)
+        self.assertEqual([current[0]["name"]], [row["name"] for row in selection.sdk.selected(plan)])
 
     def test_pr_merge_queue_and_explicit_validation_use_read_only_event_selection(self):
         for event, mode, scope in (("pull_request", "validate", "all"), ("merge_group", "validate", "all"),
@@ -129,7 +144,7 @@ class ReleaseSelectionTests(unittest.TestCase):
                      patch.object(selection.native, "authored_version", side_effect=version), \
                      patch.object(selection.sdk, "prepare", side_effect=AssertionError("Validation cannot prepare publication")), \
                      patch.object(selection.sdk, "github_releases", side_effect=AssertionError("Validation cannot query private drafts")), \
-                     patch.object(selection.c, "command", return_value=b"README.md\n"), patch.object(selection.metadata, "emit") as emit:
+                      patch.object(selection.c, "command", return_value=b"README.md\0"), patch.object(selection.metadata, "emit") as emit:
                     selection.select(mode, scope)
                 result = emit.call_args.args[0]
                 self.assertFalse(result["publish"])
@@ -163,6 +178,11 @@ class ReleaseSelectionTests(unittest.TestCase):
 
     def test_unchanged_version_runtime_or_app_fixture_pr_runs_owning_checks_without_selecting_publication(self):
         cases = (("app", "tests/Sunder.App.Integration.Tests/SharedBrowserProcessProbe.cs"),
+                 ("app", "host/Sunder.App/MainWindow.axaml"),
+                 ("dotnet", "packages/Sunder.Package.Build/Tasks/Build.cs"),
+                 ("cli", "host/Sunder.Cli/Program.cs"),
+                 ("npm", "../../typescript/node/packages/sdk/src/index.ts"),
+                 ("app", "shared/PackageSessionDirectories.cs"),
                  ("app", "host/Sunder.App/Sunder.App.csproj"),
                  ("host", "host/Sunder.Runtime.Host/Services/AppProcessPolicySessions.cs"),
                  ("host", "tests/Sunder.Runtime.Host.Tests/AppProcessPolicySessionsTests.cs"))
@@ -172,7 +192,7 @@ class ReleaseSelectionTests(unittest.TestCase):
                 (root / "artifacts").mkdir()
                 payload = root / "event.json"
                 payload.write_text(json.dumps(dict(pull_request=dict(base=dict(sha=BASE)), merge_group=dict(base_sha=BASE))))
-                path = ("languages/csharp/dotnet/" + relative + "\n").encode()
+                path = ("languages/csharp/dotnet/" + relative + "\0").replace("csharp/dotnet/../../", "").encode()
                 with patch.dict(os.environ, dict(GITHUB_EVENT_NAME=event, GITHUB_SHA=SOURCE, GITHUB_EVENT_PATH=str(payload)), clear=True), \
                      patch.object(selection, "ROOT", root), patch.object(selection, "VALIDATION", root / "validation.json"), \
                      patch.object(selection.native, "SELECTION", root / "native.json"), \
@@ -182,8 +202,9 @@ class ReleaseSelectionTests(unittest.TestCase):
                     selection.select("validate", "all")
                 output = emit.call_args.args[0]
                 self.assertIn(owner, json.loads((root / "validation.json").read_bytes())["components"])
+                jobs = output["components" if owner in ("cli", "npm") else "platform"]["include"]
                 self.assertEqual({"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"},
-                                 {r["rid"] for r in output["platform"]["include"] if r["scope"] == owner})
+                                 {r.get("rid", "linux-x64") for r in jobs if r["scope"] == owner})
                 self.assertFalse(output["publish"] or output["native_count"] or output["selected_count"])
 
 

@@ -15,8 +15,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await using var scope = TemporaryDirectoryScope.Create("sunder-role-membership-build");
         var root = ResolvePhysicalTemporaryPath(scope.GetPath("fixture"));
         var project = await CreateSingleProjectFixtureAsync(root, immutableTasks: true);
-        var worker = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
+        var worker = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier, "SingleProject.dll");
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "SingleProject.App.dll");
         var source = Path.Combine(root, "RollbackService.cs");
         const string serviceSource = """
             using Sunder.Sdk.Services;
@@ -69,7 +69,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         // or remove unvalidated inputs between projection and compiler execution.
         var projectText = await File.ReadAllTextAsync(project);
         var goodWorker = Image(worker); var goodApp = Image(app);
-        var dev = Path.Combine(root, "bin/Debug/net10.0/sunder-dev");
+        var dev = Path.Combine(root, "bin/Debug/net11.0/sunder-dev");
         var goodDev = HashTree(dev);
         await File.WriteAllTextAsync(Path.Combine(root, "obj/late.cs"), "internal sealed class LateInput;");
         foreach (var (change, kind) in new[]

@@ -197,7 +197,7 @@ evidence-preserving snapshot, and classifier paths, with public snapshots and a
 mandatory current `sunder.stack.contributor`. Ordinary package-baseline readers still
 reject platform authority. The separate engineering
 [`platform-contracts` commands](../../../../../eng/platform-contracts/README.md) validate
-a two-pass source/generated-transport fixed point in a fixed `net10.0` Release
+a two-pass source/generated-transport fixed point in a fixed `net11.0` Release
 context; SDK builds instead supply their actual evaluated compiler inputs, including
 `AutoGen` sources except their own transport output. Initial bootstrap requires
 the exact adapter key, `--next-version 2.0.0`, and the fixed shipped migration hashes.

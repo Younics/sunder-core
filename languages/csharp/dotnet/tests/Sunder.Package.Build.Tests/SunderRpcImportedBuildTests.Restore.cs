@@ -70,7 +70,7 @@ public sealed partial class SunderRpcImportedBuildTests
         ImplementationFirstRpcBuildTests.AssertEditorWorkspaceRestore(project, packages, prepared, conditionalImport);
         Assert.Single(SunderRpcContractCache.Resolve(SunderRpcAuthoringDocuments.ReadContractLock(LockPath), cache).EntriesByDescriptorSha256);
         Assert.Equal(locked, File.ReadAllBytes(Path.Combine(directory, "sunder-contracts.lock.json")));
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(Path.Combine(directory, "bin/Debug/net10.0/sunder-dev"));
+        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(Path.Combine(directory, "bin/Debug/net11.0/sunder-dev"));
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         Assert.Equal(DependencyId, Assert.Single(validation.Manifest!.PackageApiImports!)!.PackageId);
         Assert.False(File.Exists(Path.Combine(directory, "sunder-contracts.owned.json")));
@@ -250,7 +250,7 @@ public sealed partial class SunderRpcImportedBuildTests
         var targets = Path.Combine(RepositoryRoot(), "languages/csharp/dotnet/packages/Sunder.Package.Build/build/Sunder.Package.Build.targets");
         var taskCache = Path.Combine(_root, "msbuild-cache");
         new XDocument(new XElement("Project", new XElement("PropertyGroup",
-            new XElement("Configuration", "Debug"), new XElement("TargetFramework", "net10.0"), new XElement("BaseIntermediateOutputPath", "restore-obj/"),
+            new XElement("Configuration", "Debug"), new XElement("TargetFramework", "net11.0"), new XElement("BaseIntermediateOutputPath", "restore-obj/"),
             new XElement("SunderPackageBuildTaskAssembly", typeof(RestoreSunderContractsTask).Assembly.Location),
             new XElement("SunderPackageBuildTaskSourceIsImmutable", "true"), new XElement("SunderPackageBuildProject", Path.Combine(_root, "no-source.csproj")),
             new XElement("SunderContractCacheRoot", taskCache), new XElement("SunderPackageCandidatePath", archive)),
