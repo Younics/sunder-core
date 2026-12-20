@@ -227,6 +227,8 @@ when alternate output paths are used.
 
 Only parallelize independent checks. The Node matrix and `core_ci.py module` build
 private source/dependency trees with workspace links redirected into each copy.
+After compilation the package-tool tests run up to two independent test files
+at once. Builds, SDK tests, scaffolding and template generation stay sequential.
 Matrix runs remove successful copies and retain failed ones for diagnosis; the
 interop producer remains available for its consumers. `SUNDER_NODE_MODULE_WORKSPACE_PATH`
 identifies the producer workspace alongside its archive and current-RID leaf. The
