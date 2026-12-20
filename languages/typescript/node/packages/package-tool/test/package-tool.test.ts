@@ -2319,39 +2319,35 @@ test("watch recreates immutable build context and App watcher after structural c
   let watching: ReturnType<typeof watch> | undefined;
   try {
     await addWebApp(root);
-    watching = watch(root);
     const devRoot = resolve(root, "dist", "sunder-dev");
     const bundlePath = resolve(devRoot, "payload", "runtime", "shared", "bin", "worker.cjs");
-    await watching.wait(() => exists(bundlePath), "initial watch output");
+    const appOutput = resolve(devRoot, "payload", "app", currentRid(), "index.html");
 
+    // Only the config edit should trigger the switch. Opening the old bundle
+    // while waiting for its replacement can block the directory swap on Windows.
     await mkdir(resolve(root, "app-next"), { recursive: true });
     await writeFile(resolve(root, "app-next", "index.html"), "<!doctype html><html><body>APP_WATCH_V2</body></html>\n", "utf8");
     await writeFile(resolve(root, "contracts", "renamed.rpc.json"), await readFile(resolve(root, "contracts", "example.rpc.json")));
     await writeFile(resolve(root, "src", "worker-next.ts"), packageServiceSource().replace('const example=', 'const renamed=').replace('return {accepted:true};','if(request.message==="STRUCTURAL_WATCH_V2")return {accepted:false};return {accepted:true};'), "utf8");
     const configPath = resolve(root, "sunder.package.json");
-    const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
-    config.services = {module:"src/worker-next.ts"};
-    config.app = {
-      root: "app-next",
-      entryPoint: "index.html",
-      views: [{
-        viewId: "test.node.package.main",
-        displayName: "Test Web",
-        route: "/",
-        defaultPlacement: "middle",
-        showInHotbar: true,
-      }],
-    };
-    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-    const appOutput = resolve(devRoot, "payload", "app", currentRid(), "index.html");
-    await watching.wait(async () => (await readTextIfPresent(bundlePath)).includes("STRUCTURAL_WATCH_V2")
-      && (await readTextIfPresent(appOutput)).includes("APP_WATCH_V2"), "structural watch rebuild");
+    const config = JSON.parse(await readFile(configPath, "utf8")) as { services: { module: string }; app: { root: string } };
+    config.services.module = "src/worker-next.ts";
+    config.app.root = "app-next";
+
+    watching = watch(root);
+    const { count } = watching;
+    await watching.wait(() => count() > 0, "initial watch output");
+    assert.doesNotMatch(await readFile(bundlePath, "utf8"), /STRUCTURAL_WATCH_V2/u);
+    assert.match(await readFile(appOutput, "utf8"), /Web fixture/u);
+    await watching.edit(() => writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8"));
+    assert.match(await readFile(bundlePath, "utf8"), /STRUCTURAL_WATCH_V2/u);
+    assert.match(await readFile(appOutput, "utf8"), /APP_WATCH_V2/u);
     const index = JSON.parse(await readFile(resolve(devRoot, "manifest", "content-index.json"), "utf8")) as { readonly files: readonly { readonly path: string }[] };
     assert.ok(index.files.some((item) => item.path.endsWith("contracts/renamed.rpc.json")));
     assert.equal(index.files.some((item) => item.path.endsWith("contracts/example.rpc.json")), false);
 
-    await writeFile(resolve(root, "app-next", "index.html"), "<!doctype html><html><body>APP_WATCH_V3</body></html>\n", "utf8");
-    await watching.wait(async () => (await readTextIfPresent(appOutput)).includes("APP_WATCH_V3"), "recreated App watcher");
+    await watching.edit(() => writeFile(resolve(root, "app-next", "index.html"), "<!doctype html><html><body>APP_WATCH_V3</body></html>\n", "utf8"));
+    assert.match(await readFile(appOutput, "utf8"), /APP_WATCH_V3/u);
     await watching.close();
   } finally {
     await watching?.kill();
@@ -2602,15 +2598,6 @@ function targetDiscoveryRoot(project: PreparedProject): string {
 
 function leafSource(project: PreparedProject, path: string): LeafDiscoverySource {
   return { path, discoveryRoot: targetDiscoveryRoot(project) };
-}
-
-async function readTextIfPresent(path: string): Promise<string> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-    throw error;
-  }
 }
 
 async function writeLockOwner(

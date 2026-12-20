@@ -61,20 +61,38 @@ test("bounded descriptor/evidence reader rejects a file mutated during its immut
  await assert.rejects(readProjectDescriptorFile(root,path,"evidence"),/changed while it was being read/);assert.equal(changed,true);
  }finally{if(prototype&&original)prototype.read=original;await rm(root,{recursive:true,force:true});}
 });
-test("concurrent publishers serialize a complete generated set and leave an identical set untouched",async()=>{
- const root=await project();try{await Promise.all(Array.from({length:4},()=>generateRpcBindings(root)));const before=await snapshot(generated(root));const time=(await stat(resolve(generated(root),"api.js"))).mtimeMs;await Promise.all(Array.from({length:4},()=>generateRpcBindings(root)));assert.deepEqual(await snapshot(generated(root)),before);assert.equal((await stat(resolve(generated(root),"api.js"))).mtimeMs,time);assert.deepEqual((await readdir(resolve(root,".sunder/generated"))).sort(),["rpc","rpc.sunder-generated-output"]);}finally{await rm(root,{recursive:true,force:true});}
+test("concurrent publishers serialize a complete generated set and leave an identical set untouched", async () => {
+  const root = await project();
+  const output = generated(root);
+  const publish = async () => {
+    // Drain all writers before inspecting or deleting their shared directory.
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => generateRpcBindings(root)));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  };
+  try {
+    await publish();
+    const before = await snapshot(output);
+    const api = resolve(output, "api.js");
+    const time = (await stat(api)).mtimeMs;
+    await publish();
+    assert.deepEqual(await snapshot(output), before);
+    assert.equal((await stat(api)).mtimeMs, time);
+    assert.deepEqual((await readdir(dirname(output))).sort(), ["rpc", "rpc.sunder-generated-output"]);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });
 test("a suspended CLI publisher reads the new source after acquiring the output lease",async()=>{
  const root=await project(["old"]);let child:ChildProcessWithoutNullStreams|undefined;let release:(()=>void)|undefined;let task:Promise<void>|undefined;let output="";
  try{let ready!:()=>void;const acquired=new Promise<void>(done=>ready=done);task=withOutputLocks([generated(root)],async()=>{ready();await new Promise<void>(done=>release=done);});await acquired;
-  // Pause before the second transition publication: the real CLI has attempted
-  // the held lease and released its guard. IPC makes this boundary deterministic
-  // on every OS without adding a test hook to production locking.
+  // Pause after the first successful guard release. Counting attempts would
+  // also count retries of the same rename before the CLI saw the held lease.
   const preload=resolve(root,"output-lock-barrier.cjs");
   await writeFile(preload,`const fs=require("node:fs/promises");
-const rename=fs.rename;let attempts=0;
+const rename=fs.rename;
 fs.rename=async function(from,to){
- if(to===${JSON.stringify(generated(root)+".sunder-output.lock.transition")}&&++attempts===2){
+ await rename(from,to);
+ if(from===${JSON.stringify(generated(root)+".sunder-output.lock.transition")}&&process.connected){
   await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error("Output-lock barrier was not released")),300000);
    process.once("message",message=>{clearTimeout(timer);message==="resume"?resolve():reject(Error("Unexpected barrier message"));});
@@ -82,11 +100,10 @@ fs.rename=async function(from,to){
   });
   process.disconnect();
  }
- return rename(from,to);
 };`);
   child=spawn(process.execPath,["--require",preload,cli,"generate","--project",root],{stdio:["pipe","pipe","pipe","ipc"]}) as ChildProcessWithoutNullStreams;child.stdout.on("data",data=>output+=data);child.stderr.on("data",data=>output+=data);
   await new Promise<void>((done,reject)=>{
-   const timer=setTimeout(()=>reject(Error("CLI did not reach output-lock barrier: "+output)),20000);
+   const timer=setTimeout(()=>reject(Error("CLI did not reach output-lock barrier: "+output)),90_000);
    child!.once("message",message=>{clearTimeout(timer);message==="waiting"?done():reject(Error(String(message)));});
    child!.once("error",error=>{clearTimeout(timer);reject(error);});
    child!.once("exit",code=>{clearTimeout(timer);reject(Error("CLI exited before barrier: "+code+" "+output));});

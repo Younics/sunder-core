@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
+import { commitStagedOutputs, withOutputLocks } from "../src/output";
 
 interface Probe {
   child: ChildProcess;
@@ -106,6 +107,42 @@ test("denied dead-owner renames fail promptly with the filesystem cause and reta
       await assert.rejects(stat(resolve(f.root, "output.sunder-output.lock")), { code: "ENOENT" });
       assert.equal(await readFile(resolve(f.root, "output"), "utf8"), "last successful output");
     } finally { await f.close(); }
+  }
+});
+
+test("briefly held handles during publication retry only the blocked rename and preserve rollback", { timeout: 60_000 }, async t => {
+  const root = await mkdtemp(resolve(tmpdir(), "sunder-output-swap-"));
+  const output = resolve(root, "sunder-dev");
+  const guard = `${output}.sunder-output.lock.transition`;
+  const staged = `${output}.stage-new`;
+  const fs = require("node:fs/promises") as typeof import("node:fs/promises");
+  const move = fs.rename;
+  let guardAttempts = 0, backupAttempts = 0, builds = 0;
+  let blocked = false;
+  t.mock.method(fs, "rename", async (from: string, to: string) => {
+    if (to === guard && ++guardAttempts === 1) throw Object.assign(Error("closing guard"), { code: "EACCES" });
+    if (from === output && (++backupAttempts === 1 || blocked)) throw Object.assign(Error("open bundle"), { code: "EPERM" });
+    return move(from, to);
+  });
+  const publish = (value: string) => withOutputLocks([output], async () => {
+    builds++;
+    await mkdir(staged);
+    await writeFile(resolve(staged, "worker.cjs"), value);
+    await commitStagedOutputs([{ finalPath: output, stagedPath: staged }]);
+  });
+  try {
+    await mkdir(output);
+    await writeFile(resolve(output, "worker.cjs"), "old");
+    await publish("new");
+    assert.equal(backupAttempts, 2);
+    assert.equal(builds, 1);
+    blocked = true;
+    await assert.rejects(publish("blocked"), { code: "EPERM", message: "open bundle" });
+    assert.equal(builds, 2);
+    assert.equal(await readFile(resolve(output, "worker.cjs"), "utf8"), "new");
+    assert.deepEqual(await readdir(root), ["sunder-dev"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
