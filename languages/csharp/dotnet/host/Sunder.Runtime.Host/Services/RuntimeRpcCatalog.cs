@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Sunder.Runtime.Contracts;
 using Sunder.Package.Format;
 using Sunder.Sdk.Rpc;
@@ -746,6 +747,36 @@ internal sealed class RuntimeRpcCatalog : IDisposable
                 _revision,
                 _events.CurrentSequenceId);
         }
+    }
+
+    public async IAsyncEnumerable<SunderRpcCatalogEvent> WatchAsync(
+        long afterRevision,
+        long afterSequence,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var subscription = Subscribe(afterRevision, afterSequence);
+        if (subscription.ResetRequired)
+            yield return new(subscription.Revision, subscription.Sequence, SunderRpcCatalogEventKind.ResetRequired, null);
+
+        while (true)
+        {
+            try
+            {
+                if (!await subscription.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)) yield break;
+            }
+            catch (SlowRuntimeStreamConsumerException)
+            {
+                // One atomic package change can exceed the live queue. The subscriber
+                // has been evicted; end with the same rediscovery signal as a replay gap.
+                break;
+            }
+            while (subscription.Reader.TryRead(out var item)) yield return item;
+        }
+
+        SunderRpcCatalogEvent reset;
+        lock (_gate)
+            reset = new(_revision, _events.CurrentSequenceId, SunderRpcCatalogEventKind.ResetRequired, null);
+        yield return reset;
     }
 
     public bool TryGetActiveEndpoint(
