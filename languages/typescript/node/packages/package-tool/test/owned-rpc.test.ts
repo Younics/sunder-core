@@ -213,12 +213,20 @@ test("native package exports into owned generated output are overlays on cold an
  }finally{await rm(root,{recursive:true,force:true});}
 });
 for(const extension of ["ts","js"]) test(`${extension} generated Worker executes unary/stream/cancellation/domain/fault/resource boundaries`,async()=>{
-  const root=await project(echoSource,extension);
+  // Bootstrap has already bound Self from ./api.js. Authored activation must
+  // be able to acquire the same services through the public package import.
+  const source=echoSource+`
+import {Self} from "#sunder/api";
+/** @param {import("@younics/sunder-sdk").WorkerContext} context */
+export function configure(context/*:import("@younics/sunder-sdk").WorkerContext*/) {
+  return { onActivated() { context.api(Self); } };
+}`;
+  const root=await project(source,extension);
   try{
     await run(root,"build");await exerciseOwnedWorker(root,false,"7.6.5");await run(root,"dev");await exerciseOwnedWorker(root,true,"7.6.5");
     const path=resolve(root,".sunder/generated/rpc/authoring-receipt.v1.json");const before=await readFile(path);const time=(await stat(path)).mtimeMs;await run(root,"generate");assert.equal((await stat(path)).mtimeMs,time);
     const browser=await esbuild({entryPoints:[resolve(root,".sunder/generated/rpc/api.js")],bundle:true,platform:"browser",write:false,alias:{"@younics/sunder-sdk/browser":require.resolve("@younics/sunder-sdk/browser"),"@younics/sunder-sdk/generated":require.resolve("@younics/sunder-sdk/generated")}});assert.doesNotMatch(browser.outputFiles[0]!.text,/node:fs|runWorker/);
-    await writeFile(resolve(root,`src/services.${extension}`),echoSource.replace('return request;','return {...request,count:"wrong"};'));await assert.rejects(generateRpcBindings(root),/handler-incomplete/);assert.deepEqual(await readFile(path),before);
+    await writeFile(resolve(root,`src/services.${extension}`),source.replace('return request;','return {...request,count:"wrong"};'));await assert.rejects(generateRpcBindings(root),/handler-incomplete/);assert.deepEqual(await readFile(path),before);
   }finally{await rm(root,{recursive:true,force:true});}
 });
 test("configuration, source and input membership are fenced under output leases and immediately before publication",async()=>{
