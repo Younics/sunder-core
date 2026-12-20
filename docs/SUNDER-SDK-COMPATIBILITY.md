@@ -80,6 +80,9 @@ Current profiles implement Runtime `worker`, App `avalonia` and App `web`, each 
 supported SDK majors `[1]` and its own capabilities. Local admission and Registry
 declarations derive from the same Host-owned profile list. A future implementation
 can add another supported major while retaining existing implementations.
+The Worker profile advertises `net11.0` and `node24` from the supported runtime
+majors. This lets Registry filter out retired Workers even for packages with no
+App target. Historical archives remain readable for inspection and upgrades.
 
 `RegistryResolveUpdatesRequest`, `RegistryResolveInstallPlanRequest`, and `RegistryResolvePackageChangesRequest` require the envelope in their `compatibility` property. Package exact/tag GET resolution repeats `profiles`, with each value a URL-encoded JSON `RegistrySupportedPackageProfile`, and sends `rid` once. Each JSON query value is bounded to 16,384 characters and uses the same closed JSON reader as POST requests. `version` and `tag` remain mutually exclusive selection parameters. The desired target RIDs must agree with the envelope RID. The former flat, singular pre-release wire shape is not accepted as an alternative.
 

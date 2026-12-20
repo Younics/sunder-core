@@ -117,7 +117,9 @@ public static class PackageHostCompatibility
     [
         new("runtime", "worker", new[] { 1 }.ToFrozenSet(),
             WorkerV2Capabilities.Where(capability => capability.Value).Select(capability => capability.Key).ToFrozenSet(StringComparer.Ordinal),
-            Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
+            SunderToolchainPolicy.DotNetRuntimeMajors.Select(major => $"net{major}.0")
+                .Concat(SunderToolchainPolicy.NodeRuntimeMajors.Select(major => $"node{major}"))
+                .ToFrozenSet(StringComparer.Ordinal)),
         new("app", "avalonia", new[] { 1 }.ToFrozenSet(),
             SupportedCapabilities.Except(new[] { WorkerProtocolV2, SunderPackageFormat.ExecutionRuntimeV1Capability,
                 SunderSdkCapabilities.BackgroundServicesV1, SunderSdkCapabilities.RuntimeGenerationsV1, SunderSdkCapabilities.DockerEnvironmentV1 }, StringComparer.Ordinal)

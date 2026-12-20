@@ -1055,6 +1055,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 var profile = Assert.Single(body.Compatibility.Profiles, value => value.Role == "runtime");
                 Assert.Equal([SunderPackageFormat.CurrentManifestVersion], profile.ManifestVersions);
                 Assert.Equal("worker", profile.Kind);
+                Assert.Equal(["net11.0", "node24"], profile.TargetFrameworks);
                 Assert.Contains("worker-protocol.v2", profile.HostCapabilities);
                 Assert.Contains("rpc.v1", profile.HostCapabilities);
                 Assert.Equal([1], profile.SdkMajors);
