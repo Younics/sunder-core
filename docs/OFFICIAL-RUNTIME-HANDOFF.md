@@ -91,8 +91,9 @@ checks can run. See the [.NET 11 supported OS list](https://github.com/dotnet/co
 The Host can still inspect older package archives and runtime receipts for
 inventory and cleanup. Install a `net11.0` package update before activating
 an older .NET package. A `net10.0` Worker cannot be rebound to .NET 11.
-Keep package data when updating; remove unused runtime installations through
-Settings after updating dependent packages.
+Keep package data when [updating dependent packages](PACKAGE-RUNTIMES.md).
+For a retained older runtime, use `sunder runtime list` to find the exact
+identity and [the CLI's `runtime remove` command](SUNDER-CLI.md) once unused.
 
 ## Store, Launch And Repair
 

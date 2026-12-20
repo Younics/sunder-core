@@ -205,7 +205,7 @@ public sealed partial class SettingsPackageRuntimesViewModel : ViewModelBase, ID
             catch (Exception error)
             {
                 token.ThrowIfCancellationRequested();
-                _catalogErrors[family.Source] = "Unable to check the latest LTS release. Check for updates to retry.";
+                _catalogErrors[family.Source] = "Unable to check for updates. Try again later.";
                 AppSessionLog.WriteError($"Could not check {family.Title} runtime releases.", error);
             }
         }
@@ -345,7 +345,7 @@ public sealed partial class SettingsPackageRuntimesViewModel : ViewModelBase, ID
         await RefreshInventoryAndStatusAsync(token);
         await LoadCatalogAsync(token);
         StatusText = Families.Any(family => family.Action == PackageRuntimeFamilyAction.Update)
-            ? "LTS updates are available." : _catalogErrors.Count > 0 ? "Some runtime releases could not be checked." : "Runtime check completed.";
+            ? "Runtime updates are available." : _catalogErrors.Count > 0 ? "Some runtime releases could not be checked." : "Runtime check completed.";
     });
 
     [RelayCommand] private Task UpdateRuntimeAsync(InstalledPackageRuntimeItem? item) => item is null ? Task.CompletedTask : PrepareUpdateAsync(item.Runtime.Identity);

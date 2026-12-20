@@ -29,6 +29,10 @@ Sunder Core is the public foundation of Sunder: the desktop app, current-user Ho
 
 First-party AI Agent packages live in [`Younics/sunder-agent-package`](https://github.com/Younics/sunder-agent-package). The private Registry implementation is not part of this repository.
 
+**Upgrading to Sunder 1.3?** Managed packages now require .NET 11. Check for
+compatible package releases before updating the App. See [Package runtimes](docs/PACKAGE-RUNTIMES.md)
+for installed packages, pinned versions and local projects.
+
 ## What You Get
 
 | Area | What it does |

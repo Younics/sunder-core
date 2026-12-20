@@ -157,7 +157,7 @@ Install from the Registry. A tag install defaults to `latest`; an exact version 
 ```powershell
 sunder package install younics.ai.agent
 sunder package install younics.ai.agent --tag beta
-sunder package install younics.ai.agent --version 2.0.0
+sunder package install younics.ai.agent --version 2.4.0
 ```
 
 The CLI sends the user's exact/tag selection to Runtime rather than resolving installable artifacts itself. Runtime adds its bounded Manifest V1 and Worker V2 compatibility profile, including the complete supported Worker capability set and current exact RID, to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
@@ -187,7 +187,7 @@ Adopt an explicit Registry source and update policy for a migrated, local, or ot
 ```powershell
 sunder package source adopt younics.ai.agent --registry-origin https://hub.sunderapp.io/ --tag latest --dry-run
 sunder package source adopt younics.ai.agent --registry-origin https://hub.sunderapp.io/ --tag latest --yes
-sunder package source adopt younics.ai.agent --registry-origin https://hub.sunderapp.io/ --version 2.0.0 --yes
+sunder package source adopt younics.ai.agent --registry-origin https://hub.sunderapp.io/ --version 2.4.0 --yes
 ```
 
 Exactly one of `--tag` and `--version`, and exactly one of `--dry-run` and `--yes`, is required. `--include-prerelease` applies only to a tag policy. Adoption resolves the proposed replacement before Runtime records the new source; it is never inferred from global configuration.

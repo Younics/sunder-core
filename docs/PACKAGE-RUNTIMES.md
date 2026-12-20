@@ -5,6 +5,18 @@ used by packages. Downloads come from Host-configured official vendor sources.
 These runtimes are separate from Agent Builder's development SDKs and Sunder app updates.
 Runtime Registry-source selection and `.sunderruntime` import are not part of this model.
 
+## Upgrading to Sunder 1.3
+
+Before updating Sunder, check that your managed packages have .NET 11 releases.
+Sunder 1.3 keeps existing package records and data, but it cannot start .NET 10
+Workers. Installing a newer runtime alone cannot upgrade a package.
+
+After updating Sunder, open **Packages** and update your managed packages together.
+Use **Update All** when available, or `sunder package update --all` for packages
+that follow a Registry tag. For pinned versions, select a compatible release
+explicitly. Rebuild local C# projects for `net11.0` with the matching SDK and
+replace their development outputs. Node.js Workers continue to use Node 24.
+
 ## One installation review, ordinary queued jobs
 
 Installing from the Marketplace, a local `.sunderpkg`, or a Stack uses one combined
@@ -52,10 +64,9 @@ revived: select the original package again for a new upload and review.
 
 The page has two stable cards: **.NET** and **Node.js**. Each shows whether the runtime
 is installed, needs repair, has an update, or is waiting to apply a downloaded update.
-Actions select the latest Host-supported LTS release compatible with package requirements
-(currently .NET 11 and Node 24). Installing another major version is not an automatic
-upgrade of a package's declared requirement. Exact versions are secondary information;
-there is no paginated release catalogue on this page.
+Actions select the latest supported release compatible with package requirements
+on the .NET 11 STS or Node 24 LTS line. Each card shows the exact version and
+support line.
 
 Cards update in place from Host runtime/session events and background-job progress.
 Reconnection refreshes local status, including after a missed event. The page does not

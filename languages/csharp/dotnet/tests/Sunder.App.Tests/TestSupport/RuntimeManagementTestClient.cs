@@ -13,7 +13,7 @@ internal class RuntimeManagementTestClient : IRuntimeExecutionRuntimeManagementC
     internal static RuntimeExecutionRuntimePlanIdentity Plan(string id = "install", char fingerprint = 'b') => new(id, new(fingerprint, 64), DateTimeOffset.UtcNow.AddMinutes(5), Identity.Rid);
     internal static RuntimeExecutionRuntimeDistribution Distribution() => new("https://builds.dotnet.microsoft.com/dotnet/runtime.tar.gz",
         "https://builds.dotnet.microsoft.com/dotnet/releases.json", Hash, null, null, RuntimeExecutionRuntimeArchiveFormat.TarGzip, "dotnet-runtime-v1", 1024);
-    internal static RuntimeExecutionRuntimeSupportStatus Support() => new(RuntimeExecutionRuntimeSupportState.Supported, "10", DateTimeOffset.UtcNow, null, null);
+    internal static RuntimeExecutionRuntimeSupportStatus Support() => new(RuntimeExecutionRuntimeSupportState.Supported, "11.0 STS", DateTimeOffset.UtcNow, null, null);
     internal static RuntimeExecutionRuntimeInstalledArtifact InstalledArtifact() => new(Hash, 1024, Hash, new(Distribution(), Distribution().DownloadUrl, DateTimeOffset.UtcNow));
     internal static RuntimeExecutionRuntimeResolution Resolution() => new(Requirement, new(Identity, Distribution(), Support()),
         Hash, DateTimeOffset.UtcNow.AddMinutes(5), false, 1024);
