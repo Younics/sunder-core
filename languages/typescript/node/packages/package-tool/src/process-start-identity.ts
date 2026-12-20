@@ -10,6 +10,25 @@ const WINDOWS_FIRST_READ_MILLISECONDS = 20_000;
 const OWNER_PROBE_MILLISECONDS = 5_000;
 const execFileAsync = promisify(execFile);
 
+// macOS can prohibit executing setuid /bin/ps in a build sandbox. Read the
+// same whole-second start time without leaving that sandbox. sys/proc_info.h:
+// proc_bsdinfo on arm64 and x86_64, including pbi_comm and pbi_name.
+const DARWIN_START_SECONDS = `
+import ctypes as c, struct, sys
+pid = int(sys.argv[1])
+info = struct.Struct("=12I16s32s6IQQ")
+buf = c.create_string_buffer(info.size)
+read = c.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+read.argtypes = (c.c_int, c.c_int, c.c_uint64, c.c_void_p, c.c_int)
+PROC_PIDTBSDINFO = 3
+if read(pid, PROC_PIDTBSDINFO, 0, buf, info.size) != info.size:
+    sys.exit("No complete proc_bsdinfo record")
+_, _, _, reported_pid, *_, seconds, micros = info.unpack(buf.raw)
+if reported_pid != pid or micros >= 1000000:
+    sys.exit("Invalid proc_bsdinfo record")
+print(seconds)
+`;
+
 export type ProcessStartIdentity =
   | { readonly state: "known"; readonly identity: string }
   | { readonly state: "absent" }
@@ -27,7 +46,7 @@ export function createProcessStartIdentityProbe(dependencies = {
   execute: async (file: string, args: string[], timeout: number) => {
     const pending = execFileAsync(file, args, {
       encoding: "utf8", timeout, windowsHide: true, maxBuffer: 4_096,
-      env: process.platform === "darwin" ? { ...process.env, LANG: "C", LC_ALL: "C", TZ: "UTC" } : process.env,
+      env: process.platform === "darwin" ? { LANG: "C", LC_ALL: "C", TZ: "UTC", PATH: "/usr/bin:/bin" } : process.env,
     });
     // The complete PowerShell command is in argv. Never leave a redirected input open.
     if (process.platform === "win32") pending.child.stdin?.end();
@@ -91,10 +110,29 @@ export function createProcessStartIdentityProbe(dependencies = {
         return { state: "known", identity: `windows:${ticks}` };
       }
       if (dependencies.platform === "darwin") {
+        if (pid > 0x7fffffff) throw new Error("Invalid macOS process id.");
         executable = "/bin/ps";
-        const { stdout } = await dependencies.execute(executable, ["-p", String(pid), "-o", "lstart="], timeout);
-        const value = Date.parse(`${stdout.trim()} UTC`);
-        if (!Number.isFinite(value)) throw new Error(`Invalid macOS process-start output: ${boundedText(stdout)}`);
+        let value: number;
+        try {
+          const { stdout } = await dependencies.execute(executable, ["-p", String(pid), "-o", "lstart="], timeout);
+          value = Date.parse(`${stdout.trim()} UTC`);
+        } catch (error) {
+          if ((error as ProbeError)?.code !== "EPERM") throw error;
+          const remaining = () => {
+            const budget = Math.floor(timeout - (dependencies.now() - started));
+            if (budget <= 0) throw new Error("The macOS process-start probe deadline expired.");
+            return budget;
+          };
+          // Use the configured developer tools directly. Never ask macOS to
+          // install them or run a project-supplied interpreter or site module.
+          executable = "/usr/bin/xcode-select";
+          const developer = (await dependencies.execute(executable, ["-p"], remaining())).stdout.trim();
+          if (!/^\/[^\r\n]+$/u.test(developer)) throw new Error("Missing macOS developer directory.");
+          executable = `${developer}/usr/bin/python3`;
+          const { stdout } = await dependencies.execute(executable, ["-I", "-S", "-c", DARWIN_START_SECONDS, String(pid)], remaining());
+          value = /^[1-9]\d{0,11}$/u.test(stdout.trim()) ? Number(stdout.trim()) * 1_000 : NaN;
+        }
+        if (!Number.isFinite(value) || value <= 0 || value > 253_402_300_799_999) throw new Error("Invalid macOS process-start output.");
         return { state: "known", identity: `darwin:${new Date(Math.floor(value / 1_000) * 1_000).toISOString()}` };
       }
       throw new Error("Unsupported process identity platform.");

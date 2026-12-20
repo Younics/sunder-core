@@ -75,6 +75,11 @@ failure is reported after a brief retry, preserving the lock and existing output
 Resolve the reported filesystem obstruction and retry; do not delete `dist` as a
 lock-recovery step.
 
+On macOS, a build sandbox can block `/bin/ps`. In that case the tool reads
+the same process start time through `libproc` using the Python 3 interpreter
+from the selected Xcode or Command Line Tools installation. If the process
+cannot be verified, the tool preserves the lock.
+
 ### 4. Build and smoke-test
 
 ```sh

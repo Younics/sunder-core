@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import * as os from "node:os";
 import { resolve } from "node:path";
@@ -7,6 +8,56 @@ import * as identityModule from "../src/process-start-identity";
 import { createProcessStartIdentityProbe, PROCESS_IDENTITY_BOOTSTRAP_MILLISECONDS } from "../src/process-start-identity";
 
 const ticks = "639318872000000001";
+
+test("macOS only falls back for denied ps execution and bounds both reads by the owner deadline", async () => {
+  let elapsed = 0;
+  let failure = "EPERM";
+  let seconds = "1700000000\n";
+  const calls: { file: string; args: string[]; timeout: number }[] = [];
+  const probe = createProcessStartIdentityProbe({
+    platform: "darwin", pid: 1234, environment: {},
+    read: async () => { throw new Error("Unexpected read"); },
+    exists: () => true, now: () => elapsed,
+    execute: async (file, args, timeout) => {
+      calls.push({ file, args, timeout });
+      elapsed += 10;
+      if (file === "/bin/ps") throw Object.assign(new Error("denied"), { code: failure });
+      return { stdout: file === "/usr/bin/xcode-select" ? "/Developer Tools\n" : seconds, stderr: "" };
+    },
+  });
+  assert.deepEqual(await probe.ownerIdentity(4567, 50), { state: "known", identity: "darwin:2023-11-14T22:13:20.000Z" });
+  assert.deepEqual(calls.map(call => [call.file, call.timeout]), [
+    ["/bin/ps", 50], ["/usr/bin/xcode-select", 40], ["/Developer Tools/usr/bin/python3", 30],
+  ]);
+  assert.deepEqual(calls[2]!.args.slice(0, 3), ["-I", "-S", "-c"]);
+  assert.equal(calls[2]!.args.at(-1), "4567");
+  calls.length = 0;
+  assert.equal((await probe.ownerIdentity(4567, 20)).state, "unknown");
+  assert.equal(calls.length, 2);
+  seconds = "1700000000\nother";
+  await assert.rejects(probe.currentIdentity(), /Invalid macOS process-start output/u);
+  failure = "ENOENT";
+  calls.length = 0;
+  assert.equal((await probe.ownerIdentity(4567)).state, "unknown");
+  assert.equal(calls.length, 1);
+});
+
+test("macOS sandbox and ps agree on the same live output owner", { skip: process.platform !== "darwin" }, async () => {
+  const owner = await createProcessStartIdentityProbe().currentIdentity();
+  const script = `
+    const probe = require(process.argv[1]).createProcessStartIdentityProbe();
+    Promise.all([probe.ownerIdentity(process.ppid), probe.currentIdentity(), probe.ownerIdentity(process.pid)])
+      .then(results => console.log(JSON.stringify(results)));
+  `;
+  const output = execFileSync("/usr/bin/sandbox-exec", [
+    "-p", '(version 1)(allow default)(deny network*)(deny process-exec (literal "/bin/ps"))',
+    "--", process.execPath, "-e", script, require.resolve("../src/process-start-identity"),
+  ], { encoding: "utf8", timeout: 40_000, env: { ...process.env, DEVELOPER_DIR: "/untrusted", PYTHONHOME: "/untrusted" } });
+  const [parent, self, observed] = JSON.parse(output);
+  assert.deepEqual(parent, { state: "known", identity: owner });
+  assert.match(self, /^darwin:.*\.000Z$/u);
+  assert.deepEqual(observed, { state: "known", identity: self });
+});
 
 function fixture(execute: (file: string, args: string[], timeout: number) => Promise<{ stdout: string; stderr: string }>,
   exists: () => boolean | undefined = () => true, now = () => 6_001) {
