@@ -43,8 +43,10 @@ internal static class PackedAppActivationProbe
             Check(view.DataContext is not null, "View model was not created.");
             Check(AssemblyLoadContext.GetLoadContext(view.GetType().Assembly) == context, "View escaped its package context.");
             Check(AssemblyLoadContext.GetLoadContext(view.DataContext!.GetType().Assembly) == context, "View model escaped its package context.");
-            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.DependencyInjection.Abstractions" })
+            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection" })
                 Check(AssemblyLoadContext.GetLoadContext(context.LoadFromAssemblyName(new(name))) == context, "Package dependency was shared: " + name);
+            foreach (var name in new[] { "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions" })
+                Check(AssemblyLoadContext.GetLoadContext(context.LoadFromAssemblyName(new(name))) == AssemblyLoadContext.Default, "Framework dependency was isolated: " + name);
             Check(context.LoadFromAssemblyName(typeof(IAppPackageEntryPointV1).Assembly.GetName()) == typeof(IAppPackageEntryPointV1).Assembly,
                 "The App bridge was not shared.");
         }

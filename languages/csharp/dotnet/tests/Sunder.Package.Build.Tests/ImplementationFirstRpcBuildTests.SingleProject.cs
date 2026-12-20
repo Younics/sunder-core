@@ -126,7 +126,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var references = new[]
         {
             "Sunder.Sdk", "Sunder.Sdk.Worker", "Sunder.Sdk.Avalonia", "Sunder.App.Bridge", "Avalonia.Base", "Avalonia.Controls",
-            "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions",
+            "Microsoft.Extensions.DependencyInjection",
         };
         var project = Path.Combine(root, "SingleProject.csproj");
         await File.WriteAllTextAsync(project, $$"""

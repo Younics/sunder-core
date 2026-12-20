@@ -56,7 +56,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
               </PropertyGroup>
               <ItemGroup>
                 <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
-                <PackageReference Include="Microsoft.Build.Framework" Version="18.13.1" ExcludeAssets="runtime" />
+                <!-- Locator must load MSBuild and its exact StringTools dependency from the same SDK. -->
+                <PackageReference Include="Microsoft.Build.Framework" Version="18.13.1" ExcludeAssets="runtime" PrivateAssets="all" />
+                <PackageReference Include="Microsoft.NET.StringTools" Version="18.13.1" ExcludeAssets="runtime" PrivateAssets="all" />
                 <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.13.0" />
                 <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.13.0" />
               </ItemGroup>
@@ -96,9 +98,10 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 File.Copy(file.PhysicalPath.ToPlatformPath(scope.GetPath("extracted")), destination);
             }
-            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions" })
+            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection" })
                 Assert.True(File.Exists(Path.Combine(appPayload, "lib", name + ".dll")), $"App payload is missing package-local {name}.");
-            Assert.False(File.Exists(Path.Combine(appPayload, "lib", "Sunder.App.Bridge.dll")));
+            foreach (var name in new[] { "Sunder.App.Bridge", "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions" })
+                Assert.False(File.Exists(Path.Combine(appPayload, "lib", name + ".dll")), $"App payload includes shared {name}.");
             Assert.True(File.Exists(Path.Combine(packages!, "sunder.sdk.avalonia", packedVersion, "lib/net11.0/Sunder.App.Bridge.dll")));
             var appTarget = Assert.Single(validation.Manifest.Targets, target => target!.Role == "app")!;
             Assert.Contains("package-development-feedback.v1", appTarget.RequiredHostCapabilities!);
