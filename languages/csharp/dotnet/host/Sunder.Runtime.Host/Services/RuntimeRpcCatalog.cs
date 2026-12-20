@@ -132,7 +132,7 @@ internal sealed class RuntimeRpcCatalog : IDisposable
             foreach (var pair in next.Endpoints) _endpoints.Add(pair.Key, pair.Value);
             foreach (var owner in retired)
             {
-                RememberRetirementLocked(owner, owner.Retire());
+                RetireLocked(owner);
             }
             _revision = nextRevision;
             _sessionGeneration = sessionGeneration;
@@ -622,39 +622,45 @@ internal sealed class RuntimeRpcCatalog : IDisposable
         string? faultCode,
         out Task retirementCallbacks)
     {
-        RuntimeRpcPackageActivation? owner;
         lock (_gate)
         {
             if (_disposed
-                || !_packages.TryGetValue(packageId, out owner)
+                || !_packages.TryGetValue(packageId, out var owner)
                 || owner.Package.RuntimeActivationId != activationId)
             {
                 retirementCallbacks = GetRetirementCallbacksLocked(packageId, activationId);
                 return false;
             }
-            var nextRevision = checked(++_revision);
-            _packages.Remove(packageId);
-            foreach (var provider in _providers.Values.Where(provider => ReferenceEquals(provider.Owner, owner)).ToArray())
-            {
-                _providers.Remove(provider.Snapshot.ProviderId);
-                _endpoints.Remove(provider.Snapshot.Endpoint.Value);
-                var snapshot = provider.Snapshot with
-                {
-                    CatalogRevision = nextRevision,
-                    State = faulted ? SunderRpcProviderState.Faulted : SunderRpcProviderState.Inactive,
-                    FaultCode = faulted ? NormalizeFaultCode(faultCode) : null,
-                };
-                provider.UpdateSnapshot(snapshot);
-                RememberStaleEndpoint(provider);
-                Publish(
-                    nextRevision,
-                    faulted ? SunderRpcCatalogEventKind.Faulted : SunderRpcCatalogEventKind.Deactivated,
-                    snapshot);
-                Publish(nextRevision, SunderRpcCatalogEventKind.Removed, snapshot);
-            }
-            retirementCallbacks = RememberRetirementLocked(owner, owner.Retire());
+            var providers = _providers.Values.Where(provider => ReferenceEquals(provider.Owner, owner)).ToArray();
+            WithdrawPackageLocked(owner, providers, faulted, faultCode);
+            retirementCallbacks = RetireLocked(owner);
+            return true;
         }
-        return true;
+    }
+
+    private void WithdrawPackageLocked(
+        RuntimeRpcPackageActivation owner,
+        IEnumerable<RuntimeRpcProviderActivation> providers,
+        bool faulted = false,
+        string? faultCode = null)
+    {
+        var nextRevision = checked(++_revision);
+        _packages.Remove(owner.PackageId);
+        foreach (var provider in providers)
+        {
+            var snapshot = provider.Snapshot with
+            {
+                CatalogRevision = nextRevision,
+                State = faulted ? SunderRpcProviderState.Faulted : SunderRpcProviderState.Inactive,
+                FaultCode = faulted ? NormalizeFaultCode(faultCode) : null,
+            };
+            _providers.Remove(snapshot.ProviderId);
+            _endpoints.Remove(snapshot.Endpoint.Value);
+            provider.UpdateSnapshot(snapshot);
+            RememberStaleEndpoint(provider);
+            Publish(nextRevision, faulted ? SunderRpcCatalogEventKind.Faulted : SunderRpcCatalogEventKind.Deactivated, snapshot);
+            Publish(nextRevision, SunderRpcCatalogEventKind.Removed, snapshot);
+        }
     }
 
     public void DeactivateAll(long sessionGeneration)
@@ -833,14 +839,18 @@ internal sealed class RuntimeRpcCatalog : IDisposable
             ThrowIfDisposed();
             if (_sessionGeneration > expectedGeneration || _sessionGeneration < expectedGeneration && _packages.Count != 0)
                 throw new RuntimeStaleGenerationException("The RPC catalog changed before publication retirement.");
-            var retirements = new List<Task>();
-            foreach (var owner in _packages.Values.ToArray())
-            {
-                if (successor.IsPackageEnabled(owner.PackageId)
-                    && successor.TryGetLoadedPackage(owner.PackageId, out var next) && next is not null && owner.ContinuesAs(next)) continue;
-                retirements.Add(DeactivatePackageWithRetirement(owner.PackageId, owner.Package.RuntimeActivationId, faulted: false));
-            }
-            return Task.WhenAll(retirements);
+            var replaced = _packages.Values.Where(owner =>
+                !successor.IsPackageEnabled(owner.PackageId)
+                || !successor.TryGetLoadedPackage(owner.PackageId, out var next)
+                || next is null || !owner.ContinuesAs(next)).ToArray();
+            if (replaced.Length == 0) return Task.CompletedTask;
+
+            // An in-flight call can observe caller cancellation immediately, without
+            // taking the catalog lock. Mark every replaced endpoint stale first.
+            var providers = _providers.Values.ToLookup(static provider => provider.Owner);
+            foreach (var owner in replaced)
+                WithdrawPackageLocked(owner, providers[owner]);
+            return Task.WhenAll(replaced.Select(RetireLocked));
         }
     }
 
@@ -889,8 +899,9 @@ internal sealed class RuntimeRpcCatalog : IDisposable
                new RuntimeRpcPackageActivationKey(packageId, activationId))
            ?? Task.CompletedTask;
 
-    private Task RememberRetirementLocked(RuntimeRpcPackageActivation owner, Task callbacks)
+    private Task RetireLocked(RuntimeRpcPackageActivation owner)
     {
+        var callbacks = owner.Retire();
         var key = new RuntimeRpcPackageActivationKey(
             owner.PackageId,
             owner.Package.RuntimeActivationId);
