@@ -233,6 +233,16 @@
       "runnerReasonPattern": "^Set SUNDER_RUN_EXTERNAL_KEYSTORE_TESTS=1 on Linux to permit Secret Service mutation\\.$"
     },
     {
+      "id": "node-macos-sandbox-process-identity",
+      "framework": "node",
+      "source": "languages/typescript/node/packages/package-tool/test/process-start-identity.test.ts",
+      "name": "macOS sandbox and ps agree on the same live output owner",
+      "skipOn": ["Windows", "Linux"],
+      "owner": "node",
+      "reason": "The macOS sandbox and libproc are available only on macOS.",
+      "runnerReasonPattern": "^true$"
+    },
+    {
       "id": "node-linux-process-identity",
       "framework": "node",
       "source": "languages/typescript/node/packages/package-tool/test/package-tool.test.ts",
