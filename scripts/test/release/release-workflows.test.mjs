@@ -224,7 +224,11 @@ test("SDK publication consumes tested archives and scopes registry credentials t
 });
 
 test("native validation preserves all partitions, vendor runtimes and the six-runner budget", async () => {
-  assert.deepEqual(dependencies("platform"), ["preflight", "components"]);
+  assert.deepEqual(dependencies("platform"), ["preflight"]);
+  assert.deepEqual(dependencies("package-consumers"), ["preflight", "components"]);
+  for (const name of ["platform", "components", "native-consumers", "package-consumers"]) {
+    assert.ok(dependencies("validation").includes(name), `Missing validation prerequisite: ${name}`);
+  }
   assert.deepEqual(dependencies("native-consumers"), ["preflight", "platform"]);
   for (const name of ["platform", "native-consumers", "package-native", "package-app"]) assert.match(jobs[name], /max-parallel: 6/u);
   assert.match(jobs.platform, /--partition "\$NATIVE_PARTITION"/u);

@@ -179,6 +179,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          dotnet: ${{ matrix.scope != 'npm' }}
       - name: Download candidate selection
         if: matrix.rid == '' && needs.preflight.outputs.candidate_packages == 'true' && (matrix.scope == 'npm' || matrix.scope == 'dotnet')
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -256,8 +258,8 @@ jobs:
 
   platform:
     name: ${{ matrix.job_name }}
-    needs: [preflight, components]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.components.result == 'success' && needs.preflight.outputs.platform_tests == 'true' }}
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.platform_tests == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:

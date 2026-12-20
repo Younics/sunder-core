@@ -44,10 +44,13 @@ dependencies; .NET library validation also prepares Node generator inputs. `plat
 scopes, bundled-output checks. `official` requires a Host consumer scope and
 packs and launches the current RID's Worker against actual vendor runtimes.
 PR validation runs the selected CLI and Node component jobs on every RID.
-Only the Linux x64 component jobs pack candidates. Hosted native validation
-uses separate .NET, Host and App rows on every RID.
+Only the Linux x64 component jobs pack candidates. After preflight, native
+validation runs alongside component tests in separate checkouts. The package
+consumers wait for the component jobs that supply the archives. The final audit
+requires both sets of reports. Native validation uses separate .NET, Host and
+App rows on every RID.
 Each has `main`; .NET also has the policy-owned Package.Build method shards.
-All rows share one six-runner budget and independent checkouts.
+The native rows share one six-runner budget.
 `main` owns that component's other projects and App/Windows side scenarios. Partition reports
 have distinct paths and artifact suffixes; the aggregate requires all of them and
 rechecks their actual TRX selections. Omitting `--partition` runs the full local lane.
