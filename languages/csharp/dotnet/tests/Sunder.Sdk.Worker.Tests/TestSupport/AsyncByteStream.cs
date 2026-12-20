@@ -31,7 +31,9 @@ internal sealed class AsyncByteStream : Stream
     {
     }
 
-    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task FlushBarrier { get; set; } = Task.CompletedTask;
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => FlushBarrier.WaitAsync(cancellationToken);
 
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,

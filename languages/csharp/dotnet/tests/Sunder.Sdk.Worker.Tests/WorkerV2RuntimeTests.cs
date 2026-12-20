@@ -853,12 +853,22 @@ public sealed class WorkerV2RuntimeTests
     [Theory]
     [InlineData("cancel")]
     [InlineData("cancel-after-churn")]
+    [InlineData("stale-cancel-during-flush")]
     [InlineData("invoke-with-live-callback-id")]
     public async Task WorkerV2_CallbackCatalogAndCancellationAreExactGenerationBound(string scenario)
     {
         var handler = new BlockingCallbackHandler();
+        var afterCancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rpc = new TestRpcHandler
+        {
+            Unary = (_, _, method, request, _) =>
+            {
+                if (method == "after-cancel") afterCancel.TrySetResult();
+                return ValueTask.FromResult(request.Clone());
+            },
+        };
         await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
-            [WorkerHarness.Registration(new TestRpcHandler { Unary = static (_, _, _, request, _) => ValueTask.FromResult(request.Clone()) })])
+            [WorkerHarness.Registration(rpc)])
         {
             CallbackHandlers = [handler],
         }, WorkerLimits.Default with { MaximumRememberedHostIds = 2 });
@@ -916,6 +926,9 @@ public sealed class WorkerV2RuntimeTests
                 Assert.Equal(id, response.RootElement.GetProperty("id").GetString());
             }
         }
+        // The Host can see a complete response while the Worker is still
+        // flushing it. Keep the write open until the next call is admitted.
+        if (scenario != "cancel-after-churn") worker.Output.FlushBarrier = afterCancel.Task;
         await worker.SendAsync(new
         {
             type = "host.contribution-cancel",
@@ -939,8 +952,24 @@ public sealed class WorkerV2RuntimeTests
         await worker.SendAsync(new
         {
             type = "host.contribution-cancel", id = "callback-call-1",
-            activationId = WorkerHarness.ActivationId, sessionGeneration = 23,
+            activationId = WorkerHarness.ActivationId,
+            sessionGeneration = scenario == "stale-cancel-during-flush" ? 22 : 23,
         });
+        if (scenario == "stale-cancel-during-flush")
+        {
+            var error = await Assert.ThrowsAsync<WorkerProtocolException>(() => worker.RunTask.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Contains("mismatched contribution cancellation", error.Message, StringComparison.Ordinal);
+            return;
+        }
+        if (scenario == "cancel")
+        {
+            await worker.SendInvocationAsync("next", "unary", "after-cancel", sessionGeneration: 23);
+            var completed = await Task.WhenAny(worker.RunTask, afterCancel.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            await completed;
+            using var next = await worker.ReadAsync();
+            Assert.Equal("worker.result", next.RootElement.GetProperty("type").GetString());
+            Assert.Equal("next", next.RootElement.GetProperty("id").GetString());
+        }
         await worker.ShutdownAsync();
     }
 
