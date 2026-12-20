@@ -360,7 +360,9 @@ internal sealed class AppNativeBrowserService(
             public Task<byte[]> CaptureAsync(long expectedDocumentRevision, int maximumEdge = 1600) => RunAsync(async token =>
             {
                 tab.RequireDocument(expectedDocumentRevision);
-                var png = await tab._browser.CaptureAsync(tab._browser.CaptureViewport, maximumEdge, token);
+                // The tab owns a complete native frame. There are no shell
+                // coordinates to reconcile when the user resizes the panel.
+                var png = await tab._browser.CaptureAsync(bounds: null, maximumEdge, token);
                 tab.RequireDocument(expectedDocumentRevision);
                 return png;
             });

@@ -91,8 +91,22 @@ internal static class NativeBrowserOwnershipProbe
                             == "1",
                         "Automation did not change the displayed document.");
                     Stage("automation clicked");
-                    Require((await owner.CaptureAsync(revision, 160)).Length > 0, "The displayed tab could not be captured during automation.");
-                    Stage("captured");
+                    // Change the actual package viewport after submission, before
+                    // the UI thread can process the native completion callback.
+                    var before = tab.View.Bounds;
+                    var capture = owner.CaptureAsync(revision, 160);
+                    tab.View.Margin = new Avalonia.Thickness(0, 36, 72, 0);
+                    window.UpdateLayout();
+                    Require(before.Width > tab.View.Bounds.Width && before.Height > tab.View.Bounds.Height,
+                        "The in-flight capture fixture did not resize the native tab.");
+                    var image = AppDevelopmentViewOperations.ValidatePng(await capture);
+                    Require(Math.Max(image.Width, image.Height) is > 0 and <= 160 && tab.DocumentRevision == revision,
+                        "A resize invalidated the tab image or changed the document.");
+                    var second = owner.CaptureAsync(revision, 160);
+                    tab.View.Margin = default;
+                    window.UpdateLayout();
+                    Require((await second).Length > 0 && tab.View.Bounds == before, "The restored tab could not be captured.");
+                    Stage("captured during shrink and expand");
                     entered.TrySetResult(owner);
                     await Task.Delay(Timeout.Infinite, token);
                     return true;

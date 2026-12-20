@@ -71,6 +71,12 @@ Cookies, local/session storage, IndexedDB, caches and shared/service workers are
 not a communication channel between views, even within the same package. Use
 Host-mediated package state/RPC for shared or persistent data.
 
+A Browser tab screenshot captures a complete frame from the embedded browser.
+Dragging a splitter or resizing the window during capture can change which
+frame is returned. It does not invalidate the image. Detaching the tab, changing
+documents or revoking control still invalidates pending work. Element crops and
+composed development screenshots require stable layout coordinates throughout.
+
 - **Windows:** independent WebView2 controllers and unique InPrivate profiles use
   one lazily acquired environment per App session. After document/worker/data/history
   cleanup, at most one cleaned controller is retained App-wide for **60 seconds**,

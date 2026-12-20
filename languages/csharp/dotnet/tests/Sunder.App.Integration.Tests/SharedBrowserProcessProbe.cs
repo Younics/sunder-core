@@ -120,6 +120,8 @@ internal static class SharedBrowserProcessProbe
         WindowsWebViewCaptureProcessProbe.RecordPng("shared-crop", crop);
         Require(AppDevelopmentViewOperations.ValidatePng(crop) == (40, 30), "Native crop dimensions changed.");
         Require(WindowsWebViewCaptureProcessProbe.EveryColor(WindowsWebViewCaptureProcessProbe.Pixels(crop), 20, 40, 220), "Native crop included neighboring pixels.");
+        await WindowsWebViewCaptureProcessProbe.RequireStableCropAsync(a, window, sentinel,
+            new Rect(a.CaptureViewport.X + 50, a.CaptureViewport.Y + 40, 40, 30));
         Stage("whole-and-crop-native-captures-passed");
         using (var cancel = new CancellationTokenSource())
         {

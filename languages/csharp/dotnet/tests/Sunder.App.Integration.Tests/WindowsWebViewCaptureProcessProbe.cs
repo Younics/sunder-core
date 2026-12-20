@@ -125,6 +125,7 @@ internal static class WindowsWebViewCaptureProcessProbe
         Require(AppDevelopmentViewOperations.ValidatePng(cropped) == (40, 30), "The selected-region dimensions changed.");
         var cropPixels = Pixels(cropped);
         Require(EveryColor(cropPixels, 20, 40, 220), "The selected region included pixels outside the blue element.");
+        await RequireStableCropAsync(browser, window, sentinel, crop);
         Stage("whole-and-crop-native-captures-passed");
         using (var cancellation = new System.Threading.CancellationTokenSource())
         {
@@ -350,5 +351,22 @@ internal static class WindowsWebViewCaptureProcessProbe
     private static bool ColorAt(byte[] pixels, int offset, byte red, byte green, byte blue)
         => Math.Abs(pixels[offset] - blue) <= 2 && Math.Abs(pixels[offset + 1] - green) <= 2
             && Math.Abs(pixels[offset + 2] - red) <= 2 && pixels[offset + 3] == 255;
+    internal static async Task RequireStableCropAsync(IAppWebView browser, Window window, Border sentinel, Rect crop)
+    {
+        // A crop still belongs to the exact geometry that selected it, even
+        // if the viewport returns to its original size before the callback.
+        var width = sentinel.Width;
+        var viewport = browser.CaptureViewport;
+        var pending = browser.CaptureAsync(crop, 128, default);
+        sentinel.Width += 40;
+        window.UpdateLayout();
+        Require(browser.CaptureViewport != viewport, "The crop fixture did not resize the native viewport.");
+        sentinel.Width = width;
+        window.UpdateLayout();
+        try { await pending; }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidDataException("A coordinate-bound capture survived a layout change.");
+    }
+
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 }

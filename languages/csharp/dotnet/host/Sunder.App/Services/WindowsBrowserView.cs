@@ -36,6 +36,7 @@ internal sealed class WindowsBrowserView : IAppWebView
     private Uri? _requestedUri;
     private bool _disposed, _idle = true, _internalNavigation, _failed;
     private long _presentationEpoch;
+    private long _boundsEpoch;
 
     internal WindowsBrowserView(WindowsBrowserEngine engine, IUiDispatcher ui)
     {
@@ -45,7 +46,8 @@ internal sealed class WindowsBrowserView : IAppWebView
         _host.LayoutUpdated += OnLayout;
         _host.PropertyChanged += (_, args) =>
         {
-            if (args.Property == Visual.BoundsProperty || args.Property == Visual.IsVisibleProperty)
+            if (args.Property == Visual.BoundsProperty) _boundsEpoch++;
+            if (args.Property == Visual.IsVisibleProperty)
                 _presentationEpoch++;
         };
     }
@@ -243,18 +245,19 @@ internal sealed class WindowsBrowserView : IAppWebView
         return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2, source));
     });
 
-    public Task<byte[]> CaptureAsync(Rect bounds, int edge, CancellationToken token)
+    public Task<byte[]> CaptureAsync(Rect? bounds, int edge, CancellationToken token)
         => _ui.InvokeAsync(() => TrackAsync(CaptureCoreAsync(bounds, edge, token)));
 
-    private async Task<byte[]> CaptureCoreAsync(Rect bounds, int edge, CancellationToken token)
+    private async Task<byte[]> CaptureCoreAsync(Rect? bounds, int edge, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!CanCapture) throw new InvalidOperationException("The package browser is not attached and visible.");
         if (_capturing) throw new InvalidOperationException("A native browser capture is already in progress.");
         var viewport = CaptureViewport;
-        var local = bounds.Translate(new Vector(-viewport.X, -viewport.Y));
+        var local = (bounds ?? viewport).Translate(new Vector(-viewport.X, -viewport.Y));
         AppNativeWebViewCapture.ValidateRegion(local, viewport.Size, edge);
         var epoch = _presentationEpoch;
+        var layout = _boundsEpoch;
         var rectangle = _controller!.Bounds;
         AppNativeWebViewCapture.RequirePixels(rectangle.Width, rectangle.Height);
         var view = _controller.CoreWebView2.GetComICoreWebView2();
@@ -266,7 +269,11 @@ internal sealed class WindowsBrowserView : IAppWebView
             finally { Marshal.Release(view); } // Submission retains its own native callback/stream, not this caller reference.
             var png = await capture;
             token.ThrowIfCancellationRequested();
-            if (!CanCapture || epoch != _presentationEpoch || viewport != CaptureViewport || rectangle != _controller.Bounds)
+            // OnLayout keeps the native controller at its submitted dimensions
+            // through the callback. Only coordinate-bound captures depend on
+            // whether Avalonia laid the host out again in the meantime.
+            if (!CanCapture || epoch != _presentationEpoch || rectangle != _controller.Bounds
+                || bounds.HasValue && (layout != _boundsEpoch || viewport != CaptureViewport))
                 throw new InvalidOperationException("The native viewport changed during capture.");
             return png;
         }
@@ -522,6 +529,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         }
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
+            owner._presentationEpoch++;
             if (_window is not null) _window.Closing -= OnWindowClosing;
             _window = null;
             base.OnDetachedFromVisualTree(e);

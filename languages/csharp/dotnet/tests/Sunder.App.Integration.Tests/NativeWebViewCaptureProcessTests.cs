@@ -39,6 +39,7 @@ public sealed class NativeWebViewCaptureProcessTests
             var result = await process.EnsureSuccessAsync(TimeSpan.FromSeconds(150));
             if (backend == "interactive")
             {
+                Assert.Contains("captured during shrink and expand", result.StandardOutput, StringComparison.Ordinal);
                 Assert.Contains("shared-native-tab; no-package-bridge; automation-canceled; same-document", result.StandardOutput, StringComparison.Ordinal);
                 return;
             }

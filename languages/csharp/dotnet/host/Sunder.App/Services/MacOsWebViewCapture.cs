@@ -27,7 +27,7 @@ internal static class MacOsWebViewCapture
     }
     [StructLayout(LayoutKind.Sequential)] private readonly record struct NativeRect(double X, double Y, double Width, double Height);
 
-    internal static async Task<byte[]> CaptureAsync(nint view, Rect bounds, int edge)
+    internal static async Task<byte[]> CaptureAsync(nint view, Rect bounds, int edge, bool wholeFrame)
     {
         if (view == 0 || bounds.Width <= 0 || bounds.Height <= 0 || edge is < 1 or > 2048) throw new ArgumentException("Invalid native capture region.");
         var context = new CaptureContext();
@@ -36,7 +36,9 @@ internal static class MacOsWebViewCapture
         nint copied = 0;
         try
         {
-            SetRect(configuration, Selector("setRect:"), new(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+            // The default null rect asks WebKit to use the web view's own
+            // bounds. A stale explicit rectangle could clip the resized frame.
+            if (!wholeFrame) SetRect(configuration, Selector("setRect:"), new(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             var window = Send(view, Selector("window"));
             var scaling = window == 0 ? 1 : GetDouble(window, Selector("backingScaleFactor"));
             if (!double.IsFinite(scaling) || scaling < 1) scaling = 1;
@@ -46,7 +48,8 @@ internal static class MacOsWebViewCapture
             copied = BlockCopy(source);
             if (copied == 0) throw new InvalidOperationException("The native snapshot callback could not be retained.");
             SendTwoPointers(view, Selector("takeSnapshotWithConfiguration:completionHandler:"), configuration, copied);
-            return await context.Completion.Task;
+            var png = await context.Completion.Task;
+            return wholeFrame ? AppNativeWebViewCapture.FitFrame(png, edge) : png;
         }
         finally
         {
