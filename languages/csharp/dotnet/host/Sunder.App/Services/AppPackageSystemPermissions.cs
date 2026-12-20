@@ -141,17 +141,6 @@ internal sealed class SystemPermissionCoordinator(IUiDispatcher dispatcher)
         }).ConfigureAwait(false);
     }
 
-    internal void ShowAppManagement()
-    {
-        if (_platform?.Supervisor is null || _takeInput is null) return;
-        if (Window is { } window && _requests.Any(request => request.PackageId is null))
-        {
-            window.Activate();
-            return;
-        }
-        Present(new(null, [new(SystemPermissionPlatform.AppManagementTarget, SystemPermissionStatus.Unknown, false, true)], default));
-    }
-
     private SystemPermissionsWindow Present(PermissionPresentation request)
     {
         var window = Window;
@@ -173,4 +162,4 @@ internal sealed class SystemPermissionCoordinator(IUiDispatcher dispatcher)
     }
 }
 
-internal sealed record PermissionPresentation(string? PackageId, SystemPermissionResult[] Items, CancellationToken Token);
+internal sealed record PermissionPresentation(string PackageId, SystemPermissionResult[] Items, CancellationToken Token);

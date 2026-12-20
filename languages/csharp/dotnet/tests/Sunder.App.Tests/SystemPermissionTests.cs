@@ -123,12 +123,11 @@ public sealed class SystemPermissionTests
         Assert.Equal(Unknown, repeated.Status);
         Assert.True(repeated.SetupAcknowledged);
         Assert.Null(fixture.Coordinator.Window);
-        fixture.Coordinator.ShowAppManagement();
+        var failed = b.RequestAsync([Management], afterAccessDenied: true).AsTask();
+        Assert.Equal("example.b", fixture.Window.FindControl<TextBlock>("Requester")!.Text);
         fixture.Window.CheckAgain();
         await fixture.Window.PendingAction;
         fixture.AssertVisibleActions("Open Settings");
-        fixture.Window.Close();
-        var failed = b.RequestAsync([Management], afterAccessDenied: true).AsTask();
         Assert.Equal(Management, Assert.Single(fixture.Rows).Target);
         Assert.True(Assert.Single(fixture.Rows).CanOpen);
         fixture.Window.Close();

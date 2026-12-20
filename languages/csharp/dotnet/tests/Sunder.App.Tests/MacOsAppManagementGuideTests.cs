@@ -18,7 +18,7 @@ public sealed class MacOsAppManagementGuideTests
         var platform = new SystemPermissionPlatform(PermissionDesktop.Mac, root, () => guide, _ => Task.FromResult(false),
             (_, _) => Task.FromResult<bool?>(null));
         var window = new SystemPermissionsWindow(platform);
-        window.UpdateRequests([new(null, [new(SystemPermissionPlatform.AppManagementTarget,
+        window.UpdateRequests([new("example.package", [new(new(SystemPermission.AppManagement),
             SystemPermissionStatus.Unknown, false, true)], default)]);
         var row = Assert.Single(window.FindControl<ItemsControl>("Rows")!.Items.OfType<PermissionRow>());
         return (window, platform, row);

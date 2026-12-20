@@ -62,9 +62,7 @@ public partial class SystemPermissionsWindow : Window
         foreach (var request in _requests.Except(previous))
             foreach (var item in request.Items) _checked[item.Target] = item;
         _opened.RemoveWhere(target => !_requests.Any(request => request.Items.Any(item => item.Target == target)));
-        var ids = _requests.Select(request => request.PackageId).OfType<string>().Distinct().ToArray();
-        Requester.IsVisible = ids.Length != 0;
-        Requester.Text = string.Join(", ", ids);
+        Requester.Text = string.Join(", ", _requests.Select(request => request.PackageId).Distinct());
         if (_helperRow is { } helper && !IsCurrent(helper)) ReturnToList();
         RefreshRows();
     }
@@ -163,13 +161,7 @@ public partial class SystemPermissionsWindow : Window
             var requests = _requests;
             var targets = requests.Where(request => !request.Token.IsCancellationRequested)
                 .SelectMany(request => request.Items).Select(item => item.Target).Distinct();
-            // Manual recovery remains open even if a prior visit was marked done.
-            // There is no macOS preflight for this switch, and the signed bundle
-            // can be revealed even while the Supervisor is disconnected.
-            var manual = requests.Any(request => request.PackageId is null);
-            var results = await Task.WhenAll(targets
-                .Where(target => !manual || target != SystemPermissionPlatform.AppManagementTarget)
-                .Select(target => _platform.CheckAsync(target, token)));
+            var results = await Task.WhenAll(targets.Select(target => _platform.CheckAsync(target, token)));
             token.ThrowIfCancellationRequested();
             if (_requests != requests) return;
             foreach (var result in results) _checked[result.Target] = result;

@@ -331,12 +331,6 @@ public partial class App : Application
             {
                 session.AcceptSingleInstanceCoordinator(Program.SingleInstanceCoordinator);
                 session.StartPostRevealWork(openCoreShell, Program.StartupOptions.LaunchRequest);
-                if (session.HasAppManagementGuide && NativeMenu.GetMenu(this) is { } menu)
-                {
-                    var item = new NativeMenuItem { Header = "App Management…" };
-                    item.Click += (_, _) => _session?.ShowAppManagementGuide();
-                    menu.Items.Add(item);
-                }
             }
             catch (Exception ex)
             {
