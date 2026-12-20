@@ -74,6 +74,9 @@ export async function captureOwnedRuntimeInputs(
     else if (args.path === "#sunder/api") name = "api";
     else if (args.path.startsWith(".") || isAbsolute(args.path)) name = logicalPath(resolve(args.resolveDir, args.path));
     if (name === undefined) return undefined;
+    // Bootstrap imports ./api.js. Evaluating api.ts separately for #sunder/api
+    // would create a second set of service tokens in the same Worker.
+    if (name === "api" || name === "api.ts") name = "api.js";
     const candidates = name.endsWith(".js") ? [name, name.replace(/\.js$/u, ".ts")] : [name, `${name}.ts`, `${name}.js`];
     const selected = candidates.find((candidate) => modules.has(candidate) && !candidate.endsWith(".d.ts"));
     if (selected === undefined) throw new Error(`Missing current generated RPC runtime module '${name}'; stale disk output is not an input.`);
