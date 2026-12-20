@@ -525,6 +525,37 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
+    public async Task InstalledPackageDetails_HealthyRetiredWorkerNeedsAPackageUpdate()
+    {
+        const string id = "agent";
+        var runtime = TestSupport.RuntimeManagementTestClient.Installed();
+        var identity = runtime.Identity with { Rid = AppPackageTargetEnvironment.CurrentRid, VendorVersion = "10.0.12" };
+        var binding = new PackageTargetExecutionRuntimeBinding(SunderPackageFormat.RuntimeHostRole, identity.Rid,
+            TestSupport.RuntimeManagementTestClient.Requirement with { VersionRange = ">=10.0.0 <11.0.0" },
+            identity, runtime.InstalledArtifact, runtime.InstalledAtUtc);
+        var client = new FakeRuntimeApiClient([CreateInstalledPackage(id, true, executionRuntimeBindings: [binding])])
+        {
+            SessionPackages = [CreateSessionPackage(id, PackageReadinessState.Failed) with
+            {
+                IsEnabled = false, FailureOrigin = PackageFailureOrigin.RuntimeActivation, LastError = "Worker could not start.",
+            }],
+            ExecutionRuntimes = [runtime with { Identity = identity, Support = runtime.Support with { SupportLine = "10.0 LTS" } }],
+        };
+        using var viewModel = CreateViewModel(client);
+        await viewModel.InitializeAsync();
+
+        var status = Assert.Single(viewModel.SelectedPackageExecutionRuntimes);
+        Assert.Equal("Package update required", status.StatusText);
+        Assert.True(viewModel.SelectedPackageExecutionRuntimeNeedsAttention);
+        Assert.Equal("1 runtime binding requires attention", viewModel.SelectedPackageExecutionRuntimeSummary);
+        Assert.False(status.CanRepair);
+        Assert.Contains(".NET 11", viewModel.SelectedPackageOperationHint);
+        Assert.DoesNotContain("uninstall", viewModel.SelectedPackageOperationHint);
+        Assert.Equal("Worker could not start.", viewModel.SelectedPackageError);
+        Assert.False(viewModel.ShowUpdateSelectedInstalledPackage);
+    }
+
+    [Fact]
     public async Task RepairExecutionRuntimeCommand_DelegatesExactIdentityAndRefreshesCompatibility()
     {
         var binding = CreateExecutionRuntimeBinding("dotnet", "8.0.1", "linux-x64");

@@ -1,3 +1,5 @@
+using Sunder.App.Services;
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.ViewModels;
@@ -14,8 +16,8 @@ public sealed class PackageExecutionRuntimeStatusViewModel
     {
         Identity = binding.Runtime;
         Role = binding.Role;
-        Title = $"{Services.RuntimeManagementUi.Family(binding.Runtime.RuntimeId)} {binding.Runtime.VendorVersion}";
-        TargetText = $"{binding.Role} | {binding.Runtime.Rid} | {Services.RuntimeManagementUi.Source(binding.Runtime)}";
+        Title = RuntimeManagementUi.Identity(binding.Runtime);
+        TargetText = $"{binding.Role} | {binding.Runtime.Rid} | {RuntimeManagementUi.Source(binding.Runtime)}";
         StatusText = statusText;
         DetailText = detailText;
         ShowWarning = showWarning;
@@ -91,6 +93,13 @@ public sealed class PackageExecutionRuntimeStatusViewModel
                 runtime.Health.Message ?? "The execution runtime is not ready for normal activation.",
                 showWarning: true,
                 canRepair: false);
+        }
+
+        if (RuntimeManagementUi.IsRetiredDotNetWorker(binding))
+        {
+            return new(binding, "Package update required",
+                $"The runtime is healthy. Update this package to a release built for .NET {SunderToolchainPolicy.DotNetRuntimeMajor}.",
+                showWarning: true, canRepair: false);
         }
 
         return new(

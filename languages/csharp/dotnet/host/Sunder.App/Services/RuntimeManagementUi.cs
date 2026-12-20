@@ -1,3 +1,4 @@
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
@@ -6,13 +7,23 @@ internal static class RuntimeManagementUi
 {
     public static string Family(string id) => id switch
     {
-        "sunder.runtime.dotnet" => ".NET",
-        "sunder.runtime.node" => "Node.js",
+        SunderPackageFormat.DotNetExecutionRuntimeId => ".NET",
+        SunderPackageFormat.NodeExecutionRuntimeId => "Node.js",
         _ => id,
     };
 
     public static string Identity(RuntimeExecutionRuntimeIdentity identity)
         => $"{Family(identity.RuntimeId)} {identity.VendorVersion}";
+
+    // The vendor can still support the runtime after Sunder stops running its Workers.
+    public static bool IsRetiredDotNetWorker(PackageTargetExecutionRuntimeBinding binding)
+        => binding.Role == SunderPackageFormat.RuntimeHostRole
+            && binding.Requirement.RuntimeId == SunderPackageFormat.DotNetExecutionRuntimeId
+            && binding.Requirement.ModuleAbi == SunderPackageFormat.DotNetWorkerModuleAbi
+            && Version.TryParse(binding.Runtime.VendorVersion, out var version)
+            && version.Major < SunderToolchainPolicy.DotNetRuntimeMajor
+            && DotNetWorkerProfile.TryGetRuntimeRange($"net{version.Major}.0", out var range)
+            && binding.Requirement.VersionRange == range;
 
     public static string Resolution(RuntimeExecutionRuntimeResolution resolution)
         => Identity(resolution.Artifact.Identity);

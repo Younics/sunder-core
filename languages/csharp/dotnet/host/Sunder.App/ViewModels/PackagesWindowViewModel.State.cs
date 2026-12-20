@@ -154,7 +154,8 @@ public sealed partial class PackagesWindowViewModel : ViewModelBase, IDisposable
             if (count == 0) return "This package does not require an external execution runtime.";
             if (SelectedPackageExecutionRuntimes.Any(runtime => runtime.AwaitingInventory)) return "Bound runtime availability has not been checked.";
             if (warningCount == 0) return count == 1 ? "1 compatible runtime binding" : $"{count} compatible runtime bindings";
-            return $"{warningCount} of {count} runtime binding(s) require attention";
+            if (count == 1) return "1 runtime binding requires attention";
+            return $"{warningCount} of {count} runtime bindings require attention";
         }
     }
 
