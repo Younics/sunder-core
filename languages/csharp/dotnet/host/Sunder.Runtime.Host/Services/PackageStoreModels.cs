@@ -107,6 +107,7 @@ internal sealed record PackageStorePreparedStage(
     string StageId,
     IReadOnlyList<InstalledPackageRecord> ProspectivePackages,
     IReadOnlyDictionary<string, string> PreparationSourcePaths,
+    IReadOnlySet<string> ChangedPackageIds,
     PackageOperationResult Result,
     long BaseCatalogGeneration);
 

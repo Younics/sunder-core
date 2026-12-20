@@ -360,6 +360,85 @@ public sealed class SunderPackageArchiveInstallerTests
     }
 
     [Fact]
+    [Trait("Capability", "Process")]
+    public async Task UpgradingOwner_LeavesRetiredDependentInactiveUntilItsOwnUpgrade()
+    {
+        const string ownerId = "test.owner", extensionId = "test.extension";
+        var root = CreateTempDirectory();
+        var paths = new RuntimePackagePaths(Path.Combine(root, "store"));
+        var store = new InstalledPackageStore(paths);
+        var host = new RuntimePackageSessionTestHost(NullLogger<RuntimePackageSessionTestHost>.Instance, store, new(paths));
+        InstalledPackageDependencyRecord[] dependencies = [new(ownerId, ">=1.0.0")];
+        InstalledPackageRecord Previous(string id, InstalledPackageDependencyRecord[] requires)
+        {
+            var path = paths.GetInstalledPackagePath(id, "1.0.0");
+            CanonicalPackageTestBuilder.WriteExplodedPackage(path, id, "1.0.0",
+                typeof(PackageSessionOverlayTestPackageModule).Assembly.Location, dependencies: requires, dotNetMajor: 10);
+            return CanonicalPackageTestBuilder.CreateInstalledRecord(path, id, "1.0.0", dependencies: requires);
+        }
+
+        try
+        {
+            var extension = Previous(extensionId, dependencies);
+            var previousOwner = Previous(ownerId, []);
+            // The old framework alone is insufficient to retain a broken installation.
+            await store.WriteAsync([previousOwner, extension with { ExecutionRuntimeBindings = [] }]);
+            var ownerArchive = CreatePackageArchive(root, ownerId, "1.1.0");
+            var upgrade = new PackageStoreMutation(PackageStoreMutationKind.Upgrade, ownerId, ownerArchive);
+            var blocked = await host.ApplyPackageStoreMutationsAsync([upgrade]);
+            Assert.False(blocked.Success);
+            Assert.Contains("net10.0", blocked.Message);
+            Assert.All(await store.ListAsync(), p => Assert.Equal("1.0.0", p.Version));
+
+            await store.WriteAsync([previousOwner, extension]);
+            var loaded = await host.LoadInstalledPackagesAsync();
+            Assert.True(loaded.Success, loaded.Message);
+            Assert.Empty(loaded.Errors);
+            Assert.Contains(loaded.Warnings, message => message.Contains(extensionId) && message.Contains(".NET 11"));
+            Assert.Empty(host.GetActivePackages());
+
+            var owner = await host.ApplyPackageStoreMutationsAsync([upgrade]);
+            Assert.True(owner.RuntimeSessionApplied, owner.Message);
+            Assert.Equal(ownerId, Assert.Single(host.GetActivePackages()).PackageId);
+            var inactive = Assert.Single(host.GetSessionPackages(), p => p.PackageId == extensionId);
+            Assert.Equal(PackageReadinessState.Failed, inactive.Readiness);
+            Assert.Contains("net10.0", inactive.LastError);
+            var retained = Assert.Single(await store.ListAsync(), p => p.PackageId == extensionId);
+            Assert.True(retained.IsEnabled);
+            Assert.Equal(extension.ContentIdentity, retained.ContentIdentity);
+            Assert.Equal(extension.ExecutionRuntimeBindings, retained.ExecutionRuntimeBindings);
+
+            // A fresh selection of the same retired payload must still fail admission.
+            var archive = Path.Combine(root, "retired.sunderpkg");
+            ZipFile.CreateFromDirectory(extension.InstallPath, archive);
+            var rejected = await host.ApplyPackageStoreMutationsAsync([
+                new(PackageStoreMutationKind.Upgrade, extensionId, archive, Reinstall: true,
+                    ExecutionRuntimeBindings: extension.ExecutionRuntimeBindings),
+            ]);
+            Assert.False(rejected.Success);
+            Assert.Contains("net10.0", rejected.Message);
+            Assert.Equal(ownerId, Assert.Single(host.GetActivePackages()).PackageId);
+
+            Assert.True((await host.SetInstalledPackageEnabledAsync(extensionId, false)).Success);
+            var enabled = await host.SetInstalledPackageEnabledAsync(extensionId, true);
+            Assert.False(enabled.Success);
+            Assert.Contains("net10.0", enabled.Message);
+
+            var updated = await host.ApplyPackageStoreMutationsAsync([
+                new(PackageStoreMutationKind.Upgrade, extensionId, CreatePackageArchive(root, extensionId, "1.1.0", dependencies: dependencies)),
+            ]);
+            Assert.True(updated.RuntimeSessionApplied, updated.Message);
+            Assert.True((await host.SetInstalledPackageEnabledAsync(extensionId, true)).Success);
+            Assert.Equal([ownerId, extensionId], host.GetActivePackages().Select(p => p.PackageId));
+        }
+        finally
+        {
+            await host.ShutdownAsync();
+            TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
     public async Task InstallingAndRemovingDependent_RetainsWorkerRpcAndWorkspaceUntilExplicitReinstall()
     {
         const string agentId = "test.agent";

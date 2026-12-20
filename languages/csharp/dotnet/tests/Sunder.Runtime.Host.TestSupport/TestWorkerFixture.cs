@@ -72,7 +72,7 @@ internal static class TestWorkerFixture
         }
     }
 
-    internal static void CopyPayload(string destination, string? rid = null)
+    internal static void CopyPayload(string destination, string? rid = null, int dotNetMajor = 11)
     {
         Directory.CreateDirectory(destination);
         foreach (var fileName in new[] { AssemblyFileName, DependencyFileName, RuntimeConfigFileName })
@@ -84,7 +84,17 @@ internal static class TestWorkerFixture
                 WriteDependencyManifestForRid(
                     source,
                     target,
-                    rid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier());
+                    rid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier(),
+                    dotNetMajor);
+            }
+            else if (fileName == RuntimeConfigFileName && dotNetMajor != Environment.Version.Major)
+            {
+                // Historical metadata is for inactive installation fixtures only.
+                var config = JsonNode.Parse(File.ReadAllBytes(source))!;
+                var options = config["runtimeOptions"]!;
+                options["tfm"] = $"net{dotNetMajor}.0";
+                options["framework"]!["version"] = $"{dotNetMajor}.0.0";
+                File.WriteAllText(target, config.ToJsonString(JsonOptions));
             }
             else
             {
@@ -139,7 +149,7 @@ internal static class TestWorkerFixture
         }
     }
 
-    private static void WriteDependencyManifestForRid(string sourcePath, string destinationPath, string rid)
+    private static void WriteDependencyManifestForRid(string sourcePath, string destinationPath, string rid, int dotNetMajor)
     {
         var document = JsonNode.Parse(File.ReadAllText(sourcePath))?.AsObject()
                        ?? throw new InvalidDataException("The test Worker dependency manifest is empty.");
@@ -151,7 +161,7 @@ internal static class TestWorkerFixture
                       ?? throw new InvalidDataException("The test Worker dependency manifest has no target graph.");
         var targetGraph = targets[sourceTargetName]
                           ?? throw new InvalidDataException("The test Worker dependency manifest has no selected target graph.");
-        var targetName = $".NETCoreApp,Version=v11.0/{rid}";
+        var targetName = $".NETCoreApp,Version=v{dotNetMajor}.0/{rid}";
         if (!string.Equals(sourceTargetName, targetName, StringComparison.Ordinal))
         {
             targets.Remove(sourceTargetName);

@@ -14,8 +14,13 @@ Workers. Installing a newer runtime alone cannot upgrade a package.
 After updating Sunder, open **Packages** and update your managed packages together.
 Use **Update All** when available, or `sunder package update --all` for packages
 that follow a Registry tag. For pinned versions, select a compatible release
-explicitly. Rebuild local C# projects for `net11.0` with the matching SDK and
-replace their development outputs. Node.js Workers continue to use Node 24.
+explicitly. If the updates arrive separately, update the package that provides
+the dependency first. For example, you can update Agent before Browser. The
+older Browser stays installed and inactive until you update it. You do not need
+to uninstall it or reset your data.
+
+Rebuild local C# projects for `net11.0` with the matching SDK and replace their
+development outputs. Node.js Workers continue to use Node 24.
 
 ## One installation review, ordinary queued jobs
 

@@ -626,6 +626,22 @@ internal sealed class PackageSessionPreparer
         }
     }
 
+    internal string? GetRetiredWorkerWarning(InstalledPackageRecord package, SunderPackageManifest manifest)
+    {
+        var key = new SunderPackageTargetKey(SunderPackageFormat.RuntimeHostRole, _runtimeIdentifier);
+        if (!InstalledPackageProjection.Includes(InstalledPackageProjection.Keys(package), key.Role, key.Rid)
+            || !SunderPackageTargetResolver.TryResolveTarget(manifest, key, out var target)
+            || target is not { Kind: SunderPackageFormat.WorkerTargetKind, ExecutionRuntime.Id: SunderPackageFormat.DotNetExecutionRuntimeId }
+            || !DotNetWorkerProfile.TryGetRuntimeRange(target.TargetFramework, out var range)
+            || target.ExecutionRuntime.VersionRange != range
+            || SelectInstalledRuntimeBinding(package.PackageId, key, target, package.ExecutionRuntimeBindings, []) is not { } binding
+            || OfficialRuntimeSourcePolicy.Major(binding.Runtime.VendorVersion) >= SunderToolchainPolicy.DotNetRuntimeMajor)
+            return null;
+
+        return $"Package '{package.PackageId}' {package.Version} targets {target.TargetFramework} and is inactive. "
+            + $"Update it to a .NET {SunderToolchainPolicy.DotNetRuntimeMajor} release.";
+    }
+
     private RuntimePackageExecutionRuntimeBinding? SelectInstalledRuntimeBinding(
         string packageId,
         SunderPackageTargetKey targetKey,
