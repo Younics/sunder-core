@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Sunder.Package.Templates.Tests;
 
-public sealed partial class PackageTemplateTests
+public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFeed feed) : IClassFixture<PackageTemplateTests.TemplateFeed>
 {
     private const string TestVersion = "9.8.7-preview.4";
 
@@ -153,10 +153,7 @@ public sealed partial class PackageTemplateTests
                 .SelectMany(static document => document.Descendants("PackageReference"))
                 .Where(reference => reference.Attribute("Include")?.Value.StartsWith("Sunder.", StringComparison.Ordinal) == true)
                 .ToArray();
-            var authoredDependencies = Directory.EnumerateFiles(payload, "*.in", SearchOption.AllDirectories)
-                .Where(path => path.EndsWith(".csproj.in", StringComparison.Ordinal) || path.EndsWith(".props.in", StringComparison.Ordinal))
-                .Select(XDocument.Load).SelectMany(document => document.Descendants("PackageReference"))
-                .ToDictionary(reference => reference.Attribute("Include")!.Value, reference => reference.Attribute("Version")!.Value);
+            var authoredDependencies = TemplateDependencies(payload);
             Assert.Equal(authoredDependencies.Keys.Order(StringComparer.Ordinal),
                 sunderReferences.Select(reference => reference.Attribute("Include")!.Value).Order(StringComparer.Ordinal));
             Assert.All(sunderReferences, reference => Assert.Equal(authoredDependencies[reference.Attribute("Include")!.Value], reference.Attribute("Version")?.Value));
@@ -275,6 +272,44 @@ public sealed partial class PackageTemplateTests
         }
     }
 
+    private static Dictionary<string, string> TemplateDependencies(string payload)
+        => Directory.EnumerateFiles(payload, "*.in", SearchOption.AllDirectories)
+            .Where(path => path.EndsWith(".csproj.in", StringComparison.Ordinal) || path.EndsWith(".props.in", StringComparison.Ordinal))
+            .Select(XDocument.Load).SelectMany(document => document.Descendants("PackageReference"))
+            .ToDictionary(reference => reference.Attribute("Include")!.Value, reference => reference.Attribute("Version")!.Value);
+
+    // Pack once per test run. Each generated project still starts with a fresh
+    // template hive, NuGet cache and output tree. Other lanes never start a pack.
+    public sealed class TemplateFeed : IDisposable
+    {
+        private readonly string root = CreateTempDirectory();
+        internal Lazy<Task<(string Template, string Feed, string Configuration)>> Packages { get; }
+
+        public TemplateFeed() => Packages = new(() => PrepareAsync(root));
+
+        public void Dispose() => TryDeleteDirectory(root);
+
+        private static async Task<(string, string, string)> PrepareAsync(string root)
+        {
+            var repositoryRoot = FindRepositoryRoot();
+            var project = Path.Combine(repositoryRoot, "languages/csharp/dotnet/packages/Sunder.Package.Templates");
+            var payload = Path.Combine(project, "templates/sunder-package/Sunder.Package.Template");
+            var buildSdkVersion = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in"))
+                .Root!.Attribute("Sdk")!.Value.Split('/')[1];
+            // Test NuGet minimums with a local patch above all three role SDKs.
+            // The MSBuild SDK is resolved separately at its exact authored version.
+            var highest = TemplateDependencies(payload).Values.Select(SemanticVersion.Parse).Max();
+            var version = $"{highest.Major}.{highest.Minor}.{int.Parse(highest.Patch) + 1}";
+            AssertSuccess(await RunDotnetAsync(repositoryRoot, "pack", Path.Combine(project, "Sunder.Package.Templates.csproj"),
+                "-c", ResolveConfiguration(), "--no-restore", "-o", root, $"-p:Version={version}",
+                $"-p:PackageVersion={version}", "-p:GeneratePackageOnBuild=false"));
+            var localFeed = Path.Combine(root, "feed");
+            var configuration = await PackLocalSunderFeedAsync(repositoryRoot, localFeed, version, buildSdkVersion);
+            await AssertPackedInternalRpcBindingConsumerAsync(root, localFeed, Path.Combine(root, "packages"), version, buildSdkVersion);
+            return (Path.Combine(root, $"Sunder.Package.Templates.{version}.nupkg"), localFeed, configuration);
+        }
+    }
+
     [Theory]
     [InlineData("Default")]
     [InlineData("Avalonia")]
@@ -284,38 +319,10 @@ public sealed partial class PackageTemplateTests
     public async Task GeneratedPrimaryProject_BuildsCurrentRidAndPacksUniversalPackage(string shapeName)
     {
         var repositoryRoot = FindRepositoryRoot();
+        var (templatePackage, localFeed, toolConfiguration) = await feed.Packages.Value;
         var root = CreateTempDirectory();
-        // NuGet ranges can use a fresh local-only stable patch. MSBuild SDK
-        // resolution is exact: pack the authored Build pin separately, still
-        // into this invocation's isolated feed/cache, never a user cache.
-        var currentVersion = "1.1." + Random.Shared.Next(10000, 60000);
-        var buildSdkVersion = XDocument.Load(Path.Combine(repositoryRoot,
-            "languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template/Sunder.Package.Template.csproj.in"))
-            .Root!.Attribute("Sdk")!.Value.Split('/')[1];
         try
         {
-            var packageProject = Path.Combine(
-                repositoryRoot,
-                "languages",
-                "csharp",
-                "dotnet",
-                "packages",
-                "Sunder.Package.Templates",
-                "Sunder.Package.Templates.csproj");
-            AssertSuccess(await RunDotnetAsync(
-                repositoryRoot,
-                "pack",
-                packageProject,
-                "-c",
-                ResolveConfiguration(),
-                "--no-restore",
-                "-o",
-                root,
-                $"-p:Version={currentVersion}",
-                $"-p:PackageVersion={currentVersion}",
-                "-p:GeneratePackageOnBuild=false"));
-
-            var templatePackage = Path.Combine(root, $"Sunder.Package.Templates.{currentVersion}.nupkg");
             var hive = Path.Combine(root, "template-hive");
             AssertSuccess(await RunDotnetAsync(
                 repositoryRoot,
@@ -325,8 +332,6 @@ public sealed partial class PackageTemplateTests
                 "install",
                 templatePackage));
 
-            var localFeed = Path.Combine(root, "feed");
-            var toolConfiguration = await PackLocalSunderFeedAsync(repositoryRoot, localFeed, currentVersion, buildSdkVersion);
             var catalog = Path.Combine(root, "core-platform-catalog.json");
             if (shapeName == "Stacks")
             {
@@ -337,7 +342,6 @@ public sealed partial class PackageTemplateTests
             }
 
             var packagesPath = Path.Combine(root, "packages");
-            await AssertPackedInternalRpcBindingConsumerAsync(root, localFeed, packagesPath, currentVersion, buildSdkVersion);
             // SDK resolution precedes project evaluation, so use the same isolated
             // NuGet configuration for the SDK resolver and PackageReference restore.
             await File.WriteAllTextAsync(Path.Combine(root, "NuGet.Config"), $"<configuration><config><add key=\"globalPackagesFolder\" value=\"{System.Security.SecurityElement.Escape(packagesPath)}\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders><packageSources><clear/><add key=\"local\" value=\"{System.Security.SecurityElement.Escape(localFeed)}\"/></packageSources></configuration>");
@@ -687,11 +691,15 @@ public sealed partial class PackageTemplateTests
             }
         }
 
-        Assert.All(
-            new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks", "Sunder.Sdk.Worker", "Sunder.Package.Build" },
-            packageId => Assert.True(
-                File.Exists(Path.Combine(localFeed, $"{packageId}.{(packageId == "Sunder.Package.Build" ? buildSdkVersion : version)}.nupkg")),
-                $"Local feed package was not created for {packageId}."));
+        Assert.True(File.Exists(Path.Combine(localFeed, $"Sunder.Sdk.{version}.nupkg")));
+        foreach (var packageId in new[] { "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks", "Sunder.Sdk.Worker" })
+        {
+            using var archive = ZipFile.OpenRead(Path.Combine(localFeed, $"{packageId}.{version}.nupkg"));
+            using var spec = archive.GetEntry(packageId + ".nuspec")!.Open();
+            var dependency = Assert.Single(XDocument.Load(spec).Descendants(),
+                element => element.Name.LocalName == "dependency" && element.Attribute("id")?.Value == "Sunder.Sdk");
+            Assert.Equal($"[{version}]", dependency.Attribute("version")?.Value);
+        }
 
         using var buildPackage = ZipFile.OpenRead(Path.Combine(localFeed, $"Sunder.Package.Build.{buildSdkVersion}.nupkg"));
         Assert.DoesNotContain(buildPackage.Entries, entry => entry.FullName.Contains("BouncyCastle", StringComparison.Ordinal));

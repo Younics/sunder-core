@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PackageVersion">
 
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -27,12 +27,17 @@
     <None Include="LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 
-  <!-- Package dependencies bind the referenced SDK, not the consumer's version. -->
-  <Target Name="_SetSunderProjectReferencePackageVersion"
-          BeforeTargets="_GetProjectVersion"
-          Condition="'$(BuildProjectReferences)' == 'false'">
+  <!-- NuGet 11 reuses the built project for reference queries. Scope the exact
+       dependency range to that query, including when packing a local version. -->
+  <Target Name="_SetSunderProjectReferencePackageVersion" BeforeTargets="_GetProjectVersion">
     <PropertyGroup>
-      <PackageVersion>[$(Version)]</PackageVersion>
+      <_SunderOwnPackageVersion>$(PackageVersion)</_SunderOwnPackageVersion>
+      <PackageVersion>[$(PackageVersion)]</PackageVersion>
+    </PropertyGroup>
+  </Target>
+  <Target Name="_RestoreSunderPackageVersion" AfterTargets="_GetProjectVersion">
+    <PropertyGroup>
+      <PackageVersion>$(_SunderOwnPackageVersion)</PackageVersion>
     </PropertyGroup>
   </Target>
 
