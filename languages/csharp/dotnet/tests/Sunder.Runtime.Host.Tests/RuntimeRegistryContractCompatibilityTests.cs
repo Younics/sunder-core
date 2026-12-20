@@ -179,6 +179,9 @@ public sealed class RuntimeRegistryContractCompatibilityTests
                 .Order(StringComparer.Ordinal),
             profile.HostCapabilities);
         Assert.Contains(SunderWorkerProtocol.V2Capability, profile.HostCapabilities);
+        Assert.Contains("worker-framework-selection.v1", profile.HostCapabilities);
+        Assert.All(compatibility.Profiles.Where(p => p.Role == "app"),
+            app => Assert.DoesNotContain("worker-framework-selection.v1", app.HostCapabilities));
         Assert.Equal([1], profile.SdkMajors);
         Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), compatibility.Rid);
     }

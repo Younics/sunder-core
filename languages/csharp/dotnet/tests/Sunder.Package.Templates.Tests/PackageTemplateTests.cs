@@ -866,6 +866,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "execution-runtime.v1",
                 "packaging.v1",
                 "rpc.v1",
+                "worker-framework-selection.v1",
                 "worker-protocol.v2",
             ],
             "app" when shapeName == "AvaloniaNoDefaultView" =>

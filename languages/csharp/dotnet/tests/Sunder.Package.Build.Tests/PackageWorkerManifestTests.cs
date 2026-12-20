@@ -152,6 +152,7 @@ public sealed class PackageWorkerManifestTests
                 SunderSdkCapabilities.SettingsV1,
                 SunderSdkCapabilities.StorageKeyMigrationV1,
                 SunderSdkCapabilities.StorageV1,
+                "worker-framework-selection.v1",
                 "worker-protocol.v2",
             ],
             target.RequiredHostCapabilities);

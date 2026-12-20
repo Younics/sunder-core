@@ -263,7 +263,7 @@ internal static class PackageTargetBuilder
                 rid ?? string.Empty,
                 kind!,
                 configuredEntryPoint is null
-                    ? DefaultEntryPoint(kind!, rid, defaultEntryPoint)
+                    ? defaultEntryPoint
                     : PackageAssetDiscovery.NormalizePath(configuredEntryPoint),
                 targetFramework,
                 sdkVersion,
@@ -308,14 +308,10 @@ internal static class PackageTargetBuilder
         }
 
         var worker = workers[0];
-        var expectedEntryPoint = DefaultEntryPoint(
-            SunderPackageFormat.WorkerTargetKind,
-            worker.Rid,
-            defaultEntryPoint);
-        if (!string.Equals(worker.EntryPoint, expectedEntryPoint, StringComparison.Ordinal))
+        if (!string.Equals(worker.EntryPoint, defaultEntryPoint, StringComparison.Ordinal))
         {
             log.LogError(
-                $"A C# worker target entry point must be the official managed module '{expectedEntryPoint}'; custom worker entry-point names are not supported.");
+                $"A C# worker target entry point must be the official managed module '{defaultEntryPoint}'; custom worker entry-point names are not supported.");
         }
         if (!SunderPackageFormat.IsRuntimeIdentifier(runtimeIdentifier)
             || !string.Equals(worker.Rid, runtimeIdentifier, StringComparison.Ordinal))
@@ -364,12 +360,6 @@ internal static class PackageTargetBuilder
         }
     }
 
-    private static string DefaultEntryPoint(string kind, string? rid, string managedEntryPoint)
-    {
-        if (kind != SunderPackageFormat.WorkerTargetKind) return managedEntryPoint;
-        return managedEntryPoint;
-    }
-
     private static SunderPackageTargetManifest Create(
         string role,
         string rid,
@@ -385,6 +375,8 @@ internal static class PackageTargetBuilder
         if (kind == SunderPackageFormat.WorkerTargetKind)
         {
             requiredCapabilities.Add(SunderPackageFormat.ExecutionRuntimeV1Capability);
+            // Older Hosts advertise an empty Worker framework list, a wildcard in Registry plans.
+            requiredCapabilities.Add(SunderPackageFormat.WorkerFrameworkSelectionV1Capability);
         }
         if (kind == SunderPackageFormat.AvaloniaTargetKind) requiredCapabilities.Add("app-bridge.v1");
         if (kind == SunderPackageFormat.WebTargetKind) requiredCapabilities.Add("web-bridge.v1");

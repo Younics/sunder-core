@@ -41,7 +41,8 @@ internal static class PackageDeclarationLabels
     private static readonly HashSet<string> Infrastructure = new(StringComparer.Ordinal)
     {
         "core.v1", "packaging.v1", "contributions.v1", "app-bridge.v1", "web-bridge.v1", "rpc.v1", "rpc.call-ownership.v1", "rpc.extended-deadline.v1",
-        "worker-protocol.v2", "execution-runtime.v1", "runtime-generations.v1", "theming.v1", "view-navigation-preparation.v1", "app-state-updates.v1", "storage.key-migration.v1",
+        "worker-protocol.v2", "execution-runtime.v1", "worker-framework-selection.v1", "runtime-generations.v1",
+        "theming.v1", "view-navigation-preparation.v1", "app-state-updates.v1", "storage.key-migration.v1",
     };
 
     internal static Description Feature(string id) => Known.GetValueOrDefault(id)

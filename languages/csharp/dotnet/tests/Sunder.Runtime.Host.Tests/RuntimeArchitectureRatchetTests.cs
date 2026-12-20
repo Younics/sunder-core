@@ -53,6 +53,7 @@ public sealed class RuntimeArchitectureRatchetTests
             .Where(static field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
             .Select(static field => (string)field.GetRawConstantValue()!)
             .Append(SunderPackageFormat.ExecutionRuntimeV1Capability)
+            .Append("worker-framework-selection.v1")
             .Append(SunderWorkerProtocol.V2Capability)
             .Order(StringComparer.Ordinal)
             .ToArray();
