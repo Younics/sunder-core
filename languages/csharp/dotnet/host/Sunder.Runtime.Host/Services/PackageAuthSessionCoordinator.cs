@@ -1,5 +1,4 @@
 using Sunder.Runtime.Contracts;
-using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Callbacks;
 using static Sunder.Runtime.Host.Services.PackageProtocolMapper;
 using ProtocolCallbackState = Sunder.Runtime.Contracts.PackageCallbackSessionState;
@@ -9,25 +8,45 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed class PackageAuthSessionCoordinator(
     PackageSessionState sessionState,
     PackageCallbackSessionCoordinator callbacks,
-    Action<string, PackageActivationIdentity, PackageFailureOrigin, Exception, string> handlePackageFault)
+    Func<string, PackageActivationIdentity, long, Exception, string, bool> tryHandleAuthFault)
 {
-    public async Task<PackageAuthStatusResponse?> GetPackageAuthStatusAsync(
+    public Task<PackageAuthStatusResponse?> GetPackageAuthStatusAsync(
         PackageSessionLease lease,
         string packageId,
         CancellationToken cancellationToken = default)
+        => RunAuthOperationAsync(lease, packageId, disconnect: false, cancellationToken);
+
+    public Task<PackageAuthStatusResponse?> DisconnectPackageAsync(
+        PackageSessionLease lease,
+        string packageId,
+        CancellationToken cancellationToken = default)
+        => RunAuthOperationAsync(lease, packageId, disconnect: true, cancellationToken);
+
+    private async Task<PackageAuthStatusResponse?> RunAuthOperationAsync(
+        PackageSessionLease lease,
+        string packageId,
+        bool disconnect,
+        CancellationToken cancellationToken)
     {
         var loadedPackage = sessionState.GetLoadedPackage(lease, packageId);
         if (loadedPackage?.AuthHandler is null) return null;
+        lease.ThrowIfRetired();
         var activationIdentity = lease.GetPackageActivationIdentity(loadedPackage);
         using var linked = lease.CreateLinkedCancellation(cancellationToken);
         try
         {
-            return ToProtocolAuthStatus(await loadedPackage.AuthHandler.GetStatusAsync(linked.Token));
+            var status = disconnect
+                ? await loadedPackage.AuthHandler.DisconnectAsync(linked.Token)
+                : await loadedPackage.AuthHandler.GetStatusAsync(linked.Token);
+            lease.ThrowIfRetired();
+            return ToProtocolAuthStatus(status);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception exception)
         {
-            handlePackageFault(packageId, activationIdentity, PackageFailureOrigin.RuntimeAuthentication, exception, "read package auth status");
+            var action = disconnect ? "disconnect package authorization" : "read package auth status";
+            if (!tryHandleAuthFault(packageId, activationIdentity, lease.Generation, exception, action))
+                lease.ThrowIfRetired();
             return new PackageAuthStatusResponse(
                 packageId,
                 Sunder.Runtime.Contracts.PackageAuthStatusKind.Failed,
@@ -87,30 +106,4 @@ internal sealed class PackageAuthSessionCoordinator(
         IReadOnlyDictionary<string, string?> queryValues,
         CancellationToken cancellationToken = default)
         => callbacks.CompleteAsync(lease, authSessionId, queryValues, cancellationToken);
-
-    public async Task<PackageAuthStatusResponse?> DisconnectPackageAsync(
-        PackageSessionLease lease,
-        string packageId,
-        CancellationToken cancellationToken = default)
-    {
-        var loadedPackage = sessionState.GetLoadedPackage(lease, packageId);
-        if (loadedPackage?.AuthHandler is null) return null;
-        var activationIdentity = lease.GetPackageActivationIdentity(loadedPackage);
-        using var linked = lease.CreateLinkedCancellation(cancellationToken);
-        try
-        {
-            return ToProtocolAuthStatus(await loadedPackage.AuthHandler.DisconnectAsync(linked.Token));
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception exception)
-        {
-            handlePackageFault(packageId, activationIdentity, PackageFailureOrigin.RuntimeAuthentication, exception, "disconnect package authorization");
-            return new PackageAuthStatusResponse(
-                packageId,
-                Sunder.Runtime.Contracts.PackageAuthStatusKind.Failed,
-                exception.Message,
-                CanAuthorize: false,
-                CanDisconnect: false);
-        }
-    }
 }

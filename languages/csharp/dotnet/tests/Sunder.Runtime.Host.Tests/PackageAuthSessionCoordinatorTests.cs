@@ -91,8 +91,10 @@ public sealed class PackageAuthSessionCoordinatorTests
         await state.ClearActiveSessionAsync();
     }
 
-    [Fact]
-    public async Task GetPackageAuthStatusAsync_GenerationAdvanceCancelsSiblingOldCallBeforeFreshRetry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetPackageAuthStatusAsync_GenerationAdvanceCancelsSiblingOldCallBeforeFreshRetry(bool lateFailure)
     {
         var firstAuthHandler = new TestPackageAuthHandler(
             "first.package",
@@ -101,6 +103,7 @@ public sealed class PackageAuthSessionCoordinatorTests
         var secondAuthHandler = new TestPackageAuthHandler(
             "second.package",
             blockStatus: true,
+            ignoreStatusCancellation: lateFailure,
             statusFailure: new InvalidOperationException("Second auth status failed."));
         var owner = new RuntimeSessionOwner(
             NullLogger<RuntimeSessionOwner>.Instance,
@@ -134,16 +137,25 @@ public sealed class PackageAuthSessionCoordinatorTests
             Assert.Equal(initialGeneration, secondLease.Generation);
             Assert.True(secondLease.GenerationRetirementToken.IsCancellationRequested);
 
-            secondAuthHandler.ReleaseStatus();
+            // Test both linked cancellation and a provider failure that wins the
+            // race with delivery of the asynchronous cancellation callbacks.
+            if (lateFailure) secondAuthHandler.ReleaseStatus();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 secondStatusTask.WaitAsync(TimeSpan.FromSeconds(5)));
+            secondAuthHandler.ReleaseStatus();
 
             Assert.Equal(initialGeneration + 1, owner.Generation);
             Assert.True(owner.State.GetSessionPackage("second.package")!.IsEnabled);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                owner.Auth.DisconnectPackageAsync(secondLease, "second.package"));
+            Assert.Equal(0, secondAuthHandler.DisconnectCount);
             PackageAuthStatusResponse? secondStatus;
             using (var freshLease = owner.State.AcquireLease())
             {
                 Assert.Equal(initialGeneration + 1, freshLease.Generation);
+                var disconnected = await owner.Auth.DisconnectPackageAsync(freshLease, "second.package");
+                Assert.Equal(Sunder.Runtime.Contracts.PackageAuthStatusKind.NotConnected, disconnected?.Status);
+                Assert.Equal(1, secondAuthHandler.DisconnectCount);
                 secondStatus = await owner.Auth.GetPackageAuthStatusAsync(
                     freshLease,
                     "second.package");
@@ -186,17 +198,19 @@ public sealed class PackageAuthSessionCoordinatorTests
         var coordinator = new PackageAuthSessionCoordinator(
             owner.State,
             owner.Callbacks,
-            (packageId, activationIdentity, origin, exception, action) =>
+            (packageId, activationIdentity, generation, exception, action) =>
             {
                 Assert.Same(staleLease.Identity, activationIdentity.SessionIdentity);
                 Assert.Equal(stalePackage.RuntimeActivationId, activationIdentity.RuntimeActivationId);
+                Assert.Equal(staleLease.Generation, generation);
                 applyStaleReport = () => owner.State.HandlePackageFault(
                     packageId,
                     activationIdentity,
                     owner.State.Generation,
-                    origin,
+                    PackageFailureOrigin.RuntimeAuthentication,
                     exception,
                     action);
+                return true;
             });
 
         try
@@ -414,6 +428,7 @@ public sealed class PackageAuthSessionCoordinatorTests
         bool blockStart = false,
         bool blockCompletion = false,
         bool blockStatus = false,
+        bool ignoreStatusCancellation = false,
         Exception? statusFailure = null) : IPackageAuthHandler
     {
         private bool _connected;
@@ -431,6 +446,8 @@ public sealed class PackageAuthSessionCoordinatorTests
         public int StartCount => Volatile.Read(ref _startCount);
 
         public int CompletionCount => Volatile.Read(ref _completionCount);
+
+        public int DisconnectCount { get; private set; }
 
         public Task StartEntered => _startEntered.Task;
 
@@ -458,7 +475,7 @@ public sealed class PackageAuthSessionCoordinatorTests
             _statusEntered.TrySetResult();
             if (blockStatus)
             {
-                await _releaseStatus.Task.WaitAsync(cancellationToken);
+                await _releaseStatus.Task.WaitAsync(ignoreStatusCancellation ? CancellationToken.None : cancellationToken);
             }
 
             if (statusFailure is not null)
@@ -545,6 +562,7 @@ public sealed class PackageAuthSessionCoordinatorTests
 
         public Task<PackageAuthStatus> DisconnectAsync(CancellationToken cancellationToken = default)
         {
+            DisconnectCount++;
             _connected = false;
             return Task.FromResult(new PackageAuthStatus(
                     packageId,

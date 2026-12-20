@@ -78,8 +78,9 @@ internal sealed class RuntimeSessionOwner
         Auth = new PackageAuthSessionCoordinator(
             State,
             Callbacks,
-            (packageId, activationIdentity, origin, exception, action) =>
-                HandlePackageFault(packageId, activationIdentity, origin, exception, action));
+            (packageId, activationIdentity, generation, exception, action) =>
+                HandlePackageFault(packageId, activationIdentity, PackageFailureOrigin.RuntimeAuthentication,
+                    exception, action, operationGeneration: generation));
         hostLifetime?.ApplicationStopping.Register(MarkShuttingDown);
     }
 
@@ -416,7 +417,8 @@ internal sealed class RuntimeSessionOwner
         PackageFailureOrigin origin,
         Exception exception,
         string action,
-        string? rpcFaultCode = null)
+        string? rpcFaultCode = null,
+        long? operationGeneration = null)
     {
         PackageSessionLease sessionLease;
         try
@@ -437,7 +439,9 @@ internal sealed class RuntimeSessionOwner
                 (expectedGeneration, committed) => State.HandlePackageFault(
                     packageId,
                     activationIdentity,
-                    expectedGeneration,
+                    // Auth work belongs to the originating generation even if
+                    // the package activation survives a sibling's failure.
+                    operationGeneration ?? expectedGeneration,
                     origin,
                     exception,
                     action,

@@ -45,6 +45,13 @@ internal sealed class PackageSessionLease : IDisposable
     internal PackageActivationIdentity GetPackageActivationIdentity(ActiveLoadedPackage package)
         => new(Identity, package.RuntimeActivationId);
 
+    internal void ThrowIfRetired()
+    {
+        // CancelAsync signals the source before the linked callbacks run.
+        GenerationRetirementToken.ThrowIfCancellationRequested();
+        RetirementToken.ThrowIfCancellationRequested();
+    }
+
     // Called only by the acquiring owner before handing the lease to work.
     internal void Own(IDisposable lifetime)
     {
