@@ -380,9 +380,11 @@ self-identity bootstrap has a separate, one-time 30-second budget before content
 waiting starts. If the first PowerShell read times out after 20 seconds with no
 output on either stream, a fresh process can read the same start time once within
 the remaining budget. Owner probes run once per inspection, capped at five seconds
-and the remaining lock wait. Tests signal contention only after their own bootstrap
-completes. Unknown owners retain their locks. Test and tool processes still have
-overall deadlines. Windows qualification requires native execution.
+and the remaining lock wait. Node contention tests wait for the blocked writer to
+report the output lock and holder PID. A process marker alone can belong to an
+earlier build step. The 90-second test watchdog covers startup, building and owner
+inspection; a premature child exit fails immediately with diagnostics. Unknown
+owners retain their locks. Windows qualification requires native execution.
 
 Windows platform/process and App-output validation runs natively on both `win-x64`
 (`windows-2025`) and `win-arm64` (`windows-11-arm`), with RID-labelled jobs and

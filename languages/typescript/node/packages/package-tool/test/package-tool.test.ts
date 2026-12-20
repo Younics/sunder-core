@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, copyFile, mkdir, open, readFile, readlink, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import { targetLeafDiscoveryKey, withOutputLocks } from "../src/output";
 import {
   assertPendingAfterTurn,
   startOutputLockContender,
-  waitForProcessOutputLockAttempt,
+  outputProcesses,
 } from "./observable-barriers";
 import {
   aggregateAndPack,
@@ -1978,37 +1978,22 @@ test("separate CLI processes contend safely and recover a killed owner during an
   const helper = resolve(__dirname, "output-child.js");
   const cli = resolve(__dirname, "..", "..", "dist", "cli.js");
   const devRoot = resolve(root, "dist", "sunder-dev");
-  let child: ChildProcessWithoutNullStreams | undefined;
+  const processes = outputProcesses();
+  const dev = () => processes.start(cli, "dev", "--project", root);
   try {
     await addWebApp(root);
     const ready = resolve(root, "hold.ready");
     const release = resolve(root, "hold.release");
-    child = spawn(process.execPath, [helper, "hold", devRoot, ready, release], { stdio: ["pipe", "pipe", "pipe"] });
-    const holder = child;
-    await waitUntil(() => exists(ready), "child output lock", () => "holder did not acquire the lock");
+    const holder = processes.start(helper, "hold", devRoot, ready, release);
+    await processes.wait(() => exists(ready), "child output lock", holder);
 
-    const firstCli = spawn(process.execPath, [cli, "dev", "--project", root], { stdio: ["pipe", "pipe", "pipe"] });
-    let firstOutput = "";
-    firstCli.stdout.on("data", (chunk: Buffer) => { firstOutput += chunk.toString("utf8"); });
-    firstCli.stderr.on("data", (chunk: Buffer) => { firstOutput += chunk.toString("utf8"); });
-    await waitForProcessOutputLockAttempt(firstCli.pid, () => firstOutput);
-    assert.equal(firstCli.exitCode, null);
+    const firstCli = dev();
+    await processes.wait(() => firstCli.waitingFor(devRoot, holder.child.pid), "dev output contention", holder, firstCli);
+    assert.ok(firstCli.running(), firstCli.diagnostics());
     assert.equal(await exists(devRoot), false);
     await writeFile(release, "release\n", "utf8");
-    assert.equal(await waitForExit(holder), 0);
-    child = undefined;
-    assert.equal(await waitForExit(firstCli), 0, firstOutput);
-
-    const concurrent = [0, 1].map(() => {
-      const processChild = spawn(process.execPath, [cli, "dev", "--project", root], { stdio: ["pipe", "pipe", "pipe"] });
-      let output = "";
-      processChild.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-      processChild.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-      return { processChild, diagnostics: () => output };
-    });
-    for (const processRun of concurrent) {
-      assert.equal(await waitForExit(processRun.processChild), 0, processRun.diagnostics());
-    }
+    await Promise.all([holder.success(), firstCli.success()]);
+    await Promise.all([dev().success(), dev().success()]);
 
     const project = await prepareProject(root);
     const module = resolve(root, "contention-worker.cjs");
@@ -2020,43 +2005,23 @@ test("separate CLI processes contend safely and recover a killed owner during an
       workerNoticePath: workerNoticePath(root),
       discoveryRoot: targetDiscoveryRoot(project),
     });
-    const packageRuns = [0, 1].map(() => {
-      const processChild = spawn(
-        process.execPath,
-        [cli, "package", "--project", root, "--leaf", leaf, "--discovery-root", targetDiscoveryRoot(project)],
-        { stdio: ["pipe", "pipe", "pipe"] },
-      );
-      let output = "";
-      processChild.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-      processChild.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-      return { processChild, diagnostics: () => output };
-    });
-    for (const processRun of packageRuns) {
-      assert.equal(await waitForExit(processRun.processChild), 0, processRun.diagnostics());
-    }
+    const pack = () => processes.start(cli, "package", "--project", root, "--leaf", leaf, "--discovery-root", targetDiscoveryRoot(project));
+    await Promise.all([pack().success(), pack().success()]);
     assert.ok(zipEntryNames(await readFile(resolve(root, "dist", "test.node.package.1.0.0.sunderpkg"))).includes("manifest/sunder-package.json"));
 
     const priorManifest = await readFile(resolve(devRoot, "manifest", "sunder-package.json"));
     const crashReady = resolve(root, "crash.ready");
-    child = spawn(process.execPath, [helper, "crash-swap", devRoot, crashReady], { stdio: ["pipe", "pipe", "pipe"] });
-    const crashing = child;
-    await waitUntil(() => exists(crashReady), "crashing output transaction", () => "child did not reach the backed-up phase");
+    const crashing = processes.start(helper, "crash-swap", devRoot, crashReady);
+    await processes.wait(() => exists(crashReady), "crashing output transaction", crashing);
     assert.equal(await exists(devRoot), false);
-    assert.equal(crashing.kill("SIGKILL"), true);
-    await waitForExit(crashing);
-    child = undefined;
-
-    const recovery = spawn(process.execPath, [helper, "recover", devRoot], { stdio: ["pipe", "pipe", "pipe"] });
-    let recoveryOutput = "";
-    recovery.stdout.on("data", (chunk: Buffer) => { recoveryOutput += chunk.toString("utf8"); });
-    recovery.stderr.on("data", (chunk: Buffer) => { recoveryOutput += chunk.toString("utf8"); });
-    assert.equal(await waitForExit(recovery), 0, recoveryOutput);
+    await crashing.kill();
+    await processes.start(helper, "recover", devRoot).success();
     assert.deepEqual(await readFile(resolve(devRoot, "manifest", "sunder-package.json")), priorManifest);
     assert.equal(await exists(resolve(devRoot, "replacement.txt")), false);
     const outputEntries = await readdir(resolve(root, "dist"));
     assert.equal(outputEntries.some((name) => name.includes(".stage-") || name.includes(".backup-") || name.endsWith(".sunder-output-transaction.json")), false);
   } finally {
-    child?.kill("SIGKILL");
+    await processes.close();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -2275,44 +2240,39 @@ test("live suspended lock owners are retained and two dead-owner reclaimers seri
   const outputPath = resolve(root, "shared-output");
   const lockPath = `${outputPath}.sunder-output.lock`;
   const helper = resolve(__dirname, "output-child.js");
-  const children: ChildProcessWithoutNullStreams[] = [];
+  const processes = outputProcesses();
   const crashedProcessMarkers: string[] = [];
   try {
     await mkdir(root, { recursive: true });
     const ownerReady = resolve(root, "owner.ready");
     const ownerRelease = resolve(root, "owner.release");
-    const owner = spawn(process.execPath, [helper, "hold", outputPath, ownerReady, ownerRelease], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(owner);
-    await waitUntil(() => exists(ownerReady), "live lock owner", () => "owner did not acquire the lock");
+    const owner = processes.start(helper, "hold", outputPath, ownerReady, ownerRelease);
+    await processes.wait(() => exists(ownerReady), "live lock owner", owner);
     const liveOwner = JSON.parse(await readFile(resolve(lockPath, "owner.json"), "utf8")) as { readonly processMarkerPath: string };
-    if (process.platform !== "win32") assert.equal(owner.kill("SIGSTOP"), true);
+    if (process.platform !== "win32") assert.equal(owner.child.kill("SIGSTOP"), true);
     const oldHeartbeat = new Date(Date.now() - 10 * 60_000);
     await utimes(resolve(lockPath, "owner.json"), oldHeartbeat, oldHeartbeat);
 
     const waiterReady = resolve(root, "waiter.ready");
     const waiterRelease = resolve(root, "waiter.release");
-    const waiterAttempting = resolve(root, "waiter.attempting");
-    const waiter = spawn(process.execPath, [helper, "hold", outputPath, waiterReady, waiterRelease, waiterAttempting], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(waiter);
-    await waitUntil(() => exists(waiterAttempting), "waiter output-lock attempt", () => "waiter did not announce lock acquisition");
+    const waiter = processes.start(helper, "hold", outputPath, waiterReady, waiterRelease);
+    await processes.wait(() => waiter.waitingFor(outputPath, owner.child.pid), "waiter output-lock attempt", waiter, owner);
     assert.equal(await exists(waiterReady), false, "A stale heartbeat must not override a live same-host PID.");
-    if (process.platform !== "win32") assert.equal(owner.kill("SIGCONT"), true);
+    if (process.platform !== "win32") assert.equal(owner.child.kill("SIGCONT"), true);
     await writeFile(ownerRelease, "release\n", "utf8");
-    assert.equal(await waitForExit(owner), 0);
-    await waitUntil(async () => !await exists(liveOwner.processMarkerPath), "normal process marker cleanup", () => "released owner marker was retained");
-    await waitUntil(() => exists(waiterReady), "waiter after live owner release", () => "waiter did not acquire the released lock");
+    await owner.success();
+    assert.equal(await exists(liveOwner.processMarkerPath), false, "released owner marker was retained");
+    await processes.wait(() => exists(waiterReady), "waiter after live owner release", waiter);
     await writeFile(waiterRelease, "release\n", "utf8");
-    assert.equal(await waitForExit(waiter), 0);
+    await waiter.success();
 
     const deadReady = resolve(root, "dead.ready");
     const deadRelease = resolve(root, "dead.release");
-    const deadOwner = spawn(process.execPath, [helper, "hold", outputPath, deadReady, deadRelease], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(deadOwner);
-    await waitUntil(() => exists(deadReady), "owner to kill", () => "dead-owner fixture did not acquire the lock");
+    const deadOwner = processes.start(helper, "hold", outputPath, deadReady, deadRelease);
+    await processes.wait(() => exists(deadReady), "owner to kill", deadOwner);
     const deadOwnerMetadata = JSON.parse(await readFile(resolve(lockPath, "owner.json"), "utf8")) as { readonly processMarkerPath: string };
     crashedProcessMarkers.push(deadOwnerMetadata.processMarkerPath);
-    assert.equal(deadOwner.kill("SIGKILL"), true);
-    await waitForExit(deadOwner);
+    await deadOwner.kill();
     assert.equal(await exists(deadOwnerMetadata.processMarkerPath), true, "A crashed owner must retain its locality proof.");
     crashedProcessMarkers.push(await writeLockOwner(`${lockPath}.transition`, {
       pid: 2_147_483_647,
@@ -2323,36 +2283,24 @@ test("live suspended lock owners are retained and two dead-owner reclaimers seri
     const reclaimerRuns = ["first", "second"].map((name) => {
       const ready = resolve(root, `${name}.ready`);
       const release = resolve(root, `${name}.release`);
-      const attempting = resolve(root, `${name}.attempting`);
-      const child = spawn(process.execPath, [helper, "hold", outputPath, ready, release, attempting], { stdio: ["pipe", "pipe", "pipe"] });
-      children.push(child);
-      return { child, ready, release, attempting };
+      const run = processes.start(helper, "hold", outputPath, ready, release);
+      return { run, ready, release };
     });
-    await Promise.all(reclaimerRuns.map((run) => waitUntil(
-      () => exists(run.attempting),
-      "stale-lock reclaimer attempt",
-      () => `pid=${run.child.pid ?? "missing"}`,
-    )));
-    await waitUntil(
+    await processes.wait(
       async () => await exists(reclaimerRuns[0]!.ready) || await exists(reclaimerRuns[1]!.ready),
       "first stale-lock reclaimer",
-      () => "neither reclaimer acquired the stale lock",
+      ...reclaimerRuns.map(item => item.run),
     );
-    const acquired = await Promise.all(reclaimerRuns.map((run) => exists(run.ready)));
-    const firstIndex = acquired[0] ? 0 : 1;
-    const secondIndex = firstIndex === 0 ? 1 : 0;
-    const secondReady = waitUntil(
-      () => exists(reclaimerRuns[secondIndex]!.ready),
-      "second reclaimer after serialized release",
-      () => "second reclaimer did not acquire after the first released",
-    );
-    await assertPendingAfterTurn(secondReady, () => "Both stale-lock reclaimers acquired before the first release.");
-    assert.equal(acquired.filter(Boolean).length, 1, "Exactly one stale-lock reclaimer may own the main lock.");
-    await writeFile(reclaimerRuns[firstIndex]!.release, "release\n", "utf8");
-    assert.equal(await waitForExit(reclaimerRuns[firstIndex]!.child), 0);
-    await secondReady;
-    await writeFile(reclaimerRuns[secondIndex]!.release, "release\n", "utf8");
-    assert.equal(await waitForExit(reclaimerRuns[secondIndex]!.child), 0);
+    const firstIndex = await exists(reclaimerRuns[0]!.ready) ? 0 : 1;
+    const first = reclaimerRuns[firstIndex]!;
+    const second = reclaimerRuns[1 - firstIndex]!;
+    await processes.wait(() => second.run.waitingFor(outputPath, first.run.child.pid), "second reclaimer contention", first.run, second.run);
+    assert.equal(await exists(second.ready), false, "Exactly one stale-lock reclaimer may own the main lock.");
+    await writeFile(first.release, "release\n", "utf8");
+    await first.run.success();
+    await processes.wait(() => exists(second.ready), "second reclaimer after serialized release", second.run);
+    await writeFile(second.release, "release\n", "utf8");
+    await second.run.success();
     assert.equal(await exists(lockPath), false);
     assert.equal(await exists(`${lockPath}.transition`), false);
     assert.equal(
@@ -2360,12 +2308,7 @@ test("live suspended lock owners are retained and two dead-owner reclaimers seri
       1,
     );
   } finally {
-    for (const child of children) {
-      if (child.exitCode === null) {
-        if (process.platform !== "win32") child.kill("SIGCONT");
-        child.kill("SIGKILL");
-      }
-    }
+    await processes.close();
     await rm(root, { recursive: true, force: true });
     await Promise.all(crashedProcessMarkers.map((path) => rm(path, { force: true })));
   }
@@ -2653,22 +2596,6 @@ async function addReactDependencies(root: string): Promise<void> {
   await writeFile(resolve(fixtureRoot, "legal", "NOTICE.txt"), "nested fixture notice\n", "utf8");
 }
 
-async function waitUntil(
-  condition: () => Promise<boolean>,
-  label: string,
-  diagnostics: () => string,
-): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (!await condition()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}.\n${diagnostics()}`);
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 25));
-  }
-}
-
-async function delay(milliseconds: number): Promise<void> {
-  await new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
-}
-
 function targetDiscoveryRoot(project: PreparedProject): string {
   return resolve(project.outputRoot, "targets");
 }
@@ -2735,17 +2662,6 @@ async function writeLockOwner(
     acquiredAt: new Date().toISOString(),
   }, null, 2)}\n`, "utf8");
   return processMarkerPath;
-}
-
-async function waitForExit(child: ChildProcessWithoutNullStreams): Promise<number | null> {
-  if (child.exitCode !== null) return child.exitCode;
-  return await new Promise<number | null>((resolvePromise, reject) => {
-    const timer = setTimeout(() => reject(new Error("Watch process did not exit.")), 120_000);
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      resolvePromise(code);
-    });
-  });
 }
 
 function zipEntryNames(archive: Buffer): string[] {
