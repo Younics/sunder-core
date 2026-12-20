@@ -9,7 +9,9 @@ namespace Sunder.App.Tests;
 public sealed class HeadlessTestApplication : Application
 {
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<HeadlessTestApplication>()
-        .UseSkia().UseHeadless(new() { UseHeadlessDrawing = false });
+        .WithInterFont()
+        .UseSkia()
+        .UseHeadless(new() { UseHeadlessDrawing = false });
 
     public override void Initialize()
     {
