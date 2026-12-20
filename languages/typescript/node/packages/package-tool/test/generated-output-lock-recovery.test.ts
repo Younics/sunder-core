@@ -120,7 +120,12 @@ test("briefly held handles during publication retry only the blocked rename and 
   let guardAttempts = 0, backupAttempts = 0, builds = 0;
   let blocked = false;
   t.mock.method(fs, "rename", async (from: string, to: string) => {
-    if (to === guard && ++guardAttempts === 1) throw Object.assign(Error("closing guard"), { code: "EACCES" });
+    if (to === guard && ++guardAttempts === 1) {
+      // The denied rename can be delivered after a synchronous compiler pass.
+      // No retry has run yet, and the lock deadline is still far in the future.
+      await new Promise(done => setTimeout(done, 1_100));
+      throw Object.assign(Error("closing guard"), { code: "EACCES" });
+    }
     if (from === output && (++backupAttempts === 1 || blocked)) throw Object.assign(Error("open bundle"), { code: "EPERM" });
     return move(from, to);
   });
@@ -141,6 +146,37 @@ test("briefly held handles during publication retry only the blocked rename and 
     assert.equal(builds, 2);
     assert.equal(await readFile(resolve(output, "worker.cjs"), "utf8"), "new");
     assert.deepEqual(await readdir(root), ["sunder-dev"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("local publishers wait for the same guard transition without racing its rename", { timeout: 60_000 }, async t => {
+  const root = await mkdtemp(resolve(tmpdir(), "sunder-local-transition-"));
+  const output = resolve(root, "output");
+  const guard = `${output}.sunder-output.lock.transition`;
+  const fs = require("node:fs/promises") as typeof import("node:fs/promises");
+  const move = fs.rename;
+  let publishing = false, checked = false;
+  t.mock.method(fs, "rename", async (from: string, to: string) => {
+    if (to === guard && publishing) throw new Error("concurrent guard publication");
+    if (to === guard && !checked) {
+      publishing = true;
+      try {
+        await withOutputLocks([resolve(root, "other")], async () => undefined);
+        await assert.rejects(withOutputLocks([output], async () => assert.fail("entered pending transition"), 150),
+          /Timed out after 150 ms waiting for generated output lock/);
+        checked = true;
+      } finally {
+        publishing = false;
+      }
+    }
+    return move(from, to);
+  });
+  try {
+    await withOutputLocks([output], async () => assert.ok(checked));
+    await withOutputLocks([output], async () => undefined);
+    assert.deepEqual(await readdir(root), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

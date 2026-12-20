@@ -302,7 +302,7 @@ async function acquireOutputLock(key: string, deadline: number, waitMilliseconds
     throwIfLockTimedOut(deadline, waitMilliseconds, lockPath, waitReason);
     let acquired: OwnedDirectory | undefined;
     let quarantinePath: string | undefined;
-    const transition = await acquireTransitionGuard(lockPath, deadline, waitMilliseconds);
+    const finishTransition = await beginTransition(lockPath, deadline, waitMilliseconds);
     try {
       const lockEntry = await tryLstat(lockPath);
       if (lockEntry === undefined) {
@@ -335,7 +335,7 @@ async function acquireOutputLock(key: string, deadline: number, waitMilliseconds
         }
       }
     } finally {
-      await releaseTransitionGuard(transition, deadline, waitMilliseconds);
+      await finishTransition();
     }
     if (quarantinePath !== undefined) {
       await rm(quarantinePath, { recursive: true, force: true }).catch(() => undefined);
@@ -351,7 +351,7 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
   while (true) {
     let quarantinePath: string | undefined;
     let ownerUnreadable = false;
-    const transition = await acquireTransitionGuard(lock.path, deadline, waitMilliseconds);
+    const finishTransition = await beginTransition(lock.path, deadline, waitMilliseconds);
     try {
       const current = await readDirectoryOwner(lock.path);
       if (current === undefined) {
@@ -382,7 +382,7 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
         if (await tryRenameDirectory(lock.path, candidateQuarantine, deadline)) quarantinePath = candidateQuarantine;
       }
     } finally {
-      await releaseTransitionGuard(transition, deadline, waitMilliseconds);
+      await finishTransition();
     }
     if (quarantinePath !== undefined) {
       await rm(quarantinePath, { recursive: true, force: true }).catch(() => undefined);
@@ -391,6 +391,34 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
     }
     throwIfLockTimedOut(deadline, waitMilliseconds, lock.path);
     await delay(25 + Math.floor(Math.random() * 75));
+  }
+}
+
+// Same-process writers share an event loop. A synchronous compiler pass can
+// delay a losing Windows rename until the winning guard has already moved.
+// Serialize just the transition; every writer still takes the filesystem lock.
+const localTransitions = new Set<string>();
+
+async function beginTransition(lockPath: string, deadline: number, waitMilliseconds: number): Promise<() => Promise<void>> {
+  const key = process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
+  while (localTransitions.has(key)) {
+    throwIfLockTimedOut(deadline, waitMilliseconds, lockPath);
+    await delay(Math.min(25, deadline - Date.now()));
+  }
+  throwIfLockTimedOut(deadline, waitMilliseconds, lockPath);
+  localTransitions.add(key);
+  try {
+    const guard = await acquireTransitionGuard(lockPath, deadline, waitMilliseconds);
+    return async () => {
+      try {
+        await releaseTransitionGuard(guard, deadline, waitMilliseconds);
+      } finally {
+        localTransitions.delete(key);
+      }
+    };
+  } catch (error) {
+    localTransitions.delete(key);
+    throw error;
   }
 }
 
@@ -574,19 +602,22 @@ async function ensureRegularDirectory(path: string, label: string): Promise<void
 }
 
 // A closing Windows handle can briefly prevent moving an output or its lock.
-// Retry that single move within the existing budget, never the build or journal.
+// Start the retry window at the first denial, capped by the original lock
+// deadline. Time spent awaiting the initial result isn't a retry.
 async function retryDeniedRename<T>(move: () => Promise<T>, deadline = Infinity): Promise<T> {
-  const started = performance.now();
-  const budget = Math.min(RENAME_RETRY_MILLISECONDS, deadline - Date.now());
+  let retryUntil: number | undefined;
   while (true) {
     try {
       return await move();
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
-      const remaining = budget - (performance.now() - started);
-      if (!["EACCES", "EPERM"].includes(code) || remaining <= 0) throw error;
+      if (!["EACCES", "EPERM"].includes(code)) throw error;
+      const now = performance.now();
+      retryUntil ??= now + Math.min(RENAME_RETRY_MILLISECONDS, deadline - Date.now());
+      const remaining = retryUntil - now;
+      if (remaining <= 0) throw error;
       await delay(Math.min(remaining, 25 + Math.floor(Math.random() * 75)));
-      if (performance.now() - started >= budget) throw error;
+      if (performance.now() >= retryUntil || Date.now() >= deadline) throw error;
     }
   }
 }
