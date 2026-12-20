@@ -15,6 +15,7 @@ public sealed class TaskShadowStagingTestCollection;
 public sealed partial class TaskShadowStagingTests
 {
     private const string MarkerFileName = ".sunder-task-set";
+    private const int InterruptedPublisherExitCode = 86;
 
     private static readonly string[] TaskFileNames =
     [
@@ -83,9 +84,10 @@ public sealed partial class TaskShadowStagingTests
         var shadowRoot = scope.CreateDirectory("shadow");
         var crashProject = WriteCrashingPublisherProject(scope, shadowRoot);
         var crash = await RunMsbuildAsync(crashProject, scope.RootPath, "Run");
-        Assert.NotEqual(0, crash.ExitCode);
+        Assert.Equal(InterruptedPublisherExitCode, crash.ExitCode);
         var abandonedStage = Path.Combine(shadowRoot, ".sunder-stage-abandoned");
-        Assert.True(Directory.Exists(abandonedStage));
+        var partialFile = Path.Combine(abandonedStage, "Sunder.Package.Build.dll");
+        Assert.Equal("truncated", await File.ReadAllTextAsync(partialFile));
         var abandonedRecovery = scope.CreateDirectory("shadow", ".sunder-recovery-abandoned");
         await File.WriteAllTextAsync(Path.Combine(abandonedRecovery, "old.dll"), "old");
         var project = WriteStagingProject(scope, source, shadowRoot, "recovered", "Recovery.proj");
@@ -94,8 +96,8 @@ public sealed partial class TaskShadowStagingTests
 
         AssertSuccess(result);
         AssertPublishedSet(Path.Combine(shadowRoot, "recovered"), source);
-        Assert.True(Directory.Exists(abandonedStage));
-        Assert.True(Directory.Exists(abandonedRecovery));
+        Assert.Equal("truncated", await File.ReadAllTextAsync(partialFile));
+        Assert.Equal("old", await File.ReadAllTextAsync(Path.Combine(abandonedRecovery, "old.dll")));
     }
 
     [Theory]
@@ -1673,7 +1675,9 @@ public sealed partial class TaskShadowStagingTests
                         var abandoned = Path.Combine(ShadowRoot, ".sunder-stage-abandoned");
                         Directory.CreateDirectory(abandoned);
                         File.WriteAllText(Path.Combine(abandoned, "Sunder.Package.Build.dll"), "truncated");
-                        Environment.FailFast("Simulated task-shadow publisher crash.");
+                        // Exit without unwinding the lock's using block. FailFast
+                        // would also send this deliberate interruption to crash collection.
+                        Environment.Exit({{InterruptedPublisherExitCode}});
                     }
                     return true;
                   ]]></Code>
