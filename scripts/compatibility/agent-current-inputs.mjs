@@ -18,15 +18,17 @@ const safePath = (path) => typeof path === "string" && !path.includes("\\") && !
 export function validateCurrentInventory(expected) {
   requireCurrent(expected?.schemaVersion === 1 && expected.packageVersion === "2.0.0" && expected.publicVersion === "1.0.0", "Unsupported current Agent inventory/version");
   const { packages, contracts } = expected;
-  requireCurrent(Array.isArray(packages) && packages.length === 15 && packages.filter((p) => p.hasApp === true).length === 12
-    && packages.every((p) => typeof p.hasApp === "boolean" && typeof p.packageApi === "boolean"), "Expected 15 current Worker packages / 12 App roles");
+  requireCurrent(Array.isArray(packages) && packages.length === 16 && packages.filter((p) => p.hasApp === true).length === 14
+    && packages.every((p) => typeof p.hasApp === "boolean" && typeof p.packageApi === "boolean"), "Expected 16 current Worker packages / 14 App roles");
   for (const field of ["key", "packageId", "projectPath"]) {
-    requireCurrent(packages.every((p) => typeof p[field] === "string" && p[field]) && new Set(packages.map((p) => p[field])).size === 15, `Duplicate/invalid current package ${field}`);
+    requireCurrent(packages.every((p) => typeof p[field] === "string" && p[field]) && new Set(packages.map((p) => p[field])).size === packages.length, `Duplicate/invalid current package ${field}`);
   }
   requireCurrent(packages.find((p) => p.key === "agent-builder").packageId === "younics.sunder.package.maker", "Package Maker must be an explicit current member");
+  for (const tool of ["browser", "shell"])
+    requireCurrent(packages.some((p) => p.key === `agent-tools-${tool}` && p.packageId === `younics.ai.agent.tools.${tool}` && p.hasApp), `Missing current ${tool} App role`);
   requireCurrent(packages.find((p) => p.key === "agent").packageId === "younics.ai.agent", "Current public owner differs");
-  requireCurrent(Array.isArray(contracts) && contracts.length === 31 && new Set(contracts.map((c) => c.contractId)).size === 31
-    && contracts.filter((c) => c.exposure === "public").length === 18 && contracts.filter((c) => c.exposure === "package").length === 13, "Expected 18 public / 13 private current contracts");
+  requireCurrent(Array.isArray(contracts) && contracts.length === 35 && new Set(contracts.map((c) => c.contractId)).size === contracts.length
+    && contracts.filter((c) => c.exposure === "public").length === 20 && contracts.filter((c) => c.exposure === "package").length === 15, "Expected 20 public / 15 private current contracts");
   requireCurrent(isDeepStrictEqual(expected.platform, { contractId: "sunder.stack.contributor", authorityKind: "platform", authorityId: "sunder.core", version: "2.0.0" }), "Current platform authority differs");
   for (const contract of contracts) {
     const owner = packages.find((p) => p.packageId === contract.packageId);
@@ -37,7 +39,7 @@ export function validateCurrentInventory(expected) {
     exactSet(contract.methods, [...new Set(contract.methods)], "current methods");
     exactSet(contract.streams, contract.methods.filter((m) => contract.streams.includes(m)), "current streams");
   }
-  requireCurrent(packages.reduce((count, p) => count + Object.keys(p.providers).length, 0) === 64, "Expected 64 current providers");
+  requireCurrent(packages.reduce((count, p) => count + Object.keys(p.providers).length, 0) === 73, "Expected 73 current providers");
   for (const p of packages) {
     const parts = p.projectPath.split("/");
     requireCurrent(safePath(p.projectPath) && parts.length === 3 && parts[0] === "src" && parts[2] === parts[1] + ".csproj", "Expected canonical root project topology");
