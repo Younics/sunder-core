@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sunder.App.Services;
 using Sunder.Package.Format;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
 using Sunder.Registry.Contracts;
 
@@ -242,7 +243,7 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
 
         if (sessionPackage is { IsEnabled: false, Readiness: PackageReadinessState.Failed, FailureOrigin: PackageFailureOrigin.RuntimeActivation }
             && sessionPackage.Version == installedPackage.Version && installedPackage is { IsEnabled: true, PolicyErrorCode: null }
-            && installedPackage.ExecutionRuntimeBindings.Any(RuntimeManagementUi.IsRetiredDotNetWorker))
+            && installedPackage.ExecutionRuntimeBindings.Any(PackageRuntimeGuidance.IsRetiredDotNetWorker))
         {
             return $"This package needs a .NET {SunderToolchainPolicy.DotNetRuntimeMajor} release. You can leave it installed until an update is available.";
         }

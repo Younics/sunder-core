@@ -149,12 +149,14 @@ internal static class CliRenderers
         bool capabilitiesApproved,
         string? completionMessage)
     {
+        var unknownIncrement = preflight.HasUnknownIncrementalSize;
+        var unknownReuse = preflight.HasUnknownReusedSize;
         output.Info("Package change preflight:");
         output.Line($"  package downloads: {Bytes(preflight.PackageDownloadBytes)}");
-        output.Line($"  shared runtime downloads (full): {Bytes(preflight.FullRuntimeDownloadBytes)}");
-        output.Line($"  shared runtime downloads (incremental on this Runtime): {Bytes(preflight.IncrementalRuntimeDownloadBytes)}");
-        output.Line($"  shared runtime bytes already installed and healthy: {Bytes(preflight.ReusedRuntimeBytes)}");
-        output.Line($"  total incremental download: {Bytes(preflight.IncrementalDownloadBytes)}");
+        output.Line($"  shared runtime downloads (full): {DisplayBytes(unknownIncrement || unknownReuse ? null : preflight.FullRuntimeDownloadBytes)}");
+        output.Line($"  shared runtime downloads (incremental on this Runtime): {DisplayBytes(unknownIncrement ? null : preflight.IncrementalRuntimeDownloadBytes)}");
+        output.Line($"  shared runtime bytes already installed and healthy: {DisplayBytes(unknownReuse ? null : preflight.ReusedRuntimeBytes)}");
+        output.Line($"  total incremental download: {DisplayBytes(unknownIncrement ? null : preflight.IncrementalDownloadBytes)}");
 
         if (preflight.PlanExpectations.Count > 0)
         {
@@ -208,11 +210,16 @@ internal static class CliRenderers
         foreach (var error in preflight.Errors) output.Error(error, "runtime.registry.conflict");
         CapabilityConsents(output, preflight.RequiredCapabilityConsents, capabilitiesApproved);
 
-        if (!preflight.Success || preflight.HasConflicts)
+        if (!preflight.Success)
         {
+            RuntimePrerequisites(output, preflight.RuntimePrerequisites);
             return CliExitCodes.Conflict;
         }
-        if (!string.IsNullOrWhiteSpace(completionMessage)) output.Info(completionMessage);
+        if (!string.IsNullOrWhiteSpace(completionMessage))
+        {
+            if (preflight.RuntimePrerequisites is { Satisfied: false } missing) RuntimePrerequisites(output, missing);
+            else output.Info(completionMessage);
+        }
         return CliExitCodes.Success;
     }
 
@@ -396,10 +403,9 @@ internal static class CliRenderers
     private static void RuntimePrerequisites(CliOutput output, RuntimePackageRuntimePrerequisitePlan? plan)
     {
         if (plan is null || plan.Satisfied) return;
-        output.Info("Install the required runtime first in Settings > Runtimes, then re-preview and retry the package operation.");
+        output.Info("Install the required runtime first in Settings > Package Runtimes or with the CLI, then preview the package change again.");
         foreach (var requirement in plan.Requirements.Where(item => !item.Satisfied).Select(item => item.Requirement).Distinct())
             output.Line($"  sunder runtime install {requirement.RuntimeId} \"{requirement.VersionRange}\" {requirement.ModuleAbi} --yes");
-        output.Info("Use your configured Registry; the upload or prerequisite preview is not package-install consent.");
     }
 
     private static string Bytes(long value)

@@ -204,6 +204,42 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.Equal("Supported", executionRuntime.GetProperty("support").GetProperty("state").GetString());
         Assert.False(executionRuntime.GetProperty("actions").GetProperty("repairRequired").GetBoolean());
         Assert.False(executionRuntime.GetProperty("actions").GetProperty("rebindRequired").GetBoolean());
+        Assert.False(executionRuntime.GetProperty("actions").GetProperty("updateRecommended").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Package_status_recommends_a_package_update_for_a_healthy_retired_worker()
+    {
+        var current = Binding();
+        var binding = current with
+        {
+            Requirement = current.Requirement with { VersionRange = ">=10.0.0 <11.0.0" },
+            Runtime = current.Runtime with { VendorVersion = "10.0.12" },
+        };
+        var summary = RuntimeSummary(binding);
+        var package = Installed("demo", binding) with
+        {
+            Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
+                "https://registry.test/", "demo", RequestedVersion: "1.2.3"),
+        };
+        var runtime = new FakeRuntimeClient
+        {
+            Installed = _ => Task.FromResult<IReadOnlyList<InstalledPackageDescriptor>>([package]),
+            ExecutionRuntimes = _ => Task.FromResult<IReadOnlyList<InstalledExecutionRuntimeSummary>>([
+                summary with { Support = summary.Support with { SupportLine = "10.0" } },
+            ]),
+        };
+
+        var json = await CliTestHost.RunAsync(["package", "status", "demo", "--json"], runtime);
+
+        Assert.Equal(CliExitCodes.Success, json.ExitCode);
+        using var document = JsonDocument.Parse(json.Output);
+        var actions = Assert.Single(document.RootElement.GetProperty("data").GetProperty("executionRuntimes").EnumerateArray())
+            .GetProperty("actions");
+        Assert.True(actions.GetProperty("updateRecommended").GetBoolean());
+        Assert.Contains("Update this package to a release built for .NET 11", actions.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.False(actions.GetProperty("rebindRequired").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, actions.GetProperty("rebindApplyCommand").ValueKind);
     }
 
     [Fact]

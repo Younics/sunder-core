@@ -114,7 +114,8 @@ sunder runtime update
 sunder runtime gc
 ```
 
-`install` previews and confirms acquisition from Host-configured official sources;
+`install` previews acquisition from Host-configured official sources. Repeat it
+with `--yes` to install and retain the runtime until you remove it.
 `ensure` explicitly resolves/acquires a compatible current-RID runtime. Neither uses
 Registry runtime distribution. Installed roots are retained until safe removal.
 Exact `info`, `verify`, `repair` and `remove` use the identity reported by `list`:
@@ -152,12 +153,21 @@ sunder package list
 sunder package status younics.ai.agent
 ```
 
-Install from the Registry. A tag install defaults to `latest`; an exact version and a tag are mutually exclusive:
+Registry installs and updates require exactly one of `--dry-run` (preview) or
+`--yes` (apply). Review the preview before applying. If a required runtime is
+missing, [install it first](PACKAGE-RUNTIMES.md#upgrading-to-sunder-13) and repeat
+the preview. An install defaults to the `latest` tag:
 
 ```powershell
-sunder package install younics.ai.agent
-sunder package install younics.ai.agent --tag beta
-sunder package install younics.ai.agent --version 2.4.0
+sunder package install younics.ai.agent --dry-run
+sunder package install younics.ai.agent --yes
+```
+
+To select a different tag or pin an exact version, use one of these alternatives:
+
+```powershell
+sunder package install younics.ai.agent --tag beta --dry-run
+sunder package install younics.ai.agent --version 2.4.0 --dry-run
 ```
 
 The CLI sends the user's exact/tag selection to Runtime rather than resolving installable artifacts itself. Runtime adds its bounded Manifest V1 and Worker V2 compatibility profile, including the complete supported Worker capability set and current exact RID, to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
@@ -174,11 +184,17 @@ Local archives are validated and streamed into Runtime-owned temporary storage; 
 Update one managed package or all eligible managed packages:
 
 ```powershell
-sunder package update younics.ai.agent
-sunder package update --all
-sunder package update --all --include-prerelease
-sunder package update --all --registry-origin https://hub.sunderapp.io/
+sunder package update younics.ai.agent --dry-run
+sunder package update --all --dry-run
+sunder package update --all --yes
+sunder package update --all --include-prerelease --dry-run
+sunder package update --all --registry-origin https://hub.sunderapp.io/ --dry-run
 ```
+
+If a vendor omits the runtime download size, the preview shows **unknown size**
+for affected totals. In `--json` output, byte counts sum known sizes only.
+Check `preflight.hasUnknownIncrementalSize` and `preflight.hasUnknownReusedSize`
+before treating those counts as exact.
 
 Updates are provenance-aware and do not require the CLI's configured Registry. Runtime resolves each Registry-managed, follow-tag package from its recorded Registry origin, source package id, tag, range, and prerelease policy. Resolver-added transitive dependencies can move with their parent plan, while versions explicitly selected by the user remain pinned. Local archives, development packages, legacy unknown records, origin mismatches, and incomplete policies are skipped with warnings rather than silently adopted. `--registry-origin` is only an explicit filter. `--include-prerelease` is an additive one-run preference; neither option rewrites provenance or converts a pinned/unmanaged install into a managed one. Multi-origin updates are prepared before one installed-package commit.
 

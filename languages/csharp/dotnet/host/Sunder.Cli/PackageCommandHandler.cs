@@ -92,29 +92,9 @@ internal sealed class PackageCommandHandler(
         {
             plan = InvalidPreviewFingerprint(plan);
         }
-        var preflight = CliPackageChangePreflight.Create(
-            plan,
-            await executionRuntimes.GetExecutionRuntimesAsync(token).ConfigureAwait(false));
-        var preflightExit = CliRenderers.RegistryPackagePreflight(
-            output,
-            preflight,
-            command.ApproveSensitiveCapabilities,
-            command.DryRun
-                ? "No changes were applied. Rerun with '--yes' after reviewing this preflight."
-                : null);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, command.DryRun, result: null));
-        if (preflightExit != CliExitCodes.Success)
-        {
-            return preflightExit;
-        }
-        if (command.DryRun) return CliExitCodes.Success;
-        if (preflight.RequiredCapabilityConsents.Count > 0 && !command.ApproveSensitiveCapabilities)
-        {
-            output.Error(
-                "Sensitive worker capability consent is required. Review the exact fences above, then rerun with '--yes --approve-sensitive-capabilities'.",
-                "runtime.registry.consent_required");
-            return CliExitCodes.Conflict;
-        }
+        var preflight = CliPackageChangePreflight.Create(plan);
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities) is { } exit)
+            return exit;
 
         progress.Report("Runtime is resolving and applying the package transaction...");
         var result = await runtime.InstallRegistryPackageAsync(
@@ -130,9 +110,7 @@ internal sealed class PackageCommandHandler(
                     : null,
                 ExpectedResolutionFingerprint: plan.ResolutionFingerprint),
             token).ConfigureAwait(false);
-        var exitCode = CliRenderers.RegistryPackageChange(output, result, includePlan: false, writeData: false);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun: false, result: result));
-        return exitCode;
+        return ReportPackageChange(preflight, result);
     }
 
     public async Task<int> ExecuteAsync(InstallLocalPackageCommand command, CancellationToken token)
@@ -178,43 +156,15 @@ internal sealed class PackageCommandHandler(
                 command.IncludePrerelease,
                 DryRun: true),
             token).ConfigureAwait(false);
-        var installedRuntimes = await executionRuntimes.GetExecutionRuntimesAsync(token).ConfigureAwait(false);
-        CliPackageChangePreflight preflight;
-        IReadOnlyList<RuntimeRegistryPackagePlanExpectation> expectedPlans = [];
-        if (!preview.Success || preview.PlanItems.Count == 0)
-        {
-            preflight = CliPackageChangePreflight.FromPreview(preview, installedRuntimes);
-        }
-        else
-        {
-            expectedPlans = preview.PlanExpectations;
-            preflight = expectedPlans.Count == 0
-                        || expectedPlans.Any(static expectation =>
-                            !IsResolutionFingerprint(expectation.ExpectedResolutionFingerprint))
-                ? CliPackageChangePreflight.FromPreview(
-                    preview,
-                    installedRuntimes,
-                    "The Runtime did not return exact Registry package plan fingerprints. Refresh the preview and retry.")
-                : CliPackageChangePreflight.FromPreview(preview, installedRuntimes);
-        }
+        var expectedPlans = preview.PlanExpectations;
+        var invalidPreview = preview.Success && preview.PlanItems.Count > 0
+            && (expectedPlans.Count == 0 || expectedPlans.Any(static plan => !IsResolutionFingerprint(plan.ExpectedResolutionFingerprint)));
+        var preflight = CliPackageChangePreflight.FromPreview(preview, invalidPreview
+            ? "The Runtime did not return exact Registry package plan fingerprints. Refresh the preview and retry."
+            : null);
 
-        var preflightExit = CliRenderers.RegistryPackagePreflight(
-            output,
-            preflight,
-            command.ApproveSensitiveCapabilities,
-            command.DryRun
-                ? "No changes were applied. Rerun with '--yes' after reviewing this preflight."
-                : null);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, command.DryRun, result: null));
-        if (preflightExit != CliExitCodes.Success) return preflightExit;
-        if (preview.PlanItems.Count == 0 || command.DryRun) return CliExitCodes.Success;
-        if (preflight.RequiredCapabilityConsents.Count > 0 && !command.ApproveSensitiveCapabilities)
-        {
-            output.Error(
-                "Sensitive worker capability consent is required. Review the exact fences above, then rerun with '--yes --approve-sensitive-capabilities'.",
-                "runtime.registry.consent_required");
-            return CliExitCodes.Conflict;
-        }
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities, skipEmptyUpdate: true) is { } exit)
+            return exit;
 
         progress.Report("Runtime is resolving and applying one atomic update transaction...");
         var result = await runtime.UpdateRegistryPackagesAsync(
@@ -227,9 +177,7 @@ internal sealed class PackageCommandHandler(
                     : null,
                 ExpectedPlans: expectedPlans),
             token).ConfigureAwait(false);
-        var exitCode = CliRenderers.RegistryPackageChange(output, result, includePlan: false, writeData: false);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun: false, result: result));
-        return exitCode;
+        return ReportPackageChange(preflight, result);
     }
 
     public async Task<int> ExecuteAsync(AdoptPackageSourceCommand command, CancellationToken token)
@@ -250,27 +198,9 @@ internal sealed class PackageCommandHandler(
             previewError =
                 "The Runtime did not return one valid Registry source-adoption fingerprint for the selected source. Refresh the preview and retry.";
         }
-        var preflight = CliPackageChangePreflight.FromPreview(
-            preview,
-            await executionRuntimes.GetExecutionRuntimesAsync(token).ConfigureAwait(false),
-            previewError);
-        var preflightExit = CliRenderers.RegistryPackagePreflight(
-            output,
-            preflight,
-            command.ApproveSensitiveCapabilities,
-            command.DryRun
-                ? "No changes were applied. Rerun with '--yes' after reviewing this preflight."
-                : null);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, command.DryRun, result: null));
-        if (preflightExit != CliExitCodes.Success) return preflightExit;
-        if (command.DryRun) return CliExitCodes.Success;
-        if (preflight.RequiredCapabilityConsents.Count > 0 && !command.ApproveSensitiveCapabilities)
-        {
-            output.Error(
-                "Sensitive worker capability consent is required. Review the exact fences above, then rerun with '--yes --approve-sensitive-capabilities'.",
-                "runtime.registry.consent_required");
-            return CliExitCodes.Conflict;
-        }
+        var preflight = CliPackageChangePreflight.FromPreview(preview, previewError);
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities) is { } exit)
+            return exit;
 
         progress.Report($"Runtime is adopting the Registry source for '{command.PackageId}'...");
         var result = await runtime.AdoptRegistryPackageSourceAsync(
@@ -284,8 +214,29 @@ internal sealed class PackageCommandHandler(
                 ExpectedResolutionFingerprint = expectedResolutionFingerprint,
             },
             token).ConfigureAwait(false);
+        return ReportPackageChange(preflight, result);
+    }
+
+    // Only a successful, approved apply continues to the command-specific Host call.
+    private int? ReviewPackageChange(CliPackageChangePreflight preflight, bool dryRun, bool approved, bool skipEmptyUpdate = false)
+    {
+        var exitCode = CliRenderers.RegistryPackagePreflight(output, preflight, approved,
+            dryRun ? "No changes were applied. Rerun with '--yes' after reviewing this preflight." : null);
+        output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun, result: null));
+        if (exitCode != CliExitCodes.Success || dryRun || (skipEmptyUpdate && preflight.Items.Count == 0))
+            return exitCode;
+        if (approved || preflight.RequiredCapabilityConsents.Count == 0) return null;
+
+        output.Error(
+            "Sensitive worker capability consent is required. Review the exact fences above, then rerun with '--yes --approve-sensitive-capabilities'.",
+            "runtime.registry.consent_required");
+        return CliExitCodes.Conflict;
+    }
+
+    private int ReportPackageChange(CliPackageChangePreflight preflight, RuntimeRegistryPackageChangeResult result)
+    {
         var exitCode = CliRenderers.RegistryPackageChange(output, result, includePlan: false, writeData: false);
-        output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun: false, result: result));
+        output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun: false, result));
         return exitCode;
     }
 

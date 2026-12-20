@@ -21,22 +21,42 @@ internal sealed class CliPackageChangePreflight
         IReadOnlyList<RuntimeRegistryPackageInstallPlanConflict> conflicts,
         IReadOnlyList<PackageCapabilityConsent> requiredCapabilityConsents,
         IReadOnlyList<RuntimeRegistryPackagePlanExpectation> planExpectations,
-        IReadOnlyList<CliExecutionRuntimeDownload> runtimeDownloads,
-        IReadOnlyList<string> skippedPackageIds,
-        long packageDownloadBytes)
+        RuntimePackageRuntimePrerequisitePlan? runtimePrerequisites,
+        IReadOnlyList<string> skippedPackageIds)
     {
-        Success = success;
-        Items = items;
-        Warnings = warnings;
-        Errors = errors;
+        Success = success && errors.Count == 0 && conflicts.Count == 0;
+        Items = items.DistinctBy(static item => item.PackageId, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static item => item.PackageId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Warnings = warnings.Distinct(StringComparer.Ordinal).ToArray();
+        Errors = errors.Distinct(StringComparer.Ordinal).ToArray();
         Conflicts = conflicts;
-        RequiredCapabilityConsents = requiredCapabilityConsents;
+        RequiredCapabilityConsents = requiredCapabilityConsents
+            .DistinctBy(static consent => (consent.PackageId, consent.PackageVersion, consent.ManifestSha256))
+            .ToArray();
         PlanExpectations = planExpectations;
-        RuntimeDownloads = runtimeDownloads;
-        SkippedPackageIds = skippedPackageIds;
-        PackageDownloadBytes = packageDownloadBytes;
-        FullRuntimeDownloadBytes = Sum(runtimeDownloads.Select(static item => item.FullBytes));
-        IncrementalRuntimeDownloadBytes = Sum(runtimeDownloads.Select(static item => item.IncrementalBytes));
+        SkippedPackageIds = skippedPackageIds.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        PackageDownloadBytes = Items
+            .Where(static item => item.ActionKind is RegistryPackageActionKinds.PackageInstall
+                or RegistryPackageActionKinds.PackageUpdate)
+            .SelectMany(static item => item.Artifacts)
+            .DistinctBy(PackageArtifactKey, StringComparer.Ordinal)
+            .Sum(static artifact => artifact.Size);
+
+        // The Host already resolved each requirement against its inventory during this preview.
+        RuntimePrerequisites = runtimePrerequisites;
+        RuntimeDownloads = (runtimePrerequisites?.Requirements ?? [])
+            .Select(static prerequisite => prerequisite.Installation?.Resolution)
+            .OfType<RuntimeExecutionRuntimeResolution>()
+            .DistinctBy(static resolution => resolution.Artifact.Identity)
+            .OrderBy(static resolution => resolution.Artifact.Identity.RuntimeId, StringComparer.Ordinal)
+            .ThenBy(static resolution => resolution.Artifact.Identity.VendorVersion, StringComparer.Ordinal)
+            .ThenBy(static resolution => resolution.Artifact.Identity.Rid, StringComparer.Ordinal)
+            .ThenBy(static resolution => resolution.Artifact.Identity.VendorChecksumDigest, StringComparer.Ordinal)
+            .Select(static resolution => new CliExecutionRuntimeDownload(resolution))
+            .ToArray();
+        FullRuntimeDownloadBytes = RuntimeDownloads.Sum(static item => item.FullBytes ?? 0);
+        IncrementalRuntimeDownloadBytes = RuntimeDownloads.Sum(static item => item.IncrementalBytes ?? 0);
     }
 
     public bool Success { get; }
@@ -46,134 +66,32 @@ internal sealed class CliPackageChangePreflight
     public IReadOnlyList<RuntimeRegistryPackageInstallPlanConflict> Conflicts { get; }
     public IReadOnlyList<PackageCapabilityConsent> RequiredCapabilityConsents { get; }
     public IReadOnlyList<RuntimeRegistryPackagePlanExpectation> PlanExpectations { get; }
+    public RuntimePackageRuntimePrerequisitePlan? RuntimePrerequisites { get; }
     public IReadOnlyList<CliExecutionRuntimeDownload> RuntimeDownloads { get; }
     public IReadOnlyList<string> SkippedPackageIds { get; }
+    public bool HasUnknownIncrementalSize => RuntimeDownloads.Any(static download => download.IncrementalBytes is null);
+    public bool HasUnknownReusedSize => RuntimeDownloads.Any(static download => download.AlreadyInstalled && download.FullBytes is null);
     public long PackageDownloadBytes { get; }
     public long FullRuntimeDownloadBytes { get; }
     public long IncrementalRuntimeDownloadBytes { get; }
     public long ReusedRuntimeBytes => FullRuntimeDownloadBytes - IncrementalRuntimeDownloadBytes;
     public long FullDownloadBytes => checked(PackageDownloadBytes + FullRuntimeDownloadBytes);
     public long IncrementalDownloadBytes => checked(PackageDownloadBytes + IncrementalRuntimeDownloadBytes);
-    public bool HasConflicts => Conflicts.Count > 0;
 
-    public static CliPackageChangePreflight Create(
-        RuntimeRegistryResolveInstallPlanResponse plan,
-        IReadOnlyList<InstalledExecutionRuntimeSummary> installedRuntimes,
-        IReadOnlyList<string>? additionalWarnings = null,
-        IReadOnlyList<string>? skippedPackageIds = null,
-        IReadOnlyList<RuntimeRegistryPackagePlanExpectation>? planExpectations = null)
-        => Create([plan], installedRuntimes, additionalWarnings, skippedPackageIds, planExpectations);
-
-    public static CliPackageChangePreflight Create(
-        IReadOnlyList<RuntimeRegistryResolveInstallPlanResponse> plans,
-        IReadOnlyList<InstalledExecutionRuntimeSummary> installedRuntimes,
-        IReadOnlyList<string>? additionalWarnings = null,
-        IReadOnlyList<string>? skippedPackageIds = null,
-        IReadOnlyList<RuntimeRegistryPackagePlanExpectation>? planExpectations = null)
-    {
-        ArgumentNullException.ThrowIfNull(plans);
-        ArgumentNullException.ThrowIfNull(installedRuntimes);
-
-        var items = plans.SelectMany(static plan => plan.Items)
-            .DistinctBy(static item => item.PackageId, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(static item => item.PackageId, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var packageArtifacts = items
-            .Where(static item => item.ActionKind is RegistryPackageActionKinds.PackageInstall
-                or RegistryPackageActionKinds.PackageUpdate)
-            .SelectMany(static item => item.Artifacts)
-            .DistinctBy(PackageArtifactKey, StringComparer.Ordinal)
-            .ToArray();
-        var runtimeDownloads = plans
-            .SelectMany(static plan => plan.RuntimePrerequisites?.Requirements ?? [])
-            .Select(static prerequisite => prerequisite.Installation?.Resolution)
-            .Where(static resolution => resolution is not null)
-            .Cast<RuntimeExecutionRuntimeResolution>()
-            .DistinctBy(RuntimeArtifactKey, StringComparer.Ordinal)
-            .Select(static resolution => new CliExecutionRuntimeDownload(resolution))
-            .OrderBy(static item => item.Resolution.Artifact.Identity.RuntimeId, StringComparer.Ordinal)
-            .ThenBy(static item => item.Resolution.Artifact.Identity.VendorVersion, StringComparer.Ordinal)
-            .ThenBy(static item => item.Resolution.Artifact.Identity.Rid, StringComparer.Ordinal)
-            .ThenBy(static item => item.Resolution.Artifact.Identity.VendorChecksumDigest, StringComparer.Ordinal)
-            .ToArray();
-        var warnings = plans.SelectMany(static plan => plan.Warnings)
-            .Concat(additionalWarnings ?? [])
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var errors = plans.SelectMany(static plan => plan.Errors)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var conflicts = plans.SelectMany(static plan => plan.Conflicts).ToArray();
-        var consents = plans.SelectMany(static plan => plan.RequiredCapabilityConsents)
-            .DistinctBy(
-                static consent => $"{consent.PackageId}\n{consent.PackageVersion}\n{consent.ManifestSha256}",
-                StringComparer.Ordinal)
-            .ToArray();
-        var success = plans.Count > 0
-                      && plans.All(static plan => plan.Success)
-                      && errors.Length == 0
-                      && conflicts.Length == 0;
-
-        return new CliPackageChangePreflight(
-            success,
-            Array.AsReadOnly(items),
-            Array.AsReadOnly(warnings),
-            Array.AsReadOnly(errors),
-            Array.AsReadOnly(conflicts),
-            Array.AsReadOnly(consents),
-            Array.AsReadOnly((planExpectations ?? []).ToArray()),
-            Array.AsReadOnly(runtimeDownloads),
-            Array.AsReadOnly((skippedPackageIds ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()),
-            Sum(packageArtifacts.Select(static artifact => (long?)artifact.Size)));
-    }
+    public static CliPackageChangePreflight Create(RuntimeRegistryResolveInstallPlanResponse plan)
+        => new(plan.Success, plan.Items, plan.Warnings, plan.Errors, plan.Conflicts,
+            plan.RequiredCapabilityConsents, [], plan.RuntimePrerequisites, []);
 
     public static CliPackageChangePreflight FromPreview(
         RuntimeRegistryPackageChangeResult preview,
-        IReadOnlyList<InstalledExecutionRuntimeSummary> installedRuntimes,
         string? additionalError = null)
-    {
-        var errors = string.IsNullOrWhiteSpace(additionalError)
-            ? preview.Errors
-            : preview.Errors.Concat([additionalError]).ToArray();
-        var plan = new RuntimeRegistryResolveInstallPlanResponse(
-            preview.Success && string.IsNullOrWhiteSpace(additionalError),
-            preview.PlanItems,
-            preview.Warnings,
-            errors,
-            preview.Conflicts,
-            [],
-            preview.RequiredCapabilityConsents,
-            ResolutionFingerprint: string.Empty,
-            ExpiresAtUtc: default)
-        {
-            RuntimePrerequisites = preview.RuntimePrerequisites,
-        };
-        return Create(
-            plan,
-            installedRuntimes,
-            skippedPackageIds: preview.SkippedPackageIds,
-            planExpectations: preview.PlanExpectations);
-    }
+        => new(preview.Success, preview.PlanItems, preview.Warnings,
+            additionalError is null ? preview.Errors : [.. preview.Errors, additionalError],
+            preview.Conflicts, preview.RequiredCapabilityConsents, preview.PlanExpectations,
+            preview.RuntimePrerequisites, preview.SkippedPackageIds);
 
     private static string PackageArtifactKey(RuntimeRegistryPackageProjectionArtifact artifact)
         => string.IsNullOrWhiteSpace(artifact.Sha256)
             ? $"{artifact.DownloadUrl}\n{artifact.Size}"
             : artifact.Sha256;
-
-    private static string RuntimeArtifactKey(RuntimeExecutionRuntimeResolution resolution)
-    {
-        var identity = resolution.Artifact.Identity;
-        return $"{identity.SourceId}\n{identity.RuntimeId}\n{identity.VendorVersion}\n{identity.Rid}\n"
-               + $"{identity.ModuleAbi}\n{identity.VendorChecksumAlgorithm}\n{identity.VendorChecksumDigest}";
-    }
-
-    private static long Sum(IEnumerable<long?> values)
-    {
-        var total = 0L;
-        foreach (var value in values)
-        {
-            if (value is not null) total = checked(total + value.Value);
-        }
-        return total;
-    }
 }

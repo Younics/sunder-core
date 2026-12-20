@@ -262,6 +262,8 @@ internal static class CliJsonData
             reusedRuntimeBytes = preflight.ReusedRuntimeBytes,
             fullDownloadBytes = preflight.FullDownloadBytes,
             incrementalDownloadBytes = preflight.IncrementalDownloadBytes,
+            hasUnknownIncrementalSize = preflight.HasUnknownIncrementalSize,
+            hasUnknownReusedSize = preflight.HasUnknownReusedSize,
             planExpectations = preflight.PlanExpectations.Select(expectation => new
             {
                 registryOrigin = expectation.RegistryOrigin,

@@ -227,8 +227,11 @@ internal sealed class PackageRuntimePrerequisiteService(
     internal static PackageOperationResult Blocked(RuntimePackageRuntimePrerequisitePlan result)
         => PackageOperationResults.Failure(result.Message, [result.ErrorCode ?? ExecutionRuntimeErrorCodes.Missing]) with { RuntimePrerequisites = result };
     private static RuntimePackageRuntimePrerequisitePlan Result(string fingerprint, IReadOnlyList<RuntimePackageRuntimePrerequisite> requirements)
-        => new(true, requirements.All(value => value.Satisfied), requirements.FirstOrDefault(value => !value.Satisfied)?.ErrorCode,
-            requirements.All(value => value.Satisfied) ? "Required runtimes are installed. Revalidate package consent and install."
-                : "Download and install the required .NET or Node runtime first. Open Settings → Runtimes, then resume this installation, or cancel.",
+    {
+        var missing = requirements.FirstOrDefault(value => !value.Satisfied);
+        return new(true, missing is null, missing?.ErrorCode,
+            missing is null ? "Required runtimes are installed. Revalidate package consent and install."
+                : "Install the required .NET or Node runtime first in Settings → Package Runtimes, then retry the package operation.",
             fingerprint, Rid, requirements, []);
+    }
 }

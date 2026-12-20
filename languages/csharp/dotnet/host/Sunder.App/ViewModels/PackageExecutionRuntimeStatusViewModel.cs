@@ -1,5 +1,5 @@
 using Sunder.App.Services;
-using Sunder.Package.Format;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.ViewModels;
@@ -95,10 +95,9 @@ public sealed class PackageExecutionRuntimeStatusViewModel
                 canRepair: false);
         }
 
-        if (RuntimeManagementUi.IsRetiredDotNetWorker(binding))
+        if (PackageRuntimeGuidance.IsRetiredDotNetWorker(binding))
         {
-            return new(binding, "Package update required",
-                $"The runtime is healthy. Update this package to a release built for .NET {SunderToolchainPolicy.DotNetRuntimeMajor}.",
+            return new(binding, "Package update required", PackageRuntimeGuidance.RetiredWorkerAction,
                 showWarning: true, canRepair: false);
         }
 

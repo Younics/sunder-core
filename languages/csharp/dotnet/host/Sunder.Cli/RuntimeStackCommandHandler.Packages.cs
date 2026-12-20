@@ -22,7 +22,7 @@ internal sealed partial class RuntimeStackCommandHandler
             output.Error("Runtime did not return a valid Stack package plan fingerprint.", "runtime.stack.package_plan.invalid");
             return (CliExitCodes.Conflict, null);
         }
-        var preflight = CliPackageChangePreflight.Create(plan, await executionRuntimes.GetExecutionRuntimesAsync(token).ConfigureAwait(false));
+        var preflight = CliPackageChangePreflight.Create(plan);
         var data = CliJsonData.RegistryPackageExecution(preflight, command.DryRun, result: null);
         output.Data(data);
         var exit = CliRenderers.RegistryPackagePreflight(output, preflight, command.ApproveSensitiveCapabilities, null);

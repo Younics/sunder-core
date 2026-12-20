@@ -11,13 +11,31 @@ Before updating Sunder, check that your managed packages have .NET 11 releases.
 Sunder 1.3 keeps existing package records and data, but it cannot start .NET 10
 Workers. Installing a newer runtime alone cannot upgrade a package.
 
-After updating Sunder, open **Packages** and update your managed packages together.
-Use **Update All** when available, or `sunder package update --all` for packages
-that follow a Registry tag. For pinned versions, select a compatible release
-explicitly. If the updates arrive separately, update the package that provides
-the dependency first. For example, you can update Agent before Browser. The
-older Browser stays installed and inactive until you update it. You do not need
-to uninstall it or reset your data.
+After updating Sunder, open **Packages**:
+
+- **Following a Registry tag:** Use **Update All** and review the package changes
+  and any required runtime download.
+- **Pinned versions:** Select **Update** on each package. Update Agent to `2.4.0`
+  first, then its extensions. For example, Browser `0.3.0` may only appear after
+  Agent updates. Each package stays pinned to the version you select.
+
+If releases arrive separately, you can update Agent and leave the older extensions
+installed and inactive until their updates arrive. You can keep your package data.
+
+From the CLI, once the releases are available, preview updates for packages
+that follow a tag. If the Host reports a missing .NET 11 runtime, install it in
+**Settings → Package Runtimes** and repeat the preview. Review the plan before
+applying it:
+
+```sh
+sunder package update --all --dry-run
+sunder package update --all --yes
+```
+
+The CLI resolves all tracked packages together. If an extension has no selectable
+version yet, preview just Agent with `sunder package update younics.ai.agent --dry-run`
+and replace `--dry-run` with `--yes` to apply it. Retry `--all --dry-run` when
+the extensions are available.
 
 Rebuild local C# projects for `net11.0` with the matching SDK and replace their
 development outputs. Node.js Workers continue to use Node 24.
