@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
@@ -14,7 +14,8 @@ test("build, CI, templates and Host policy retain the same exact development ver
 });
 
 test("toolchain checks accept only checkout newline differences and writers retain LF", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "sunder-toolchain-newlines-"));
+  // Node resolves the entry module through symlinks (including /var on macOS).
+  const root = await realpath(await mkdtemp(resolve(tmpdir(), "sunder-toolchain-newlines-")));
   const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
   const generatedFiles = [
     "languages/csharp/dotnet/libraries/Sunder.Package.Format/SunderToolchainPolicy.Generated.cs",

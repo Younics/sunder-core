@@ -73,7 +73,7 @@ def verify_archive(
                 ):
                     fail(f"NuGet artifact contains an unsafe ZIP path '{name}': {path.name}")
             folded_names = {name.casefold() for name in names}
-            documentation_name = f"lib/net10.0/{package_id}.xml" if package_id in DOCUMENTED_SDK_IDS else None
+            documentation_name = f"lib/net11.0/{package_id}.xml" if package_id in DOCUMENTED_SDK_IDS else None
             for name in names:
                 candidate = PurePosixPath(name)
                 if (

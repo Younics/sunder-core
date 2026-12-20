@@ -35,16 +35,16 @@ public sealed partial class SunderRpcAuthoringReceiptTests
         Assert.Empty(SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(workerBytes, contractLock.Sha256, PackageId, PackageVersion).Manifest.UsesContracts!);
 
         var exportPath = _temporary.GetPath("package-export.json");
-        var exportBytes = SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Owner", "Debug", "net10.0", Fingerprint, contractLock.Sha256, PackageId, PackageVersion, compilation.Contracts);
+        var exportBytes = SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Owner", "Debug", "net11.0", Fingerprint, contractLock.Sha256, PackageId, PackageVersion, compilation.Contracts);
         File.WriteAllBytes(exportPath, exportBytes);
         using var exportJson = JsonDocument.Parse(exportBytes);
         using var exportSchema = JsonDocument.Parse(File.ReadAllBytes(Fixture("authoring/package-project-export.schema.json")));
         Assert.True(MatchesAuthoringSchema(exportSchema.RootElement, exportJson.RootElement));
-        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion);
+        var export = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion);
         Assert.True(SunderRpcAuthoringDocuments.SameUsePolicy(contract.AppUse, Assert.Single(export.Contracts).AppUse));
-        _ = SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion, contractLock.Sha256, compilation.Contracts);
+        _ = SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion, contractLock.Sha256, compilation.Contracts);
         if (!SunderRpcAuthoringDocuments.SameUsePolicy(contract.AppUse, original.Contracts[0].AppUse))
-            Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net10.0", PackageId, PackageVersion, contractLock.Sha256, original.Contracts));
+            Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(exportPath, "1.0.0", "Owner", "Debug", "net11.0", PackageId, PackageVersion, contractLock.Sha256, original.Contracts));
 
         var appBytes = SunderRpcAuthoringDocuments.WriteProjectImportReceipt("1.0.0", Fingerprint, contractLock.Sha256, PackageId, PackageVersion, export.Contracts);
         using var app = JsonDocument.Parse(appBytes);

@@ -159,7 +159,7 @@ public sealed class SunderRpcAuthoringAttributeTests
         {
             var syntaxTree = CSharpSyntaxTree.ParseText(
                 File.ReadAllText(path),
-                new CSharpParseOptions(LanguageVersion.CSharp14),
+                new CSharpParseOptions(LanguageVersion.CSharp15),
                 path);
             var compilation = CSharpCompilation.Create(
                 $"AuthoringFixture_{Path.GetFileNameWithoutExtension(path)}",

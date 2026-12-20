@@ -74,7 +74,7 @@ public sealed partial class SunderRpcCSharpImportPrepassTests
         if (app) files = files.Concat(SunderRpcCSharpServiceApiEmitter.EmitAppClients(analysis.Compilation.Contracts, "example.range.consumer", "1.0.0"));
         else files = files.Concat(SunderPackageCompositionEmitter.EmitWorkerClients(analysis, "example.range.consumer", "1.0.0"));
         var compilation = CSharpCompilation.Create("RangeRole_" + Guid.NewGuid().ToString("N"),
-            files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp14), file.Path)),
+            files.Select(file => CSharpSyntaxTree.ParseText(file.Text, new CSharpParseOptions(LanguageVersion.CSharp15), file.Path)),
             references.Where(path => !app || Path.GetFileName(path) != "Sunder.Sdk.Worker.dll").Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var bytes = new MemoryStream(); var emitted = compilation.Emit(bytes);

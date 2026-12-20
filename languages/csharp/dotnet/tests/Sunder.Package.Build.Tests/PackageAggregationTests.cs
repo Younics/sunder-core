@@ -20,7 +20,7 @@ public sealed class PackageAggregationTests
         var root = CreateTempDirectory();
         var appLeaf = CreateCanonicalLeaf(root, "app", "win-x64", "app-native");
         var runtimeLeaf = CreateCanonicalLeaf(root, "runtime", "win-x64", "runtime-native");
-        var managedRidPath = Path.Combine("lib", "runtimes", "win-x64", "lib", "net10.0", "SharedManaged.dll");
+        var managedRidPath = Path.Combine("lib", "runtimes", "win-x64", "lib", "net11.0", "SharedManaged.dll");
         var nativeExecutablePath = Path.Combine("lib", "package-native");
         foreach (var (leaf, role) in new[] { (appLeaf, "app"), (runtimeLeaf, "runtime") })
         {
@@ -33,7 +33,7 @@ public sealed class PackageAggregationTests
             PackageContentIndexer.Write(leaf);
         }
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
         var task = new AggregateSunderPackageTask
@@ -83,7 +83,7 @@ public sealed class PackageAggregationTests
         var appLinux = CreateRpcLeaf(root, "app", "linux-x64", required: false, includeProvider: false);
         var runtime = CreateRpcLeaf(root, "runtime", "linux-arm64", required: true);
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
         var task = new AggregateSunderPackageTask
@@ -139,7 +139,7 @@ public sealed class PackageAggregationTests
             ? CreateRpcLeaf(root, "runtime", "linux-arm64", required: false)
             : CreateRpcLeaf(root, "runtime", "linux-arm64", audience: "public");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
 
@@ -172,7 +172,7 @@ public sealed class PackageAggregationTests
             includeUse: declaration != "use",
             includeProvider: declaration != "provider");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
 
@@ -199,7 +199,7 @@ public sealed class PackageAggregationTests
         var app = CreateRpcLeaf(root, "app", "win-x64", exposure: "public", includeProvider: false);
         var runtime = CreateRpcLeaf(root, "runtime", "linux-x64", exposure: "package");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var buildEngine = new TestBuildEngine();
 
         Assert.False(new AggregateSunderPackageTask
@@ -235,7 +235,7 @@ public sealed class PackageAggregationTests
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
 
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
         Assert.False(new AggregateSunderPackageTask
@@ -268,7 +268,7 @@ public sealed class PackageAggregationTests
             includeUse: metadata is "optional-dependency" or "package-api",
             includeProvider: metadata != "package-api");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var initialEngine = new TestBuildEngine();
         var task = new AggregateSunderPackageTask
@@ -432,7 +432,7 @@ public sealed class PackageAggregationTests
         PackageContentIndexer.Write(leaf);
 
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
         Assert.False(new AggregateSunderPackageTask
@@ -458,7 +458,7 @@ public sealed class PackageAggregationTests
         var leaf = CreateCanonicalLeaf(discoveryRoot, "runtime", "linux-x64", "native");
         var backup = leaf + ".manual-backup-" + Guid.NewGuid().ToString("N");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
         var aggregate = new AggregateSunderPackageTask
@@ -513,7 +513,7 @@ public sealed class PackageAggregationTests
         var appLeaf = CreateCanonicalLeaf(root, "app", "win-x64", "app-native");
         var runtimeLeaf = CreateCanonicalLeaf(root, "runtime", "win-x64", "runtime-native");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var archive = Path.Combine(project, "bin", "concurrent.sunderpkg");
         Directory.CreateDirectory(project);
@@ -568,7 +568,7 @@ public sealed class PackageAggregationTests
         var root = CreateTempDirectory();
         var leaf = CreateCanonicalLeaf(root, "runtime", "linux-x64", "native");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var marker = output + AggregateSunderPackageTask.MarkerFileSuffix;
         var firstEngine = new TestBuildEngine();
@@ -635,7 +635,7 @@ public sealed class PackageAggregationTests
         var root = CreateTempDirectory();
         var leaf = CreateCanonicalLeaf(root, "runtime", "linux-x64", "native");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var buildEngine = new TestBuildEngine();
 
         Assert.False(new AggregateSunderPackageTask
@@ -658,7 +658,7 @@ public sealed class PackageAggregationTests
         var first = CreateProcessLeaf(root, "linux-x64", "linux-sea", "worker");
         var second = CreateProcessLeaf(root, "osx-arm64", "mac-sea", "worker");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         var buildEngine = new TestBuildEngine();
 
@@ -690,7 +690,7 @@ public sealed class PackageAggregationTests
         var root = CreateTempDirectory();
         var leaf = CreateProcessLeaf(root, "linux-x64", "legacy", "process", validate: false);
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var buildEngine = new TestBuildEngine();
 
         Assert.False(new AggregateSunderPackageTask
@@ -725,7 +725,7 @@ public sealed class PackageAggregationTests
                 "worker-protocol.v3",
             ]);
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var buildEngine = new TestBuildEngine();
 
         Assert.False(new AggregateSunderPackageTask
@@ -751,7 +751,7 @@ public sealed class PackageAggregationTests
         var root = CreateTempDirectory();
         var leaf = CreateCanonicalLeaf(root, "runtime", "linux-x64", "native");
         var project = Path.Combine(root, "aggregate-project");
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var buildEngine = new TestBuildEngine();
 
         Assert.False(new AggregateSunderPackageTask
@@ -780,7 +780,7 @@ public sealed class PackageAggregationTests
         var project = Path.Combine(root, "aggregate-project");
         var target = kind == "source"
             ? Path.Combine(project, "src", "generated")
-            : Path.Combine(project, "bin", "Debug", "net10.0");
+            : Path.Combine(project, "bin", "Debug", "net11.0");
         var output = kind switch
         {
             "outside" => Path.Combine(root, ValidateSunderDevOutputPathTask.GeneratedDirectoryName),

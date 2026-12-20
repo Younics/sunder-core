@@ -363,7 +363,7 @@ public sealed class PackageCapabilityInferenceTests
             "SourceReferencePackage",
             "obj",
             configuration,
-            "net10.0",
+            "net11.0",
             "sunder-package.json");
         Assert.True(File.Exists(manifestPath), $"Source-reference fixture manifest was not generated: {manifestPath}");
         using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));

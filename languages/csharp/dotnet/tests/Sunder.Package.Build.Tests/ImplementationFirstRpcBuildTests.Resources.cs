@@ -68,7 +68,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+                <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <Version>7.6.5</Version><SunderPackageProject>true</SunderPackageProject><NuGetAudit>false</NuGetAudit>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers><SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>
                 <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -77,10 +77,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
               </PropertyGroup>
               <ItemGroup>
                 {{string.Join(Environment.NewLine, references.Select(name => $"<Reference Include=\"{name}\" HintPath=\"{SecurityElement.Escape(Path.Combine(Path.GetDirectoryName(taskAssembly)!, name + ".dll"))}\" Private=\"true\" />"))}}
-                <PackageReference Include="Avalonia" Version="12.1.4" />
+                <PackageReference Include="Avalonia" Version="12.2.2" />
                 <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
-                <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
+                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
                 <AvaloniaResource Include="{{SecurityElement.Escape(linked)}}" Link="assets\banner.txt" />
                 <EmbeddedResource Include="app.data" LogicalName="fixture.app" SunderPackageAssetRole="app" />
                 <EmbeddedResource Include="worker.data" LogicalName="fixture.worker" SunderPackageAssetRole="worker" />
@@ -92,8 +91,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
             """);
         AssertSuccess(await RunDotnetAsync(root, ["restore", project, "--disable-parallel", "--nologo"]));
         AssertSuccess(await Build());
-        var worker = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier);
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier);
+        var worker = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier);
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier);
         Assert.Equal(new[] { "fixture.worker" }, ResourceNames(Path.Combine(worker, "ResourceRoles.dll")));
         var appResources = ResourceNames(Path.Combine(app, "ResourceRoles.App.dll"));
         Assert.Contains("!AvaloniaResources", appResources); Assert.Contains("fixture.app", appResources); Assert.DoesNotContain("fixture.worker", appResources);
@@ -103,7 +102,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         AssertRegexRole(Path.Combine(app, "ResourceRoles.App.dll"), "AppPattern", "WorkerPattern");
         Assert.DoesNotContain("CommunityToolkit.Mvvm", AssemblyReferences(Path.Combine(worker, "ResourceRoles.dll")));
         await ProbeXamlAsync("initial");
-        var dev = Path.Combine(root, "bin/Debug/net10.0/sunder-dev"); var before = HashTree(dev);
+        var dev = Path.Combine(root, "bin/Debug/net11.0/sunder-dev"); var before = HashTree(dev);
         var originalXaml = await File.ReadAllTextAsync(xaml);
         var timestamps = new[] { File.GetLastWriteTimeUtc(Path.Combine(app, "ResourceRoles.App.dll")), File.GetLastWriteTimeUtc(Path.Combine(worker, "ResourceRoles.dll")) };
         AssertSuccess(await Build());
@@ -163,7 +162,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.Equal(before, HashTree(dev));
         await File.WriteAllTextAsync(xaml, originalXaml);
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet"]));
-        var inspection = await SunderPackageArchiveInspector.ExtractAndValidateAsync(Path.Combine(root, "bin/Debug/net10.0/ResourceRoles.7.6.5.sunderpkg"), scope.GetPath("extracted"));
+        var inspection = await SunderPackageArchiveInspector.ExtractAndValidateAsync(Path.Combine(root, "bin/Debug/net11.0/ResourceRoles.7.6.5.sunderpkg"), scope.GetPath("extracted"));
         Assert.True(inspection.Success, string.Join(Environment.NewLine, inspection.Errors));
         Assert.True(File.Exists(scope.GetPath("extracted", "payload", "app", "shared", "lib/data/app.json")));
         Assert.False(File.Exists(scope.GetPath("extracted", "payload", "app", "shared", "lib/data/worker.json")));
@@ -198,14 +197,14 @@ public sealed partial class ImplementationFirstRpcBuildTests
             var probe = scope.CreateDirectory("probe"); var probeProject = Path.Combine(probe, "Probe.csproj");
             await File.WriteAllTextAsync(probeProject, $$"""
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
                   <ItemGroup>
-                <PackageReference Include="Avalonia.Headless" Version="12.1.4" />
-                <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-                    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
+                    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+                    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+                    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
                     <Reference Include="ResourceRoles.App" HintPath="{{SecurityElement.Escape(Path.Combine(app, "ResourceRoles.App.dll"))}}" />
                     <Reference Include="ResourceRoles" HintPath="{{SecurityElement.Escape(Path.Combine(worker, "ResourceRoles.dll"))}}" Aliases="worker" />
-                    {{string.Join(Environment.NewLine, new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection.Abstractions" }
+                    {{string.Join(Environment.NewLine, new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia" }
                         .Select(name => $"<Reference Include=\"{name}\" HintPath=\"{SecurityElement.Escape(Path.Combine(Path.GetDirectoryName(taskAssembly)!, name + ".dll"))}\" />"))}}
                   </ItemGroup>
                 </Project>

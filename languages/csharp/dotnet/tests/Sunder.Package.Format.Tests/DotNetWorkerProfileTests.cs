@@ -27,7 +27,8 @@ public sealed class DotNetWorkerProfileTests
     [Fact]
     public void RecognitionDoesNotGrantCurrentAuthoringSupport()
     {
-        Assert.True(DotNetWorkerProfile.IsSupported("net10.0"));
-        Assert.False(DotNetWorkerProfile.IsSupported("net11.0"));
+        Assert.False(DotNetWorkerProfile.IsSupported("net10.0"));
+        Assert.True(DotNetWorkerProfile.IsSupported("net11.0"));
+        Assert.False(DotNetWorkerProfile.IsSupported("net12.0"));
     }
 }

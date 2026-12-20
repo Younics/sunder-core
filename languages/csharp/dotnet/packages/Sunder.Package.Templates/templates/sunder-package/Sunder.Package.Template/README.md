@@ -4,9 +4,9 @@ A Sunder extension built with C# services and optional Avalonia UI.
 
 ## Prerequisites
 
-- The .NET 10 SDK selected by `global.json`.
+- The .NET 11 SDK selected by `global.json`.
 - Sunder and the `sunder` CLI on PATH.
-- A Sunder-managed .NET 10 runtime for running the package.
+- A Sunder-managed .NET 11 runtime for running the package.
 
 ## Build and run
 
@@ -14,7 +14,7 @@ If you selected Stack support, complete [Stack setup](#stack-setup) before build
 
 ```sh
 dotnet build Sunder.Package.Template.csproj
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --project Sunder.Package.Template.csproj --no-build
 ```
 
@@ -54,7 +54,7 @@ In a second terminal, inside this project:
 dotnet watch build
 ```
 
-The source watcher builds changes; Sunder watches `bin/Debug/net10.0/sunder-dev`
+The source watcher builds changes; Sunder watches `bin/Debug/net11.0/sunder-dev`
 and loads completed package updates. Keep both processes running.
 
 ## Package and install

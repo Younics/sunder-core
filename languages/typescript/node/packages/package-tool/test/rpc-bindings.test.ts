@@ -12,7 +12,7 @@ import { buildDevPackage, buildWebTarget, bundleProduction, prepareProject } fro
 import { readProjectDescriptorFile } from "../src/descriptor-files";
 import { assertPendingAfterTurn, startOutputLockContender } from "./observable-barriers";
 import { emptyLock, installFixtureSdk } from "./service-fixtures";
-import { interruptWatchCli, startWatchCli } from "./watch-process";
+import { watch } from "./watch-process";
 
 const cli=resolve(__dirname,"../../dist/cli.js");const exec=promisify(execFile);
 const generated=(root:string)=>resolve(root,".sunder/generated/rpc");
@@ -61,20 +61,38 @@ test("bounded descriptor/evidence reader rejects a file mutated during its immut
  await assert.rejects(readProjectDescriptorFile(root,path,"evidence"),/changed while it was being read/);assert.equal(changed,true);
  }finally{if(prototype&&original)prototype.read=original;await rm(root,{recursive:true,force:true});}
 });
-test("concurrent publishers serialize a complete generated set and leave an identical set untouched",async()=>{
- const root=await project();try{await Promise.all(Array.from({length:4},()=>generateRpcBindings(root)));const before=await snapshot(generated(root));const time=(await stat(resolve(generated(root),"api.js"))).mtimeMs;await Promise.all(Array.from({length:4},()=>generateRpcBindings(root)));assert.deepEqual(await snapshot(generated(root)),before);assert.equal((await stat(resolve(generated(root),"api.js"))).mtimeMs,time);assert.deepEqual((await readdir(resolve(root,".sunder/generated"))).sort(),["rpc","rpc.sunder-generated-output"]);}finally{await rm(root,{recursive:true,force:true});}
+test("concurrent publishers serialize a complete generated set and leave an identical set untouched", async () => {
+  const root = await project();
+  const output = generated(root);
+  const publish = async () => {
+    // Drain all writers before inspecting or deleting their shared directory.
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => generateRpcBindings(root)));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  };
+  try {
+    await publish();
+    const before = await snapshot(output);
+    const api = resolve(output, "api.js");
+    const time = (await stat(api)).mtimeMs;
+    await publish();
+    assert.deepEqual(await snapshot(output), before);
+    assert.equal((await stat(api)).mtimeMs, time);
+    assert.deepEqual((await readdir(dirname(output))).sort(), ["rpc", "rpc.sunder-generated-output"]);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });
 test("a suspended CLI publisher reads the new source after acquiring the output lease",async()=>{
  const root=await project(["old"]);let child:ChildProcessWithoutNullStreams|undefined;let release:(()=>void)|undefined;let task:Promise<void>|undefined;let output="";
  try{let ready!:()=>void;const acquired=new Promise<void>(done=>ready=done);task=withOutputLocks([generated(root)],async()=>{ready();await new Promise<void>(done=>release=done);});await acquired;
-  // Pause before the second transition publication: the real CLI has attempted
-  // the held lease and released its guard. IPC makes this boundary deterministic
-  // on every OS without adding a test hook to production locking.
+  // Pause after the first successful guard release. Counting attempts would
+  // also count retries of the same rename before the CLI saw the held lease.
   const preload=resolve(root,"output-lock-barrier.cjs");
   await writeFile(preload,`const fs=require("node:fs/promises");
-const rename=fs.rename;let attempts=0;
+const rename=fs.rename;
 fs.rename=async function(from,to){
- if(to===${JSON.stringify(generated(root)+".sunder-output.lock.transition")}&&++attempts===2){
+ await rename(from,to);
+ if(from===${JSON.stringify(generated(root)+".sunder-output.lock.transition")}&&process.connected){
   await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error("Output-lock barrier was not released")),300000);
    process.once("message",message=>{clearTimeout(timer);message==="resume"?resolve():reject(Error("Unexpected barrier message"));});
@@ -82,11 +100,10 @@ fs.rename=async function(from,to){
   });
   process.disconnect();
  }
- return rename(from,to);
 };`);
   child=spawn(process.execPath,["--require",preload,cli,"generate","--project",root],{stdio:["pipe","pipe","pipe","ipc"]}) as ChildProcessWithoutNullStreams;child.stdout.on("data",data=>output+=data);child.stderr.on("data",data=>output+=data);
   await new Promise<void>((done,reject)=>{
-   const timer=setTimeout(()=>reject(Error("CLI did not reach output-lock barrier: "+output)),20000);
+   const timer=setTimeout(()=>reject(Error("CLI did not reach output-lock barrier: "+output)),90_000);
    child!.once("message",message=>{clearTimeout(timer);message==="waiting"?done():reject(Error(String(message)));});
    child!.once("error",error=>{clearTimeout(timer);reject(error);});
    child!.once("exit",code=>{clearTimeout(timer);reject(Error("CLI exited before barrier: "+code+" "+output));});
@@ -108,10 +125,18 @@ test("Vite and generated output share one fenced source snapshot; waiting genera
  await writeFile(release,"release");await assert.rejects(building,/changed/);building=undefined;await generating;generating=undefined;assert.deepEqual(await snapshot(initial!),before);assert.match(await readFile(resolve(generated(root),"owned/first.ts"),"utf8"),/CONTRACT_VERSION = "1.0.1"/);
  }finally{await writeFile(release,"release").catch(()=>{});await building?.catch(()=>{});await generating?.catch(()=>{});await rm(root,{recursive:true,force:true});}
 });
-test("watch treats service identity and package versions as structural inputs",async()=>{
- const root=await project(["first"]);let child:ChildProcessWithoutNullStreams|undefined;let output="";
-  try{child=startWatchCli(cli,root);child.stdout.on("data",data=>output+=data);child.stderr.on("data",data=>output+=data);const bundle=resolve(root,"dist/sunder-dev/payload/runtime/shared/bin/worker.cjs");
- await wait(()=>exists(bundle),()=>output);await config(root,value=>{value.version="1.0.1";});await wait(async()=>/CONTRACT_VERSION = "1.0.1"/.test(await readFile(resolve(generated(root),"owned/first.ts"),"utf8").catch(()=>"")),()=>output);
-  interruptWatchCli(child);assert.equal(await close(child),0,output);child=undefined;
- }finally{child?.kill("SIGKILL");await rm(root,{recursive:true,force:true});}
+test("watch treats service identity and package versions as structural inputs", async () => {
+  const root = await project(["first"]);
+  const watching = watch(root);
+  try {
+    const bundle = resolve(root, "dist/sunder-dev/payload/runtime/shared/bin/worker.cjs");
+    await watching.wait(() => watching.count() > 0, "initial watch output");
+    assert.ok(await exists(bundle));
+    await watching.edit(() => config(root, value => { value.version = "1.0.1"; }));
+    assert.match(await readFile(resolve(generated(root), "owned/first.ts"), "utf8"), /CONTRACT_VERSION = "1\.0\.1"/);
+    await watching.close();
+  } finally {
+    await watching.kill();
+    await rm(root, { recursive: true, force: true });
+  }
 });

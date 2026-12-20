@@ -1,6 +1,6 @@
 # Testing And CI
 
-> **Applies to:** Sunder SDK `1.0.0`, package manifest V1, .NET 10, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
 
 Package tests should cover package-owned behavior at the narrowest boundary, then prove that Release output can be activated and packaged. Do not reference App or Runtime implementation projects just to make a unit test easier.
 
@@ -62,7 +62,7 @@ Use a strict package version and build from a clean Release output:
 dotnet restore .\MyPackage.slnx --locked-mode
 dotnet test .\MyPackage.slnx -c Release --no-restore
 dotnet msbuild .\src\MyPackage\MyPackage.csproj -t:PackSunderPackage -p:Configuration=Release
-sunder dev package validate .\src\MyPackage\bin\Release\net10.0\MyPackage.1.2.3.sunderpkg
+sunder dev package validate .\src\MyPackage\bin\Release\net11.0\MyPackage.1.2.3.sunderpkg
 ```
 
 `Sunder.Package.Build` validates the archive it creates, but the explicit CLI check proves the exact file selected for upload. Fail CI unless exactly one expected archive exists. Do not validate one path and publish another.
@@ -111,11 +111,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
       - run: dotnet restore MyPackage.slnx --locked-mode
       - run: dotnet test MyPackage.slnx -c Release --no-restore
       - run: dotnet msbuild src/MyPackage/MyPackage.csproj -t:PackSunderPackage -p:Configuration=Release
-      - run: sunder dev package validate src/MyPackage/bin/Release/net10.0/MyPackage.1.2.3.sunderpkg
+      - run: sunder dev package validate src/MyPackage/bin/Release/net11.0/MyPackage.1.2.3.sunderpkg
 ```
 
 Use maintained major-version Action refs so CI receives compatible upstream fixes. Commit `packages.lock.json`, set `RestorePackagesWithLockFile`, use `--locked-mode` in CI, and keep credentials out of pull-request jobs and command lines. Publication should be a separate protected job that consumes the already validated artifact. Supply a scoped Registry token only through `SUNDER_REGISTRY_PUBLISH_TOKEN` plus `--credential-source environment`, or redirected standard input plus `--credential-source stdin`; human browser auth remains Runtime-owned.

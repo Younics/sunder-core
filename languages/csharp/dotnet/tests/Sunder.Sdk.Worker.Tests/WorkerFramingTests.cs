@@ -28,6 +28,8 @@ public sealed class WorkerFramingTests
     }
 
     [Theory]
+    [InlineData("Content-Length: 2147483648\r\n\r\n")]
+    [InlineData("Content-Length: 1\0\r\n\r\n")]
     [InlineData("content-length: 2\r\n\r\n")]
     [InlineData("Content-Length: 02\r\n\r\n")]
     [InlineData("Content-Length: 2\r\nX-Test: x\r\n\r\n")]
@@ -41,6 +43,21 @@ public sealed class WorkerFramingTests
 
         await Assert.ThrowsAsync<WorkerProtocolException>(async () =>
             await reader.ReadAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reader_PreservesAdjacentFramesAtTheHeaderLimit()
+    {
+        const string first = "Content-Length: 2\r\n\r\n{}";
+        const string second = "Content-Length: 12\r\n\r\n{\"value\":42}";
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(first + second));
+        var reader = new WorkerFrameReader(stream, WorkerLimits.Default with { MaximumHeaderBytes = 22 });
+        using var left = await reader.ReadAsync(default);
+        Assert.Equal(first.Length, stream.Position);
+        using var right = await reader.ReadAsync(default);
+        Assert.Equal(42, right.RootElement.GetProperty("value").GetInt32());
+        Assert.Empty(left.RootElement.EnumerateObject());
+        Assert.Equal(stream.Length, stream.Position);
     }
 
     [Theory]

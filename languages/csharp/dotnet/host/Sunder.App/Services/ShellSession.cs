@@ -24,7 +24,6 @@ public sealed class ShellSession : IAsyncDisposable
     private ServiceProvider? _serviceProvider;
     private AppSingleInstanceCoordinator? _singleInstanceCoordinator;
     private AboutSunderWindow? _aboutSunderWindow;
-    private SystemPermissionPlatform? _permissionPlatform;
     private int _disposed;
 
     internal ShellSession(
@@ -231,10 +230,10 @@ public sealed class ShellSession : IAsyncDisposable
         if (!openCoreShell)
         {
             var runtime = _serviceProvider?.GetService<RuntimeAvailabilityManager>();
-            _permissionPlatform = new(SystemPermissionPlatform.CurrentDesktop, AppLocalState.RootPath,
+            var platform = new SystemPermissionPlatform(SystemPermissionPlatform.CurrentDesktop, AppLocalState.RootPath,
                 () => runtime?.CreateAppManagementGuide(), uri => MainWindow.Launcher.LaunchUriAsync(uri),
                 runtime is null ? null : runtime.CheckSupervisorPermissionAsync);
-            PackageViewHostService.Permissions.Attach(_permissionPlatform, PackageViewHostService.TakePackageInput);
+            PackageViewHostService.Permissions.Attach(platform, PackageViewHostService.TakePackageInput);
         }
         if (initialLaunchRequest.Kind != AppLaunchRequestKind.None)
         {
@@ -269,13 +268,6 @@ public sealed class ShellSession : IAsyncDisposable
     internal void ShowStacks() => WindowLauncher.ShowStacks();
 
     internal void ShowPackages() => WindowLauncher.ShowPackages();
-
-    internal bool HasAppManagementGuide => OperatingSystem.IsMacOSVersionAtLeast(13) && _permissionPlatform?.Supervisor is not null;
-
-    internal void ShowAppManagementGuide()
-    {
-        if (Volatile.Read(ref _disposed) == 0) PackageViewHostService.Permissions.ShowAppManagement();
-    }
 
     internal void ShowAboutSunderWindow()
     {

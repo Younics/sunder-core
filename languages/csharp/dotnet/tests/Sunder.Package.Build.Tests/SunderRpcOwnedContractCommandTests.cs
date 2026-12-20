@@ -1021,7 +1021,7 @@ public sealed partial class SunderRpcOwnedContractCommandTests : IDisposable
     private GenerateSunderRpcBindingsTask Command(string operation = "") => new()
     {
         BuildEngine = new BuildEngine(), ContractOperation = operation, ProjectDirectory = _root, IntermediateOutputPath = Intermediate,
-        PackageVersion = "7.6.5", ProjectIdentity = "Commands", Configuration = "Debug", TargetFramework = "net10.0",
+        PackageVersion = "7.6.5", ProjectIdentity = "Commands", Configuration = "Debug", TargetFramework = "net11.0",
         OutputType = "Exe", NullableEnabled = true, ContractCacheRoot = Path.Combine(_root, "cache"),
         SourceFiles = [new TaskItem(SourcePath)], ReferencePaths = References.Select(static path => (ITaskItem)new TaskItem(path)).ToArray(),
     };
@@ -1055,7 +1055,7 @@ public sealed partial class SunderRpcOwnedContractCommandTests : IDisposable
         BuildEngine = new BuildEngine(), ProjectDirectory = _root, DevPackagePath = dev, DevPackageDiscoveryRoot = Path.GetDirectoryName(dev)!,
         PackageOutputPath = Path.Combine(_root, "bin", "commands.sunderpkg"), SourceFiles = [new TaskItem(SourcePath)],
         ReferencePaths = References.Select(static path => (ITaskItem)new TaskItem(path)).ToArray(), AuthoringReceipts = receipts ?? [],
-        ProjectIdentity = "Commands", Configuration = "Debug", TargetFramework = "net10.0", OutputType = "Exe", NullableEnabled = true,
+        ProjectIdentity = "Commands", Configuration = "Debug", TargetFramework = "net11.0", OutputType = "Exe", NullableEnabled = true,
         IntermediateOutputPath = Intermediate, ContractCacheRoot = Path.Combine(_root, "cache"),
     };
 
@@ -1066,7 +1066,7 @@ public sealed partial class SunderRpcOwnedContractCommandTests : IDisposable
         var assemblyPath = Path.Combine(targetDirectory, "Commands.dll");
         var compilation = CSharpCompilation.Create("Commands",
             generation.SourceFiles.Concat(generation.CompileItems).Select(item => CSharpSyntaxTree.ParseText(File.ReadAllText(item.ItemSpec),
-                new CSharpParseOptions(LanguageVersion.CSharp14), item.ItemSpec)),
+                new CSharpParseOptions(LanguageVersion.CSharp15), item.ItemSpec)),
             References.Select(static path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Enable));
         using (var stream = File.Create(assemblyPath))
@@ -1082,14 +1082,14 @@ public sealed partial class SunderRpcOwnedContractCommandTests : IDisposable
         {
             BuildEngine = new BuildEngine(), TargetAssemblyPath = assemblyPath, EntryAssembly = Path.GetFileName(assemblyPath),
             ManifestOutputPath = Path.Combine(Intermediate, "sunder-package.json"), ProjectDirectory = _root,
-            PackageVersion = generation.PackageVersion, TargetFramework = "net10.0", ReferencePaths = generation.ReferencePaths,
+            PackageVersion = generation.PackageVersion, TargetFramework = "net11.0", ReferencePaths = generation.ReferencePaths,
             AuthoredAssemblyPaths = [new TaskItem(assemblyPath)], PackageTargets = [target], OutputType = "Exe", RuntimeIdentifier = "linux-x64",
             ContractBundles = generation.ContractBundles, BindingSnapshots = generation.BindingSnapshots,
             RpcProviders = generation.RpcProviders, UsesContracts = generation.RpcUses, AuthoringReceipts = generation.AuthoringReceipts,
         };
         Success(manifest);
         var runtimeConfig = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json");
-        File.WriteAllText(runtimeConfig, """{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}""");
+        File.WriteAllText(runtimeConfig, """{"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}""");
         var deps = Path.ChangeExtension(assemblyPath, ".deps.json");
         var paths = new[] { assemblyPath, typeof(SunderWorker).Assembly.Location, typeof(SunderRpcContractDescriptor).Assembly.Location,
             typeof(IServiceCollection).Assembly.Location, typeof(Microsoft.Extensions.Logging.ILogger).Assembly.Location };
@@ -1097,8 +1097,8 @@ public sealed partial class SunderRpcOwnedContractCommandTests : IDisposable
         foreach (var path in paths) assets[Path.GetFileName(path)] = new JsonObject();
         File.WriteAllText(deps, new JsonObject
         {
-            ["runtimeTarget"] = new JsonObject { ["name"] = ".NETCoreApp,Version=v10.0/linux-x64" },
-            ["targets"] = new JsonObject { [".NETCoreApp,Version=v10.0/linux-x64"] = new JsonObject
+            ["runtimeTarget"] = new JsonObject { ["name"] = ".NETCoreApp,Version=v11.0/linux-x64" },
+            ["targets"] = new JsonObject { [".NETCoreApp,Version=v11.0/linux-x64"] = new JsonObject
             { ["Commands/" + generation.PackageVersion] = new JsonObject { ["runtime"] = assets } } },
         }.ToJsonString());
         var dev = Path.Combine(targetDirectory, "sunder-dev");

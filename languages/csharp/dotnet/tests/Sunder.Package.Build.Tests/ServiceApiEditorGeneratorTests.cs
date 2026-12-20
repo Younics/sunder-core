@@ -31,10 +31,10 @@ public sealed partial class ServiceApiEditorGeneratorTests
         // in the minimum supported SDK's compiler without CS9057 or missing contracts.
         foreach (var name in new[] { "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp" })
         {
-            Assert.Equal(new Version(5, 0, 0, 0),
+            Assert.Equal(new Version(5, 12, 0, 0),
                 Assert.Single(references, value => metadata.GetString(value.Name) == name).Version);
         }
-        Assert.Equal(new Version(9, 0, 0, 0),
+        Assert.Equal(new Version(10, 0, 0, 0),
             Assert.Single(references, value => metadata.GetString(value.Name) == "System.Collections.Immutable").Version);
     }
 
@@ -171,7 +171,7 @@ public sealed partial class ServiceApiEditorGeneratorTests
     private const string ApiName = "Sunder.Generated.Packages.Example_Editor_Services.INotesService";
     private static string[] Signatures(Compilation compilation) => compilation.GetTypeByMetadataName(ApiName)!.GetMembers().OfType<IMethodSymbol>()
         .Select(value => value.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)).Order(StringComparer.Ordinal).ToArray();
-    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.CSharp14);
+    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.CSharp15);
     private static GeneratorDriver CreateDriver(string enabled = "true")
     {
         var generators = new AnalyzerFileReference(AnalyzerPath, new Loader()).GetGenerators(LanguageNames.CSharp);

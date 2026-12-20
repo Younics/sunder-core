@@ -14,10 +14,10 @@ interactive tools, or add Stack support to share portable package setup.
 
 ## Prerequisites
 
-- **.NET 10 SDK** to create and build the project. The generated `global.json`
+- **.NET 11 SDK** to create and build the project. The generated `global.json`
   specifies the SDK version used by the template.
 - **Sunder and the `sunder` CLI** to run and install the result.
-- A Sunder-managed **.NET 10 runtime**, selected before running the package.
+- A Sunder-managed **.NET 11 runtime**, selected before running the package.
 
 ## Install
 
@@ -73,7 +73,7 @@ returned text to personalize the extension.
 
 ```sh
 dotnet build
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
 

@@ -37,8 +37,8 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
             ResolutionPolicy = new(authority.PackagePolicy, [], [], [], []),
         };
         registry.Artifacts = published.ContentByUrl;
-        fixture.Handler.Version = "10.0.2";
-        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
         await using var app = await StartOfficialAdoptionHttpAsync(fixture);
         var uri = new Uri(Assert.Single(app.Urls));
         var adoption = new RuntimeRegistrySourceAdoptionRequest(original.PackageId, origin,

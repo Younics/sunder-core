@@ -17,7 +17,6 @@ internal sealed class SystemPermissionPlatform(
 {
     private const string GnomeSettings = "/usr/bin/gnome-control-center";
     private const string MacPrivacy = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_";
-    internal static readonly SystemPermissionTarget AppManagementTarget = new(AppManagement);
 
     internal static PermissionDesktop CurrentDesktop =>
         OperatingSystem.IsMacOS() ? PermissionDesktop.Mac :

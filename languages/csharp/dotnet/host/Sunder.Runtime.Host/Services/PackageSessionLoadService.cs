@@ -55,7 +55,7 @@ internal sealed partial class PackageSessionLoadService
 
     public async Task<PackageSessionLoadResult> LoadInstalledAsync(
         IReadOnlyList<InstalledPackageRecord> packages,
-        IReadOnlyDictionary<string, string>? preparationSourcePaths = null,
+        PackageStorePreparedStage? stage = null,
         CancellationToken cancellationToken = default,
         PackageSessionStartupTraceAttempt? startupTrace = null)
     {
@@ -67,8 +67,6 @@ internal sealed partial class PackageSessionLoadService
         Directory.CreateDirectory(sessionFolder);
         var preparedCandidates = new List<PreparedRuntimePackage>();
         var sessionPackages = new Dictionary<string, SessionPackageDescriptor>(StringComparer.OrdinalIgnoreCase);
-        var enabledPackages = packages.Where(static package => package.IsEnabled).ToArray();
-
         var preparationResults = new InstalledPreparationResult?[packages.Count];
         try
         {
@@ -82,12 +80,10 @@ internal sealed partial class PackageSessionLoadService
                 async (index, token) =>
                 {
                     var package = packages[index];
-                    var physicalSourceRoot = preparationSourcePaths?.GetValueOrDefault(package.PackageId)
-                        ?? package.InstallPath;
                     preparationResults[index] = await PrepareInstalledCandidateAsync(
                             index,
                             package,
-                            physicalSourceRoot,
+                            stage,
                             sessionFolder,
                             token,
                             startupTrace?.GetInstalledPackage(package))
@@ -105,23 +101,12 @@ internal sealed partial class PackageSessionLoadService
             throw;
         }
 
-        foreach (var result in preparationResults.Select(static result => result!))
+        foreach (var result in preparationResults)
         {
-            foreach (var error in result.Errors)
-            {
-                errors.Add(error);
-            }
-            if (result.PreparedPackage is not null)
-            {
-                preparedCandidates.Add(result.PreparedPackage);
-            }
-            if (result.SessionPackage is not null)
-            {
-                sessionPackages[result.PackageId] = result.SessionPackage;
-            }
+            result!.Collect(preparedCandidates, sessionPackages, warnings, errors);
         }
 
-        if (enabledPackages.Length == 0 && sessionPackages.Count == 0)
+        if (preparedCandidates.Count == 0 && sessionPackages.Count == 0)
         {
             TryDeleteDirectory(sessionFolder);
             return new PackageSessionLoadResult(ActivePackageSession.CreateEmpty(startupTrace), warnings, errors);
@@ -141,12 +126,13 @@ internal sealed partial class PackageSessionLoadService
     private async ValueTask<InstalledPreparationResult> PrepareInstalledCandidateAsync(
         int index,
         InstalledPackageRecord package,
-        string physicalSourceRoot,
+        PackageStorePreparedStage? stage,
         string sessionFolder,
         CancellationToken cancellationToken,
         PackageSessionStartupTracePackage? packageTrace)
     {
         var errors = new List<string>();
+        var physicalSourceRoot = stage?.PreparationSourcePaths.GetValueOrDefault(package.PackageId) ?? package.InstallPath;
         packageTrace?.BeginProjection();
         try
         {
@@ -207,6 +193,11 @@ internal sealed partial class PackageSessionLoadService
             }
 
             packageTrace?.CompleteProjection("failed");
+            // An exact retired Worker always fails the framework check. Any
+            // additional failure (SDK, protocol or capability) must block staging.
+            var warning = stage?.ChangedPackageIds.Contains(package.PackageId) != true && errors.Count == 1
+                ? _preparer.GetRetiredWorkerWarning(package, validation.Manifest)
+                : null;
             return new InstalledPreparationResult(
                 package.PackageId,
                 null,
@@ -215,9 +206,10 @@ internal sealed partial class PackageSessionLoadService
                     isEnabled: false,
                     readiness: PackageReadinessState.Failed,
                     failureOrigin: PackageFailureOrigin.RuntimeActivation,
-                    lastError: errors.LastOrDefault() ?? "Installed package could not be prepared for loading.",
+                    lastError: warning ?? errors.LastOrDefault() ?? "Installed package could not be prepared for loading.",
                     failureCount: 1),
-                errors);
+                warning is null ? errors : [],
+                warning);
         }
         catch (OperationCanceledException)
         {
@@ -546,7 +538,18 @@ internal sealed partial class PackageSessionLoadService
         string PackageId,
         PreparedRuntimePackage? PreparedPackage,
         SessionPackageDescriptor? SessionPackage,
-        IReadOnlyList<string> Errors);
+        IReadOnlyList<string> Errors,
+        string? Warning = null)
+    {
+        public void Collect(List<PreparedRuntimePackage> prepared, Dictionary<string, SessionPackageDescriptor> descriptors,
+            List<string> warnings, List<string> errors)
+        {
+            errors.AddRange(Errors);
+            if (Warning is not null) warnings.Add(Warning);
+            if (PreparedPackage is not null) prepared.Add(PreparedPackage);
+            if (SessionPackage is not null) descriptors[PackageId] = SessionPackage;
+        }
+    }
 
     private sealed record PackageActivationAttempt(
         PreparedRuntimePackage Package,

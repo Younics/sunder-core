@@ -90,7 +90,7 @@ public sealed class SunderPackageDependencyPlannerTests
         var planner = fixture.Planner("app"); planner.UseAssemblies(SunderPackageRoleMembership.Worker, ["Helper"], []); planner.Complete();
         var app = planner.Project(SunderPackageRoleMembership.App);
         var projected = JsonNode.Parse(app.Files.Single(file => file.Path == "project.assets.json").Contents)!;
-        var key = format == 4 ? "production" : "net10.0";
+        var key = format == 4 ? "production" : "net11.0";
         Assert.Equal(new[] { key, key + "/osx-arm64" }, projected["targets"]!.AsObject().Select(entry => entry.Key));
         Assert.Equal(key, Assert.Single(projected["projectFileDependencyGroups"]!.AsObject()).Key);
         Assert.Equal(key, Assert.Single(projected["project"]!["frameworks"]!.AsObject()).Key);
@@ -99,8 +99,8 @@ public sealed class SunderPackageDependencyPlannerTests
         Assert.Equal("production", Assert.Single(projected["project"]!["restore"]!["originalTargetFrameworks"]!.AsArray())!.GetValue<string>());
         if (format == 4)
         {
-            Assert.Equal("net10.0", projected["project"]!["frameworks"]![key]!["framework"]!.GetValue<string>());
-            Assert.Equal("net10.0", projected["project"]!["restore"]!["frameworks"]![key]!["framework"]!.GetValue<string>());
+            Assert.Equal("net11.0", projected["project"]!["frameworks"]![key]!["framework"]!.GetValue<string>());
+            Assert.Equal("net11.0", projected["project"]!["restore"]!["frameworks"]![key]!["framework"]!.GetValue<string>());
         }
         Assert.Contains(app.CompilePaths, path => path.Replace('\\', '/').EndsWith("/ref/Ui.dll", StringComparison.Ordinal));
         Assert.Contains(app.RuntimePaths, path => path.Replace('\\', '/').EndsWith("/lib/Ui.dll", StringComparison.Ordinal));
@@ -125,7 +125,7 @@ public sealed class SunderPackageDependencyPlannerTests
             ["development"] = new JsonObject { ["Another"] = new JsonObject { ["version"] = "9.0.0" } },
         };
         File.WriteAllText(fixture.Assets, assets.ToJsonString());
-        Assert.Throws<InvalidDataException>(() => fixture.Planner("app", "net10.0"));
+        Assert.Throws<InvalidDataException>(() => fixture.Planner("app", "net11.0"));
         var planner = fixture.Planner("app"); planner.UseAssemblies(SunderPackageRoleMembership.Worker, ["Helper"], []); planner.Complete();
         var app = JsonNode.Parse(planner.Project(SunderPackageRoleMembership.App).Files.Single(file => file.Path == "project.assets.json").Contents)!;
         Assert.Equal(new[] { "production", "production/osx-arm64" }, app["targets"]!.AsObject().Select(entry => entry.Key));
@@ -199,9 +199,9 @@ public sealed class SunderPackageDependencyPlannerTests
         private readonly string _extensions;
         private readonly string _alias;
 
-        internal DependencyFixture(int format = 3, string alias = "net10.0")
+        internal DependencyFixture(int format = 3, string alias = "net11.0")
         {
-            _alias = alias; var frameworkKey = format == 4 ? alias : "net10.0";
+            _alias = alias; var frameworkKey = format == 4 ? alias : "net11.0";
             _project = _scope.WriteAllText("Package.csproj", "<Project />");
             HelperProject = _scope.WriteAllText("Helper.csproj", "<Project />");
             _extensions = _scope.CreateDirectory("obj");
@@ -229,8 +229,8 @@ public sealed class SunderPackageDependencyPlannerTests
             };
             if (format == 4)
             {
-                graph["project"]!["frameworks"]![frameworkKey]!["framework"] = "net10.0";
-                graph["project"]!["restore"]!["frameworks"]![frameworkKey]!["framework"] = "net10.0";
+                graph["project"]!["frameworks"]![frameworkKey]!["framework"] = "net11.0";
+                graph["project"]!["restore"]!["frameworks"]![frameworkKey]!["framework"] = "net11.0";
             }
             graph["project"]!["restore"]!["frameworks"]![frameworkKey]!["targetAlias"] = alias;
             Assets = _scope.WriteAllText("obj/project.assets.json", graph.ToJsonString());

@@ -71,6 +71,12 @@ Cookies, local/session storage, IndexedDB, caches and shared/service workers are
 not a communication channel between views, even within the same package. Use
 Host-mediated package state/RPC for shared or persistent data.
 
+A Browser tab screenshot captures a complete frame from the embedded browser.
+Dragging a splitter or resizing the window during capture can change which
+frame is returned. It does not invalidate the image. Detaching the tab, changing
+documents or revoking control still invalidates pending work. Element crops and
+composed development screenshots require stable layout coordinates throughout.
+
 - **Windows:** independent WebView2 controllers and unique InPrivate profiles use
   one lazily acquired environment per App session. After document/worker/data/history
   cleanup, at most one cleaned controller is retained App-wide for **60 seconds**,
@@ -172,19 +178,19 @@ Exact-target selection keeps dependency readiness and order while avoiding unnec
 Load a development package folder:
 
 ```powershell
-Sunder.App.exe --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Load multiple development package folders:
 
 ```powershell
-Sunder.App.exe --dev-package C:\Packages\Host\bin\Debug\net10.0\sunder-dev --dev-package C:\Packages\Extension\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --dev-package C:\Packages\Host\bin\Debug\net11.0\sunder-dev --dev-package C:\Packages\Extension\bin\Debug\net11.0\sunder-dev
 ```
 
 Connect to an explicit runtime URL:
 
 ```powershell
-Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Point the app at a runtime host executable or folder:
@@ -229,7 +235,7 @@ Sunder.Runtime.Host.exe --wait-for-debugger --urls http://127.0.0.1:5276
 Start the app against that runtime:
 
 ```powershell
-Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net10.0\sunder-dev
+Sunder.App.exe --runtime-url http://127.0.0.1:5276 --dev-package C:\Packages\MyPackage\bin\Debug\net11.0\sunder-dev
 ```
 
 Runtime host also supports:

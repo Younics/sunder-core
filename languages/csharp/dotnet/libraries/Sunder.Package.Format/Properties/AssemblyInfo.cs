@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Sunder.ExecutionRuntime.Build")]
 [assembly: InternalsVisibleTo("Sunder.ExecutionRuntime.Build.Tests")]
 [assembly: InternalsVisibleTo("Sunder.App")]
+[assembly: InternalsVisibleTo("Sunder.Package.Hosting")]
 [assembly: InternalsVisibleTo("Sunder.Package.Format.Tests")]
 [assembly: InternalsVisibleTo("Sunder.Registry.Infrastructure")]
 [assembly: InternalsVisibleTo("Sunder.Runtime.Host")]

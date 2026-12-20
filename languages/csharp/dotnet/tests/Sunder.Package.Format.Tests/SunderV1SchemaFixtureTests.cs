@@ -82,9 +82,9 @@ public sealed class SunderV1SchemaFixtureTests
             Assert.Contains(errors, error => error.Contains("targetFramework", StringComparison.Ordinal));
             Assert.Contains(errors, error => error.Contains("must declare avaloniaVersion", StringComparison.Ordinal));
         }
-        app["targetFramework"] = "net10.0";
+        app["targetFramework"] = "net11.0";
         app["sdkVersion"] = "1.0.0";
-        app["avaloniaVersion"] = "12.1.4";
+        app["avaloniaVersion"] = "12.2.2";
 
         var worker = targets.Single(static target => target["role"]!.GetValue<string>() == "runtime");
         using (var invalidRequirement = JsonDocument.Parse(worker["executionRuntime"]!.DeepClone().ToJsonString().Replace(

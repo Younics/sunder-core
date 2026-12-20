@@ -93,7 +93,7 @@ public sealed partial class SunderRpcCSharpServiceReferenceGenerationTests
                     new XAttribute("IntermediateOutputPath", Path.Combine(root, "obj")), new XAttribute("ProjectFile", "$(MSBuildProjectFullPath)"),
                     new XAttribute("ProjectIdentity", "ReferenceProducer"), new XAttribute("PackageId", "example.reference.producer"),
                     new XAttribute("PackageVersion", "1.0.0"), new XAttribute("AssemblyName", "ReferenceProducer"),
-                    new XAttribute("Configuration", "Debug"), new XAttribute("TargetFramework", "net10.0"),
+                    new XAttribute("Configuration", "Debug"), new XAttribute("TargetFramework", "net11.0"),
                     new XAttribute("DefineConstants", "$(ProbeDefines)"),
                     new XAttribute("OutputType", "Library"), new XAttribute("NullableEnabled", "true"),
                     new XAttribute("GeneratePackageRoles", "true"), new XAttribute("SourceFiles", "@(Source)"),

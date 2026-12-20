@@ -302,7 +302,7 @@ class SdkReleaseDocumentationTests(unittest.TestCase):
                     name = package["item"]["packageId"] + ".nuspec"
                     data[name] = data[name].replace(b"<metadata>", f"<metadata><projectUrl>{URL}/blob/main/docs/policy.md</projectUrl>".encode())
                 else:
-                    name = {"api-xml": "lib/net10.0/Api.xml", "jsdoc": "types/api.d.ts", "template-json": "content/template/package.json"}[mutation]
+                    name = {"api-xml": "lib/net11.0/Api.xml", "jsdoc": "types/api.d.ts", "template-json": "content/template/package.json"}[mutation]
                     data[name] = f"{URL}/blob/main/docs/policy.md".encode()
                 self.write_archive(package, data)
                 with self.assertRaisesRegex(ValueError, "documentation inventory|mutable documentation"):

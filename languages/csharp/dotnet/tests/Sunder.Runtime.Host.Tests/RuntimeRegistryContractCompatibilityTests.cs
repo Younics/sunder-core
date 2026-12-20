@@ -83,13 +83,13 @@ public sealed class RuntimeRegistryContractCompatibilityTests
                     "win-x64",
                     "worker",
                     "lib/Test.Worker.dll",
-                    "net10.0",
+                    "net11.0",
                     "1.1.0",
                     ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
                     [],
                     new RegistryExecutionRuntimeRequirement(
                         SunderPackageFormat.DotNetExecutionRuntimeId,
-                        ">=10.0.0 <11.0.0",
+                        ">=11.0.0 <12.0.0",
                         SunderPackageFormat.DotNetWorkerModuleAbi))],
                 [new RegistryPackageProjectionArtifact(
                     "runtime",
@@ -147,13 +147,13 @@ public sealed class RuntimeRegistryContractCompatibilityTests
               "rid":"win-x64",
               "kind":"worker",
               "entryPoint":"lib/Test.Worker.dll",
-              "targetFramework":"net10.0",
+              "targetFramework":"net11.0",
               "sdkVersion":"1.1.0",
               "requiredHostCapabilities":["core.v1"],
               "views":[],
               "executionRuntime":{
                 "runtimeId":"sunder.runtime.dotnet",
-                "versionRange":">=10.0.0 <11.0.0",
+                "versionRange":">=11.0.0 <12.0.0",
                 "moduleAbi":"sunder.dotnet-worker-module.v1",
                 "selectedArtifact":"forbidden"
               }
@@ -179,6 +179,9 @@ public sealed class RuntimeRegistryContractCompatibilityTests
                 .Order(StringComparer.Ordinal),
             profile.HostCapabilities);
         Assert.Contains(SunderWorkerProtocol.V2Capability, profile.HostCapabilities);
+        Assert.Contains("worker-framework-selection.v1", profile.HostCapabilities);
+        Assert.All(compatibility.Profiles.Where(p => p.Role == "app"),
+            app => Assert.DoesNotContain("worker-framework-selection.v1", app.HostCapabilities));
         Assert.Equal([1], profile.SdkMajors);
         Assert.Equal(PackageTargetSelection.GetCurrentRuntimeIdentifier(), compatibility.Rid);
     }

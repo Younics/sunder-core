@@ -1,5 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Package.Format;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
 using Sunder.Registry.Contracts;
 
@@ -156,7 +159,7 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
             && installedPackage.Provenance.SourceKind != InstalledPackageSourceKind.Registry,
             update?.AvailableVersion,
             update?.DeprecatedMessage,
-            ToOperationHint(installedPackage, update),
+            ToOperationHint(sessionPackage, installedPackage, update),
             iconUri,
             sessionPackage is null ? installedPackage?.Summary : null);
     }
@@ -222,7 +225,10 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
         return "Unknown";
     }
 
-    private static string ToOperationHint(InstalledPackageDescriptor? installedPackage, RegistryPackageUpdate? update)
+    private static string ToOperationHint(
+        SessionPackageDescriptor? sessionPackage,
+        InstalledPackageDescriptor? installedPackage,
+        RegistryPackageUpdate? update)
     {
         if (installedPackage?.DependencyBlockReason is { } reason) return reason;
         if (installedPackage is null)
@@ -233,6 +239,13 @@ public sealed partial class PackageCatalogItemViewModel : PackageIconItemViewMod
         if (update is not null)
         {
             return $"Update available: {update.CurrentVersion} -> {update.AvailableVersion}.";
+        }
+
+        if (sessionPackage is { IsEnabled: false, Readiness: PackageReadinessState.Failed, FailureOrigin: PackageFailureOrigin.RuntimeActivation }
+            && sessionPackage.Version == installedPackage.Version && installedPackage is { IsEnabled: true, PolicyErrorCode: null }
+            && installedPackage.ExecutionRuntimeBindings.Any(PackageRuntimeGuidance.IsRetiredDotNetWorker))
+        {
+            return $"This package needs a .NET {SunderToolchainPolicy.DotNetRuntimeMajor} release. You can leave it installed until an update is available.";
         }
 
         return installedPackage.IsEnabled

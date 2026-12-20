@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using LiveMarkdown.Avalonia;
 using Sunder.App.Services;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
@@ -65,7 +66,7 @@ public sealed partial class PackagesWindowViewModelTests
             var profile = new RegistryPackageProfile(id, description, "# Getting started\nChoose a project.", "https://example.test/",
                 "https://example.test/source", "https://example.test/issues", "MIT", ["agent", "local"], [], now);
             var artifact = CreateResolvedRuntimeArtifact(AppPackageTargetEnvironment.CurrentRid, RuntimeExecutionRuntimeSupportState.Supported);
-            var requirement = new RegistryExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+            var requirement = new RegistryExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
             var plan = CreateRuntimePlan(requirement, artifact);
             var runtime = new FakeRuntimeApiClient([CreateInstalledPackage("other", true)])
             {
@@ -120,6 +121,10 @@ public sealed partial class PackagesWindowViewModelTests
                 ManagementWindowAssert.CheckMarketplaceSidebar(window, window.FindControl<Grid>("PackagesContentGrid")!.ColumnDefinitions[0], model.RefreshCommand);
                 await ManagementWindowAssert.CheckLayoutsAsync(window, () =>
                 {
+                    var heading = Assert.Single(window.GetVisualDescendants().OfType<MarkdownHeading>());
+                    var title = Assert.Single(heading.GetVisualDescendants().OfType<MarkdownTextBlock>());
+                    Assert.Equal(25, title.FontSize);
+                    Assert.Equal(32, title.LineHeight);
                     var creator = model.Marketplace.Attributions.First();
                     var initial = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(),
                         text => ReferenceEquals(text.DataContext, creator) && text.Text == "P");

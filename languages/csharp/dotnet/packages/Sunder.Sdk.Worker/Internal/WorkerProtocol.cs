@@ -15,7 +15,7 @@ internal sealed class WorkerProtocolException : Exception
     {
     }
 
-    public WorkerProtocolException(string message, Exception innerException)
+    public WorkerProtocolException(string message, Exception? innerException)
         : base(message, innerException)
     {
     }

@@ -100,7 +100,7 @@ The local Runtime worker owns:
 
 ## Build Notes
 
-Most Sunder projects target `.NET 10`.
+Sunder and its C# packages target `net11.0`. Use the .NET 11 SDK pinned in `global.json`.
 
 If an app or runtime process locks normal build outputs, build affected projects to alternate output and intermediate paths:
 

@@ -1,4 +1,5 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)Sunder.Toolchains.props" Condition="'$(SunderCurrentTargetFramework)' == ''" />
   <!-- Capabilities are logical IDs, not files. Keep their evaluated values available to manifest inference. -->
   <ItemDefinitionGroup>
     <SunderSdkCapability>
@@ -26,7 +27,7 @@
     <SunderRestoreContracts Condition="'$(SunderRestoreContracts)' == ''">true</SunderRestoreContracts>
     <SunderPackageBuildTaskRestore Condition="'$(SunderPackageBuildTaskRestore)' == '' and '$(MSBuildIsRestoring)' == 'true'">true</SunderPackageBuildTaskRestore>
     <_SunderPackageBuildTaskAssemblyWasSpecified Condition="'$(SunderPackageBuildTaskAssembly)' != ''">true</_SunderPackageBuildTaskAssemblyWasSpecified>
-    <SunderPackageBuildTaskTargetFramework Condition="'$(SunderPackageBuildTaskTargetFramework)' == ''">net10.0</SunderPackageBuildTaskTargetFramework>
+    <SunderPackageBuildTaskTargetFramework Condition="'$(SunderPackageBuildTaskTargetFramework)' == ''">$(SunderCurrentTargetFramework)</SunderPackageBuildTaskTargetFramework>
     <SunderPackageBuildTaskSourceIsImmutable Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' == '' and '$(SunderPackageBuildTaskAssembly)' == '' and Exists('$(MSBuildThisFileDirectory)..\tasks\$(SunderPackageBuildTaskTargetFramework)\Sunder.Package.Build.dll')">true</SunderPackageBuildTaskSourceIsImmutable>
     <SunderPackageBuildTaskAssembly Condition="'$(SunderPackageBuildTaskAssembly)' == '' and Exists('$(MSBuildThisFileDirectory)..\tasks\$(SunderPackageBuildTaskTargetFramework)\Sunder.Package.Build.dll')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\tasks\$(SunderPackageBuildTaskTargetFramework)\Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
     <SunderPackageBuildProject Condition="'$(SunderPackageBuildProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\Sunder.Package.Build.csproj'))</SunderPackageBuildProject>
@@ -42,8 +43,8 @@
     <SunderPackageBuildTaskBootstrapConfiguration Condition="'$(SunderPackageBuildTaskBootstrapConfiguration)' == '' and '$(_SunderPackageBuildTaskAssemblyWasSpecified)' == 'true'">$(Configuration)</SunderPackageBuildTaskBootstrapConfiguration>
     <SunderPackageBuildTaskBootstrapConfiguration Condition="'$(SunderPackageBuildTaskBootstrapConfiguration)' == '' and !Exists('$(_SunderPackageBuildProjectFullPath)')">$(Configuration)</SunderPackageBuildTaskBootstrapConfiguration>
     <SunderPackageBuildTaskBootstrapConfiguration Condition="'$(SunderPackageBuildTaskBootstrapConfiguration)' == ''">$(Configuration)-sunder-bootstrap</SunderPackageBuildTaskBootstrapConfiguration>
-    <SunderPackageBuildTaskAssembly Condition="'$(SunderPackageBuildTaskAssembly)' == '' and Exists('$(_SunderPackageBuildProjectFullPath)')">$([System.IO.Path]::Combine('$(_SunderPackageBuildTaskProjectDirectory)', 'bin', '$(SunderPackageBuildTaskBootstrapConfiguration)', 'net10.0', 'Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
-    <SunderPackageBuildTaskAssembly Condition="'$(SunderPackageBuildTaskAssembly)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\bin\$(Configuration)\net10.0\Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
+    <SunderPackageBuildTaskAssembly Condition="'$(SunderPackageBuildTaskAssembly)' == '' and Exists('$(_SunderPackageBuildProjectFullPath)')">$([System.IO.Path]::Combine('$(_SunderPackageBuildTaskProjectDirectory)', 'bin', '$(SunderPackageBuildTaskBootstrapConfiguration)', '$(SunderPackageBuildTaskTargetFramework)', 'Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
+    <SunderPackageBuildTaskAssembly Condition="'$(SunderPackageBuildTaskAssembly)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\bin\$(Configuration)\$(SunderPackageBuildTaskTargetFramework)\Sunder.Package.Build.dll'))</SunderPackageBuildTaskAssembly>
     <_SunderPackageBuildTaskAssemblyFullPath>$([System.IO.Path]::GetFullPath('$(SunderPackageBuildTaskAssembly)', '$(MSBuildProjectDirectory)'))</_SunderPackageBuildTaskAssemblyFullPath>
     <SunderPackageBuildTaskShadowStamp Condition="'$(SunderPackageBuildTaskShadowStamp)' == '' and '$(SunderPackageBuildTaskSourceIsImmutable)' == 'true'">immutable-v1-$([MSBuild]::StableStringHash('$(_SunderPackageBuildTaskAssemblyFullPath)'))</SunderPackageBuildTaskShadowStamp>
     <SunderPackageBuildTaskShadowStamp Condition="'$(SunderPackageBuildTaskShadowStamp)' == ''">$(SunderPackageBuildTaskContractKey)-$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)'))</SunderPackageBuildTaskShadowStamp>
@@ -703,12 +704,12 @@
          Build reloads the newly written NuGet imports. This never runs in a
          no-restore/ordinary compiler request. -->
     <MSBuild Projects="$(_SunderPackageBuildProjectFullPath)" Targets="Restore"
-             Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=net10.0;GeneratePackageOnBuild=false;SunderPackageBuildTaskSourceRestore=true;SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildSourceLockTargetsPath=$(MSBuildThisFileDirectory)Sunder.Package.Build.SourceLock.targets"
+             Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=$(SunderPackageBuildTaskTargetFramework);GeneratePackageOnBuild=false;SunderPackageBuildTaskSourceRestore=true;SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildSourceLockTargetsPath=$(MSBuildThisFileDirectory)Sunder.Package.Build.SourceLock.targets"
              RemoveProperties="SunderPackageBuildProject;SunderPackageBuildTaskAssembly;SunderPackageBuildTaskSourceIsImmutable;SunderPackageBuildTaskRestore"
              BuildInParallel="false" StopOnFirstFailure="true" Condition="'$(SunderPackageBuildTaskRestore)' == 'true'" />
     <MSBuild Projects="$(_SunderPackageBuildProjectFullPath)"
              Targets="Build"
-             Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=net10.0;BuildProjectReferences=true;GeneratePackageOnBuild=false;SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildSourceLockTargetsPath=$(MSBuildThisFileDirectory)Sunder.Package.Build.SourceLock.targets"
+             Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=$(SunderPackageBuildTaskTargetFramework);BuildProjectReferences=true;GeneratePackageOnBuild=false;SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildSourceLockTargetsPath=$(MSBuildThisFileDirectory)Sunder.Package.Build.SourceLock.targets"
               RemoveProperties="SunderPackageBuildProject;SunderPackageBuildTaskAssembly;SunderPackageBuildTaskSourceIsImmutable;SunderPackageBuildTaskRestore"
              BuildInParallel="false"
              StopOnFirstFailure="true" />
@@ -747,8 +748,6 @@
       <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageEditorAssembly)" TargetFileName="Sunder.Package.Build.Editor.dll" Condition="Exists('$(_SunderPackageEditorAssembly)')" />
       <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Sunder.Package.Format.dll" TargetFileName="Sunder.Package.Format.dll" />
       <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Sunder.Sdk.dll" TargetFileName="Sunder.Sdk.dll" />
-      <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Microsoft.Extensions.DependencyInjection.Abstractions.dll" TargetFileName="Microsoft.Extensions.DependencyInjection.Abstractions.dll" />
-      <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Microsoft.Extensions.Logging.Abstractions.dll" TargetFileName="Microsoft.Extensions.Logging.Abstractions.dll" />
       <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Microsoft.CodeAnalysis.dll" TargetFileName="Microsoft.CodeAnalysis.dll" />
       <_SunderPackageBuildTaskDependencyFiles Include="$(_SunderPackageBuildTaskSourceDirectory)Microsoft.CodeAnalysis.CSharp.dll" TargetFileName="Microsoft.CodeAnalysis.CSharp.dll" />
     </ItemGroup>
@@ -771,7 +770,7 @@
     </_SunderGetPackageBuildTaskCallerProperties>
     <MSBuild Projects="$(MSBuildThisFileFullPath)"
              Targets="_BuildSunderPackageBuildTaskSourceSnapshot"
-              Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=net10.0;SunderPackageBuildProject=$(_SunderPackageBuildProjectFullPath);SunderPackageBuildTaskAssembly=$(_SunderPackageBuildTaskAssemblyFullPath);SunderPackageBuildTaskSourceIsImmutable=false;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildTaskRestore=$(SunderPackageBuildTaskRestore)"
+              Properties="Configuration=$(SunderPackageBuildTaskBootstrapConfiguration);TargetFramework=$(SunderPackageBuildTaskTargetFramework);SunderPackageBuildProject=$(_SunderPackageBuildProjectFullPath);SunderPackageBuildTaskAssembly=$(_SunderPackageBuildTaskAssemblyFullPath);SunderPackageBuildTaskSourceIsImmutable=false;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);SunderPackageBuildTaskRestore=$(SunderPackageBuildTaskRestore)"
              RemoveProperties="$(_SunderPackageBuildTaskCallerPropertiesToRemove)"
              BuildInParallel="false"
              StopOnFirstFailure="true"

@@ -46,6 +46,7 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         var preview = await orchestrator.UpdateAsync(new(DryRun: true), default);
         Assert.False(preview.Success);
         Assert.Equal(RuntimeRegistryErrorCode.RuntimePrerequisitesRequired, preview.ErrorCode);
+        Assert.Contains("Settings → Package Runtimes", preview.Message, StringComparison.Ordinal);
         Assert.Equal(2, preview.PlanItems.Count);
         Assert.Equal(2, preview.PlanExpectations.Count);
         Assert.Equal(2, preview.RequiredCapabilityConsents.Count);

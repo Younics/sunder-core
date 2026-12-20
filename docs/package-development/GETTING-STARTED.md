@@ -6,7 +6,7 @@ the [Node/React initializer](../../languages/typescript/node/packages/create-sun
 
 ## Prerequisites
 
-- .NET 10 SDK for building.
+- .NET 11 SDK for building.
 - Sunder App and the `sunder` CLI for package development and installation.
 - Access to NuGet.org to install the templates and SDK packages.
 
@@ -69,12 +69,12 @@ the compiled [Quickstart](../../languages/csharp/dotnet/samples/Sunder.Package.Q
 
 ## Run And Watch
 
-Build emits `MyPackage/bin/Debug/net10.0/sunder-dev`. Select the execution runtime
+Build emits `MyPackage/bin/Debug/net11.0/sunder-dev`. Select the execution runtime
 and load that generated package:
 
 ```sh
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
-sunder dev package run MyPackage/bin/Debug/net10.0/sunder-dev --watch
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
+sunder dev package run MyPackage/bin/Debug/net11.0/sunder-dev --watch
 ```
 
 Alternatively, use `Sunder.App --dev-package <folder> --watch` (`Sunder.App.exe` on

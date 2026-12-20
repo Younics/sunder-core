@@ -73,6 +73,7 @@ test("one publisher retains its identity and uses pinned actions and valid Bash"
     assert.match(action, /^(?:\.\/\.github\/actions\/[\w.-]+|[\w-]+\/[\w-]+@[a-f0-9]{40})$/u);
   }
   assert.match(workflow, /'release-main'/u);
+  assert.match(workflow, /queue: \$\{\{ github.event_name == 'pull_request' && 'single' \|\| 'max' \}\}/u);
   assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/u);
 });
 
@@ -223,7 +224,11 @@ test("SDK publication consumes tested archives and scopes registry credentials t
 });
 
 test("native validation preserves all partitions, vendor runtimes and the six-runner budget", async () => {
-  assert.deepEqual(dependencies("platform"), ["preflight", "components"]);
+  assert.deepEqual(dependencies("platform"), ["preflight"]);
+  assert.deepEqual(dependencies("package-consumers"), ["preflight", "components"]);
+  for (const name of ["platform", "components", "native-consumers", "package-consumers"]) {
+    assert.ok(dependencies("validation").includes(name), `Missing validation prerequisite: ${name}`);
+  }
   assert.deepEqual(dependencies("native-consumers"), ["preflight", "platform"]);
   for (const name of ["platform", "native-consumers", "package-native", "package-app"]) assert.match(jobs[name], /max-parallel: 6/u);
   assert.match(jobs.platform, /--partition "\$NATIVE_PARTITION"/u);
@@ -333,8 +338,9 @@ test("strict App packaging retains signing notarization mounted-DMG inspection a
   const version = /Include="Velopack" Version="([^"]+)"/u.exec(central)[1];
   const versions = JSON.parse(spawnSync("python3", ["-B", "scripts/ci/metadata.py", "toolchains", "--packaging"], { cwd: root, encoding: "utf8" }).stdout);
   assert.equal(versions.velopack, version);
-  assert.match(await owned("scripts/release/install-velopack.ps1"), /vpk --version \$versions.velopack/u);
-  for (const script of [shell, powershell]) assert.equal(/dotnet tool install --global vpk --version ([\d.]+)/u.exec(script)?.[1], version);
+  assert.match(await owned("scripts/release/install-velopack.ps1"), /vpk --version \$versions.velopack --allow-roll-forward/u);
+  assert.doesNotMatch(await owned(".github/actions/setup/action.yml"), /dotnet-version:|DOTNET_ROLL_FORWARD/u);
+  for (const script of [shell, powershell]) assert.equal(/dotnet tool install --global vpk --version ([\d.]+) --allow-roll-forward/u.exec(script)?.[1], version);
   assert.match(shell, /strict_delta_packages[\s\S]+history-dependent delta/u);
   assert.match(powershell, /strictDeltaPackages[\s\S]+history-dependent delta/u);
 });

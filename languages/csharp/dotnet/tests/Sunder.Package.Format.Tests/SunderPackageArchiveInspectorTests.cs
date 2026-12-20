@@ -93,7 +93,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 rid,
                 SunderPackageFormat.WorkerTargetKind,
                 $"lib/{executableName}",
-                targetFramework: "net10.0")]);
+                targetFramework: "net11.0")]);
         var files = CreateDotNetWorkerFiles($"payload/runtime/{rid}/lib", rid, executableName);
         files["payload/shared/config/defaults.json"] = "{}"u8.ToArray();
         var archivePath = CreatePackageArchive(root, manifest, files);
@@ -120,7 +120,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
     {
         var root = CreateTempDirectory();
         var manifest = CreateManifest(
-            [CreateTarget("runtime", rid, "worker", entryPoint, targetFramework: "net10.0")]);
+            [CreateTarget("runtime", rid, "worker", entryPoint, targetFramework: "net11.0")]);
         var archivePath = CreatePackageArchive(
             root,
             manifest,
@@ -142,7 +142,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
     {
         var root = CreateTempDirectory();
         var manifest = CreateManifest(
-            [CreateTarget("runtime", "linux-x64", "worker", "lib/Test.Worker.dll", targetFramework: "net10.0")]);
+            [CreateTarget("runtime", "linux-x64", "worker", "lib/Test.Worker.dll", targetFramework: "net11.0")]);
         var archivePath = CreatePackageArchive(
             root,
             manifest,
@@ -161,7 +161,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
         var root = CreateTempDirectory();
         const string rid = "osx-arm64";
         var manifest = CreateManifest(
-            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net10.0")]);
+            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net11.0")]);
         var archivePath = CreatePackageArchive(
             root,
             manifest,
@@ -194,7 +194,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
         var root = CreateTempDirectory();
         const string rid = "linux-x64";
         var manifest = CreateManifest(
-            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net10.0")]);
+            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net11.0")]);
         var files = CreateDotNetWorkerFiles($"payload/runtime/{rid}/lib", rid, "Test.Worker.dll");
         files[$"payload/runtime/{rid}/lib/{relativePath}"] = [5, 4, 3, 2, 1];
         var archivePath = CreatePackageArchive(root, manifest, files);
@@ -221,7 +221,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
         const string rid = "linux-x64";
         const string payloadRoot = "payload/runtime/linux-x64/lib";
         var manifest = CreateManifest(
-            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net10.0")]);
+            [CreateTarget("runtime", rid, "worker", "lib/Test.Worker.dll", targetFramework: "net11.0")]);
         var files = CreateDotNetWorkerFiles(payloadRoot, rid, "Test.Worker.dll");
         var runtimeConfigPath = $"{payloadRoot}/Test.Worker.runtimeconfig.json";
         var depsPath = $"{payloadRoot}/Test.Worker.deps.json";
@@ -232,7 +232,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 break;
             case "self-contained-runtimeconfig":
                 files[runtimeConfigPath] = """
-                    {"runtimeOptions":{"tfm":"net10.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"10.0.0"}]}}
+                    {"runtimeOptions":{"tfm":"net11.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"11.0.0"}]}}
                     """u8.ToArray();
                 break;
             case "malformed-runtimeconfig":
@@ -246,7 +246,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 files[depsPath] = Encoding.UTF8.GetBytes(
                     Encoding.UTF8.GetString(files[depsPath]).Replace(
                         "Test.Worker/1.0.0",
-                        "Microsoft.NETCore.App.Runtime.linux-x64/10.0.0",
+                        "Microsoft.NETCore.App.Runtime.linux-x64/11.0.0",
                         StringComparison.Ordinal));
                 break;
         }
@@ -271,7 +271,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 rid,
                 "worker",
                 "lib/Test.Worker.dll",
-                targetFramework: "net10.0",
+                targetFramework: "net11.0",
                 includeExecutionRuntime: false)]);
         var archivePath = CreatePackageArchive(
             root,
@@ -2369,19 +2369,19 @@ public sealed partial class SunderPackageArchiveInspectorTests
             EntryPoint = entryPoint,
             TargetFramework = targetFramework ?? (kind == "worker"
                 ? "node24"
-                : kind == "avalonia" ? "net10.0" : null),
+                : kind == "avalonia" ? "net11.0" : null),
             SdkVersion = includeSdkVersion
                 ? sdkVersion ?? "1.0.0"
                 : null,
-            AvaloniaVersion = kind == "avalonia" ? "12.1.4" : null,
+            AvaloniaVersion = kind == "avalonia" ? "12.2.2" : null,
             RequiredHostCapabilities = requiredHostCapabilities ?? (role == SunderPackageFormat.RuntimeHostRole
                 ? ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"]
                 : [kind == "web" ? "web-bridge.v1" : "app-bridge.v1", "core.v1"]),
             ExecutionRuntime = role == SunderPackageFormat.RuntimeHostRole && includeExecutionRuntime
-                ? executionRuntime ?? (targetFramework == "net10.0"
+                ? executionRuntime ?? (targetFramework == "net11.0"
                     ? RuntimeRequirement(
                         SunderPackageFormat.DotNetExecutionRuntimeId,
-                        ">=10.0.0 <11.0.0",
+                        ">=11.0.0 <12.0.0",
                         SunderPackageFormat.DotNetWorkerModuleAbi)
                     : RuntimeRequirement(
                         "example.runtime",
@@ -2422,7 +2422,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
         string moduleName,
         params string[] dependencyAssets)
     {
-        var runtimeTarget = $".NETCoreApp,Version=v10.0/{rid}";
+        var runtimeTarget = $".NETCoreApp,Version=v11.0/{rid}";
         var libraryIdentity = $"{Path.GetFileNameWithoutExtension(moduleName)}/1.0.0";
         var runtimeAssets = new JsonObject { [moduleName] = new JsonObject() };
         var nativeAssets = new JsonObject();
@@ -2460,7 +2460,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
         {
             [$"{payloadRoot}/{moduleName}"] = [1, 2, 3, 4],
             [$"{payloadRoot}/{Path.GetFileNameWithoutExtension(moduleName)}.runtimeconfig.json"] = """
-                {"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}
+                {"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}
                 """u8.ToArray(),
             [$"{payloadRoot}/{Path.GetFileNameWithoutExtension(moduleName)}.deps.json"] = Encoding.UTF8.GetBytes(dependencies.ToJsonString()),
         };

@@ -93,7 +93,7 @@ public sealed class PackageSigningTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <BaseIntermediateOutputPath>obj/</BaseIntermediateOutputPath>
                 <IntermediateOutputPath>obj/</IntermediateOutputPath>
                 <TargetDir>{{targetDirectory}}{{Path.DirectorySeparatorChar}}</TargetDir>

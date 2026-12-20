@@ -170,12 +170,15 @@ internal sealed partial class SunderWorkerRuntime
                 throw new WorkerProtocolException(
                     $"Host sent an unsolicited contribution cancellation for '{id}'.");
             }
-            if (contribution.HostCancelled
-                || contribution.SessionGeneration != generation
+            if (contribution.SessionGeneration != generation
                 || !string.Equals(activationId, _environment.ActivationId, StringComparison.Ordinal))
             {
-                throw new WorkerProtocolException(
-                    "Host sent a duplicate or mismatched contribution cancellation.");
+                throw new WorkerProtocolException("Host sent a mismatched contribution cancellation.");
+            }
+            if (contribution.CancellationSealed) return;
+            if (contribution.HostCancelled)
+            {
+                throw new WorkerProtocolException("Host sent a duplicate contribution cancellation.");
             }
             contribution.HostCancelled = true;
         }
@@ -410,7 +413,7 @@ internal sealed partial class SunderWorkerRuntime
         return new ReadOnlyDictionary<string, string?>(result);
     }
 
-    private async Task WriteContributionResultAsync(
+    private ValueTask WriteContributionResultAsync(
         string type,
         InboundContribution contribution,
         JsonElement value)
@@ -426,10 +429,10 @@ internal sealed partial class SunderWorkerRuntime
             WorkerJson.WriteJsonValue(writer, value);
             writer.WriteEndObject();
         });
-        await _output.WriteAsync(body).ConfigureAwait(false);
+        return WriteContributionTerminalAsync(contribution, body);
     }
 
-    private async Task WriteContributionErrorAsync(
+    private ValueTask WriteContributionErrorAsync(
         InboundContribution contribution,
         string code,
         string message)
@@ -448,7 +451,16 @@ internal sealed partial class SunderWorkerRuntime
             writer.WriteEndObject();
             writer.WriteEndObject();
         });
-        await _output.WriteAsync(body).ConfigureAwait(false);
+        return WriteContributionTerminalAsync(contribution, body);
+    }
+
+    private ValueTask WriteContributionTerminalAsync(InboundContribution contribution, byte[] body)
+    {
+        // The Host can read the terminal frame before the flush completes.
+        // Stop accepting cancellations before publication, but retain the call
+        // for shutdown drain and ID reuse checks until cleanup finishes.
+        lock (Gate) contribution.CancellationSealed = true;
+        return _output.WriteAsync(body);
     }
 
     private static string BoundResultText(string? value, int maximumLength)

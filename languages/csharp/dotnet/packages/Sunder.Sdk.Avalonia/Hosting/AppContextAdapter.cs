@@ -38,7 +38,7 @@ internal sealed class AppContextAdapter(IAppPackageHostV1 host, AppChannel chann
             => channel.Read("files.read", new { relativePath }, cancellationToken);
         public async Task WriteAsync(string relativePath, ReadOnlyMemory<byte> contents, CancellationToken cancellationToken = default)
         {
-            using var stream = new MemoryStream(contents.ToArray(), writable: false);
+            using var stream = new ReadOnlyMemoryStream(contents);
             await WriteAsync(relativePath, stream, cancellationToken).ConfigureAwait(false);
         }
         public async Task WriteAsync(string relativePath, Stream contents, CancellationToken cancellationToken = default)

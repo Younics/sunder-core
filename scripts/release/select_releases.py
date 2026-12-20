@@ -58,9 +58,71 @@ def tooling_changed(paths):
                for path in paths)
 
 
+def validation_scope(rows, changed):
+    """Resolve product and test changes independently of publication versions."""
+    scopes = set()
+    dotnet = "languages/csharp/dotnet/"
+    for path in changed:
+        if path.startswith(("docs/", ".github/")) or path.endswith(".md"):
+            continue
+        if path.startswith(("languages/typescript/node/", dotnet + "packages/")):
+            kind = "npm" if path.startswith("languages/typescript/") else "nuget"
+            # Test a coordinated local set: a changed SDK can feed an unchanged
+            # build task or template. These flags never enter a publication plan.
+            for row in rows:
+                if row["kind"] == kind:
+                    row["selected"] = True
+        elif path.startswith(dotnet):
+            relative = path[len(dotnet):]
+            if relative.startswith(("host/Sunder.App/", "tests/Sunder.App.", "libraries/Sunder.App.Bridge/")):
+                scopes.add("app")
+            elif relative.startswith(("host/Sunder.Cli/", "tests/Sunder.Cli.")):
+                scopes.add("cli")
+            elif relative.startswith(("host/Sunder.Runtime.Host/", "host/Sunder.Runtime.LocalState/",
+                                      "host/Sunder.Host.Supervisor/", "tests/Sunder.Runtime.", "tests/Sunder.Host.")):
+                scopes.add("host")
+            elif relative.startswith(("tests/Sunder.Package.Build.", "tests/Sunder.Package.Templates.", "tests/Sunder.Sdk.")):
+                scopes.add("dotnet")
+            else:
+                # Shared contracts, hosting, props, code generators and new roots.
+                scopes.add("all")
+        elif path.startswith(("scripts/release/", "scripts/test/", "scripts/ci/", "scripts/test-oracles/")):
+            if path.startswith(("scripts/release/app", "scripts/test/release/test_app", "scripts/test/release/test_macos")):
+                scopes.add("app")
+        elif path.startswith("eng/release/"):
+            scopes.add("repository")
+        else:
+            scopes.add("all")
+    return scopes
+
+
+def changes_since(base, current, *, increases_only=False):
+    rows = changed_versions(current, packages.packages(ROOT, source=base))
+    components = {}
+    for component in native.PROJECTS:
+        version = native.authored_version(component)
+        previous = native.authored_version(component, source=base, allow_missing=True)
+        if previous is None or (packages.version_key(version) > packages.version_key(previous)
+                                if increases_only else version != previous):
+            components[component] = version
+    if increases_only:
+        for row in rows:
+            if row["selected"] and row["latest"] is not None:
+                nuget = row["kind"] == "nuget"
+                row["selected"] = packages.version_key(row["version"], nuget) > packages.version_key(row["latest"], nuget)
+    return rows, components
+
+
 def outputs(validation, sdk_plan, recover, native_rows, publish):
     owners = ["ci" if scope == "repository" else scope for scope in validation["components"]]
     matrix = metadata.component_matrices(owners=owners)
+    if validation.get("portablePlatforms"):
+        # CLI and Node have no separate host-platform lane. The ordinary
+        # component job already owns Linux x64 and the candidate archives.
+        components = matrix["components"]["include"]
+        components.extend({**row, **target, "job_name": f"{row['job_name']} · {metadata.platform_name(target['rid'])}"}
+                          for row in list(components) if row["scope"] in ("cli", "npm")
+                          for target in metadata.platforms()["include"] if target["rid"] != "linux-x64")
     selected_native = [row for row in native_rows if row["action"] != "skip"] if publish else []
     builds = [row for row in selected_native if row["action"] == "build"]
     app_rows, binaries = [], []
@@ -96,29 +158,33 @@ def select(mode, scope):
     base = None
     if publish:
         sdk.source_guard(dict(artifactSourceCommit=source))
-        releases = sdk.github_releases(sdk.store_for(current[0]))
-        sdk_plan, recover = sdk.prepare(ROOT / "artifacts" / sdk.PLAN, releases=releases)
-        native_rows = [native.select(component, native.authored_version(component), source, releases) for component in native.PROJECTS]
-        before = payload.get("before")
-        base = c.sha(before, 40) if before and before != "0" * 40 else None
-        changed = c.command("git", "diff", "--name-only", base, source, cwd=ROOT).decode().splitlines() if base else []
+        if event == "push":
+            base = c.sha(payload["before"], 40)
+            c.require(base != "0" * 40, "Automatic releases need an existing main baseline")
+            rows, versions = changes_since(base, current, increases_only=True)
+            eligible = {row["name"] for row in rows if row["selected"]}
+        else:
+            # Explicit dispatch can resume retained drafts or retry an earlier bump.
+            versions = {component: native.authored_version(component) for component in native.PROJECTS}
+            eligible = None
+        releases = sdk.github_releases(sdk.store_for(current[0])) if versions or eligible is None or eligible else []
+        if eligible is None or eligible:
+            sdk_plan, recover = sdk.prepare(ROOT / "artifacts" / sdk.PLAN, releases=releases, eligible=eligible)
+        else:
+            sdk_plan = dict(schemaVersion=1, artifactSourceCommit=source, packages=rows)
+            c.write_new(ROOT / "artifacts" / sdk.PLAN, sdk_plan)
+        native_rows = [native.select(component, version, source, releases) for component, version in versions.items()]
         validation = requirements(sdk_plan["packages"], [row["component"] for row in native_rows if row["action"] == "build"],
-                                  recover=recover, tooling=tooling_changed(changed))
+                                  recover=recover)
     else:
         if event in ("pull_request", "merge_group"):
             base = c.sha(payload["pull_request"]["base"]["sha"] if event == "pull_request" else payload["merge_group"]["base_sha"], 40)
-            rows = changed_versions(current, packages.packages(ROOT, source=base))
-            components = [component for component in native.PROJECTS if native.authored_version(component) !=
-                          native.authored_version(component, source=base, allow_missing=True)]
-            changed = c.command("git", "diff", "--name-only", base, source, cwd=ROOT).decode().splitlines()
-            # App bundle and native harness changes need their owning checks even
-            # without a version change. A PR/merge queue never selects a publication.
-            checks = {
-                "app": ("languages/csharp/dotnet/host/Sunder.App/Sunder.App.csproj",
-                        "languages/csharp/dotnet/tests/Sunder.App.Integration.Tests/"),
-                "host": ("languages/csharp/dotnet/host/Sunder.Runtime.Host/", "languages/csharp/dotnet/tests/Sunder.Runtime.Host.Tests/"),
-            }
-            scopes = [owner for owner, paths in checks.items() if any(path.startswith(paths) for path in changed)]
+            rows, components = changes_since(base, current)
+            changed = [os.fsdecode(path) for path in c.command("git", "diff", "--no-renames", "--name-only", "-z",
+                                                              base, source, "--", cwd=ROOT).split(b"\0") if path]
+            scopes = validation_scope(rows, changed)
+            if "cli" in scopes:
+                components["cli"] = native.authored_version("cli")
             validation = requirements(rows, components, scopes=scopes, tooling=tooling_changed(changed))
         else:
             c.require(mode == "validate", "Manual validation requires validate mode")
@@ -126,6 +192,8 @@ def select(mode, scope):
             validation = requirements(rows, [], scopes=[scope])
         sdk_plan = dict(schemaVersion=1, artifactSourceCommit=source, packages=rows)
         c.write_new(ROOT / "artifacts" / sdk.PLAN, sdk_plan)
+        if {"cli", "npm"}.intersection(validation["components"]):
+            validation["portablePlatforms"] = True
     c.write_new(native.SELECTION, dict(schemaVersion=1, components=native_rows))
     c.write_new(VALIDATION, validation)
     result = outputs(validation, sdk_plan, recover, native_rows, publish)

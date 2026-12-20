@@ -8,7 +8,7 @@
     { "path": "../conformance/valid/package-api-mixed-authority-contract-lock.json", "byteLength": 2335, "sha256": "e06b9d71283895d9c67e9f58649facf4e4df4a808ab7522867c217585ace732b" },
     { "path": "../conformance/valid/package-api-contract-lock.json", "byteLength": 1648, "sha256": "c89732eb3e01fb179574808f1d4794e35a0e2cc32dbf384a7f0c498be4cf24f9" },
     { "path": "../conformance/valid/package-public-inventory-mixed-authority.json", "byteLength": 1367, "sha256": "7200ff61842e67ca5b01848150111f1f38030ae488cb07a0ab209189c3424edb" },
-    { "path": "../conformance/valid/package-project-export-private.json", "byteLength": 1673, "sha256": "61a9fce24ddba5d7913fbe943e03e05e40f53983a25703f902b761de30044be1" },
+    { "path": "../conformance/valid/package-project-export-private.json", "byteLength": 1673, "sha256": "0f32719f4565f72b6df2e03a91631066e451fe80a7290860eaf7e71911f4e4e5" },
     { "path": "../conformance/valid/rpc-model-projection-nonempty.json", "byteLength": 475, "sha256": "6547e16179e682ab249c64dfbf496d972aad6ff6e4965bc96ef662c0395e2b0a" },
     { "path": "../conformance/valid/rpc-model-projection-mixed-authority.json", "byteLength": 840, "sha256": "2bfacdb1415230a81b6004e0d1cf2c2d3be9e68b6e5295c3cba83b7d418732e1" }
   ],

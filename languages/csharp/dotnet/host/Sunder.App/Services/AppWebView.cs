@@ -35,7 +35,9 @@ internal interface IAppWebView : IDisposable
         => throw new NotSupportedException("This native browser backend does not support input ownership.");
     void DisableWebMessages() { }
     void RestrictToSnapshot(int loopbackPort) { }
-    Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
+    // Null requests one whole frame. Explicit bounds (including a full-size
+    // rectangle) require stable coordinates for cropping or shell composition.
+    Task<byte[]> CaptureAsync(Rect? bounds, int maximumEdge, CancellationToken token)
         => throw new NotSupportedException("This native browser backend does not support package capture.");
 
     void Stop();
@@ -118,6 +120,7 @@ internal sealed class AppNativeWebView : IAppWebView
     private readonly IUiDispatcher _uiDispatcher;
     private int _disposed;
     private long _adapterGeneration;
+    private long _boundsGeneration;
     private bool _captureInProgress;
     private TaskCompletionSource? _captureSettled;
     private IDisposable? _nativeOwnership;
@@ -225,7 +228,7 @@ internal sealed class AppNativeWebView : IAppWebView
 
     public void DisableWebMessages() => _webView.WebMessageReceived -= OnWebMessageReceived;
 
-    public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
+    public Task<byte[]> CaptureAsync(Rect? bounds, int maximumEdge, CancellationToken token)
         => _uiDispatcher.InvokeAsync(async () =>
         {
             token.ThrowIfCancellationRequested();
@@ -233,12 +236,13 @@ internal sealed class AppNativeWebView : IAppWebView
             if (_captureInProgress) throw new InvalidOperationException("A native browser capture is already in progress.");
             var handle = _webView.TryGetPlatformHandle();
             var viewport = CaptureViewport;
-            var localBounds = bounds.Translate(new Vector(-viewport.X, -viewport.Y));
+            var localBounds = (bounds ?? viewport).Translate(new Vector(-viewport.X, -viewport.Y));
             AppNativeWebViewCapture.ValidateRegion(localBounds, viewport.Size, maximumEdge);
             if (TopLevel.GetTopLevel(_webView) is not { } owner || !_webView.IsEffectivelyVisible
                 || !ReferenceEquals(_viewport.Child, _webView) || !ReferenceEquals(owner, TopLevel.GetTopLevel(_viewport)))
                 throw new InvalidOperationException("The native capture viewport is not attached and visible.");
             var generation = Volatile.Read(ref _adapterGeneration);
+            var layout = _boundsGeneration;
             _captureInProgress = true;
             _captureSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
             try
@@ -254,15 +258,17 @@ internal sealed class AppNativeWebView : IAppWebView
                 if (OperatingSystem.IsMacOS() && handle is IAppleWKWebViewPlatformHandle apple)
                 {
                     var retained = apple.GetWKWebViewRetained();
-                    try { png = await MacOsWebViewCapture.CaptureAsync(retained, localBounds, maximumEdge); }
+                    try { png = await MacOsWebViewCapture.CaptureAsync(retained, localBounds, maximumEdge, wholeFrame: bounds is null); }
                     finally { MacOsWebViewCapture.Release(retained); }
                 }
                 else if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle gtk)
-                    png = await GtkWebViewCapture.CaptureAsync(gtk.WebKitWebView, localBounds, viewport.Size, maximumEdge);
+                    png = await GtkWebViewCapture.CaptureAsync(gtk.WebKitWebView, localBounds, viewport.Size, maximumEdge, wholeFrame: bounds is null);
                 else throw new NotSupportedException("Native capture is not supported by this browser backend.");
                 token.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || generation != Volatile.Read(ref _adapterGeneration), this);
-                if (viewport != CaptureViewport || !ReferenceEquals(owner, TopLevel.GetTopLevel(_webView)) || !_webView.IsEffectivelyVisible)
+                if (!CanCapture || !ReferenceEquals(owner, TopLevel.GetTopLevel(_webView)))
+                    throw new InvalidOperationException("The native browser left its capture owner.");
+                if (bounds.HasValue && (layout != _boundsGeneration || viewport != CaptureViewport))
                     throw new InvalidOperationException("The native viewport changed during capture. Capture its current geometry again.");
                 return png;
             }
@@ -407,7 +413,8 @@ internal sealed class AppNativeWebView : IAppWebView
 
     private void OnNativeGeometryChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
     {
-        if (args.Property == Visual.BoundsProperty || args.Property == Visual.IsVisibleProperty)
+        if (args.Property == Visual.BoundsProperty) _boundsGeneration++;
+        if (args.Property == Visual.IsVisibleProperty)
             Interlocked.Increment(ref _adapterGeneration);
         if (args.Property == NativeWebView.AdapterInfoProperty
             && _webView.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: { } reason })

@@ -27,10 +27,15 @@ wrong_signer_package="$fixture_dir/published-wrong-signer.nupkg"
 if [[ $# -eq 1 ]]; then
   cp "$1" "$signed_package"
 else
+  policy="$script_dir/../../eng/release/tooling.json"
+  package_path="$(jq -er '.windowsSigningClient | "\(.packageId)/\(.version)/\(.packageId).\(.version).nupkg"' "$policy")"
   curl -fsSL --connect-timeout 10 --max-time 45 \
     --retry 2 --retry-all-errors --retry-delay 2 --retry-max-time 120 \
-    'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.128/microsoft.artifactsigning.client.1.0.128.nupkg' \
+    "https://api.nuget.org/v3-flatcontainer/$package_path" \
     -o "$signed_package"
+  expected="$(jq -er '.windowsSigningClient.sha256' "$policy")"
+  actual="$(openssl dgst -sha256 -r "$signed_package")"
+  [[ "${actual%% *}" == "$expected" ]] || { printf 'Signing client checksum mismatch.\n' >&2; exit 1; }
 fi
 
 unzip -Z1 "$signed_package" | grep -Fqx '.signature.p7s' \

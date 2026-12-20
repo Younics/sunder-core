@@ -16,7 +16,8 @@ public sealed partial class ServiceApiEditorGeneratorTests
     public async Task PortableAnalyzer_RestoreRebuildsOlderSelectedContractsWithoutDisablingIncrementality()
     {
         await using var scope = TemporaryDirectoryScope.Create("sunder-editor-restore-inputs");
-        var target = Assert.Single(XDocument.Load(EditorProjectPath()).Root!.Elements("Target"),
+        var editor = XDocument.Load(EditorProjectPath()).Root!;
+        var target = Assert.Single(editor.Elements("Target"),
             element => (string?)element.Attribute("Name") == "_BuildSunderEditorGenerator");
         var project = scope.GetPath("EditorContract.csproj");
         // Exercise the real compile target in isolation, not a second copy of its
@@ -24,19 +25,15 @@ public sealed partial class ServiceApiEditorGeneratorTests
         new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             XElement.Parse("""
                 <PropertyGroup>
-                  <TargetFramework>net10.0</TargetFramework>
+                  <TargetFramework>net11.0</TargetFramework>
                   <NuGetAudit>false</NuGetAudit>
                 </PropertyGroup>
                 """),
-            XElement.Parse("""
-                <ItemGroup>
-                  <PackageReference Include="NETStandard.Library" Version="2.0.3" ExcludeAssets="all" GeneratePathProperty="true" />
-                  <PackageReference Include="System.Collections.Immutable" Version="$(ImmutableContractVersion)"
-                                    ExcludeAssets="all" GeneratePathProperty="true" NoWarn="NU1510" />
-                  <_SunderEditorSource Include="Contract.cs" />
-                  <_SunderEditorReference Include="$(PkgNETStandard_Library)/build/netstandard2.0/ref/*.dll;$(PkgSystem_Collections_Immutable)/lib/netstandard2.0/System.Collections.Immutable.dll" />
-                </ItemGroup>
-                """),
+            new XElement("PropertyGroup", editor.Elements("PropertyGroup").Elements()
+                .Where(element => element.Name.LocalName.StartsWith("_SunderEditor", StringComparison.Ordinal))),
+            new XElement("ItemGroup", editor.Elements("ItemGroup").Elements("PackageDownload"),
+                new XElement("_SunderEditorSource", new XAttribute("Include", "Contract.cs")),
+                editor.Elements("ItemGroup").Elements("_SunderEditorReference")),
             new XElement("Target", new XAttribute("Name", "_AcquireSunderPackageBuildTaskSourceLockForOwner")),
             new XElement(target))).Save(project);
         scope.WriteAllText("Contract.cs", """
@@ -45,12 +42,12 @@ public sealed partial class ServiceApiEditorGeneratorTests
                 public static System.Collections.Immutable.ImmutableArray<int> Value => default;
             }
             """);
-        var output = scope.GetPath("obj/Debug/net10.0/sunder-editor-generator/Sunder.Package.Build.Editor.dll");
-        await Restore("10.0.13");
-        await Build("10.0.13");
-        Assert.Equal(new Version(10, 0, 0, 0), ImmutableVersion());
+        var output = scope.GetPath("obj/Debug/net11.0/sunder-editor-generator/Sunder.Package.Build.Editor.dll");
+        await Restore("11.0.1");
+        await Build("11.0.1");
+        Assert.Equal(new Version(11, 0, 0, 0), ImmutableVersion());
         var stamp = File.GetLastWriteTimeUtc(output);
-        await Build("10.0.13");
+        await Build("11.0.1");
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(output));
 
         var projectStamp = File.GetLastWriteTimeUtc(project);
@@ -63,9 +60,9 @@ public sealed partial class ServiceApiEditorGeneratorTests
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(output));
 
         Task Restore(string version) => Run("restore", project, "--nologo", "--disable-parallel",
-            "-p:RestoreLockedMode=false", "-p:ImmutableContractVersion=" + version);
+            "-p:RestoreLockedMode=false", "-p:_SunderEditorImmutableVersion=" + version);
         Task Build(string version) => Run("msbuild", project, "-nologo", "-nodeReuse:false",
-            "-t:_BuildSunderEditorGenerator", "-p:ImmutableContractVersion=" + version);
+            "-t:_BuildSunderEditorGenerator", "-p:_SunderEditorImmutableVersion=" + version);
 
         async Task Run(params string[] arguments)
         {
@@ -74,6 +71,10 @@ public sealed partial class ServiceApiEditorGeneratorTests
                 WorkingDirectory = scope.RootPath, UseShellExecute = false,
             };
             start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+            // An explicit cache can lack the trailing separator of the default NuGet root.
+            start.Environment["NUGET_PACKAGES"] = Path.TrimEndingDirectorySeparator(
+                Environment.GetEnvironmentVariable("NUGET_PACKAGES") ??
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages"));
             foreach (var argument in arguments) start.ArgumentList.Add(argument);
             await using var process = CapturedProcess.Start(start);
             await process.EnsureSuccessAsync(TimeSpan.FromMinutes(2));

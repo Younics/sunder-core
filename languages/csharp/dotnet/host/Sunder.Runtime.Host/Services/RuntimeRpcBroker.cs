@@ -529,7 +529,6 @@ internal sealed partial class RuntimeRpcBroker
             {
                 throw PermissionDenied("*", SunderRpcProtocol.DiscoverAction);
             }
-            await using var subscription = _catalog.Subscribe(afterRevision, afterSequence);
             var cancellationTokens = new List<CancellationToken>
             {
                 cancellationToken,
@@ -541,19 +540,15 @@ internal sealed partial class RuntimeRpcBroker
             if (scope is not null) cancellationTokens.Add(scope.RevocationToken);
             cancellationTokens.AddRange(permissionLeases.Select(static lease => lease.RevocationToken));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationTokens.ToArray());
-            if (subscription.ResetRequired)
-            {
-                yield return new SunderRpcCatalogEvent(
-                    subscription.Revision,
-                    subscription.Sequence,
-                    SunderRpcCatalogEventKind.ResetRequired,
-                    null);
-            }
-            await using var events = subscription.Reader.ReadAllAsync(linked.Token).GetAsyncEnumerator();
+            await using var events = _catalog.WatchAsync(afterRevision, afterSequence, linked.Token).GetAsyncEnumerator();
             while (true)
             {
-                bool hasNext;
-                try { hasNext = await events.MoveNextAsync().ConfigureAwait(false); }
+                try
+                {
+                    if (!await events.MoveNextAsync().ConfigureAwait(false)) break;
+                    // A queued event may already be available when permission or the caller retires.
+                    linked.Token.ThrowIfCancellationRequested();
+                }
                 catch (OperationCanceledException) when (caller is RuntimeRpcAppCallerSession
                     && !cancellationToken.IsCancellationRequested && !_hostStopping.IsCancellationRequested
                     && (scope is null || _timeProvider.GetUtcNow() < scope.DeadlineUtc)
@@ -564,8 +559,12 @@ internal sealed partial class RuntimeRpcBroker
                     // request/scope/permission cancellation keeps its own boundary.
                     throw RetiredAppCaller();
                 }
-                if (!hasNext) break;
                 var item = events.Current;
+                if (item.Kind == SunderRpcCatalogEventKind.ResetRequired)
+                {
+                    yield return item;
+                    continue;
+                }
                 RuntimeRpcProviderActivation? provider = null;
                 if (item.Provider is not null)
                 {

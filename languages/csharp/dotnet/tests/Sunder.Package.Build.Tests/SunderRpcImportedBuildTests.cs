@@ -655,8 +655,8 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
         await RunDotnet("restore", project, "--source", emptyFeed, "--disable-parallel", "--nologo");
         var cacheBefore = Snapshot(_cache);
         await RunDotnet("build", project, "--no-restore", "--disable-build-servers", "-m:1", "--nologo");
-        var intermediate = Path.Combine(_root, "obj/Debug/net10.0", RuntimeInformation.RuntimeIdentifier);
-        var leaf = Path.Combine(_root, "bin/Debug/net10.0", RuntimeInformation.RuntimeIdentifier, "sunder-dev");
+        var intermediate = Path.Combine(_root, "obj/Debug/net11.0", RuntimeInformation.RuntimeIdentifier);
+        var leaf = Path.Combine(_root, "bin/Debug/net11.0", RuntimeInformation.RuntimeIdentifier, "sunder-dev");
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(leaf);
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         Assert.Single(validation.Manifest!.PackageApiImports!);
@@ -679,7 +679,7 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
             typeof(IServiceCollection).Assembly.Location, typeof(Microsoft.Extensions.Logging.ILogger).Assembly.Location };
         var document = new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             new XElement("PropertyGroup",
-                new XElement("TargetFramework", "net10.0"), new XElement("OutputType", "Exe"), new XElement("Nullable", "enable"),
+                new XElement("TargetFramework", "net11.0"), new XElement("OutputType", "Exe"), new XElement("Nullable", "enable"),
                 new XElement("RuntimeIdentifier", RuntimeInformation.RuntimeIdentifier), new XElement("UseAppHost", "false"),
                 new XElement("SelfContained", "false"), new XElement("Version", "1.0.0"), new XElement("NuGetAudit", "false"),
                 new XElement("SunderPackageBuildTaskAssembly", typeof(GenerateSunderRpcBindingsTask).Assembly.Location),
@@ -729,7 +729,7 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
         return new()
         {
             BuildEngine = new BuildEngine(), ProjectDirectory = _root, IntermediateOutputPath = intermediate,
-            PackageVersion = "1.0.0", ProjectIdentity = "ImportedFixture", Configuration = "Debug", TargetFramework = "net10.0",
+            PackageVersion = "1.0.0", ProjectIdentity = "ImportedFixture", Configuration = "Debug", TargetFramework = "net11.0",
             OutputType = "Exe", ContractCacheRoot = _cache, GenerationMode = mode, ExpectedPackageProjectExports = exports ?? [],
             SourceFiles = Directory.GetFiles(_root, "*.cs").Order(StringComparer.Ordinal).Select(static path => (ITaskItem)new TaskItem(path)).ToArray(),
             ReferencePaths = ReferencePaths().Select(static path => (ITaskItem)new TaskItem(path)).ToArray(),
@@ -750,7 +750,7 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
         var path = Path.Combine(output, runtime ? "ImportedFixture.dll" : "ImportedFixture.App.dll");
         var compilation = CSharpCompilation.Create(Path.GetFileNameWithoutExtension(path),
             generation.SourceFiles.Concat(generation.CompileItems).Select(item => CSharpSyntaxTree.ParseText(File.ReadAllText(item.ItemSpec),
-                new CSharpParseOptions(LanguageVersion.CSharp14), item.ItemSpec)),
+                new CSharpParseOptions(LanguageVersion.CSharp15), item.ItemSpec)),
             generation.ReferencePaths.Select(item => MetadataReference.CreateFromFile(item.ItemSpec)),
             new CSharpCompilationOptions(runtime ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable, generalDiagnosticOption: ReportDiagnostic.Error));
@@ -770,7 +770,7 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
         {
             BuildEngine = new BuildEngine(), TargetAssemblyPath = assembly, EntryAssembly = Path.GetFileName(assembly),
             ManifestOutputPath = Path.Combine(generation.IntermediateOutputPath, "sunder-package.json"), ProjectDirectory = generation.ProjectDirectory,
-            PackageVersion = "1.0.0", TargetFramework = "net10.0", ReferencePaths = generation.ReferencePaths,
+            PackageVersion = "1.0.0", TargetFramework = "net11.0", ReferencePaths = generation.ReferencePaths,
             AuthoredAssemblyPaths = [new TaskItem(assembly)], PackageTargets = [target], OutputType = role == "runtime" ? "Exe" : "Library",
             RuntimeIdentifier = role == "runtime" ? rid : null,
             ContractBundles = generation.ContractBundles, BindingSnapshots = generation.BindingSnapshots, UsesContracts = generation.RpcUses,
@@ -798,8 +798,8 @@ public sealed partial class SunderRpcImportedBuildTests : IDisposable
                 typeof(IServiceCollection).Assembly.Location, typeof(Microsoft.Extensions.Logging.ILogger).Assembly.Location }.Concat(additionalRuntimeFiles).ToArray();
             var runtimeConfig = Path.ChangeExtension(manifestTask.TargetAssemblyPath, ".runtimeconfig.json");
             var deps = Path.ChangeExtension(manifestTask.TargetAssemblyPath, ".deps.json");
-            File.WriteAllText(runtimeConfig, """{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}""");
-            var runtimeTarget = ".NETCoreApp,Version=v10.0/" + target.Rid;
+            File.WriteAllText(runtimeConfig, """{"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}""");
+            var runtimeTarget = ".NETCoreApp,Version=v11.0/" + target.Rid;
             var assets = new JsonObject();
             foreach (var path in paths) assets[Path.GetFileName(path)] = new JsonObject();
             WriteJson(deps, new JsonObject

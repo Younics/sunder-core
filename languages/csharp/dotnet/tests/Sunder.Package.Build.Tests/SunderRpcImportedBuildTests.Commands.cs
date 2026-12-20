@@ -59,7 +59,7 @@ public sealed partial class SunderRpcImportedBuildTests
         // Prior output in a different configuration/RID remains evidence even
         // when the current neutral tree and its adjacent marker were removed.
         var oldOutput = Path.GetDirectoryName(Assert.Single(generation.AuthoringReceipts).ItemSpec)!;
-        var retainedOutput = Path.Combine(_root, "obj/Other/net10.0/sunder-analysis/osx-arm64/sunder-rpc");
+        var retainedOutput = Path.Combine(_root, "obj/Other/net11.0/sunder-analysis/osx-arm64/sunder-rpc");
         Directory.CreateDirectory(Path.GetDirectoryName(retainedOutput)!);
         Directory.Move(oldOutput, retainedOutput);
         File.Move(GenerateSunderRpcBindingsTask.GetOwnershipMarkerPath(oldOutput), GenerateSunderRpcBindingsTask.GetOwnershipMarkerPath(retainedOutput));
@@ -325,7 +325,7 @@ public sealed partial class SunderRpcImportedBuildTests
         {
             BuildEngine = new BuildEngine(), Operation = operation, ProjectDirectory = _root, ContractCacheRoot = _cache,
             PackageId = DependencyId, PackageVersion = "1.0.0", SourceFiles = generation.SourceFiles, ReferencePaths = generation.ReferencePaths,
-            OutputType = "Exe", ProjectIdentity = "ImportedFixture", Configuration = "Debug", TargetFramework = "net10.0", IntermediateOutputPath = generation.IntermediateOutputPath,
+            OutputType = "Exe", ProjectIdentity = "ImportedFixture", Configuration = "Debug", TargetFramework = "net11.0", IntermediateOutputPath = generation.IntermediateOutputPath,
         };
     }
 

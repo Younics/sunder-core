@@ -14,7 +14,7 @@ worker process.
 
 ## Install and prerequisites
 
-Use the **.NET 10 SDK**, Sunder, and the `sunder` CLI. The package uses **Avalonia 12**.
+Use the **.NET 11 SDK**, Sunder, and the `sunder` CLI. The package uses **Avalonia 12**.
 For a new project, the `--withAvalonia` template option supplies the appropriate
 references and view registration. For an existing Sunder package:
 
@@ -25,7 +25,7 @@ dotnet add package Sunder.Sdk.Avalonia
 Keep the reference scoped to the generated App role, as the template does:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Avalonia" Version="1.0.2" SunderPackageAssetRole="app" />
+<PackageReference Include="Sunder.Sdk.Avalonia" Version="1.3.0" SunderPackageAssetRole="app" />
 ```
 
 ## Tutorial: a themed greeting panel
@@ -91,7 +91,7 @@ so your view follows shell theme changes.
 
 ```sh
 dotnet build
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
 

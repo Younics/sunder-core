@@ -22,7 +22,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             var original = Assert.Single(new SunderRpcCSharpSourceCompiler().Compile(new("", "7.6.5", [new(sourcePath, ImplementationFirstSource)], references)).Contracts);
             WriteSourceAuthoringState(root, original);
             File.WriteAllText(sourcePath, ImplementationFirstSource + RoleView);
-            var task = CreateSourceTask(root, Path.Combine(root, "obj/Debug/net10.0/sunder-analysis/win-x64"), sourcePath, references);
+            var task = CreateSourceTask(root, Path.Combine(root, "obj/Debug/net11.0/sunder-analysis/win-x64"), sourcePath, references);
             task.ProjectExtensionsPath = Path.Combine(root, "obj");
             task.GeneratePackageRoles = true;
             Assert.True(task.Execute(), string.Join(Environment.NewLine, ((TestBuildEngine)task.BuildEngine).Errors));

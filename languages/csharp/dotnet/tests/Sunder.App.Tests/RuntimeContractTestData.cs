@@ -40,9 +40,9 @@ internal static class RuntimeContractTestData
             rid ?? RuntimeInformation.RuntimeIdentifier,
             "avalonia",
             entryPoint,
-            "net10.0",
+            "net11.0",
             "1.0.0",
-            ["app-bridge.v1", "core.v1"], AvaloniaVersion: "12.1.4");
+            ["app-bridge.v1", "core.v1"], AvaloniaVersion: "12.2.2");
 
     public static string CreateAppManifestJson(
         string packageId,
@@ -66,9 +66,9 @@ internal static class RuntimeContractTestData
                     Rid = rid,
                     Kind = SunderPackageFormat.AvaloniaTargetKind,
                     EntryPoint = entryPoint,
-                    TargetFramework = "net10.0",
+                    TargetFramework = "net11.0",
                     SdkVersion = "1.0.0",
-                    AvaloniaVersion = "12.1.4",
+                    AvaloniaVersion = "12.2.2",
                     RequiredHostCapabilities = ["app-bridge.v1", "core.v1"],
                 })
                 .Cast<SunderPackageTargetManifest?>()

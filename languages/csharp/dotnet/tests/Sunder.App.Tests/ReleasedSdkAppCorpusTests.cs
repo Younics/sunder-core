@@ -35,7 +35,7 @@ public sealed class ReleasedSdkAppCorpusTests
             {
                 var selected = input.Candidates.Single(x => Text(x, "assetName") == $"{id}.{input.Version}.nupkg");
                 using var archive = ZipFile.OpenRead(Text(selected, "path"));
-                using var stream = archive.GetEntry($"lib/net10.0/{id}.dll")!.Open();
+                using var stream = archive.GetEntry($"lib/net11.0/{id}.dll")!.Open();
                 Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(stream)), Hash(Path.Combine(app, id + ".dll")));
             }
             var hashes = Directory.GetFiles(app, "*", SearchOption.AllDirectories).ToDictionary(x => x, Hash);

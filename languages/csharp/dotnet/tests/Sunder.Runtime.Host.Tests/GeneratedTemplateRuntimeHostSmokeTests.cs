@@ -33,7 +33,7 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
     [Trait("Category", "ExternalArtifact")]
     public async Task GeneratedDotNetTemplate_ActivatesThroughOfficialRuntimeHost()
     {
-        var receipt = await executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var receipt = await executionRuntimes.EnsureDotNetAsync();
 
         await RunSmokeAsync(
             RequiredDirectory("SUNDER_DOTNET_TEMPLATE_DEV_PATH"),

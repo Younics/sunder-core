@@ -3,34 +3,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Sunder.Package.Hosting;
 
 namespace Sunder.Sdk.Worker.Internal;
-
-internal sealed class WorkerAsciiCaseInsensitiveComparer : IEqualityComparer<string>
-{
-    public static WorkerAsciiCaseInsensitiveComparer Instance { get; } = new();
-
-    public bool Equals(string? left, string? right)
-    {
-        if (ReferenceEquals(left, right)) return true;
-        if (left is null || right is null || left.Length != right.Length) return false;
-        for (var index = 0; index < left.Length; index++)
-        {
-            if (Fold(left[index]) != Fold(right[index])) return false;
-        }
-        return true;
-    }
-
-    public int GetHashCode(string value)
-    {
-        var hash = new HashCode();
-        foreach (var character in value) hash.Add(Fold(character));
-        return hash.ToHashCode();
-    }
-
-    private static char Fold(char value)
-        => value is >= 'A' and <= 'Z' ? (char)(value + ('a' - 'A')) : value;
-}
 
 internal static class WorkerJson
 {
@@ -302,16 +277,16 @@ internal static class WorkerJson
             case JsonValueKind.Object:
                 {
                     writer.WriteStartObject();
-                    var exact = new HashSet<string>(StringComparer.Ordinal);
-                    var ignoreCase = new HashSet<string>(WorkerAsciiCaseInsensitiveComparer.Instance);
+                    var names = new HashSet<string>(WorkerAsciiCaseInsensitiveComparer.Instance);
                     foreach (var property in value.EnumerateObject())
                     {
-                        if (!exact.Add(property.Name) || !ignoreCase.Add(property.Name))
+                        var name = property.Name;
+                        if (!names.Add(name))
                         {
                             throw new InvalidOperationException(
-                                $"JSON contains duplicate or case-colliding property '{property.Name}'.");
+                                $"JSON contains duplicate or case-colliding property '{name}'.");
                         }
-                        writer.WritePropertyName(property.Name);
+                        writer.WritePropertyName(name);
                         WriteJsonValue(writer, property.Value);
                     }
                     writer.WriteEndObject();

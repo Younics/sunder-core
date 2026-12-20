@@ -3050,7 +3050,7 @@ public sealed partial class ProcessRuntimeWorkerTests
                 Rid = rid,
                 Kind = SunderPackageFormat.WorkerTargetKind,
                 EntryPoint = Path.GetFileName(entryPoint),
-                TargetFramework = "net10.0",
+                TargetFramework = "net11.0",
                 SdkVersion = "1.1.0",
                 RequiredHostCapabilities =
                 [
@@ -3061,7 +3061,7 @@ public sealed partial class ProcessRuntimeWorkerTests
                 ExecutionRuntime = new SunderPackageExecutionRuntimeManifest
                 {
                     Id = SunderPackageFormat.DotNetExecutionRuntimeId,
-                    VersionRange = ">=10.0.0 <11.0.0",
+                    VersionRange = ">=11.0.0 <12.0.0",
                     ModuleAbi = SunderPackageFormat.DotNetWorkerModuleAbi,
                 },
             };

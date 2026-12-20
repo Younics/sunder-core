@@ -59,9 +59,9 @@ class VerifyNuGetPackageSetTests(unittest.TestCase):
             archive.writestr("README.md", readme)
             archive.writestr("[Content_Types].xml", "<Types />\n")
             if file_id in MODULE.DOCUMENTED_SDK_IDS:
-                archive.writestr(f"lib/net10.0/{file_id}.dll", b"assembly fixture")
+                archive.writestr(f"lib/net11.0/{file_id}.dll", b"assembly fixture")
                 if include_documentation:
-                    archive.writestr(f"lib/net10.0/{file_id}.xml",
+                    archive.writestr(f"lib/net11.0/{file_id}.xml",
                         documentation if documentation is not None else
                         f'<doc><assembly><name>{documentation_assembly or file_id}</name></assembly><members><member name="T:{file_id}"><summary>API docs.</summary></member></members></doc>')
 
@@ -163,8 +163,8 @@ class VerifyNuGetPackageSetTests(unittest.TestCase):
             self.create_set(root)
             package = root / f"Sunder.Package.Build.{self.version}.nupkg"
             with zipfile.ZipFile(package, "a") as archive:
-                archive.writestr("tasks/net10.0/Sunder.Sdk.dll", b"assembly")
-                archive.writestr("tasks/net10.0/Sunder.Sdk.xml", b"documentation")
+                archive.writestr("tasks/net11.0/Sunder.Sdk.dll", b"assembly")
+                archive.writestr("tasks/net11.0/Sunder.Sdk.xml", b"documentation")
 
             with self.assertRaisesRegex(ValueError, "XML documentation companion"):
                 MODULE.verify_package_set(self.version, root, self.commit)

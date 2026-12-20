@@ -219,7 +219,7 @@ public sealed partial class AppProcessPolicySessionsTests
     private static PackageTargetDescriptor SetTrackedTarget(Fixture fixture, bool development, bool web)
     {
         var source = fixture.Snapshots.Source!;
-        var target = new SunderPackageTargetManifest { Role = "app", Rid = "osx-arm64", Kind = web ? "web" : "avalonia", EntryPoint = web ? "index.html" : "lib/App.dll", TargetFramework = web ? null : "net10.0", SdkVersion = "1.1.0", RequiredHostCapabilities = [] };
+        var target = new SunderPackageTargetManifest { Role = "app", Rid = "osx-arm64", Kind = web ? "web" : "avalonia", EntryPoint = web ? "index.html" : "lib/App.dll", TargetFramework = web ? null : "net11.0", SdkVersion = "1.1.0", RequiredHostCapabilities = [] };
         fixture.Snapshots.Source = source with
         {
             Kind = development ? PackageSourceKind.Dev : PackageSourceKind.Installed,

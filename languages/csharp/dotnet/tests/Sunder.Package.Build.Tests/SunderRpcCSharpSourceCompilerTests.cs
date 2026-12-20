@@ -594,7 +594,7 @@ public sealed partial class SunderRpcCSharpSourceCompilerTests
         var contract = Assert.Single(result.Contracts);
         Assert.Equal(2, contract.Providers.Count);
         var generated = SunderRpcCSharpImplementationEmitter.Emit(result.Contracts);
-        var options = new CSharpParseOptions(LanguageVersion.CSharp14);
+        var options = new CSharpParseOptions(LanguageVersion.CSharp15);
         var compilation = CSharpCompilation.Create("InheritedProviders",
             [CSharpSyntaxTree.ParseText(source, options), CSharpSyntaxTree.ParseText(generated, options)],
             CompilationReferences().Select(path => MetadataReference.CreateFromFile(path)),

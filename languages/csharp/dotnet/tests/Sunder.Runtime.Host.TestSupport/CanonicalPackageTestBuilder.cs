@@ -33,7 +33,8 @@ internal static class CanonicalPackageTestBuilder
         IReadOnlyList<SunderPackageWebViewManifest?>? appViews = null,
         IReadOnlyList<SunderPackageContractBundleManifest?>? contractBundles = null,
         IReadOnlyList<SunderPackageContractUseManifest?>? usesContracts = null,
-        IReadOnlyList<string>? runtimeRequiredHostCapabilities = null)
+        IReadOnlyList<string>? runtimeRequiredHostCapabilities = null,
+        int dotNetMajor = 11)
     {
         roles ??= [SunderPackageFormat.AppHostRole, SunderPackageFormat.RuntimeHostRole];
         runtimeIdentifiers ??= [RuntimeInformation.RuntimeIdentifier];
@@ -48,7 +49,7 @@ internal static class CanonicalPackageTestBuilder
             foreach (var rid in runtimeIdentifiers)
             {
                 var workerFolder = Path.Combine(root, "payload", SunderPackageFormat.RuntimeHostRole, rid, "lib");
-                TestWorkerFixture.CopyPayload(workerFolder, rid);
+                TestWorkerFixture.CopyPayload(workerFolder, rid, dotNetMajor);
             }
         }
 
@@ -63,9 +64,9 @@ internal static class CanonicalPackageTestBuilder
                 EntryPoint = role == SunderPackageFormat.AppHostRole
                     ? appEntryPoint ?? $"lib/{entryAssemblyName}"
                     : runtimeEntryPoint ?? "lib/Sunder.Runtime.Host.TestWorker.dll",
-                TargetFramework = "net10.0",
+                TargetFramework = $"net{dotNetMajor}.0",
                 SdkVersion = "1.0.0",
-                AvaloniaVersion = role == "app" && appTargetKind == "avalonia" ? "12.1.4" : null,
+                AvaloniaVersion = role == "app" && appTargetKind == "avalonia" ? "12.2.2" : null,
                 RequiredHostCapabilities = role == SunderPackageFormat.RuntimeHostRole
                     ? CreateRuntimeRequiredHostCapabilities(
                         runtimeRequiredHostCapabilities,
@@ -76,7 +77,7 @@ internal static class CanonicalPackageTestBuilder
                     ? new SunderPackageExecutionRuntimeManifest
                     {
                         Id = SunderPackageFormat.DotNetExecutionRuntimeId,
-                        VersionRange = ">=10.0.0 <11.0.0",
+                        VersionRange = $">={dotNetMajor}.0.0 <{dotNetMajor + 1}.0.0",
                         ModuleAbi = SunderPackageFormat.DotNetWorkerModuleAbi,
                     }
                     : null,
@@ -264,24 +265,26 @@ internal static class CanonicalPackageTestBuilder
                     target!.ExecutionRuntime!.Id!,
                     target.ExecutionRuntime.VersionRange!,
                     target.ExecutionRuntime.ModuleAbi!);
+                var major = OfficialRuntimeSourcePolicy.RequirementMajor(requirement);
+                var version = $"{major}.0.1";
                 var identity = new RuntimeExecutionRuntimeIdentity(
                     ConfiguredOfficialSourceId.DotNet,
                     requirement.RuntimeId,
-                    "10.0.1",
+                    version,
                     target.Rid!,
                     requirement.ModuleAbi,
                     RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
                     new string('a', 128));
                 var distribution = new RuntimeExecutionRuntimeDistribution(
-                    "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.1/"
-                        + OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, "10.0.1", target.Rid!),
-                    OfficialRuntimeSourcePolicy.DotNetMetadata,
+                    $"https://builds.dotnet.microsoft.com/dotnet/Runtime/{version}/"
+                        + OfficialRuntimeSourcePolicy.ArchiveName(ConfiguredOfficialSourceId.DotNet, version, target.Rid!),
+                    OfficialRuntimeSourcePolicy.MetadataUri(ConfiguredOfficialSourceId.DotNet, major).AbsoluteUri,
                     new string('b', 64),
                     null,
                     null,
                     target.Rid!.StartsWith("win-", StringComparison.Ordinal)
                         ? RuntimeExecutionRuntimeArchiveFormat.Zip : RuntimeExecutionRuntimeArchiveFormat.TarGzip,
-                    OfficialRuntimeSourcePolicy.Profile(ConfiguredOfficialSourceId.DotNet),
+                    OfficialRuntimeSourcePolicy.Profile(ConfiguredOfficialSourceId.DotNet, version),
                     104857600);
                 return new InstalledPackageExecutionRuntimeBindingRecord(
                     target.Role!,

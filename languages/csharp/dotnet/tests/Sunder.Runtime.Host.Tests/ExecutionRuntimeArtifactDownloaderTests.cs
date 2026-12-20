@@ -329,7 +329,7 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
     public async Task DownloadAsync_RejectsOfficialNativeProfileIdentityMismatchAfterDownload()
     {
         using var fixture = await DownloaderFixture.CreateAsync();
-        const string otherVersion = "10.0.13";
+        const string otherVersion = "11.0.0";
         var mismatched = fixture.Artifact with
         {
             Identity = fixture.Artifact.Identity with { VendorVersion = otherVersion },
@@ -458,7 +458,7 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
             var root = Path.Combine(Path.GetTempPath(), "SunderOfficialRuntimeDownloaderTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
-            const string version = "10.0.12";
+            const string version = "11.0.1";
             var archivePath = Path.Combine(root, rid.StartsWith("win-", StringComparison.Ordinal) ? "runtime.zip" : "runtime.tar.gz");
             await CreateDotNetArchiveAsync(archivePath, version, rid);
             var archiveBytes = await File.ReadAllBytesAsync(archivePath);
@@ -484,7 +484,7 @@ public sealed class ExecutionRuntimeArtifactDownloaderTests
                 archiveBytes.LongLength);
             var support = new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0 LTS",
+                "11.0 STS",
                 ObservedAtUtc,
                 EndOfLifeAtUtc: null,
                 Message: null);

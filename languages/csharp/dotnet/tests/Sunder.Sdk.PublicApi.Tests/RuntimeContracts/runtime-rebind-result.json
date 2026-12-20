@@ -10,13 +10,13 @@
     "rid": "win-x64",
     "requirement": {
       "runtimeId": "sunder.runtime.dotnet",
-      "versionRange": "\u003E=10.0.0 \u003C11.0.0",
+      "versionRange": "\u003E=11.0.0 \u003C12.0.0",
       "moduleAbi": "sunder.dotnet-worker-module.v1"
     },
     "runtime": {
       "sourceId": "dotnet",
       "runtimeId": "sunder.runtime.dotnet",
-      "vendorVersion": "10.0.0",
+      "vendorVersion": "11.0.0",
       "rid": "win-x64",
       "moduleAbi": "sunder.dotnet-worker-module.v1",
       "vendorChecksumAlgorithm": "sha512",
@@ -28,8 +28,8 @@
       "contentIdentity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "provenance": {
         "distribution": {
-          "downloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.0/dotnet-runtime-10.0.0-win-x64.zip",
-          "metadataUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+          "downloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.0/dotnet-runtime-11.0.0-win-x64.zip",
+          "metadataUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json",
           "metadataSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "checksumUrl": null,
           "checksumDocumentSha256": null,
@@ -37,7 +37,7 @@
           "materializationProfile": "dotnet-runtime.v1",
           "downloadSize": null
         },
-        "finalDownloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.0/dotnet-runtime-10.0.0-win-x64.zip",
+        "finalDownloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.0/dotnet-runtime-11.0.0-win-x64.zip",
         "retrievedAtUtc": "2026-10-08T10:00:00+00:00"
       }
     },
@@ -48,13 +48,13 @@
     "rid": "win-x64",
     "requirement": {
       "runtimeId": "sunder.runtime.dotnet",
-      "versionRange": "\u003E=10.0.0 \u003C11.0.0",
+      "versionRange": "\u003E=11.0.0 \u003C12.0.0",
       "moduleAbi": "sunder.dotnet-worker-module.v1"
     },
     "runtime": {
       "sourceId": "dotnet",
       "runtimeId": "sunder.runtime.dotnet",
-      "vendorVersion": "10.0.1",
+      "vendorVersion": "11.0.1",
       "rid": "win-x64",
       "moduleAbi": "sunder.dotnet-worker-module.v1",
       "vendorChecksumAlgorithm": "sha512",
@@ -66,8 +66,8 @@
       "contentIdentity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "provenance": {
         "distribution": {
-          "downloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.1/dotnet-runtime-10.0.1-win-x64.zip",
-          "metadataUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+          "downloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-win-x64.zip",
+          "metadataUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json",
           "metadataSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "checksumUrl": null,
           "checksumDocumentSha256": null,
@@ -75,7 +75,7 @@
           "materializationProfile": "dotnet-runtime.v1",
           "downloadSize": null
         },
-        "finalDownloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.1/dotnet-runtime-10.0.1-win-x64.zip",
+        "finalDownloadUrl": "https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-win-x64.zip",
         "retrievedAtUtc": "2026-10-08T10:00:00+00:00"
       }
     },

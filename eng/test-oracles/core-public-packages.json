@@ -8,7 +8,7 @@
       "packageType": "",
       "includeBuildOutput": true,
       "maximumBytes": 2097152,
-      "requiredEntries": ["lib/net10.0/Sunder.Sdk.dll", "lib/net10.0/Sunder.Sdk.xml"]
+      "requiredEntries": ["lib/net11.0/Sunder.Sdk.dll", "lib/net11.0/Sunder.Sdk.xml"]
     },
     {
       "packageId": "Sunder.Sdk.Avalonia",
@@ -17,7 +17,7 @@
       "packageType": "",
       "includeBuildOutput": true,
       "maximumBytes": 2097152,
-      "requiredEntries": ["lib/net10.0/Sunder.Sdk.Avalonia.dll", "lib/net10.0/Sunder.Sdk.Avalonia.xml", "lib/net10.0/Sunder.App.Bridge.dll"]
+      "requiredEntries": ["lib/net11.0/Sunder.Sdk.Avalonia.dll", "lib/net11.0/Sunder.Sdk.Avalonia.xml", "lib/net11.0/Sunder.App.Bridge.dll"]
     },
     {
       "packageId": "Sunder.Sdk.Stacks",
@@ -27,8 +27,8 @@
       "includeBuildOutput": true,
       "maximumBytes": 2097152,
       "requiredEntries": [
-        "lib/net10.0/Sunder.Sdk.Stacks.dll",
-        "lib/net10.0/Sunder.Sdk.Stacks.xml",
+        "lib/net11.0/Sunder.Sdk.Stacks.dll",
+        "lib/net11.0/Sunder.Sdk.Stacks.xml",
         "contracts/sunder.stack.contributor.rpc.json",
         "buildTransitive/Sunder.Sdk.Stacks.props"
       ]
@@ -40,7 +40,7 @@
       "packageType": "",
       "includeBuildOutput": true,
       "maximumBytes": 3145728,
-      "requiredEntries": ["lib/net10.0/Sunder.Sdk.Worker.dll", "lib/net10.0/Sunder.Sdk.Worker.xml"]
+      "requiredEntries": ["lib/net11.0/Sunder.Sdk.Worker.dll", "lib/net11.0/Sunder.Sdk.Worker.xml"]
     },
     {
       "packageId": "Sunder.Package.Build",
@@ -65,13 +65,11 @@
         "buildTransitive/Sunder.Package.Build.Authoring.CrossTargeting.targets",
         "buildTransitive/Sunder.Toolchains.props",
         "analyzers/dotnet/cs/Sunder.Package.Build.Editor.dll",
-        "tasks/net10.0/Sunder.Package.Build.dll",
-        "tasks/net10.0/Sunder.Package.Format.dll",
-        "tasks/net10.0/Sunder.Sdk.dll",
-        "tasks/net10.0/Microsoft.CodeAnalysis.dll",
-        "tasks/net10.0/Microsoft.CodeAnalysis.CSharp.dll",
-        "tasks/net10.0/Microsoft.Extensions.DependencyInjection.Abstractions.dll",
-        "tasks/net10.0/Microsoft.Extensions.Logging.Abstractions.dll"
+        "tasks/net11.0/Sunder.Package.Build.dll",
+        "tasks/net11.0/Sunder.Package.Format.dll",
+        "tasks/net11.0/Sunder.Sdk.dll",
+        "tasks/net11.0/Microsoft.CodeAnalysis.dll",
+        "tasks/net11.0/Microsoft.CodeAnalysis.CSharp.dll"
       ]
     },
     {
@@ -82,7 +80,7 @@
       "includeBuildOutput": true,
       "maximumBytes": 5242880,
       "requiredEntries": [
-        "lib/net10.0/Sunder.Package.Templates.dll",
+        "lib/net11.0/Sunder.Package.Templates.dll",
         "content/sunder-package/.template.config/template.json",
         "content/sunder-package/Sunder.Package.Template/Assets/icon.png",
         "content/sunder-package/Sunder.Package.Template/global.json",

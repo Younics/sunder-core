@@ -178,7 +178,7 @@ public sealed class SunderPackageRolePlannerTests
         .Distinct(StringComparer.OrdinalIgnoreCase).Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToImmutableArray();
     private static CSharpCompilation Compile(params (string Path, string Source)[] source)
         => CSharpCompilation.Create("PackageRoleFixture", source.Select(value => CSharpSyntaxTree.ParseText(value.Source,
-                new CSharpParseOptions(LanguageVersion.CSharp14), value.Path)), References,
+                new CSharpParseOptions(LanguageVersion.CSharp15), value.Path)), References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
     private static SunderPackageRoleType Type(SunderPackageRolePlan plan, string name) => Assert.Single(plan.Types, value => value.MetadataName == "global::Example." + name);
     private static string Errors(SunderPackageRolePlan plan) => string.Join(Environment.NewLine, plan.Diagnostics.Select(value => value.Message));

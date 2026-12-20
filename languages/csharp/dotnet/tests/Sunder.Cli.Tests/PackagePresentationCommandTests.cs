@@ -35,6 +35,8 @@ public sealed class PackagePresentationCommandTests
         using var document = JsonDocument.Parse(result.Output);
         var data = document.RootElement.GetProperty("data");
         var preflight = data.GetProperty("preflight");
+        Assert.False(preflight.GetProperty("hasUnknownIncrementalSize").GetBoolean());
+        Assert.False(preflight.GetProperty("hasUnknownReusedSize").GetBoolean());
         Assert.Equal("dry-run", data.GetProperty("mode").GetString());
         Assert.False(data.GetProperty("applied").GetBoolean());
         Assert.Equal(12L * 1024L * 1024L, preflight.GetProperty("packageDownloadBytes").GetInt64());
@@ -165,6 +167,43 @@ public sealed class PackagePresentationCommandTests
         var applied = document.RootElement.GetProperty("data").GetProperty("result");
         Assert.Equal("stale_plan", applied.GetProperty("errorCode").GetString());
         Assert.Equal(message, applied.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Registry_update_displays_unknown_runtime_download_size_without_querying_inventory()
+    {
+        var plan = Plan(currentVersion: "1.0.0", actionKind: RegistryPackageActionKinds.PackageUpdate);
+        var prerequisites = plan.RuntimePrerequisites!;
+        var requirement = Assert.Single(prerequisites.Requirements);
+        var install = requirement.Installation!;
+        var unknown = requirement with { Installation = install with { Resolution = install.Resolution! with { DownloadSize = null } } };
+        var runtime = new FakeRuntimeClient
+        {
+            ExecutionRuntimes = _ => throw new InvalidOperationException("The Host preview already resolved runtime requirements."),
+            UpdateRegistry = (request, _) =>
+            {
+                Assert.True(request.DryRun);
+                return Task.FromResult(new RuntimeRegistryPackageChangeResult(false, RuntimeRegistryErrorCode.RuntimePrerequisitesRequired,
+                    prerequisites.Message, false, false, [], [prerequisites.Message], [], plan.Items)
+                {
+                    RuntimePrerequisites = prerequisites with { Requirements = [unknown] },
+                });
+            },
+        };
+
+        var result = await CliTestHost.RunAsync(["package", "update", "--all", "--yes"], runtime);
+
+        Assert.Equal(CliExitCodes.Conflict, result.ExitCode);
+        Assert.Contains("shared runtime downloads (full): unknown size", result.Output, StringComparison.Ordinal);
+        Assert.Contains("total incremental download: unknown size", result.Output, StringComparison.Ordinal);
+        Assert.Contains("sunder runtime install sunder.runtime.dotnet", result.Output, StringComparison.Ordinal);
+
+        var json = await CliTestHost.RunAsync(["package", "update", "--all", "--dry-run", "--json"], runtime);
+        Assert.Equal(CliExitCodes.Conflict, json.ExitCode);
+        using var document = JsonDocument.Parse(json.Output);
+        var preflight = document.RootElement.GetProperty("data").GetProperty("preflight");
+        Assert.True(preflight.GetProperty("hasUnknownIncrementalSize").GetBoolean());
+        Assert.False(preflight.GetProperty("hasUnknownReusedSize").GetBoolean());
     }
 
     [Fact]
@@ -507,7 +546,7 @@ public sealed class PackagePresentationCommandTests
                 [new RuntimePackageRuntimePrerequisite(
                     new RuntimeExecutionRuntimePackageReference("demo", "2.0.0", new string('f', 64), "runtime", "win-x64"),
                     new string('f', 64),
-                    new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"),
+                    new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"),
                     runtimeAlreadyInstalled,
                     runtimeAlreadyInstalled ? null : "execution-runtime.missing",
                     runtimeAlreadyInstalled ? artifact.Identity : null,
@@ -517,7 +556,7 @@ public sealed class PackagePresentationCommandTests
                         runtimeAlreadyInstalled ? "Runtime already installed." : "Runtime installation required.",
                         null,
                         new RuntimeExecutionRuntimeResolution(
-                            new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"),
+                            new RuntimeExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"),
                             artifact,
                             new string('8', 64),
                             DateTimeOffset.UnixEpoch.AddHours(1),
@@ -533,7 +572,7 @@ public sealed class PackagePresentationCommandTests
             new RuntimeExecutionRuntimeIdentity(
                 ConfiguredOfficialSourceId.DotNet,
                 "sunder.runtime.dotnet",
-                "10.0.1",
+                "11.0.1",
                 "win-x64",
                 "sunder.dotnet-worker-module.v1",
                 RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
@@ -549,7 +588,7 @@ public sealed class PackagePresentationCommandTests
                 50L * 1024L * 1024L),
             new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0",
+                "11.0",
                 DateTimeOffset.UnixEpoch,
                 null,
                 null));
@@ -557,7 +596,7 @@ public sealed class PackagePresentationCommandTests
     private static RuntimeRegistryExecutionRuntimeRequirement Requirement()
         => new(
             "sunder.runtime.dotnet",
-            ">=10.0.0 <11.0.0",
+            ">=11.0.0 <12.0.0",
             "sunder.dotnet-worker-module.v1");
 
     private static InstalledPackageDescriptor ManagedPackage()

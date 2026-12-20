@@ -1432,7 +1432,7 @@ public sealed class ActivePackageSessionTests
         var identity = new ExecutionRuntimeIdentity(
             ConfiguredOfficialSourceId.DotNet,
             "sunder.runtime.dotnet",
-            "10.0.1",
+            "11.0.1",
             PackageTargetSelection.GetCurrentRuntimeIdentifier(),
             "sunder.dotnet-worker-module.v1",
             RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,

@@ -877,7 +877,7 @@ public sealed class RuntimeAppWebRpcClientTests
             () => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret"), handler);
         var factory = new RuntimeAppWebRpcClientFactory(transport.GetConnectionInfo);
         var stamp = new ActivePackageWebStamp("package", "1.0.0", new string('a', 64),
-            new("app", "osx-arm64", "dotnet", "package.dll", "net10.0", null, []), 1, Guid.NewGuid());
+            new("app", "osx-arm64", "dotnet", "package.dll", "net11.0", null, []), 1, Guid.NewGuid());
         await using var first = await factory.CreateAsync(stamp, default);
         await using var last = await factory.CreateAsync(stamp, default);
         var scope = await ((ISunderRpcClient)last).CreateCallScopeAsync();

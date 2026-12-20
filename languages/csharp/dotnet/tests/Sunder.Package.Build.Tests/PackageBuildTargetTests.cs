@@ -39,7 +39,7 @@ public sealed class PackageBuildTargetTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
                 <SunderPackagePrimaryProject>true</SunderPackagePrimaryProject>
                 <SunderPackageUsePrebuiltLeaves>true</SunderPackageUsePrebuiltLeaves>

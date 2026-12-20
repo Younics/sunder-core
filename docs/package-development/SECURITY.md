@@ -1,6 +1,6 @@
 # Package Trust And Security
 
-> **Applies to:** Sunder SDK `1.0.0`, package archive V1, package manifest V1, Stack format V1, .NET 10, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.3.0`, package archive V1, package manifest V1, Stack format V1, .NET 11, and Runtime protocol revision 1.
 
 Installing a Sunder package is a code-trust decision. V1 validates package integrity and structure, but it does not sandbox package code or cryptographically attest a package publisher.
 

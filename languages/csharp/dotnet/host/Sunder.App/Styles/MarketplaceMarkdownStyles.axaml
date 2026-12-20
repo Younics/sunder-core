@@ -31,37 +31,37 @@
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
   </Style>
 
-  <Style Selector="Border.Heading1Block, Border.Heading2Block, Border.Heading3Block, Border.Heading4Block, Border.Heading5Block, Border.Heading6Block">
+  <Style Selector="md|MarkdownHeading">
     <Setter Property="Margin" Value="0,14,0,7" />
     <Setter Property="Padding" Value="0" />
   </Style>
 
-  <Style Selector="Border.Heading1Block md|MarkdownTextBlock, Border.Heading2Block md|MarkdownTextBlock, Border.Heading3Block md|MarkdownTextBlock, Border.Heading4Block md|MarkdownTextBlock, Border.Heading5Block md|MarkdownTextBlock, Border.Heading6Block md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownHeading md|MarkdownTextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Primary}" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Margin" Value="0" />
   </Style>
 
-  <Style Selector="Border.Heading1Block">
+  <Style Selector="md|MarkdownHeading[Level=1]">
     <Setter Property="Margin" Value="0,2,0,12" />
   </Style>
 
-  <Style Selector="Border.Heading1Block md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownHeading[Level=1] md|MarkdownTextBlock">
     <Setter Property="FontSize" Value="25" />
     <Setter Property="LineHeight" Value="32" />
   </Style>
 
-  <Style Selector="Border.Heading2Block md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownHeading[Level=2] md|MarkdownTextBlock">
     <Setter Property="FontSize" Value="21" />
     <Setter Property="LineHeight" Value="28" />
   </Style>
 
-  <Style Selector="Border.Heading3Block md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownHeading[Level=3] md|MarkdownTextBlock">
     <Setter Property="FontSize" Value="17" />
     <Setter Property="LineHeight" Value="24" />
   </Style>
 
-  <Style Selector="Border.Heading4Block md|MarkdownTextBlock, Border.Heading5Block md|MarkdownTextBlock, Border.Heading6Block md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownHeading[Level=4] md|MarkdownTextBlock, md|MarkdownHeading[Level=5] md|MarkdownTextBlock, md|MarkdownHeading[Level=6] md|MarkdownTextBlock">
     <Setter Property="FontSize" Value="15" />
     <Setter Property="LineHeight" Value="22" />
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
@@ -82,7 +82,11 @@
     <Setter Property="Margin" Value="0" />
   </Style>
 
-  <Style Selector="TextBlock.ListBlockNumber, TextBlock.ListBlockBullet">
+  <Style Selector="md|MarkdownListMarker">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+
+  <Style Selector="md|MarkdownListMarker /template/ TextBlock#PART_Marker">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
     <Setter Property="FontSize" Value="14" />
     <Setter Property="FontWeight" Value="SemiBold" />
@@ -99,15 +103,10 @@
     <Setter Property="RowSpacing" Value="0" />
   </Style>
 
-  <Style Selector="ScrollViewer.Table">
+  <Style Selector="md|MarkdownTable">
     <Setter Property="Margin" Value="0,12,0,14" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
-  </Style>
-
-  <Style Selector="Border.Table">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Code}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -117,24 +116,24 @@
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
 
-  <Style Selector="Border.TableCell">
+  <Style Selector="md|MarkdownTableCell">
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
     <Setter Property="BorderThickness" Value="0,0,1,1" />
     <Setter Property="Padding" Value="12,9" />
     <Setter Property="MinWidth" Value="0" />
   </Style>
 
-  <Style Selector="Border.TableCell.Header">
+  <Style Selector="md|MarkdownTableCell[IsHeader=True]">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
   </Style>
 
-  <Style Selector="Border.TableCell.Header md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownTableCell[IsHeader=True] md|MarkdownTextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Primary}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
-  <Style Selector="Border.QuoteBlock">
+  <Style Selector="md|MarkdownQuote">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Raised}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Accent}" />
     <Setter Property="BorderThickness" Value="3,0,0,0" />
@@ -143,11 +142,11 @@
     <Setter Property="Margin" Value="0,10,0,14" />
   </Style>
 
-  <Style Selector="Border.QuoteBlock md|MarkdownTextBlock">
+  <Style Selector="md|MarkdownQuote md|MarkdownTextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Primary}" />
   </Style>
 
-  <Style Selector="Border.ThematicBreak">
+  <Style Selector="md|MarkdownThematicBreak">
     <Setter Property="Height" Value="1" />
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
     <Setter Property="Margin" Value="0,16,0,16" />
@@ -162,7 +161,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
   </Style>
 
-  <Style Selector="md|MarkdownRenderer Image.Link">
+  <Style Selector="md|MarkdownImage">
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Stretch" Value="Uniform" />
@@ -171,26 +170,16 @@
     <Setter Property="Margin" Value="0,8,0,14" />
   </Style>
 
-  <Style Selector="InlineUIContainer.Code">
-    <Setter Property="BaselineAlignment" Value="TextBottom" />
-  </Style>
-
-  <Style Selector="InlineUIContainer.Code Border">
+  <Style Selector="md|CodeInline">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource Sunder.Radius.Small}" />
-    <Setter Property="TextBlock.BaselineOffset" Value="15" />
     <Setter Property="Padding" Value="6,2" />
     <Setter Property="Margin" Value="2,0" />
-  </Style>
-
-  <Style Selector="InlineUIContainer.Code md|MarkdownTextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Warning}" />
     <Setter Property="FontFamily" Value="Menlo,Consolas,monospace" />
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="LineHeight" Value="17" />
-    <Setter Property="Margin" Value="0" />
   </Style>
 
   <Style Selector="CheckBox.TaskList">

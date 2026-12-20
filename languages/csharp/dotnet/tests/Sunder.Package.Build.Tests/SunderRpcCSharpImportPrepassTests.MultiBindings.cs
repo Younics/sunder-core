@@ -64,7 +64,7 @@ public sealed partial class SunderRpcCSharpImportPrepassTests
         Assert.Equal(3, analysis.Compilation.ImportedProviders.Select(binding => binding.Provider.ServicesFactory).Distinct(StringComparer.Ordinal).Count());
         var composition = SunderPackageCompositionEmitter.EmitWorker(analysis);
         var compilation = analysis.Compilation.SourceCompilation!.AddSyntaxTrees(CSharpSyntaxTree.ParseText(composition.Text,
-            new CSharpParseOptions(LanguageVersion.CSharp14), composition.Path));
+            new CSharpParseOptions(LanguageVersion.CSharp15), composition.Path));
         using var bytes = new MemoryStream(); var emission = compilation.Emit(bytes);
         Assert.True(emission.Success, string.Join(Environment.NewLine, emission.Diagnostics)); bytes.Position = 0;
         var load = new AssemblyLoadContext("multi-contract-provider", isCollectible: true);

@@ -6,7 +6,7 @@
   "runtime": {
     "sourceId": "dotnet",
     "runtimeId": "sunder.runtime.dotnet",
-    "vendorVersion": "10.0.1",
+    "vendorVersion": "11.0.1",
     "rid": "win-x64",
     "moduleAbi": "sunder.dotnet-worker-module.v1",
     "vendorChecksumAlgorithm": "sha512",

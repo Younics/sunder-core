@@ -13,9 +13,12 @@ public sealed class SettingsPackageRuntimesViewModelTests
     public void ANewRuntimeMajorIsNotPresentedAsAnUpdateToAnOlderPackageRuntime()
     {
         var family = new PackageRuntimeFamilyViewModel(ConfiguredOfficialSourceId.DotNet, ".NET", "Package runtime");
-        var installed = new InstalledPackageRuntimeItem(Installed(), null);
-        var available = new AvailablePackageRuntimeItem(new("Future major", Resolution().Artifact with
-            { Identity = Identity with { VendorVersion = "11.0.0" } }, false));
+        var installed = new InstalledPackageRuntimeItem(Installed() with
+        {
+            Identity = Identity with { VendorVersion = "10.0.13" },
+            Support = Support() with { SupportLine = "10.0 LTS" },
+        }, null);
+        var available = new AvailablePackageRuntimeItem(new("Current major", Resolution().Artifact, false));
         family.Apply(installed, available, null, true, null, ["10.0.9"]);
         Assert.Equal("Installed", family.Status);
         Assert.False(family.HasPrimaryAction);
@@ -25,14 +28,18 @@ public sealed class SettingsPackageRuntimesViewModelTests
     [Fact]
     public async Task RuntimeFamilies_ShowTwoStableCardsAndOnlyTheLatestReleaseOfEachSource()
     {
-        var current = Installed() with { Identity = Identity with { VendorVersion = "10.0.12" } };
+        var current = Installed() with { Identity = Identity with { VendorVersion = "11.0.12" } };
         var client = new RuntimeManagementTestClient
         {
-            Inventory = [Installed() with { Identity = Identity with { VendorVersion = "10.0.9" } }, current, Installed()],
+            Inventory = [Installed() with { Identity = Identity with { VendorVersion = "11.0.9" } }, current, Installed()],
             LoadCatalog = (request, _) => Task.FromResult(new RuntimeExecutionRuntimeCatalogPage(Identity.Rid, 0, 1, 50,
                 [new(request.SourceId!.Value.ToString(), request.SourceId == ConfiguredOfficialSourceId.DotNet
                     ? Resolution().Artifact with { Identity = current.Identity }
-                    : Resolution().Artifact with { Identity = Identity with { SourceId = ConfiguredOfficialSourceId.Node, VendorVersion = "24.21.0" } }, false)])),
+                    : Resolution().Artifact with
+                    {
+                        Identity = Identity with { SourceId = ConfiguredOfficialSourceId.Node, VendorVersion = "24.21.0" },
+                        Support = Support() with { SupportLine = "24 LTS" },
+                    }, false)])),
         };
         using var page = Page(client);
         await page.ActivateAsync();
@@ -44,6 +51,13 @@ public sealed class SettingsPackageRuntimesViewModelTests
         Assert.StartsWith("Last checked ", page.LastCheckedText);
         Assert.Equal([ConfiguredOfficialSourceId.DotNet, ConfiguredOfficialSourceId.Node], client.CatalogRequests.Select(request => request.SourceId!.Value));
         Assert.All(client.CatalogRequests, request => { Assert.Equal(0, request.Skip); Assert.Equal(1, request.Take); });
+
+        client.Inventory = [Installed()];
+        await page.CheckUpdatesCommand.ExecuteAsync(null);
+        Assert.Equal("Runtime updates are available.", page.StatusText);
+        Assert.Equal("Update available", page.Families[0].Status);
+        Assert.Contains("11.0 STS", page.Families[0].VersionText);
+        Assert.Contains("24 LTS", page.Families[1].VersionText);
     }
 
     [Fact]
@@ -89,6 +103,7 @@ public sealed class SettingsPackageRuntimesViewModelTests
         Assert.Equal("Installed", page.Families[0].Status);
         Assert.True(page.Families[0].IsInstalled);
         Assert.True(page.Families[0].HasIssue);
+        Assert.Equal("Unable to check for updates. Try again later.", page.Families[0].IssueText);
         Assert.Equal("Not installed", page.Families[1].Status);
         Assert.False(page.Families[1].HasPrimaryAction);
     }
@@ -101,7 +116,7 @@ public sealed class SettingsPackageRuntimesViewModelTests
             LoadCatalog = (_, _) => Task.FromResult(new RuntimeExecutionRuntimeCatalogPage(Identity.Rid, 0, 1, 1,
                 [new("End of support", Resolution().Artifact with
                 {
-                    Identity = Identity with { VendorVersion = "10.0.99" },
+                    Identity = Identity with { VendorVersion = "11.0.99" },
                     Support = Support() with { State = RuntimeExecutionRuntimeSupportState.EndOfLife },
                 }, false)])),
         };

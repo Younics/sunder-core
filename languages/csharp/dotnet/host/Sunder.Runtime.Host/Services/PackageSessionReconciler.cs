@@ -57,7 +57,7 @@ internal sealed class PackageSessionReconciler(
         IReadOnlyList<InstalledPackageRecord> installedPackages,
         IReadOnlyCollection<PackageSessionDevOverlay> devOverlays,
         long baseGeneration,
-        IReadOnlyDictionary<string, string>? preparationSourcePaths = null,
+        PackageStorePreparedStage? stage = null,
         CancellationToken cancellationToken = default)
     {
         var started = Stopwatch.GetTimestamp();
@@ -65,7 +65,7 @@ internal sealed class PackageSessionReconciler(
         return await LoadMergedSessionCoreAsync(
             installedPackages,
             devOverlays,
-            preparationSourcePaths,
+            stage,
             baseGeneration,
             started,
             startupTrace,
@@ -75,7 +75,7 @@ internal sealed class PackageSessionReconciler(
     private async Task<PackageSessionLoadResult> LoadMergedSessionCoreAsync(
         IReadOnlyList<InstalledPackageRecord> installedPackages,
         IReadOnlyCollection<PackageSessionDevOverlay> devOverlays,
-        IReadOnlyDictionary<string, string>? preparationSourcePaths,
+        PackageStorePreparedStage? stage,
         long baseGeneration,
         long started,
         PackageSessionStartupTraceAttempt? startupTrace,
@@ -99,13 +99,13 @@ internal sealed class PackageSessionReconciler(
                 result = devFolders.Length == 0
                     ? await loader.LoadInstalledAsync(
                         installedPackages,
-                        preparationSourcePaths,
+                        stage,
                         cancellationToken,
                         startupTrace)
                     : await loader.LoadInstalledWithDevOverlaysAsync(
                         installedPackages,
                         devFolders,
-                        preparationSourcePaths,
+                        stage,
                         cancellationToken,
                         startupTrace);
             }

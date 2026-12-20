@@ -106,7 +106,7 @@ internal sealed class AppDeferredWebView : IAppWebView
         _browser?.RestrictToSnapshot(loopbackPort);
     }
 
-    public Task<byte[]> CaptureAsync(Rect bounds, int maximumEdge, CancellationToken token)
+    public Task<byte[]> CaptureAsync(Rect? bounds, int maximumEdge, CancellationToken token)
         => CanCapture ? _browser!.CaptureAsync(bounds, maximumEdge, token)
             : Task.FromException<byte[]>(new InvalidOperationException("The package browser is not ready for capture."));
     public void Stop() { if (!_disposed) _browser?.Stop(); }

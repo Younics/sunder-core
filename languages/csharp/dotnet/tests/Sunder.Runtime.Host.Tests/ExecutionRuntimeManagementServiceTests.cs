@@ -146,12 +146,12 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         {
             if (drift == "version")
             {
-                fixture.Handler.Version = "10.0.2";
-                fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+                fixture.Handler.Version = "11.0.2";
+                fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
             }
             else
             {
-                fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.1", 0x44);
+                fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.1", 0x44);
             }
         };
 
@@ -169,8 +169,8 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await using var fixture = await ManagementFixture.CreateAsync();
         fixture.Handler.BeforeThirdMetadata = () =>
         {
-            fixture.Handler.Version = "10.0.2";
-            fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("10.0.2", 0x43);
+            fixture.Handler.Version = "11.0.2";
+            fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
         };
 
         var result = await fixture.Management.EnsureAsync(fixture.EnsureRequest, CancellationToken.None);

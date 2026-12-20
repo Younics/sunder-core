@@ -43,9 +43,14 @@ preparation. Repository tooling and npm validation restore the locked npm develo
 dependencies; .NET library validation also prepares Node generator inputs. `platform` runs the current OS's selected process tests and, for App
 scopes, bundled-output checks. `official` requires a Host consumer scope and
 packs and launches the current RID's Worker against actual vendor runtimes.
-Hosted native validation uses separate .NET, Host and App rows on every RID.
+PR validation runs the selected CLI and Node component jobs on every RID.
+Only the Linux x64 component jobs pack candidates. After preflight, native
+validation runs alongside component tests in separate checkouts. The package
+consumers wait for the component jobs that supply the archives. The final audit
+requires both sets of reports. Native validation uses separate .NET, Host and
+App rows on every RID.
 Each has `main`; .NET also has the policy-owned Package.Build method shards.
-All rows share one six-runner budget and independent checkouts.
+The native rows share one six-runner budget.
 `main` owns that component's other projects and App/Windows side scenarios. Partition reports
 have distinct paths and artifact suffixes; the aggregate requires all of them and
 rechecks their actual TRX selections. Omitting `--partition` runs the full local lane.
@@ -81,11 +86,12 @@ artifacts and `rehearsal.json`; publication uses the hosted selected-release flo
 - **Release** at `sunder-sdk-release.yml` is the single entry point, preserving
   publisher identity. Main pushes and manual release runs select independent SDK,
   App, Host and CLI versions before installing toolchains.
-- PR/merge-queue validation compares authored versions with the base commit and
-  uses read-only jobs. Manual `mode: validate` accepts a scope, defaulting to `all`.
-  The policy maps releases to existing components and consumers.
-- No new versions means no component tests, builds, packaging, signing or publication.
-  Tooling/configuration changes can select repository checks independently.
+- PR/merge-queue validation compares source paths and authored versions with the
+  base commit. Read-only jobs test affected components even without a version
+  change. Manual `mode: validate` accepts a scope, defaulting to `all`.
+- Main pushes only consider versions increased since the push's `before` commit.
+  Without an increase they stop after selection. Manual release runs can resume
+  drafts and select unpublished versions from earlier pushes.
 - Native releases reserve tags, drafts and their original run before packaging.
   Completed platform uploads are reused on retry; complete drafts recover using
   original bytes. SDK and native publication finish in this same run.

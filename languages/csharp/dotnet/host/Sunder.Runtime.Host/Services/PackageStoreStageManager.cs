@@ -407,6 +407,9 @@ internal sealed class PackageStoreStageManager(
                 SunderPackageArchiveInstaller.TryDeleteDirectory(prepared[replacedPackageId].StagingPath);
             }
 
+            // A dependent can be affected by its owner's upgrade without itself
+            // being installed, replaced, enabled, rebound or otherwise changed.
+            mutatedPackageIds.UnionWith(impacted);
             PackageStorePolicy.AddImpactedDependents(impacted, desiredPackages);
             var removedPackageIds = current
                 .Where(package => !desired.ContainsKey(package.PackageId))
@@ -441,6 +444,7 @@ internal sealed class PackageStoreStageManager(
                         static archive => archive.InstalledRecord.PackageId,
                         static archive => archive.StagingPath,
                         StringComparer.OrdinalIgnoreCase),
+                    mutatedPackageIds,
                     result,
                     catalogGeneration),
                 null);

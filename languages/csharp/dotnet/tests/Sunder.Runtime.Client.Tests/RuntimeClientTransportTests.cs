@@ -1152,7 +1152,7 @@ public sealed class RuntimeClientTransportTests
                 "osx-arm64",
                 "avalonia",
                 "lib/test.dll",
-                "net10.0",
+                "net11.0",
                 "1.0.0",
                 []),
             cacheKey,

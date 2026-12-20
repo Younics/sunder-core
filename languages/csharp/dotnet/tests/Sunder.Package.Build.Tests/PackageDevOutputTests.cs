@@ -109,6 +109,12 @@ public sealed class PackageDevOutputTests
         var referenceTime = File.GetLastWriteTimeUtc(reference);
         var cachedReference = new MSBuildTaskItem(reference);
         cachedReference.SetMetadata("RelativePath", Path.GetFileName(reference));
+        // macOS can deliver input creation events after the watcher starts. Bound the
+        // copy with events on the same watcher so setup writes cannot count as edits.
+        var readyPath = Path.Combine(root, "watch-ready");
+        var finishedPath = Path.Combine(root, "emit-finished");
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sourceChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var sourceWatcher = new FileSystemWatcher(root)
         {
@@ -117,11 +123,16 @@ public sealed class PackageDevOutputTests
         };
         void ObserveInput(object sender, FileSystemEventArgs args)
         {
-            if (args.FullPath == asset || args.FullPath == reference) sourceChanged.TrySetResult();
+            if (args.FullPath == readyPath) ready.TrySetResult();
+            else if (args.FullPath == finishedPath) finished.TrySetResult();
+            else if (ready.Task.IsCompleted && (args.FullPath == asset || args.FullPath == reference))
+                sourceChanged.TrySetResult();
         }
         sourceWatcher.Changed += ObserveInput;
         sourceWatcher.Created += ObserveInput;
         sourceWatcher.EnableRaisingEvents = true;
+        await File.WriteAllTextAsync(readyPath, "ready");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var emitEngine = new TestBuildEngine();
         Assert.True(new EmitSunderDevOutputTask
         {
@@ -152,7 +163,8 @@ public sealed class PackageDevOutputTests
         Assert.Equal(referenceTime, File.GetLastWriteTimeUtc(reference));
         Assert.Equal(referenceTime, File.GetLastWriteTimeUtc(copiedReference));
         if (OperatingSystem.IsMacOS()) Assert.Equal(File.GetUnixFileMode(asset), File.GetUnixFileMode(copiedAsset));
-        await Task.Delay(500);
+        await File.WriteAllTextAsync(finishedPath, "finished");
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(sourceChanged.Task.IsCompleted, "Copying assets or cached runtime references must not invalidate Watch's input revision.");
         await File.AppendAllTextAsync(asset, "real authored edit");
         await sourceChanged.Task.WaitAsync(TimeSpan.FromSeconds(5)); // The observer itself is live.

@@ -66,6 +66,11 @@ public sealed class AppSingleInstanceCoordinatorTests
         var request = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(AppLaunchRequestKind.StackDetails, request.Kind);
         Assert.Equal("sunder.stack.demo", request.StackId);
+
+        // A secondary still finishing its handoff must not prevent a restart.
+        await Task.Run(primary.Dispose);
+        using var restarted = AppSingleInstanceCoordinator.Create(scope);
+        Assert.True(restarted.IsPrimary);
     }
 
     [Fact]

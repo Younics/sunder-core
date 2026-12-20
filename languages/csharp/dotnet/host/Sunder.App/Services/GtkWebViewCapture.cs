@@ -18,16 +18,16 @@ internal static class GtkWebViewCapture
     private static readonly WriteCallback PngCallback = WritePng;
 
     [SupportedOSPlatform("linux")]
-    internal static async Task<byte[]> CaptureAsync(nint view, Rect bounds, Size viewport, int edge)
+    internal static async Task<byte[]> CaptureAsync(nint view, Rect bounds, Size viewport, int edge, bool wholeFrame)
     {
         AppNativeWebViewCapture.ValidateRegion(bounds, viewport, edge);
         if (view == 0) throw new InvalidOperationException("The native browser is not ready for capture.");
         using var api = Api.Load();
-        using var context = new CaptureContext(view, api);
+        using var context = new CaptureContext(view, api, wholeFrame);
         if (IdleAdd(0, StartCallback, context.Handle, 0) == 0)
             throw new InvalidOperationException("The GTK snapshot could not be scheduled.");
         var png = await context.Completion.Task;
-        return AppNativeWebViewCapture.Crop(png, bounds, viewport, edge);
+        return wholeFrame ? AppNativeWebViewCapture.FitFrame(png, edge) : AppNativeWebViewCapture.Crop(png, bounds, viewport, edge);
     }
 
     private static int Start(nint data)
@@ -57,7 +57,7 @@ internal static class GtkWebViewCapture
             if (nativeError != 0 || surface == 0 || SurfaceStatus(surface) != 0 || SurfaceType(surface) != 0)
                 throw new InvalidOperationException("WebKitGTK could not capture this package viewport.");
             AppNativeWebViewCapture.RequirePixels(ImageWidth(surface), ImageHeight(surface));
-            if (context.Before != Geometry(context.View)) throw new InvalidOperationException("The native viewport changed during capture.");
+            if (!context.WholeFrame && context.Before != Geometry(context.View)) throw new InvalidOperationException("The native viewport changed during capture.");
             var status = WriteSurface(surface, PngCallback, data);
             if (context.Stream.LimitExceeded) throw new InvalidDataException("Native image exceeds its 2 MiB capture budget.");
             if (status != 0 || context.WriteFailure is not null)
@@ -97,7 +97,8 @@ internal static class GtkWebViewCapture
     private sealed class CaptureContext : IDisposable
     {
         private readonly GCHandle _root;
-        internal CaptureContext(nint view, Api api) { View = view; Api = api; _root = GCHandle.Alloc(this); }
+        internal CaptureContext(nint view, Api api, bool wholeFrame) { View = view; Api = api; WholeFrame = wholeFrame; _root = GCHandle.Alloc(this); }
+        internal bool WholeFrame { get; }
         internal nint Handle => GCHandle.ToIntPtr(_root);
         internal nint View { get; }
         internal Api Api { get; }

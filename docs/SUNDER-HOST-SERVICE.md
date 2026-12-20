@@ -36,9 +36,9 @@ approval. macOS controls the decision and the name shown in System Settings.
 ### App Management on macOS
 
 App Management lets Sunder Supervisor update or delete other apps on your Mac.
-Sunder doesn't ask for it at startup. On macOS 13 or later, a package can offer
-setup when you use a feature that needs it. You can also reopen the guide from
-**Sunder → App Management…** when using the bundled Supervisor.
+On macOS 13 or later, use the setup action in the package that needs access.
+The [package permission guide](package-development/SYSTEM-PERMISSIONS.md)
+identifies the requesting package. Sunder never asks for this access at startup.
 
 1. Select **Open Settings** next to **App Management**. If the pane doesn't open, go to **System
    Settings → Privacy & Security → App Management**.

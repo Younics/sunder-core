@@ -525,6 +525,37 @@ public sealed partial class PackagesWindowViewModelTests
     }
 
     [Fact]
+    public async Task InstalledPackageDetails_HealthyRetiredWorkerNeedsAPackageUpdate()
+    {
+        const string id = "agent";
+        var runtime = TestSupport.RuntimeManagementTestClient.Installed();
+        var identity = runtime.Identity with { Rid = AppPackageTargetEnvironment.CurrentRid, VendorVersion = "10.0.12" };
+        var binding = new PackageTargetExecutionRuntimeBinding(SunderPackageFormat.RuntimeHostRole, identity.Rid,
+            TestSupport.RuntimeManagementTestClient.Requirement with { VersionRange = ">=10.0.0 <11.0.0" },
+            identity, runtime.InstalledArtifact, runtime.InstalledAtUtc);
+        var client = new FakeRuntimeApiClient([CreateInstalledPackage(id, true, executionRuntimeBindings: [binding])])
+        {
+            SessionPackages = [CreateSessionPackage(id, PackageReadinessState.Failed) with
+            {
+                IsEnabled = false, FailureOrigin = PackageFailureOrigin.RuntimeActivation, LastError = "Worker could not start.",
+            }],
+            ExecutionRuntimes = [runtime with { Identity = identity, Support = runtime.Support with { SupportLine = "10.0 LTS" } }],
+        };
+        using var viewModel = CreateViewModel(client);
+        await viewModel.InitializeAsync();
+
+        var status = Assert.Single(viewModel.SelectedPackageExecutionRuntimes);
+        Assert.Equal("Package update required", status.StatusText);
+        Assert.True(viewModel.SelectedPackageExecutionRuntimeNeedsAttention);
+        Assert.Equal("1 runtime binding requires attention", viewModel.SelectedPackageExecutionRuntimeSummary);
+        Assert.False(status.CanRepair);
+        Assert.Contains(".NET 11", viewModel.SelectedPackageOperationHint);
+        Assert.DoesNotContain("uninstall", viewModel.SelectedPackageOperationHint);
+        Assert.Equal("Worker could not start.", viewModel.SelectedPackageError);
+        Assert.False(viewModel.ShowUpdateSelectedInstalledPackage);
+    }
+
+    [Fact]
     public async Task RepairExecutionRuntimeCommand_DelegatesExactIdentityAndRefreshesCompatibility()
     {
         var binding = CreateExecutionRuntimeBinding("dotnet", "8.0.1", "linux-x64");
@@ -1180,7 +1211,7 @@ public sealed partial class PackagesWindowViewModelTests
                             new string('e', 64),
                             Required: true,
                             Actions: ["invoke", "discover"]),
-                    ], targets: [new("app", AppPackageTargetEnvironment.CurrentRid, "avalonia", "lib/App.dll", "net10.0", "1.1.0", [])]));
+                    ], targets: [new("app", AppPackageTargetEnvironment.CurrentRid, "avalonia", "lib/App.dll", "net11.0", "1.1.0", [])]));
             },
         };
         using var viewModel = CreateViewModel(
@@ -1285,7 +1316,7 @@ public sealed partial class PackagesWindowViewModelTests
         var rid = AppPackageTargetEnvironment.CurrentRid;
         var requirement = new RegistryExecutionRuntimeRequirement(
             "sunder.runtime.dotnet",
-            ">=10.0.0 <11.0.0",
+            ">=11.0.0 <12.0.0",
             "sunder.dotnet-worker-module.v1");
         var registryClient = new FakeRegistryApiClient
         {
@@ -1301,7 +1332,7 @@ public sealed partial class PackagesWindowViewModelTests
                         rid,
                         SunderPackageFormat.WorkerTargetKind,
                         "lib/Agent.dll",
-                        "net10.0",
+                        "net11.0",
                         "1.1.0",
                         ["execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
                         ExecutionRuntime: requirement)]), device) }),
@@ -1391,7 +1422,7 @@ public sealed partial class PackagesWindowViewModelTests
             {
                 if (version == "2.0.0") await release.Task.WaitAsync(token);
                 return CreateRegistryPackageVersionDetails(id, version,
-                    targets: [new("app", version == "1.0.0" ? rid : alternate, "avalonia", "lib/App.dll", "net10.0", "1.1.0", [])]);
+                    targets: [new("app", version == "1.0.0" ? rid : alternate, "avalonia", "lib/App.dll", "net11.0", "1.1.0", [])]);
             },
         };
         using var view = CreateViewModel(new FakeRuntimeApiClient([]), _ => registry, TimeSpan.FromMilliseconds(40));
@@ -1458,7 +1489,7 @@ public sealed partial class PackagesWindowViewModelTests
     public async Task MarketplaceMissingRuntimeKeepsInstallEntryPointAvailableForPrerequisiteConsent()
     {
         var rid = AppPackageTargetEnvironment.CurrentRid;
-        var requirement = new RegistryExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+        var requirement = new RegistryExecutionRuntimeRequirement("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
         var artifact = CreateResolvedRuntimeArtifact(rid, RuntimeExecutionRuntimeSupportState.Supported);
         var installation = new RuntimeExecutionRuntimeInstallPlan(true, null, "Install runtime first", TestSupport.RuntimeManagementTestClient.Plan(),
             new(new(requirement.RuntimeId, requirement.VersionRange, requirement.ModuleAbi), artifact,
@@ -1474,7 +1505,7 @@ public sealed partial class PackagesWindowViewModelTests
         {
             SearchResults = _ => [CreateRegistryPackage("younics.ai.agent")],
             VersionDetails = (id, version, _) => Task.FromResult<RegistryPackageVersionDetails?>(CreateRegistryPackageVersionDetails(id, version,
-                targets: [new("runtime", rid, "worker", "lib/Agent.dll", "net10.0", "1.1.0", [], ExecutionRuntime: requirement)])),
+                targets: [new("runtime", rid, "worker", "lib/Agent.dll", "net11.0", "1.1.0", [], ExecutionRuntime: requirement)])),
         };
         using var viewModel = CreateViewModel(new FakeRuntimeApiClient([]) { RegistryPlanResult = plan }, _ => registry, TimeSpan.FromMilliseconds(40));
         viewModel.RegistryUrlText = "https://registry.example/";
@@ -1989,7 +2020,7 @@ public sealed partial class PackagesWindowViewModelTests
                     runtimeArtifact.Identity.Rid,
                     SunderPackageFormat.WorkerTargetKind,
                     "lib/Agent.dll",
-                    "net10.0",
+                    "net11.0",
                     "1.1.0",
                     ["execution-runtime.v1"],
                     ExecutionRuntime: runtimeRequirement)],

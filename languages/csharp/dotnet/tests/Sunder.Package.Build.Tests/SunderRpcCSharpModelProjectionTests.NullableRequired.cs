@@ -145,7 +145,7 @@ public sealed partial class SunderRpcCSharpModelProjectionTests
         var invalid = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
             public static class MissingRequiredProbe
             { public static object Create() => new Sunder.Generated.Packages.Example_Shared_Models.Guarded { }; }
-            """, new CSharpParseOptions(LanguageVersion.CSharp14)));
+            """, new CSharpParseOptions(LanguageVersion.CSharp15)));
         var errors = invalid.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.Equal(required.Length, errors.Length);
         Assert.All(errors, diagnostic => Assert.Equal("CS9035", diagnostic.Id));

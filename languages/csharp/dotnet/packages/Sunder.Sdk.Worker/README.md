@@ -15,9 +15,9 @@ You supply the service behavior and any lifecycle work your package needs.
 
 ## Install and prerequisites
 
-- .NET 10 SDK for development.
+- .NET 11 SDK for development.
 - Sunder and its CLI for running the package.
-- A Sunder-managed .NET 10 execution runtime, selected before launch.
+- A Sunder-managed .NET 11 execution runtime, selected before launch.
 
 ```sh
 dotnet add package Sunder.Sdk.Worker
@@ -119,7 +119,7 @@ the owned task and stop/drain it in `ShutdownAsync`.
 
 ```sh
 dotnet build
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
 

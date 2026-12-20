@@ -196,7 +196,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.Equal(4, data.GetProperty("runtime").GetProperty("sessionGeneration").GetInt64());
         var executionRuntime = Assert.Single(data.GetProperty("executionRuntimes").EnumerateArray());
         Assert.Equal("sunder.runtime.dotnet", executionRuntime.GetProperty("binding").GetProperty("runtimeId").GetString());
-        Assert.Equal("10.0.1", executionRuntime.GetProperty("binding").GetProperty("vendorVersion").GetString());
+        Assert.Equal("11.0.1", executionRuntime.GetProperty("binding").GetProperty("vendorVersion").GetString());
         Assert.Equal("dotnet", executionRuntime.GetProperty("binding").GetProperty("sourceId").GetString());
         Assert.Equal("win-x64", executionRuntime.GetProperty("binding").GetProperty("rid").GetString());
         Assert.Equal("sunder.dotnet-worker-module.v1", executionRuntime.GetProperty("binding").GetProperty("moduleAbi").GetString());
@@ -204,6 +204,42 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.Equal("Supported", executionRuntime.GetProperty("support").GetProperty("state").GetString());
         Assert.False(executionRuntime.GetProperty("actions").GetProperty("repairRequired").GetBoolean());
         Assert.False(executionRuntime.GetProperty("actions").GetProperty("rebindRequired").GetBoolean());
+        Assert.False(executionRuntime.GetProperty("actions").GetProperty("updateRecommended").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Package_status_recommends_a_package_update_for_a_healthy_retired_worker()
+    {
+        var current = Binding();
+        var binding = current with
+        {
+            Requirement = current.Requirement with { VersionRange = ">=10.0.0 <11.0.0" },
+            Runtime = current.Runtime with { VendorVersion = "10.0.12" },
+        };
+        var summary = RuntimeSummary(binding);
+        var package = Installed("demo", binding) with
+        {
+            Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
+                "https://registry.test/", "demo", RequestedVersion: "1.2.3"),
+        };
+        var runtime = new FakeRuntimeClient
+        {
+            Installed = _ => Task.FromResult<IReadOnlyList<InstalledPackageDescriptor>>([package]),
+            ExecutionRuntimes = _ => Task.FromResult<IReadOnlyList<InstalledExecutionRuntimeSummary>>([
+                summary with { Support = summary.Support with { SupportLine = "10.0" } },
+            ]),
+        };
+
+        var json = await CliTestHost.RunAsync(["package", "status", "demo", "--json"], runtime);
+
+        Assert.Equal(CliExitCodes.Success, json.ExitCode);
+        using var document = JsonDocument.Parse(json.Output);
+        var actions = Assert.Single(document.RootElement.GetProperty("data").GetProperty("executionRuntimes").EnumerateArray())
+            .GetProperty("actions");
+        Assert.True(actions.GetProperty("updateRecommended").GetBoolean());
+        Assert.Contains("Update this package to a release built for .NET 11", actions.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.False(actions.GetProperty("rebindRequired").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, actions.GetProperty("rebindApplyCommand").ValueKind);
     }
 
     [Fact]
@@ -229,7 +265,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
         Assert.True(actions.GetProperty("ensureRequired").GetBoolean());
         Assert.True(actions.GetProperty("rebindRequired").GetBoolean());
         Assert.Equal(
-            "sunder runtime ensure sunder.runtime.dotnet \">=10.0.0 <11.0.0\" sunder.dotnet-worker-module.v1",
+            "sunder runtime ensure sunder.runtime.dotnet \">=11.0.0 <12.0.0\" sunder.dotnet-worker-module.v1",
             actions.GetProperty("ensureCommand").GetString());
         Assert.Equal(
             new[] { "demo", "dependent" },
@@ -269,7 +305,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
             .GetProperty("actions");
         Assert.True(actions.GetProperty("repairRequired").GetBoolean());
         Assert.Equal(
-            "sunder runtime repair dotnet sunder.runtime.dotnet 10.0.1 win-x64 sunder.dotnet-worker-module.v1 sha512 " + new string('b', 128) + " --yes",
+            "sunder runtime repair dotnet sunder.runtime.dotnet 11.0.1 win-x64 sunder.dotnet-worker-module.v1 sha512 " + new string('b', 128) + " --yes",
             actions.GetProperty("repairCommand").GetString());
         Assert.Contains("2 package(s)", actions.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
@@ -306,12 +342,12 @@ public sealed class RuntimeAndPackageStatusCommandTests
             "win-x64",
             new RuntimeExecutionRuntimeRequirement(
                 "sunder.runtime.dotnet",
-                ">=10.0.0 <11.0.0",
+                ">=11.0.0 <12.0.0",
                 "sunder.dotnet-worker-module.v1"),
             new RuntimeExecutionRuntimeIdentity(
                 ConfiguredOfficialSourceId.DotNet,
                 "sunder.runtime.dotnet",
-                "10.0.1",
+                "11.0.1",
                 "win-x64",
                 "sunder.dotnet-worker-module.v1",
                 RuntimeExecutionRuntimeChecksumAlgorithm.Sha512,
@@ -335,7 +371,7 @@ public sealed class RuntimeAndPackageStatusCommandTests
                 null),
             new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0",
+                "11.0",
                 DateTimeOffset.UnixEpoch,
                 null,
                 null),

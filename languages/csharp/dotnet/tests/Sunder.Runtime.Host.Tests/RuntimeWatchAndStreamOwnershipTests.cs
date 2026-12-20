@@ -508,6 +508,7 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
         var first = CreateDevPackageFolder();
         var second = CreateDevPackageFolder();
         var replacement = rebind ? CreateDevPackageFolder() : null;
+        IReadOnlyList<string>? firstStage = null;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -521,7 +522,7 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
             {
                 if (Interlocked.Increment(ref stages) == 1)
                 {
-                    Assert.Equal(["first"], request.PackageIds);
+                    firstStage = request.PackageIds;
                     if (!commitInFlight)
                     {
                         using var registration = token.Register(() => canceled.TrySetResult());
@@ -558,9 +559,9 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
             (delay, token) => Task.Delay(delay == DevPackageWatchService.DebounceDelay ? TimeSpan.FromMilliseconds(50) : TimeSpan.Zero, token));
         try
         {
-            await watcher.SynchronizeAsync([new("first", first), new("second", second)]);
-            await File.AppendAllTextAsync(GetDevPackagePayloadPath(first), "first edit");
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await StartPendingReloadAsync(watcher, first, second, entered.Task);
+            Assert.Equal(["first"], firstStage);
+            Assert.False(canceled.Task.IsCompleted);
             await watcher.SynchronizeAsync(rebind ? [new("first", replacement!), new("second", second)] : [new("second", second)]);
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
             release.TrySetResult();
@@ -746,6 +747,7 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
     {
         var first = CreateDevPackageFolder();
         var second = CreateDevPackageFolder();
+        IReadOnlyList<string>? firstStage = null;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -757,9 +759,9 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
             {
                 if (Interlocked.Increment(ref attempts) == 1)
                 {
-                    Assert.Equal(["first"], request.PackageIds);
+                    firstStage = request.PackageIds;
                     using var registration = token.Register(() => canceled.TrySetResult());
-                    entered.TrySetResult();
+                    entered.SetResult();
                     await release.Task;
                     return new("interrupted", [], [], [], request.PackageIds);
                 }
@@ -777,9 +779,9 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
             (delay, token) => Task.Delay(delay == DevPackageWatchService.DebounceDelay ? TimeSpan.FromMilliseconds(50) : TimeSpan.Zero, token));
         try
         {
-            await watcher.SynchronizeAsync([new("first", first), new("second", second)]);
-            await File.AppendAllTextAsync(GetDevPackagePayloadPath(first), "first edit");
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await StartPendingReloadAsync(watcher, first, second, entered.Task);
+            Assert.Equal(["first"], firstStage);
+            Assert.False(canceled.Task.IsCompleted);
             await File.AppendAllTextAsync(GetDevPackagePayloadPath(second), "second edit");
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (withdrawFirst) await watcher.SynchronizeAsync([new("second", second)]);
@@ -811,6 +813,16 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
         Assert.DoesNotContain("DevPackageWatchSupport", sources, StringComparison.Ordinal);
         Assert.DoesNotContain("Directory.EnumerateFiles", developerLog, StringComparison.Ordinal);
         Assert.DoesNotContain("SpecialFolder.LocalApplicationData", developerLog, StringComparison.Ordinal);
+    }
+
+    private static async Task StartPendingReloadAsync(DevPackageWatchService watcher, string first, string second, Task entered)
+    {
+        // macOS can deliver creation events for the second fixture in the same
+        // batch as the first edit. Register it once that batch is in flight.
+        await watcher.SynchronizeAsync([new("first", first)]);
+        await File.AppendAllTextAsync(GetDevPackagePayloadPath(first), "first edit");
+        await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        await watcher.SynchronizeAsync([new("first", first), new("second", second)]);
     }
 
     private static DevPackageWatchService CreateWatcher(

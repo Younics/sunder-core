@@ -148,7 +148,7 @@ public sealed partial class SunderRpcCSharpImportPrepassTests
         if (referencedAssembly)
         {
             var assembly = CSharpCompilation.Create("UntrustedModels", models.Select(source => CSharpSyntaxTree.ParseText(source.Text,
-                new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)), references.Select(path => MetadataReference.CreateFromFile(path)),
+                new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)), references.Select(path => MetadataReference.CreateFromFile(path)),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             var path = Path.Combine(_root, "UntrustedModels.dll");
             var emitted = assembly.Emit(path);

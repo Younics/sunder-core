@@ -22,14 +22,14 @@ public sealed class WorkerExecutionObservationCapabilityProfileTests
     {
         var app = new SunderPackageTargetManifest
         {
-            Role = "app", Rid = "win-x64", Kind = "avalonia", EntryPoint = "App.dll", TargetFramework = "net10.0",
-            SdkVersion = "1.0.0", AvaloniaVersion = "12.1.4", RequiredHostCapabilities = ["app-bridge.v1", capability],
+            Role = "app", Rid = "win-x64", Kind = "avalonia", EntryPoint = "App.dll", TargetFramework = "net11.0",
+            SdkVersion = "1.0.0", AvaloniaVersion = "12.2.2", RequiredHostCapabilities = ["app-bridge.v1", capability],
         };
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("test.package", new("app", "win-x64"), app));
         var worker = new SunderPackageTargetManifest
         {
             Role = "runtime", Rid = "win-x64", Kind = SunderPackageFormat.WorkerTargetKind, EntryPoint = "Worker.dll",
-            TargetFramework = "net10.0", SdkVersion = "1.0.0",
+            TargetFramework = "net11.0", SdkVersion = "1.0.0",
             RequiredHostCapabilities = [SunderWorkerProtocol.V2Capability, capability],
         };
         var error = Assert.Single(SunderSdkCompatibilityProfile.Validate("test.package", new("runtime", "win-x64"), worker));

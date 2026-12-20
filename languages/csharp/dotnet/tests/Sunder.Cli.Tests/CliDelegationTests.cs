@@ -681,11 +681,11 @@ public sealed class CliDelegationTests
             {
                 runtimeOptions = new
                 {
-                    tfm = "net10.0",
-                    framework = new { name = "Microsoft.NETCore.App", version = "10.0.0" },
+                    tfm = "net11.0",
+                    framework = new { name = "Microsoft.NETCore.App", version = "11.0.0" },
                 },
             }));
-        var runtimeTarget = $".NETCoreApp,Version=v10.0/{rid}";
+        var runtimeTarget = $".NETCoreApp,Version=v11.0/{rid}";
         File.WriteAllText(
             Path.Combine(payloadDirectory, "worker.deps.json"),
             JsonSerializer.Serialize(new
@@ -717,12 +717,12 @@ public sealed class CliDelegationTests
                     Rid = rid,
                     Kind = SunderPackageFormat.WorkerTargetKind,
                     EntryPoint = $"lib/{executableName}",
-                    TargetFramework = "net10.0",
+                    TargetFramework = "net11.0",
                     SdkVersion = "1.1.0",
                     ExecutionRuntime = new SunderPackageExecutionRuntimeManifest
                     {
                         Id = "sunder.runtime.dotnet",
-                        VersionRange = ">=10.0.0 <11.0.0",
+                        VersionRange = ">=11.0.0 <12.0.0",
                         ModuleAbi = "sunder.dotnet-worker-module.v1",
                     },
                     RequiredHostCapabilities =

@@ -17,7 +17,7 @@ MyPackage/
 ```
 
 `SunderPackageProject=true` enables generation. Build composes the current RID at
-`bin/Debug/net10.0/sunder-dev`; direct `PackSunderPackage` combines all declared RIDs.
+`bin/Debug/net11.0/sunder-dev`; direct `PackSunderPackage` combines all declared RIDs.
 Internal `sunder-roles/<role>/<rid>` outputs are generated, not authored projects.
 The [Quickstart](../../languages/csharp/dotnet/samples/Sunder.Package.Quickstart/README.md)
 and [single-project guide](SINGLE-PROJECT-AUTHORING.md) demonstrate this layout.

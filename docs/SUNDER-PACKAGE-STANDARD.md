@@ -79,9 +79,9 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
       "rid": "win-x64",
       "kind": "avalonia",
       "entryPoint": "lib/Example.Notes.App.dll",
-      "targetFramework": "net10.0",
+      "targetFramework": "net11.0",
       "sdkVersion": "1.0.0",
-      "avaloniaVersion": "12.1.4",
+      "avaloniaVersion": "12.2.2",
       "requiredHostCapabilities": [
         "app-bridge.v1",
         "core.v1",
@@ -94,18 +94,19 @@ The canonical manifest is `manifest/sunder-package.json`. JSON member names are 
       "rid": "win-x64",
       "kind": "worker",
       "entryPoint": "lib/Example.Notes.Worker.dll",
-      "targetFramework": "net10.0",
+      "targetFramework": "net11.0",
       "sdkVersion": "1.0.0",
       "requiredHostCapabilities": [
         "core.v1",
         "contributions.v1",
         "execution-runtime.v1",
         "rpc.v1",
+        "worker-framework-selection.v1",
         "worker-protocol.v2"
       ],
       "executionRuntime": {
         "id": "sunder.runtime.dotnet",
-        "versionRange": ">=10.0.0 <11.0.0",
+        "versionRange": ">=11.0.0 <12.0.0",
         "moduleAbi": "sunder.dotnet-worker-module.v1"
       }
     }
@@ -170,6 +171,10 @@ Each target is keyed by exact `(role, rid)` and contains its own activation and 
 An exact target key may appear only once. Payload layers without a matching declared role or target are invalid.
 
 Every Runtime target must require `execution-runtime.v1`, `rpc.v1` and `worker-protocol.v2`. Its entry point is a module loaded by the exact bound execution runtime in an independently supervised process. A C# worker entry point is the official managed `.dll` directly under `lib/`; a Node worker entry point is a `.cjs` module. Package apphosts, directly executable entry points, legacy protocol capabilities, and generic `dotnet` or `process` capabilities are rejected rather than launched, upgraded, or interpreted as aliases.
+
+.NET 11 package builds add `worker-framework-selection.v1` to each Worker.
+This requires a Host that checks the Worker target framework during package
+selection, including for packages without an App target.
 
 Managed App targets require `app-bridge.v1`; web App targets require `web-bridge.v1`.
 Each target must fit one complete Host implementation profile, including its SDK

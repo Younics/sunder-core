@@ -16,7 +16,7 @@ it does not define a second inventory format.
 
 Consumers must use a bounded strict JSON boundary: camelCase, case-sensitive names,
 no duplicate or unmapped members, no quoted-number coercion, respected nullability and
-required constructor parameters, and maximum depth 32. In .NET 10 these require explicit
+required constructor parameters, and maximum depth 32. In .NET 11 these require explicit
 `JsonSerializerOptions` settings; Web defaults alone are insufficient. Required nullable
 members must be present with an explicit null. Collection snapshots reject null lists and
 null elements. Referenced existing inventory types retain their stricter converter rules.

@@ -45,9 +45,9 @@ public sealed class PackageBuildManifestTests
             Assert.Contains(target.GetProperty("rid").GetString(), SunderPackageFormat.SupportedRuntimeIdentifiers);
             Assert.Equal("avalonia", target.GetProperty("kind").GetString());
             Assert.Equal($"lib/{Path.GetFileName(ManifestAssemblyPath)}", target.GetProperty("entryPoint").GetString());
-            Assert.Equal("net10.0", target.GetProperty("targetFramework").GetString());
+            Assert.Equal("net11.0", target.GetProperty("targetFramework").GetString());
             Assert.False(string.IsNullOrWhiteSpace(target.GetProperty("sdkVersion").GetString()));
-            Assert.Equal("12.1.4", target.GetProperty("avaloniaVersion").GetString()!.Split('+')[0]);
+            Assert.Equal("12.2.2", target.GetProperty("avaloniaVersion").GetString()!.Split('+')[0]);
         });
         Assert.Empty(root.GetProperty("contractBundles").EnumerateArray());
         Assert.Empty(root.GetProperty("usesContracts").EnumerateArray());

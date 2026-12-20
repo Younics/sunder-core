@@ -110,7 +110,7 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
 
             // A different configuration/RID/handoff must still reveal a lost public
             // baseline, even after the ordinary entry limit has been exceeded.
-            var evidence = Path.Combine(root, "obj/Release/net10.0/sunder-analysis/linux-x64/sunder-package-role-plans/retained/sunder-rpc/authoring-receipt.v1.json");
+            var evidence = Path.Combine(root, "obj/Release/net11.0/sunder-analysis/linux-x64/sunder-package-role-plans/retained/sunder-rpc/authoring-receipt.v1.json");
             Directory.CreateDirectory(Path.GetDirectoryName(evidence)!);
             File.WriteAllText(evidence, PublicEvidenceReceipt);
             Assert.Contains("existing owned-contract baseline is required", Assert.Throws<InvalidDataException>(() =>
@@ -199,8 +199,8 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             {
                 using var plan = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(new
                 {
-                    compilationCacheRoot = Path.Combine(root, "obj/Debug/net10.0/sunder-analysis/osx-arm64/sunder-package-compilations"),
-                    projectIdentity = "PrivatePackage", assemblyName = "PrivatePackage", configuration = "Debug", targetFramework = "net10.0",
+                    compilationCacheRoot = Path.Combine(root, "obj/Debug/net11.0/sunder-analysis/osx-arm64/sunder-package-compilations"),
+                    projectIdentity = "PrivatePackage", assemblyName = "PrivatePackage", configuration = "Debug", targetFramework = "net11.0",
                     runtimeIdentifier = "osx-arm64", packageVersion = "1.0." + index, defineConstants = Array.Empty<string>(),
                     workerCompile = compile.Take(2).ToArray(), workerReferences = Array.Empty<string>(), workerRuntimeReferences = Array.Empty<string>(),
                     resources = Array.Empty<string>(), workerDependencies = (object?)null, frameworkInputs = Array.Empty<string>(),

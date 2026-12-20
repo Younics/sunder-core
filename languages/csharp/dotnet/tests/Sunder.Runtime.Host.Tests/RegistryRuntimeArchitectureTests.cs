@@ -1055,6 +1055,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 var profile = Assert.Single(body.Compatibility.Profiles, value => value.Role == "runtime");
                 Assert.Equal([SunderPackageFormat.CurrentManifestVersion], profile.ManifestVersions);
                 Assert.Equal("worker", profile.Kind);
+                Assert.Equal(["net11.0", "node24"], profile.TargetFrameworks);
                 Assert.Contains("worker-protocol.v2", profile.HostCapabilities);
                 Assert.Contains("rpc.v1", profile.HostCapabilities);
                 Assert.Equal([1], profile.SdkMajors);
@@ -1539,7 +1540,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
             var missing = Assert.Single(prerequisites.Requirements);
             Assert.Equal(packageId, missing.Package.PackageId);
             Assert.Equal(SunderPackageFormat.DotNetExecutionRuntimeId, missing.Requirement.RuntimeId);
-            Assert.Equal(">=10.0.0 <11.0.0", missing.Requirement.VersionRange);
+            Assert.Equal(">=11.0.0 <12.0.0", missing.Requirement.VersionRange);
             Assert.Equal(SunderPackageFormat.DotNetWorkerModuleAbi, missing.Requirement.ModuleAbi);
             Assert.False(missing.Satisfied);
             Assert.Equal(ExecutionRuntimeErrorCodes.Missing, missing.ErrorCode);

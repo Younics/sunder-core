@@ -10,7 +10,7 @@ internal sealed partial class PackageSessionLoadService
     public async Task<PackageSessionLoadResult> LoadInstalledWithDevOverlaysAsync(
         IReadOnlyList<InstalledPackageRecord> packages,
         IReadOnlyList<string> devFolders,
-        IReadOnlyDictionary<string, string>? preparationSourcePaths = null,
+        PackageStorePreparedStage? stage = null,
         CancellationToken cancellationToken = default,
         PackageSessionStartupTraceAttempt? startupTrace = null)
     {
@@ -80,19 +80,9 @@ internal sealed partial class PackageSessionLoadService
                 continue;
             }
 
-            var physicalSourceRoot = preparationSourcePaths?.GetValueOrDefault(package.PackageId)
-                ?? package.InstallPath;
-            var result = await PrepareInstalledCandidateAsync(index++, package, physicalSourceRoot,
+            var result = await PrepareInstalledCandidateAsync(index++, package, stage,
                 sessionFolder, cancellationToken, startupTrace?.GetInstalledPackage(package));
-            errors.AddRange(result.Errors);
-            if (result.SessionPackage is not null)
-            {
-                sessionPackages[package.PackageId] = result.SessionPackage;
-            }
-            if (result.PreparedPackage is not null)
-            {
-                preparedCandidates.Add(result.PreparedPackage);
-            }
+            result.Collect(preparedCandidates, sessionPackages, warnings, errors);
         }
 
         _logger.LogInformation(

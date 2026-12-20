@@ -50,8 +50,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Directory.CreateDirectory(Path.Combine(native, "helper"));
         await File.WriteAllTextAsync(Path.Combine(native, "helper/Helper.csproj"), """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
-              <ItemGroup><PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" /></ItemGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+              <ItemGroup><PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" /></ItemGroup>
             </Project>
             """);
         await File.WriteAllTextAsync(Path.Combine(native, "helper/Helper.cs"), "public static class Helper { public static string Render(string value) => value; }");
@@ -86,7 +86,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         foreach (var rid in new[] { first, second })
         {
             AssertSuccess(await RunDotnetAsync(native, ["build", project, "--no-restore", "--disable-build-servers", "-r", rid, "--nologo", "-v:quiet"]));
-            var source = Path.Combine(native, "bin/Debug/net10.0/sunder-targets", rid);
+            var source = Path.Combine(native, "bin/Debug/net11.0/sunder-targets", rid);
             Assert.True(File.Exists(Path.Combine(source, "role-inputs.v1.json")));
             CopyDirectory(source, Path.Combine(handoff, rid));
             var evidence = await File.ReadAllBytesAsync(Path.Combine(handoff, rid, "role-inputs.v1.json"));
@@ -107,7 +107,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var inputsBefore = HashTree(handoff);
         AssertSuccess(await Pack());
         Assert.Equal(inputsBefore, HashTree(handoff));
-        var archive = Path.Combine(relocated, "bin/Debug/net10.0/SingleProject.7.6.5.sunderpkg");
+        var archive = Path.Combine(relocated, "bin/Debug/net11.0/SingleProject.7.6.5.sunderpkg");
         var validated = await SunderPackageArchiveInspector.ExtractAndValidateAsync(archive, scope.GetPath("extracted"));
         Assert.True(validated.Success, string.Join(Environment.NewLine, validated.Errors)); Assert.Equal(4, validated.Manifest!.Targets!.Count);
         Assert.Single(validated.Manifest.ProviderImports!); Assert.Single(validated.Manifest.PackageApiImports!);
@@ -140,7 +140,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
                      "-p:SunderPackageComposeRuntimeIdentifiers=\"" + first + ";" + first + "\"" }) await Reject(property);
         var missing = JsonNode.Parse(originalSelection)!; missing["inputs"]!.AsArray().RemoveAt(1);
         await File.WriteAllTextAsync(selection, missing.ToJsonString()); await Reject(); await File.WriteAllBytesAsync(selection, originalSelection);
-        var subsetArchive = Path.Combine(relocated, "bin/Debug/net10.0/subset.sunderpkg");
+        var subsetArchive = Path.Combine(relocated, "bin/Debug/net11.0/subset.sunderpkg");
         await File.WriteAllTextAsync(selection, missing.ToJsonString());
         AssertSuccess(await Pack("-p:RuntimeIdentifier=" + first, "-p:SunderPackageOutputPath=" + subsetArchive));
         var subset = await SunderPackageArchiveInspector.ExtractAndValidateAsync(subsetArchive, scope.GetPath("subset"));
@@ -216,7 +216,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 case "schema": changed["schemaVersion"] = 2; break;
                 case "version": changed["inputs"]!["packageVersion"] = "8.0.0"; break;
                 case "configuration": changed["inputs"]!["configuration"] = "Release"; break;
-                case "framework": changed["inputs"]!["targetFramework"] = "net10.0-windows"; break;
+                case "framework": changed["inputs"]!["targetFramework"] = "net11.0-windows"; break;
                 case "rid": changed["inputs"]!["runtimeIdentifier"] = second; break;
                 case "toolset": changed["inputs"]!["toolset"]![0]!["sha256"] = new string('f', 64); break;
                 case "role": changed["rolePlan"]!["roles"]!.AsArray().RemoveAt(1); break;

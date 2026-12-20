@@ -18,7 +18,7 @@ public sealed class PackageDevOutputSafetyTests
     public void ValidateDevOutputPath_RejectsUnsafeDeletionRoots(string kind)
     {
         var project = CreateTempDirectory();
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         Directory.CreateDirectory(target);
         var output = kind switch
         {
@@ -47,7 +47,7 @@ public sealed class PackageDevOutputSafetyTests
     public void ValidateDevOutputPath_AcceptsDedicatedTargetChild()
     {
         var project = CreateTempDirectory();
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var task = new ValidateSunderDevOutputPathTask
         {
             BuildEngine = new TestBuildEngine(),
@@ -84,7 +84,7 @@ public sealed class PackageDevOutputSafetyTests
     public void ValidateDevOutputPath_RejectsExistingUnmarkedDirectory()
     {
         var project = CreateTempDirectory();
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         Directory.CreateDirectory(output);
         File.WriteAllText(Path.Combine(output, "keep.txt"), "keep");
@@ -105,7 +105,7 @@ public sealed class PackageDevOutputSafetyTests
     public void ValidateDevOutputPath_AcceptsExistingMarkedDirectory()
     {
         var project = CreateTempDirectory();
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         Directory.CreateDirectory(output);
         File.WriteAllText(ValidateSunderDevOutputPathTask.GetOwnershipMarkerPath(output), "generated");
@@ -129,7 +129,7 @@ public sealed class PackageDevOutputSafetyTests
     public async Task ValidateDevOutputPathTarget_RejectsUnmarkedDirectoryWithoutDeletingIt()
     {
         var project = CreateTempDirectory();
-        var target = Path.Combine(project, "bin", "Debug", "net10.0");
+        var target = Path.Combine(project, "bin", "Debug", "net11.0");
         var output = Path.Combine(target, ValidateSunderDevOutputPathTask.GeneratedDirectoryName);
         Directory.CreateDirectory(output);
         var sentinel = Path.Combine(output, "keep.txt");
@@ -148,7 +148,7 @@ public sealed class PackageDevOutputSafetyTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <BaseIntermediateOutputPath>obj/</BaseIntermediateOutputPath>
                 <TargetDir>{{target}}{{Path.DirectorySeparatorChar}}</TargetDir>
                 <SunderDevOutputPath>{{output}}</SunderDevOutputPath>

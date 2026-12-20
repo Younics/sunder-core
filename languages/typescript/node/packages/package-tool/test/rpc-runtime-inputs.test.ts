@@ -95,13 +95,15 @@ test("runtime verification rejects a retargeted import even when every resolved 
 });
 
 test("runtime verification fences package metadata changes during the native scan even with an unchanged import graph", async (t) => {
-  const root = await mkdtemp(resolve(tmpdir(), "sunder-runtime-inputs-"));
+  // Use the physical path so the native resolver handles the entry. Redirected
+  // short names detect the sideEffects change before the post-scan byte check.
+  const root = await realpath(await mkdtemp(resolve(tmpdir(), "sunder-runtime-inputs-")));
   try {
     await installFixtureSdk(root);
     const entry = resolve(root, "worker.js");
     await writeFile(entry, "module.exports = 42;");
-    await writeFile(resolve(root, "package.json"), '{"sideEffects":true}');
-    const config = await realpath(resolve(root, "package.json"));
+    const config = resolve(root, "package.json");
+    await writeFile(config, '{"sideEffects":true}');
     const captured = await captureOwnedRuntimeInputs(root, entry, entry, "", "", new Map());
     const fs = require("node:fs/promises") as typeof import("node:fs/promises");
     const open = fs.open;

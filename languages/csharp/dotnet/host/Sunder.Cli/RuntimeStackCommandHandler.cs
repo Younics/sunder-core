@@ -7,7 +7,6 @@ namespace Sunder.Cli;
 internal sealed partial class RuntimeStackCommandHandler(
     ICliRuntimeStackClient runtime,
     ICliRuntimePackageClient packages,
-    ICliRuntimeExecutionRuntimeClient executionRuntimes,
     ArchiveValidationService archives,
     CliOutput output,
     ICliProgress progress,

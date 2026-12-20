@@ -21,6 +21,8 @@ on:
 permissions: {}
 concurrency:
   group: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release')) && 'release-main' || format('validation-{0}', github.event.pull_request.number || github.run_id) }}
+  # Each main push owns its own version delta. A later push must not replace it.
+  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -64,6 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B scripts/release/select_releases.py select
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.selection.outputs.work == 'true' || steps.selection.outputs.selected_count != '0' || steps.selection.outputs.native_count != '0'
         with:
           name: core-release-selection
           path: |
@@ -98,7 +101,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select version changes or requested validation
+      - name: Select affected components or requested validation
         id: selection
         env:
           MODE: ${{ inputs.mode || 'validate' }}
@@ -157,8 +160,11 @@ jobs:
     name: ${{ matrix.job_name }}
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
       actions: read
@@ -173,8 +179,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          dotnet: ${{ matrix.scope != 'npm' }}
       - name: Download candidate selection
-        if: needs.preflight.outputs.candidate_packages == 'true' && (matrix.scope == 'npm' || matrix.scope == 'dotnet')
+        if: matrix.rid == '' && needs.preflight.outputs.candidate_packages == 'true' && (matrix.scope == 'npm' || matrix.scope == 'dotnet')
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: core-release-selection
@@ -183,29 +191,13 @@ jobs:
         id: npm_restore
         if: matrix.scope == 'npm' || matrix.scope == 'dotnet' || matrix.scope == 'repository'
         run: npm ci --prefix languages/typescript/node
-      - name: Build and typecheck npm libraries
-        id: npm_build
+      - name: Build, typecheck and test Node packages and generated templates
+        id: npm_test
         if: matrix.scope == 'npm'
-        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --action build --work "$RUNNER_TEMP/npm-tests"
-      - name: Test Node SDK
-        id: npm_sdk_test
-        if: matrix.scope == 'npm'
-        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --action test --project @younics/sunder-sdk --work "$RUNNER_TEMP/npm-tests" --results-directory artifacts/test-results/npm/node
-      - name: Test Node package tooling
-        id: npm_tool_test
-        if: matrix.scope == 'npm'
-        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --action test --project @younics/sunder-package-tool --work "$RUNNER_TEMP/npm-tests" --results-directory artifacts/test-results/npm/node
-      - name: Test Node project creation
-        id: npm_creator_test
-        if: matrix.scope == 'npm'
-        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --action test --project @younics/create-sunder-package --work "$RUNNER_TEMP/npm-tests" --results-directory artifacts/test-results/npm/node
-      - name: Typecheck generated Node templates
-        id: npm_templates_test
-        if: matrix.scope == 'npm'
-        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --action templates --work "$RUNNER_TEMP/npm-tests"
+        run: node scripts/test-oracles/run-node-test-matrix-with-results.mjs --scope npm --results-directory artifacts/test-results/npm/node
       - name: Audit Node test results
         id: npm_evidence_test
-        if: always() && matrix.scope == 'npm' && steps.npm_build.outcome == 'success'
+        if: always() && matrix.scope == 'npm' && steps.npm_test.outcome != 'skipped'
         run: node scripts/test-oracles/summarize-core-test-results.mjs artifacts/test-results/npm/node --scope npm --allow-partial --require-primary-lane node
       - name: Build Node inputs for .NET generators
         id: node_inputs_build
@@ -233,11 +225,11 @@ jobs:
         run: python3 -B scripts/ci/core_ci.py script-tests --scope "$CI_COMPONENT"
       - name: Build npm distribution inputs after artifact tests
         id: npm_distribution_build
-        if: needs.preflight.outputs.candidate_packages == 'true' && matrix.scope == 'npm'
+        if: matrix.rid == '' && needs.preflight.outputs.candidate_packages == 'true' && matrix.scope == 'npm'
         run: npm run build --prefix languages/typescript/node
       - name: Pack and verify selected package candidates
         id: pack
-        if: needs.preflight.outputs.candidate_packages == 'true' && (matrix.scope == 'npm' || matrix.scope == 'dotnet')
+        if: matrix.rid == '' && needs.preflight.outputs.candidate_packages == 'true' && (matrix.scope == 'npm' || matrix.scope == 'dotnet')
         run: python3 -B scripts/ci/core_ci.py pack --scope "$CI_COMPONENT"
       - name: Retain candidate packages
         if: steps.pack.outputs.package_count != '' && steps.pack.outputs.package_count != '0'
@@ -255,19 +247,19 @@ jobs:
         if: always()
         uses: ./.github/actions/retain-test-report
         with:
-          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}-attempt-${{ github.run_attempt }}
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}${{ matrix.rid && format('-{0}', matrix.rid) || '' }}-attempt-${{ github.run_attempt }}
           path: artifacts/test-results/${{ matrix.scope }}
       - name: Summarize component results
         if: always()
         env:
           SUNDER_CI_STEPS: ${{ toJSON(steps) }}
-          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}-attempt-${{ github.run_attempt }}
+          CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-component-${{ matrix.scope }}${{ matrix.rid && format('-{0}', matrix.rid) || '' }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory "artifacts/test-results/$CI_COMPONENT"
 
   platform:
     name: ${{ matrix.job_name }}
-    needs: [preflight, components]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.components.result == 'success' && needs.preflight.outputs.platform_tests == 'true' }}
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.platform_tests == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -359,7 +351,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node: ${{ matrix.task == 'official' && 'true' || 'false' }}
-          packaging: ${{ matrix.task == 'packaging' && 'true' || 'false' }}
       - name: Install Linux packaging prerequisites
         if: matrix.task == 'packaging' && runner.os == 'Linux'
         run: |
@@ -648,7 +639,6 @@ jobs:
         if: steps.retained.outputs.reuse != 'true'
         with:
           node: 'false'
-          packaging: 'true'
       - name: Verify evaluated App version
         if: steps.retained.outputs.reuse != 'true'
         shell: bash
@@ -775,7 +765,6 @@ jobs:
         if: matrix.action == 'build'
         with:
           node: 'false'
-          packaging: ${{ matrix.component == 'app' && 'true' || 'false' }}
       - name: Install the App feed tool
         if: matrix.action == 'build' && matrix.component == 'app'
         shell: pwsh

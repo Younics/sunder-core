@@ -1,9 +1,44 @@
 # Package runtimes in Sunder
 
-**Settings → Package Runtimes** manages the .NET Runtime 10 and Node.js 24 runtimes
+**Settings → Package Runtimes** manages the .NET Runtime 11 and Node.js 24 runtimes
 used by packages. Downloads come from Host-configured official vendor sources.
 These runtimes are separate from Agent Builder's development SDKs and Sunder app updates.
 Runtime Registry-source selection and `.sunderruntime` import are not part of this model.
+
+## Upgrading to Sunder 1.3
+
+Before updating Sunder, check that your managed packages have .NET 11 releases.
+Sunder 1.3 keeps existing package records and data, but it cannot start .NET 10
+Workers. Installing a newer runtime alone cannot upgrade a package.
+
+After updating Sunder, open **Packages**:
+
+- **Following a Registry tag:** Use **Update All** and review the package changes
+  and any required runtime download.
+- **Pinned versions:** Select **Update** on each package. Update Agent to `2.4.0`
+  first, then its extensions. For example, Browser `0.3.0` may only appear after
+  Agent updates. Each package stays pinned to the version you select.
+
+If releases arrive separately, you can update Agent and leave the older extensions
+installed and inactive until their updates arrive. You can keep your package data.
+
+From the CLI, once the releases are available, preview updates for packages
+that follow a tag. If the Host reports a missing .NET 11 runtime, install it in
+**Settings → Package Runtimes** and repeat the preview. Review the plan before
+applying it:
+
+```sh
+sunder package update --all --dry-run
+sunder package update --all --yes
+```
+
+The CLI resolves all tracked packages together. If an extension has no selectable
+version yet, preview just Agent with `sunder package update younics.ai.agent --dry-run`
+and replace `--dry-run` with `--yes` to apply it. Retry `--all --dry-run` when
+the extensions are available.
+
+Rebuild local C# projects for `net11.0` with the matching SDK and replace their
+development outputs. Node.js Workers continue to use Node 24.
 
 ## One installation review, ordinary queued jobs
 
@@ -52,10 +87,9 @@ revived: select the original package again for a new upload and review.
 
 The page has two stable cards: **.NET** and **Node.js**. Each shows whether the runtime
 is installed, needs repair, has an update, or is waiting to apply a downloaded update.
-Actions select the latest Host-supported LTS release compatible with package requirements
-(currently .NET 10 and Node 24). Installing another major version is not an automatic
-upgrade of a package's declared requirement. Exact versions are secondary information;
-there is no paginated release catalogue on this page.
+Actions select the latest supported release compatible with package requirements
+on the .NET 11 STS or Node 24 LTS line. Each card shows the exact version and
+support line.
 
 Cards update in place from Host runtime/session events and background-job progress.
 Reconnection refreshes local status, including after a missed event. The page does not

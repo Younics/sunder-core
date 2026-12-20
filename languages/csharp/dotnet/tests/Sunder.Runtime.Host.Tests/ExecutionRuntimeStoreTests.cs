@@ -115,7 +115,7 @@ public sealed class ExecutionRuntimeStoreTests
     {
         var paths = new RuntimePackagePaths(Path.Combine(Path.GetTempPath(), "unused-runtime-state"));
         var layout = new ExecutionRuntimeStoreLayout(paths);
-        var first = ExecutionRuntimeIdentity.FromContract(SyntheticIdentity("10.0.1", "linux-x64", new string('a', 128)));
+        var first = ExecutionRuntimeIdentity.FromContract(SyntheticIdentity("11.0.1", "linux-x64", new string('a', 128)));
         var second = first with { VendorChecksumDigest = new string('b', 128) };
 
         Assert.Equal(paths.ExecutionRuntimeStoreRootPath, layout.RootPath);
@@ -140,7 +140,7 @@ public sealed class ExecutionRuntimeStoreTests
         Assert.NotEqual(layout.GetSingleFlightLockPath(first), layout.GetSingleFlightLockPath(second));
         Assert.Equal(layout.GetVersionLockPath(first), layout.GetVersionLockPath(second));
         Assert.Matches("^[0-9a-f]{64}\\.lock$", Path.GetFileName(layout.GetSingleFlightLockPath(first)));
-        Assert.EndsWith(Path.Combine("DotNet", "sunder.runtime.dotnet", "10.0.1", "linux-x64", "sunder.dotnet-worker-module.v1", "Sha512", new string('a', 128) + ".json"), layout.GetReceiptPath(first), StringComparison.Ordinal);
+        Assert.EndsWith(Path.Combine("DotNet", "sunder.runtime.dotnet", "11.0.1", "linux-x64", "sunder.dotnet-worker-module.v1", "Sha512", new string('a', 128) + ".json"), layout.GetReceiptPath(first), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -199,14 +199,14 @@ public sealed class ExecutionRuntimeStoreTests
     {
         using var fixture = await StoreFixture.CreateAsync();
         var first = (await fixture.Store.EnsureAsync(fixture.Plan, fixture.ArchivePath)).Receipt;
-        var forward = await fixture.CreateArtifactAsync(version: "10.0.2", payloadByte: 0x45);
+        var forward = await fixture.CreateArtifactAsync(version: "11.0.2", payloadByte: 0x45);
 
         var second = (await fixture.Store.EnsureAsync(new ExecutionRuntimeAcquisitionPlan(forward.Artifact), forward.ArchivePath)).Receipt;
         await using var snapshot = await new LocalExecutionRuntimeBindingResolver(fixture.Store, TimeProvider.System).CaptureAsync();
-        var binding = Assert.Single(await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(PackageTargetSelection.GetCurrentRuntimeIdentifier(), ">=10.0.0 <11.0.0"), CancellationToken.None));
+        var binding = Assert.Single(await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(PackageTargetSelection.GetCurrentRuntimeIdentifier(), ">=11.0.0 <12.0.0"), CancellationToken.None));
 
-        Assert.Equal("10.0.1", first.Identity.VendorVersion);
-        Assert.Equal("10.0.2", second.Identity.VendorVersion);
+        Assert.Equal("11.0.1", first.Identity.VendorVersion);
+        Assert.Equal("11.0.2", second.Identity.VendorVersion);
         Assert.Equal(second.Identity.ToContract(), binding.Runtime);
     }
 
@@ -423,16 +423,16 @@ public sealed class ExecutionRuntimeStoreTests
         using var fixture = await StoreFixture.CreateAsync();
         await using (var empty = await new LocalExecutionRuntimeBindingResolver(fixture.Store, TimeProvider.System).CaptureAsync())
         {
-            var missing = await Assert.ThrowsAsync<InvalidDataException>(() => empty.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=10.0.0 <11.0.0"), CancellationToken.None));
+            var missing = await Assert.ThrowsAsync<InvalidDataException>(() => empty.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=11.0.0 <12.0.0"), CancellationToken.None));
             Assert.StartsWith(ExecutionRuntimeErrorCodes.Missing, missing.Message, StringComparison.Ordinal);
         }
 
         var first = (await fixture.Store.EnsureAsync(fixture.Plan, fixture.ArchivePath)).Receipt;
-        var secondArtifact = await fixture.CreateArtifactAsync(version: "10.0.2", payloadByte: 0x46);
+        var secondArtifact = await fixture.CreateArtifactAsync(version: "11.0.2", payloadByte: 0x46);
         var second = (await fixture.Store.EnsureAsync(new ExecutionRuntimeAcquisitionPlan(secondArtifact.Artifact), secondArtifact.ArchivePath)).Receipt;
 
         await using var snapshot = await new LocalExecutionRuntimeBindingResolver(fixture.Store, TimeProvider.System).CaptureAsync();
-        var binding = Assert.Single(await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=10.0.0 <11.0.0"), CancellationToken.None));
+        var binding = Assert.Single(await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=11.0.0 <12.0.0"), CancellationToken.None));
 
         Assert.Equal(first.Identity.RuntimeId, binding.Runtime.RuntimeId);
         Assert.Equal(second.Identity.ToContract(), binding.Runtime);
@@ -447,12 +447,12 @@ public sealed class ExecutionRuntimeStoreTests
         await fixture.Store.EnsureAsync(fixture.Plan, fixture.ArchivePath);
         await using var snapshot = await new LocalExecutionRuntimeBindingResolver(fixture.Store, TimeProvider.System).CaptureAsync();
 
-        var bindings = await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(alternateRid, ">=10.0.0 <11.0.0", rid), CancellationToken.None);
-        var unsupported = await Assert.ThrowsAsync<InvalidDataException>(() => snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=11.0.0 <12.0.0"), CancellationToken.None));
+        var bindings = await snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(alternateRid, ">=11.0.0 <12.0.0", rid), CancellationToken.None);
+        var unsupported = await Assert.ThrowsAsync<InvalidDataException>(() => snapshot.ResolveInstalledAsync(CreateRuntimePackageManifest(rid, ">=12.0.0 <13.0.0"), CancellationToken.None));
 
         Assert.Single(bindings);
         Assert.StartsWith(ExecutionRuntimeErrorCodes.Missing, unsupported.Message, StringComparison.Ordinal);
-        Assert.Contains("sunder runtime ensure sunder.runtime.dotnet '>=11.0.0 <12.0.0'", unsupported.Message, StringComparison.Ordinal);
+        Assert.Contains("sunder runtime ensure sunder.runtime.dotnet '>=12.0.0 <13.0.0'", unsupported.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -820,7 +820,7 @@ public sealed class ExecutionRuntimeStoreTests
             Rid = targetRid,
             Kind = SunderPackageFormat.WorkerTargetKind,
             EntryPoint = "worker.dll",
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
             SdkVersion = "1.1.0",
             RequiredHostCapabilities = ["core.v1", "execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
             ExecutionRuntime = new SunderPackageExecutionRuntimeManifest
@@ -850,7 +850,7 @@ public sealed class ExecutionRuntimeStoreTests
         => new(
             SunderPackageFormat.RuntimeHostRole,
             receipt.Identity.Rid,
-            new RuntimeExecutionRuntimeRequirement(receipt.Identity.RuntimeId, ">=10.0.0 <11.0.0", receipt.Identity.ModuleAbi),
+            new RuntimeExecutionRuntimeRequirement(receipt.Identity.RuntimeId, ">=11.0.0 <12.0.0", receipt.Identity.ModuleAbi),
             receipt.Identity.ToContract(),
             receipt.InstalledArtifact,
             DateTimeOffset.Parse("2026-08-28T12:00:00Z"));
@@ -972,11 +972,11 @@ public sealed class ExecutionRuntimeStoreTests
             var authority = new TestExecutionRuntimeGarbageCollectionAuthority();
             var store = CreateStore(layout, authority, faultInjector, timeProvider, hostInstanceId, containmentController);
             await store.InitializeAsync();
-            var artifact = await ExecutionRuntimeStoreTests.CreateArtifactAsync(root, PackageTargetSelection.GetCurrentRuntimeIdentifier(), "10.0.1", 0x42);
+            var artifact = await ExecutionRuntimeStoreTests.CreateArtifactAsync(root, PackageTargetSelection.GetCurrentRuntimeIdentifier(), "11.0.1", 0x42);
             return new StoreFixture(root, artifact, layout, authority, store);
         }
 
-        public Task<RuntimeArtifact> CreateArtifactAsync(string version = "10.0.1", byte payloadByte = 0x42)
+        public Task<RuntimeArtifact> CreateArtifactAsync(string version = "11.0.1", byte payloadByte = 0x42)
             => ExecutionRuntimeStoreTests.CreateArtifactAsync(RootPath, PackageTargetSelection.GetCurrentRuntimeIdentifier(), version, payloadByte);
 
         public ExecutionRuntimeStore CreateStore(
@@ -1068,7 +1068,7 @@ public sealed class ExecutionRuntimeStoreTests
                 new FileInfo(archivePath).Length),
             new RuntimeExecutionRuntimeSupportStatus(
                 RuntimeExecutionRuntimeSupportState.Supported,
-                "10.0 LTS",
+                "11.0 STS",
                 DateTimeOffset.Parse("2026-01-01T00:00:00Z"),
                 null,
                 null));

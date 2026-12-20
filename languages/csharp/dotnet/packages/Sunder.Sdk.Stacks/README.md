@@ -13,7 +13,7 @@ the selection and import preview, validates the archive, and coordinates the ope
 
 ## Install and prerequisites
 
-Use a .NET 10 Sunder package, the Sunder CLI, and a Core platform catalog containing
+Use a .NET 11 Sunder package, the Sunder CLI, and a Core platform catalog containing
 `sunder.stack.contributor` (or a Registry that publishes that catalog).
 
 ```sh
@@ -23,7 +23,7 @@ dotnet add package Sunder.Sdk.Stacks
 For generated single-project packages, use the same reference shape as the template:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Stacks" Version="1.0.2" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker" />
+<PackageReference Include="Sunder.Sdk.Stacks" Version="1.3.0" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker" />
 ```
 
 The explicit platform selection supplies the contract used by generated registration.
@@ -154,7 +154,7 @@ validates again, honors the selected action, and reports the item it committed.
 
 ```sh
 dotnet build
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
 

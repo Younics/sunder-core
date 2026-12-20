@@ -21,13 +21,13 @@ library generates isolated Worker/App outputs, composition and one development t
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.2.0">
+<Project Sdk="Sunder.Package.Build/1.3.0">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
   </ItemGroup>
 </Project>
 ```
@@ -35,7 +35,7 @@ Use the versioned MSBuild SDK entry point in the canonical project:
 The SDK includes `Microsoft.NET.Sdk`; no additional Build `PackageReference` is needed.
 It is available on the first restore, unlike ordinary NuGet `buildTransitive` imports.
 Source consumers may import the same `build/Sunder.Package.Build.targets` directly.
-The NuGet package exposes no compile or runtime assembly asset; its task assembly and private dependencies live only under `tasks/net10.0` and are loaded by `buildTransitive/Sunder.Package.Build.targets`.
+The NuGet package exposes no compile or runtime assembly asset; its task assembly and private dependencies live only under `tasks/net11.0` and are loaded by `buildTransitive/Sunder.Package.Build.targets`.
 
 Build-time C# descriptor emission is internal to this tooling assembly under
 `Rpc/Generation`, not a public runtime-SDK generator API. Generated packages still
@@ -86,7 +86,7 @@ Package authors do not maintain `sunder-package.json` by hand.
 
 ## Expected Project Shape
 
-A new source-authored family has one .NET 10 library project with
+A new source-authored family has one .NET 11 library project with
 `SunderPackageProject=true`, annotated services and optional `[SunderPackageView]`
 source. Ordinary Build generates separate implementation assemblies below
 `bin/<configuration>/<tfm>/sunder-roles/worker/<rid>` and `sunder-roles/app/<rid>`.
@@ -422,7 +422,7 @@ dotnet build .\MyPackage\MyPackage.csproj
 The canonical build remains one exact current-RID Worker leaf internally, emitted under the RID-specific output, and then composes that leaf with the optional App leaf into a non-RID development tree:
 
 ```text
-bin/Debug/net10.0/sunder-dev/
+bin/Debug/net11.0/sunder-dev/
   manifest/
     sunder-package.json
     content-index.json
@@ -441,12 +441,12 @@ bin/Debug/net10.0/sunder-dev/
       <rid>/
 ```
 
-The exact Worker input remains at `bin/Debug/net10.0/<current-rid>/sunder-dev`; composition never overwrites a leaf. `Clean` removes only the safely marked composed tree. The optional App project is built exactly once, while guarded inner Worker builds suppress App build and composition recursion.
+The exact Worker input remains at `bin/Debug/net11.0/<current-rid>/sunder-dev`; composition never overwrites a leaf. `Clean` removes only the safely marked composed tree. The optional App project is built exactly once, while guarded inner Worker builds suppress App build and composition recursion.
 
 Load this folder into Sunder App during development:
 
 ```powershell
-& "C:\Path\To\Sunder.App.exe" --dev-package ".\MyPackage\bin\Debug\net10.0\sunder-dev"
+& "C:\Path\To\Sunder.App.exe" --dev-package ".\MyPackage\bin\Debug\net11.0\sunder-dev"
 ```
 
 ## Pack A Package Archive
@@ -460,7 +460,7 @@ dotnet msbuild .\MyPackage\MyPackage.csproj -t:PackSunderPackage -p:Configuratio
 For a primary project, the target sequentially invokes guarded `Build` targets on the same csproj for every RID in `SunderPackageRuntimeIdentifiers`, builds the optional App exactly once, aggregates the validated leaves, writes one deterministic universal `.sunderpkg`, then re-extracts and validates that exact archive before reporting success. The project is invoked through the MSBuild task, never through a self `ProjectReference`, and inner builds are intentionally not parallel. By default the archive is beside the non-RID Release output:
 
 ```text
-bin/Release/net10.0/MyPackage.1.0.0.sunderpkg
+bin/Release/net11.0/MyPackage.1.0.0.sunderpkg
 ```
 
 `dotnet publish` also invokes the pack task and writes its archive to the publish directory when a pipeline separately requires publish output:
@@ -568,7 +568,7 @@ source, role plans and reviewed locks. Explicit targets replace inferred targets
 </ItemGroup>
 ```
 
-An isolated .NET worker declares exactly one `runtime/<RID>` target with `Kind="worker"` per framework-dependent build. It requires `TargetFramework=net10.0`, `OutputType=Exe`, `SelfContained=false`, `UseAppHost=false`, `PublishSingleFile=false`, `PublishTrimmed=false`, and use of the Worker V2 API so capability inference finds `worker-protocol.v2`. The manifest entry point is the official managed module `lib/$(TargetName).dll`, accompanied by its canonical `.runtimeconfig.json`, `.deps.json`, and package-owned managed/native dependencies. Runtime packs, apphosts, shared-framework binaries, symbols, XML documentation, and SDK/toolchain assets are not package payload. The module cannot be renamed or factored into a shared aggregate layer. Every Runtime target also receives `rpc.v1`, carries the SDK-version-matched baseline, and binds `sunder.runtime.dotnet >=10.0.0 <11.0.0` with module ABI `sunder.dotnet-worker-module.v1`. Aggregate the six exact-RID leaves for a universal package.
+An isolated .NET worker declares exactly one `runtime/<RID>` target with `Kind="worker"` per framework-dependent build. It requires `TargetFramework=net11.0`, `OutputType=Exe`, `SelfContained=false`, `UseAppHost=false`, `PublishSingleFile=false`, `PublishTrimmed=false`, and use of the Worker V2 API so capability inference finds `worker-protocol.v2`. The manifest entry point is the official managed module `lib/$(TargetName).dll`, accompanied by its canonical `.runtimeconfig.json`, `.deps.json`, and package-owned managed/native dependencies. Runtime packs, apphosts, shared-framework binaries, symbols, XML documentation, and SDK/toolchain assets are not package payload. The module cannot be renamed or factored into a shared aggregate layer. Every Runtime target also receives `rpc.v1`, carries the SDK-version-matched baseline, and binds `sunder.runtime.dotnet >=11.0.0 <12.0.0` with module ABI `sunder.dotnet-worker-module.v1`. Aggregate the six exact-RID leaves for a universal package.
 
 For platform signing, append a project target to `SunderPackageWorkerSigningTargets`. That target receives a private copied instance of the Worker publish closure, after generated XML documentation companions are removed, as `@(SunderPackageWorkerSigningFile)` and the official managed-module relative path as `$(SunderPackageWorkerEntryPointRelativePath)`. It runs after `ComputeFilesToPublish` without exposing NuGet or runtime-pack cache files to mutation, and before Sunder copies, indexes, and validates the leaf. Sign applicable supplied files in place and fail closed; later byte changes fail pack validation because packing never regenerates the established content index. Platform binary signatures do not constitute a Sunder package signature or publisher attestation.
 
@@ -636,7 +636,7 @@ Additional prebuilt leaves remain supported through `SunderPackageTargetLeaf` an
 Use the Sunder CLI to validate package artifacts before publishing:
 
 ```powershell
-sunder dev package validate .\MyPackage\bin\Release\net10.0\MyPackage.1.0.0.sunderpkg
+sunder dev package validate .\MyPackage\bin\Release\net11.0\MyPackage.1.0.0.sunderpkg
 ```
 
 Validation checks canonical format and integrity, including archive safety, manifest shape, exact target unions, target entry points, package id/version, icons, content-index hashes/sizes, and unindexed files. It does not execute code, attest a publisher, or make an artifact trusted.

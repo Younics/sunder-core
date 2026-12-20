@@ -81,12 +81,12 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.Empty(selected.ProviderImports);
         var lockBytes = await File.ReadAllBytesAsync(lockPath);
         AssertSuccess(await Build());
-        var dev = Path.Combine(root, "bin/Debug/net10.0/sunder-dev");
+        var dev = Path.Combine(root, "bin/Debug/net11.0/sunder-dev");
         var valid = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(dev);
         Assert.True(valid.Success, string.Join(Environment.NewLine, valid.Errors));
         Assert.Equal("runtime", Assert.Single(valid.Manifest!.UsesContracts!, use => use!.ContractId == "example.models.records")!.Role);
         Assert.DoesNotContain(valid.Manifest.UsesContracts!, use => use!.Role == "app" && use.ContractId!.StartsWith("example.models.", StringComparison.Ordinal));
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "ProjectedConsumer.App.dll");
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier, "ProjectedConsumer.App.dll");
         Assert.Contains("!AvaloniaResources", ResourceNames(app));
         var devHash = HashTree(dev);
 
@@ -129,7 +129,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+                <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <Version>1.0.0</Version><SunderPackageProject>true</SunderPackageProject><NuGetAudit>false</NuGetAudit>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers><SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>
                 <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -139,9 +139,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
               </PropertyGroup>
               <ItemGroup>
                 {{string.Join(Environment.NewLine, references.Select(name => $"<Reference Include=\"{name}\" HintPath=\"{SecurityElement.Escape(Path.Combine(Path.GetDirectoryName(taskAssembly)!, name + ".dll"))}\" Private=\"true\" />"))}}
-                {{(app ? "<PackageReference Include=\"Avalonia\" Version=\"12.1.4\" />" : "")}}
-                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
-                <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
+                {{(app ? "<PackageReference Include=\"Avalonia\" Version=\"12.2.2\" />" : "")}}
+                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
               </ItemGroup>
               <Import Project="{{SecurityElement.Escape(Path.Combine(FindRepositoryRoot(), "languages/csharp/dotnet/packages/Sunder.Package.Build/build/Sunder.Package.Build.targets"))}}" />
             </Project>

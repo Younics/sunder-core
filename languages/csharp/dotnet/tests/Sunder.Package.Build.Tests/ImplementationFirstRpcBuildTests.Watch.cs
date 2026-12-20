@@ -23,7 +23,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var project = scope.WriteAllText("package/Watch.csproj", $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><SunderPackageProject>true</SunderPackageProject>
+                <TargetFramework>net11.0</TargetFramework><SunderPackageProject>true</SunderPackageProject>
                 {{(customContracts ? $"<SunderContractLockPath>{contracts}.lock.json</SunderContractLockPath><SunderOwnedContractsPath>{contracts}.owned.json</SunderOwnedContractsPath>" : "")}}
               </PropertyGroup>
               <ItemGroup>

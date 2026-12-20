@@ -29,8 +29,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
         File.Copy(Path.Combine(baseline, "sunder-contracts.lock.json"), Path.Combine(root, "sunder-contracts.lock.json"));
         await File.WriteAllTextAsync(Path.Combine(backend, "Backend.Library.csproj"), """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
-              <ItemGroup><PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" /></ItemGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
+              <ItemGroup><PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" /></ItemGroup>
             </Project>
             """);
         await File.WriteAllTextAsync(Path.Combine(backend, "Engine.cs"), """
@@ -61,7 +61,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+                <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <Version>7.6.5</Version><SunderPackageProject>true</SunderPackageProject><NuGetAudit>false</NuGetAudit>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers><SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>
                 <SunderPackageBuildTaskAssembly>{{SecurityElement.Escape(taskAssembly)}}</SunderPackageBuildTaskAssembly>
@@ -71,9 +71,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
               <ItemGroup>
                 {{sdkReferences}}
                 <ProjectReference Include="../backend/Backend.Library.csproj" />
-                <PackageReference Include="Avalonia" Version="12.1.4" />
-                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
-                <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
+                <PackageReference Include="Avalonia" Version="12.2.2" />
+                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
               </ItemGroup>
               <Import Project="{{SecurityElement.Escape(Path.Combine(packages, "Sunder.Package.Build/build/Sunder.Package.Build.targets"))}}" />
               <Target Name="AssertRoleBuildImports" BeforeTargets="CoreCompile" Condition="'$(SunderPackageCompilationRole)' != ''">
@@ -85,8 +84,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
         AssertSuccess(await RunDotnetAsync(root, ["restore", project, "--disable-parallel", "--nologo"]));
         var offline = $"-p:RestoreSources={feed}";
         AssertSuccess(await RunDotnetAsync(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet", offline]));
-        var worker = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier);
-        var app = Path.Combine(root, "bin/Debug/net10.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier);
+        var worker = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/worker", RuntimeInformation.RuntimeIdentifier);
+        var app = Path.Combine(root, "bin/Debug/net11.0/sunder-roles/app", RuntimeInformation.RuntimeIdentifier);
         Assert.True(File.Exists(Path.Combine(worker, "Backend.Library.dll")));
         Assert.True(File.Exists(Path.Combine(worker, "Microsoft.Data.Sqlite.dll")));
         Assert.Contains(Directory.EnumerateFiles(worker, "*", SearchOption.AllDirectories), path => Path.GetFileName(path) is "libe_sqlite3.dylib" or "libe_sqlite3.so" or "e_sqlite3.dll");
@@ -97,14 +96,18 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.DoesNotContain("Sqlite", appDependencies, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Backend.Library", appDependencies, StringComparison.Ordinal);
         await AssertRoleDependencyProbeAsync(scope.CreateDirectory("native probe"), worker);
-        using (var plan = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "obj/Debug/net10.0/sunder-analysis", RuntimeInformation.RuntimeIdentifier, "sunder-rpc/package-role-plan.v1.json"))))
+        using (var plan = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "obj/Debug/net11.0/sunder-analysis", RuntimeInformation.RuntimeIdentifier, "sunder-rpc/package-role-plan.v1.json"))))
         {
             Assert.Equal(Path.Combine(root, "obj", "sunder-package-compilations"), plan.RootElement.GetProperty("compilationCacheRoot").GetString());
-            Assert.Contains(plan.RootElement.GetProperty("workerDependencies").GetProperty("libraries").EnumerateArray(), value => value.GetString()!.StartsWith("SQLitePCLRaw.lib.e_sqlite3/", StringComparison.Ordinal));
-            Assert.DoesNotContain(plan.RootElement.GetProperty("appDependencies").GetProperty("libraries").EnumerateArray(), value => value.GetString()!.StartsWith("Backend.Library/", StringComparison.Ordinal));
+            // SQLitePCLRaw 3 sources the native e_sqlite3 assets from the SQLite package.
+            var workerLibraries = plan.RootElement.GetProperty("workerDependencies").GetProperty("libraries").EnumerateArray();
+            var appLibraries = plan.RootElement.GetProperty("appDependencies").GetProperty("libraries").EnumerateArray();
+            Assert.Contains(workerLibraries, value => value.GetString()!.StartsWith("SQLite/", StringComparison.Ordinal));
+            Assert.DoesNotContain(appLibraries, value => value.GetString()!.StartsWith("SQLite/", StringComparison.Ordinal)
+                || value.GetString()!.StartsWith("Backend.Library/", StringComparison.Ordinal));
         }
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet", offline]));
-        var archive = Path.Combine(root, "bin/Debug/net10.0/RestoreRoles.7.6.5.sunderpkg");
+        var archive = Path.Combine(root, "bin/Debug/net11.0/RestoreRoles.7.6.5.sunderpkg");
         var inspection = await SunderPackageArchiveInspector.ExtractAndValidateAsync(archive, scope.GetPath("extracted"));
         Assert.True(inspection.Success, string.Join(Environment.NewLine, inspection.Errors));
         Assert.Equal(2, inspection.Manifest!.Targets!.Count);
@@ -124,7 +127,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>
+                <TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType>
                 <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <UseAppHost>false</UseAppHost><NuGetAudit>false</NuGetAudit>
               </PropertyGroup>
@@ -155,7 +158,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             }
             """);
         AssertSuccess(await RunDotnetAsync(root, ["build", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
-        var result = await RunDotnetAsync(root, [Path.Combine(root, "bin/Debug/net10.0/NativeProbe.dll"), worker]);
+        var result = await RunDotnetAsync(root, [Path.Combine(root, "bin/Debug/net11.0/NativeProbe.dll"), worker]);
         AssertSuccess(result);
         Assert.Equal("native role closure", result.StandardOutput.Trim());
     }

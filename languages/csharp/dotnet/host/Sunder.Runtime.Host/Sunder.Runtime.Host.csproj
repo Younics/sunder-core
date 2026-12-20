@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
+    <Compile Include="..\..\shared\PackageSessionDirectories.cs" Link="Services\PackageSessionDirectories.cs" />
+    <Compile Include="..\..\shared\WorkerFrameProtocol.cs" Link="Services\WorkerFrameProtocol.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
 
@@ -38,7 +40,7 @@
     </ItemGroup>
     <MSBuild Projects="$(MSBuildProjectDirectory)/../../packages/Sunder.Sdk.Stacks/Sunder.Sdk.Stacks.csproj"
              Targets="GetCoreStackHostTransport"
-             Properties="Configuration=$(Configuration);TargetFramework=net10.0;BuildingSolutionFile=false"
+             Properties="Configuration=$(Configuration);TargetFramework=net11.0;BuildingSolutionFile=false"
              RemoveProperties="RuntimeIdentifier;SelfContained;OutputPath;OutDir;BaseOutputPath;IntermediateOutputPath;BaseIntermediateOutputPath;MSBuildProjectExtensionsPath;DefineConstants;Nullable;CurrentSolutionConfigurationContents;SolutionPath;SolutionDir;SolutionName;SolutionFileName;SolutionExt"
              BuildInParallel="false" StopOnFirstFailure="true">
       <Output TaskParameter="TargetOutputs" ItemName="_CoreStackHostCompile" />

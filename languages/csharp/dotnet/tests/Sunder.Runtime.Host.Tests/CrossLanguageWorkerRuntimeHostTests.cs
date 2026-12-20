@@ -26,7 +26,7 @@ public sealed class CrossLanguageWorkerRuntimeHostTests(
         var node = Node24Availability.Current;
         Assert.True(node.IsAvailable, node.UnavailableReason);
         var nodeReceipt = await executionRuntimes.EnsureNodeAsync("24.21.0");
-        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync();
         using var corpus = ReadCorpus();
         var interop = corpus.RootElement.GetProperty("interop");
         var nodePackageId = interop.GetProperty("nodeProviderPackageId").GetString()!;
@@ -126,7 +126,7 @@ public sealed class CrossLanguageWorkerRuntimeHostTests(
         var node = Node24Availability.Current;
         Assert.True(node.IsAvailable, node.UnavailableReason);
         var nodeReceipt = await executionRuntimes.EnsureNodeAsync("24.21.0");
-        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync("10.0.12");
+        var dotnetReceipt = await executionRuntimes.EnsureDotNetAsync();
         using var corpus = ReadCorpus();
         var interop = corpus.RootElement.GetProperty("interop");
         var nodeCallerPackageId = interop.GetProperty("nodeCallerPackageId").GetString()!;
@@ -229,7 +229,7 @@ public sealed class CrossLanguageWorkerRuntimeHostTests(
         var path = Path.Combine(
             WorkerReleaseMetrics.FindRepositoryRoot(),
             "languages", "csharp", "dotnet", "tests", "Sunder.Runtime.Host.InteropWorker",
-            "bin", ResolveConfiguration(), "net10.0",
+            "bin", ResolveConfiguration(), "net11.0",
             PackageTargetSelection.GetCurrentRuntimeIdentifier(),
             "sunder-dev");
         Assert.True(Directory.Exists(path), $"Native .NET interop worker package does not exist: {path}");

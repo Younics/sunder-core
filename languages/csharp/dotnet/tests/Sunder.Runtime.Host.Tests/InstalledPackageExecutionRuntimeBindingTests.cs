@@ -87,7 +87,7 @@ public sealed class InstalledPackageExecutionRuntimeBindingTests
         Assert.Empty(errors);
         Assert.Equal(RuntimePackageExecutionRuntimeBinding.FromInstalled(binding), prepared.ExecutionRuntimeBinding);
         if (prepared.PackageProjectionLease is not null) await prepared.PackageProjectionLease.DisposeAsync();
-        var invalid = package with { ExecutionRuntimeBindings = [binding with { Runtime = binding.Runtime with { VendorVersion = "11.0.0" } }] };
+        var invalid = package with { ExecutionRuntimeBindings = [binding with { Runtime = binding.Runtime with { VendorVersion = "10.0.13" } }] };
         Assert.Null(await preparer.PrepareInstalledPackageAsync(0, invalid, root, Path.Combine(paths.RootPath, "bad-session"), errors, default));
         Assert.Contains(errors, error => error.Contains("does not carry one exact execution-runtime binding", StringComparison.Ordinal));
     }

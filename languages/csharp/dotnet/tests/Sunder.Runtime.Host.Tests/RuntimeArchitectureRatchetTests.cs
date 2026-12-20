@@ -37,8 +37,8 @@ public sealed class RuntimeArchitectureRatchetTests
             {
                 Role = key.Role, Rid = key.Rid,
                 Kind = worker ? SunderPackageFormat.WorkerTargetKind : SunderPackageFormat.AvaloniaTargetKind,
-                EntryPoint = "lib/test.dll", TargetFramework = "net10.0", SdkVersion = "1.0.0",
-                AvaloniaVersion = worker ? null : "12.1.4",
+                EntryPoint = "lib/test.dll", TargetFramework = "net11.0", SdkVersion = "1.0.0",
+                AvaloniaVersion = worker ? null : "12.2.2",
                 RequiredHostCapabilities = capabilities.Distinct(StringComparer.Ordinal).Cast<string?>().ToArray(),
             };
             Assert.Empty(SunderSdkCompatibilityProfile.Validate("test.package", key, target));
@@ -53,6 +53,7 @@ public sealed class RuntimeArchitectureRatchetTests
             .Where(static field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
             .Select(static field => (string)field.GetRawConstantValue()!)
             .Append(SunderPackageFormat.ExecutionRuntimeV1Capability)
+            .Append("worker-framework-selection.v1")
             .Append(SunderWorkerProtocol.V2Capability)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -100,7 +101,7 @@ public sealed class RuntimeArchitectureRatchetTests
             Rid = "win-x64",
             Kind = SunderPackageFormat.WorkerTargetKind,
             EntryPoint = "lib/test.dll",
-            TargetFramework = "net10.0",
+            TargetFramework = "net11.0",
             SdkVersion = sdkVersion,
             RequiredHostCapabilities = capabilities.Cast<string?>().ToArray(),
         };

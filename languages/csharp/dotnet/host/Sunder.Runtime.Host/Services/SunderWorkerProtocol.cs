@@ -1,8 +1,8 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Sunder.Package.Hosting;
 using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Host.Services;
@@ -28,98 +28,17 @@ internal static class SunderWorkerProtocol
                 policy),
             cancellationToken);
 
-    public static async ValueTask<JsonDocument> ReadFrameAsync(
+    private static readonly WorkerFrameProtocol<WorkerTransportLimits> Protocol = new(
+        "Worker", static (message, inner) => new SunderWorkerProtocolException(message, inner),
+        ValidateEnvelopeBounds, requireFiniteNumbers: false);
+
+    public static ValueTask<JsonDocument> ReadFrameAsync(
         Stream stream,
         WorkerTransportLimits limits,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var header = new byte[limits.MaximumHeaderBytes];
-        var count = 0;
-        while (true)
-        {
-            if (count == header.Length)
-            {
-                throw new SunderWorkerProtocolException("Worker frame header exceeded the configured limit.");
-            }
-            var read = await stream.ReadAsync(header.AsMemory(count, 1), cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new EndOfStreamException(count == 0
-                    ? "Worker protocol stream closed."
-                    : "Worker protocol stream closed in a frame header.");
-            }
-            count++;
-            if (count >= 4
-                && header[count - 4] == (byte)'\r'
-                && header[count - 3] == (byte)'\n'
-                && header[count - 2] == (byte)'\r'
-                && header[count - 1] == (byte)'\n')
-            {
-                break;
-            }
-        }
-
-        var headerText = Encoding.ASCII.GetString(header, 0, count - 4);
-        const string prefix = "Content-Length: ";
-        if (!headerText.StartsWith(prefix, StringComparison.Ordinal)
-            || headerText.Length == prefix.Length
-            || headerText.AsSpan(prefix.Length).IndexOfAnyExceptInRange('0', '9') >= 0
-            || headerText[prefix.Length] == '0' && headerText.Length != prefix.Length + 1
-            || !int.TryParse(
-                headerText.AsSpan(prefix.Length),
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out var contentLength)
-            || contentLength <= 0
-            || contentLength > limits.MaximumFrameBytes)
-        {
-            throw new SunderWorkerProtocolException("Worker frame must contain exactly one canonical bounded Content-Length header.");
-        }
-
-        var body = ArrayPool<byte>.Shared.Rent(contentLength);
-        try
-        {
-            await stream.ReadExactlyAsync(body.AsMemory(0, contentLength), cancellationToken).ConfigureAwait(false);
-            var utf8 = body.AsSpan(0, contentLength);
-            if (utf8.StartsWith(Encoding.UTF8.Preamble))
-            {
-                throw new SunderWorkerProtocolException("Worker JSON frames must not contain a UTF-8 byte-order mark.");
-            }
-            try
-            {
-                _ = StrictUtf8.GetString(utf8);
-                ValidateJsonTokens(utf8, limits.MaximumMessageDepth);
-                var document = JsonDocument.Parse(utf8.ToArray(), new JsonDocumentOptions
-                {
-                    AllowTrailingCommas = false,
-                    CommentHandling = JsonCommentHandling.Disallow,
-                    MaxDepth = limits.MaximumMessageDepth,
-                });
-                try
-                {
-                    ValidateEnvelopeBounds(document.RootElement, contentLength, limits);
-                    return document;
-                }
-                catch
-                {
-                    document.Dispose();
-                    throw;
-                }
-            }
-            catch (SunderWorkerProtocolException)
-            {
-                throw;
-            }
-            catch (Exception exception) when (exception is JsonException or DecoderFallbackException or InvalidOperationException)
-            {
-                throw new SunderWorkerProtocolException("Worker frame is not strict UTF-8 JSON.", exception);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(body);
-        }
+        return Protocol.ReadAsync(stream, limits, cancellationToken);
     }
 
     public static byte[] SerializeFrameBody(object value, WorkerTransportLimits limits)
@@ -343,53 +262,6 @@ internal static class SunderWorkerProtocol
         }
     }
 
-    private static void ValidateJsonTokens(ReadOnlySpan<byte> utf8, int maximumDepth)
-    {
-        var reader = new Utf8JsonReader(utf8, new JsonReaderOptions
-        {
-            AllowTrailingCommas = false,
-            CommentHandling = JsonCommentHandling.Disallow,
-            MaxDepth = maximumDepth,
-        });
-        var scopes = new Stack<JsonObjectNames?>();
-        var roots = 0;
-        while (reader.Read())
-        {
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartObject:
-                    if (scopes.Count == 0) roots++;
-                    scopes.Push(new JsonObjectNames());
-                    break;
-                case JsonTokenType.StartArray:
-                    if (scopes.Count == 0) roots++;
-                    scopes.Push(null);
-                    break;
-                case JsonTokenType.EndObject:
-                case JsonTokenType.EndArray:
-                    scopes.Pop();
-                    break;
-                case JsonTokenType.PropertyName:
-                    var names = scopes.Peek()
-                                ?? throw new SunderWorkerProtocolException("A worker JSON property appeared outside an object.");
-                    var name = reader.GetString()!;
-                    if (!names.Exact.Add(name) || !names.IgnoreCase.Add(name))
-                    {
-                        throw new SunderWorkerProtocolException(
-                            $"Worker JSON contains duplicate or case-colliding property '{name}'.");
-                    }
-                    break;
-                default:
-                    if (scopes.Count == 0) roots++;
-                    break;
-            }
-        }
-        if (roots != 1)
-        {
-            throw new SunderWorkerProtocolException("Worker frame must contain exactly one JSON value.");
-        }
-    }
-
     private static void ValidateEnvelopeBounds(
         JsonElement root,
         int bodyBytes,
@@ -470,38 +342,6 @@ internal static class SunderWorkerProtocol
         }
     }
 
-    private sealed class JsonObjectNames
-    {
-        public HashSet<string> Exact { get; } = new(StringComparer.Ordinal);
-        public HashSet<string> IgnoreCase { get; } = new(AsciiCaseInsensitiveComparer.Instance);
-    }
-
-    private sealed class AsciiCaseInsensitiveComparer : IEqualityComparer<string>
-    {
-        public static AsciiCaseInsensitiveComparer Instance { get; } = new();
-
-        public bool Equals(string? left, string? right)
-        {
-            if (ReferenceEquals(left, right)) return true;
-            if (left is null || right is null || left.Length != right.Length) return false;
-            for (var index = 0; index < left.Length; index++)
-            {
-                if (Fold(left[index]) != Fold(right[index])) return false;
-            }
-            return true;
-        }
-
-        public int GetHashCode(string value)
-        {
-            var hash = new HashCode();
-            foreach (var character in value) hash.Add(Fold(character));
-            return hash.ToHashCode();
-        }
-
-        private static char Fold(char value)
-            => value is >= 'A' and <= 'Z' ? (char)(value + ('a' - 'A')) : value;
-    }
-
     private sealed class BoundedPooledBufferWriter : IBufferWriter<byte>, IDisposable
     {
         private readonly int _capacity;
@@ -578,7 +418,7 @@ internal sealed record WorkerTransportLimits(
     int MaximumHeaderBytes,
     int MaximumMessageDepth,
     long MaximumWriteQueueBytes,
-    long MaximumStreamQueueBytes)
+    long MaximumStreamQueueBytes) : IWorkerFrameLimits
 {
     public static WorkerTransportLimits Create(RuntimeResourcePolicy policy, int maximumHeaderBytes)
     {
@@ -621,7 +461,7 @@ internal class ProcessRuntimeWorkerException : Exception
     {
     }
 
-    public ProcessRuntimeWorkerException(string message, Exception innerException)
+    public ProcessRuntimeWorkerException(string message, Exception? innerException)
         : base(message, innerException)
     {
     }
@@ -634,7 +474,7 @@ internal sealed class SunderWorkerProtocolException : ProcessRuntimeWorkerExcept
     {
     }
 
-    public SunderWorkerProtocolException(string message, Exception innerException)
+    public SunderWorkerProtocolException(string message, Exception? innerException)
         : base(message, innerException)
     {
     }
@@ -654,7 +494,7 @@ internal sealed class WorkerTransportResourceException : ProcessRuntimeWorkerExc
 
     internal WorkerTransportResourceException(WorkerTransportFailureKind kind, string message,
         long? observed = null, long? limit = null, Exception? innerException = null)
-        : base(message, innerException!)
+        : base(message, innerException)
     { Kind = kind; Observed = observed; Limit = limit; }
 
     public WorkerTransportResourceException(string message)

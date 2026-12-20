@@ -249,7 +249,7 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
         }
 
         var parseOptions = new CSharpParseOptions(
-            LanguageVersion.CSharp14,
+            LanguageVersion.CSharp15,
             DocumentationMode.Parse,
             SourceCodeKind.Regular,
             input.DefineConstants ?? []);

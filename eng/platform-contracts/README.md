@@ -24,7 +24,7 @@ Run from the Core repository root after building the existing engineering tool:
 
 ```sh
 dotnet build languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/Sunder.ExecutionRuntime.Build.csproj
-tool=languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/bin/Debug/net10.0/Sunder.ExecutionRuntime.Build.dll
+tool=languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/bin/Debug/net11.0/Sunder.ExecutionRuntime.Build.dll
 
 dotnet "$tool" platform-contracts check --core-root .
 dotnet "$tool" platform-contracts accept --core-root .
@@ -129,10 +129,10 @@ SDK transport generation runs the existing engineering tool as a short-lived,
 build-only process, not a mutable tool assembly loaded into an MSBuild node. It uses
 the actual evaluated `@(Compile)` set, including `AutoGen` inputs except its own
 transport output, `@(ReferencePathWithRefAssemblies)`, defines, nullable settings,
-configuration, and target framework (`net10.0`). Source and neutral generated output
+configuration, and target framework (`net11.0`). Source and neutral generated output
 must reach a two-pass fixed point, followed by complete baseline validation.
 
-Explicit lifecycle commands retain a fixed RID-neutral `net10.0` Release context
+Explicit lifecycle commands retain a fixed RID-neutral `net11.0` Release context
 and curated runtime/SDK references. Their bounded recursive ordinary C# layout
 excludes project-root `bin`/`obj` and dot-directories, but includes `Generated` and
 nested `bin`/`obj`. Build requests must include that complete ordinary membership as
@@ -145,7 +145,7 @@ directly under the Stack project's `obj`; it does not use arbitrary
 expected SHA-256 and file stamp. Replaced or modified requests are preserved.
 
 Transport output is immutable under
-`obj/sunder-core-transport-<configuration>-net10.0/<content-sha256>/`, with exactly
+`obj/sunder-core-transport-<configuration>-net11.0/<content-sha256>/`, with exactly
 `CoreStackTransport.g.cs` and its ownership marker. A lease protects publication;
 existing output is reused only after exact byte/member checks. Directory publication
 uses Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, or Windows

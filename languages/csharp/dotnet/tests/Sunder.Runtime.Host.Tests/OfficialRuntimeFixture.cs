@@ -12,7 +12,7 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class OfficialRuntimeFixture : IAsyncLifetime
 {
     // Fixed historical releases make the fixture repeatable across vendor updates.
-    private const string BaselineDotNetVersion = "10.0.11";
+    private const string BaselineDotNetVersion = "11.0.1";
     private const string CurrentRidNodeVersion = "24.21.0";
     private const string ArchiveCacheVariableName = "SUNDER_OFFICIAL_RUNTIME_ARCHIVE_CACHE";
     private readonly SemaphoreSlim _ensureGate = new(1, 1);
@@ -152,7 +152,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
             Rid = targetKey.Rid,
             Kind = SunderPackageFormat.WorkerTargetKind,
             EntryPoint = entryPointName,
-            TargetFramework = isDotNet ? "net10.0" : "node24",
+            TargetFramework = isDotNet ? "net11.0" : "node24",
             SdkVersion = "1.1.0",
             RequiredHostCapabilities =
             [
@@ -354,7 +354,7 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     }
 
     private static RuntimeExecutionRuntimeRequirement RequirementFor(string runtimeId, string moduleAbi)
-        => new(runtimeId, runtimeId == SunderPackageFormat.DotNetExecutionRuntimeId ? ">=10.0.0 <11.0.0" : ">=24.18.1 <25.0.0", moduleAbi);
+        => new(runtimeId, runtimeId == SunderPackageFormat.DotNetExecutionRuntimeId ? ">=11.0.0 <12.0.0" : ">=24.18.1 <25.0.0", moduleAbi);
 
     private static SunderPackageContentIndexEntry CreatePackageContentEntry(string path, string archivePath)
     {

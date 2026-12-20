@@ -112,7 +112,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var incompleteLock = SunderRpcAuthoringDocuments.WriteDeterministicDocument(JsonSerializer.SerializeToElement(incomplete));
         await File.WriteAllBytesAsync(lockPath, incompleteLock);
         var source = await File.ReadAllBytesAsync(Path.Combine(root, "Consumer.cs"));
-        var dev = Path.Combine(root, "bin/Debug/net10.0/sunder-dev"); var devHash = HashTree(dev);
+        var dev = Path.Combine(root, "bin/Debug/net11.0/sunder-dev"); var devHash = HashTree(dev);
         var rejected = await Select("Update", next);
         Assert.NotEqual(0, rejected.ExitCode);
         Assert.Contains("package-api.model-projection-invalid", rejected.StandardOutput + rejected.StandardError, StringComparison.Ordinal);

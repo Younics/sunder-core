@@ -62,7 +62,7 @@
           Inputs="PackedAppActivationProbe.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)packed-app-probe/PackedAppActivationProbe.dll">
     <MakeDir Directories="$(TargetDir)packed-app-probe" />
-    <Csc Sources="PackedAppActivationProbe.cs" References="@(ReferencePathWithRefAssemblies)"
+    <Csc Sources="PackedAppActivationProbe.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
          OutputAssembly="$(TargetDir)packed-app-probe/PackedAppActivationProbe.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"

@@ -149,7 +149,7 @@ and bound in the candidate inventory hash. There are at most twelve binary slots
 (six Runtime Hosts, six Apps), all from the candidate source. Historical corpus
 recipes retain their original package bytes while selecting the new App slot.
 
-The App ZIP is a complete **framework-dependent, untrimmed .NET 10 App output**,
+The App ZIP is a complete **framework-dependent, untrimmed .NET 11 App output**,
 rooted at `Sunder.App.dll`, `Sunder.App.runtimeconfig.json` and all dependencies.
 The shell's `Sunder.Sdk.dll` and `Sunder.Sdk.Avalonia.dll` must byte-match the selected
 candidate NuGets. The retained package carries its own SDK implementations and must implement the checked-in

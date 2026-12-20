@@ -68,7 +68,10 @@ public sealed class OfficialRuntimeMaterializerTests
     [InlineData(ConfiguredOfficialSourceId.Node, "osx-x64")]
     public async Task OfficialArchives_ValidateVendorAndLocalHashesAndInventoryModes(ConfiguredOfficialSourceId source, string rid)
     {
-        using var fixture = await Archive.CreateAsync(source, rid);
+        var packageRunner = source == ConfiguredOfficialSourceId.DotNet
+            ? rid.StartsWith("win-", StringComparison.Ordinal) ? "dnx.cmd" : "dnx"
+            : null;
+        using var fixture = await Archive.CreateAsync(source, rid, packageRunner);
         var probe = new Probe();
         var result = await fixture.MaterializeAsync(probe);
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(fixture.Path))), result.ArchiveSha256);
@@ -78,7 +81,12 @@ public sealed class OfficialRuntimeMaterializerTests
         Assert.All(result.Content, file => Assert.Equal(file.Path == result.LauncherPath
             ? OfficialRuntimeMaterializer.ExecutableMode : OfficialRuntimeMaterializer.ReadOnlyMode, file.UnixMode));
         Assert.Equal(source == ConfiguredOfficialSourceId.DotNet ? 128 : 64, fixture.Artifact.Identity.VendorChecksumDigest.Length);
-        if (source == ConfiguredOfficialSourceId.DotNet) Assert.NotEqual(fixture.Artifact.Identity.VendorChecksumDigest, result.ArchiveSha256);
+        if (packageRunner is not null)
+        {
+            Assert.NotEqual(fixture.Artifact.Identity.VendorChecksumDigest, result.ArchiveSha256);
+            Assert.DoesNotContain(result.Content, file => file.Path == packageRunner);
+            Assert.False(File.Exists(Path.Combine(fixture.OutputRoot, packageRunner)));
+        }
     }
 
     [Theory]
@@ -103,7 +111,9 @@ public sealed class OfficialRuntimeMaterializerTests
     [InlineData("dotnet.exe:alternate")]
     [InlineData("host/../escape")]
     [InlineData("host/CON.txt")]
-    public async Task Zip_PathTraversalIsRejectedEvenWithCorrectOfficialChecksum(string entry)
+    [InlineData("dnx")]
+    [InlineData("dnx.exe")]
+    public async Task Zip_UnsafeOrUnexpectedPathsAreRejectedEvenWithCorrectOfficialChecksum(string entry)
     {
         using var fixture = await Archive.CreateAsync(ConfiguredOfficialSourceId.DotNet, "win-x64", entry);
         var probe = new Probe();
@@ -162,7 +172,7 @@ public sealed class OfficialRuntimeMaterializerTests
             {
                 var root = System.IO.Path.Combine(temporary.RootPath, "owned");
                 RuntimeOwnedFileSystem.CreateDirectory(root);
-                var version = source == ConfiguredOfficialSourceId.DotNet ? "10.0.12" : "24.21.0";
+                var version = source == ConfiguredOfficialSourceId.DotNet ? "11.0.1" : "24.21.0";
                 var windows = rid.StartsWith("win-", StringComparison.Ordinal);
                 var prefix = source == ConfiguredOfficialSourceId.Node ? $"node-v{version}-{OfficialRuntimeSourcePolicy.NodePlatform(rid)}/" : "";
                 var launcher = source == ConfiguredOfficialSourceId.DotNet ? windows ? "dotnet.exe" : "dotnet" : windows ? "node.exe" : "bin/node";
@@ -206,7 +216,7 @@ public sealed class OfficialRuntimeMaterializerTests
                     source == ConfiguredOfficialSourceId.Node ? new('b', 64) : null,
                     windows ? RuntimeExecutionRuntimeArchiveFormat.Zip : RuntimeExecutionRuntimeArchiveFormat.TarGzip,
                     OfficialRuntimeSourcePolicy.Profile(source), null),
-                    new(RuntimeExecutionRuntimeSupportState.Supported, source == ConfiguredOfficialSourceId.DotNet ? "10.0 LTS" : "24 LTS",
+                    new(RuntimeExecutionRuntimeSupportState.Supported, source == ConfiguredOfficialSourceId.DotNet ? "11.0 STS" : "24 LTS",
                         DateTimeOffset.UtcNow, null, null)));
             }
             catch { temporary.Dispose(); throw; }

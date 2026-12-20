@@ -21,19 +21,19 @@ source in one normal .NET project.
 
 ## Install
 
-Requires the **.NET 10 SDK**. Running the result also requires Sunder and its CLI.
+Requires the **.NET 11 SDK**. Running the result also requires Sunder and its CLI.
 
 Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.2.0">
+<Project Sdk="Sunder.Package.Build/1.3.0">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
   </ItemGroup>
 </Project>
 ```
@@ -60,7 +60,7 @@ creating the project if you also want a desktop view.
 dotnet build
 ```
 
-The folder `bin/Debug/net10.0/sunder-dev` is the loadable development package.
+The folder `bin/Debug/net11.0/sunder-dev` is the loadable development package.
 It contains generated metadata and payload files for your current platform.
 Edit your C# source and assets; generated manifests are build outputs.
 Ordinary restore (including Build's restore prepass) fills missing contract-cache
@@ -71,7 +71,7 @@ inputs for the existing lock. No preparation script or API acceptance is require
 Prepare the execution runtime, then load the development package:
 
 ```sh
-sunder runtime ensure sunder.runtime.dotnet ">=10.0.0 <11.0.0" sunder.dotnet-worker-module.v1
+sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build -- --watch
 ```
 

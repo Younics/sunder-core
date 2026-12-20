@@ -27,9 +27,10 @@ prerelease announcements use `make_latest=false`. npm consumer channels are
 ## Release workflow
 
 **Release** is the single workflow, at `.github/workflows/sunder-sdk-release.yml`.
-Its path preserves existing publisher trust and provenance. Protected-main pushes
-and manual `mode: release` runs compare authored versions with published history
-before installing toolchains. Each newer output selects its existing test owners,
+Its path preserves existing publisher trust and provenance. On protected `main`,
+only versions increased by the merge are compared with published history.
+Manual `mode: release` checks all versions and can resume pending drafts.
+Selection runs before toolchain setup. Each newer output selects its test owners,
 then packages and publishes in the same run. Shared owners run once.
 
 | Selected output | Required components | Additional consumers |
@@ -42,15 +43,14 @@ then packages and publishes in the same run. Shared owners run once.
 
 `Sunder.Sdk.Avalonia` additionally selects App validation. Host validation already
 owns client contracts, so combined selections omit the separate CLI-client scenario.
-Every active selection includes release-tooling checks. Tooling/configuration changes
-can select those checks alone. An unchanged published version selects no component
-tests, builds, packaging, signing or publication; a no-op finishes after selection.
+Every active selection includes release-tooling checks. A push without a version
+increase finishes after selection, even if an older change is still unpublished.
 
-PRs and merge queues compare versions with their base commit and use read-only
-validation jobs. Manual `mode: validate` accepts
-an explicit scope, defaulting to `all`. These entry points use the same test owners
-and report audits. SDK candidates are packed for PR validation when their versions
-change. Only protected-main release runs can reserve tags or publish.
+PRs and merge queues select read-only checks from changed files and versions.
+SDK source changes exercise candidate packages and generated templates. CLI and
+Node checks run on all six platforms, with only the Linux x64 job packing
+candidates. Manual `mode: validate` accepts an explicit scope, defaulting to `all`.
+Only protected-main release runs can reserve tags or publish.
 
 ### Configuration ownership
 
@@ -61,7 +61,7 @@ Routine source, package-version and toolchain changes do not require workflow ed
 | Project files and public package inventory | Package identities, independent versions and dependency constraints |
 | `eng/toolchains.json`, `global.json` | Development .NET/Node/npm versions; the setup action reads these inputs |
 | `eng/ci/platforms.json` | Native RIDs, runner labels, signing runner exceptions and packaging-smoke platforms |
-| `Directory.Packages.props`, `eng/release/tooling.json` | Velopack version and release-tool SDK/signing-client pins |
+| `Directory.Packages.props`, `eng/release/tooling.json` | Velopack version and Windows signing client version and checksum |
 | `eng/test-oracles/ci-scenarios.json`, `template-smoke.json` | Required test scenarios and generated-template variants |
 | `eng/test-oracles/core-test-policy.json` | Release-to-component coverage, package consumers, test/lane ownership, native shards and expected skips |
 
@@ -121,7 +121,7 @@ or production installer acceptance. Those retain their owning requirements. See
 ## Publish developer packages
 
 Change only the relevant project versions, review their real dependency constraints,
-run `node scripts/release/check-sdk-version.mjs`, then commit and push `main`.
+run `node scripts/release/check-sdk-version.mjs`, then merge the reviewed PR into `main`.
 Dependencies and template dependency ranges are authored independently; increasing
 a template's own version does not replace its dependency versions. Stable assembly
 identity is reviewed separately from NuGet package versions.
@@ -136,7 +136,7 @@ History comes from NuGet's version index, npm's complete version history and
 published GitHub package archives, not mutable dist tags or exact-version absence.
 For example, unpublished `1.9.0` is skipped after `1.10.0`. Prereleases participate
 in SemVer precedence; build metadata cannot make a version newer. Source changes
-without a version increase do not select that package's validation or publication.
+without a version increase still receive PR validation.
 Native versions and tooling checks are selected independently.
 Only HTTP 404 means absent. Authentication, rate-limit and service failures stop.
 

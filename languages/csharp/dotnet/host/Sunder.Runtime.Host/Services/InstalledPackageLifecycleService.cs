@@ -635,7 +635,7 @@ internal sealed partial class InstalledPackageLifecycleService
                 preparation.Stage.ProspectivePackages,
                 sources.ActiveDevOverlays,
                 baseSessionGeneration,
-                preparation.Stage.PreparationSourcePaths,
+                preparation.Stage,
                 cancellationToken);
         }
         catch

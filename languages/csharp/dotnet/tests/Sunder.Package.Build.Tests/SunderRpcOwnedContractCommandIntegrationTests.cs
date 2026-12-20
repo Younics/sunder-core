@@ -43,14 +43,14 @@ public sealed class SunderRpcOwnedContractCommandIntegrationTests
         // with a domain dependency that grants access only to this project assembly.
         await using var dependency = TemporaryDirectoryScope.Create("sunder-owned-contract-domain");
         var domainProject = dependency.GetPath("OwnedLifecycleDomain.csproj");
-        File.WriteAllText(domainProject, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        File.WriteAllText(domainProject, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
         File.WriteAllText(dependency.GetPath("Domain.cs"), """
             [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("OwnedContractCommands")]
             internal static class OwnedLifecycleDomain { internal static string Greet(string value) => value; }
             """);
         AssertSuccess(await RunDotnet(dependency.RootPath, "build", domainProject, "--disable-build-servers", "--nologo",
             "-p:RestoreSources=" + emptyFeed, "-p:NuGetAudit=false"));
-        var domainReference = dependency.GetPath("bin", "Debug", "net10.0", "OwnedLifecycleDomain.dll");
+        var domainReference = dependency.GetPath("bin", "Debug", "net11.0", "OwnedLifecycleDomain.dll");
         // This fixture owns the public Accept/Freeze lifecycle; normal private fixtures are baseline-free.
         File.WriteAllText(source, File.ReadAllText(source)
             .Replace("[SunderService]", "[SunderService(SunderServiceExposure.Public)]", StringComparison.Ordinal)
@@ -61,7 +61,7 @@ public sealed class SunderRpcOwnedContractCommandIntegrationTests
         var document = new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             new XElement("Import", new XAttribute("Project", Path.Combine(buildDirectory, "Sunder.Package.Build.props"))),
             new XElement("PropertyGroup",
-                new XElement("OutputType", "Exe"), new XElement("TargetFramework", "net10.0"),
+                new XElement("OutputType", "Exe"), new XElement("TargetFramework", "net11.0"),
                 new XElement("ImplicitUsings", "enable"), new XElement("Nullable", "enable"), new XElement("Version", "7.6.5"),
                 new XElement("CopyLocalLockFileAssemblies", "true"),
                 new XElement("RuntimeIdentifier", new XAttribute("Condition", "'$(RuntimeIdentifier)' == ''"), "$(NETCoreSdkRuntimeIdentifier)"),
@@ -106,9 +106,9 @@ public sealed class SunderRpcOwnedContractCommandIntegrationTests
         Assert.Equal(string.Empty, values.GetProperty("SunderPackageId").GetString());
         Assert.Equal(SunderPackageFormat.SupportedRuntimeIdentifiers.Order(StringComparer.Ordinal),
             values.GetProperty("SunderPackageComposeRuntimeIdentifiers").GetString()!.Split(';').Order(StringComparer.Ordinal));
-        var outputRoot = Path.Combine(root, "bin/Debug/net10.0");
-        var implementationRpc = Path.Combine(root, "obj/Debug/net10.0", rid, "sunder-rpc");
-        var neutralRpc = Path.Combine(root, "obj/Debug/net10.0/sunder-rpc");
+        var outputRoot = Path.Combine(root, "bin/Debug/net11.0");
+        var implementationRpc = Path.Combine(root, "obj/Debug/net11.0", rid, "sunder-rpc");
+        var neutralRpc = Path.Combine(root, "obj/Debug/net11.0/sunder-rpc");
         AssertNoRpcOutput();
         Assert.False(File.Exists(baselinePath));
 

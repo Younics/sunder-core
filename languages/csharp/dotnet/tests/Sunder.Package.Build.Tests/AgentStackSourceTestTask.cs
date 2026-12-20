@@ -15,7 +15,7 @@ public sealed class AgentStackSourceTestTask : Microsoft.Build.Utilities.Task
     [Required] public string CoreRoot { get; set; } = "";
     [Required] public string ProjectDirectory { get; set; } = "";
     public string Operation { get; set; } = "";
-    public string IntermediateOutputPath { get; set; } = "obj/Debug/net10.0";
+    public string IntermediateOutputPath { get; set; } = "obj/Debug/net11.0";
     public ITaskItem[] SourceFiles { get; set; } = [];
     public ITaskItem[] ReferencePaths { get; set; } = [];
     public string OutputType { get; set; } = "Library";
@@ -64,7 +64,7 @@ public sealed class AgentStackSourceTestTask : Microsoft.Build.Utilities.Task
             {
                 BuildEngine = BuildEngine, HostObject = HostObject, ProjectDirectory = ProjectDirectory,
                 IntermediateOutputPath = IntermediateOutputPath, PackageId = "younics.ai.agent", PackageVersion = "2.0.0",
-                ProjectIdentity = "AgentOwnerSource.csproj", TargetFramework = "net10.0", Configuration = "Debug",
+                ProjectIdentity = "AgentOwnerSource.csproj", TargetFramework = "net11.0", Configuration = "Debug",
                 AssemblyName = "Sunder.Package.Agent", NullableEnabled = true, SourceFiles = SourceFiles, ReferencePaths = ReferencePaths,
                 ContractCacheRoot = cache, ContractOperation = Operation,
                 OutputType = OutputType, DefineConstants = DefineConstants,

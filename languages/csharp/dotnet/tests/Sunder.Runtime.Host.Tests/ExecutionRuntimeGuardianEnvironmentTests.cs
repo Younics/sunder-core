@@ -29,7 +29,7 @@ public sealed class ExecutionRuntimeGuardianEnvironmentTests
 
     [Theory]
     [InlineData("app")]
-    [InlineData("shared/Microsoft.AspNetCore.App/10.0.14")]
+    [InlineData("shared/Microsoft.AspNetCore.App/11.0.14")]
     public void Configure_AppLocalOrUnrecognizedLayout_DoesNotInventAnInstallationRoot(string relativePath)
     {
         var environment = CreateEnvironment();

@@ -18,7 +18,7 @@ it; `node scripts/toolchains.mjs` checks the generated files and CI pins.
   its compatible runtime major, provided that major remains supported. Runtime
   servicing does not cross major lines, and SDK cleanup does not remove Worker runtimes.
 
-The initial supported execution majors remain .NET 10 and Node 24. Adding another
+The initial supported execution majors remain .NET 11 and Node 24. Adding another
 major requires qualification, then adding it alongside retained supported majors.
 Archive recognition and historical receipts are independent of current execution
 eligibility; an unsupported runtime is not made executable merely by retaining its receipt.
@@ -37,8 +37,10 @@ not merely select the highest package version:
 - Agent's headless Presentation tests retain the xUnit discovery ABI required by
   `Avalonia.Headless.XUnit`. The owning central package file records this exception;
   ordinary Agent tests use the VSTest-compatible `xunit.v3.mtp-off` variant.
-- The Velopack CLI version belongs to the App release workflow. Its supported SDK
-  shim is release tooling, not a change to Sunder's application/runtime major.
+- App packaging uses the same .NET SDK as development. Install the matching
+  `vpk` CLI with `--allow-roll-forward` so the tool can run on .NET 11.
+  This option applies only to the tool. The Windows signing client includes
+  its own major roll-forward policy.
 
 Review the owning compatibility tests before changing these exceptions. Completed
 upgrade run logs are not a second source of current version policy.

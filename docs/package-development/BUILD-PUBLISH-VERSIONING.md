@@ -1,6 +1,6 @@
 # Build, Validate, Publish, And Version
 
-> **Source channel:** Applies to SDK `1.0.0`, package manifest V1, .NET 10, and Runtime protocol revision 1. Use the selected component's release tag for released build behavior.
+> **Source channel:** Applies to SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1. Use the selected component's release tag for released build behavior.
 
 Use [single-project authoring](SINGLE-PROJECT-AUTHORING.md) and
 [implementation-first RPC](IMPLEMENTATION-FIRST-RPC.md). Manifest and archive
@@ -13,7 +13,7 @@ outputs are generated; service/view declarations are the authored inputs.
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.2.3</Version>
@@ -25,9 +25,9 @@ outputs are generated; service/view declarations are the authored inputs.
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.1.0" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
     <PackageReference Include="Sunder.Package.Build"
-                      Version="1.0.0"
+                      Version="1.3.0"
                       PrivateAssets="all" />
   </ItemGroup>
 </Project>
@@ -66,7 +66,7 @@ dotnet build .\MyPackage.csproj --no-restore
 After a successful build, tooling removes and recreates the direct output child:
 
 ```text
-bin/Debug/net10.0/sunder-dev/
+bin/Debug/net11.0/sunder-dev/
   manifest/
     sunder-package.json
     content-index.json
@@ -80,7 +80,7 @@ bin/Debug/net10.0/sunder-dev/
       <rid>/
 ```
 
-Internal role leaves are under `bin/Debug/net10.0/sunder-roles/<role>/<rid>/sunder-dev`.
+Internal role leaves are under `bin/Debug/net11.0/sunder-roles/<role>/<rid>/sunder-dev`.
 The canonical project composes the current RID into the tree above. `Clean` removes
 only owned mutable role/composed output and preserves referenced immutable handoffs.
 
@@ -115,7 +115,7 @@ dotnet msbuild .\MyPackage.csproj -t:PackSunderPackage -p:Configuration=Release
 The output includes:
 
 ```text
-bin/Release/net10.0/MyPackage.1.2.3.sunderpkg
+bin/Release/net11.0/MyPackage.1.2.3.sunderpkg
 ```
 
 `PackSunderPackage` is the canonical explicit archive target. On the authored Library
@@ -159,7 +159,7 @@ Do not add broad acknowledgements to silence a failure you have not reviewed. `S
 ## Validate The Exact Artifact
 
 ```powershell
-sunder dev package validate .\bin\Release\net10.0\MyPackage.1.2.3.sunderpkg
+sunder dev package validate .\bin\Release\net11.0\MyPackage.1.2.3.sunderpkg
 ```
 
 Validation is local and covers archive integrity and format. It does not execute package code, prove publisher identity, or make code safe. See [Package Trust And Security](SECURITY.md).
@@ -167,7 +167,7 @@ Validation is local and covers archive integrity and format. It does not execute
 Optionally install that same file into a development profile:
 
 ```powershell
-sunder package install --file .\bin\Release\net10.0\MyPackage.1.2.3.sunderpkg
+sunder package install --file .\bin\Release\net11.0\MyPackage.1.2.3.sunderpkg
 ```
 
 ## Publish To A Registry
@@ -176,13 +176,13 @@ Authenticate, then upload the exact validated file:
 
 ```powershell
 sunder registry auth login
-sunder registry package publish --file .\bin\Release\net10.0\MyPackage.1.2.3.sunderpkg
+sunder registry package publish --file .\bin\Release\net11.0\MyPackage.1.2.3.sunderpkg
 ```
 
 Registry artifacts are immutable by package id/version and duplicate publication is rejected. Ownership is enforced. Stable publication promotes `latest` by default; prerelease publication leaves `latest` unchanged by default. Use an explicit channel tag for a prerelease, or `--set-latest` only when intentionally promoting it:
 
 ```powershell
-sunder registry package publish --file .\bin\Release\net10.0\MyPackage.1.3.0-beta.1.sunderpkg
+sunder registry package publish --file .\bin\Release\net11.0\MyPackage.1.3.0-beta.1.sunderpkg
 sunder registry package tag set my.company.package beta 1.3.0-beta.1
 ```
 

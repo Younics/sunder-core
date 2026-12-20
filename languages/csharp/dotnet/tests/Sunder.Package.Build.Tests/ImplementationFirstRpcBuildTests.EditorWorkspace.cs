@@ -51,25 +51,27 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(probeProject, """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>
+                <TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType>
                 <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit>
               </PropertyGroup>
               <ItemGroup>
-                <PackageReference Include="Microsoft.Build.Locator" Version="1.7.8" />
-                <PackageReference Include="Microsoft.Build.Framework" Version="17.11.31" ExcludeAssets="runtime" />
-                <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.0.0" />
-                <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0" />
+                <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
+                <!-- Locator must load MSBuild and its exact StringTools dependency from the same SDK. -->
+                <PackageReference Include="Microsoft.Build.Framework" Version="18.13.1" ExcludeAssets="runtime" PrivateAssets="all" />
+                <PackageReference Include="Microsoft.NET.StringTools" Version="18.13.1" ExcludeAssets="runtime" PrivateAssets="all" />
+                <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.13.0" />
+                <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.13.0" />
               </ItemGroup>
             </Project>
             """);
         await File.WriteAllTextAsync(Path.Combine(probe, "Program.cs"), await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(),
             "languages/csharp/dotnet/tests/Sunder.Package.Build.Tests/Fixtures/EditorWorkspaceProbe.cs.txt")));
         AssertSuccess(await Run(probe, ["build", probeProject, "--disable-build-servers", "--nologo", "-v:quiet"]));
-        AssertSuccess(await Run(root, [Path.Combine(probe, "bin/Debug/net10.0/WorkspaceProbe.dll"), project, sourceSdk.ToString()]));
+        AssertSuccess(await Run(root, [Path.Combine(probe, "bin/Debug/net11.0/WorkspaceProbe.dll"), project, sourceSdk.ToString()]));
         Assert.Equal(authoring, AuthoringInputs(root));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, "source library"), "*.dll", SearchOption.AllDirectories));
-        Assert.False(File.Exists(Path.Combine(package, "bin/Debug/net10.0/EditorWorkspace.dll")));
-        Assert.False(Directory.Exists(Path.Combine(package, "bin/Debug/net10.0/sunder-dev")));
+        Assert.False(File.Exists(Path.Combine(package, "bin/Debug/net11.0/EditorWorkspace.dll")));
+        Assert.False(Directory.Exists(Path.Combine(package, "bin/Debug/net11.0/sunder-dev")));
         Assert.Empty(Directory.EnumerateFiles(root, "*.sunderpkg", SearchOption.AllDirectories));
 
         if (packedVersion is not null)
@@ -84,7 +86,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             await File.WriteAllTextAsync(sourcePath, source);
             AssertSuccess(await Run(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"]));
             AssertSuccess(await Run(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet"]));
-            var archive = Path.Combine(package, "bin/Debug/net10.0/EditorWorkspace.7.6.5.sunderpkg");
+            var archive = Path.Combine(package, "bin/Debug/net11.0/EditorWorkspace.7.6.5.sunderpkg");
             var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(archive, scope.GetPath("extracted"));
             Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
             Assert.Equal(2, validation.Manifest!.Targets!.Count);
@@ -96,10 +98,11 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 File.Copy(file.PhysicalPath.ToPlatformPath(scope.GetPath("extracted")), destination);
             }
-            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions" })
+            foreach (var name in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Microsoft.Extensions.DependencyInjection" })
                 Assert.True(File.Exists(Path.Combine(appPayload, "lib", name + ".dll")), $"App payload is missing package-local {name}.");
-            Assert.False(File.Exists(Path.Combine(appPayload, "lib", "Sunder.App.Bridge.dll")));
-            Assert.True(File.Exists(Path.Combine(packages!, "sunder.sdk.avalonia", packedVersion, "lib/net10.0/Sunder.App.Bridge.dll")));
+            foreach (var name in new[] { "Sunder.App.Bridge", "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions" })
+                Assert.False(File.Exists(Path.Combine(appPayload, "lib", name + ".dll")), $"App payload includes shared {name}.");
+            Assert.True(File.Exists(Path.Combine(packages!, "sunder.sdk.avalonia", packedVersion, "lib/net11.0/Sunder.App.Bridge.dll")));
             var appTarget = Assert.Single(validation.Manifest.Targets, target => target!.Role == "app")!;
             Assert.Contains("package-development-feedback.v1", appTarget.RequiredHostCapabilities!);
             await ActivatePackedAppAsync(Path.Combine(appPayload, appTarget.EntryPoint!), appPayload);
@@ -107,7 +110,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.False(Directory.Exists(appPayload));
             Assert.DoesNotContain(Directory.EnumerateFiles(scope.GetPath("extracted"), "*.dll", SearchOption.AllDirectories),
                 path => Path.GetFileName(path).StartsWith("Sunder.Package.Build", StringComparison.Ordinal));
-            var editorRoot = Path.Combine(package, "obj/Debug/net10.0/sunder-design-time");
+            var editorRoot = Path.Combine(package, "obj/Debug/net11.0/sunder-design-time");
             var snapshots = Directory.GetFiles(Path.Combine(editorRoot, "sunder-editor-snapshots"), "*.cs", SearchOption.AllDirectories);
             Assert.NotEmpty(snapshots);
             AssertSuccess(await Run(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
@@ -139,7 +142,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         File.Copy(Path.Combine(baseline, "sunder-contracts.lock.json"), Path.Combine(package, "sunder-contracts.lock.json"));
         await File.WriteAllTextAsync(Path.Combine(library, "SourceLibrary.csproj"), """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
             </Project>
             """);
         await File.WriteAllTextAsync(Path.Combine(library, "Formatter.cs"), """
@@ -180,7 +183,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(project, $$"""
             <Project Sdk="{{sdk}}">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+                <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <Version>7.6.5</Version><SunderPackageProject>true</SunderPackageProject><NuGetAudit>false</NuGetAudit>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers><SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>
                 <!-- Match the thin framework-dependent package recipe before the first
@@ -191,9 +194,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
               <ItemGroup>
                 {{sdkReferences}}
                 <ProjectReference Include="../source library/SourceLibrary.csproj" />
-                <PackageReference Include="Avalonia" Version="12.1.4" />
-                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
-                <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
+                <PackageReference Include="Avalonia" Version="12.2.2" />
+                <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
               </ItemGroup>
               {{buildImport}}
             </Project>

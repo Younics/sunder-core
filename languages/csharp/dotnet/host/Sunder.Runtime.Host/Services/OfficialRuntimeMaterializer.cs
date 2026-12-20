@@ -200,6 +200,8 @@ internal sealed class OfficialRuntimeMaterializer(IOfficialRuntimePlatformProbe 
                 return name == launcher || name == "LICENSE" ? name : null;
             }
             if (directory) return null; // Only create directories needed by the fixed content inventory.
+            // .NET 11 includes a package runner. Workers only use the native dotnet launcher.
+            if (name == (launcher == "dotnet.exe" ? "dnx.cmd" : "dnx")) return null;
             if (name != launcher && name is not ("LICENSE.txt" or "ThirdPartyNotices.txt")
                 && !name.StartsWith($"host/fxr/{identity.VendorVersion}/", StringComparison.Ordinal)
                 && !name.StartsWith($"shared/Microsoft.NETCore.App/{identity.VendorVersion}/", StringComparison.Ordinal))

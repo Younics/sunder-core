@@ -223,7 +223,7 @@ public sealed partial class SunderRpcCSharpImportPrepassTests : IDisposable
         GenerateSunderRpcBindingsTask CreateTask() => new()
         {
             BuildEngine = new BuildEngine(), ProjectDirectory = _root, IntermediateOutputPath = intermediate,
-            PackageVersion = "1.0.0", ProjectIdentity = "Consumer", TargetFramework = "net10.0", Configuration = "Debug",
+            PackageVersion = "1.0.0", ProjectIdentity = "Consumer", TargetFramework = "net11.0", Configuration = "Debug",
             ContractCacheRoot = _root,
             ReferencePaths = References().Select(path => (ITaskItem)new TaskItem(path)).ToArray(),
         };
@@ -556,7 +556,7 @@ public sealed partial class SunderRpcCSharpImportPrepassTests : IDisposable
             }
             """));
         var compilation = CSharpCompilation.Create("Prepass_" + Guid.NewGuid().ToString("N"),
-            sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)),
+            sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)),
             References().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable,
                 generalDiagnosticOption: ReportDiagnostic.Error));

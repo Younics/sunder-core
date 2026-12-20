@@ -6,9 +6,10 @@ namespace Sunder.Cli.Tests;
 public sealed class ExecutionRuntimeCommandTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void BlockedPackageGuidanceShowsRuntimeFirstWithoutPrintingSourceSecrets(bool registry)
+    [InlineData("local")]
+    [InlineData("registry")]
+    [InlineData("preview")]
+    public void BlockedPackageGuidanceShowsRuntimeFirstWithoutPrintingSourceSecrets(string operation)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -16,12 +17,19 @@ public sealed class ExecutionRuntimeCommandTests
         var hash = new string('a', 64);
         var prerequisites = new RuntimePackageRuntimePrerequisitePlan(true, false, "execution-runtime.missing", "Install runtime first.", hash, "osx-arm64",
             [new(new("example.package", "1.0.0", hash, "runtime", "osx-arm64"), hash,
-                new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"), false, "execution-runtime.missing", null,
+                new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"), false, "execution-runtime.missing", null,
                 new(false, "unavailable", "Host=private;Password=do-not-print", null, null, true))], []);
-        if (registry) CliRenderers.RegistryPackageChange(output,
-            new(false, RuntimeRegistryErrorCode.RuntimePrerequisitesRequired, "Runtime is required.", false, false, [], [], [], []) { RuntimePrerequisites = prerequisites });
+        var blocked = new RuntimeRegistryPackageChangeResult(false, RuntimeRegistryErrorCode.RuntimePrerequisitesRequired,
+            "Runtime is required.", false, false, [], [], [], []) { RuntimePrerequisites = prerequisites };
+        if (operation == "preview")
+        {
+            var preflight = CliPackageChangePreflight.FromPreview(blocked);
+            Assert.Equal(CliExitCodes.Conflict, CliRenderers.RegistryPackagePreflight(output, preflight, false, null));
+        }
+        else if (operation == "registry") CliRenderers.RegistryPackageChange(output, blocked);
         else CliRenderers.PackageOperation(output, new(false, "Runtime is required.", false, false, [], []) { RuntimePrerequisites = prerequisites });
         Assert.Contains("runtime first", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Settings > Package Runtimes", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("sunder runtime install sunder.runtime.dotnet", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("do-not-print", stdout.ToString() + stderr.ToString(), StringComparison.Ordinal);
     }
@@ -55,7 +63,7 @@ public sealed class ExecutionRuntimeCommandTests
                 return Task.FromResult(Success(RuntimeExecutionRuntimeOperationActions.Install));
             },
         };
-        string[] arguments = ["runtime", "install", "sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1"];
+        string[] arguments = ["runtime", "install", "sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1"];
         Assert.Equal(CliExitCodes.Success, (await CliTestHost.RunAsync(arguments, runtime)).ExitCode);
         Assert.Equal(0, applied);
         Assert.Equal(CliExitCodes.Success, (await CliTestHost.RunAsync([.. arguments, "--yes"], runtime)).ExitCode);

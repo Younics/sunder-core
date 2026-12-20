@@ -472,7 +472,7 @@ public sealed class PackageRpcManifestTests
             <Project>
               <PropertyGroup>
                 <Configuration>Debug</Configuration>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <Version>1.2.3</Version>
                 <BaseIntermediateOutputPath>obj/</BaseIntermediateOutputPath>
                 <IntermediateOutputPath>obj/</IntermediateOutputPath>

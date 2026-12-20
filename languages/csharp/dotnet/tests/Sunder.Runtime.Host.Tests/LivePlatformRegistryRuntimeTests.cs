@@ -85,7 +85,7 @@ public sealed class LivePlatformRegistryRuntimeTests
         RuntimePackageSessionTestHost? host = null; int[] processIds = [];
         try
         {
-            var receipt = await runtimes.EnsureDotNetAsync("10.0.12");
+            var receipt = await runtimes.EnsureDotNetAsync();
             var node = Node24Availability.Current; Assert.True(node.IsAvailable, node.UnavailableReason);
             var nodeReceipt = await runtimes.EnsureNodeAsync("24.21.0"); var logs = new RecordingLogSink();
             host = new(logs.CreateLogger<RuntimePackageSessionTestHost>(), new(paths), new(paths), executionRuntimeLaunchResolver: runtimes.LaunchResolver,

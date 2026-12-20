@@ -18,9 +18,12 @@ mkdirSync(outputDirectory, { recursive: true });
 const outputPath = resolve(outputDirectory, `${reportName}.junit.xml`);
 rmSync(outputPath, { force: true });
 const namePattern = process.env.SUNDER_NODE_TEST_NAME_PATTERN;
+// Package-tool files own their temporary projects and read the same completed
+// build. Bound parallel TypeScript compilers on smaller native runners.
+const concurrency = reportName === "node-package-tool" ? 2 : 1;
 const result = spawnSync(process.execPath, [
   "--test",
-  "--test-concurrency=1",
+  `--test-concurrency=${concurrency}`,
   ...(namePattern === undefined ? [] : [`--test-name-pattern=${namePattern}`]),
   "--test-reporter=spec",
   "--test-reporter=junit",

@@ -68,7 +68,7 @@ internal static class PolicyHeartbeatProcessProbe
             message => { failures.Enqueue(message); Console.Error.WriteLine(message); failed.Set(); }, RuntimeContinuousClock.Read, TimeProvider.System,
             message => { diagnostics.Enqueue(message); if (message.Contains("event=heartbeat-healthy;", StringComparison.Ordinal)) first.Set(); });
         var snapshot = new PackageUiSnapshotDescriptor("probe.package", PackageSourceKind.Dev, 1,
-            new("app", "osx-arm64", "dotnet", "probe.dll", "net10.0", null, []),
+            new("app", "osx-arm64", "dotnet", "probe.dll", "net11.0", null, []),
             new string('a', 64), new string('a', 32), "") { PolicySubject = new("probe.package", "1.0.0", new string('a', 64)) };
         try
         {
@@ -238,7 +238,7 @@ internal static class PolicyHeartbeatProcessProbe
                     desktop.MainWindow = window;
                     window.Show();
                     await supervisor.RequireLoadAsync(new("probe.package", PackageSourceKind.Dev, 1,
-                        new("app", "osx-arm64", "dotnet", "probe.dll", "net10.0", null, []), new string('a', 64), new string('a', 32), "")
+                        new("app", "osx-arm64", "dotnet", "probe.dll", "net11.0", null, []), new string('a', 64), new string('a', 32), "")
                         { PolicySubject = new("probe.package", "1.0.0", new string('a', 64)) }, default);
                     _heartbeatsBefore = Volatile.Read(ref Servers.Heartbeats);
                     _quitStarted = Stopwatch.GetTimestamp();

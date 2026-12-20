@@ -26,7 +26,7 @@ const LOCK_TRANSITION_SUFFIX = ".transition";
 const TARGET_LEAF_DISCOVERY_SUFFIX = ".sunder-target-leaf-container";
 const DEFAULT_LOCK_WAIT_MILLISECONDS = 5 * 60_000;
 const UNVERIFIABLE_OWNER_WAIT_MILLISECONDS = 1_000;
-const LOCK_RENAME_RETRY_MILLISECONDS = 1_000;
+const RENAME_RETRY_MILLISECONDS = 1_000;
 const TRANSACTION_SUFFIX = ".sunder-output-transaction.json";
 const INSTALLED_SUFFIX = ".installed";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -248,7 +248,7 @@ export async function commitStagedOutputs(outputs: readonly StagedOutput[]): Pro
     await writeDurableFile(journalStagingPath, `${JSON.stringify(transaction, null, 2)}\n`);
     await rename(journalStagingPath, journalPath);
     for (const output of transactionOutputs) {
-      if (output.existed) await rename(output.finalPath, output.backupPath);
+      if (output.existed) await retryDeniedRename(() => rename(output.finalPath, output.backupPath));
     }
     for (const output of transactionOutputs) await rename(output.stagedPath, output.finalPath);
     await writeDurableFile(installedPath, `${token}\n`);
@@ -302,11 +302,11 @@ async function acquireOutputLock(key: string, deadline: number, waitMilliseconds
     throwIfLockTimedOut(deadline, waitMilliseconds, lockPath, waitReason);
     let acquired: OwnedDirectory | undefined;
     let quarantinePath: string | undefined;
-    const transition = await acquireTransitionGuard(lockPath, deadline, waitMilliseconds);
+    const finishTransition = await beginTransition(lockPath, deadline, waitMilliseconds);
     try {
       const lockEntry = await tryLstat(lockPath);
       if (lockEntry === undefined) {
-        acquired = await tryPublishOwnedDirectory(lockPath);
+        acquired = await tryPublishOwnedDirectory(lockPath, deadline);
         if (acquired === undefined) {
           throw new Error(`Generated output lock '${lockPath}' changed while its transition guard was held.`);
         }
@@ -335,7 +335,7 @@ async function acquireOutputLock(key: string, deadline: number, waitMilliseconds
         }
       }
     } finally {
-      await releaseTransitionGuard(transition, deadline, waitMilliseconds);
+      await finishTransition();
     }
     if (quarantinePath !== undefined) {
       await rm(quarantinePath, { recursive: true, force: true }).catch(() => undefined);
@@ -351,7 +351,7 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
   while (true) {
     let quarantinePath: string | undefined;
     let ownerUnreadable = false;
-    const transition = await acquireTransitionGuard(lock.path, deadline, waitMilliseconds);
+    const finishTransition = await beginTransition(lock.path, deadline, waitMilliseconds);
     try {
       const current = await readDirectoryOwner(lock.path);
       if (current === undefined) {
@@ -382,7 +382,7 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
         if (await tryRenameDirectory(lock.path, candidateQuarantine, deadline)) quarantinePath = candidateQuarantine;
       }
     } finally {
-      await releaseTransitionGuard(transition, deadline, waitMilliseconds);
+      await finishTransition();
     }
     if (quarantinePath !== undefined) {
       await rm(quarantinePath, { recursive: true, force: true }).catch(() => undefined);
@@ -394,6 +394,34 @@ async function releaseOutputLock(lock: OwnedDirectory, waitMilliseconds: number)
   }
 }
 
+// Same-process writers share an event loop. A synchronous compiler pass can
+// delay a losing Windows rename until the winning guard has already moved.
+// Serialize just the transition; every writer still takes the filesystem lock.
+const localTransitions = new Set<string>();
+
+async function beginTransition(lockPath: string, deadline: number, waitMilliseconds: number): Promise<() => Promise<void>> {
+  const key = process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
+  while (localTransitions.has(key)) {
+    throwIfLockTimedOut(deadline, waitMilliseconds, lockPath);
+    await delay(Math.min(25, deadline - Date.now()));
+  }
+  throwIfLockTimedOut(deadline, waitMilliseconds, lockPath);
+  localTransitions.add(key);
+  try {
+    const guard = await acquireTransitionGuard(lockPath, deadline, waitMilliseconds);
+    return async () => {
+      try {
+        await releaseTransitionGuard(guard, deadline, waitMilliseconds);
+      } finally {
+        localTransitions.delete(key);
+      }
+    };
+  } catch (error) {
+    localTransitions.delete(key);
+    throw error;
+  }
+}
+
 async function acquireTransitionGuard(
   lockPath: string,
   deadline: number,
@@ -402,7 +430,7 @@ async function acquireTransitionGuard(
   const guardPath = `${lockPath}${LOCK_TRANSITION_SUFFIX}`;
   let unverifiableSince: number | undefined;
   while (true) {
-    const owned = await tryPublishOwnedDirectory(guardPath);
+    const owned = await tryPublishOwnedDirectory(guardPath, deadline);
     if (owned !== undefined) return owned;
     const guardEntry = await tryLstat(guardPath);
     if (guardEntry === undefined) {
@@ -476,7 +504,7 @@ async function releaseTransitionGuard(
   }
 }
 
-async function tryPublishOwnedDirectory(path: string): Promise<OwnedDirectory | undefined> {
+async function tryPublishOwnedDirectory(path: string, deadline: number): Promise<OwnedDirectory | undefined> {
   const processMarker = await currentProcessMarker();
   const owner = createLockOwner(processMarker);
   const candidatePath = `${path}.candidate-${owner.token}`;
@@ -488,14 +516,19 @@ async function tryPublishOwnedDirectory(path: string): Promise<OwnedDirectory | 
     await writeDurableFile(resolve(candidatePath, LOCK_OWNER_FILE), `${JSON.stringify(owner, null, 2)}\n`);
     retainProcessMarkerOwnership(processMarker);
     retained = true;
-    try {
-      await rename(candidatePath, path);
-    } catch (error) {
-      if (["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
-      if (await tryLstat(path) !== undefined) return undefined;
-      throw error;
-    }
-    published = true;
+    published = await retryDeniedRename(async () => {
+      try {
+        await rename(candidatePath, path);
+        return true;
+      } catch (error) {
+        // A competing guard may have been released between rename and lstat.
+        // If it still exists, inspect its owner through the normal lock path.
+        if (["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+        if (await tryLstat(path) !== undefined) return false;
+        throw error;
+      }
+    }, deadline);
+    if (!published) return undefined;
     return { path, token: owner.token, processMarker, markerReleased: false };
   } finally {
     if (retained && !published) decrementProcessMarkerOwnership(processMarker);
@@ -568,26 +601,38 @@ async function ensureRegularDirectory(path: string, label: string): Promise<void
   }
 }
 
-async function tryRenameDirectory(source: string, destination: string, deadline: number): Promise<boolean> {
-  const started = performance.now();
-  const retryMilliseconds = Math.max(0, Math.min(LOCK_RENAME_RETRY_MILLISECONDS, deadline - Date.now()));
+// A closing Windows handle can briefly prevent moving an output or its lock.
+// Start the retry window at the first denial, capped by the original lock
+// deadline. Time spent awaiting the initial result isn't a retry.
+async function retryDeniedRename<T>(move: () => Promise<T>, deadline = Infinity): Promise<T> {
+  let retryUntil: number | undefined;
   while (true) {
     try {
-      await rename(source, destination);
-      return true;
+      return await move();
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (["ENOENT", "EEXIST", "ENOTEMPTY"].includes(code)) return false;
       if (!["EACCES", "EPERM"].includes(code)) throw error;
-      // A sharing/permission failure is not a live producer. Retry briefly for
-      // closing Windows handles, then preserve the lock and report the real cause.
-      if (performance.now() - started >= retryMilliseconds) {
-        throw new Error(`Cannot retire generated output lock ${JSON.stringify(source)}: ${code}. `
-          + "The filesystem denied the rename (permissions or an open handle). Close processes holding this lock directory and retry. "
-          + "The lock was preserved; do not delete the generated output.", { cause: error });
-      }
-      await delay(25 + Math.floor(Math.random() * 75));
+      const now = performance.now();
+      retryUntil ??= now + Math.min(RENAME_RETRY_MILLISECONDS, deadline - Date.now());
+      const remaining = retryUntil - now;
+      if (remaining <= 0) throw error;
+      await delay(Math.min(remaining, 25 + Math.floor(Math.random() * 75)));
+      if (performance.now() >= retryUntil || Date.now() >= deadline) throw error;
     }
+  }
+}
+
+async function tryRenameDirectory(source: string, destination: string, deadline: number): Promise<boolean> {
+  try {
+    await retryDeniedRename(() => rename(source, destination), deadline);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (["ENOENT", "EEXIST", "ENOTEMPTY"].includes(code)) return false;
+    if (!["EACCES", "EPERM"].includes(code)) throw error;
+    throw new Error(`Cannot retire generated output lock ${JSON.stringify(source)}: ${code}. `
+      + "The filesystem denied the rename (permissions or an open handle). Close processes holding this lock directory and retry. "
+      + "The lock was preserved; do not delete the generated output.", { cause: error });
   }
 }
 

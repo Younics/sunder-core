@@ -1,4 +1,4 @@
-using Sunder.Registry.Contracts;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.Cli;
@@ -42,7 +42,9 @@ internal sealed record CliPackageRuntimeStatus(
                                   || installedRuntime.Status is RuntimeExecutionRuntimeStatuses.Unhealthy
                                       or RuntimeExecutionRuntimeStatuses.Quarantined);
         var rebindRequired = ensureRequired || installedRuntime?.Support.State == RuntimeExecutionRuntimeSupportState.EndOfLife;
-        var updateRecommended = rebindRequired;
+        var retiredWorker = !repairRequired
+            && installedRuntime is { Status: RuntimeExecutionRuntimeStatuses.Ready, Support.State: RuntimeExecutionRuntimeSupportState.Supported }
+            && PackageRuntimeGuidance.IsRetiredDotNetWorker(binding);
         var impactedPackageIds = installedPackages
             .Where(candidate => candidate.ExecutionRuntimeBindings.Any(candidateBinding => SameIdentity(
                 candidateBinding.Runtime,
@@ -51,7 +53,7 @@ internal sealed record CliPackageRuntimeStatus(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var (preflightCommand, applyCommand) = RebindCommands(package);
+        var (preflightCommand, applyCommand) = rebindRequired ? RebindCommands(package) : (null, null);
 
         return new CliPackageRuntimeStatus(
             binding,
@@ -59,7 +61,7 @@ internal sealed record CliPackageRuntimeStatus(
             ensureRequired,
             repairRequired,
             rebindRequired,
-            updateRecommended,
+            rebindRequired || retiredWorker,
             ensureRequired
                 ? $"sunder runtime ensure {binding.Requirement.RuntimeId} \"{binding.Requirement.VersionRange}\" {binding.Requirement.ModuleAbi}"
                 : null,
@@ -67,14 +69,14 @@ internal sealed record CliPackageRuntimeStatus(
                 ? $"sunder runtime repair {SourceId(binding.Runtime.SourceId)} {binding.Runtime.RuntimeId} {binding.Runtime.VendorVersion} "
                   + $"{binding.Runtime.Rid} {binding.Runtime.ModuleAbi} {ChecksumAlgorithm(binding.Runtime.VendorChecksumAlgorithm)} {binding.Runtime.VendorChecksumDigest} --yes"
                 : null,
-            updateRecommended ? preflightCommand : null,
-            updateRecommended ? applyCommand : null,
+            preflightCommand,
+            applyCommand,
             Array.AsReadOnly(impactedPackageIds),
             BuildActionMessage(
                 ensureRequired,
                 repairRequired,
                 rebindRequired,
-                installedRuntime?.Support.State,
+                retiredWorker,
                 impactedPackageIds,
                 preflightCommand is not null));
     }
@@ -101,7 +103,7 @@ internal sealed record CliPackageRuntimeStatus(
         bool ensureRequired,
         bool repairRequired,
         bool rebindRequired,
-        RuntimeExecutionRuntimeSupportState? support,
+        bool retiredWorker,
         IReadOnlyList<string> impactedPackageIds,
         bool canRebindFromRegistry)
     {
@@ -121,13 +123,7 @@ internal sealed record CliPackageRuntimeStatus(
                 ? "This lifecycle state requires a new exact binding. Run package preflight to see the complete transaction impact before applying it."
                 : "This lifecycle state requires a new exact binding. Reinstall this package from an authoritative source after ensuring a supported runtime.";
         }
-        if (support == RuntimeExecutionRuntimeSupportState.EndOfLife)
-        {
-            return canRebindFromRegistry
-                ? "The runtime support line has ended; package update preflight should be used to select a supported binding."
-                : "The runtime support line has ended; the package should be rebuilt or reinstalled against a supported binding.";
-        }
-        return "No execution-runtime action is required.";
+        return retiredWorker ? PackageRuntimeGuidance.RetiredWorkerAction : "No execution-runtime action is required.";
     }
 
     private static bool SameIdentity(

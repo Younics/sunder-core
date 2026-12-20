@@ -7,13 +7,13 @@ internal class RuntimeManagementTestClient : IRuntimeExecutionRuntimeManagementC
 {
     internal const string Origin = "https://registry.example/";
     internal static readonly string Hash = new('a', 64);
-    internal static readonly RuntimeExecutionRuntimeRequirement Requirement = new("sunder.runtime.dotnet", ">=10.0.0 <11.0.0", "sunder.dotnet-worker-module.v1");
+    internal static readonly RuntimeExecutionRuntimeRequirement Requirement = new("sunder.runtime.dotnet", ">=11.0.0 <12.0.0", "sunder.dotnet-worker-module.v1");
     internal static readonly RuntimeExecutionRuntimeIdentity Identity = new(ConfiguredOfficialSourceId.DotNet, Requirement.RuntimeId,
-        "10.0.1", "osx-arm64", Requirement.ModuleAbi, RuntimeExecutionRuntimeChecksumAlgorithm.Sha512, new('a', 128));
+        "11.0.1", "osx-arm64", Requirement.ModuleAbi, RuntimeExecutionRuntimeChecksumAlgorithm.Sha512, new('a', 128));
     internal static RuntimeExecutionRuntimePlanIdentity Plan(string id = "install", char fingerprint = 'b') => new(id, new(fingerprint, 64), DateTimeOffset.UtcNow.AddMinutes(5), Identity.Rid);
     internal static RuntimeExecutionRuntimeDistribution Distribution() => new("https://builds.dotnet.microsoft.com/dotnet/runtime.tar.gz",
         "https://builds.dotnet.microsoft.com/dotnet/releases.json", Hash, null, null, RuntimeExecutionRuntimeArchiveFormat.TarGzip, "dotnet-runtime-v1", 1024);
-    internal static RuntimeExecutionRuntimeSupportStatus Support() => new(RuntimeExecutionRuntimeSupportState.Supported, "10", DateTimeOffset.UtcNow, null, null);
+    internal static RuntimeExecutionRuntimeSupportStatus Support() => new(RuntimeExecutionRuntimeSupportState.Supported, "11.0 STS", DateTimeOffset.UtcNow, null, null);
     internal static RuntimeExecutionRuntimeInstalledArtifact InstalledArtifact() => new(Hash, 1024, Hash, new(Distribution(), Distribution().DownloadUrl, DateTimeOffset.UtcNow));
     internal static RuntimeExecutionRuntimeResolution Resolution() => new(Requirement, new(Identity, Distribution(), Support()),
         Hash, DateTimeOffset.UtcNow.AddMinutes(5), false, 1024);

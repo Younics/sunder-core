@@ -126,7 +126,7 @@ public sealed class PackageWorkerManifestTests
             "WorkerV2Executable",
             "bin",
             ResolveConfiguration(),
-            "net10.0",
+            "net11.0",
             System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier,
             "sunder-dev");
 
@@ -152,6 +152,7 @@ public sealed class PackageWorkerManifestTests
                 SunderSdkCapabilities.SettingsV1,
                 SunderSdkCapabilities.StorageKeyMigrationV1,
                 SunderSdkCapabilities.StorageV1,
+                "worker-framework-selection.v1",
                 "worker-protocol.v2",
             ],
             target.RequiredHostCapabilities);

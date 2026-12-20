@@ -221,7 +221,7 @@ public sealed partial class SunderRpcCSharpModelProjectionTests
     private static CSharpCompilation AssertCompiles(IEnumerable<SunderRpcCSharpSourceFile> sources)
     {
         var compilation = CSharpCompilation.Create("ProjectedModelProbe", sources.Select(source => CSharpSyntaxTree.ParseText(source.Text,
-            new CSharpParseOptions(LanguageVersion.CSharp14), source.Path)), References().Select(path => MetadataReference.CreateFromFile(path)),
+            new CSharpParseOptions(LanguageVersion.CSharp15), source.Path)), References().Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var binary = new MemoryStream(); var result = compilation.Emit(binary);
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));

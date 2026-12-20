@@ -44,15 +44,14 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Path.Combine(repository, "languages/csharp/dotnet/packages/Sunder.Package.Build/build/Sunder.Package.Build.targets"));
         document.Descendants("RuntimeIdentifiers").Single().Value = RuntimeInformation.RuntimeIdentifier;
         document.Root!.AddFirst(new XElement("PropertyGroup",
-            new XElement("TargetFramework", "net10.0"), new XElement("Nullable", "enable"),
+            new XElement("TargetFramework", "net11.0"), new XElement("Nullable", "enable"),
             new XElement("TreatWarningsAsErrors", "true"), new XElement("NuGetAudit", "false"),
             new XElement("SunderPackageBuildTaskAssembly", taskAssembly), new XElement("SunderPackageBuildTaskSourceIsImmutable", "true")));
         document.Root.Add(new XElement("ItemGroup",
             new[] { "Sunder.Sdk", "Sunder.Sdk.Worker", "Sunder.Sdk.Avalonia", "Sunder.App.Bridge" }.Select(name => new XElement("Reference",
                 new XAttribute("Include", name), new XAttribute("HintPath", Path.Combine(Path.GetDirectoryName(taskAssembly)!, name + ".dll")), new XAttribute("Private", "true"))),
-            new XElement("PackageReference", new XAttribute("Include", "Avalonia"), new XAttribute("Version", "12.1.4")),
-            new XElement("PackageReference", new XAttribute("Include", "Microsoft.Extensions.DependencyInjection"), new XAttribute("Version", "10.0.13")),
-            new XElement("PackageReference", new XAttribute("Include", "Microsoft.Extensions.Logging.Abstractions"), new XAttribute("Version", "10.0.13"))));
+            new XElement("PackageReference", new XAttribute("Include", "Avalonia"), new XAttribute("Version", "12.2.2")),
+            new XElement("PackageReference", new XAttribute("Include", "Microsoft.Extensions.DependencyInjection"), new XAttribute("Version", "11.0.1"))));
         document.Save(project);
         var baseline = Path.Combine(root, "sunder-contracts.owned.json");
         var history = await File.ReadAllBytesAsync(baseline);
@@ -64,7 +63,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:Build;Rebuild;PackSunderPackage", "-nodeReuse:false", "-v:quiet"]));
         Assert.Equal(history, await File.ReadAllBytesAsync(baseline));
         var result = await SunderPackageArchiveInspector.ExtractAndValidateAsync(
-            Path.Combine(root, "bin/Debug/net10.0/Sunder.Package.Quickstart.1.1.0.sunderpkg"), scope.GetPath("extracted"));
+            Path.Combine(root, "bin/Debug/net11.0/Sunder.Package.Quickstart.1.1.0.sunderpkg"), scope.GetPath("extracted"));
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         Assert.Equal(2, result.Manifest!.Targets!.Count);
         var bundle = Assert.Single(result.Manifest.ContractBundles!)!;
@@ -96,7 +95,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(Path.Combine(root, "Mixed.cs"), source.Replace("[SunderAppUse]", "", StringComparison.Ordinal));
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-v:quiet"]));
         Assert.Equal(baselineBytes, await File.ReadAllBytesAsync(baselinePath));
-        var result = await SunderPackageArchiveInspector.ExtractAndValidateAsync(Path.Combine(root, "bin/Debug/net10.0/SingleProject.7.6.5.sunderpkg"), scope.GetPath("extracted"));
+        var result = await SunderPackageArchiveInspector.ExtractAndValidateAsync(Path.Combine(root, "bin/Debug/net11.0/SingleProject.7.6.5.sunderpkg"), scope.GetPath("extracted"));
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         var bundle = Assert.Single(result.Manifest!.ContractBundles!)!;
         Assert.Equal("public", bundle.Exposure); Assert.Equal("1.0.0", bundle.Version);
@@ -150,7 +149,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         AssertSuccess(await RunDotnetAsync(root, ["msbuild", project, "-t:CheckSunderContracts;FreezeSunderContracts", "-nodeReuse:false", "-v:quiet"]));
         Assert.False(File.Exists(baseline));
         var rid = RuntimeInformation.RuntimeIdentifier;
-        var bundle = Path.Combine(root, "bin/Debug/net10.0/sunder-targets", rid);
+        var bundle = Path.Combine(root, "bin/Debug/net11.0/sunder-targets", rid);
         var evidence = await File.ReadAllBytesAsync(Path.Combine(bundle, "role-inputs.v1.json"));
         var selection = Path.Combine(bundle, "selection.json");
         await File.WriteAllBytesAsync(selection, JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1,

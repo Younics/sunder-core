@@ -1,3 +1,4 @@
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
@@ -6,8 +7,8 @@ internal static class RuntimeManagementUi
 {
     public static string Family(string id) => id switch
     {
-        "sunder.runtime.dotnet" => ".NET",
-        "sunder.runtime.node" => "Node.js",
+        SunderPackageFormat.DotNetExecutionRuntimeId => ".NET",
+        SunderPackageFormat.NodeExecutionRuntimeId => "Node.js",
         _ => id,
     };
 

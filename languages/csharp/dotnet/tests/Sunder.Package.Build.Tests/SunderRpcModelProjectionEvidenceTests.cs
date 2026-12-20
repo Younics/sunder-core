@@ -35,11 +35,11 @@ public sealed partial class SunderRpcModelProjectionEvidenceTests
         var compilation = Compile();
         var contractLock = EmptyLock();
         var imports = SunderRpcCSharpImportPrepass.Prepare(contractLock, temporary.GetPath("cache"));
-        var exportBytes = SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net10.0", Fingerprint,
+        var exportBytes = SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net11.0", Fingerprint,
             contractLock.Sha256, "example.projection", "1.0.0", compilation.Contracts);
         var exportPath = temporary.GetPath(SunderRpcAuthoringDocuments.PackageExportFileName);
         File.WriteAllBytes(exportPath, exportBytes);
-        var exported = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Fixture", "Debug", "net10.0", "example.projection", "1.0.0");
+        var exported = SunderRpcAuthoringDocuments.ReadPackageProjectExport(exportPath, "1.0.0", "Fixture", "Debug", "net11.0", "example.projection", "1.0.0");
         foreach (var contract in compilation.Contracts)
         {
             Assert.NotEmpty(contract.ModelProjection.Models);
@@ -100,10 +100,10 @@ public sealed partial class SunderRpcModelProjectionEvidenceTests
         var compilation = Compile();
         var contractLock = EmptyLock();
         var path = temporary.GetPath(SunderRpcAuthoringDocuments.PackageExportFileName);
-        File.WriteAllBytes(path, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net10.0", Fingerprint,
+        File.WriteAllBytes(path, SunderRpcAuthoringDocuments.WritePackageExport("1.0.0", "Fixture", "Debug", "net11.0", Fingerprint,
             contractLock.Sha256, "example.projection", "1.0.0", compilation.Contracts));
         var changed = compilation.Contracts.Select(contract => contract with { ModelProjection = SunderRpcModelProjection.Empty }).ToArray();
-        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net10.0",
+        Assert.Throws<InvalidDataException>(() => SunderRpcAuthoringDocuments.ValidatePackageProjectExport(path, "1.0.0", "Fixture", "Debug", "net11.0",
             "example.projection", "1.0.0", contractLock.Sha256, changed));
     }
 
@@ -195,7 +195,7 @@ public sealed partial class SunderRpcModelProjectionEvidenceTests
     public void InputFingerprint_BindsNamesAndBytesInsteadOfOnlySourceContentMultiset()
     {
         var baseline = new SunderRpcOwnedPackageBaseline("example.projection", new Dictionary<string, SunderRpcOwnedContractBaseline>(), [], Fingerprint);
-        string Compute(string path, string text) => SunderRpcAuthoringDocuments.ComputeInputFingerprint("example.projection", "1.0.0", "Fixture", "Debug", "net10.0", true,
+        string Compute(string path, string text) => SunderRpcAuthoringDocuments.ComputeInputFingerprint("example.projection", "1.0.0", "Fixture", "Debug", "net11.0", true,
             [], [new(path, text)], [], baseline, EmptyLock());
         Assert.NotEqual(Compute("Source.cs", "class Source {}\n"), Compute("Renamed.cs", "class Source {}\n"));
         Assert.NotEqual(Compute("Source.cs", "class Source {}\n"), Compute("Source.cs", "class Source {}\r\n"));

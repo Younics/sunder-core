@@ -54,7 +54,7 @@ public sealed partial class PackageTemplateTests
             foreach (var id in new[] { "Sunder.Sdk", "Sunder.Sdk.Worker" })
             {
                 using var candidate = ZipFile.OpenRead(Text(input.Candidates.Single(x => Text(x, "assetName") == $"{id}.{input.Version}.nupkg"), "path"));
-                using var library = candidate.GetEntry($"lib/net10.0/{id}.dll")!.Open();
+                using var library = candidate.GetEntry($"lib/net11.0/{id}.dll")!.Open();
                 var expected = System.Security.Cryptography.SHA256.HashData(library);
                 var payloads = archive.Entries.Where(x => x.FullName.EndsWith($"/{id}.dll", StringComparison.Ordinal)).ToArray();
                 Assert.NotEmpty(payloads);

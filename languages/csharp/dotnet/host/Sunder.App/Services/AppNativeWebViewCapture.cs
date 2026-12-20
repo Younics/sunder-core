@@ -20,6 +20,15 @@ internal static class AppNativeWebViewCapture
             throw new InvalidDataException("Native viewport exceeds its pixel budget.");
     }
 
+    internal static byte[] FitFrame(byte[] png, int edge)
+    {
+        // Preserve the aspect ratio of the pixels the engine actually returned,
+        // even if the shell already has a different size or display scale.
+        var (width, height) = AppDevelopmentViewOperations.ValidatePng(png);
+        var size = new Size(width, height);
+        return Math.Max(width, height) <= edge ? png : Crop(png, new Rect(size), size, edge);
+    }
+
     internal static byte[] Crop(byte[] png, Rect bounds, Size viewport, int edge)
     {
         ValidateRegion(bounds, viewport, edge);
@@ -27,7 +36,8 @@ internal static class AppNativeWebViewCapture
         using var input = new MemoryStream(png, false);
         using var bitmap = new Bitmap(input);
         var scale = Math.Min(1, edge / Math.Max(bounds.Width, bounds.Height));
-        var pixels = new PixelSize(Math.Max(1, (int)Math.Ceiling(bounds.Width * scale)), Math.Max(1, (int)Math.Ceiling(bounds.Height * scale)));
+        var pixels = new PixelSize(Math.Clamp((int)Math.Ceiling(bounds.Width * scale), 1, edge),
+            Math.Clamp((int)Math.Ceiling(bounds.Height * scale), 1, edge));
         using var output = new RenderTargetBitmap(pixels, new(96, 96));
         using (var drawing = output.CreateDrawingContext())
         {

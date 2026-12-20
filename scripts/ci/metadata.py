@@ -51,7 +51,11 @@ def toolchains(root=ROOT, packaging=False):
         versions = [item.attrib["Version"] for item in central.findall("./ItemGroup/PackageVersion") if item.get("Include") == "Velopack"]
         if len(versions) != 1 or tooling["schemaVersion"] != 1:
             raise ValueError("Ambiguous release tooling metadata")
-        result.update(velopack=versions[0], velopack_sdk=tooling["velopackSdk"], signing_sdk=tooling["signingSdk"])
+        client = tooling["windowsSigningClient"]
+        if (client["packageId"] != "microsoft.artifactsigning.client"
+                or not re.fullmatch(r"[0-9a-f]{64}", client["sha256"])):
+            raise ValueError("Invalid Windows signing client pin")
+        result.update(velopack=versions[0], signing_client=client["version"])
     if any(not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) for value in result.values()):
         raise ValueError("Toolchain versions must be exact")
     return result

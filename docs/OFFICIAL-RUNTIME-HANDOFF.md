@@ -26,7 +26,7 @@ Authoring/runtime requirements are part of the [package standard](SUNDER-PACKAGE
 
 | Source | Runtime / module ABI | Eligible release | Vendor checksum |
 | --- | --- | --- | --- |
-| `dotnet` | `sunder.runtime.dotnet` / `sunder.dotnet-worker-module.v1` | Supported stable .NET Runtime 10 satisfying package range | SHA-512, 128 lowercase hex digits |
+| `dotnet` | `sunder.runtime.dotnet` / `sunder.dotnet-worker-module.v1` | Supported stable .NET Runtime 11 satisfying package range | SHA-512, 128 lowercase hex digits |
 | `node` | `sunder.runtime.node` / `sunder.node-worker-module.v1` | Supported Node 24 LTS satisfying package range and `>=24.18.1 <25.0.0` | SHA-256, 64 lowercase hex digits |
 
 Exact record definitions live in
@@ -51,7 +51,7 @@ Existing verified runtime launch needs no Registry execution-policy lease.
 
 ## Official Sources And Bounds
 
-- .NET metadata: `https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json`.
+- .NET metadata: `https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json`.
   Select Runtime-only archives, excluding SDK, ASP.NET, apphost packs and system installers.
 - Node metadata: `https://nodejs.org/dist/index.json`, followed by the selected release's
   `SHASUMS256.txt` and the exact archive's unique checksum entry.
@@ -74,14 +74,26 @@ Verify original bytes before extracting into fresh private staging. Windows uses
 macOS/glibc Linux use TAR.GZ. Reject traversal, duplicate/case/ancestor collisions,
 special files and size overruns. Never follow archive links. The Node profile retains
 the executable/license and skips only recognized npm/npx/corepack auxiliary links.
-.NET retains its Runtime-only layout. Only the managed launcher receives executable mode.
+.NET retains its Runtime-only layout and omits the `dnx` package runner (`dnx.cmd`
+on Windows). Only the managed launcher receives executable mode.
 
 `OfficialRuntimePlatformProbe` checks RID/architecture, native header and prerequisites:
 Linux glibc 2.27+ for .NET, glibc 2.28+/kernel 4.18+ for Node; macOS 15+ for the current
-.NET 10 profile and 13.5+ for Node; Windows 10/Server 2016+. Native version/platform/ICU
+.NET 11 profile and 13.5+ for Node; Windows 10/Server 2016+. Native version/platform/ICU
 smoke runs in a cleared environment with the controlled Worker baseline. Reject
 inherited .NET/Node/OpenSSL/loader injection and Host credentials. Missing prerequisites
 produce diagnostics, never implicit system installation or a musl/RID substitution.
+
+The .NET 11 Host itself requires x86-64-v2 on x64 and Large System Extensions
+(LSE) on Windows Arm64. These CPU requirements apply before managed platform
+checks can run. See the [.NET 11 supported OS list](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md).
+
+The Host can still inspect older package archives and runtime receipts for
+inventory and cleanup. Install a `net11.0` package update before activating
+an older .NET package. A `net10.0` Worker cannot be rebound to .NET 11.
+Keep package data when [updating dependent packages](PACKAGE-RUNTIMES.md).
+For a retained older runtime, use `sunder runtime list` to find the exact
+identity and [the CLI's `runtime remove` command](SUNDER-CLI.md) once unused.
 
 ## Store, Launch And Repair
 
