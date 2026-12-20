@@ -89,12 +89,15 @@
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <Import Project="build\Sunder.Package.Build.SourceLock.targets" />
 
+  <PropertyGroup>
+    <_SunderEditorPackageRoot>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))</_SunderEditorPackageRoot>
+  </PropertyGroup>
   <ItemGroup>
     <_SunderEditorSource Include="Editor/*.cs;Editor/Shared/*.cs" />
-    <_SunderEditorReference Include="$(NuGetPackageRoot)netstandard.library/$(_SunderEditorReferenceVersion)/build/netstandard2.0/ref/*.dll" />
-    <_SunderEditorReference Include="$(NuGetPackageRoot)microsoft.codeanalysis.common/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.dll" />
-    <_SunderEditorReference Include="$(NuGetPackageRoot)microsoft.codeanalysis.csharp/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.CSharp.dll" />
-    <_SunderEditorReference Include="$(NuGetPackageRoot)system.collections.immutable/$(_SunderEditorImmutableVersion)/lib/netstandard2.0/System.Collections.Immutable.dll" />
+    <_SunderEditorReference Include="$(_SunderEditorPackageRoot)netstandard.library/$(_SunderEditorReferenceVersion)/build/netstandard2.0/ref/*.dll" />
+    <_SunderEditorReference Include="$(_SunderEditorPackageRoot)microsoft.codeanalysis.common/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.dll" />
+    <_SunderEditorReference Include="$(_SunderEditorPackageRoot)microsoft.codeanalysis.csharp/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.CSharp.dll" />
+    <_SunderEditorReference Include="$(_SunderEditorPackageRoot)system.collections.immutable/$(_SunderEditorImmutableVersion)/lib/netstandard2.0/System.Collections.Immutable.dll" />
   </ItemGroup>
   <!-- A restored contract can select an older file whose timestamp predates the
        analyzer. Track the restore graph as well as the selected reference files. -->
