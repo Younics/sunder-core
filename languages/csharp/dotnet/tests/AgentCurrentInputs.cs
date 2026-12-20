@@ -28,18 +28,21 @@ internal sealed class AgentCurrentInputs
             ?? throw new InvalidDataException("Current Agent inventory is empty.");
         Require(Expected.SchemaVersion == 1 && Expected.PackageVersion == "2.0.0" && Expected.PublicVersion == "1.0.0",
             "Unsupported current Agent inventory/version.");
-        Require(Packages.Length == 15 && Packages.Count(package => package.HasApp) == 12
-                && Packages.Sum(package => package.Providers.Count) == 64, "Current Agent inventory requires 15 Worker / 12 App packages and 64 providers.");
+        Require(Packages.Length == 16 && Packages.Count(package => package.HasApp) == 14
+                && Packages.Sum(package => package.Providers.Count) == 73, "Current Agent inventory requires 16 Worker / 14 App packages and 73 providers.");
         foreach (var values in new[] { Packages.Select(p => p.Key), Packages.Select(p => p.PackageId), Packages.Select(p => p.ProjectPath) })
-            Require(values.All(value => !string.IsNullOrWhiteSpace(value)) && values.Distinct(StringComparer.Ordinal).Count() == 15,
+            Require(values.All(value => !string.IsNullOrWhiteSpace(value)) && values.Distinct(StringComparer.Ordinal).Count() == Packages.Length,
                 "Current Agent package keys, IDs and projects must be distinct.");
         Require(Packages.Single(p => p.Key == "agent-builder").PackageId == "younics.sunder.package.maker",
             "Package Maker must remain an explicit member of the current inventory.");
+        foreach (var tool in new[] { "browser", "shell" })
+            Require(Packages.Any(p => p.Key == $"agent-tools-{tool}" && p.PackageId == $"{AgentId}.tools.{tool}" && p.HasApp),
+                $"Missing current {tool} App role.");
         Require(Packages.Single(p => p.Key == "agent").PackageId == AgentId, "Current public owner differs.");
-        Require(Expected.Contracts.Length == 31 && Expected.Contracts.Count(c => c.Exposure == "public") == 18
-                && Expected.Contracts.Count(c => c.Exposure == "package") == 13
-                && Expected.Contracts.Select(c => c.ContractId).Distinct(StringComparer.Ordinal).Count() == 31,
-            "Current Agent inventory requires 18 public / 13 private contracts.");
+        Require(Expected.Contracts.Length == 35 && Expected.Contracts.Count(c => c.Exposure == "public") == 20
+                && Expected.Contracts.Count(c => c.Exposure == "package") == 15
+                && Expected.Contracts.Select(c => c.ContractId).Distinct(StringComparer.Ordinal).Count() == Expected.Contracts.Length,
+            "Current Agent inventory requires 20 public / 15 private contracts.");
         Require(Expected.Platform == new Platform(StackId, "platform", "sunder.core", "2.0.0"), "Current platform authority differs.");
         foreach (var package in Packages)
         {

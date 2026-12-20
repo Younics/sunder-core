@@ -417,7 +417,7 @@ test-only snapshot records accessor visibility and functional MSBuild
 The Runtime/App `AgentPackageReleaseSmokeTests` link `tests/AgentCurrentBaseline.cs`
 and `tests/AgentCurrentInputs.cs`. Workspace harnesses link the same test-only input
 reader, without adding a public SDK surface. It reads two independent Agent-owned inputs: `compatibility/agent-current-inventory.json`
-(15 exact package/project pairs, 12 App roles, 18 public / 13 private APIs and 64
+(16 exact package/project pairs, 14 App roles including Browser and Shell, 20 public / 15 private APIs and 73
 providers) and `compatibility/agent-current-contracts.json` (reviewed canonical
 descriptor/ABI records bound to the exact inventory bytes). Missing records fail
 the selected artifact lane; tests never generate them from the output under test.
@@ -434,7 +434,7 @@ imports**, official execution-runtime acquisition and native App IPC, without
 publication/read credentials or invented installed/Registry policy. Its explicit
 `projectOrder` runs the Runtime exporter before `Sunder.App.Integration.Tests`;
 preview and execution share that order, and a failed producer stops the consumer.
-The Runtime gate loads/unloads/reloads/replaces all fifteen families, checks their
+The Runtime gate loads/unloads/reloads/replaces all sixteen families, checks their
 providers/App membership and SQLite bytes, then writes schema-2 snapshot metadata
 bound to both reviewed-input hashes, every archive's exact bytes and the Core catalog.
 Select `SUNDER_AGENT_PACKAGE_ARCHIVE_DIR`, `SUNDER_AGENT_PLATFORM_CATALOG` and a fresh
@@ -453,13 +453,11 @@ results do not qualify it. Authenticated published-installed native acceptance r
 mandatory after publication; neither a build nor managed six-RID projections establish
 native acceptance on the six supported platforms.
 
-The Agent owner has supplied the reviewed 31-record input after local current-RID
-qualification. `AgentCurrentInputsTests` selects that scope explicitly with
+`AgentCurrentInputsTests` selects current-RID qualification explicitly with
 `SUNDER_REQUIRE_AGENT_CURRENT_INPUTS=1`, `SUNDER_AGENT_CURRENT_BASELINE_ROOT` and
-`SUNDER_AGENT_PACKAGE_ARCHIVE_DIR`. It checks all fifteen current-RID archives and
+`SUNDER_AGENT_PACKAGE_ARCHIVE_DIR`. It checks all sixteen current-RID archives and
 independent input/ABI/tamper boundaries; it also proves those archives cannot satisfy
-the separate universal-release helper. Current local consumer qualification passed
-these four checks and real selected .NET/Node interoperability. The universal-release
+the separate universal-release helper. The universal-release
 activation/App snapshot cases retain their required inputs; current-RID evidence does
 not qualify universal six-RID native behavior, cold inputs or releases.
 
@@ -544,7 +542,7 @@ Only Maker is loaded into the disposable Host. The Agent archive supplies metada
 not an installed/running Agent. The probe retains import/permission guards, launches
 the actual Worker and checks its provider-side argument rejection and clean exit.
 It does not qualify the native App, a released execution-runtime binding, screenshots,
-or the complete fifteen-family release matrix.
+or the complete sixteen-family release matrix.
 
 `Sunder.Core.TestSupport` supplies manual time, bounded eventual assertions,
 observable gates and files, loopback streaming HTTP, captured child-process
