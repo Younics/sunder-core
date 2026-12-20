@@ -338,8 +338,9 @@ test("strict App packaging retains signing notarization mounted-DMG inspection a
   const version = /Include="Velopack" Version="([^"]+)"/u.exec(central)[1];
   const versions = JSON.parse(spawnSync("python3", ["-B", "scripts/ci/metadata.py", "toolchains", "--packaging"], { cwd: root, encoding: "utf8" }).stdout);
   assert.equal(versions.velopack, version);
-  assert.match(await owned("scripts/release/install-velopack.ps1"), /vpk --version \$versions.velopack/u);
-  for (const script of [shell, powershell]) assert.equal(/dotnet tool install --global vpk --version ([\d.]+)/u.exec(script)?.[1], version);
+  assert.match(await owned("scripts/release/install-velopack.ps1"), /vpk --version \$versions.velopack --allow-roll-forward/u);
+  assert.doesNotMatch(await owned(".github/actions/setup/action.yml"), /dotnet-version:|DOTNET_ROLL_FORWARD/u);
+  for (const script of [shell, powershell]) assert.equal(/dotnet tool install --global vpk --version ([\d.]+) --allow-roll-forward/u.exec(script)?.[1], version);
   assert.match(shell, /strict_delta_packages[\s\S]+history-dependent delta/u);
   assert.match(powershell, /strictDeltaPackages[\s\S]+history-dependent delta/u);
 });

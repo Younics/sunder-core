@@ -351,7 +351,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node: ${{ matrix.task == 'official' && 'true' || 'false' }}
-          packaging: ${{ matrix.task == 'packaging' && 'true' || 'false' }}
       - name: Install Linux packaging prerequisites
         if: matrix.task == 'packaging' && runner.os == 'Linux'
         run: |
@@ -640,7 +639,6 @@ jobs:
         if: steps.retained.outputs.reuse != 'true'
         with:
           node: 'false'
-          packaging: 'true'
       - name: Verify evaluated App version
         if: steps.retained.outputs.reuse != 'true'
         shell: bash
@@ -767,7 +765,6 @@ jobs:
         if: matrix.action == 'build'
         with:
           node: 'false'
-          packaging: ${{ matrix.component == 'app' && 'true' || 'false' }}
       - name: Install the App feed tool
         if: matrix.action == 'build' && matrix.component == 'app'
         shell: pwsh

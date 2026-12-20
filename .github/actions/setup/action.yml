@@ -10,9 +10,6 @@ inputs:
   node:
     description: Install Node and the pinned npm CLI.
     default: 'true'
-  packaging:
-    description: Also install the SDKs needed by release tools.
-    default: 'false'
 runs:
   using: composite
   steps:
@@ -20,21 +17,11 @@ runs:
       shell: bash
       env:
         CORE_ROOT: ${{ inputs.root }}
-        PACKAGING: ${{ inputs.packaging }}
-      run: |
-        args=()
-        [[ "$PACKAGING" != true ]] || args+=(--packaging)
-        python3 -B "$CORE_ROOT/scripts/ci/metadata.py" toolchains "${args[@]}"
+      run: python3 -B "$CORE_ROOT/scripts/ci/metadata.py" toolchains
     - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
       if: inputs.dotnet == 'true'
       with:
         global-json-file: ${{ inputs.root }}/global.json
-    - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
-      if: inputs.packaging == 'true'
-      with:
-        dotnet-version: |
-          ${{ steps.versions.outputs.velopack_sdk }}
-          ${{ steps.versions.outputs.signing_sdk }}
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       if: inputs.node == 'true'
       with:

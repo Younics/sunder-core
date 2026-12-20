@@ -61,7 +61,7 @@ Routine source, package-version and toolchain changes do not require workflow ed
 | Project files and public package inventory | Package identities, independent versions and dependency constraints |
 | `eng/toolchains.json`, `global.json` | Development .NET/Node/npm versions; the setup action reads these inputs |
 | `eng/ci/platforms.json` | Native RIDs, runner labels, signing runner exceptions and packaging-smoke platforms |
-| `Directory.Packages.props`, `eng/release/tooling.json` | Velopack version and release-tool SDK/signing-client pins |
+| `Directory.Packages.props`, `eng/release/tooling.json` | Velopack version and Windows signing client version and checksum |
 | `eng/test-oracles/ci-scenarios.json`, `template-smoke.json` | Required test scenarios and generated-template variants |
 | `eng/test-oracles/core-test-policy.json` | Release-to-component coverage, package consumers, test/lane ownership, native shards and expected skips |
 

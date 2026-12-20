@@ -208,6 +208,11 @@ class CiMetadataTests(unittest.TestCase):
             central.write_text('<Project><ItemGroup><PackageVersion Include="Velopack" Version="2.3.4" /></ItemGroup></Project>')
             result = metadata.toolchains(root, packaging=True)
             self.assertEqual(("11.0.100", "26.1.0", "12.0.0", "2.3.4"), tuple(result[key] for key in ("dotnet", "node", "npm", "velopack")))
+            tooling = json.loads((root / "eng/release/tooling.json").read_text())
+            self.assertEqual(tooling["windowsSigningClient"]["version"], result["signing_client"])
+            tooling["windowsSigningClient"]["sha256"] = "truncated"
+            (root / "eng/release/tooling.json").write_text(json.dumps(tooling))
+            with self.assertRaisesRegex(ValueError, "signing client"): metadata.toolchains(root, packaging=True)
             (root / "eng/release/tooling.json").write_text("broken App packaging metadata")
             central.write_text("broken packaging dependency metadata")
             self.assertEqual(dict(dotnet="11.0.100", node="26.1.0", npm="12.0.0"), metadata.toolchains(root))
