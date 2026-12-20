@@ -6,62 +6,10 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { currentRid } from "../src/model";
 import { emptyLock, fixtureSource, installFixtureSdk } from "./service-fixtures";
-import { interruptWatchCli, startWatchCli } from "./watch-process";
+import { watch } from "./watch-process";
 
-const cli = resolve(__dirname, "../../dist/cli.js");
 const nodeModules = resolve(__dirname, "../../../../node_modules");
-const delay = async (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 const text = async (path: string): Promise<string> => readFile(path, "utf8").catch(() => "");
-
-function watch(root: string, progress = false) {
-  const child = startWatchCli(cli, root, { ...process.env, SUNDER_BUILDER_WATCH_PROGRESS: progress ? "1" : "0" });
-  let output = "";
-  let standardOutput = "";
-  child.stdout.on("data", data => { output += data; standardOutput += data; });
-  child.stderr.on("data", data => { output += data; });
-  const exited = new Promise<number | null>(done => child.once("exit", done));
-  const count = () => [...output.matchAll(/Sunder dev package:/gu)].length;
-  const webCount = () => [...output.matchAll(/WATCH_WEB_BUILD/gu)].length;
-  const states = () => standardOutput.split(/\r?\n/u).slice(0, -1).filter(line => line.startsWith("sunder.package.watch:"))
-    .map(line => JSON.parse(line.slice("sunder.package.watch:".length)) as { schemaVersion: number; state: string });
-  const wait = async (condition: () => Promise<boolean> | boolean, label: string): Promise<void> => {
-    const end = Date.now() + 90_000;
-    while (!await condition()) {
-      if (child.exitCode !== null || child.signalCode !== null || Date.now() > end) throw new Error(`${label}\n${output}`);
-      await delay(20);
-    }
-  };
-  return {
-    child, count, webCount, wait, states, output: () => output,
-    async edit(change: () => Promise<void>): Promise<void> {
-      const next = count() + 1;
-      await change();
-      await wait(() => count() >= next, "watch publication");
-    },
-    async failed(change: () => Promise<void>): Promise<void> {
-      const start = output.length;
-      const before = count();
-      await change();
-      await wait(() => /(?:error|Error|ERROR|failed|rpc-authoring\.)/u.test(output.slice(start)), "watch build failure");
-      assert.equal(count(), before, output);
-      assert.equal(child.exitCode, null, output);
-    },
-    async close(): Promise<void> {
-      interruptWatchCli(child);
-      const timeout = setTimeout(() => child.kill("SIGKILL"), 90_000);
-      try {
-        assert.equal(await exited, 0, output);
-        assert.deepEqual((await readdir(resolve(root, "dist"))).filter(name => /(?:\.stage-|\.sunder-output\.lock)/u.test(name)), [],
-          "Graceful shutdown must release private staging and output locks.");
-      }
-      finally { clearTimeout(timeout); }
-    },
-    async kill(): Promise<void> {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await exited;
-    },
-  };
-}
 
 async function snapshot(root: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};

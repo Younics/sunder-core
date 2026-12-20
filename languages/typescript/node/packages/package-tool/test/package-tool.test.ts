@@ -7,7 +7,7 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { installFixtureSdk } from "./service-fixtures";
-import { interruptWatchCli, startWatchCli } from "./watch-process";
+import { watch } from "./watch-process";
 import { inflateRawSync } from "node:zlib";
 import { canonicalizeDescriptor, parseRpcContractDescriptor, type JsonValue } from "@younics/sunder-sdk";
 import { currentRid, SUPPORTED_RIDS, SUPPORTED_WORKER_CAPABILITIES } from "../src/model";
@@ -602,7 +602,7 @@ test("Rolldown attribution resolves from Vite's nested dependency context", asyn
     await writeFile(nestedRolldown, '{"name":"rolldown","version":"1.2.1"}\n', "utf8");
     await writeFile(ambientRolldown, '{"name":"rolldown","version":"9.9.9"}\n', "utf8");
 
-    assert.equal(resolveRolldownPackageJsonFromVite(vitePackageJson), await realpath(nestedRolldown));
+    assert.equal(await realpath(resolveRolldownPackageJsonFromVite(vitePackageJson)), await realpath(nestedRolldown));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2373,18 +2373,13 @@ test("live suspended lock owners are retained and two dead-owner reclaimers seri
 
 test("watch recreates immutable build context and App watcher after structural config changes", async () => {
   const root = await createFixture();
-  let child: ChildProcessWithoutNullStreams | undefined;
-  let output = "";
+  let watching: ReturnType<typeof watch> | undefined;
   try {
     await addWebApp(root);
-    const cli = resolve(__dirname, "..", "..", "dist", "cli.js");
-    const watchProcess = startWatchCli(cli, root);
-    child = watchProcess;
-    watchProcess.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-    watchProcess.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+    watching = watch(root);
     const devRoot = resolve(root, "dist", "sunder-dev");
     const bundlePath = resolve(devRoot, "payload", "runtime", "shared", "bin", "worker.cjs");
-    await waitUntil(async () => await exists(bundlePath), "initial watch output", () => output);
+    await watching.wait(() => exists(bundlePath), "initial watch output");
 
     await mkdir(resolve(root, "app-next"), { recursive: true });
     await writeFile(resolve(root, "app-next", "index.html"), "<!doctype html><html><body>APP_WATCH_V2</body></html>\n", "utf8");
@@ -2406,19 +2401,17 @@ test("watch recreates immutable build context and App watcher after structural c
     };
     await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
     const appOutput = resolve(devRoot, "payload", "app", currentRid(), "index.html");
-    await waitUntil(async () => (await readTextIfPresent(bundlePath)).includes("STRUCTURAL_WATCH_V2")
-      && (await readTextIfPresent(appOutput)).includes("APP_WATCH_V2"), "structural watch rebuild", () => output);
+    await watching.wait(async () => (await readTextIfPresent(bundlePath)).includes("STRUCTURAL_WATCH_V2")
+      && (await readTextIfPresent(appOutput)).includes("APP_WATCH_V2"), "structural watch rebuild");
     const index = JSON.parse(await readFile(resolve(devRoot, "manifest", "content-index.json"), "utf8")) as { readonly files: readonly { readonly path: string }[] };
     assert.ok(index.files.some((item) => item.path.endsWith("contracts/renamed.rpc.json")));
     assert.equal(index.files.some((item) => item.path.endsWith("contracts/example.rpc.json")), false);
 
     await writeFile(resolve(root, "app-next", "index.html"), "<!doctype html><html><body>APP_WATCH_V3</body></html>\n", "utf8");
-    await waitUntil(async () => (await readTextIfPresent(appOutput)).includes("APP_WATCH_V3"), "recreated App watcher", () => output);
-    interruptWatchCli(watchProcess);
-    assert.equal(await waitForExit(watchProcess), 0, output);
-    child = undefined;
+    await watching.wait(async () => (await readTextIfPresent(appOutput)).includes("APP_WATCH_V3"), "recreated App watcher");
+    await watching.close();
   } finally {
-    child?.kill("SIGKILL");
+    await watching?.kill();
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -12,7 +12,7 @@ import { buildDevPackage, buildWebTarget, bundleProduction, prepareProject } fro
 import { readProjectDescriptorFile } from "../src/descriptor-files";
 import { assertPendingAfterTurn, startOutputLockContender } from "./observable-barriers";
 import { emptyLock, installFixtureSdk } from "./service-fixtures";
-import { interruptWatchCli, startWatchCli } from "./watch-process";
+import { watch } from "./watch-process";
 
 const cli=resolve(__dirname,"../../dist/cli.js");const exec=promisify(execFile);
 const generated=(root:string)=>resolve(root,".sunder/generated/rpc");
@@ -108,10 +108,18 @@ test("Vite and generated output share one fenced source snapshot; waiting genera
  await writeFile(release,"release");await assert.rejects(building,/changed/);building=undefined;await generating;generating=undefined;assert.deepEqual(await snapshot(initial!),before);assert.match(await readFile(resolve(generated(root),"owned/first.ts"),"utf8"),/CONTRACT_VERSION = "1.0.1"/);
  }finally{await writeFile(release,"release").catch(()=>{});await building?.catch(()=>{});await generating?.catch(()=>{});await rm(root,{recursive:true,force:true});}
 });
-test("watch treats service identity and package versions as structural inputs",async()=>{
- const root=await project(["first"]);let child:ChildProcessWithoutNullStreams|undefined;let output="";
-  try{child=startWatchCli(cli,root);child.stdout.on("data",data=>output+=data);child.stderr.on("data",data=>output+=data);const bundle=resolve(root,"dist/sunder-dev/payload/runtime/shared/bin/worker.cjs");
- await wait(()=>exists(bundle),()=>output);await config(root,value=>{value.version="1.0.1";});await wait(async()=>/CONTRACT_VERSION = "1.0.1"/.test(await readFile(resolve(generated(root),"owned/first.ts"),"utf8").catch(()=>"")),()=>output);
-  interruptWatchCli(child);assert.equal(await close(child),0,output);child=undefined;
- }finally{child?.kill("SIGKILL");await rm(root,{recursive:true,force:true});}
+test("watch treats service identity and package versions as structural inputs", async () => {
+  const root = await project(["first"]);
+  const watching = watch(root);
+  try {
+    const bundle = resolve(root, "dist/sunder-dev/payload/runtime/shared/bin/worker.cjs");
+    await watching.wait(() => watching.count() > 0, "initial watch output");
+    assert.ok(await exists(bundle));
+    await watching.edit(() => config(root, value => { value.version = "1.0.1"; }));
+    assert.match(await readFile(resolve(generated(root), "owned/first.ts"), "utf8"), /CONTRACT_VERSION = "1\.0\.1"/);
+    await watching.close();
+  } finally {
+    await watching.kill();
+    await rm(root, { recursive: true, force: true });
+  }
 });

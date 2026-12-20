@@ -31,6 +31,7 @@ export async function captureOwnedRuntimeInputs(
   const inputs = new Map<string, { bytes: Buffer; real: string; loader: Loader }>();
   const configs = new Map<string, Buffer | undefined>();
   const edges = new Map<string, OnResolveResult>();
+  const redirectedEdges = new Set<string>();
   const builtin = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
   let totalBytes = 0;
   let configBytes = 0;
@@ -85,7 +86,7 @@ export async function captureOwnedRuntimeInputs(
   const generatedImportAlias = async (args: OnResolveArgs, capture: boolean): Promise<OnResolveResult | undefined> => {
     if (args.path.startsWith(".") || isAbsolute(args.path) || args.path.startsWith("node:") || args.path === "#" || args.path.startsWith("#/")) return undefined;
     if (capture) await configParents(resolve(args.resolveDir, "__rpc_import_scope__"));
-    let directory = resolve(args.resolveDir);
+    let directory = canonicalPath(resolve(args.resolveDir));
     while (basename(directory) !== "node_modules") {
       const bytes = configs.get(resolve(directory, "package.json"));
       if (bytes !== undefined) {
@@ -136,9 +137,10 @@ export async function captureOwnedRuntimeInputs(
           // Forwarding every import through build.resolve creates a new resolver
           // with uncached directory reads for each edge. Verification instead
           // compares the complete native graph below, while onLoad serves only
-          // captured bytes. Indirect entries into generated roots still need the
-          // overlay redirect, including when stale physical output exists.
-          if (mode === "verify" && !virtual && edges.get(identity)?.namespace !== "sunder-owned-rpc") return undefined;
+          // captured bytes. Reapply redirects for generated modules and for
+          // native paths that capture expanded (e.g. Windows short names), so
+          // onLoad and the graph see the same file identity on both scans.
+          if (mode === "verify" && !virtual && !redirectedEdges.has(identity)) return undefined;
           let resolved = virtual ?? await build.resolve(args.path, { importer: args.namespace === "sunder-owned-rpc" ? resolve(args.resolveDir, basename(args.importer)) : args.importer, namespace: args.namespace === "sunder-owned-rpc" ? "file" : args.namespace,
             resolveDir: args.resolveDir, kind: args.kind, pluginData: bypass });
           if (resolved.errors?.length) return resolved;
@@ -152,11 +154,13 @@ export async function captureOwnedRuntimeInputs(
             suffix: resolved.suffix ?? "", sideEffects: resolved.sideEffects ?? true };
           if (edge.external && !builtin.has(edge.path!)) throw new Error(`rpc-authoring.unsupported-source: Unbundled non-builtin runtime import '${args.path}'.`);
           if (edges.size >= 8192 && !edges.has(identity)) throw new Error("rpc-authoring.source-limit-exceeded: Runtime graph exceeds 8192 import edges.");
-          if (mode === "capture") edges.set(identity, edge);
-          else if (JSON.stringify(edges.get(identity)) !== JSON.stringify(edge)) throw new Error(`rpc-authoring.unsupported-source: RPC runtime resolution input set changed; retry generation (${identity}).`);
           if (mode === "capture") {
+            edges.set(identity, edge);
+            if (edge.namespace === "sunder-owned-rpc" || edge.path !== resolved.path) redirectedEdges.add(identity);
             if (args.importer && args.namespace !== "sunder-owned-rpc") await configParents(args.importer);
             if (!edge.external && edge.namespace === "file") await configParents(edge.path!);
+          } else if (JSON.stringify(edges.get(identity)) !== JSON.stringify(edge)) {
+            throw new Error(`rpc-authoring.unsupported-source: RPC runtime resolution input set changed; retry generation (${identity}).`);
           }
           return edge;
         });
