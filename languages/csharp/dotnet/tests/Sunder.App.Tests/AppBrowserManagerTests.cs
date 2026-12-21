@@ -11,6 +11,31 @@ namespace Sunder.App.Tests;
 public sealed class AppBrowserManagerTests
 {
     [Fact]
+    public Task ChildNavigationChecksPolicyWithoutChangingAnInFlightParent() => RunAsync(async () =>
+    {
+        var ui = new InlineDispatcher();
+        var browser = new Browser();
+        var publication = new AppPackageGenerationPublication();
+        publication.Publish();
+        await using var manager = new AppBrowserManager(ui, _ => browser);
+        await using var service = new AppNativeBrowserService(manager, ui, publication);
+        await using var tab = await service.CreateTabAsync();
+        var parent = new Uri("https://example.invalid/");
+        Assert.True(browser.CheckPolicy(parent));
+        browser.StartDocument();
+        var revision = tab.DocumentRevision;
+        Assert.False(browser.CheckPolicy(new Uri("file:///private.txt")));
+        Assert.False(browser.CheckPolicy(new Uri("https://user@example.invalid/")));
+        Assert.True(browser.CheckPolicy(new Uri("https://other.invalid/")));
+        Assert.Equal(revision, tab.DocumentRevision);
+        Assert.True(tab.IsNavigating);
+        Assert.Null(tab.Address);
+        browser.CompleteNavigation(parent);
+        Assert.Equal(parent, tab.Address);
+        Assert.False(tab.IsNavigating);
+    });
+
+    [Fact]
     public Task NativeTabDrainsAnAcceptedHistoryCheckBeforeReleasingTheView() => RunAsync(async () =>
     {
         var ui = new InlineDispatcher();
@@ -21,7 +46,10 @@ public sealed class AppBrowserManagerTests
         await using var manager = new AppBrowserManager(ui, _ => browser);
         await using var service = new AppNativeBrowserService(manager, ui, publication);
         var tab = await service.CreateTabAsync();
-        browser.FinishNavigation(new Uri("https://example.invalid/"));
+        var address = new Uri("https://example.invalid/");
+        Assert.True(browser.CheckPolicy(address));
+        browser.StartDocument();
+        browser.CompleteNavigation(address);
         var history = tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward);
         Task retirement;
         try
@@ -360,11 +388,16 @@ public sealed class AppBrowserManagerTests
         public void Dispose() => Closed = true;
         public void Navigate(Uri uri) => OnNavigate?.Invoke();
         public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => History;
-        internal void FinishNavigation(Uri uri)
+        private Action? _documentStarted;
+        public void ConfigureNativeTab(Action documentStarted) => _documentStarted = documentStarted;
+        internal void StartDocument() => _documentStarted!.Invoke();
+        internal bool CheckPolicy(Uri uri)
         {
-            NavigationStarting?.Invoke(this, new(uri));
-            NavigationCompleted?.Invoke(this, new(uri, true));
+            var args = new AppWebNavigationStartingEventArgs(uri);
+            NavigationStarting?.Invoke(this, args);
+            return !args.Cancel;
         }
+        internal void CompleteNavigation(Uri uri) => NavigationCompleted?.Invoke(this, new(uri, true));
         public void Stop() { }
         public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>("true");
         public event EventHandler<AppWebNavigationStartingEventArgs>? NavigationStarting;

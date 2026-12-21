@@ -33,7 +33,10 @@ internal interface IAppWebView : IDisposable
         => InvokeScriptAsync($"JSON.stringify(({expression}))");
     Task SetUserInputEnabledAsync(bool enabled)
         => throw new NotSupportedException("This native browser backend does not support input ownership.");
-    void DisableWebMessages() { }
+    // NavigationStarting checks policy for every frame. Only an accepted main
+    // document load invalidates an external tab's automation approval.
+    void ConfigureNativeTab(Action documentStarted)
+        => throw new NotSupportedException("This browser cannot track native tab documents.");
     void RestrictToSnapshot(int loopbackPort) { }
     // Null requests one whole frame. Explicit bounds (including a full-size
     // rectangle) require stable coordinates for cropping or shell composition.
@@ -129,6 +132,9 @@ internal sealed class AppNativeWebView : IAppWebView
     private bool _retiringDocument;
     private bool _failed;
     private MacOsWebViewInputShield? _inputShield;
+    private Action? _documentStarted;
+    private nint _navigationProxy;
+    private nint _gtkTab;
 
     public AppNativeWebView(string userDataDirectory, IUiDispatcher? uiDispatcher = null)
     {
@@ -226,7 +232,11 @@ internal sealed class AppNativeWebView : IAppWebView
 
     public void Stop() => _webView.Stop();
 
-    public void DisableWebMessages() => _webView.WebMessageReceived -= OnWebMessageReceived;
+    public void ConfigureNativeTab(Action documentStarted)
+    {
+        _documentStarted = documentStarted;
+        _webView.WebMessageReceived -= OnWebMessageReceived;
+    }
 
     public Task<byte[]> CaptureAsync(Rect? bounds, int maximumEdge, CancellationToken token)
         => _uiDispatcher.InvokeAsync(async () =>
@@ -402,11 +412,26 @@ internal sealed class AppNativeWebView : IAppWebView
         Interlocked.Increment(ref _adapterGeneration);
         var handle = args.TryGetPlatformHandle();
         _nativeOwnership ??= _webView.BeginReparenting(yieldOnLayoutBeforeExiting: false);
+        if (_documentStarted is not null)
+        {
+            if (OperatingSystem.IsMacOS() && handle is IAppleWKWebViewPlatformHandle apple)
+                _navigationProxy = MacOsWebViewNavigation.TrackFrames(apple.WKWebView);
+            else if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle gtk)
+            {
+                _gtkTab = gtk.WebKitWebView;
+                GtkWebViewNavigation.TrackDocument(_gtkTab, OnGtkDocumentStarted);
+            }
+        }
         if (Volatile.Read(ref _disposed) == 0) _viewport.SetPlatformHandle(handle);
     }
 
     private void OnAdapterDestroyed(object? sender, WebViewAdapterEventArgs args)
-    { Interlocked.Increment(ref _adapterGeneration); _viewport.SetPlatformHandle(null); }
+    {
+        Interlocked.Increment(ref _adapterGeneration);
+        _navigationProxy = 0;
+        _gtkTab = 0;
+        _viewport.SetPlatformHandle(null);
+    }
 
     private void OnNativeDetached(object? sender, VisualTreeAttachmentEventArgs args)
         => Interlocked.Increment(ref _adapterGeneration);
@@ -458,7 +483,14 @@ internal sealed class AppNativeWebView : IAppWebView
         var translated = new AppWebNavigationStartingEventArgs(args.Request);
         NavigationStarting?.Invoke(this, translated);
         args.Cancel = translated.Cancel;
+        if (!args.Cancel && OperatingSystem.IsMacOS() && !MacOsWebViewNavigation.IsSubframe(_navigationProxy))
+            _documentStarted?.Invoke();
     }
+
+    private void OnGtkDocumentStarted(nint view) => _ = _uiDispatcher.InvokeAsync(() =>
+    {
+        if (_gtkTab == view && Volatile.Read(ref _disposed) == 0) _documentStarted?.Invoke();
+    });
 
     private void OnNavigationCompleted(object? sender, WebViewNavigationCompletedEventArgs args)
     {

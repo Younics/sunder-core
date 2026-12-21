@@ -32,7 +32,8 @@ internal sealed class WindowsBrowserView : IAppWebView
     private CoreWebView2Controller? _controller;
     private nint _child;
     private bool _inputEnabled = true;
-    private bool _allowWebMessages = true;
+    private Action? _documentStarted;
+    private bool AllowWebMessages => _documentStarted is null;
     private Uri? _requestedUri;
     private bool _disposed, _idle = true, _internalNavigation, _failed;
     private long _presentationEpoch;
@@ -77,7 +78,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         {
             controller.CoreWebView2.Resume();
             controller.CoreWebView2.Settings.IsScriptEnabled = true;
-            controller.CoreWebView2.Settings.IsWebMessageEnabled = _allowWebMessages;
+            controller.CoreWebView2.Settings.IsWebMessageEnabled = AllowWebMessages;
             controller.CoreWebView2.IsMuted = false;
             controller.CoreWebView2.Navigate(uri.AbsoluteUri);
         }
@@ -112,12 +113,12 @@ internal sealed class WindowsBrowserView : IAppWebView
         }
     }
 
-    public void DisableWebMessages() => _allowWebMessages = false;
+    public void ConfigureNativeTab(Action documentStarted) => _documentStarted = documentStarted;
 
     public void RestrictToSnapshot(int loopbackPort)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_creation is not null || _snapshotEngine is not null || _allowWebMessages)
+        if (_creation is not null || _snapshotEngine is not null || AllowWebMessages)
             throw new InvalidOperationException("Only a fresh isolated tab can host a snapshot.");
         _snapshotEngine = new WindowsBrowserEngine(_ui, loopbackPort);
     }
@@ -216,6 +217,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         var translated = new AppWebNavigationStartingEventArgs(Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) ? uri : null);
         NavigationStarting?.Invoke(this, translated);
         args.Cancel = translated.Cancel || NavigationStarting is null;
+        if (!args.Cancel) _documentStarted?.Invoke();
     }
 
     private void OnCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
@@ -241,7 +243,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         ObjectDisposedException.ThrowIf(_disposed || _idle || _failed, this);
         if (_controller is null) throw new InvalidOperationException("The browser document is not ready.");
         // Only trusted package documents receive the transport binding.
-        var source = _allowWebMessages ? "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script : script;
+        var source = AllowWebMessages ? "window.invokeCSharpAction ??= body => chrome.webview.postMessage(body);\n" + script : script;
         return await TrackAsync(WindowsBrowserScript.ExecuteAsync(_controller.CoreWebView2, source));
     });
 
@@ -562,7 +564,7 @@ internal sealed class WindowsBrowserView : IAppWebView
             NativeParent = parent;
             // A package can attach a new tab before it supplies local content.
             // Select the environment only once its network policy is final.
-            if (owner._allowWebMessages || owner._requestedUri is not null) owner._creation ??= owner.CreateAsync();
+            if (owner.AllowWebMessages || owner._requestedUri is not null) owner._creation ??= owner.CreateAsync();
             return new PlatformHandle(owner._child, "HWND");
         }
         protected override void DestroyNativeControlCore(IPlatformHandle control)

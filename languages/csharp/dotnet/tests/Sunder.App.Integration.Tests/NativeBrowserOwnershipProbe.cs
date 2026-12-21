@@ -171,7 +171,7 @@ internal static class NativeBrowserOwnershipProbe
                 catch (InvalidOperationException) { }
             }
             finally { settle.TrySetResult(); }
-            await tab.AutomateAsync(async (owner, _) =>
+            await tab.AutomateAsync(async (owner, token) =>
             {
                 var next = server.GetRouteUri("/next");
                 await owner.NavigateAsync(next);
@@ -186,6 +186,32 @@ internal static class NativeBrowserOwnershipProbe
                 Require(await owner.NavigateHistoryAsync(tab.DocumentRevision, AppNativeBrowserHistoryActionV1.Reload)
                         && tab.Address == next, "Native reload did not settle on this tab's document.");
                 Stage("reloaded");
+                var parent = new Uri(Environment.GetEnvironmentVariable("SUNDER_TEST_FRAME_SITE")!);
+                await owner.NavigateAsync(parent);
+                var approved = tab.DocumentRevision;
+                await owner.EvaluateAsync(approved, """
+                    (() => {
+                        const frame = document.createElement('iframe');
+                        frame.src = '/child';
+                        document.body.append(frame);
+                        return true;
+                    })()
+                    """);
+                while (await owner.EvaluateAsync(approved, "document.querySelector('iframe').contentDocument?.title === 'Child'") != "true")
+                    await Task.Delay(25, token);
+                Require(tab.Address == parent && !tab.IsNavigating && tab.DocumentRevision == approved
+                    && (await owner.CaptureAsync(approved, 160)).Length > 0, "An iframe invalidated its approved parent.");
+                Stage("captured after child navigation");
+                // The very same URL in the main frame must invalidate approval.
+                var child = new Uri(parent, "/child");
+                await owner.NavigateAsync(child);
+                Require(tab.Address == child && tab.DocumentRevision > approved, "A top-level load retained the previous approval.");
+                try
+                {
+                    await owner.EvaluateAsync(approved, "document.title");
+                    throw new Exception("An approval survived a top-level document change.");
+                }
+                catch (InvalidOperationException) { }
                 return true;
             }, deadline.Token);
             await using var local = await browser.CreateTabAsync(deadline.Token);
