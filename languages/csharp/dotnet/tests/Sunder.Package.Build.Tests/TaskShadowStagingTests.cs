@@ -863,8 +863,7 @@ public sealed partial class TaskShadowStagingTests
         var dependency = Path.Combine(fixture, "Sunder.Package.Format/Sunder.Package.Format.csproj");
         var lockPath = Path.Combine(fixture, "Sunder.Package.Build/obj/.sunder-package-build-task-source.lock");
         var sourceLock = Path.Combine(root, "languages/csharp/dotnet/packages/Sunder.Package.Build/build/Sunder.Package.Build.SourceLock.targets");
-        var document = XDocument.Load(dependency);
-        document.Root!.Add(XElement.Parse($$"""
+        var probe = XElement.Parse($$"""
             <UsingTask TaskName="ProbeOwnerOutputLease" TaskFactory="RoslynCodeTaskFactory"
                        AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
               <Task><Code Type="Fragment" Language="cs"><![CDATA[
@@ -872,16 +871,34 @@ public sealed partial class TaskShadowStagingTests
                     System.IO.FileAccess.ReadWrite, System.IO.FileShare.None)) { }
               ]]></Code></Task>
             </UsingTask>
-            """));
+            """);
+        var document = XDocument.Load(dependency);
+        document.Root!.Add(probe);
         document.Root.Add(XElement.Parse("""
             <Target Name="ProbeOwnerLeaseWhileResolvingReferences" BeforeTargets="CoreCompile">
               <ProbeOwnerOutputLease />
             </Target>
             """));
+        document.Root.Add(XElement.Parse("""
+            <ItemGroup><None Update="shared.txt" CopyToOutputDirectory="Always" /></ItemGroup>
+            """));
+        await File.WriteAllTextAsync(Path.Combine(fixture, "Sunder.Package.Format/shared.txt"), "shared content");
         document.Save(dependency);
+        // Even a cached child target requires scheduling its project request. Probe
+        // the requesting owner, where the copy traversal starts on every build.
+        var producer = XDocument.Load(owner);
+        producer.Root!.Add(probe);
+        producer.Root.Add(XElement.Parse("""
+            <Target Name="ProbeOwnerLeaseWhileCollectingContent" BeforeTargets="GetCopyToOutputDirectoryItems">
+              <ProbeOwnerOutputLease />
+            </Target>
+            """));
+        producer.Save(owner);
         AssertSuccess(await RunDotnetAsync(fixture, "restore", owner, "--nologo"));
-        AssertSuccess(await RunMsbuildAsync(owner, fixture, "Build", "-m:2", "-p:BuildProjectReferences=true",
+        AssertSuccess(await RunMsbuildAsync(owner, fixture, "Build;Rebuild", "-m:2", "-p:BuildProjectReferences=true",
             "-p:GeneratePackageOnBuild=false", $"-p:SunderPackageBuildSourceLockTargetsPath={sourceLock}"));
+        var copied = Path.Combine(fixture, "Sunder.Package.Build/bin/Debug/net11.0/shared.txt");
+        Assert.Equal("shared content", await File.ReadAllTextAsync(copied));
     }
 
     [Theory]

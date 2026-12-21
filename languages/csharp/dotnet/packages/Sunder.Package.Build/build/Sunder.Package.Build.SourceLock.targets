@@ -176,6 +176,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(SunderPackageBuildTaskSourceLockOwner)' == 'true' and '$(SunderPackageBuildTaskSourceLockAlreadyHeld)' != 'true'">
+    <_SunderPackageBuildTaskInnerProperties>SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath)</_SunderPackageBuildTaskInnerProperties>
     <BuildDependsOn>_BuildSunderPackageBuildTaskUnderSourceLock</BuildDependsOn>
     <CleanDependsOn>_CleanSunderPackageBuildTaskUnderSourceLock</CleanDependsOn>
     <PackDependsOn>_PackSunderPackageBuildTaskUnderSourceLock</PackDependsOn>
@@ -204,17 +205,19 @@
            Text="Sunder.Package.Build task source-lock ownership requires a single TargetFramework; TargetFrameworks is not supported." />
   </Target>
 
+  <!-- ResolveReferences alone leaves transitive content discovery until after
+       compilation. Even a cached child result can queue behind unrelated work on
+       another node. Collect those inputs in the same inner project before taking
+       the lease; compilation and output copying still happen under the lease. -->
+  <Target Name="_ResolveSunderPackageBuildTaskInputs"
+          DependsOnTargets="ResolveReferences;GetCopyToOutputDirectoryItems" />
+
   <Target Name="_BuildSunderPackageBuildTaskUnderSourceLock"
           Condition="'$(SunderPackageBuildTaskSourceLockOwner)' == 'true' and '$(SunderPackageBuildTaskSourceLockAlreadyHeld)' != 'true'">
-    <!-- Resolve shared dependencies before taking the output lease. In a broad
-         parallel graph their node can be busy with consumers waiting for another
-         owner configuration. Cache reference resolution in the SAME inner state
-         used below, so no dependency request is made while that lease is held.
-         This target performs no owner compilation or output copying. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)"
-             Targets="ResolveReferences"
+             Targets="_ResolveSunderPackageBuildTaskInputs"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath)" />
+             Properties="$(_SunderPackageBuildTaskInnerProperties)" />
     <_SunderManagePackageBuildTaskSourceLock Action="Acquire"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
                                              Context="owner-build $(MSBuildProjectFullPath)"
@@ -224,7 +227,7 @@
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_BuildSunderPackageBuildTaskWithoutSourceLock"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath)">
+             Properties="$(_SunderPackageBuildTaskInnerProperties)">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPackageBuildTaskLockedBuildOutputs" />
     </MSBuild>
     <Error Condition="'@(_SunderPackageBuildTaskLockedBuildOutputs)' == ''"
@@ -239,7 +242,7 @@
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="Pack"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);NoBuild=true"
+             Properties="$(_SunderPackageBuildTaskInnerProperties);NoBuild=true"
              Condition="'$(_SunderPackageBuildTaskGeneratePackageOnBuild)' == 'true'" />
     <_SunderManagePackageBuildTaskSourceLock Action="Release"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
@@ -275,19 +278,23 @@
   <Target Name="_RebuildSunderPackageBuildTaskAfterCachedBuild"
           BeforeTargets="AfterRebuild"
           Condition="'$(SunderPackageBuildTaskSourceLockOwner)' == 'true' and '$(SunderPackageBuildTaskSourceLockAlreadyHeld)' != 'true' and '$(_SunderPackageBuildTaskRebuildAfterCachedBuild)' == 'true'">
+    <PropertyGroup>
+      <_SunderPackageBuildTaskRebuildProperties>$(_SunderPackageBuildTaskInnerProperties);_SunderPackageBuildTaskRebuildInvocationId=$([System.Guid]::NewGuid().ToString('N'))</_SunderPackageBuildTaskRebuildProperties>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)"
+             Targets="_ResolveSunderPackageBuildTaskInputs"
+             BuildInParallel="false"
+             Properties="$(_SunderPackageBuildTaskRebuildProperties)" />
     <_SunderManagePackageBuildTaskSourceLock Action="Acquire"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
                                              Context="owner-rebuild-cached $(MSBuildProjectFullPath)"
                                              AttemptSignalFile="$(_SunderPackageBuildTaskSourceLockAttemptSignalFile)">
       <Output TaskParameter="LeaseId" PropertyName="_SunderPackageBuildTaskOwnerRebuildSourceLockLeaseId" />
     </_SunderManagePackageBuildTaskSourceLock>
-    <PropertyGroup>
-      <_SunderPackageBuildTaskRebuildInvocationId>$([System.Guid]::NewGuid().ToString('N'))</_SunderPackageBuildTaskRebuildInvocationId>
-    </PropertyGroup>
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_BuildSunderPackageBuildTaskWithoutSourceLock"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);_SunderPackageBuildTaskRebuildInvocationId=$(_SunderPackageBuildTaskRebuildInvocationId)">
+             Properties="$(_SunderPackageBuildTaskRebuildProperties)">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPackageBuildTaskFreshRebuildOutputs" />
     </MSBuild>
     <Error Condition="'@(_SunderPackageBuildTaskFreshRebuildOutputs)' == ''"
@@ -301,7 +308,7 @@
       <TargetPathWithTargetPlatformMoniker Include="@(_SunderPackageBuildTaskFreshRebuildOutputs)" />
     </ItemGroup>
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Pack" BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);NoBuild=true;_SunderPackageBuildTaskRebuildInvocationId=$(_SunderPackageBuildTaskRebuildInvocationId)"
+             Properties="$(_SunderPackageBuildTaskRebuildProperties);NoBuild=true"
              Condition="'$(_SunderPackageBuildTaskGeneratePackageOnBuild)' == 'true'" />
     <_SunderManagePackageBuildTaskSourceLock Action="Release"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
@@ -314,6 +321,11 @@
 
   <Target Name="_PackSunderPackageBuildTaskUnderSourceLock"
           Condition="'$(SunderPackageBuildTaskSourceLockOwner)' == 'true' and '$(SunderPackageBuildTaskSourceLockAlreadyHeld)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)"
+             Targets="_ResolveSunderPackageBuildTaskInputs"
+             BuildInParallel="false"
+             Properties="$(_SunderPackageBuildTaskInnerProperties)"
+             Condition="'$(NoBuild)' != 'true' and '$(_SunderPackageBuildTaskGeneratePackageOnBuild)' != 'true'" />
     <_SunderManagePackageBuildTaskSourceLock Action="Acquire"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
                                              Context="owner-pack $(MSBuildProjectFullPath)"
@@ -323,7 +335,7 @@
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_PackSunderPackageBuildTaskWithoutSourceLock"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath)" />
+             Properties="$(_SunderPackageBuildTaskInnerProperties)" />
     <_SunderManagePackageBuildTaskSourceLock Action="Release"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
                                              Context="owner-pack $(MSBuildProjectFullPath)"
@@ -344,7 +356,7 @@
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_CleanSunderPackageBuildTaskWithoutSourceLock"
              BuildInParallel="false"
-             Properties="SunderPackageBuildTaskSourceLockAlreadyHeld=true;SunderPackageBuildTaskSourceLockPath=$(_SunderPackageBuildTaskSourceLockFullPath);BuildProjectReferences=false" />
+             Properties="$(_SunderPackageBuildTaskInnerProperties);BuildProjectReferences=false" />
     <_SunderManagePackageBuildTaskSourceLock Action="Release"
                                              LockPath="$(_SunderPackageBuildTaskSourceLockFullPath)"
                                              Context="owner-clean $(MSBuildProjectFullPath)"
