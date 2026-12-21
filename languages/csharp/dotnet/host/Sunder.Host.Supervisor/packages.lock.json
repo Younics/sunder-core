@@ -5,6 +5,9 @@
       "sunder.host.contracts": {
         "type": "Project"
       },
+      "sunder.host.processdisplay": {
+        "type": "Project"
+      },
       "sunder.package.projections": {
         "type": "Project",
         "dependencies": {

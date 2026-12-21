@@ -16,6 +16,7 @@ var deploymentDirectory = OperatingSystem.IsMacOS()
     ? Sunder.MacOsSupervisorBundle.PayloadDirectory(AppContext.BaseDirectory)
     : AppContext.BaseDirectory;
 HostDeploymentIdentityVerifier.Validate(deploymentDirectory, options.DeploymentIdentity);
+Sunder.MacOsProcessDisplay.Register("Sunder Supervisor");
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.Limits.MaxRequestBodySize = RuntimeRequestSizeLimits.DefaultMaxRequestBodyBytes);

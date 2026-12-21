@@ -8,6 +8,9 @@
         "resolved": "11.0.1",
         "contentHash": "+gV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP+PP/+xVdBi8uERH31u4nJk0lhKOh75yyA=="
       },
+      "sunder.host.processdisplay": {
+        "type": "Project"
+      },
       "sunder.package.format": {
         "type": "Project",
         "dependencies": {

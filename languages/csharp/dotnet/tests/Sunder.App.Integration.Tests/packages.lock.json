@@ -317,6 +317,9 @@
       "sunder.host.contracts": {
         "type": "Project"
       },
+      "sunder.host.processdisplay": {
+        "type": "Project"
+      },
       "sunder.package.format": {
         "type": "Project",
         "dependencies": {
@@ -355,6 +358,7 @@
       "sunder.runtime.host": {
         "type": "Project",
         "dependencies": {
+          "Sunder.Host.ProcessDisplay": "[1.0.0, )",
           "Sunder.Package.Format": "[1.0.0, )",
           "Sunder.Package.Hosting": "[1.0.0, )",
           "Sunder.Package.Projections": "[1.0.0, )",

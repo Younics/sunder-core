@@ -83,11 +83,19 @@ Durable Host and Runtime state are not stored with executable payloads and survi
 
 These launchers keep the Host independent from the App UI without registering login-start or machine-wide services.
 
-Process viewers can show **Sunder Supervisor** and **Sunder Runtime** or their
-executable names. For a package process, look for `Sunder Worker (<package ID>)`
-in the Runtime log. The startup entry records both the Worker PID and its separate
-containment guardian PID. Match the PID from the same activation when comparing
-CPU and memory across upgrades or restarts.
+In macOS Activity Monitor, search for **Sunder**. The desktop distribution uses
+the Sunder icon for **Sunder Supervisor** and **Sunder Runtime**. Each active
+package has two processes:
+
+- `Sunder Worker (<package ID>)` runs the package in its selected .NET or Node runtime.
+- `Sunder Guardian (<package ID>)` manages that Worker's lifetime and process group.
+
+These names use background Launch Services registration. If registration is
+unavailable, or a tool reads the executable directly, it can show
+`Sunder.Host.Supervisor`, `Sunder.Runtime.Host`, `dotnet` or `node`. The Runtime
+startup log records both PIDs for each package. Match PIDs from the same activation
+when comparing CPU and memory across upgrades or restarts. Process management and
+recovery use the executable and process birth identity, independent of these labels.
 
 ## State And Authentication
 

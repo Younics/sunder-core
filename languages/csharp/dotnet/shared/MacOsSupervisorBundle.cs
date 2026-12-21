@@ -19,9 +19,16 @@ internal static class MacOsSupervisorBundle
     public static string PayloadDirectory(string directory)
     {
         // launchd sees the native apphost; AppContext sees the managed entry point.
-        var folder = new DirectoryInfo(Path.GetFullPath(directory));
-        return folder.Name is "MacOS" or "Resources"
-            && folder.Parent is { Name: "Contents", Parent: { Name: Name, Parent: { } payload } }
-            ? payload.FullName : directory;
+        return ContainingBundle(new DirectoryInfo(directory))?.Parent?.FullName ?? directory;
     }
+
+    internal static string? RuntimeBundlePath(string assemblyPath)
+        => Path.GetDirectoryName(assemblyPath) is { } directory
+            && new DirectoryInfo(directory) is { Name: "RuntimeHost", Parent: { Name: "Resources" } resources }
+                ? ContainingBundle(resources)?.FullName : null;
+
+    private static DirectoryInfo? ContainingBundle(DirectoryInfo folder)
+        => folder.Name is "MacOS" or "Resources"
+           && folder.Parent is { Name: "Contents", Parent: { Name: Name } bundle }
+            ? bundle : null;
 }

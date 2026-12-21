@@ -28,6 +28,7 @@
     <Compile Include="..\AgentCurrentBaseline.cs" Link="AgentCurrentBaseline.cs" />
     <Compile Include="..\AgentCurrentInputs.cs" Link="AgentCurrentInputs.cs" />
     <Compile Include="..\Shared\Platform\SymbolicLinkFactAttribute.cs" Link="TestSupport\SymbolicLinkFactAttribute.cs" />
+    <Compile Include="..\Shared\Platform\MacOsProcessAssertions.cs" Link="TestSupport\MacOsProcessAssertions.cs" />
     <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="SyntheticExecutionRuntimeLauncher.cs" />
     <None Include="SyntheticExecutionRuntimeLauncher.cs" />

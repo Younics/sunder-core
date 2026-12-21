@@ -86,6 +86,13 @@ public sealed class HostSupervisorProcessIntegrationTests
                 timeout.Token);
             Assert.Equal(HostRuntimeDesiredState.Running, ready.DesiredState);
             Assert.NotNull(ready.RuntimeInstanceId);
+            if (OperatingSystem.IsMacOS())
+            {
+                MacOsProcessAssertions.BackgroundName(process.Id, "Sunder Supervisor");
+                var child = CapturedProcessRunner.Run("/usr/bin/pgrep", ["-P", $"{process.Id}"], null, TimeSpan.FromSeconds(5));
+                Assert.Equal(0, child.ExitCode);
+                MacOsProcessAssertions.BackgroundName(int.Parse(child.StandardOutput.Trim()), "Sunder Runtime");
+            }
 
             var workerConnection = await WaitForConnectionAsync(
                 workerConnectionPath,

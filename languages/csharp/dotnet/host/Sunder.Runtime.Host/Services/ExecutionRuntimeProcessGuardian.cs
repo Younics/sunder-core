@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -91,6 +92,7 @@ internal static class ExecutionRuntimeProcessGuardian
             {
                 startInfo.ArgumentList.Add(arguments[6 + index]);
             }
+            if (OperatingSystem.IsMacOS()) ConfigureMacOsDisplay(startInfo);
 
             payload = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             if (!payload.Start())
@@ -160,6 +162,66 @@ internal static class ExecutionRuntimeProcessGuardian
             lifetime.Cancel();
             await ObserveAsync(parentMonitor).ConfigureAwait(false);
             payload?.Dispose();
+        }
+    }
+
+    private static void ConfigureMacOsDisplay(ProcessStartInfo worker)
+    {
+        if (!worker.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol)
+            || protocol != SunderWorkerProtocol.Name
+            || !worker.Environment.TryGetValue("SUNDER_PACKAGE_ID", out var id)
+            || !PackageId.TryParse(id, out var packageId)) return;
+
+        MacOsProcessDisplay.Register($"Sunder Guardian ({packageId})");
+        // Only decorate the two verified launch recipes after authorization.
+        // Keep the installed executable, entry point and lease identity intact.
+        if (Path.GetFileName(worker.FileName) == "dotnet" && worker.ArgumentList is ["exec", var entryPoint])
+        {
+            var hook = typeof(MacOsProcessDisplay).Assembly.Location;
+            // ':' separates hooks on macOS. Never interpret part of a directory
+            // name as a second assembly or resolve one from the package.
+            if (Path.IsPathFullyQualified(hook) && !hook.Contains(Path.PathSeparator) && File.Exists(hook)
+                && SupportsDisplayHook(entryPoint))
+                worker.Environment[MacOsProcessDisplay.StartupHooks] = hook;
+        }
+        else if (Path.GetFileName(worker.FileName) == "node" && worker.ArgumentList.Count == 1)
+        {
+            worker.ArgumentList.Insert(0, "--title=" + MacOsProcessDisplay.WorkerName(packageId.ToString()));
+        }
+    }
+
+    private static bool SupportsDisplayHook(string entryPoint)
+    {
+        // A disabled hook cannot remove DOTNET_STARTUP_HOOKS before package
+        // code or its children run. Check both configs without modifying them.
+        var dev = Path.ChangeExtension(entryPoint, ".runtimeconfig.dev.json");
+        return AllowsHooks(Path.ChangeExtension(entryPoint, ".runtimeconfig.json"))
+               && (!File.Exists(dev) || AllowsHooks(dev));
+
+        static bool AllowsHooks(string path)
+        {
+            try
+            {
+                using var file = File.OpenRead(path);
+                var length = file.Length;
+                if (length is <= 0 or > 64 * 1024) return false;
+                var bytes = new byte[(int)length];
+                file.ReadExactly(bytes);
+                var reader = new Utf8JsonReader(bytes);
+                while (reader.Read())
+                {
+                    if (reader.TokenType == JsonTokenType.PropertyName
+                        && reader.ValueTextEquals("System.StartupHookProvider.IsSupported"u8)
+                        && (!reader.Read() || reader.TokenType != JsonTokenType.True))
+                        return false;
+                }
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // Leave the normal launch and configuration diagnostics to dotnet.
+                return false;
+            }
         }
     }
 
