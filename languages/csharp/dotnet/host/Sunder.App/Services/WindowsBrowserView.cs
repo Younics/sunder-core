@@ -112,7 +112,7 @@ internal sealed class WindowsBrowserView : IAppWebView
         }
     }
 
-    public void DisableWebMessages() => _allowWebMessages = false;
+    public void ConfigureNativeTab() => _allowWebMessages = false;
 
     public void RestrictToSnapshot(int loopbackPort)
     {
