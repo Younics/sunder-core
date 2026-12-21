@@ -10,6 +10,7 @@ import { readContractCache } from "../src/rpc-contract-cache";
 import { packageApiCommand } from "../src/rpc-package-commands";
 import { generateRpcBindingsForLoadedProject } from "../src/rpc-bindings";
 import { loadProjectWithOwnedFrame } from "../src/model";
+import { installFixtureSdk } from "./service-fixtures";
 
 async function main(): Promise<void> {
   const [project, candidate, cache] = process.argv.slice(2);
@@ -25,6 +26,7 @@ async function main(): Promise<void> {
     const offline: typeof fetch = async () => { throw new Error("Local candidate authoring attempted HTTP."); };
     assert.equal(await restoreContracts(project, { cacheRoot: cache, fetchImplementation: offline }), 0);
     const root = join(project, "node-local-authoring"); await mkdir(join(root, "src"), { recursive: true });
+    await installFixtureSdk(root);
     const fixtures = resolve(__dirname, "../../../../../../../specs/rpc/v1/authoring/conformance/valid");
     await writeFile(join(root, "sunder-contracts.lock.json"), await readFile(join(fixtures, "minimal-contract-lock.json")));
     await writeFile(join(root, "sunder.package.json"), JSON.stringify({ schemaVersion: 3, id: "example.owner", name: "Local Consumer", version: "1.0.0",

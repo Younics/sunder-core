@@ -236,7 +236,14 @@ test("component scopes partition the full inventory and cannot hide missing owne
     assert.equal(sdk.declarations.some(test => test.name === name), name.startsWith("RuntimeHost"));
     assert.equal(app.declarations.some(test => test.name === name), name.startsWith("App_"));
   }
-  assert.ok(selectScenario("interop", sdk.declarations).tests.length > 0);
+  const interop = selectScenario("interop", sdk.declarations);
+  const outputLock = selectScenario("output-lock", sdk.declarations);
+  const nodeBuildTests = sdk.declarations.filter(test => test.externalEnvironment === "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP");
+  assert.ok(nodeBuildTests.some(test => test.id.includes(".SunderRpcImportedBuildTests.")));
+  for (const test of nodeBuildTests) {
+    assert.ok(interop.tests.includes(test), `Missing Node interop coverage for ${test.id}`);
+  }
+  assert.deepEqual(outputLock.tests, nodeBuildTests.filter(test => test.id.includes(".PackageOutputLockTests.")));
   assert.throws(() => selectScenario("app-interop", sdk.declarations), /no declared tests/u);
   assert.ok(selectScenario("app-interop", app.declarations).tests.length > 0);
   const missing = { ...all, declarations: all.declarations.filter(test =>

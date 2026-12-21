@@ -120,8 +120,10 @@ python3 -B scripts/ci/core_ci.py build --scope cli
 python3 -B scripts/ci/core_ci.py test --scope cli
 ```
 
-**Test .NET ↔ Node** prepares an isolated producer and
-tests archive validation, RPC in both directions and shared output locking.
+**Test .NET ↔ Node** prepares an isolated producer and tests archive validation,
+RPC in both directions and shared output locking. It also checks candidate imports
+through the CLI, cache compatibility and recovery, and platform contract restore.
+The Windows `output-lock` scenario runs just the shared output lock check.
 **Test package consumers** consumes the exact candidate
 archives from npm/.NET producers, assembles the existing mixed-version feed,
 generates projects and launches them through Host. Successful consumer validation
