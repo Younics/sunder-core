@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
@@ -116,7 +117,8 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
     internal PreparedRuntimePackage CreatePackage(
         ExecutionRuntimeReceiptV1 receipt,
         string packageId,
-        string mode)
+        string mode,
+        bool disableStartupHooks = false)
     {
         var isDotNet = receipt.Identity.SourceId == ConfiguredOfficialSourceId.DotNet;
         var requirement = RequirementFor(receipt.Identity.RuntimeId, receipt.Identity.ModuleAbi);
@@ -130,8 +132,17 @@ public sealed class OfficialRuntimeFixture : IAsyncLifetime
 
         if (isDotNet)
         {
-            TestWorkerFixture.CopyPayload(physicalRoot, receipt.Identity.Rid);
-            TestWorkerFixture.CopyPayload(projectionRoot, receipt.Identity.Rid);
+            foreach (var root in new[] { physicalRoot, projectionRoot })
+            {
+                TestWorkerFixture.CopyPayload(root, receipt.Identity.Rid);
+                if (!disableStartupHooks) continue;
+
+                var path = Path.ChangeExtension(Path.Combine(root, TestWorkerFixture.AssemblyFileName), ".runtimeconfig.json");
+                var options = JsonNode.Parse(File.ReadAllBytes(path))!["runtimeOptions"]!;
+                options["configProperties"] ??= new JsonObject();
+                options["configProperties"]!["System.StartupHookProvider.IsSupported"] = false;
+                File.WriteAllText(path, options.Root.ToJsonString());
+            }
         }
         else
         {

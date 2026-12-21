@@ -19,8 +19,10 @@ Runtime does not inherit the Host environment into a worker. It constructs a clo
 On macOS the authorized guardian supplies the Activity Monitor name from the
 canonical package ID. It passes a fixed `--title` argument to Node. For .NET it
 selects one Host-owned startup hook by absolute path, clearing `DOTNET_STARTUP_HOOKS`
-from both the managed and native environments before package code runs. A Host
-path containing the hook list separator (`:`) disables this optional label.
+from both the managed and native environments before package code runs. The
+guardian omits the hook if the Worker disables startup hooks, if it cannot
+verify the runtime configuration within 64 KiB per file, or if the Host
+path contains the hook list separator (`:`). The Worker can still run as `dotnet`.
 The guardian never accepts a hook path or title from the package or parent environment.
 
 A worker that intentionally relies on a parent Docker CLI connection scopes its declaration to the generated Worker build:

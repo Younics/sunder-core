@@ -60,15 +60,18 @@ public sealed partial class OfficialProcessRuntimeTests(
     [Trait("Capability", "Process")]
     public async Task FixedRecipes_RunFromOfficialRootsWithoutAmbientLookupOrShell()
     {
-        var runtimes = new[] { await fixture.EnsureDotNetAsync(), await fixture.EnsureNodeAsync() };
+        var dotNet = await fixture.EnsureDotNetAsync();
+        var node = await fixture.EnsureNodeAsync();
         using var ambient = new AmbientRuntimePoison(fixture.RootPath);
-        foreach (var runtime in runtimes)
+        await VerifyAsync(dotNet, "official.dotnet.recipe");
+        await VerifyAsync(node, "official.node.recipe");
+        if (OperatingSystem.IsMacOS())
+            await VerifyAsync(dotNet, "official.dotnet.nohooks", disableHooks: true);
+
+        async Task VerifyAsync(ExecutionRuntimeReceiptV1 runtime, string packageId, bool disableHooks = false)
         {
             var isDotNet = runtime.Identity.RuntimeId == SunderPackageFormat.DotNetExecutionRuntimeId;
-            var package = fixture.CreatePackage(
-                runtime,
-                isDotNet ? "official.dotnet.recipe" : "official.node.recipe",
-                "v2-environment");
+            var package = fixture.CreatePackage(runtime, packageId, "v2-environment", disableHooks);
             var activated = await fixture.CreateWorkerAsync(package);
             try
             {
@@ -140,7 +143,8 @@ public sealed partial class OfficialProcessRuntimeTests(
                 if (OperatingSystem.IsMacOS())
                 {
                     if (isDotNet) Assert.False(statusRoot.GetProperty("hasStartupHook").GetBoolean());
-                    MacOsProcessAssertions.BackgroundName(lease.ProcessId!.Value, $"Sunder Worker ({package.PackageId})");
+                    if (!disableHooks)
+                        MacOsProcessAssertions.BackgroundName(lease.ProcessId!.Value, $"Sunder Worker ({package.PackageId})");
                     MacOsProcessAssertions.BackgroundName(lease.ContainmentProcessId!.Value, $"Sunder Guardian ({package.PackageId})");
                 }
 
