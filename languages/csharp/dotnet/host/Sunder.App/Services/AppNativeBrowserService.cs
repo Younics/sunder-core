@@ -19,7 +19,6 @@ internal sealed class AppNativeBrowserService(
             RequirePublished();
             var browser = factory.Create(Path.Combine(_profileRoot, Guid.NewGuid().ToString("N")));
             browser.PreventReuse();
-            browser.ConfigureNativeTab();
             var tab = new Tab(this, browser);
             _tabs.Add(tab);
             return Task.FromResult<IAppNativeBrowserTabV1>(tab);
@@ -63,6 +62,7 @@ internal sealed class AppNativeBrowserService(
             _browser = browser;
             _ui = owner.Ui;
             _activation = owner.RevocationToken;
+            browser.ConfigureNativeTab(OnDocumentStarted);
             browser.NavigationStarting += OnNavigationStarting;
             browser.NavigationCompleted += OnNavigationCompleted;
             browser.ResourceRequested += OnResourceRequested;
@@ -221,11 +221,11 @@ internal sealed class AppNativeBrowserService(
         }
 
         private void OnNavigationStarting(object? sender, AppWebNavigationStartingEventArgs args)
+            => args.Cancel = _closing || _failed || _activation.IsCancellationRequested || !IsAllowedDocument(args.Uri);
+
+        private void OnDocumentStarted()
         {
-            args.Cancel = _closing || _failed || _activation.IsCancellationRequested || !IsAllowedDocument(args.Uri);
-            // Child documents are subject to the same navigation policy, but
-            // WebKit only completes navigations for the tab's main frame.
-            if (args.Cancel || args.IsSubframe) return;
+            if (_closing || _failed || _activation.IsCancellationRequested) return;
             _navigationRequested = true;
             DocumentRevision++;
             IsNavigating = true;

@@ -21,11 +21,12 @@ public sealed class AppBrowserManagerTests
         await using var service = new AppNativeBrowserService(manager, ui, publication);
         await using var tab = await service.CreateTabAsync();
         var parent = new Uri("https://example.invalid/");
-        Assert.True(browser.BeginNavigation(parent));
+        Assert.True(browser.CheckPolicy(parent));
+        browser.StartDocument();
         var revision = tab.DocumentRevision;
-        Assert.False(browser.BeginNavigation(new Uri("file:///private.txt"), isSubframe: true));
-        Assert.False(browser.BeginNavigation(new Uri("https://user@example.invalid/"), isSubframe: true));
-        Assert.True(browser.BeginNavigation(new Uri("https://other.invalid/"), isSubframe: true));
+        Assert.False(browser.CheckPolicy(new Uri("file:///private.txt")));
+        Assert.False(browser.CheckPolicy(new Uri("https://user@example.invalid/")));
+        Assert.True(browser.CheckPolicy(new Uri("https://other.invalid/")));
         Assert.Equal(revision, tab.DocumentRevision);
         Assert.True(tab.IsNavigating);
         Assert.Null(tab.Address);
@@ -46,7 +47,8 @@ public sealed class AppBrowserManagerTests
         await using var service = new AppNativeBrowserService(manager, ui, publication);
         var tab = await service.CreateTabAsync();
         var address = new Uri("https://example.invalid/");
-        Assert.True(browser.BeginNavigation(address));
+        Assert.True(browser.CheckPolicy(address));
+        browser.StartDocument();
         browser.CompleteNavigation(address);
         var history = tab.NavigateHistoryAsync(AppNativeBrowserHistoryActionV1.Forward);
         Task retirement;
@@ -386,9 +388,12 @@ public sealed class AppBrowserManagerTests
         public void Dispose() => Closed = true;
         public void Navigate(Uri uri) => OnNavigate?.Invoke();
         public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => History;
-        internal bool BeginNavigation(Uri uri, bool isSubframe = false)
+        private Action? _documentStarted;
+        public void ConfigureNativeTab(Action documentStarted) => _documentStarted = documentStarted;
+        internal void StartDocument() => _documentStarted!.Invoke();
+        internal bool CheckPolicy(Uri uri)
         {
-            var args = new AppWebNavigationStartingEventArgs(uri, isSubframe);
+            var args = new AppWebNavigationStartingEventArgs(uri);
             NavigationStarting?.Invoke(this, args);
             return !args.Cancel;
         }

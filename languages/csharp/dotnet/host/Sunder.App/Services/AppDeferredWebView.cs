@@ -14,7 +14,7 @@ internal sealed class AppDeferredWebView : IAppWebView
     private Uri? _requestedUri;
     private Task? _retirement;
     private bool _disposed;
-    private bool _nativeTab;
+    private Action? _documentStarted;
     private int? _snapshotPort;
     private Exception? _failure;
 
@@ -48,7 +48,7 @@ internal sealed class AppDeferredWebView : IAppWebView
             browser.ResourceRequested += OnResource;
             browser.MessageReceived += OnMessage;
             browser.Failed += OnFailure;
-            if (_nativeTab) browser.ConfigureNativeTab();
+            if (_documentStarted is not null) browser.ConfigureNativeTab(_documentStarted);
             if (_snapshotPort is { } port) browser.RestrictToSnapshot(port);
             if (_requestedUri is { } uri) browser.Navigate(uri);
             _host.Content = browser.Control;
@@ -94,10 +94,10 @@ internal sealed class AppDeferredWebView : IAppWebView
         await _browser!.SetUserInputEnabledAsync(enabled);
     }
 
-    public void ConfigureNativeTab()
+    public void ConfigureNativeTab(Action documentStarted)
     {
-        _nativeTab = true;
-        _browser?.ConfigureNativeTab();
+        _documentStarted = documentStarted;
+        _browser?.ConfigureNativeTab(documentStarted);
     }
 
     public void RestrictToSnapshot(int loopbackPort)

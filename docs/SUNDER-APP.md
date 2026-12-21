@@ -92,11 +92,12 @@ composed development screenshots require stable layout coordinates throughout.
   Each view has an isolated ephemeral data store/context. Sunder clears that store
   and destroys the native view rather than advertising unqualified controller reuse.
 
-In a native browser tab, automation approval follows the main document. On
-macOS, Sunder checks the navigation policy for every frame and uses WebKit’s
-target frame to distinguish embedded content from a page change. Loading an
-iframe leaves the parent available for screenshots and input. Opening the
-same URL as the main page requires a new document approval.
+In a native browser tab, automation approval follows the main document.
+On macOS and Linux, Sunder checks the navigation policy for every frame.
+macOS identifies the main frame from WebKit’s navigation target. Linux
+tracks the start of the main document through WebKitGTK’s `load-changed`
+signal. Loading an iframe leaves the parent available for screenshots and
+input. Opening the same URL as the main page requires a new approval.
 
 View retirement joins actual bridge handlers and submitted script/capture callbacks;
 cancellation, blank navigation or visual detachment alone is not cleanup proof.
