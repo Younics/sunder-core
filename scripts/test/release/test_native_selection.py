@@ -156,25 +156,53 @@ class NativeSelectionTests(unittest.TestCase):
                 native.c.command.side_effect = subprocess.CalledProcessError(1, "git")
                 with self.assertRaises(subprocess.CalledProcessError): native.select("app", "1.0.0", OLD, [store.value])
 
+    def test_batch_reservation_accepts_partial_pushes_and_validates_before_writing(self):
+        def row(component, action="build"):
+            return dict(component=component, version="1.0.0", tag=component + "/v1.0.0", channel="stable",
+                        artifactSourceCommit=SOURCE, action=action, latest=None, reason="fixture")
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(sys, "argv", ["native_release.py", "reserve"]), \
+             patch.object(native, "ROOT", Path(temporary)), patch.object(native, "SELECTION", Path(temporary) / "selection.json"), \
+             patch.object(native, "authored_version", return_value="1.0.0"), patch.object(native, "reserve") as reserve:
+            def run(rows):
+                reserve.reset_mock()
+                native.SELECTION.write_text(json.dumps(dict(schemaVersion=1, components=rows)))
+                native.main()
+
+            for component in native.PROJECTS:
+                with self.subTest(component=component):
+                    run([row(component)])
+                    reserve.assert_called_once_with(row(component), native.ROOT / "artifacts/native-reservations" / component)
+                    missing = "host" if component == "app" else "app"
+                    with self.assertRaisesRegex(ValueError, f"Missing native selection for {missing}"):
+                        native.selection(missing)
+            run([row("cli", "skip"), row("app", "recover"), row("host")])
+            reserve.assert_called_once_with(row("host"), native.ROOT / "artifacts/native-reservations/host")
+            for invalid in (row("other"), row("app"), dict(row("cli"), tag="cli/v0.9.0")):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    run([row("app"), invalid])
+                reserve.assert_not_called()
+
     def test_reservation_records_run_before_packaging_and_refuses_another_run(self):
         store = store_for()
         row = dict(plan(), action="build")
         def upload(identifier, paths):
             for path in paths: store.add(path, path.read_bytes())
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, GITHUB_RUN_ID="123"), \
-             patch.object(native, "selection", return_value=row), patch.object(native.sdk, "source_guard"), \
+             patch.object(native.sdk, "source_guard"), \
              patch.object(native, "tag_source", return_value=SOURCE), patch.object(native.c, "remote_tag"), \
              patch.object(native.assets, "GitHubRelease", return_value=store), patch.object(store, "upload", side_effect=upload) as push:
             root = Path(temporary)
-            native.reserve("app", root / "first")
+            native.reserve(row, root / "first")
             self.assertEqual(plan(), native.read_plan(root / "first" / native.PLAN))
-            native.reserve("app", root / "retry")
+            native.reserve(row, root / "retry")
             self.assertEqual(1, push.call_count)
             with patch.dict(os.environ, GITHUB_RUN_ID="456"), self.assertRaisesRegex(ValueError, "original native run.*123"):
-                native.reserve("app", root / "foreign")
+                native.reserve(row, root / "foreign")
             self.assertEqual(1, push.call_count)
 
     def test_tag_creation_reconciles_only_a_matching_lost_acknowledgement(self):
+        row = dict(plan(), action="build")
         for observed in (None, OLD, SOURCE):
             store = store_for()
             api = store.api
@@ -182,16 +210,16 @@ class NativeSelectionTests(unittest.TestCase):
                 if endpoint == "git/refs": raise ValueError("Tag creation rejected")
                 return api(endpoint, method, value)
             with self.subTest(observed=observed), tempfile.TemporaryDirectory() as temporary, \
-                 patch.dict(os.environ, GITHUB_RUN_ID="123"), patch.object(native, "selection", return_value=dict(plan(), action="build")), \
+                 patch.dict(os.environ, GITHUB_RUN_ID="123"), \
                  patch.object(native.sdk, "source_guard"), patch.object(native.assets, "GitHubRelease", return_value=store), \
                  patch.object(native, "tag_source", side_effect=[None, observed]), patch.object(native.c, "remote_tag") as remote, \
                  patch.object(store, "api", side_effect=rejected), patch.object(store, "upload", side_effect=lambda _, paths: store.add(paths[0], paths[0].read_bytes())):
                 if observed == SOURCE:
-                    native.reserve("app", Path(temporary))
+                    native.reserve(row, Path(temporary))
                     remote.assert_called_once_with("app/v1.0.0", SOURCE)
                 else:
                     with self.assertRaisesRegex(ValueError, "Tag creation rejected"):
-                        native.reserve("app", Path(temporary))
+                        native.reserve(row, Path(temporary))
                     remote.assert_not_called()
 
     def test_packaging_guard_requires_protected_main_exact_source_version_tag_and_original_run(self):

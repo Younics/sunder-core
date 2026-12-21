@@ -150,19 +150,32 @@ def select(component, version, source, releases):
     return row
 
 
-def selection(component):
+def selections():
+    # Pushes include only version increases. Check the entire selection before
+    # reserving the first immutable tag, even when some rows need no build.
     document = c.decode(c.read(SELECTION))
     c.closed(document, "schemaVersion components")
     c.require(document["schemaVersion"] == 1, "Unknown native selection")
-    rows = [row for row in document["components"] if row["component"] == component]
-    c.require(len(rows) == 1, "Missing/ambiguous native selection")
-    row = rows[0]
-    c.closed(row, "component version tag channel artifactSourceCommit action latest reason")
-    c.require(row["version"] == authored_version(component) and row["tag"] == component + "/v" + row["version"]
-              and row["channel"] == ("beta" if "-" in row["version"] else "stable")
-              and row["action"] in ("build", "recover", "skip"), "Native selection differs from authored metadata")
-    c.sha(row["artifactSourceCommit"], 40)
-    return row
+    rows = document["components"]
+    c.require(isinstance(rows, list) and rows, "Expected a nonempty native selection")
+    result = {}
+    for row in rows:
+        c.closed(row, "component version tag channel artifactSourceCommit action latest reason")
+        component = row["component"]
+        c.require(isinstance(component, str) and component in PROJECTS and component not in result,
+                  "Unknown or duplicate native component")
+        c.require(row["version"] == authored_version(component) and row["tag"] == component + "/v" + row["version"]
+                  and row["channel"] == ("beta" if "-" in row["version"] else "stable")
+                  and row["action"] in ("build", "recover", "skip"), "Native selection differs from authored metadata")
+        c.sha(row["artifactSourceCommit"], 40)
+        result[component] = row
+    return result
+
+
+def selection(component):
+    rows = selections()
+    c.require(component in rows, f"Missing native selection for {component}")
+    return rows[component]
 
 
 def guard(plan, *, retained=False, evaluate=False):
@@ -175,8 +188,8 @@ def guard(plan, *, retained=False, evaluate=False):
     c.remote_tag(plan["tag"], plan["artifactSourceCommit"])
 
 
-def reserve(component, directory):
-    row = selection(component)
+def reserve(row, directory):
+    component = row["component"]
     c.require(row["action"] == "build", "Only new native candidates may reserve publication")
     sdk.source_guard(row)
     store = assets.GitHubRelease(c.REPOSITORY, row["tag"])
@@ -289,12 +302,12 @@ def main():
         return
     if args.component is None:
         if args.action != "reserve": parser.error("This action requires a component")
-        for component in PROJECTS:
-            if selection(component)["action"] == "build":
-                reserve(component, ROOT / "artifacts/native-reservations" / component)
+        for component, row in selections().items():
+            if row["action"] == "build":
+                reserve(row, ROOT / "artifacts/native-reservations" / component)
         return
     directory = args.directory or ROOT / "artifacts/native-reservations" / args.component
-    if args.action == "reserve": reserve(args.component, directory)
+    if args.action == "reserve": reserve(selection(args.component), directory)
     elif args.action == "download": download(args.component, directory)
     elif args.action == "retained": retained(args.component, args.rid, directory / PLAN)
     elif args.action == "select-artifacts": select_artifacts(args.component, directory)
