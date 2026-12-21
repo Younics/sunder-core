@@ -3,11 +3,13 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { installFixtureSdk } from "./service-fixtures";
 
 async function main(): Promise<void> {
   const [parent, candidate, cache, app, provider] = process.argv.slice(2);
   if (!parent || !candidate || !cache) throw new Error("Expected parent, candidate and cache paths.");
   const root = join(parent, "node-import"); await mkdir(join(root, "src"), { recursive: true });
+  await installFixtureSdk(root);
   await writeFile(join(root, "sunder-contracts.owned.json"), await readFile(join(parent, "sunder-contracts.owned.json")));
   await writeFile(join(root, "sunder-contracts.lock.json"), JSON.stringify({ lockVersion: 1, packageArtifacts: {}, packageImports: {}, providerImports: {}, platformImports: {} }, null, 2) + "\n");
   await writeFile(join(root, "src/rpc.ts"), 'export {};');

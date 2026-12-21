@@ -12,7 +12,7 @@
     "selectors": [
       { "externalEnvironment": "SUNDER_REQUIRE_NODE_MODULE_INTEROP" },
       { "externalEnvironment": "SUNDER_REQUIRE_NODE_MODULE_PACKAGE" },
-      { "idPrefix": "Sunder.Package.Build.Tests.PackageOutputLockTests.", "externalEnvironment": "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP" }
+      { "externalEnvironment": "SUNDER_REQUIRE_NODE_OUTPUT_LOCK_INTEROP" }
     ],
     "environment": {
       "SUNDER_REQUIRE_NODE_MODULE_PACKAGE": "1", "SUNDER_REQUIRE_NODE_MODULE_INTEROP": "1",
