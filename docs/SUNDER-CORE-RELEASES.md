@@ -289,14 +289,17 @@ The .NET SDK's implicit `1.0.0`
 default is not a release version owner. The integrated-workflow cutover authored
 App `1.0.1`, Host `1.0.0` and CLI `1.0.0`; developer packages are versioned independently.
 
-On protected-main pushes or release dispatches, selection compares each version with
-its published `app/v*`, `cli/v*` or `host/v*` releases. Stable releases ignore prereleases as
+On protected-main pushes, only components whose versions increased in the merge
+enter the native selection. A release dispatch considers all three components.
+Selection compares each candidate with its published `app/v*`, `cli/v*` or
+`host/v*` releases. Stable releases ignore prereleases as
 their baseline; prereleases also respect already published stable versions.
 An established major may receive a newer maintenance release alongside a newer
 major, but it cannot replace that newer stable App as GitHub `latest`. A previously
 unpublished older major is not backfilled. Drafts do not count as publications.
 
 Native selection is independent of SDK publication and SDK artifact recovery.
+An App-only increase runs Host and CLI checks and reserves only the App tag.
 After required validation, **Prepare native releases** creates immutable tags and
 drafts and retains `native-release-plan.json`, binding component, version, source,
 workflow and original run ID before packaging starts. Tag policies must permit
