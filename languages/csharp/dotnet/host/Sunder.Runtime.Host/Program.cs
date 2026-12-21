@@ -15,6 +15,7 @@ if (ExecutionRuntimeProcessGuardian.IsInvocation(args))
 }
 
 Sunder.LinuxProcessDisplayName.Set("Sunder Runtime");
+Sunder.MacOsProcessDisplay.Register("Sunder Runtime");
 var startupPhaseStarted = Stopwatch.GetTimestamp();
 var runtimeResourcePolicy = RuntimeResourcePolicyLaunch.ReadAndClearEnvironment();
 var startupDiagnostics = RuntimeStartupDiagnosticReporter.StartFromEnvironment();

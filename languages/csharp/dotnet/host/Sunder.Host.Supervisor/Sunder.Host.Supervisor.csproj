@@ -6,9 +6,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
-    <Compile Include="..\..\shared\MacOsSupervisorBundle.cs" Link="MacOsSupervisorBundle.cs" />
     <Compile Include="..\..\shared\SystemPermissionChecks.cs" Link="SystemPermissionChecks.cs" />
     <ProjectReference Include="..\Sunder.Host.Contracts\Sunder.Host.Contracts.csproj" />
+    <ProjectReference Include="..\Sunder.Host.ProcessDisplay\Sunder.Host.ProcessDisplay.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.Client\Sunder.Runtime.Client.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.LocalState\Sunder.Runtime.LocalState.csproj" />

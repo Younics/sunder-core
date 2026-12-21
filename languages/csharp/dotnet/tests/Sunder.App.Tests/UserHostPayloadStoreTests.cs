@@ -51,6 +51,10 @@ public sealed class UserHostPayloadStoreTests
                 store.Commit(payload);
                 var activeBundle = Directory.GetParent(launcherDirectory)!.Parent!.FullName;
                 Assert.Equal(activeBundle, store.GetVerifiedMacOsSupervisor());
+                const string display = "Sunder.Host.ProcessDisplay.dll";
+                Assert.Equal(activeBundle, MacOsSupervisorBundle.RuntimeBundlePath(
+                    Path.Combine(managedDirectory, "RuntimeHost", display)));
+                Assert.Null(MacOsSupervisorBundle.RuntimeBundlePath(Path.Combine(source, "RuntimeHost", display)));
                 Assert.Equal($"supervisor-{version}", File.ReadAllText(executable));
                 File.WriteAllText(launchPath, "changed after commit");
                 Assert.Null(store.GetVerifiedMacOsSupervisor());

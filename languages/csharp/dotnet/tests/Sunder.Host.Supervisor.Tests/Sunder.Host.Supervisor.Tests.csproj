@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="..\Shared\Platform\MacOsProcessAssertions.cs" Link="TestSupport\MacOsProcessAssertions.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\host\Sunder.Host.Supervisor\Sunder.Host.Supervisor.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Runtime.Host\Sunder.Runtime.Host.csproj" />

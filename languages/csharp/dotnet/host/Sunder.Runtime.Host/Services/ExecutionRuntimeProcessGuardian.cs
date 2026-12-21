@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -91,6 +92,7 @@ internal static class ExecutionRuntimeProcessGuardian
             {
                 startInfo.ArgumentList.Add(arguments[6 + index]);
             }
+            if (OperatingSystem.IsMacOS()) ConfigureMacOsDisplay(startInfo);
 
             payload = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             if (!payload.Start())
@@ -160,6 +162,30 @@ internal static class ExecutionRuntimeProcessGuardian
             lifetime.Cancel();
             await ObserveAsync(parentMonitor).ConfigureAwait(false);
             payload?.Dispose();
+        }
+    }
+
+    private static void ConfigureMacOsDisplay(ProcessStartInfo worker)
+    {
+        if (!worker.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol)
+            || protocol != SunderWorkerProtocol.Name
+            || !worker.Environment.TryGetValue("SUNDER_PACKAGE_ID", out var id)
+            || !PackageId.TryParse(id, out var packageId)) return;
+
+        MacOsProcessDisplay.Register($"Sunder Guardian ({packageId})");
+        // Only decorate the two verified launch recipes after authorization.
+        // Keep the installed executable, entry point and lease identity intact.
+        if (Path.GetFileName(worker.FileName) == "dotnet" && worker.ArgumentList is ["exec", _])
+        {
+            var hook = typeof(MacOsProcessDisplay).Assembly.Location;
+            // ':' separates hooks on macOS. Never interpret part of a directory
+            // name as a second assembly or resolve one from the package.
+            if (Path.IsPathFullyQualified(hook) && !hook.Contains(Path.PathSeparator) && File.Exists(hook))
+                worker.Environment[MacOsProcessDisplay.StartupHooks] = hook;
+        }
+        else if (Path.GetFileName(worker.FileName) == "node" && worker.ArgumentList.Count == 1)
+        {
+            worker.ArgumentList.Insert(0, "--title=" + MacOsProcessDisplay.WorkerName(packageId.ToString()));
         }
     }
 

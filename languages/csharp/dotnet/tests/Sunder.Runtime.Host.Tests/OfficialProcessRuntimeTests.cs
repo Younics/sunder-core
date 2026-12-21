@@ -137,6 +137,12 @@ public sealed partial class OfficialProcessRuntimeTests(
                 Assert.True(lease.IsAttached);
                 Assert.Equal(receipt.ContentIdentity, lease.ContentIdentity);
                 Assert.Equal(package.PackageId, lease.PackageId);
+                if (OperatingSystem.IsMacOS())
+                {
+                    if (isDotNet) Assert.False(statusRoot.GetProperty("hasStartupHook").GetBoolean());
+                    MacOsProcessAssertions.BackgroundName(lease.ProcessId!.Value, $"Sunder Worker ({package.PackageId})");
+                    MacOsProcessAssertions.BackgroundName(lease.ContainmentProcessId!.Value, $"Sunder Guardian ({package.PackageId})");
+                }
 
                 await activated.Worker.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
                 await activated.Worker.GenerationCompletion.WaitAsync(TimeSpan.FromSeconds(10));

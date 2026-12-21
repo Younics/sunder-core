@@ -16,6 +16,13 @@ does not load an `ISunderRuntimePackageModule` or build package-owned Runtime DI
 
 Runtime does not inherit the Host environment into a worker. It constructs a closed OS-specific baseline containing activation-owned `TMPDIR`, `TMP`, and `TEMP` values on every platform, `SystemRoot`/`WINDIR` on Windows, and `__CF_USER_TEXT_ENCODING` on macOS; Linux inherits no OS values. Runtime then adds only the documented `SUNDER_*` activation values. `PATH`, home, locale, .NET/Node selectors, tokens, cloud credentials, profiler/startup-hook variables, arbitrary parent variables, and Host bootstrap `SUNDER_*` values are absent. The absolute execution-runtime launcher and closed argument recipe come from the verified installed runtime receipt; package code cannot select or override either one.
 
+On macOS the authorized guardian supplies the Activity Monitor name from the
+canonical package ID. It passes a fixed `--title` argument to Node. For .NET it
+selects one Host-owned startup hook by absolute path, clearing `DOTNET_STARTUP_HOOKS`
+from both the managed and native environments before package code runs. A Host
+path containing the hook list separator (`:`) disables this optional label.
+The guardian never accepts a hook path or title from the package or parent environment.
+
 A worker that intentionally relies on a parent Docker CLI connection scopes its declaration to the generated Worker build:
 
 ```xml

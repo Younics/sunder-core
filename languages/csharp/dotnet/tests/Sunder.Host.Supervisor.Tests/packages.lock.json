@@ -93,10 +93,14 @@
       "sunder.host.contracts": {
         "type": "Project"
       },
+      "sunder.host.processdisplay": {
+        "type": "Project"
+      },
       "sunder.host.supervisor": {
         "type": "Project",
         "dependencies": {
           "Sunder.Host.Contracts": "[1.0.0, )",
+          "Sunder.Host.ProcessDisplay": "[1.0.0, )",
           "Sunder.Runtime.Client": "[1.0.0, )",
           "Sunder.Runtime.Contracts": "[1.0.0, )",
           "Sunder.Runtime.LocalState": "[1.0.0, )"
@@ -140,6 +144,7 @@
       "sunder.runtime.host": {
         "type": "Project",
         "dependencies": {
+          "Sunder.Host.ProcessDisplay": "[1.0.0, )",
           "Sunder.Package.Format": "[1.0.0, )",
           "Sunder.Package.Hosting": "[1.0.0, )",
           "Sunder.Package.Projections": "[1.0.0, )",
