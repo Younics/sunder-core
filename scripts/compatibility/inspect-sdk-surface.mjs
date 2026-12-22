@@ -10,11 +10,12 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const nodeRoot = resolve(root, "languages/typescript/node");
 const sdkSource = resolve(nodeRoot, "packages/sdk/src");
-const require = createRequire(resolve(nodeRoot, "package.json"));
+const require = createRequire(resolve(nodeRoot, "packages/package-tool/package.json"));
 const ts = require("typescript");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const pathOf = (path) => relative(root, path).replaceAll("\\", "/");
 const generatedTypes = new Set([
+  "Sunder.Sdk.Avalonia.Hosting.AppPackageRuntime", "Sunder.Sdk.Avalonia.Hosting.GeneratedAppView",
   "Sunder.Sdk.Rpc.ISunderRpcDeclaredErrorMetadata", "Sunder.Sdk.Rpc.SunderRpcJsonConverterFactory",
   "Sunder.Sdk.Rpc.SunderRpcMarshallingContext", "Sunder.Sdk.Rpc.SunderRpcResourceLifetime",
   "Sunder.Sdk.Rpc.SunderRpcServiceBindingLifetime", "Sunder.Sdk.Rpc.SunderRpcServiceCall",
@@ -23,7 +24,7 @@ const namespaces = new Set([
   "Sunder.Sdk.Abstractions", "Sunder.Sdk.Authentication", "Sunder.Sdk.Callbacks",
   "Sunder.Sdk.Compatibility", "Sunder.Sdk.Logging", "Sunder.Sdk.Notifications",
   "Sunder.Sdk.Packaging", "Sunder.Sdk.Rpc", "Sunder.Sdk.Services", "Sunder.Sdk.Settings",
-  "Sunder.Sdk.Storage", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Avalonia.Theming", "Sunder.Sdk.Stacks",
+  "Sunder.Sdk.Storage", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Avalonia.Hosting", "Sunder.Sdk.Avalonia.Theming", "Sunder.Sdk.Stacks",
   "Sunder.Sdk.Worker", "Sunder.Package.Build.Tasks",
 ]);
 function dotnetCategory(assembly, name) {

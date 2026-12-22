@@ -370,7 +370,8 @@ test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarativ
   const root = await createFixture();
   try {
     await addWebApp(root);
-    await addReactDependencies(root);
+    const lock = await readWorkspaceLock();
+    await addReactDependencies(root, lock);
     const configPath = resolve(root, "sunder.package.json");
     const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
     await writeFile(resolve(root,"src/worker.ts"),packageServiceSource('exposure:"package",providerId:"example.provider",runtimeUse:{required:true,actions:["invoke"]},appUse:{actions:["discover","subscribe"]}'));
@@ -419,11 +420,11 @@ test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarativ
     const webNoticeEntry = entries.find((entry) => entry === "payload/app/shared/THIRD-PARTY-NOTICES/Bundled-Web-Dependencies.txt");
     assert.notEqual(webNoticeEntry, undefined);
     const webNotice = zipEntries(await readFile(result.archivePath)).find((entry) => entry.name === webNoticeEntry)?.data.toString("utf8") ?? "";
-    assert.match(webNotice, /react@19\.2\.8/u);
-    assert.match(webNotice, /react-dom@19\.2\.8/u);
-    assert.match(webNotice, /scheduler@0\.27\.0/u);
-    assert.match(webNotice, /vite@8\.2\.6/u);
-    assert.match(webNotice, /rolldown@1\.2\.19/u);
+    const lines = webNotice.split(/\r?\n/u);
+    for (const name of ["react", "react-dom", "scheduler", "vite", "rolldown"]) {
+      const identity = `${name}@${lockedVersion(lock, name)}`;
+      assert.ok(lines.includes(identity), `Missing bundled dependency notice for ${identity}`);
+    }
     assert.match(webNotice, /fixture-bundled-dependency@2\.3\.4/u);
     assert.match(webNotice, /nested fixture notice/u);
     assert.doesNotMatch(webNotice, /build-only-dependency/u);
@@ -610,10 +611,10 @@ test("Rolldown attribution resolves from Vite's nested dependency context", asyn
 
 test("public package tooling contains no embedded Node or SEA production surface", async () => {
   const packageRoot = resolve(__dirname, "..", "..");
-  const lock = JSON.parse(await readFile(resolve(packageRoot, "..", "..", "package-lock.json"), "utf8")) as PackageLock;
-  assert.equal(lock.packages["node_modules/esbuild"]?.version, "0.28.1");
+  const lock = await readWorkspaceLock();
+  assert.equal(lock.packages["node_modules/esbuild"]?.version, "0.28.2");
   assert.equal(lock.packages["node_modules/postject"], undefined);
-  assert.equal(lock.packages["node_modules/vite"]?.version, "8.2.6");
+  assert.equal(lock.packages["node_modules/vite"]?.version, "8.4.5");
   assert.equal((await readFile(resolve(packageRoot, "..", "..", ".nvmrc"), "utf8")).trim(), "24.22.1");
   const toolPackage = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as PackageJson;
   assert.equal(toolPackage.dependencies?.postject, undefined);
@@ -2553,7 +2554,17 @@ async function addWorkerDependency(root: string): Promise<void> {
   await writeFile(resolve(dependencyRoot, "legal", "NOTICE"), "nested worker fixture notice\n", "utf8");
 }
 
-async function addReactDependencies(root: string): Promise<void> {
+async function readWorkspaceLock(): Promise<PackageLock> {
+  return JSON.parse(await readFile(resolve(__dirname, "../../../..", "package-lock.json"), "utf8")) as PackageLock;
+}
+
+function lockedVersion(lock: PackageLock, name: string): string {
+  const version = lock.packages[`node_modules/${name}`]?.version;
+  assert.ok(version, `Missing locked version for ${name}`);
+  return version;
+}
+
+async function addReactDependencies(root: string, lock: PackageLock): Promise<void> {
   await writeFile(resolve(root, "app", "index.html"), "<!doctype html><html><body><main id=\"root\"></main><script type=\"module\" src=\"./main.ts\"></script></body></html>\n", "utf8");
   await writeFile(resolve(root, "app", "main.ts"), `
     import React from "react";
@@ -2564,8 +2575,8 @@ async function addReactDependencies(root: string): Promise<void> {
   await writeFile(resolve(root, "package.json"), `${JSON.stringify({
     private: true,
     dependencies: {
-      react: "19.2.8",
-      "react-dom": "19.2.8",
+      react: lockedVersion(lock, "react"),
+      "react-dom": lockedVersion(lock, "react-dom"),
       "fixture-bundled-dependency": "2.3.4",
     },
     devDependencies: {

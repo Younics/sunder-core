@@ -169,7 +169,7 @@ async function discoverPublicWorkspaces() {
 }
 
 function loadSdkSourceModel(entries, { browser = false, overrides = {} } = {}) {
-  const require = createRequire(resolve(nodeWorkspaceRoot, "package.json"));
+  const require = createRequire(resolve(nodeWorkspaceRoot, "packages/package-tool/package.json"));
   const ts = require("typescript");
   const configPath = resolve(sdkSourceRoot, "../tsconfig.json");
   const config = ts.readConfigFile(configPath, ts.sys.readFile);

@@ -344,7 +344,7 @@ export function analyzeServices(program: ts.Program, file: ts.SourceFile, select
       if (!symbol || symbol.name.startsWith("__") || !symbol.declarations?.some(declaration =>
         (ts.isInterfaceDeclaration(declaration) || ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration) || ts.isJSDocTypedefTag(declaration))
         && !declaration.getSourceFile().fileName.replaceAll("\\", "/").startsWith(sdkRoot + "/")
-        && !declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/typescript/lib/"))) return undefined;
+        && !program.isSourceFileDefaultLibrary(declaration.getSourceFile()))) return undefined;
       return symbol;
     };
     const facets = record(options.constraints, call); const usedFacets = new Set<string>();

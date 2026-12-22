@@ -181,10 +181,18 @@ through the Host's official vendor source:
 sunder runtime ensure sunder.runtime.node ">=24.18.1 <25.0.0" sunder.node-worker-module.v1
 ```
 
-The repository pins Node `24.22.1` with npm `11.19.1`, TypeScript `6.0.3`, `esbuild`
-`0.28.1` and Vite `8.2.6` for package tooling. The [toolchain policy](package-toolchains.md)
-keeps those exact development versions separate from the compatible execution-runtime
-range. Development pins do not place a Node distribution in the package.
+The repository pins Node `24.22.1` with npm `11.19.1`, `esbuild` `0.28.2` and
+Vite `8.4.5`. New projects, the scaffolder and the workspace test matrix use
+TypeScript `7.1.2`. The package tool and SDK build and run their compiler API
+tests with a local TypeScript `6.0.3`: the [RPC analyzer](package-development/IMPLEMENTATION-FIRST-RPC.md) needs
+its compiler host, JSDoc and declaration APIs. Service sources must pass both the
+analyzer and the project's type check. The SDK has no runtime compiler dependency.
+The [toolchain policy](package-toolchains.md) keeps development pins separate from
+the compatible execution-runtime range. Packages do not embed Node.
+
+The templates also approve the exact `esbuild@0.28.1` install script used by
+the published 1.1 and 1.2 package tools. This keeps strict installs working
+across the supported tool range.
 
 ## Exact-RID Leaves And Aggregation
 
