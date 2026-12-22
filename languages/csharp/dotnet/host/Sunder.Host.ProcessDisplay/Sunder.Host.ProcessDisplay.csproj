@@ -2,8 +2,10 @@
   <!-- Also loaded by dotnet exec before package Main. Keep this assembly
        independent of the Host, SDK and application dependency graphs. -->
   <ItemGroup>
+    <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
     <Compile Include="..\..\shared\MacOsSupervisorBundle.cs" Link="MacOsSupervisorBundle.cs" />
     <InternalsVisibleTo Include="Sunder.Host.Supervisor" />
+    <InternalsVisibleTo Include="Sunder.Host.Guardian" />
     <InternalsVisibleTo Include="Sunder.Runtime.Host" />
   </ItemGroup>
 </Project>

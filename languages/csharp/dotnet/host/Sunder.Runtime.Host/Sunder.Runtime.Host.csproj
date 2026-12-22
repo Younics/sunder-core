@@ -7,7 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\shared\LinuxProcessDisplayName.cs" Link="LinuxProcessDisplayName.cs" />
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
     <Compile Include="..\..\shared\PackageSessionDirectories.cs" Link="Services\PackageSessionDirectories.cs" />
     <Compile Include="..\..\shared\WorkerFrameProtocol.cs" Link="Services\WorkerFrameProtocol.cs" />
@@ -16,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sunder.Host.ProcessDisplay\Sunder.Host.ProcessDisplay.csproj" />
+    <ProjectReference Include="..\Sunder.Host.Guardian\Sunder.Host.Guardian.csproj" />
     <ProjectReference Include="..\Sunder.Package.Hosting\Sunder.Package.Hosting.csproj" />
     <ProjectReference Include="..\Sunder.Package.Projections\Sunder.Package.Projections.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
@@ -25,14 +25,6 @@
     <ProjectReference Include="..\..\libraries\Sunder.Package.Format\Sunder.Package.Format.csproj" />
     <ProjectReference Include="..\..\libraries\Sunder.Registry.Contracts\Sunder.Registry.Contracts.csproj" />
   </ItemGroup>
-
-  <!-- A normal build and the Supervisor's versioned publish can share build
-       outputs. Regenerate the dependency manifest when the assembly version changes. -->
-  <Target Name="TrackRuntimeVersionForDependencyFile" BeforeTargets="GenerateBuildDependencyFile" DependsOnTargets="GenerateAssemblyInfo">
-    <PropertyGroup>
-      <MSBuildAllProjects>$(MSBuildAllProjects);$(GeneratedAssemblyInfoFile)</MSBuildAllProjects>
-    </PropertyGroup>
-  </Target>
 
   <Target Name="GenerateCoreStackHostTransport" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences">
     <ItemGroup>
@@ -52,4 +44,6 @@
     </ItemGroup>
   </Target>
 
+  <Import Project="..\MacOsBundleAppHost.targets" />
+  <Import Project="..\BundledHostVersion.props" />
 </Project>

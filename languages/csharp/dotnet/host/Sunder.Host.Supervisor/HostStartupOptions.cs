@@ -157,6 +157,8 @@ internal sealed record HostStartupOptions(
         }
         else
         {
+            if (OperatingSystem.IsMacOS())
+                yield return MacOsSupervisorBundle.RuntimeExecutablePath(directory);
             yield return Path.Combine(directory, "Sunder.Runtime.Host");
         }
         yield return Path.Combine(directory, "Sunder.Runtime.Host.dll");

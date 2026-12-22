@@ -86,12 +86,28 @@ public sealed class HostSupervisorProcessIntegrationTests
                 timeout.Token);
             Assert.Equal(HostRuntimeDesiredState.Running, ready.DesiredState);
             Assert.NotNull(ready.RuntimeInstanceId);
-            if (OperatingSystem.IsMacOS())
+            if (OperatingSystem.IsWindows())
             {
-                MacOsProcessAssertions.BackgroundName(process.Id, "Sunder Supervisor");
+                Assert.Equal("Sunder Supervisor", FileVersionInfo.GetVersionInfo(
+                    Path.ChangeExtension(typeof(HostStartupOptions).Assembly.Location, ".exe")).FileDescription);
+                Assert.Equal("Sunder Runtime", FileVersionInfo.GetVersionInfo(
+                    Path.ChangeExtension(typeof(RuntimeHostStartupOptions).Assembly.Location, ".exe")).FileDescription);
+            }
+            else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            {
                 var child = CapturedProcessRunner.Run("/usr/bin/pgrep", ["-P", $"{process.Id}"], null, TimeSpan.FromSeconds(5));
                 Assert.Equal(0, child.ExitCode);
-                MacOsProcessAssertions.BackgroundName(int.Parse(child.StandardOutput.Trim()), "Sunder Runtime");
+                var runtimePid = int.Parse(child.StandardOutput.Trim());
+                if (OperatingSystem.IsMacOS())
+                {
+                    MacOsProcessAssertions.BackgroundName(process.Id, "Sunder Supervisor");
+                    MacOsProcessAssertions.BackgroundName(runtimePid, "Sunder Runtime");
+                }
+                else
+                {
+                    Assert.Equal("Sunder Supervis\n", await File.ReadAllTextAsync($"/proc/{process.Id}/comm", timeout.Token));
+                    Assert.Equal("Sunder Runtime\n", await File.ReadAllTextAsync($"/proc/{runtimePid}/comm", timeout.Token));
+                }
             }
 
             var workerConnection = await WaitForConnectionAsync(

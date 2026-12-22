@@ -5,17 +5,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using Sunder.Host.Guardian;
+using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Host.Services;
-
-internal sealed record ExecutionRuntimeGuardianPayloadReportV1(
-    int SchemaVersion,
-    Guid Generation,
-    int ProcessId,
-    string ProcessBirthIdentity)
-{
-    public const int CurrentSchemaVersion = 2;
-}
 
 internal sealed partial class SystemExecutionRuntimeProcessContainmentController(
     IExecutionRuntimeProcessController processes) : IExecutionRuntimeProcessContainmentController
@@ -409,7 +402,7 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         }
         var executable = Path.Combine(
             Path.GetDirectoryName(assemblyPath)!,
-            OperatingSystem.IsWindows() ? "Sunder.Runtime.Host.exe" : "Sunder.Runtime.Host");
+            OperatingSystem.IsWindows() ? "Sunder.Host.Guardian.exe" : "Sunder.Host.Guardian");
         if (!File.Exists(executable))
         {
             throw new FileNotFoundException(

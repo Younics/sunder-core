@@ -152,7 +152,7 @@ if (mode is "containment-child" or "containment-child-ignore-term" or "containme
 [DllImport("libc", SetLastError = true)]
 static extern int setsid();
 
-[DllImport("/usr/lib/libSystem.B.dylib")]
+[DllImport("libc")]
 static extern nint getenv(string name);
 
 [DllImport("kernel32.dll")]
@@ -568,7 +568,7 @@ while (true)
                 legacyWorkingPath = Environment.GetEnvironmentVariable("SUNDER_PACKAGE_WORKING_PATH"),
                 environmentNames = GetEnvironmentVariableNames(),
                 hasStartupHook = AppContext.GetData("STARTUP_HOOKS") is not null
-                                 || (OperatingSystem.IsMacOS() && getenv("DOTNET_STARTUP_HOOKS") != 0),
+                                 || (!OperatingSystem.IsWindows() && getenv("DOTNET_STARTUP_HOOKS") != 0),
                 processorArchitecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"),
             });
             continue;

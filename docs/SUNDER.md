@@ -16,6 +16,7 @@ Primary Sunder Core projects:
 | Current-user Host (Supervisor) | `languages/csharp/dotnet/host/Sunder.Host.Supervisor` | Stable authenticated loopback API, durable Runtime worker lifecycle, private worker gateway |
 | Host client/contracts | `languages/csharp/dotnet/host/Sunder.Host.Client`, `languages/csharp/dotnet/host/Sunder.Host.Contracts` | Host discovery, credentials, protocol, and lifecycle DTOs |
 | Runtime worker | `languages/csharp/dotnet/host/Sunder.Runtime.Host` | Nested local package state, package install/update/uninstall, runtime activation, and private worker API; direct loopback only as a standalone development fallback |
+| Process Guardian | `languages/csharp/dotnet/host/Sunder.Host.Guardian` | Starts one authorized Worker, relays its streams and monitors its lifetime within the Runtime's containment boundary |
 | CLI | `languages/csharp/dotnet/host/Sunder.Cli` | Registry browse/install/publish commands and current-user Host-gatewayed Runtime worker commands |
 | SDK | `languages/csharp/dotnet/packages/Sunder.Sdk` | Public package contracts, package module API, package context, theme keys |
 | Stack SDK | `languages/csharp/dotnet/packages/Sunder.Sdk.Stacks` | Optional public Stack import/export and contributor contracts |

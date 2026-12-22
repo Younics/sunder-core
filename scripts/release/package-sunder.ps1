@@ -243,6 +243,7 @@ $publishedSettings |
 $requiredBundledFiles = @(
     (Join-Path $publishDir "RuntimeHost\Sunder.Host.Supervisor.exe"),
     (Join-Path $publishDir "RuntimeHost\RuntimeHost\Sunder.Runtime.Host.exe"),
+    (Join-Path $publishDir "RuntimeHost\RuntimeHost\Sunder.Host.Guardian.exe"),
     (Join-Path $publishDir "Cli\sunder.exe")
 )
 foreach ($requiredBundledFile in $requiredBundledFiles) {

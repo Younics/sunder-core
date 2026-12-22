@@ -1,0 +1,15 @@
+<Project>
+  <!-- Restore records the Guardian project identity in the Runtime dependency
+       graph. All three executables must see the Host version during restore. -->
+  <PropertyGroup>
+    <Version>1.3.0</Version>
+  </PropertyGroup>
+
+  <!-- A normal build and the Supervisor's versioned publish can share build
+       outputs. Regenerate the dependency manifest when the assembly version changes. -->
+  <Target Name="TrackRuntimeVersionForDependencyFile" BeforeTargets="GenerateBuildDependencyFile" DependsOnTargets="GenerateAssemblyInfo">
+    <PropertyGroup>
+      <MSBuildAllProjects>$(MSBuildAllProjects);$(GeneratedAssemblyInfoFile)</MSBuildAllProjects>
+    </PropertyGroup>
+  </Target>
+</Project>

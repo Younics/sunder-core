@@ -5,18 +5,21 @@ using Sunder;
 // inside the verified dotnet launcher, including for already installed Workers.
 internal static class StartupHook
 {
+    internal const string StartupHooks = "DOTNET_STARTUP_HOOKS";
+    internal static string WorkerName(string packageId) => $"Sunder Worker ({packageId})";
+
     public static void Initialize()
     {
-        if (!OperatingSystem.IsMacOS()) return;
-        // .NET and libc keep separate environment views on macOS. Neither
-        // managed code nor a native child should inherit our bootstrap hook.
-        _ = unsetenv(MacOsProcessDisplay.StartupHooks);
-        Environment.SetEnvironmentVariable(MacOsProcessDisplay.StartupHooks, null);
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+        // Clear both environment views before package code or native children run.
+        _ = unsetenv(StartupHooks);
+        Environment.SetEnvironmentVariable(StartupHooks, null);
         AppContext.SetData("STARTUP_HOOKS", null);
-        if (Environment.GetEnvironmentVariable("SUNDER_PACKAGE_ID") is { } packageId)
-            MacOsProcessDisplay.Register(MacOsProcessDisplay.WorkerName(packageId));
+        if (Environment.GetEnvironmentVariable("SUNDER_PACKAGE_ID") is not { } packageId) return;
+        if (OperatingSystem.IsLinux()) LinuxProcessDisplayName.Set("Sunder Worker");
+        else MacOsProcessDisplay.Register(WorkerName(packageId));
     }
 
-    [DllImport("/usr/lib/libSystem.B.dylib")]
+    [DllImport("libc")]
     private static extern int unsetenv(string name);
 }

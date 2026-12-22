@@ -2,6 +2,7 @@
   <Folder Name="/Host/">
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.Contracts/Sunder.Host.Contracts.csproj" />
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.Client/Sunder.Host.Client.csproj" />
+    <Project Path="languages/csharp/dotnet/host/Sunder.Host.Guardian/Sunder.Host.Guardian.csproj" />
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.ProcessDisplay/Sunder.Host.ProcessDisplay.csproj" />
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj" />
     <Project Path="languages/csharp/dotnet/host/Sunder.Package.Hosting/Sunder.Package.Hosting.csproj" />

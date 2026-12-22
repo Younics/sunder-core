@@ -78,7 +78,7 @@ def validation_scope(rows, changed):
                 scopes.add("app")
             elif relative.startswith(("host/Sunder.Cli/", "tests/Sunder.Cli.")):
                 scopes.add("cli")
-            elif relative.startswith(("host/Sunder.Runtime.Host/", "host/Sunder.Runtime.LocalState/",
+            elif relative.startswith(("host/Sunder.Runtime.Host/", "host/Sunder.Runtime.LocalState/", "host/Sunder.Host.Guardian/",
                                       "host/Sunder.Host.Supervisor/", "tests/Sunder.Runtime.", "tests/Sunder.Host.")):
                 scopes.add("host")
             elif relative.startswith(("tests/Sunder.Package.Build.", "tests/Sunder.Package.Templates.", "tests/Sunder.Sdk.")):

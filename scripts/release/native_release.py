@@ -27,8 +27,20 @@ WORKFLOW_REF = f"{c.REPOSITORY}/{c.SDK_WORKFLOW}@refs/heads/main"
 
 def authored_version(component, root=ROOT, *, source=None, evaluate=False, allow_missing=False):
     project = PROJECTS[component]
-    data = c.command("git", "show", f"{c.sha(source, 40)}:{project}", cwd=root) if source else (Path(root) / project).read_bytes()
-    tree = ET.fromstring(data)
+
+    def read(path):
+        data = c.command("git", "show", f"{c.sha(source, 40)}:{path}", cwd=root) if source else (Path(root) / path).read_bytes()
+        return ET.fromstring(data)
+
+    tree = read(project)
+    # Historical tags own the version directly in the Supervisor project.
+    # Recognize only the fixed, unconditional import used by the three Host executables.
+    if component == "host":
+        imports = [item for item in tree.findall("Import") if item.get("Project") == r"..\BundledHostVersion.props"]
+        if imports:
+            c.require(len(imports) == 1 and "Condition" not in imports[0].attrib and tree.find("PropertyGroup/Version") is None,
+                      "Host needs one unconditional shared version import")
+            tree = read("languages/csharp/dotnet/host/BundledHostVersion.props")
     versions = [(group, item) for group in tree.findall("PropertyGroup") for item in group.findall("Version")]
     if not versions and allow_missing:
         return None
@@ -50,7 +62,8 @@ def authored_version(component, root=ROOT, *, source=None, evaluate=False, allow
 def check_bundled_host(directory, rid):
     version = authored_version("host")
     supervisor = directory / "RuntimeHost"
-    for name, folder in (("Sunder.Host.Supervisor", supervisor), ("Sunder.Runtime.Host", supervisor / "RuntimeHost")):
+    for name, folder in (("Sunder.Host.Supervisor", supervisor), ("Sunder.Runtime.Host", supervisor / "RuntimeHost"),
+                         ("Sunder.Host.Guardian", supervisor / "RuntimeHost")):
         deps = c.decode(c.read(folder / f"{name}.deps.json"))
         target = deps["runtimeTarget"]["name"]
         c.require(target.endswith("/" + rid), f"Bundled {name} targets {target}; expected {rid}")
@@ -58,6 +71,11 @@ def check_bundled_host(directory, rid):
         actual = [key for key in deps["libraries"] if key.startswith(name + "/")]
         c.require(actual == [expected] and expected in deps["targets"][target],
                   f"Bundled {name} on {rid}: expected {expected}, found {actual}")
+        if name == "Sunder.Runtime.Host":
+            guardian = "Sunder.Host.Guardian"
+            c.require(deps["targets"][target][expected].get("dependencies", {}).get(guardian) == version
+                      and f"{guardian}/{version}" in deps["targets"][target],
+                      f"Bundled Runtime must reference {guardian}/{version}")
 
 
 def history(component, version, releases):

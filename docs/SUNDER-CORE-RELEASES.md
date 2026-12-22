@@ -279,12 +279,13 @@ bytes and source; use a new authored version for changed payloads.
 
 ## Publish App, CLI or standalone Host
 
-App, CLI and Host author independent `<Version>` values in their respective
-`Sunder.App.csproj`, `Sunder.Cli.csproj` and `Sunder.Host.Supervisor.csproj` under
-`languages/csharp/dotnet/host/`. Selection reads one unconditional literal version;
-packaging verifies its evaluated Release value. In an App image the bundled CLI
-keeps its CLI version, and the Supervisor and nested Runtime worker carry the
-Host version. Strict packaging checks both Host dependency manifests before signing.
+App, CLI and Host author independent `<Version>` values in `Sunder.App.csproj`,
+`Sunder.Cli.csproj` and `BundledHostVersion.props` under `languages/csharp/dotnet/host/`.
+Supervisor, Runtime and Guardian import the shared Host version at restore and
+build time. Older tags declare it in `Sunder.Host.Supervisor.csproj`. Selection
+reads one unconditional literal version; packaging verifies its evaluated Release
+value. The bundled CLI keeps its CLI version. Strict App packaging checks all
+three Host dependency manifests and the Runtime's Guardian reference before signing.
 The .NET SDK's implicit `1.0.0`
 default is not a release version owner. The integrated-workflow cutover authored
 App `1.0.1`, Host `1.0.0` and CLI `1.0.0`; developer packages are versioned independently.
@@ -328,22 +329,24 @@ Velopack channel; prereleases use `beta`.
 
 App packaging produces Full-only Velopack channels such as `app-win-x64-stable`:
 signed Windows Setup executables, unsigned Linux AppImages and signed/notarized
-macOS drag-to-install DMGs. The Host archive contains `Sunder.Host.Supervisor` and
-`RuntimeHost/Sunder.Runtime.Host`, distinct from the development Runtime fallback.
+macOS drag-to-install DMGs. The Host archive contains `Sunder.Host.Supervisor`,
+`RuntimeHost/Sunder.Runtime.Host` and `RuntimeHost/Sunder.Host.Guardian`.
 
 ## App Bundle Versions
 
-The App contains CLI, Supervisor and Runtime from its own source commit. On first
+The App contains CLI, Supervisor, Runtime and Guardian from its own source commit. On first
 use it copies the Host bundle into a stable, versioned current-user payload directory.
 Standalone CLI/Host versions remain independent.
 
 On macOS the desktop launcher is `Contents/MacOS/Sunder.App`. Its managed
 entry point, self-contained runtime, settings, `Cli/` and `RuntimeHost/` live
-in `Contents/Resources/`. The independent Supervisor bundle uses the same
-layout. This lets macOS seal managed bytes without extended attributes that
-would disappear from a Full update. Packaging verifies both signatures and
-designated requirements again from the actual Full archive, restoring only
-Velopack's `sq.version` link.
+in `Contents/Resources/`. `RuntimeHost/Sunder Supervisor.app` uses the same
+layout and contains `RuntimeHost/Sunder Runtime.app` in its Resources. The
+Runtime's Resources include the Guardian executable. Sign the Guardian before
+the Runtime, then the Supervisor, then the App. This lets macOS seal managed
+bytes without extended attributes that would disappear from a Full update.
+Packaging verifies signatures and bundle requirements again from the actual
+Full archive, restoring only Velopack's `sq.version` link.
 
 Strict packaging imports no mutable Velopack history and rejects Delta packages.
 The release contains six Full nupkgs, six channel manifests, two Windows Setups,

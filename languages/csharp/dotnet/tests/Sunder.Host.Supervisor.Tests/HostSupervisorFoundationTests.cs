@@ -83,6 +83,24 @@ public sealed partial class HostSupervisorFoundationTests
             Assert.Null(options.RuntimeStateRoot);
             Assert.Null(options.DeploymentIdentity);
             Assert.Null(options.RuntimeResourcePolicyFilePath);
+            if (OperatingSystem.IsMacOS())
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "RuntimeHost")).FullName;
+                var flat = Path.Combine(directory, "Sunder.Runtime.Host");
+                var bundled = Path.Combine(directory, "Sunder Runtime.app", "Contents", "MacOS", "Sunder.Runtime.Host");
+                File.WriteAllText(flat, "");
+                Assert.Equal(flat, HostStartupOptions.ResolveRuntimeHostPath(null, root));
+                Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
+                File.WriteAllText(bundled, "");
+                Assert.Equal(bundled, HostStartupOptions.ResolveRuntimeHostPath(null, root));
+                Assert.Equal(flat, HostStartupOptions.ResolveRuntimeHostPath(flat, root));
+                var launch = RuntimeWorkerLaunchProbe.CreateWorkerStartInfo(
+                    bundled, Path.Combine(root, "connection.json"), Path.Combine(root, "state"),
+                    new RuntimeResourcePolicyLaunchResolver(null), "token", CreateTestEndpoint(root, "bundled"),
+                    "lifetime", "diagnostic");
+                Assert.Equal(bundled, launch.FileName);
+                Assert.Equal(Path.Combine(directory, "Sunder Runtime.app", "Contents", "Resources"), launch.WorkingDirectory);
+            }
         }
         finally
         {

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using Sunder.Core.TestSupport;
+using Sunder.Host.Guardian;
 using Sunder.Package.Projections;
 using Sunder.Runtime.Host.Services;
 using Xunit;
@@ -87,6 +88,13 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                 startInfo,
                 reportPath,
                 CancellationToken.None);
+            var guardianPath = pending.ContainmentProcess.ExecutablePath;
+            Assert.Equal(OperatingSystem.IsWindows() ? "Sunder.Host.Guardian.exe" : "Sunder.Host.Guardian",
+                Path.GetFileName(guardianPath));
+            if (OperatingSystem.IsWindows())
+                Assert.Equal("Sunder Guardian", FileVersionInfo.GetVersionInfo(guardianPath).FileDescription);
+            if (OperatingSystem.IsLinux())
+                Assert.Equal("Sunder Guardian\n", await File.ReadAllTextAsync($"/proc/{pending.ContainmentProcess.ProcessId}/comm"));
             var contained = await pending.AuthorizePayloadAsync();
             var payload = processes.Observe(contained.Process);
             var now = DateTimeOffset.UtcNow;

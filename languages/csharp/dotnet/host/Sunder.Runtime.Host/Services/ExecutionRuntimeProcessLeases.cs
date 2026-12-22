@@ -1,11 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Win32.SafeHandles;
 using Sunder.Package.Projections;
 using Sunder.Runtime.LocalState;
 using Sunder.Sdk.Packaging;
@@ -56,12 +53,6 @@ internal enum ExecutionRuntimeProcessProbe
     Matching,
     Unavailable,
 }
-
-internal sealed record ExecutionRuntimeProcessObservation(
-    int ProcessId,
-    string BirthIdentity,
-    DateTimeOffset StartedAtUtc,
-    string ExecutablePath);
 
 internal enum ExecutionRuntimeContainmentProbe
 {
@@ -1264,33 +1255,7 @@ internal static class ExecutionRuntimeProcessBirthIdentity
 internal sealed class SystemExecutionRuntimeProcessController : IExecutionRuntimeProcessController
 {
     public ExecutionRuntimeProcessObservation Observe(Process process)
-    {
-        try
-        {
-            if (process.HasExited)
-            {
-                throw new InvalidOperationException($"Worker process {process.Id} exited before identity capture.");
-            }
-            var executablePath = GetExecutablePath(process);
-            if (string.IsNullOrWhiteSpace(executablePath))
-            {
-                throw new InvalidDataException($"Worker process {process.Id} executable identity is unavailable.");
-            }
-            return new ExecutionRuntimeProcessObservation(
-                process.Id,
-                ExecutionRuntimeProcessBirthIdentity.Capture(process),
-                new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero),
-                Path.GetFullPath(executablePath));
-        }
-        catch (Exception exception) when (exception is InvalidOperationException
-                                           or System.ComponentModel.Win32Exception
-                                           or NotSupportedException
-                                           or IOException
-                                           or UnauthorizedAccessException)
-        {
-            throw new IOException("The started Worker process identity could not be captured.", exception);
-        }
-    }
+        => ExecutionRuntimeProcessObservation.Capture(process);
 
     public ExecutionRuntimeProcessProbe Probe(
         int processId,
@@ -1309,7 +1274,7 @@ internal sealed class SystemExecutionRuntimeProcessController : IExecutionRuntim
             {
                 return ExecutionRuntimeProcessProbe.BirthMismatch;
             }
-            var actualExecutablePath = GetExecutablePath(process);
+            var actualExecutablePath = ExecutionRuntimeProcessObservation.GetExecutablePath(process);
             return !string.IsNullOrWhiteSpace(actualExecutablePath)
                    && PathsEqual(actualExecutablePath, executablePath)
                 ? ExecutionRuntimeProcessProbe.Matching
@@ -1328,31 +1293,6 @@ internal sealed class SystemExecutionRuntimeProcessController : IExecutionRuntim
             return ExecutionRuntimeProcessProbe.Unavailable;
         }
     }
-
-    private static string? GetExecutablePath(Process process)
-    {
-        if (!OperatingSystem.IsWindows()) return process.MainModule?.FileName;
-        return GetWindowsExecutablePath(process);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static string GetWindowsExecutablePath(Process process)
-    {
-        // MainModule depends on loader/module enumeration and can be empty before
-        // the new process initializes. Query the image on its exact kernel handle.
-        var path = new StringBuilder(32768);
-        var length = (uint)path.Capacity;
-        if (!QueryFullProcessImageNameW(process.SafeHandle, 0, path, ref length))
-        {
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
-        }
-        return path.ToString();
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageNameW(
-        SafeProcessHandle process, uint flags, StringBuilder executablePath, ref uint size);
 
     private static bool PathsEqual(string left, string right)
         => string.Equals(
