@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -29,7 +30,7 @@ export async function exercisePackedOwned(): Promise<void> {
       const tool=resolve(root,"node_modules/@younics/sunder-package-tool/dist/cli.js");const run=(...args:string[])=>exec(process.execPath,[tool,...args,"--project",root],{maxBuffer:4*1024*1024});
       const sdk=JSON.parse(await readFile(resolve(root,"node_modules/@younics/sunder-sdk/package.json"),"utf8"));assert.deepEqual(sdk.dependencies??{},{});
       assert.equal(JSON.parse(await readFile(resolve(root,"node_modules/typescript/package.json"),"utf8")).version,"6.0.3");
-      assert.equal(JSON.parse(await readFile(resolve(root,"node_modules/@types/node/package.json"),"utf8")).version,"24.13.3");
+      assert.equal(JSON.parse(await readFile(resolve(root,"node_modules/@types/node/package.json"),"utf8")).version,"24.19.5");
       await assert.rejects(stat(resolve(root,"node_modules/react")),{code:"ENOENT"});
       await assert.rejects(stat(resolve(root,"node_modules/@younics/sunder-sdk/dist/authoring.js")),{code:"ENOENT"});
       await exercisePackedImports(tool,extension,nodeRoot);if(extension==="ts")await exercisePackedPlatformCatalog(tool,nodeRoot);
@@ -52,7 +53,7 @@ export async function exercisePackedOwned(): Promise<void> {
       for(const reverse of [false,true]){await writeFile(resolve(review,`src/services.${extension}`),fixtureSource(sharedSource(extension,reverse,false),extension));await assert.rejects(reviewRun("contracts","accept"),/handler-incomplete/);}
       assert.deepEqual(await readFile(resolve(review,"sunder-contracts.owned.json")),before);
       if(extension==="ts") {
-        for(const implementation of ["@younics/sunder-package-tool/dist/generator.js","@younics/sunder-sdk/dist/services.js","@younics/sunder-sdk/dist/api.js","typescript/lib/typescript.js",
+        for(const implementation of ["@younics/sunder-package-tool/dist/generator.js","@younics/sunder-sdk/dist/services.js","@younics/sunder-sdk/dist/api.js",createRequire(tool).resolve("typescript"),
           ...["service-source","service-bindings","compatibility","rpc-compiler-inputs","rpc-baseline","rpc-baseline-json","rpc-baseline-store","rpc-evolution","rpc-contracts","rpc-contract-cache-gc","rpc-owned-app","rpc-owned-projection-review","rpc-package-imports","rpc-package-selection","rpc-package-commands","cli","output"].map(name=>`@younics/sunder-package-tool/dist/${name}.js`)]) {
           const result=await exec(process.execPath,["-e",`const tool=require(process.argv[1]),fs=require("node:fs");(async()=>{const p=process.argv[3],before=fs.readFileSync(p);try{fs.writeFileSync(p,Buffer.concat([before,Buffer.from("\\n// mutation\\n")]));await require("node:assert/strict").rejects(tool.loadProject(process.argv[2]),/producer implementation changed.*restart/);console.log("guard");}finally{fs.writeFileSync(p,before);}})().catch(e=>{console.error(e);process.exitCode=1;});`,resolve(root,"node_modules/@younics/sunder-package-tool/dist/index.js"),root,resolve(root,"node_modules",implementation)]);
           assert.equal(result.stdout.trim(),"guard");

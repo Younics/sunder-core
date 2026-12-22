@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 
+// The public 1.1 and 1.2 tools still install 0.28.1. Keep both approvals exact.
+const allowedScripts = { "esbuild@0.28.1": true, "esbuild@0.28.2": true, fsevents: false };
+
 test("npm create entrypoint scaffolds a usable token-free Node Runtime package", async () => {
   const output = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
   try {
@@ -23,7 +26,7 @@ test("npm create entrypoint scaffolds a usable token-free Node Runtime package",
       readonly allowScripts: Readonly<Record<string, boolean>>;
     };
     assert.equal(packageManifest.engines.node, ">=24.18.1 <25.0.0");
-    assert.deepEqual(packageManifest.allowScripts, { "esbuild@0.28.1": true, fsevents: false });
+    assert.deepEqual(packageManifest.allowScripts, allowedScripts);
     await assertOwnedSource(output, "sample.node");
     assert.equal(await exists(resolve(output, "src", "worker.ts")), false);
     assert.equal(await exists(resolve(output, "src", "sunder-contracts.d.ts")), false);
@@ -69,7 +72,7 @@ test("react-node template scaffolds a namespaced web view with the browser-only 
       readonly allowScripts: Readonly<Record<string, boolean>>;
     };
     assert.equal(packageManifest.engines.node, ">=24.18.1 <25.0.0");
-    assert.deepEqual(packageManifest.allowScripts, { "esbuild@0.28.1": true, fsevents: false });
+    assert.deepEqual(packageManifest.allowScripts, allowedScripts);
     await assertOwnedSource(output, "sample.react");
     const app = await readFile(resolve(output, "app", "src", "App.tsx"), "utf8");
     assert.match(

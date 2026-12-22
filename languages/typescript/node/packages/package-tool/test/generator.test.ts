@@ -986,8 +986,7 @@ void provider;
 });
 
 test("generator CLI supplies canonical V1 hashes", () => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     for (const [name, currentDescriptor] of [["basic", descriptor], ["bindings", bindingsDescriptor]] as const) {
       const descriptorPath = join(temporaryDirectory, `${name}.rpc.json`);
@@ -1017,8 +1016,7 @@ test("generator CLI supplies canonical V1 hashes", () => {
 });
 
 test("generator CLI refuses the same input and output path without changing the descriptor", () => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
     const source = `${JSON.stringify(descriptor, null, 2)}\n`;
@@ -1034,8 +1032,7 @@ test("generator CLI refuses the same input and output path without changing the 
 });
 
 test("generator CLI refuses a symbolic-link output without changing its target", (context) => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
     const targetPath = join(temporaryDirectory, "prior.ts");
@@ -1062,8 +1059,7 @@ test("generator CLI refuses a symbolic-link output without changing its target",
 });
 
 test("generator CLI refuses a non-regular output", () => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
     const bindingsPath = join(temporaryDirectory, "bindings.ts");
@@ -1079,8 +1075,7 @@ test("generator CLI refuses a non-regular output", () => {
 });
 
 test("generator CLI refuses input and output hard-link identity", () => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
     const bindingsPath = join(temporaryDirectory, "bindings.ts");
@@ -1097,8 +1092,7 @@ test("generator CLI refuses input and output hard-link identity", () => {
 });
 
 test("generator CLI refuses a symbolic-link descriptor source", (context) => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const targetPath = join(temporaryDirectory, "contract-target.rpc.json");
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
@@ -1124,8 +1118,7 @@ test("generator CLI refuses a symbolic-link descriptor source", (context) => {
 });
 
 test("generator CLI refuses symbolic-link output parents", (context) => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "contract.rpc.json");
     const targetDirectory = join(temporaryDirectory, "target");
@@ -1152,8 +1145,7 @@ test("generator CLI refuses symbolic-link output parents", (context) => {
 });
 
 test("generator CLI preserves an existing output when descriptor planning fails", () => {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-cli-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     const descriptorPath = join(temporaryDirectory, "invalid.rpc.json");
     const bindingsPath = join(temporaryDirectory, "bindings.ts");
@@ -1279,15 +1271,14 @@ void descriptorHash;
 }
 
 function compileGeneratedModule(source: string, usage: string): unknown {
-  const packageRoot = sdkPackageRoot();
-  const temporaryDirectory = mkdtempSync(join(packageRoot, ".generator-compile-"));
+  const temporaryDirectory = generatorDirectory();
   try {
     writeFileSync(join(temporaryDirectory, "bindings.ts"), source, "utf8");
     writeFileSync(join(temporaryDirectory, "usage.ts"), usage, "utf8");
     const configPath = join(temporaryDirectory, "tsconfig.json");
     const outputDirectory = join(temporaryDirectory, "out");
     writeFileSync(configPath, `${JSON.stringify({
-      extends: resolve(packageRoot, "../../tsconfig.base.json"),
+      extends: resolve(__dirname, "../../../../tsconfig.base.json"),
       compilerOptions: {
         declaration: false,
         exactOptionalPropertyTypes: true,
@@ -1300,7 +1291,7 @@ function compileGeneratedModule(source: string, usage: string): unknown {
     }, null, 2)}\n`, "utf8");
 
     const result = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "--project", configPath, "--pretty", "false"], {
-      cwd: packageRoot,
+      cwd: temporaryDirectory,
       encoding: "utf8",
     });
     const diagnostics = [result.error?.stack, result.stdout, result.stderr].filter(Boolean).join("\n");
@@ -1333,6 +1324,8 @@ function runGeneratorCli(inputPath: string, outputPath: string, cwd: string) {
   });
 }
 
-function sdkPackageRoot(): string {
-  return resolve(__dirname, "../../../sdk");
+function generatorDirectory(): string {
+  // Keep fixtures under dist-test so they resolve workspace dependencies without
+  // changing the SDK tree while parallel builds scan it for license notices.
+  return mkdtempSync(join(__dirname, ".generator-"));
 }

@@ -425,13 +425,12 @@ internal static class CurrentRidRuntimeHostTestSupport
             WorkerReleaseMetrics.FindRepositoryRoot(),
             "languages", "typescript", "node");
         var packageTool = Path.Combine(nodeRoot, "packages", "package-tool", "dist", "cli.js");
-        if (!File.Exists(packageTool))
+        if (!File.Exists(packageTool) || !File.Exists(Path.Combine(nodeRoot, "packages", "sdk", "dist", "index.js")))
         {
-            var compiler = Path.Combine(nodeRoot, "node_modules", "typescript", "bin", "tsc");
-            Assert.True(
-                File.Exists(compiler),
-                $"TypeScript workspace dependencies are required for the Node 24 Host lane: {compiler}");
-            await RunCheckedAsync(node.ExecutablePath!, [compiler, "-b"], nodeRoot, TimeSpan.FromMinutes(2));
+            // Use the workspace's build order and compiler selections. There is
+            // no root tsconfig, and the analyzer owns a separate compiler API.
+            var npm = Path.Combine(WorkerReleaseMetrics.FindRepositoryRoot(), "scripts", "npm-command.mjs");
+            await RunCheckedAsync(node.ExecutablePath!, [npm, "run", "build"], nodeRoot, TimeSpan.FromMinutes(2));
         }
         Assert.True(File.Exists(packageTool), $"Sunder TypeScript package tool was not built: {packageTool}");
         var projectRoot = Path.Combine(nodeRoot, "fixtures", "runtime-backed-worker");

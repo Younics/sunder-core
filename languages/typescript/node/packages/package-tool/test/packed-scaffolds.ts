@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +23,12 @@ export async function exercisePackedScaffolds(archives: readonly string[], creat
       const source = await readFile(resolve(root, `src/services.${language}`));
       const lock = await readFile(resolve(root, "sunder-contracts.lock.json"));
       await execNpm(["install", "--ignore-scripts", "--no-audit", "--no-fund", ...archives], { cwd: root });
+      // Both compilers must coexist in a real consumer install. Resolving the
+      // project compiler from the analyzer (or vice versa) breaks one of them.
+      const project = createRequire(resolve(root, "package.json"));
+      const analyzer = createRequire(project.resolve("@younics/sunder-package-tool"));
+      assert.equal(project("typescript").version, "7.1.2");
+      assert.equal(analyzer("typescript").version, "6.0.3");
       const sdkRoot = resolve(root, "node_modules/@younics/sunder-sdk");
       const sdk = JSON.parse(await readFile(resolve(sdkRoot, "package.json"), "utf8"));
       assert.equal(sdk.peerDependenciesMeta.react.optional, true);
@@ -39,7 +46,7 @@ export async function exercisePackedScaffolds(archives: readonly string[], creat
       await writeFile(resolve(root, "tsconfig.browser-declarations.json"), JSON.stringify({ compilerOptions: {
         target: "ES2023", module: "ESNext", moduleResolution: "Bundler", lib: ["ES2023", "DOM", "DOM.Iterable"], types: [], strict: true, noEmit: true, skipLibCheck: false,
       }, files: ["browser-declarations.ts"] }));
-      await exec(process.execPath, [resolve(root, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.browser-declarations.json"], { cwd: root });
+      await execNpm(["exec", "--offline", "--", "tsc", "-p", "tsconfig.browser-declarations.json"], { cwd: root });
       await run("sunder:dev:once");
       await exerciseOwnedWorker(root, true, "1.0.0", { packageName: name, app: preset === "react-node" });
       await run("build");
