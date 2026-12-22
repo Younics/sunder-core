@@ -83,19 +83,35 @@ Durable Host and Runtime state are not stored with executable payloads and survi
 
 These launchers keep the Host independent from the App UI without registering login-start or machine-wide services.
 
-In macOS Activity Monitor, search for **Sunder**. The desktop distribution uses
-the Sunder icon for **Sunder Supervisor** and **Sunder Runtime**. Each active
-package has two processes:
+### Identifying background processes
+
+**Sunder Supervisor** owns the session and **Sunder Runtime** manages packages.
+Each active package Worker has a dedicated Guardian:
 
 - `Sunder Worker (<package ID>)` runs the package in its selected .NET or Node runtime.
-- `Sunder Guardian (<package ID>)` manages that Worker's lifetime and process group.
+- `Sunder Guardian (<package ID>)` starts the authorized Worker and monitors its lifetime.
+  The Runtime uses a Windows job or Unix process group for containment.
 
-These names use background Launch Services registration. If registration is
-unavailable, or a tool reads the executable directly, it can show
-`Sunder.Host.Supervisor`, `Sunder.Runtime.Host`, `dotnet` or `node`. The Runtime
-startup log records both PIDs for each package. Match PIDs from the same activation
-when comparing CPU and memory across upgrades or restarts. Process management and
-recovery use the executable and process birth identity, independent of these labels.
+- **macOS:** Search for `Sunder` in Activity Monitor. The desktop build supplies
+  the Sunder icon for the Supervisor, Runtime, Guardians and managed Workers.
+  Node sets its own process title and retains its launcher icon. Background
+  registration uses an optional Launch Services entry point. If unavailable,
+  process tools can show the executable name instead.
+- **Windows:** The three Host executables embed the Sunder icon and the descriptions
+  `Sunder Supervisor`, `Sunder Runtime` and `Sunder Guardian`. Tools that show
+  image names use `Sunder.Host.Supervisor.exe`, `Sunder.Runtime.Host.exe` and
+  `Sunder.Host.Guardian.exe`. Workers retain the signed vendor launcher identity.
+- **Linux:** Tools that read `/proc/<pid>/comm` show `Sunder Supervis` (the
+  15-byte limit), `Sunder Runtime`, `Sunder Guardian` and `Sunder Worker` for
+  managed Workers. For Node, use the command line to see the full Worker title.
+  Desktop icons depend on the process viewer.
+
+For managed Workers on macOS and Linux the Host uses a startup hook that clears
+its configuration before package code runs. Workers that disable startup hooks
+keep the launcher name. The Runtime startup log records both PIDs for each
+package. Match PIDs from the same activation when comparing resource usage.
+Recovery checks the executable and process birth identity independently of
+display names.
 
 ## State And Authentication
 

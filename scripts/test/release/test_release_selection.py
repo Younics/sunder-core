@@ -185,6 +185,8 @@ class ReleaseSelectionTests(unittest.TestCase):
                  ("app", "shared/PackageSessionDirectories.cs"),
                  ("app", "host/Sunder.App/Sunder.App.csproj"),
                  ("host", "host/Sunder.Runtime.Host/Services/AppProcessPolicySessions.cs"),
+                 ("host", "host/Sunder.Host.Guardian/ExecutionRuntimeProcessGuardian.cs"),
+                 ("host", "host/BundledHostVersion.props"),
                  ("host", "tests/Sunder.Runtime.Host.Tests/AppProcessPolicySessionsTests.cs"))
         for event, owner, relative in ((event, owner, path) for event in ("pull_request", "merge_group") for owner, path in cases):
             with self.subTest(event=event, path=relative), tempfile.TemporaryDirectory() as temporary:

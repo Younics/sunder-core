@@ -6,9 +6,6 @@ internal static class MacOsProcessDisplay
 {
     private const string Foundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string Services = "/System/Library/Frameworks/CoreServices.framework/CoreServices";
-    internal const string StartupHooks = "DOTNET_STARTUP_HOOKS";
-
-    internal static string WorkerName(string packageId) => $"Sunder Worker ({packageId})";
 
     internal static void Register(string name)
     {
@@ -29,9 +26,8 @@ internal static class MacOsProcessDisplay
                 // CFBundleDisplayName alone leaves the launcher name in the table.
                 SetString(info, "CFBundleName", name);
 
-                // The Runtime and the managed Worker hook live in the signed
-                // Supervisor's Resources. Use its icon, retaining each process's
-                // own executable and identifier. Never consult the package cwd.
+                // The Guardian and managed Worker hook live in the signed
+                // Runtime's Resources. Never resolve icons from the package cwd.
                 var bundle = MacOsSupervisorBundle.RuntimeBundlePath(typeof(MacOsProcessDisplay).Assembly.Location);
                 if (bundle is not null) SetString(info, "LSBundlePath", bundle);
                 _ = CheckIn(-2 /* current session */, info);

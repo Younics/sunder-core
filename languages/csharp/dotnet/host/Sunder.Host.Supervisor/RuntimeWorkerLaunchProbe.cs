@@ -56,7 +56,9 @@ internal static class RuntimeWorkerLaunchProbe
         {
             UseShellExecute = false,
             CreateNoWindow = true,
-            WorkingDirectory = Path.GetDirectoryName(runtimeHostPath)!,
+            WorkingDirectory = OperatingSystem.IsMacOS()
+                ? MacOsSupervisorBundle.RuntimeWorkingDirectory(runtimeHostPath)
+                : Path.GetDirectoryName(runtimeHostPath)!,
         };
         if (isDotnetAssembly)
         {

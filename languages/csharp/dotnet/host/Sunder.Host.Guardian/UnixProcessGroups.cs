@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Sunder.Runtime.Host.Services;
+namespace Sunder.Host.Guardian;
 
 internal static class UnixProcessGroups
 {

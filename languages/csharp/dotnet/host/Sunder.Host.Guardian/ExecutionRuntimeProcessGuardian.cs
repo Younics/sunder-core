@@ -3,19 +3,32 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Sunder.Runtime.LocalState;
 using Sunder.Sdk.Packaging;
 
-namespace Sunder.Runtime.Host.Services;
+namespace Sunder.Host.Guardian;
+
+internal sealed record ExecutionRuntimeGuardianPayloadReportV1(
+    int SchemaVersion,
+    Guid Generation,
+    int ProcessId,
+    string ProcessBirthIdentity)
+{
+    public const int CurrentSchemaVersion = 2;
+}
 
 internal static class ExecutionRuntimeProcessGuardian
 {
     internal const string InvocationArgument = "--execution-runtime-process-guardian-v1";
+    internal const string WorkerProtocol = "sunder.worker.v2";
 
-    public static bool IsInvocation(IReadOnlyList<string> arguments)
-        => arguments.Count > 0
-           && string.Equals(arguments[0], InvocationArgument, StringComparison.Ordinal);
+    private static Task<int> Main(string[] args)
+    {
+        LinuxProcessDisplayName.Set("Sunder Guardian");
+        return RunAsync(args);
+    }
 
-    public static async Task<int> RunAsync(
+    private static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken = default)
     {
@@ -92,14 +105,14 @@ internal static class ExecutionRuntimeProcessGuardian
             {
                 startInfo.ArgumentList.Add(arguments[6 + index]);
             }
-            if (OperatingSystem.IsMacOS()) ConfigureMacOsDisplay(startInfo);
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) ConfigureUnixDisplay(startInfo);
 
             payload = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             if (!payload.Start())
             {
                 return 71;
             }
-            var payloadIdentity = new SystemExecutionRuntimeProcessController().Observe(payload);
+            var payloadIdentity = ExecutionRuntimeProcessObservation.Capture(payload);
             await WritePayloadReportAsync(
                     payloadReportPath,
                     new ExecutionRuntimeGuardianPayloadReportV1(
@@ -165,10 +178,10 @@ internal static class ExecutionRuntimeProcessGuardian
         }
     }
 
-    private static void ConfigureMacOsDisplay(ProcessStartInfo worker)
+    private static void ConfigureUnixDisplay(ProcessStartInfo worker)
     {
         if (!worker.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol)
-            || protocol != SunderWorkerProtocol.Name
+            || protocol != WorkerProtocol
             || !worker.Environment.TryGetValue("SUNDER_PACKAGE_ID", out var id)
             || !PackageId.TryParse(id, out var packageId)) return;
 
@@ -177,16 +190,16 @@ internal static class ExecutionRuntimeProcessGuardian
         // Keep the installed executable, entry point and lease identity intact.
         if (Path.GetFileName(worker.FileName) == "dotnet" && worker.ArgumentList is ["exec", var entryPoint])
         {
-            var hook = typeof(MacOsProcessDisplay).Assembly.Location;
-            // ':' separates hooks on macOS. Never interpret part of a directory
+            var hook = typeof(StartupHook).Assembly.Location;
+            // ':' separates hooks on Unix. Never interpret part of a directory
             // name as a second assembly or resolve one from the package.
             if (Path.IsPathFullyQualified(hook) && !hook.Contains(Path.PathSeparator) && File.Exists(hook)
                 && SupportsDisplayHook(entryPoint))
-                worker.Environment[MacOsProcessDisplay.StartupHooks] = hook;
+                worker.Environment[StartupHook.StartupHooks] = hook;
         }
         else if (Path.GetFileName(worker.FileName) == "node" && worker.ArgumentList.Count == 1)
         {
-            worker.ArgumentList.Insert(0, "--title=" + MacOsProcessDisplay.WorkerName(packageId.ToString()));
+            worker.ArgumentList.Insert(0, "--title=" + StartupHook.WorkerName(packageId.ToString()));
         }
     }
 
@@ -297,7 +310,7 @@ internal static class ExecutionRuntimeProcessGuardian
                 await JsonSerializer.SerializeAsync(
                         stream,
                         report,
-                        ExecutionRuntimeStore.JsonOptions,
+                        JsonSerializerOptions.Web,
                         cancellationToken)
                     .ConfigureAwait(false);
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);

@@ -54,6 +54,11 @@ public sealed class UserHostPayloadStoreTests
                 const string display = "Sunder.Host.ProcessDisplay.dll";
                 Assert.Equal(activeBundle, MacOsSupervisorBundle.RuntimeBundlePath(
                     Path.Combine(managedDirectory, "RuntimeHost", display)));
+                var runtime = Path.Combine(managedDirectory, "RuntimeHost", "Sunder Runtime.app");
+                Assert.Equal(runtime, MacOsSupervisorBundle.RuntimeBundlePath(
+                    Path.Combine(runtime, "Contents", "Resources", display)));
+                Assert.Null(MacOsSupervisorBundle.RuntimeBundlePath(
+                    Path.Combine(source, "Sunder Runtime.app", "Contents", "Resources", display)));
                 Assert.Null(MacOsSupervisorBundle.RuntimeBundlePath(Path.Combine(source, "RuntimeHost", display)));
                 Assert.Equal($"supervisor-{version}", File.ReadAllText(executable));
                 File.WriteAllText(launchPath, "changed after commit");

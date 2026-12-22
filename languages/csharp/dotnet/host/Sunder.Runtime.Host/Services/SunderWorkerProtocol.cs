@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Sunder.Host.Guardian;
 using Sunder.Package.Hosting;
 using Sunder.Runtime.LocalState;
 
@@ -10,7 +11,7 @@ namespace Sunder.Runtime.Host.Services;
 internal static class SunderWorkerProtocol
 {
     public const string V2Capability = Sunder.Package.Format.SunderPackageFormat.WorkerProtocolV2Capability;
-    public const string Name = "sunder.worker.v2";
+    public const string Name = ExecutionRuntimeProcessGuardian.WorkerProtocol;
     public const int Version = 2;
     public const long MaximumSafeInteger = 9_007_199_254_740_991;
     public const int EnvelopeReserveBytes = 64 * 1024;

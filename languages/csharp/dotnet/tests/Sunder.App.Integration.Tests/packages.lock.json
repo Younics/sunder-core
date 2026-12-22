@@ -317,6 +317,14 @@
       "sunder.host.contracts": {
         "type": "Project"
       },
+      "sunder.host.guardian": {
+        "type": "Project",
+        "dependencies": {
+          "Sunder.Host.ProcessDisplay": "[1.0.0, )",
+          "Sunder.Runtime.LocalState": "[1.0.0, )",
+          "Sunder.Sdk": "[1.3.0, )"
+        }
+      },
       "sunder.host.processdisplay": {
         "type": "Project"
       },
@@ -358,6 +366,7 @@
       "sunder.runtime.host": {
         "type": "Project",
         "dependencies": {
+          "Sunder.Host.Guardian": "[1.3.0, )",
           "Sunder.Host.ProcessDisplay": "[1.0.0, )",
           "Sunder.Package.Format": "[1.0.0, )",
           "Sunder.Package.Hosting": "[1.0.0, )",
@@ -374,7 +383,7 @@
         "type": "Project",
         "dependencies": {
           "Sunder.Core.TestSupport": "[1.0.0, )",
-          "Sunder.Runtime.Host": "[1.0.0, )"
+          "Sunder.Runtime.Host": "[1.3.0, )"
         }
       },
       "sunder.runtime.localstate": {

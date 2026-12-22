@@ -82,6 +82,15 @@ class NativeSelectionTests(unittest.TestCase):
                     self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "NUGET_API_KEY", "NODE_AUTH_TOKEN"} & evaluate.call_args.kwargs["env"].keys())
                     evaluate.return_value = b"2.0.0\n"
                     with self.assertRaisesRegex(ValueError, "Evaluated"): native.authored_version(component, root, evaluate=True)
+            supervisor = root / native.PROJECTS["host"]
+            shared = supervisor.parent.parent / "BundledHostVersion.props"
+            shared.write_text("<Project><PropertyGroup><Version>1.2.3</Version></PropertyGroup></Project>")
+            declaration = r'<Import Project="..\BundledHostVersion.props" />'
+            supervisor.write_text(f"<Project>{declaration}</Project>")
+            self.assertEqual("1.2.3", native.authored_version("host", root))
+            supervisor.write_text(f"<Project>{declaration}<PropertyGroup><Version>1.2.3</Version></PropertyGroup></Project>")
+            with self.assertRaisesRegex(ValueError, "unconditional shared version"):
+                native.authored_version("host", root)
 
     def test_bundled_runtime_dependency_manifest_must_match_its_supervisor(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(native, "authored_version", return_value="1.2.3"):
@@ -91,8 +100,11 @@ class NativeSelectionTests(unittest.TestCase):
             worker.mkdir(parents=True)
             target = ".NETCoreApp,Version=v11.0/linux-arm64"
 
-            def write_deps(folder, name, version):
+            def write_deps(folder, name, version, guardian=None):
                 libraries = {f"{name}/{version}": {}}
+                if guardian:
+                    libraries[f"{name}/{version}"]["dependencies"] = {"Sunder.Host.Guardian": guardian}
+                    libraries[f"Sunder.Host.Guardian/{guardian}"] = {}
                 (folder / f"{name}.deps.json").write_text(json.dumps(
                     dict(runtimeTarget=dict(name=target), targets={target: libraries}, libraries=libraries)))
 
@@ -100,7 +112,14 @@ class NativeSelectionTests(unittest.TestCase):
             write_deps(worker, "Sunder.Runtime.Host", "1.0.0")
             with self.assertRaisesRegex(ValueError, "expected Sunder.Runtime.Host/1.2.3"):
                 native.check_bundled_host(root, "linux-arm64")
-            write_deps(worker, "Sunder.Runtime.Host", "1.2.3")
+            write_deps(worker, "Sunder.Runtime.Host", "1.2.3", "1.0.0")
+            with self.assertRaisesRegex(ValueError, "must reference Sunder.Host.Guardian/1.2.3"):
+                native.check_bundled_host(root, "linux-arm64")
+            write_deps(worker, "Sunder.Runtime.Host", "1.2.3", "1.2.3")
+            write_deps(worker, "Sunder.Host.Guardian", "1.0.0")
+            with self.assertRaisesRegex(ValueError, "expected Sunder.Host.Guardian/1.2.3"):
+                native.check_bundled_host(root, "linux-arm64")
+            write_deps(worker, "Sunder.Host.Guardian", "1.2.3")
             native.check_bundled_host(root, "linux-arm64")
             with self.assertRaisesRegex(ValueError, "expected linux-x64"):
                 native.check_bundled_host(root, "linux-x64")

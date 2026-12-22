@@ -304,87 +304,6 @@ else
   artifact_root="$repo_root/$output_root"
 fi
 
-create_macos_icon() {
-  local source_png="$repo_root/languages/csharp/dotnet/host/Sunder.App/Assets/Images/logo.png"
-  local icon_root="$artifact_root/icons"
-  local iconset="$icon_root/Sunder.iconset"
-  local icns="$icon_root/Sunder.icns"
-
-  if ! command -v sips >/dev/null 2>&1 || ! command -v iconutil >/dev/null 2>&1; then
-    echo "macOS packaging requires sips and iconutil to create an .icns icon." >&2
-    exit 1
-  fi
-  if [[ ! -f "$source_png" ]]; then
-    echo "macOS packaging icon source is missing: $source_png" >&2
-    exit 1
-  fi
-
-  rm -rf "$iconset"
-  rm -f "$icns"
-  mkdir -p "$iconset"
-  sips -z 16 16 "$source_png" --out "$iconset/icon_16x16.png" >/dev/null
-  sips -z 32 32 "$source_png" --out "$iconset/icon_16x16@2x.png" >/dev/null
-  sips -z 32 32 "$source_png" --out "$iconset/icon_32x32.png" >/dev/null
-  sips -z 64 64 "$source_png" --out "$iconset/icon_32x32@2x.png" >/dev/null
-  sips -z 128 128 "$source_png" --out "$iconset/icon_128x128.png" >/dev/null
-  sips -z 256 256 "$source_png" --out "$iconset/icon_128x128@2x.png" >/dev/null
-  sips -z 256 256 "$source_png" --out "$iconset/icon_256x256.png" >/dev/null
-  sips -z 512 512 "$source_png" --out "$iconset/icon_256x256@2x.png" >/dev/null
-  sips -z 512 512 "$source_png" --out "$iconset/icon_512x512.png" >/dev/null
-  sips -z 1024 1024 "$source_png" --out "$iconset/icon_512x512@2x.png" >/dev/null
-  iconutil -c icns "$iconset" -o "$icns"
-  printf '%s\n' "$icns"
-}
-
-bundle_macos_supervisor() {
-  local icon="$1"
-  local supervisor_root="$publish_dir/RuntimeHost"
-  local bundle="$supervisor_root/Sunder Supervisor.app"
-  local staging host_version
-  host_version="$(jq -er '.libraries | keys[] | select(startswith("Sunder.Host.Supervisor/")) | split("/")[1] | split("-")[0]' \
-    "$supervisor_root/Sunder.Host.Supervisor.deps.json")"
-  [[ "$host_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-  staging="$(mktemp -d "$publish_dir/.supervisor.XXXXXX")"
-  # Non-Mach-O files under MacOS acquire signatures in extended attributes.
-  # A Full update carries only file bytes. Seal the managed files as resources
-  # and use the SDK apphost bound to the self-contained runtime there.
-  mkdir -p "$staging/Contents/MacOS"
-  mv "$supervisor_root/Sunder.Host.Supervisor.bundle" "$staging/Contents/MacOS/Sunder.Host.Supervisor"
-  rm "$supervisor_root/Sunder.Host.Supervisor"
-  mv "$supervisor_root" "$staging/Contents/Resources"
-  cp "$icon" "$staging/Contents/Resources/Sunder.icns"
-  cat > "$staging/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key>
-  <string>dev.sunder.supervisor</string>
-  <key>NSAppBundlesUsageDescription</key>
-  <string>Sunder Supervisor lets the packages you run update or modify other apps on your Mac.</string>
-  <key>CFBundleName</key>
-  <string>Sunder Supervisor</string>
-  <key>CFBundleDisplayName</key>
-  <string>Sunder Supervisor</string>
-  <key>CFBundleExecutable</key>
-  <string>Sunder.Host.Supervisor</string>
-  <key>CFBundleIconFile</key>
-  <string>Sunder.icns</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>$host_version</string>
-  <key>CFBundleVersion</key>
-  <string>$host_version</string>
-  <key>LSBackgroundOnly</key>
-  <true/>
-</dict>
-</plist>
-PLIST
-  mkdir "$supervisor_root"
-  mv "$staging" "$bundle"
-}
-
 create_macos_plist() {
   local plist_dir="$artifact_root/macos"
   local plist="$plist_dir/Sunder.Info.plist"
@@ -544,6 +463,7 @@ mv "$published_settings_temp" "$published_settings"
 required_bundled_files=(
   "$publish_dir/RuntimeHost/Sunder.Host.Supervisor"
   "$publish_dir/RuntimeHost/RuntimeHost/Sunder.Runtime.Host"
+  "$publish_dir/RuntimeHost/RuntimeHost/Sunder.Host.Guardian"
   "$publish_dir/Cli/sunder"
 )
 for required_bundled_file in "${required_bundled_files[@]}"; do
@@ -571,21 +491,16 @@ case "$runtime" in
     pack_args+=(--icon "$repo_root/languages/csharp/dotnet/host/Sunder.App/Assets/Images/logo.png" --categories Utility)
     ;;
   osx-*)
-    macos_icon="$(create_macos_icon)"
+    macos_icon="$(bash "$script_dir/macos/create-icon.sh" "$artifact_root/icons")"
     macos_plist="$(create_macos_plist)"
     # Velopack omits symbols and createdump. Filter them before sealing the
     # Supervisor: the final App signature cannot repair an inner resource seal.
     find "$publish_dir" -type f \( -name '*.pdb' -o -name createdump \) -delete
-    bundle_macos_supervisor "$macos_icon"
-    supervisor_bundle="$publish_dir/RuntimeHost/Sunder Supervisor.app"
-    resources="$supervisor_bundle/Contents/Resources"
     sign_args=(--force --options runtime --timestamp --sign "$mac_sign_app_identity" --keychain "$mac_keychain")
-    for native_dir in "$resources" "$resources/RuntimeHost" "$publish_dir"; do
-      codesign "${sign_args[@]}" "$native_dir"/*.dylib
-    done
+    bash "$script_dir/macos/bundle-host.sh" "$publish_dir" "$macos_icon" "${sign_args[@]}"
+    codesign "${sign_args[@]}" "$publish_dir"/*.dylib
     codesign "${sign_args[@]}" --entitlements "$script_dir/macos/supervisor.entitlements.plist" \
-      "$resources/RuntimeHost/Sunder.Runtime.Host" "$supervisor_bundle" "$publish_dir/Cli/sunder"
-    codesign --verify --deep --strict "$supervisor_bundle"
+      "$publish_dir/Cli/sunder"
 
     # Only Mach-O launchers belong in MacOS. The Full ZIP cannot carry the
     # extended attributes codesign uses for managed assemblies in that directory.
@@ -670,6 +585,7 @@ case "$runtime" in
       exit 1
     fi
     supervisor_bundle="$app_path/Contents/Resources/RuntimeHost/Sunder Supervisor.app"
+    runtime_bundle="$supervisor_bundle/Contents/Resources/RuntimeHost/Sunder Runtime.app"
     cmp "$macos_icon" "$supervisor_bundle/Contents/Resources/Sunder.icns"
     codesign --verify --deep --strict --verbose=2 "$supervisor_bundle"
     supervisor_signature="$(codesign --display --verbose=4 "$supervisor_bundle" 2>&1)"
@@ -688,7 +604,10 @@ case "$runtime" in
       echo "The packaged Supervisor lacks a stable Developer ID designated requirement." >&2
       exit 1
     fi
-    # Verify both seals using only the bytes carried by the Full update. Restore
+    runtime_requirement="${app_requirement/\"$mac_bundle_id\"/\"dev.sunder.runtime\"}"
+    cmp "$macos_icon" "$runtime_bundle/Contents/Resources/Sunder.icns"
+    codesign --verify --deep --strict --verbose=2 -R="$runtime_requirement" "$runtime_bundle"
+    # Verify all seals using only the bytes carried by the Full update. Restore
     # Velopack's one known relative link, never an arbitrary archive target.
     update_root="$dmg_work_root/full"
     unzip -q "$release_dir/Sunder-$version-$velopack_channel-full.nupkg" \
@@ -705,6 +624,11 @@ case "$runtime" in
     cmp "$supervisor_bundle/Contents/MacOS/Sunder.Host.Supervisor" \
         "$update_supervisor/Contents/MacOS/Sunder.Host.Supervisor"
     codesign --verify --deep --strict --verbose=2 -R="$supervisor_requirement" "$update_supervisor"
+    update_runtime="$update_supervisor/Contents/Resources/RuntimeHost/Sunder Runtime.app"
+    cmp "$runtime_bundle/Contents/MacOS/Sunder.Runtime.Host" "$update_runtime/Contents/MacOS/Sunder.Runtime.Host"
+    cmp "$runtime_bundle/Contents/Resources/Sunder.Host.Guardian" "$update_runtime/Contents/Resources/Sunder.Host.Guardian"
+    codesign --verify --deep --strict --verbose=2 -R="$runtime_requirement" "$update_runtime"
+    codesign --verify --strict --verbose=2 "$update_runtime/Contents/Resources/Sunder.Host.Guardian"
     xcrun stapler validate "$app_path"
     spctl --assess --type execute --verbose=4 "$app_path"
 

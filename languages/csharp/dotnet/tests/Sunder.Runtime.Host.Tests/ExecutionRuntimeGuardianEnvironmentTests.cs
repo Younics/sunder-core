@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sunder.Host.Guardian;
 using Sunder.Runtime.Host.Services;
 using Xunit;
 

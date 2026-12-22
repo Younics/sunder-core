@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyTitle>Sunder Guardian</AssemblyTitle>
+    <ApplicationIcon>..\Sunder.App\Assets\Images\app.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sunder.Host.ProcessDisplay\Sunder.Host.ProcessDisplay.csproj" />
+    <ProjectReference Include="..\Sunder.Runtime.LocalState\Sunder.Runtime.LocalState.csproj" />
+    <ProjectReference Include="..\..\packages\Sunder.Sdk\Sunder.Sdk.csproj" />
+    <InternalsVisibleTo Include="Sunder.Runtime.Host" />
+    <InternalsVisibleTo Include="Sunder.Runtime.Host.Tests" />
+  </ItemGroup>
+  <Import Project="..\BundledHostVersion.props" />
+</Project>

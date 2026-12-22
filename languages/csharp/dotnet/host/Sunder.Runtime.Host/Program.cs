@@ -7,13 +7,6 @@ using Sunder.Runtime.Host.Endpoints;
 using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.LocalState;
 
-if (ExecutionRuntimeProcessGuardian.IsInvocation(args))
-{
-    Sunder.LinuxProcessDisplayName.Set("Sunder Guardian");
-    Environment.ExitCode = await ExecutionRuntimeProcessGuardian.RunAsync(args);
-    return;
-}
-
 Sunder.LinuxProcessDisplayName.Set("Sunder Runtime");
 Sunder.MacOsProcessDisplay.Register("Sunder Runtime");
 var startupPhaseStarted = Stopwatch.GetTimestamp();

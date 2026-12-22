@@ -65,7 +65,7 @@ public sealed partial class OfficialProcessRuntimeTests(
         using var ambient = new AmbientRuntimePoison(fixture.RootPath);
         await VerifyAsync(dotNet, "official.dotnet.recipe");
         await VerifyAsync(node, "official.node.recipe");
-        if (OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
             await VerifyAsync(dotNet, "official.dotnet.nohooks", disableHooks: true);
 
         async Task VerifyAsync(ExecutionRuntimeReceiptV1 runtime, string packageId, bool disableHooks = false)
@@ -140,12 +140,20 @@ public sealed partial class OfficialProcessRuntimeTests(
                 Assert.True(lease.IsAttached);
                 Assert.Equal(receipt.ContentIdentity, lease.ContentIdentity);
                 Assert.Equal(package.PackageId, lease.PackageId);
+                if (isDotNet) Assert.False(statusRoot.GetProperty("hasStartupHook").GetBoolean());
                 if (OperatingSystem.IsMacOS())
                 {
-                    if (isDotNet) Assert.False(statusRoot.GetProperty("hasStartupHook").GetBoolean());
                     if (!disableHooks)
                         MacOsProcessAssertions.BackgroundName(lease.ProcessId!.Value, $"Sunder Worker ({package.PackageId})");
                     MacOsProcessAssertions.BackgroundName(lease.ContainmentProcessId!.Value, $"Sunder Guardian ({package.PackageId})");
+                }
+                if (OperatingSystem.IsLinux() && !disableHooks)
+                {
+                    var proc = $"/proc/{lease.ProcessId}";
+                    if (isDotNet)
+                        Assert.Equal("Sunder Worker\n", await File.ReadAllTextAsync(proc + "/comm"));
+                    else
+                        Assert.Equal($"Sunder Worker ({package.PackageId})", (await File.ReadAllTextAsync(proc + "/cmdline")).TrimEnd('\0'));
                 }
 
                 await activated.Worker.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));

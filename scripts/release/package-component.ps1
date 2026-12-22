@@ -19,7 +19,7 @@ dotnet publish $project -c Release -r $Rid --no-restore --self-contained true `
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $suffix = if ($IsWindows) { '.exe' } else { '' }
 if ($Component -eq 'host') {
-    foreach ($file in @("Sunder.Host.Supervisor$suffix", "RuntimeHost/Sunder.Runtime.Host$suffix")) {
+    foreach ($file in @("Sunder.Host.Supervisor$suffix", "RuntimeHost/Sunder.Runtime.Host$suffix", "RuntimeHost/Sunder.Host.Guardian$suffix")) {
         if (-not (Test-Path -LiteralPath (Join-Path $output $file) -PathType Leaf)) { throw "Missing Host payload: $file" }
     }
     python3 "$root/scripts/test/release/smoke-host.py" $output --expected-version $Version

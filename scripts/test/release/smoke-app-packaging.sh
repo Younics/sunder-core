@@ -18,6 +18,22 @@ case "$(uname -s)" in
     ;;
   Darwin)
     swiftc -typecheck scripts/release/macos/render-sunder-dmg-background.swift
+    # Exercise the real nested launchers and resource seals without release credentials.
+    project=languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj
+    host_version="$(dotnet msbuild "$project" -getProperty:Version)"
+    dotnet publish "$project" -c Release -r "$1" --self-contained true \
+      -p:RestoreLockedMode=false -p:NuGetLockFilePath="obj/packages.$1.lock.json" \
+      -p:IncludeSourceRevisionInInformationalVersion=false -p:SunderPackageDesktopApp=true \
+      -o "$work/publish/RuntimeHost"
+    python3 -B scripts/release/native_release.py check-bundled-host --directory "$work/publish" --rid "$1"
+    icon="$(bash scripts/release/macos/create-icon.sh "$work/icons")"
+    bash scripts/release/macos/bundle-host.sh "$work/publish" "$icon" \
+      --force --options runtime --timestamp=none --sign -
+    supervisor="$work/publish/RuntimeHost/Sunder Supervisor.app"
+    runtime="$supervisor/Contents/Resources/RuntimeHost/Sunder Runtime.app"
+    cmp "$icon" "$supervisor/Contents/Resources/Sunder.icns"
+    cmp "$icon" "$runtime/Contents/Resources/Sunder.icns"
+    python3 -B scripts/test/release/smoke-host.py "$supervisor/Contents/MacOS" --expected-version "$host_version"
     app="$work/Sunder.app"
     mkdir -p "$app/Contents/MacOS"
     python3 - "$app" <<'PY'

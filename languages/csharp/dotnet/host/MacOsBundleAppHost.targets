@@ -1,5 +1,5 @@
 <Project>
-  <!-- The packaged App and Supervisor keep managed files in Resources so
+  <!-- The packaged App, Supervisor and Runtime keep managed files in Resources so
        macOS seals their bytes. Normal builds and standalone publishes stay flat. -->
   <Target Name="CreateMacOsBundleAppHost" AfterTargets="Publish"
           Condition="'$(SunderPackageDesktopApp)' == 'true' and ('$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64')">

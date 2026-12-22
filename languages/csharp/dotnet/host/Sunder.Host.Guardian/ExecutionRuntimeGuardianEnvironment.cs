@@ -1,4 +1,4 @@
-namespace Sunder.Runtime.Host.Services;
+namespace Sunder.Host.Guardian;
 
 internal static class ExecutionRuntimeGuardianEnvironment
 {
