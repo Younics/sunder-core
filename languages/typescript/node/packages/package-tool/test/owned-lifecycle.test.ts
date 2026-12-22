@@ -178,7 +178,8 @@ test("deleted baseline, V3->V2 and non-RPC laundering cannot bypass current sour
     await assert.rejects(loadProject(root), /fallback/); // canonical lock is itself source evidence
   } finally { await rm(root, { recursive: true, force: true }); }
 });
-test("draft removal retains only immutable history and stale prebuilt/incomplete unions cannot release", { timeout: 120_000 }, async () => {
+// This deadline covers both builds and all four pack attempts in separate CLI processes.
+test("draft removal retains only immutable history and stale prebuilt/incomplete unions cannot release", { timeout: 240_000 }, async () => {
   const root = await project();
   try {
     await run(root, "contracts", "accept"); await run(root, "contracts", "freeze", "echo"); await run(root, "build");
