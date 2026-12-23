@@ -57,6 +57,17 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         }
 
         File.Delete(payloadReportPath);
+        if (payloadStartInfo.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol)
+            && protocol == SunderWorkerProtocol.Name)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (OperatingSystem.IsWindows())
+                return WindowsWorker.Start(leaseId, payloadStartInfo, processes);
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+                return await StartUnixWorkerAsync(generation, payloadStartInfo, cancellationToken).ConfigureAwait(false);
+            throw new PlatformNotSupportedException("Worker process containment is unavailable.");
+        }
+
         var jobName = OperatingSystem.IsWindows()
             ? $@"Local\Sunder.ExecutionRuntime.{leaseId}"
             : null;
@@ -197,25 +208,7 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
             {
                 return ExecutionRuntimeContainmentProbe.Empty;
             }
-            var guardianProbe = MapActiveGuardianProbe(lease);
-            if (guardianProbe is ExecutionRuntimeContainmentProbe.Active
-                or ExecutionRuntimeContainmentProbe.Unavailable
-                || !lease.IsAttached)
-            {
-                return guardianProbe;
-            }
-            var payloadProbe = processes.Probe(
-                lease.ProcessId!.Value,
-                lease.ProcessBirthIdentity!,
-                lease.ExecutablePath!);
-            if (payloadProbe == ExecutionRuntimeProcessProbe.Unavailable)
-            {
-                return ExecutionRuntimeContainmentProbe.Unavailable;
-            }
-            return payloadProbe == ExecutionRuntimeProcessProbe.Matching
-                   && WindowsJob.ContainsProcess(job, lease.ProcessId.Value)
-                ? ExecutionRuntimeContainmentProbe.Active
-                : ExecutionRuntimeContainmentProbe.IdentityMismatch;
+            return ProbeActiveWindowsJob(lease, job);
         }
 
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
@@ -290,7 +283,8 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         if (OperatingSystem.IsWindows())
         {
             using var job = WindowsJob.TryOpen(lease.ContainmentIdentity!, out _);
-            if (job is null)
+            // Verify membership on the exact handle that will be signalled.
+            if (job is null || ProbeActiveWindowsJob(lease, job) != ExecutionRuntimeContainmentProbe.Active)
             {
                 return await ConfirmEmptyAfterTerminalRaceAsync(lease).ConfigureAwait(false);
             }
@@ -436,14 +430,25 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         }
     }
 
-    private ExecutionRuntimeContainmentProbe MapActiveGuardianProbe(
-        ExecutionRuntimeProcessLeaseV1 lease)
-        => ProbeGuardian(lease) switch
+    private ExecutionRuntimeContainmentProbe ProbeActiveWindowsJob(
+        ExecutionRuntimeProcessLeaseV1 lease, SafeFileHandle job)
+    {
+        var identity = ProbeGuardian(lease);
+        var pid = lease.ContainmentProcessId!.Value;
+        // Older leases can still have a surviving, independently verified
+        // payload after the Guardian dies.
+        if (identity is not (ExecutionRuntimeProcessProbe.Matching or ExecutionRuntimeProcessProbe.Unavailable)
+            && lease.IsAttached && lease.ProcessId != pid)
         {
-            ExecutionRuntimeProcessProbe.Matching => ExecutionRuntimeContainmentProbe.Active,
-            ExecutionRuntimeProcessProbe.Unavailable => ExecutionRuntimeContainmentProbe.Unavailable,
-            _ => ExecutionRuntimeContainmentProbe.IdentityMismatch,
-        };
+            pid = lease.ProcessId!.Value;
+            identity = processes.Probe(pid, lease.ProcessBirthIdentity!, lease.ExecutablePath!);
+        }
+        if (identity == ExecutionRuntimeProcessProbe.Unavailable)
+            return ExecutionRuntimeContainmentProbe.Unavailable;
+        return identity == ExecutionRuntimeProcessProbe.Matching && WindowsJob.ContainsProcess(job, pid)
+            ? ExecutionRuntimeContainmentProbe.Active
+            : ExecutionRuntimeContainmentProbe.IdentityMismatch;
+    }
 
     private ExecutionRuntimeProcessProbe ProbeGuardian(ExecutionRuntimeProcessLeaseV1 lease)
         => processes.Probe(

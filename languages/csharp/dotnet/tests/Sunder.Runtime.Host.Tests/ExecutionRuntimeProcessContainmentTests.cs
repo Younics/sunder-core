@@ -8,12 +8,172 @@ using Sunder.Core.TestSupport;
 using Sunder.Host.Guardian;
 using Sunder.Package.Projections;
 using Sunder.Runtime.Host.Services;
+using Sunder.Runtime.LocalState;
 using Xunit;
 
 namespace Sunder.Runtime.Host.Tests;
 
 public sealed class ExecutionRuntimeProcessContainmentTests
 {
+    [UnixTheory]
+    [Trait("Capability", "Process")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SharedOwner_RetiresOnlyItsChildrenAndNeverAuthorizesPendingLaunchOnLoss(bool loseRuntime)
+    {
+        using var scope = TemporaryDirectoryScope.Create("sunder-shared-owner");
+        await File.WriteAllTextAsync(scope.GetPath("mode.txt"), "containment-echo");
+        var launcher = Path.Combine(AppContext.BaseDirectory, "Sunder.Host.Guardian");
+        var start = new ProcessStartInfo(launcher)
+        {
+            UseShellExecute = false,
+            ArgumentList = { UnixWorkerChannel.ServeArgument },
+        };
+        var (local, remote) = UnixWorkerChannel.Pair();
+        using var connection = local;
+        using var owner = UnixWorkerSupervisor.StartWithChannel(start, remote);
+        var controller = new SystemExecutionRuntimeProcessContainmentController(
+            new SystemExecutionRuntimeProcessController(), connection);
+        Task<IExecutionRuntimePendingContainedProcess> LaunchAsync()
+        {
+            var worker = TestWorkerFixture.CreateProcessStartInfo(scope.RootPath);
+            worker.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+            return controller.StartAsync(Guid.NewGuid().ToString("N"), Guid.NewGuid(), worker,
+                scope.GetPath(Guid.NewGuid().ToString("N")), CancellationToken.None);
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var launches = await Task.WhenAll(LaunchAsync(), LaunchAsync(), LaunchAsync()).WaitAsync(deadline.Token);
+        await using var first = launches[0];
+        await using var second = launches[1];
+        await using var pending = launches[2];
+        using var gate = Process.GetProcessById(pending.ContainmentProcess.ProcessId);
+        try
+        {
+            var a = await first.AuthorizePayloadAsync(deadline.Token);
+            var b = await second.AuthorizePayloadAsync(deadline.Token);
+            Assert.Equal(first.ContainmentProcess.ProcessId, a.Process.Id);
+            Assert.Equal(second.ContainmentProcess.ProcessId, b.Process.Id);
+            Assert.NotEqual(first.Identity, second.Identity);
+            Assert.Equal(b.Process.Id, UnixProcessGroups.GetProcessGroupId(b.Process.Id));
+            var exit = b.WaitForPayloadExitAsync();
+            await a.TerminateAndDrainAsync(deadline.Token);
+            Assert.False(exit.IsCompleted);
+            var bytes = "sibling"u8.ToArray();
+            await b.StandardInput.WriteAsync(bytes, deadline.Token);
+            var reply = new byte[bytes.Length];
+            await b.StandardOutput.ReadExactlyAsync(reply, deadline.Token);
+            Assert.Equal(bytes, reply);
+            Assert.Equal(launcher, ExecutionRuntimeProcessObservation.Capture(gate).ExecutablePath);
+
+            if (loseRuntime) connection.Dispose(); // same kernel EOF as Runtime death
+            else owner.Kill();
+            await owner.WaitForExitAsync(deadline.Token);
+            if (!loseRuntime)
+                await Assert.ThrowsAsync<IOException>(() => pending.AuthorizePayloadAsync(deadline.Token));
+            await exit.WaitAsync(deadline.Token);
+            await b.Process.WaitForExitAsync(deadline.Token);
+            await gate.WaitForExitAsync(deadline.Token);
+            Assert.True(UnixProcessGroups.IsAbsent(b.Process.Id));
+        }
+        finally
+        {
+            connection.Dispose();
+            await Task.WhenAll(first.TerminateAndDrainAsync(), second.TerminateAndDrainAsync(),
+                pending.TerminateAndDrainAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+            await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [UnixFact]
+    [Trait("Capability", "Process")]
+    public async Task Worker_RequiresMatchingSupervisorAndGateIdentitiesBeforeAuthorization()
+    {
+        using var scope = TemporaryDirectoryScope.Create("sunder-worker-gate");
+        var (local, remote) = UnixWorkerChannel.Pair();
+        using var runtime = local;
+        using var owner = remote;
+        var controller = new SystemExecutionRuntimeProcessContainmentController(
+            new SystemExecutionRuntimeProcessController(), runtime);
+        var start = TestWorkerFixture.CreateProcessStartInfo(scope.RootPath);
+        start.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var launching = controller.StartAsync(Guid.NewGuid().ToString("N"), Guid.NewGuid(), start,
+            scope.GetPath("payload.report"), deadline.Token);
+        var descriptors = new int[UnixWorkerChannel.Count];
+        Assert.True(await Task.Run(() => UnixWorkerChannel.Receive(owner, descriptors)).WaitAsync(deadline.Token));
+        try
+        {
+            Assert.True(UnixWorkerChannel.ReportChild(descriptors[UnixWorkerChannel.Lifetime], Environment.ProcessId));
+            Assert.True(UnixWorkerChannel.ReportChild(descriptors[UnixWorkerChannel.Control], Environment.ProcessId + 1));
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => launching);
+            Assert.Contains("child PID", error.Message);
+        }
+        finally
+        {
+            foreach (var fd in descriptors) new SafeFileHandle(fd, ownsHandle: true).Dispose();
+        }
+    }
+
+    [Fact]
+    [Trait("Capability", "Process")]
+    public async Task Worker_CancelledAuthorizationDrainsThePendingProcessWithoutStartingThePayload()
+    {
+        using var scope = TemporaryDirectoryScope.Create("sunder-worker-cancel");
+        await File.WriteAllTextAsync(scope.GetPath("mode.txt"), "containment-child");
+        var start = TestWorkerFixture.CreateProcessStartInfo(scope.RootPath);
+        start.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+        var controller = new SystemExecutionRuntimeProcessContainmentController(new SystemExecutionRuntimeProcessController());
+        await using var pending = await controller.StartAsync(Guid.NewGuid().ToString("N"), Guid.NewGuid(), start,
+            scope.GetPath("payload.report"), CancellationToken.None);
+        using var gate = Process.GetProcessById(pending.ContainmentProcess.ProcessId);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => pending.AuthorizePayloadAsync(cancellation.Token));
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pending.AuthorizePayloadAsync());
+        await pending.TerminateAndDrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await gate.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(File.Exists(scope.GetPath("containment-child.pid")));
+    }
+
+    [WindowsFact]
+    [Trait("Capability", "Process")]
+    public async Task SuspendedWorker_RejectsAnotherJobAndDiesWithItsOwnLastJobHandle()
+    {
+        using var scope = TemporaryDirectoryScope.Create("sunder-worker-jobs");
+        await File.WriteAllTextAsync(scope.GetPath("mode.txt"), "containment-hang");
+        var controller = new SystemExecutionRuntimeProcessContainmentController(new SystemExecutionRuntimeProcessController());
+        Task<IExecutionRuntimePendingContainedProcess> LaunchAsync(string id)
+        {
+            var start = TestWorkerFixture.CreateProcessStartInfo(scope.RootPath);
+            start.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+            return controller.StartAsync(id, Guid.NewGuid(), start, scope.GetPath(id), CancellationToken.None);
+        }
+
+        var leaseId = Guid.NewGuid().ToString("N");
+        await using var first = await LaunchAsync(leaseId);
+        await using var other = await LaunchAsync(Guid.NewGuid().ToString("N"));
+        var root = first.ContainmentProcess;
+        using var suspended = Process.GetProcessById(root.ProcessId);
+        using var sibling = Process.GetProcessById(other.ContainmentProcess.ProcessId);
+        var lease = new ExecutionRuntimeProcessLeaseV1(ExecutionRuntimeProcessLeaseV1.CurrentSchemaVersion,
+            leaseId, Guid.NewGuid(), "containment.test", "test", Guid.NewGuid(), new string('a', 64),
+            DateTimeOffset.UtcNow, ContainmentKind: first.Kind, ContainmentIdentity: first.Identity,
+            ContainmentProcessId: root.ProcessId, ContainmentProcessBirthIdentity: root.BirthIdentity,
+            ContainmentExecutablePath: root.ExecutablePath);
+        Assert.Equal(ExecutionRuntimeContainmentProbe.Active, controller.Probe(lease));
+        var wrongJob = lease with { ContainmentIdentity = other.Identity };
+        Assert.Equal(ExecutionRuntimeContainmentProbe.IdentityMismatch, controller.Probe(wrongJob));
+        Assert.False(await controller.TerminateAndDrainAsync(wrongJob, CancellationToken.None));
+        await first.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        await suspended.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(sibling.HasExited);
+        await other.AuthorizePayloadAsync();
+        await other.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        await sibling.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     [WindowsFact]
     public async Task PayloadReport_ReadsPublishedBytesWhileAtomicRenameHandleRemainsOpen()
     {
@@ -318,6 +478,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         Directory.CreateDirectory(root);
         await File.WriteAllTextAsync(Path.Combine(root, "mode.txt"), "containment-child");
         var startInfo = TestWorkerFixture.CreateProcessStartInfo(root);
+        startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
         var reportPath = Path.Combine(root, "payload.report");
         var controller = new SystemExecutionRuntimeProcessContainmentController(
             new SystemExecutionRuntimeProcessController());
@@ -389,6 +550,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         Directory.CreateDirectory(root);
         await File.WriteAllTextAsync(Path.Combine(root, "mode.txt"), "containment-child-exit");
         var startInfo = TestWorkerFixture.CreateProcessStartInfo(root);
+        startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
         var reportPath = Path.Combine(root, "payload.report");
         var controller = new SystemExecutionRuntimeProcessContainmentController(
             new SystemExecutionRuntimeProcessController());
@@ -463,6 +625,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         Directory.CreateDirectory(root);
         await File.WriteAllTextAsync(Path.Combine(root, "mode.txt"), "containment-child-ignore-term");
         var startInfo = TestWorkerFixture.CreateProcessStartInfo(root);
+        startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
         var reportPath = Path.Combine(root, "payload.report");
         var controller = new SystemExecutionRuntimeProcessContainmentController(
             new SystemExecutionRuntimeProcessController());
@@ -575,6 +738,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                 launcherPath,
                 CancellationToken.None);
             var startInfo = TestWorkerFixture.CreateAppHostProcessStartInfo(launcherPath, runtimeRoot);
+            startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
             await using var contained = await lease.LaunchAsync(startInfo);
 
             var document = JsonSerializer.Deserialize<ExecutionRuntimeProcessLeaseV1>(
@@ -583,6 +747,10 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             Assert.NotNull(document);
             Assert.True(document.HasContainment);
             Assert.True(document.IsAttached);
+            Assert.Null(contained.GuardianProcessId);
+            Assert.Equal(contained.Process.Id, document.ContainmentProcessId);
+            Assert.Equal(document.ProcessBirthIdentity, document.ContainmentProcessBirthIdentity);
+            Assert.Equal(document.ExecutablePath, document.ContainmentExecutablePath);
             await Assert.ThrowsAsync<InvalidOperationException>(() => lease.DisposeAsync().AsTask());
             Assert.True(File.Exists(layout.GetLeasePath(lease.LeaseId)));
             Assert.False(File.Exists(layout.GetLeasePayloadReportPath(lease.LeaseId)));
@@ -616,9 +784,13 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         }
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false, false)] // Previous versions persisted separate Guardian and Worker identities.
+    [InlineData(true, false)]
+    [InlineData(true, true)]   // Runtime dies after exec/resume, before final attachment.
     [Trait("Capability", "Process")]
-    public async Task RuntimeProjectionLease_SurvivesOrphanWorkerUntilDurableContainmentRecovery()
+    public async Task RuntimeProjectionLease_SurvivesOrphanWorkerUntilDurableContainmentRecovery(
+        bool direct, bool interruptedAttachment)
     {
         var testRoot = Path.Combine(
             OperatingSystem.IsWindows() ? Path.GetTempPath() : AppContext.BaseDirectory,
@@ -671,10 +843,16 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             TestWorkerFixture.CopyPayload(runtimeRoot);
             var launcherPath = TestWorkerFixture.CopyAppHost(runtimeRoot);
             var originalHostInstance = Guid.NewGuid();
+            byte[]? pendingLease = null;
             var registry = new ExecutionRuntimeLeaseRegistry(
                 layout,
                 originalHostInstance,
-                TimeProvider.System);
+                TimeProvider.System,
+                new ObservingProcessController(() =>
+                {
+                    if (interruptedAttachment)
+                        pendingLease = File.ReadAllBytes(layout.GetLeasePath(runtimeLease!.LeaseId));
+                }));
             runtimeLease = await registry.ReserveAsync(
                 new ExecutionRuntimeLeaseOwner(
                     "projection.containment",
@@ -684,23 +862,34 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                 runtimeRoot,
                 launcherPath,
                 CancellationToken.None);
-            contained = await runtimeLease.LaunchAsync(
-                TestWorkerFixture.CreateAppHostProcessStartInfo(launcherPath, projection.RootPath),
-                CancellationToken.None,
-                projection);
+            var start = TestWorkerFixture.CreateAppHostProcessStartInfo(launcherPath, projection.RootPath);
+            if (direct) start.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+            contained = await runtimeLease.LaunchAsync(start, CancellationToken.None, projection);
+            if (interruptedAttachment)
+            {
+                Assert.NotNull(pendingLease);
+                await File.WriteAllBytesAsync(layout.GetLeasePath(runtimeLease.LeaseId), pendingLease);
+            }
 
             var runtimeDocument = JsonSerializer.Deserialize<ExecutionRuntimeProcessLeaseV1>(
                 await File.ReadAllBytesAsync(layout.GetLeasePath(runtimeLease.LeaseId)),
                 ExecutionRuntimeStore.JsonOptions);
             Assert.NotNull(runtimeDocument);
             Assert.True(runtimeDocument.HasContainment);
-            Assert.True(runtimeDocument.IsAttached);
+            Assert.Equal(!interruptedAttachment, runtimeDocument.IsAttached);
+            if (direct)
+            {
+                Assert.Equal(contained.Process.Id, runtimeDocument.ContainmentProcessId);
+                Assert.Equal(launcherPath, runtimeDocument.ContainmentExecutablePath);
+            }
             using (var projectionDocument = JsonDocument.Parse(
                        await File.ReadAllBytesAsync(projectionLeasePath)))
             {
                 var root = projectionDocument.RootElement;
                 Assert.Equal(runtimeLease.LeaseId, root.GetProperty("processTreeLeaseId").GetString());
-                Assert.Equal(2, root.GetProperty("processTreeProcesses").GetArrayLength());
+                Assert.Equal(direct ? 1 : 2, root.GetProperty("processTreeProcesses").GetArrayLength());
+                if (direct)
+                    Assert.Equal(contained.Process.Id, root.GetProperty("processTreeProcesses")[0].GetProperty("processId").GetInt32());
                 Assert.Equal(Environment.ProcessId, root.GetProperty("ownerProcessId").GetInt32());
             }
 
@@ -708,8 +897,9 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             Assert.Equal(0, await recoveringProjectionCache.RecoverLeasesAsync());
             Assert.True(File.Exists(projectionLeasePath));
 
-            using (var guardian = Process.GetProcessById(runtimeDocument.ContainmentProcessId!.Value))
+            if (!direct)
             {
+                using var guardian = Process.GetProcessById(runtimeDocument.ContainmentProcessId!.Value);
                 guardian.Kill();
                 await guardian.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             }
@@ -794,9 +984,24 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         }
     }
 
+    private sealed class ObservingProcessController(Action observed) : IExecutionRuntimeProcessController
+    {
+        private readonly SystemExecutionRuntimeProcessController _inner = new();
+
+        public ExecutionRuntimeProcessObservation Observe(Process process)
+        {
+            var result = _inner.Observe(process);
+            observed();
+            return result;
+        }
+
+        public ExecutionRuntimeProcessProbe Probe(int processId, string birthIdentity, string executablePath)
+            => _inner.Probe(processId, birthIdentity, executablePath);
+    }
+
     [Fact]
     [Trait("Capability", "Process")]
-    public async Task Guardian_GatesPayloadAndDrainsPlatformContainment()
+    public async Task Worker_GatesPayloadAndDrainsPlatformContainment()
     {
         var root = Path.Combine(
             Path.GetTempPath(),
@@ -814,6 +1019,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         {
             startInfo.Environment[variable.Key] = variable.Value;
         }
+        startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
         var generation = Guid.NewGuid();
         var reportPath = Path.Combine(root, "payload.report");
         var controller = new SystemExecutionRuntimeProcessContainmentController(
@@ -834,10 +1040,17 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                     : SystemExecutionRuntimeProcessContainmentController.UnixProcessGroupKind,
                 pending.Kind);
             Assert.False(File.Exists(reportPath));
+            Assert.False(File.Exists(Path.Combine(root, "containment-console.json")));
 
+            // Changing the caller's objects after dispatch must never replace
+            // the leased image or change the gate's argument list.
+            startInfo.FileName = Path.Combine(root, "unexpected-launcher");
+            startInfo.ArgumentList.Clear();
             var contained = await pending.AuthorizePayloadAsync();
             Assert.False(contained.Process.HasExited);
-            Assert.True(File.Exists(reportPath));
+            Assert.Equal(pending.ContainmentProcess.ProcessId, contained.Process.Id);
+            Assert.False(File.Exists(reportPath));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => pending.AuthorizePayloadAsync());
             var expected = new byte[] { 0x00, 0x01, 0x7f, 0xff };
             await contained.StandardInput.WriteAsync(expected);
             await contained.StandardInput.FlushAsync();
@@ -850,14 +1063,13 @@ public sealed class ExecutionRuntimeProcessContainmentTests
 
             if (OperatingSystem.IsWindows())
             {
-                // One guardian-owned headless console must be shared, rather
-                // than creating a second conhost beneath each package Worker.
+                // One headless console, owned directly by this Worker.
                 using var console = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "containment-console.json")));
                 Assert.NotEqual(0u, console.RootElement.GetProperty("codePage").GetUInt32());
                 Assert.False(console.RootElement.GetProperty("visible").GetBoolean());
-                Assert.Equal(2, console.RootElement.GetProperty("count").GetInt32());
-                Assert.Equal(new[] { pending.ContainmentProcess.ProcessId, contained.Process.Id }.Order(),
-                    console.RootElement.GetProperty("processIds").EnumerateArray().Select(value => value.GetInt32()).Order());
+                Assert.Equal(1, console.RootElement.GetProperty("count").GetInt32());
+                Assert.Equal(contained.Process.Id,
+                    Assert.Single(console.RootElement.GetProperty("processIds").EnumerateArray()).GetInt32());
             }
 
             await contained.TerminateAndDrainAsync();

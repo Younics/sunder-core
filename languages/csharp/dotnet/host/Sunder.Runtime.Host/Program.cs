@@ -7,6 +7,7 @@ using Sunder.Runtime.Host.Endpoints;
 using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.LocalState;
 
+SystemExecutionRuntimeProcessContainmentController.InitializeSupervision();
 Sunder.LinuxProcessDisplayName.Set("Sunder Runtime");
 Sunder.MacOsProcessDisplay.Register("Sunder Runtime");
 var startupPhaseStarted = Stopwatch.GetTimestamp();

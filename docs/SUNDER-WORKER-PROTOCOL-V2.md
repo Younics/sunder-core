@@ -125,12 +125,25 @@ deadline. The SDK independently bounds cleanup, including noncooperative callbac
 expiry never permits disposal beneath unfinished handlers. Broken transport aborts
 new Host-call admission and leaves unproven cleanup to process containment.
 
-Windows Worker descendants remain in a kernel-enforced Job. Linux and macOS use cooperative inherited process-group
-cleanup: Worker code must not call `setsid` or move itself or descendants to another process group. Runtime detects
-detachment of its recorded guardian or payload and retains the process-tree lease, but portable Unix process groups
-cannot prove containment of an arbitrary descendant after it detaches.
+Runtime binds the projection and records the containment identity before authorizing
+package execution. On macOS and Linux the Supervisor receives file descriptors over
+a private channel inherited by the Runtime. It launches only the bundled gate.
+Runtime verifies the gate's image and process group, then supplies the approved
+recipe on that launch's private socket. `execve` preserves the PID and birth identity.
+Runtime verifies the new executable and group before attaching the Worker. Only
+the Runtime and Worker exchange Worker V2 frames.
 
-On Windows, the Host drains each guardian's synchronous redirected stdout/stderr
+The Unix parent waits for root exit with `waitid(WNOWAIT)`, signals the group
+while the kernel still reserves the child PID, then reaps the child. Losing the
+Runtime channel retires that Runtime's groups. Losing the parent wakes Runtime's
+per-Worker lifetime waits. Recovery requires verified process identities and
+evidence of an empty group before lease removal. Worker code must not call `setsid`
+or move itself or descendants to another process group. Portable Unix process
+groups cannot prove containment of an arbitrary descendant after it detaches.
+
+Windows creates the suspended Worker and assigns its kernel-enforced Job in
+one operation. Only the three standard pipe handles are inherited. The Host
+drains each Worker's synchronous redirected stdout/stderr
 pipes on two owned readers, not shared ThreadPool workers. Reads are 4 KiB, with
 4-KiB pause / 2-KiB resume backpressure thresholds; idle Workers cannot occupy Runtime's shared dispatch
 threads merely by leaving an output pipe open. Consumer cancellation does not

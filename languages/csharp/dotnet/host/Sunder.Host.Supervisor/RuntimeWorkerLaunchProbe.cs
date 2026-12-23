@@ -21,7 +21,8 @@ internal static class RuntimeWorkerLaunchProbe
         string workerToken,
         RuntimeIpcEndpoint endpoint,
         string supervisorLifetimePipeHandle,
-        string startupDiagnosticPipeHandle)
+        string startupDiagnosticPipeHandle,
+        out Task workersDrained)
     {
         var startInfo = CreateWorkerStartInfo(
             runtimeHostPath,
@@ -32,6 +33,9 @@ internal static class RuntimeWorkerLaunchProbe
             endpoint,
             supervisorLifetimePipeHandle,
             startupDiagnosticPipeHandle);
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            return UnixWorkerSupervisor.StartRuntime(startInfo, out workersDrained);
+        workersDrained = Task.CompletedTask;
         return Process.Start(startInfo)
                ?? throw new InvalidOperationException("Failed to start Sunder.Runtime.Host.");
     }

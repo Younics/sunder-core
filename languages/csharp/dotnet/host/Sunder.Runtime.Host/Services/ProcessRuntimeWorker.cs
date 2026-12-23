@@ -219,8 +219,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 // Startup instrumentation must not change Worker launch behavior.
             }
             _package.StartupTrace?.RecordProcessStarted(process.Id, processStartedAtUtc);
-            _logger.LogInformation("Sunder Worker ({PackageId}) started with PID {ProcessId}; containment guardian PID {GuardianProcessId}",
-                _package.PackageId, process.Id, containedProcess.GuardianProcessId);
+            _logger.LogInformation("Sunder Worker ({PackageId}) started with PID {ProcessId}",
+                _package.PackageId, process.Id);
             _writes = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(_policy.MaxWriteQueueMessages)
             {
                 FullMode = BoundedChannelFullMode.Wait,
@@ -231,7 +231,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             _writerTask = WriteLoopAsync(containedProcess.StandardInput);
             _readerTask = ReadLoopAsync(containedProcess.StandardOutput);
             _stderrTask = DrainStderrAsync(containedProcess.StandardError);
-            _exitTask = MonitorExitAsync(process);
+            _exitTask = MonitorExitAsync(containedProcess);
             _hostStopRegistration = _hostStopping.Register(static state =>
             {
                 var worker = (ProcessRuntimeWorker)state!;
@@ -3213,17 +3213,17 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         }
     }
 
-    private async Task MonitorExitAsync(Process process)
+    private async Task MonitorExitAsync(IExecutionRuntimeContainedProcess contained)
     {
         try
         {
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await contained.WaitForPayloadExitAsync().ConfigureAwait(false);
             if (!IsStopping())
             {
                 int? exitCode = null;
                 try
                 {
-                    exitCode = process.ExitCode;
+                    exitCode = contained.Process.ExitCode;
                 }
                 catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
                 {
@@ -3235,7 +3235,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         : $"Process Runtime target for package '{_package.PackageId}' exited unexpectedly with code {exitCode}."));
             }
         }
-        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or IOException)
         {
             if (!IsStopping())
             {

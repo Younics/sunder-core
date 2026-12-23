@@ -46,6 +46,7 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
     private string? _failureMessage;
     private Task? _activeOperationTask;
     private Task? _workerMonitorTask;
+    private Task _packageWorkersDrained = Task.CompletedTask;
     private bool _recoveryScheduled;
     private int _disposeStarted;
     private bool _disposing;
@@ -606,7 +607,9 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
                 workerToken,
                 endpointLease.Endpoint,
                 lifetimePipe.GetClientHandleAsString(),
-                startupDiagnosticPipe.GetClientHandleAsString());
+                startupDiagnosticPipe.GetClientHandleAsString(),
+                out var workersDrained);
+            _packageWorkersDrained = workersDrained;
         }
         catch (Exception exception)
         {
@@ -1160,6 +1163,10 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
         deadline.CancelAfter(timeout);
         try
         {
+            // Runtime death releases its store lock before the OS necessarily
+            // delivers channel EOF. Finish reaping its Worker groups before
+            // reporting Stop or allowing the next Runtime to recover leases.
+            await _packageWorkersDrained.WaitAsync(deadline.Token).ConfigureAwait(false);
             while (!_isRuntimeLeaseAvailable())
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token).ConfigureAwait(false);
@@ -1168,7 +1175,7 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Runtime state lease was not released within {timeout.TotalSeconds:0} seconds.");
+                $"Runtime state lease or package Workers were not released within {timeout.TotalSeconds:0} seconds.");
         }
     }
 
@@ -1352,6 +1359,14 @@ internal sealed class RuntimeWorkerCoordinator : IRuntimeWorkerConnectionSource,
             catch
             {
             }
+        }
+        try
+        {
+            await _packageWorkersDrained.WaitAsync(GetTerminationWaitTimeout()).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Leave durable leases for recovery if forced shutdown cannot drain.
         }
         _lifetime.Dispose();
         _submissionGate.Dispose();
