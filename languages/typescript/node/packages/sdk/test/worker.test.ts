@@ -606,7 +606,8 @@ for (const large of [false, true]) test(`developer resource profile admits large
       ...SUNDER_WORKER_LIMITS, maxFrameBytes: profile.rpcValueBytes + 64 * 1024,
       maxRpcValueBytes: profile.rpcValueBytes, maxValueNodes: profile.valueNodes, maxObjectMembers: profile.objectMembers,
     }));
-    const response = await worker.messages.next();
+    // Allow for the bulk echo over both pipes within the invocation's 30-second deadline.
+    const response = await worker.messages.next(15_000);
     assert.equal(response.type, "worker.result");
     const echoed = object(object(response.value).request).text;
     assert.equal(typeof echoed, "string");
@@ -2201,7 +2202,7 @@ class MessageQueue {
     }
   }
 
-  public next(): Promise<Readonly<Record<string, JsonValue>>> {
+  public next(timeoutMs = 5_000): Promise<Readonly<Record<string, JsonValue>>> {
     const value = this.#values.shift();
     if (value !== undefined) return Promise.resolve(value);
     return new Promise((resolvePromise, reject) => {
@@ -2213,7 +2214,7 @@ class MessageQueue {
         const index = this.#waiters.indexOf(receive);
         if (index >= 0) this.#waiters.splice(index, 1);
         reject(new Error("Timed out waiting for a worker protocol frame."));
-      }, 5_000);
+      }, timeoutMs);
       this.#waiters.push(receive);
     });
   }

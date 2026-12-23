@@ -21,7 +21,7 @@ library generates isolated Worker/App outputs, composition and one development t
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.3.0">
+<Project Sdk="Sunder.Package.Build/1.3.1">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>

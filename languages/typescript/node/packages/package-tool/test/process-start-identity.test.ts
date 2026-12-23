@@ -180,14 +180,18 @@ test("invalid Windows output and inaccessible owners are unknown, never dead-pro
   }
 });
 
-test("failed identity publishes no lock or marker and the same lease module can recover without stealing an unknown owner", async () => {
+test("failed identity publishes no lock or marker and the same lease module can recover without stealing an unknown owner", { timeout: 30_000 }, async t => {
   const home = await realpath(await mkdtemp(resolve(os.tmpdir(), "sunder-identity-")));
   const output = resolve(home, "output");
   let fail = true;
-  const probe = fixture(async () => {
-    if (fail) throw new Error("temporary bootstrap failure");
+  let now = Date.now();
+  const probe = fixture(async (_file, _args, timeout) => {
+    if (fail) {
+      now += timeout;
+      throw new Error("temporary bootstrap failure");
+    }
     return { stdout: ticks, stderr: "" };
-  });
+  }, undefined, () => now);
   const factory = mock.method(identityModule, "createProcessStartIdentityProbe", () => probe);
   const account = os.userInfo();
   const profile = mock.method(require("node:os") as typeof os, "userInfo", () => ({ ...account, homedir: home }));
@@ -203,6 +207,8 @@ test("failed identity publishes no lock or marker and the same lease module can 
       const path = `${output}.sunder-output.lock/owner.json`;
       const before = await readFile(path);
       fail = true; // Self identity is cached; the owner's inspection now fails.
+      // Only the failing probe consumes the wait budget, even on a slow filesystem.
+      t.mock.method(Date, "now", () => now);
       await assert.rejects(leases.withOutputLeases([output], async () => assert.fail("must not steal"), 50), /Timed out.*Owner PID.*unknown.*temporary bootstrap failure/u);
       assert.deepEqual(await readFile(path), before);
     });

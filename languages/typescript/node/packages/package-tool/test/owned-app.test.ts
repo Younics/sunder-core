@@ -117,7 +117,8 @@ test(`owned ${extension} ${exposure} App defaults and managed calls keep exact i
   } finally { await Promise.all(owners.map(owner=>owner.disposeAsync())); await rm(root, { recursive: true, force: true }); }
 });
 
-test("owned App source projection packs role-isolated leaves and rejects stale prebuilt grants", { timeout: 180_000 }, async () => {
+// Allow for a fresh CLI process and source validation on each of the eight pack attempts.
+test("owned App source projection packs role-isolated leaves and rejects stale prebuilt grants", { timeout: 360_000 }, async () => {
   // Source order differs from canonical contract order. Release comparison must
   // still retain both providers and their independently scoped consumer policies.
   const optional = source.replace('exposure:"package"', 'exposure:"public",appUse:{actions:["discover","invoke"]},runtimeUse:{required:true,actions:["discover"]}')

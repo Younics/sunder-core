@@ -27,7 +27,7 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.3.0">
+<Project Sdk="Sunder.Package.Build/1.3.1">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <SunderPackageProject>true</SunderPackageProject>
