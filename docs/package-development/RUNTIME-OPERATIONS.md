@@ -23,8 +23,11 @@ do not need authored descriptors, Protocol projects or manual handler registrati
   to the service. A provider may explicitly allow clean completion when response
   content authority retires; caller cancellation and other failures still propagate.
 - Observe cancellation promptly and protect concurrent mutable state. Declare domain
-  errors; unexpected exceptions become bounded provider faults. Keep secrets out of
-  messages. Retry only when dispatch classification and method idempotency permit it.
+  errors for expected rejections. An unhandled exception reported by the worker as
+  `rpc.provider.handler-fault` fails that invocation with `Unavailable`. Other calls
+  can continue on the same activation. Invalid output, broken protocols and generation
+  faults still trigger retirement. Keep secrets out of messages. Retry only when
+  dispatch classification and method idempotency permit it.
 - Use invocation context only for genuine authenticated-caller policy. Host/parent
   deadlines bound declared method timeouts; a reference or imported type is not a grant.
 - Do not invoke services while configuring an unpublished candidate generation.
