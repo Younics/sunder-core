@@ -81,7 +81,7 @@ Durable Host and Runtime state are not stored with executable payloads and survi
 - Linux uses a transient `systemd-run --user` service with restart-on-failure and falls back to `setsid` when no user systemd manager is available.
 - macOS submits a `launchctl` job in the current login session from an app-private definition.
 
-The optional login registration runs the installed App with a single argument. `--background` uses normal Host installation and startup checks without creating an Avalonia lifetime or activating a desktop. `--open-at-login` takes the usual desktop path. Neither mode rebinds a running Host at a different address on sign-in. The entry contains no credentials, development paths or versioned Host path.
+The optional login registration runs the installed App with a single argument. `--background` uses normal Host installation and startup checks without creating an Avalonia lifetime or activating a desktop. `--open-at-login` takes the usual desktop path. Neither mode rebinds a running Host at a different address on sign-in. You can still choose **Start Host** to change its address later. A stopped Runtime stays stopped until you choose **Start Runtime**. The entry contains no credentials, development paths or versioned Host path.
 
 The current user's registration is the `Sunder` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, `~/Library/LaunchAgents/com.younics.sunder.login.plist` on macOS, or `autostart/com.younics.sunder.login.desktop` under the XDG configuration directory on Linux. Turning off startup removes the matching entry. Windows uninstall also removes it. Disable startup before moving or deleting an AppImage or macOS app bundle. An externally removed entry stays removed.
 
