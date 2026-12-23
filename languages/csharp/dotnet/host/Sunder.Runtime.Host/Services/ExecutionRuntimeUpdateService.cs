@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Packaging;
 using static Sunder.Runtime.Host.Services.ExecutionRuntimeManagementSupport;
@@ -15,6 +16,7 @@ internal sealed partial class ExecutionRuntimeUpdateService(
 {
     private readonly SemaphoreSlim _preparation = new(1, 1);
     private int _checking;
+    private int _automaticFailures;
     public async Task<RuntimeExecutionRuntimeUpdateStatus> StatusAsync(CancellationToken token)
     {
         var value = await state.ReadAsync(token);
@@ -325,19 +327,20 @@ internal sealed partial class ExecutionRuntimeUpdateService(
         return new(true, null, removed ? "Runtime uninstalled." : "Runtime removal is pending safe cleanup.", consent.Runtime, true, !removed);
     }
 
-    internal async Task CheckAutomaticallyAsync(CancellationToken token)
+    internal async Task<DateTimeOffset?> CheckAutomaticallyAsync(CancellationToken token)
     {
-        if (Interlocked.Exchange(ref _checking, 1) != 0) return;
+        if (Interlocked.Exchange(ref _checking, 1) != 0) return null;
         events?.PublishExecutionRuntimesChanged();
         using var automaticCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         void PreferenceChanged(bool enabled) { if (!enabled) automaticCancellation.Cancel(); }
         state.AutomaticUpdatesChanged += PreferenceChanged;
         token = automaticCancellation.Token;
         string? error = null;
+        DateTimeOffset? next;
         try
         {
             var management = await state.ReadAsync(token);
-            if (!management.Settings.AutomaticUpdatesEnabled) return;
+            if (!management.Settings.AutomaticUpdatesEnabled) return null;
             var pendingAtStart = management.Updates.Where(ExecutionRuntimeManagementState.Pending)
                 .SelectMany(update => update.Runtimes.Select(candidate => candidate.CurrentRuntime)).ToHashSet();
             if (pendingAtStart.Count != 0)
@@ -383,9 +386,20 @@ internal sealed partial class ExecutionRuntimeUpdateService(
             state.AutomaticUpdatesChanged -= PreferenceChanged;
             try
             {
-                await state.ChangeAsync(value => value with { LastCheckedAtUtc = clock.GetUtcNow(), LastErrorCode = error,
-                    NextCheckAtUtc = value.Settings.AutomaticUpdatesEnabled
-                        ? clock.GetUtcNow().Add(error is null ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(15)) : null }, CancellationToken.None);
+                // Publish the result and its actual deadline together. In particular,
+                // retrying offline must not flush a second management document.
+                var completed = clock.GetUtcNow();
+                _automaticFailures = error is null ? 0 : Math.Min(_automaticFailures + 1, 8);
+                var delay = _automaticFailures == 0
+                    ? TimeSpan.FromHours(6) + TimeSpan.FromSeconds(RandomNumberGenerator.GetInt32(601))
+                    : TimeSpan.FromSeconds(Math.Min(900, 5 * (1 << _automaticFailures)));
+                var result = await state.ChangeAsync(value => value with
+                {
+                    LastCheckedAtUtc = completed,
+                    LastErrorCode = error,
+                    NextCheckAtUtc = value.Settings.AutomaticUpdatesEnabled ? completed + delay : null,
+                }, CancellationToken.None);
+                next = result.NextCheckAtUtc;
             }
             finally
             {
@@ -395,6 +409,7 @@ internal sealed partial class ExecutionRuntimeUpdateService(
                 events?.PublishExecutionRuntimesChanged();
             }
         }
+        return next;
     }
 
     private static bool SameTransition(RuntimeExecutionRuntimePreparedUpdate rejected, RuntimeExecutionRuntimeUpdatePlan preview)

@@ -243,7 +243,10 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await using (await fixture.Provider.GetRequiredService<RuntimeOperationGate>().EnterAsync(deadline.Token))
             await fixture.Updates.CheckAutomaticallyAsync(deadline.Token);
         Assert.Equal(["metadata"], fixture.Handler.Operations);
-        Assert.Empty((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+        var current = await fixture.Updates.StatusAsync(default);
+        Assert.Empty(current.PreparedUpdates);
+        Assert.InRange(current.NextCheckAtUtc!.Value - current.LastCheckedAtUtc!.Value,
+            TimeSpan.FromHours(6), TimeSpan.FromMinutes(370));
 
         fixture.Handler.Version = "11.0.2";
         fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
@@ -251,7 +254,11 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         var manifest = await File.ReadAllBytesAsync(package.ManifestPath);
         await File.WriteAllTextAsync(package.ManifestPath, "{}");
         await fixture.Updates.CheckAutomaticallyAsync(default);
-        Assert.Empty((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+        var failure = await fixture.Updates.StatusAsync(default);
+        Assert.Empty(failure.PreparedUpdates);
+        // The first durable result must already contain the scheduler's retry,
+        // without a second write to correct a provisional 15-minute delay.
+        Assert.Equal(TimeSpan.FromSeconds(10), failure.NextCheckAtUtc!.Value - failure.LastCheckedAtUtc!.Value);
         Assert.DoesNotContain("download", fixture.Handler.Operations);
 
         await File.WriteAllBytesAsync(package.ManifestPath, manifest);
@@ -275,6 +282,7 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await fixture.Updates.CheckAutomaticallyAsync(CancellationToken.None);
         var status = await fixture.Updates.StatusAsync(CancellationToken.None);
         Assert.False(status.CheckInProgress);
+        Assert.Null(status.NextCheckAtUtc);
         Assert.True(events.GetSnapshot(before).Events.Count(item => item.Kind == RuntimeEventKind.ExecutionRuntimesChanged) >= 2);
         Assert.Empty(status.PreparedUpdates);
         before = events.GetSnapshot().SequenceId;
