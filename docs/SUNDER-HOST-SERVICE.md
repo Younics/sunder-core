@@ -135,7 +135,10 @@ The Host Supervisor creates a stable Host identity and a new external bearer cre
 
 Only an App-managed Supervisor advertises `app-managed-quit.v1` for older clients.
 That endpoint still requires the correct Supervisor instance. Current desktop
-Quit does not send a Host shutdown request.
+Quit does not send a Host shutdown request. While the desktop drains, the
+App bridge reports `Unavailable` (`rpc.app.stopping`) for ordinary package
+calls blocked by shutdown. Caller cancellation stays distinct. The retiring
+package can still complete authorized cleanup within its deadline.
 
 ## Package Session Startup
 

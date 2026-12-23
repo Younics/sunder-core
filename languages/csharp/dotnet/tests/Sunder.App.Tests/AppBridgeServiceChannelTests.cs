@@ -12,6 +12,63 @@ namespace Sunder.App.Tests;
 public sealed class AppBridgeServiceChannelTests
 {
     [Theory]
+    [InlineData("quit")]
+    [InlineData("quit-while-waiting")]
+    [InlineData("withdraw-while-waiting")]
+    public async Task ClosedRpcAdmissionDoesNotLeakAppCancellationToPackages(string reason)
+    {
+        var raw = DispatchProxy.Create<ISunderRpcClient, DiscoveryRpc>();
+        var source = (DiscoveryRpc)(object)raw;
+        source.Snapshot = new(1, 1, []);
+        var publication = new AppPackageGenerationPublication();
+        publication.CompleteComposition();
+        using var quit = new CancellationTokenSource();
+        using var caller = new CancellationTokenSource();
+        await using var managed = new AppPackageManagedRpcClient(raw, (_, _) => throw new NotSupportedException(), publication, quit.Token);
+        await using var host = new AppBridgeServiceChannel(managed);
+        var sdk = new AppRpcClient(new AppChannel(host));
+        if (reason == "quit")
+        {
+            publication.Publish();
+            quit.Cancel();
+        }
+
+        var discovery = sdk.DiscoverAsync("example.contract", caller.Token).AsTask();
+        var scope = sdk.CreateCallScopeAsync(cancellationToken: caller.Token).AsTask();
+        await using var catalog = sdk.WatchAsync(0, 0, caller.Token).GetAsyncEnumerator();
+        var read = catalog.MoveNextAsync().AsTask();
+        if (reason != "quit")
+        {
+            Assert.False(discovery.IsCompleted || scope.IsCompleted || read.IsCompleted);
+            using var waitingCaller = new CancellationTokenSource();
+            var pending = sdk.DiscoverAsync("caller", waitingCaller.Token).AsTask();
+            waitingCaller.Cancel();
+            var stopped = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(waitingCaller.Token, stopped.CancellationToken);
+            if (reason == "withdraw-while-waiting") publication.Revoke();
+            else quit.Cancel();
+            publication.Publish();
+        }
+        foreach (var task in new Task[] { discovery, scope, read })
+        {
+            var failure = await Assert.ThrowsAsync<SunderRpcException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(SunderRpcErrorKind.Unavailable, failure.Error.Kind);
+            Assert.Equal("rpc.app.stopping", failure.Error.Code);
+            Assert.Equal(SunderRpcDispatchState.NotDispatched, failure.Error.DispatchState);
+            Assert.Equal(SunderRpcRetrySafety.Unsafe, failure.Error.RetrySafety);
+            Assert.False(IsAuthenticated(failure));
+        }
+        Assert.Null(source.ContractId);
+        Assert.False(caller.IsCancellationRequested);
+        caller.Cancel();
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sdk.DiscoverAsync("caller", caller.Token).AsTask());
+        Assert.Equal(caller.Token, cancelled.CancellationToken);
+        using (managed.BeginCleanup())
+            await sdk.DiscoverAsync("cleanup");
+        Assert.Equal("cleanup", source.ContractId);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task DiscoveryReconstructsEmptyAndPopulatedCatalogsAcrossTheBridge(bool populated)
