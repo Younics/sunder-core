@@ -895,7 +895,7 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             if (direct)
             {
                 Assert.Equal(contained.Process.Id, runtimeDocument.ContainmentProcessId);
-                Assert.Equal(launcherPath, runtimeDocument.ContainmentExecutablePath);
+                Assert.Equal(Path.GetFullPath(launcherPath), runtimeDocument.ContainmentExecutablePath);
             }
             using (var projectionDocument = JsonDocument.Parse(
                        await File.ReadAllBytesAsync(projectionLeasePath)))
