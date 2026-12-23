@@ -68,7 +68,7 @@ internal static class ExecutionRuntimeProcessGuardian
 
         if (!OperatingSystem.IsWindows())
         {
-            UnixParentMonitor.Start(parentProcessId);
+            UnixProcessExitMonitor.StartParentWatch(parentProcessId);
         }
         var hostInput = Console.OpenStandardInput();
         var hostOutput = Console.OpenStandardOutput();

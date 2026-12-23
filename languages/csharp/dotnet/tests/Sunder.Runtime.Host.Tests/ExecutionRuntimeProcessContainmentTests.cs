@@ -97,6 +97,8 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                 Assert.Equal("Sunder Guardian\n", await File.ReadAllTextAsync($"/proc/{pending.ContainmentProcess.ProcessId}/comm"));
             var contained = await pending.AuthorizePayloadAsync();
             var payload = processes.Observe(contained.Process);
+            if (!OperatingSystem.IsWindows()) Assert.False(contained.Process.EnableRaisingEvents);
+            var exited = contained.WaitForPayloadExitAsync();
             var now = DateTimeOffset.UtcNow;
             var lease = new ExecutionRuntimeProcessLeaseV1(
                 ExecutionRuntimeProcessLeaseV1.CurrentSchemaVersion,
@@ -130,8 +132,9 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             }
 
             Assert.Equal(ExecutionRuntimeContainmentProbe.Active, controller.Probe(lease));
+            Assert.False(exited.IsCompleted);
             Assert.True(await controller.TerminateAndDrainAsync(lease, CancellationToken.None));
-            await contained.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await exited.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(contained.Process.HasExited);
         }
         finally

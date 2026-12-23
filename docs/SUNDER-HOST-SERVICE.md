@@ -115,10 +115,11 @@ display names.
 
 ### Idle activity
 
-On macOS the Guardian waits for a parent exit event with `kqueue`. On Linux
-it waits on a process descriptor. If the OS denies the native watch, the
-Guardian falls back to checking its parent every 50 ms. Parent loss still
-terminates the process group even if a Worker blocks or ignores its input.
+The Guardian watches its parent and Runtime independently watches the Worker
+using `kqueue` on macOS or a process descriptor on Linux. If the OS denies
+the native watch, the Guardian checks its parent every 50 ms and Runtime
+uses the standard process wait. Parent loss still terminates the process
+group even if a Worker blocks or ignores its input.
 
 Automatic execution-runtime checks group identical requirements for each
 installed runtime. The Host checks vendor metadata outside the package

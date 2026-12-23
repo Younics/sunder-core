@@ -231,7 +231,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             _writerTask = WriteLoopAsync(containedProcess.StandardInput);
             _readerTask = ReadLoopAsync(containedProcess.StandardOutput);
             _stderrTask = DrainStderrAsync(containedProcess.StandardError);
-            _exitTask = MonitorExitAsync(process);
+            _exitTask = MonitorExitAsync(containedProcess);
             _hostStopRegistration = _hostStopping.Register(static state =>
             {
                 var worker = (ProcessRuntimeWorker)state!;
@@ -3213,17 +3213,17 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         }
     }
 
-    private async Task MonitorExitAsync(Process process)
+    private async Task MonitorExitAsync(IExecutionRuntimeContainedProcess contained)
     {
         try
         {
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await contained.WaitForPayloadExitAsync().ConfigureAwait(false);
             if (!IsStopping())
             {
                 int? exitCode = null;
                 try
                 {
-                    exitCode = process.ExitCode;
+                    exitCode = contained.Process.ExitCode;
                 }
                 catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
                 {
