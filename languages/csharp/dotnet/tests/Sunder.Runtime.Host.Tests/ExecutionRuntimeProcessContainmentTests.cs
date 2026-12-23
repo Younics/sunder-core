@@ -784,6 +784,21 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         }
     }
 
+    private sealed class ObservingProcessController(Action observed) : IExecutionRuntimeProcessController
+    {
+        private readonly SystemExecutionRuntimeProcessController _inner = new();
+
+        public ExecutionRuntimeProcessObservation Observe(Process process)
+        {
+            var result = _inner.Observe(process);
+            observed();
+            return result;
+        }
+
+        public ExecutionRuntimeProcessProbe Probe(int processId, string birthIdentity, string executablePath)
+            => _inner.Probe(processId, birthIdentity, executablePath);
+    }
+
     [Theory]
     [InlineData(false, false)] // Previous versions persisted separate Guardian and Worker identities.
     [InlineData(true, false)]
@@ -982,21 +997,6 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             {
             }
         }
-    }
-
-    private sealed class ObservingProcessController(Action observed) : IExecutionRuntimeProcessController
-    {
-        private readonly SystemExecutionRuntimeProcessController _inner = new();
-
-        public ExecutionRuntimeProcessObservation Observe(Process process)
-        {
-            var result = _inner.Observe(process);
-            observed();
-            return result;
-        }
-
-        public ExecutionRuntimeProcessProbe Probe(int processId, string birthIdentity, string executablePath)
-            => _inner.Probe(processId, birthIdentity, executablePath);
     }
 
     [Fact]
