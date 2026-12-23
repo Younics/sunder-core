@@ -22,6 +22,7 @@ public sealed class SettingsWindowViewModelTests
         var appearance = new SettingsAppearanceViewModel(themeManager, _ => throw new IOException("Cannot save theme."));
         using var runtime = new FakeRuntimeApiClient();
         using var settings = new SettingsWindowViewModel(runtime, PackageViewHostService.Empty, new CliInstallationService(), appearance: appearance);
+        Assert.True(await settings.SelectCoreSectionAsync("appearance"));
         appearance.SelectedTheme = SunderThemeDefinition.GraphiteLight;
 
         Assert.False(await settings.ApplyAsync());
@@ -107,7 +108,7 @@ public sealed class SettingsWindowViewModelTests
         Assert.Null(viewModel.HostedSettingsView);
         Assert.NotNull(viewModel.StagedHostedSettingsView);
         Assert.True(viewModel.IsCoreSelection);
-        Assert.Equal("Appearance", viewModel.SelectedTitle);
+        Assert.Equal("General", viewModel.SelectedTitle);
         Assert.Equal(0, probe.PresentedCount);
 
         releasePreparation.TrySetResult();
@@ -449,7 +450,7 @@ public sealed class SettingsWindowViewModelTests
         await viewModel.RefreshPackageSectionsAsync();
 
         Assert.False(viewModel.IsPackageSelection);
-        Assert.Equal("Appearance", viewModel.SelectedTitle);
+        Assert.Equal("General", viewModel.SelectedTitle);
         Assert.True(viewModel.CoreSections[0].IsSelected);
         Assert.Empty(viewModel.PackageSettings.PackageSections);
         Assert.Empty(viewModel.PackageSettings.SelectedPackageSections);

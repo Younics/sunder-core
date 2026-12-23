@@ -1135,8 +1135,10 @@ public sealed class RuntimeAvailabilityManagerTests
         }
     }
 
-    [Fact]
-    public async Task EnsureStartedAsync_WhenManagedHostIsPublishedAtAnotherUrl_RebindsIt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagedHostAtAnotherUrl_CanRebindManuallyButNotAtLogin(bool atLogin)
     {
         var (rootPath, runtimeHostPath) = await CreateRuntimeHostFileAsync();
         var publishedUrl = new Uri("http://127.0.0.1:5275/");
@@ -1150,7 +1152,7 @@ public sealed class RuntimeAvailabilityManagerTests
         var shutdownCount = 0;
         var startCount = 0;
         using var manager = new RuntimeAvailabilityManager(
-            new AppStartupOptions(),
+            new AppStartupOptions { Login = atLogin ? LoginMode.Background : LoginMode.Disabled },
             resolveRuntimeHostPath: () => runtimeHostPath,
             tryGetRuntimeHandshakeAsync: (url, _) => Task.FromResult<RuntimeHandshakeResponse?>(
                 url == publishedUrl && publishedHostRunning
@@ -1182,6 +1184,13 @@ public sealed class RuntimeAvailabilityManagerTests
 
         try
         {
+            if (atLogin)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ConnectForStartupAsync(requestedUrl, default));
+                Assert.Equal(0, startCount);
+                Assert.Equal(0, shutdownCount);
+                Assert.Equal(publishedUrl, RuntimeConnectionInfoStore.Load(connectionInfoPath)?.RuntimeUrl);
+            }
             await manager.EnsureStartedAsync(requestedUrl);
 
             Assert.Equal(1, shutdownCount);

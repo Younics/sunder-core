@@ -22,9 +22,6 @@ public partial class App : Application
     private readonly Action<IClassicDesktopStyleApplicationLifetime, int> _shutdownDesktop;
     private ServiceProvider? _serviceProvider;
     private AppProcessPolicyLifetime? _processPolicy;
-    private Models.ShellState? _shellState;
-    private RuntimeConnectionState? _connectionState;
-    private RuntimeConnectionInfo? _quitHostConnection;
     private ShellSession? _session;
     private IClassicDesktopStyleApplicationLifetime? _desktopLifetime;
     private Window? _shutdownWindow;
@@ -67,8 +64,6 @@ public partial class App : Application
             _packageResourceAssemblyRegistry
         );
         _processPolicy = _serviceProvider.GetRequiredService<AppProcessPolicyLifetime>();
-        _shellState = _serviceProvider.GetRequiredService<Models.ShellState>();
-        _connectionState = _serviceProvider.GetRequiredService<RuntimeConnectionState>();
         _serviceProvider.GetRequiredService<IThemeManager>().Initialize();
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -405,7 +400,7 @@ public partial class App : Application
 
         if (_desktopLifetime is { } desktop)
         {
-            RequestDesktopShutdown(desktop, quitManagedHost: false);
+            RequestDesktopShutdown(desktop);
         }
     }
 
@@ -478,8 +473,7 @@ public partial class App : Application
 
     internal void RequestDesktopShutdown(
         IClassicDesktopStyleApplicationLifetime desktop,
-        int exitCode = 0,
-        bool quitManagedHost = true
+        int exitCode = 0
     )
     {
         if (exitCode != 0)
@@ -487,8 +481,6 @@ public partial class App : Application
             Interlocked.Exchange(ref _requestedExitCode, exitCode);
         }
 
-        if (_desktopShutdownTask is null && quitManagedHost && exitCode == 0 && _shellState?.KeepPackageWorkersRunningAfterQuit == false)
-            _quitHostConnection = _connectionState?.ConnectionInfo;
         _processPolicy?.BeginShutdown();
         _session?.BeginShutdown();
         var shutdownTask = _shutdown.ShutdownAsync(ShutdownCoreAsync);
@@ -586,12 +578,6 @@ public partial class App : Application
             }
         }
 
-        if (_quitHostConnection is { } connection && Volatile.Read(ref _requestedExitCode) == 0)
-        {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            try { await AppManagedHostQuit.RequestAsync(connection, deadline.Token).ConfigureAwait(false); }
-            catch (Exception error) { AppSessionLog.WriteError("Could not confirm shutdown of the App-managed Sunder Host.", error); }
-        }
         _tasks.Dispose();
         await BoundedCleanup
             .RunAsync(

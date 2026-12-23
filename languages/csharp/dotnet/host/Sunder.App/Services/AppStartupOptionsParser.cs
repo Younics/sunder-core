@@ -6,6 +6,11 @@ public static class AppStartupOptionsParser
 {
     public static AppStartupOptions Parse(IReadOnlyList<string> args)
     {
+        // Login entries contain one fixed argument. Do not inherit development
+        // paths, URLs or activation requests from the login environment.
+        if (args is [LoginStartup.BackgroundArgument]) return new() { Login = LoginMode.Background };
+        if (args is [LoginStartup.WindowArgument]) return new() { Login = LoginMode.Window };
+
         var parseErrors = new List<string>();
         var devPackageFolders = new List<string>();
         var watchDevPackages = false;

@@ -54,6 +54,9 @@ internal sealed class UserHostPayloadStore
     }
 
     public UserHostPayload Prepare()
+        => Prepare(TimeSpan.Zero, CancellationToken.None);
+
+    internal UserHostPayload Prepare(TimeSpan wait, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(_sourceDirectory))
         {
@@ -63,7 +66,7 @@ internal sealed class UserHostPayloadStore
 
         var activationLease = new UserHostPayloadActivationLease(
             _installationLockPath,
-            AcquireInstallationLock());
+            AcquireInstallationLock(wait, cancellationToken));
         try
         {
             Directory.CreateDirectory(_payloadRoot);
@@ -593,14 +596,14 @@ internal sealed class UserHostPayloadStore
         return Path.Combine(parent.FullName, $".{root.Name}.install.lock");
     }
 
-    private FileStream AcquireInstallationLock()
+    private FileStream AcquireInstallationLock(TimeSpan wait = default, CancellationToken cancellationToken = default)
     {
-        return TryAcquireInstallationLock(_payloadRoot, TimeSpan.Zero)
+        return TryAcquireInstallationLock(_payloadRoot, wait, cancellationToken)
                ?? throw new InvalidOperationException(
                    "Another Sunder process is updating the current-user Host payload.");
     }
 
-    private static FileStream? TryAcquireInstallationLock(string payloadRoot, TimeSpan wait)
+    private static FileStream? TryAcquireInstallationLock(string payloadRoot, TimeSpan wait, CancellationToken cancellationToken = default)
     {
         var lockPath = GetInstallationLockPath(payloadRoot);
         var lockDirectory = Path.GetDirectoryName(lockPath)!;
@@ -609,6 +612,7 @@ internal sealed class UserHostPayloadStore
         var started = Stopwatch.GetTimestamp();
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var options = new FileStreamOptions
@@ -632,7 +636,7 @@ internal sealed class UserHostPayloadStore
             }
             catch (IOException) when (Stopwatch.GetElapsedTime(started) < wait)
             {
-                Thread.Sleep(50);
+                cancellationToken.WaitHandle.WaitOne(Min(GetRemaining(started, wait), TimeSpan.FromMilliseconds(100)));
             }
             catch (IOException)
             {

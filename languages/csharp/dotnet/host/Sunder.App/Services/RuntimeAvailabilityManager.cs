@@ -238,7 +238,11 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
     private async Task<bool> EnsureStartedCoreAsync(Uri runtimeUrl, bool startStoppedRuntime, CancellationToken cancellationToken)
     {
-        using var payload = runtimeUrl.IsLoopback ? _userHostPayloadStore?.Prepare() : null;
+        // A user opening the desktop during background sign-in can race its
+        // deployment. Wait for that transaction, then inspect the published Host.
+        using var payload = runtimeUrl.IsLoopback
+            ? _userHostPayloadStore?.Prepare(_startupTimeout, cancellationToken)
+            : null;
         var runtimeHostPath = payload?.ExecutablePath ?? _resolveRuntimeHostPath();
         RefreshPublishedConnection(runtimeUrl);
         var hostHandshake = payload is null
@@ -281,6 +285,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
             var stoppedPublishedHostUrl = await RejectOrRemoveMismatchedPublishedRuntimeAsync(
                     runtimeUrl,
+                    allowRebind: startStoppedRuntime || _startupOptions.Login == LoginMode.Disabled,
                     cancellationToken)
                 .ConfigureAwait(false);
             if (stoppedPublishedHostUrl is not null && payload is not null)
@@ -652,6 +657,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
     private async Task<Uri?> RejectOrRemoveMismatchedPublishedRuntimeAsync(
         Uri runtimeUrl,
+        bool allowRebind,
         CancellationToken cancellationToken)
     {
         var published = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
@@ -671,6 +677,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                     HostProtocol.Identity,
                     StringComparison.Ordinal))
             {
+                if (!allowRebind)
+                    throw new InvalidOperationException($"Sunder Host is already running at '{published.RuntimeUrl}'. Sign-in startup cannot change its address.");
                 AppSessionLog.WriteInfo(
                     $"Stopping the managed Sunder Host at '{published.RuntimeUrl}' before rebinding to '{runtimeUrl}'.");
                 await _shutdownRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);

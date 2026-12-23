@@ -26,6 +26,56 @@ namespace Sunder.App.Tests;
 public sealed class SettingsWindowLayoutTests
 {
     [Fact]
+    public Task GeneralIsFirstAndOnlyRegistersTheSelectedLoginBehaviorOnSave() => HeadlessAppCollection.DispatchAsync(async () =>
+    {
+        using var temporary = TemporaryDirectoryScope.Create("sunder-login");
+        var path = temporary.GetPath("login.plist");
+        LoginStartup Registration() => LoginStartup.FileEntry(path, argument => LoginStartup.LaunchAgent("/Test App", argument));
+        using var client = new EmptySettingsClient();
+        using var vm = new SettingsWindowViewModel(client, PackageViewHostService.Empty, new CliInstallationService(),
+            general: new SettingsGeneralViewModel(Registration));
+        var window = new SettingsWindow { DataContext = vm };
+        window.Show();
+        try
+        {
+            Assert.Equal("general", vm.CoreSections[0].Id);
+            Assert.True(vm.IsGeneralSelection);
+            Assert.False(vm.ShowPlainCoreSelection);
+            var start = window.FindControl<CheckBox>("StartAtLogin")!;
+            var open = window.FindControl<CheckBox>("OpenWindowAtLogin")!;
+            Assert.True(start.IsEffectivelyVisible);
+            Assert.False(start.IsChecked);
+            Assert.False(open.IsEffectivelyEnabled);
+            start.IsChecked = true;
+            Assert.True(open.IsEffectivelyEnabled);
+            Assert.False(open.IsChecked);
+            Assert.False(File.Exists(path));
+            Assert.True(await vm.ApplyAsync());
+            Assert.Equal(LoginMode.Background, Registration().Read());
+            open.IsChecked = true;
+            Assert.True(await vm.SaveAsync());
+            Assert.Equal(LoginMode.Window, Registration().Read());
+            start.IsChecked = false;
+            Assert.False(open.IsChecked);
+            Assert.False(open.IsEffectivelyEnabled);
+            Assert.True(await vm.SelectCoreSectionAsync("advanced"));
+            Assert.False(start.IsEffectivelyVisible);
+            Assert.True(await vm.SelectCoreSectionAsync("general"));
+            Assert.True(start.IsChecked);
+            Assert.True(open.IsChecked);
+            start.IsChecked = false;
+            Assert.True(await vm.ApplyAsync());
+            Assert.False(File.Exists(path));
+            File.WriteAllText(path, "managed by another installation");
+            start.IsChecked = true;
+            Assert.False(await vm.SaveAsync());
+            Assert.Contains("Could not save", vm.StatusText);
+            Assert.Equal("managed by another installation", File.ReadAllText(path));
+        }
+        finally { window.CloseForShutdown(); }
+    });
+
+    [Fact]
     public Task UpdatesIntervalFieldValidatesAndSavesTheEnteredMinutes() => HeadlessAppCollection.DispatchAsync(async () =>
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-update-settings");
@@ -79,6 +129,7 @@ public sealed class SettingsWindowLayoutTests
             window.Show();
             try
             {
+                Assert.True(await vm.SelectCoreSectionAsync("appearance"));
                 Assert.True(vm.ShowAppearanceSettings);
                 Assert.False(vm.ShowPlainCoreSelection);
                 Assert.False(await vm.SelectCoreSectionAsync("privacy"));

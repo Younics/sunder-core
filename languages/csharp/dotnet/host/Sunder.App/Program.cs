@@ -41,6 +41,11 @@ sealed class Program
                     var cleanup = Task.Run(() =>
                     {
                         WindowsShellAssociationService.UnregisterForCurrentUser();
+                        try { LoginStartup.ForCurrentUser().Save(LoginMode.Disabled); }
+                        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+                        {
+                            AppSessionLog.WriteError("Could not remove Sunder login startup.", error);
+                        }
                         UserHostPayloadStore.StopAndRemoveForUninstall();
                     });
                     if (Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromSeconds(25)))
@@ -56,6 +61,13 @@ sealed class Program
         velopackApp.Run();
         StartupOptions = AppStartupOptionsParser.Parse(args);
         AppLocalState.EnsureInitialized();
+        if (StartupOptions.Login == LoginMode.Background)
+        {
+            // Never activate an existing desktop or create a hidden Avalonia
+            // lifetime. The normal Host launcher owns the independent services.
+            Environment.ExitCode = StartBackgroundAsync().GetAwaiter().GetResult();
+            return;
+        }
         if (TryForwardLaunchToPrimaryInstanceAsync(args).GetAwaiter().GetResult())
         {
             return;
@@ -64,6 +76,30 @@ sealed class Program
         var exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         if (exitCode == 0 && RecoveryRestartUrl is { } url)
             AppRecoveryRestart.Start(StartupOptions, url);
+    }
+
+    private static async Task<int> StartBackgroundAsync()
+    {
+        try
+        {
+            using var state = new ShellStateService();
+            var url = ShellStartupCoordinator.ResolveRuntimeUrl(StartupOptions, state.Load(), new List<string>());
+            if (!url.IsLoopback)
+            {
+                AppSessionLog.WriteInfo("Skipped background startup for an external runtime address.");
+                return 0;
+            }
+            using var manager = new RuntimeAvailabilityManager(StartupOptions);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            await manager.ConnectForStartupAsync(url, deadline.Token).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            AppSessionLog.WriteError("Could not start Sunder in the background.", error);
+            return 1;
+        }
+        finally { await AppSessionLog.FlushAsync().ConfigureAwait(false); }
     }
 
     private static async Task<bool> TryForwardLaunchToPrimaryInstanceAsync(string[] args)
