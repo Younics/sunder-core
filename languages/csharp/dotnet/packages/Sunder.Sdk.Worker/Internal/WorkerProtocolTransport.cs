@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Channels;
 using Sunder.Package.Hosting;
 
 namespace Sunder.Sdk.Worker.Internal;
@@ -114,100 +113,3 @@ internal sealed class WorkerProtocolOutput
         }
     }
 }
-
-internal sealed class WorkerJsonEventQueue
-{
-    private readonly Channel<QueuedValue> _channel;
-    private readonly int _maximumMessages;
-    private readonly long _maximumBytes;
-    private readonly object _gate = new();
-    private int _queuedMessages;
-    private long _queuedBytes;
-
-    public WorkerJsonEventQueue(int maximumMessages, long maximumBytes)
-    {
-        _maximumMessages = maximumMessages;
-        _maximumBytes = maximumBytes;
-        _channel = Channel.CreateBounded<QueuedValue>(new BoundedChannelOptions(maximumMessages)
-        {
-            FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = false,
-            SingleWriter = true,
-            AllowSynchronousContinuations = false,
-        });
-    }
-
-    public WorkerJsonEventQueueRejection? TryWrite(JsonElement value, int bytes)
-    {
-        lock (_gate)
-        {
-            var exceededLimit = WorkerJsonEventQueueLimit.None;
-            if (_queuedMessages >= _maximumMessages) exceededLimit |= WorkerJsonEventQueueLimit.Count;
-            if (bytes > _maximumBytes - _queuedBytes) exceededLimit |= WorkerJsonEventQueueLimit.Bytes;
-            if (exceededLimit != WorkerJsonEventQueueLimit.None)
-            {
-                return new WorkerJsonEventQueueRejection(
-                    exceededLimit,
-                    _queuedMessages,
-                    _queuedBytes,
-                    _maximumMessages,
-                    _maximumBytes,
-                    bytes);
-            }
-            _queuedMessages++;
-            _queuedBytes += bytes;
-        }
-        if (_channel.Writer.TryWrite(new QueuedValue(value, bytes))) return null;
-        Release(bytes);
-        throw new InvalidOperationException("Worker event queue rejected an admitted value.");
-    }
-
-    public async IAsyncEnumerable<JsonElement> ReadAllAsync(
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await foreach (var item in _channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            Release(item.Bytes);
-            yield return item.Value;
-        }
-    }
-
-    public void Complete() => _channel.Writer.TryComplete();
-
-    public void Fail(Exception exception)
-    {
-        _channel.Writer.TryComplete(exception);
-        while (_channel.Reader.TryRead(out var item)) Release(item.Bytes);
-    }
-
-    private void Release(int bytes)
-    {
-        lock (_gate)
-        {
-            _queuedMessages--;
-            _queuedBytes -= bytes;
-            if (_queuedMessages < 0 || _queuedBytes < 0)
-            {
-                throw new InvalidOperationException("Worker event-queue accounting underflowed.");
-            }
-        }
-    }
-
-    private sealed record QueuedValue(JsonElement Value, int Bytes);
-}
-
-[Flags]
-internal enum WorkerJsonEventQueueLimit
-{
-    None = 0,
-    Count = 1,
-    Bytes = 2,
-}
-
-internal readonly record struct WorkerJsonEventQueueRejection(
-    WorkerJsonEventQueueLimit Limit,
-    int QueuedMessages,
-    long QueuedBytes,
-    int MaximumMessages,
-    long MaximumBytes,
-    int IncomingBytes);

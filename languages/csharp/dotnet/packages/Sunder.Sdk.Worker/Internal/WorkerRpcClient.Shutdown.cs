@@ -65,8 +65,7 @@ internal sealed partial class WorkerRpcClient
             call.CancellationRegistration.Dispose();
             call.ReleaseTerminalResource();
             call.TerminalCompletion.TrySetResult();
-            call.UnaryCompletion.TrySetException(exception);
-            call.Events.Fail(exception);
+            call.Response.Fail(exception);
         }
     }
 }
