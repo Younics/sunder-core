@@ -52,6 +52,32 @@ public sealed class RuntimeStatusViewModelTests
     }
 
     [Fact]
+    public async Task PassiveObservationCoalescesOnlyWhileTheSameRuntimeHasCurrentProof()
+    {
+        var factory = new FakeRuntimeApiClientFactory(new FakeRuntimeApiClient
+        {
+            GetSystemStatus = _ => Task.FromResult<SystemStatusResponse?>(new("Runtime", "1.2.3", true, DateTimeOffset.UtcNow)),
+        });
+        var connection = new RuntimeConnectionState(AppStartupOptions.DefaultRuntimeUrl, _ => null);
+        using var manager = new RuntimeAvailabilityManager(new(), connection, tryGetHostStatusAsync: (_, _) => Task.FromResult<Sunder.Host.Contracts.HostRuntimeStatus?>(null));
+        var status = new RuntimeStatusViewModel(connection, factory, manager, "", null, [], _ => { });
+        for (var i = 0; i < 5; i++) await status.ObserveConnectionAsync(false, default, 1);
+        Assert.Equal(1, factory.CreateCount);
+        await status.ObserveConnectionAsync(false, default, 1);
+        Assert.Equal(2, factory.CreateCount);
+        await status.ObserveConnectionAsync(false, default, 2);
+        Assert.Equal(3, factory.CreateCount);
+        await status.RefreshRuntimeAsync();
+        Assert.Equal(4, factory.CreateCount);
+        await status.ObserveConnectionAsync(true, default, 2);
+        Assert.Equal(5, factory.CreateCount);
+        Assert.False(status.IsRuntimeReady);
+        await status.ObserveConnectionAsync(false, default);
+        await status.ObserveConnectionAsync(false, default);
+        Assert.Equal(7, factory.CreateCount);
+    }
+
+    [Fact]
     public async Task RefreshRuntimeAsync_WhenStatusSucceeds_SetsReadyState()
     {
         var runtimeApiClient = new FakeRuntimeApiClient

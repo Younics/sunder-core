@@ -22,10 +22,11 @@ internal sealed class ExecutionRuntimeUpdateScheduler(ExecutionRuntimeUpdateServ
                 var resumed = previous is null || !reading.SameEpoch(previous) || reading.Ticks < previous.Ticks
                     || (Int128)reading.Ticks - previous.Ticks > (Int128)reading.Frequency * 120;
                 previous = reading;
-                var settings = (await state.ReadAsync(stoppingToken)).Settings;
-                if (settings.AutomaticUpdatesEnabled)
+                var management = await state.ReadAsync(stoppingToken);
+                if (management.Settings.AutomaticUpdatesEnabled)
                 {
-                    await updates.ApplyPreparedWhenStoppedAsync(stoppingToken);
+                    if (management.Updates.Any(ExecutionRuntimeManagementState.Pending))
+                        await updates.ApplyPreparedWhenStoppedAsync(stoppingToken);
                     if (resumed || clock.GetUtcNow() >= next)
                     {
                         await updates.CheckAutomaticallyAsync(stoppingToken);

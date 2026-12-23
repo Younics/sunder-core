@@ -21,7 +21,11 @@ internal sealed partial class ExecutionRuntimeUpdateService(
         return new(Volatile.Read(ref _checking) != 0, value.LastCheckedAtUtc, value.NextCheckAtUtc, value.LastErrorCode, value.Updates);
     }
 
-    public async Task<RuntimeExecutionRuntimeUpdatePlan> PreviewAsync(RuntimeExecutionRuntimeUpdatePreviewRequest request, CancellationToken token)
+    public Task<RuntimeExecutionRuntimeUpdatePlan> PreviewAsync(RuntimeExecutionRuntimeUpdatePreviewRequest request, CancellationToken token)
+        => PreviewCoreAsync(request, null, token);
+
+    private async Task<RuntimeExecutionRuntimeUpdatePlan> PreviewCoreAsync(RuntimeExecutionRuntimeUpdatePreviewRequest request,
+        IReadOnlyDictionary<RuntimeExecutionRuntimeRequirement, RuntimeExecutionRuntimeResolution>? automaticSelections, CancellationToken token)
     {
         if (request.Runtime is not null && request.PreparedUpdateId is not null) throw new RuntimeValidationException("Use one runtime update selector.");
         await using var operation = await operations.EnterAsync(token);
@@ -40,19 +44,31 @@ internal sealed partial class ExecutionRuntimeUpdateService(
         }
         else
         {
-            foreach (var package in current)
-            foreach (var binding in installed.ToDescriptor(package).ExecutionRuntimeBindings)
+            async Task<RuntimeExecutionRuntimeResolution> ResolveAsync(RuntimeExecutionRuntimeRequirement requirement, RuntimeExecutionRuntimeIdentity runtime)
             {
-                if (request.Runtime is not null && binding.Runtime != request.Runtime) continue;
-                var resolution = await installation.ResolveAsync(binding.Requirement, token, binding.Runtime);
-                if (!IsForward(binding.Runtime, resolution)) continue;
-                changes.Add(new(package.PackageId, package.Version, package.ContentIdentity, binding, resolution));
-                candidates.Add(new(binding.Runtime, resolution, false));
+                if (automaticSelections is null) return await installation.ResolveAsync(requirement, token, runtime);
+                if (runtime != request.Runtime || !automaticSelections.TryGetValue(requirement, out var selected)
+                    || selected.ExpiresAtUtc <= clock.GetUtcNow()) throw Stale();
+                return selected;
+            }
+
+            foreach (var package in current)
+            {
+                if (request.Runtime is not null && !package.ExecutionRuntimeBindings.Any(binding => binding.Runtime == request.Runtime)) continue;
+                token.ThrowIfCancellationRequested();
+                foreach (var binding in installed.ToDescriptor(package).ExecutionRuntimeBindings)
+                {
+                    if (request.Runtime is not null && binding.Runtime != request.Runtime) continue;
+                    var resolution = await ResolveAsync(binding.Requirement, binding.Runtime);
+                    if (!IsForward(binding.Runtime, resolution)) continue;
+                    changes.Add(new(package.PackageId, package.Version, package.ContentIdentity, binding, resolution));
+                    candidates.Add(new(binding.Runtime, resolution, false));
+                }
             }
             foreach (var retained in management.ManualInstalls)
             {
                 if (request.Runtime is not null && retained.Runtime != request.Runtime) continue;
-                var resolution = await installation.ResolveAsync(retained.Requirement, token, retained.Runtime);
+                var resolution = await ResolveAsync(retained.Requirement, retained.Runtime);
                 if (IsForward(retained.Runtime, resolution)) candidates.Add(new(retained.Runtime, resolution, true));
             }
         }
@@ -324,21 +340,34 @@ internal sealed partial class ExecutionRuntimeUpdateService(
             if (!management.Settings.AutomaticUpdatesEnabled) return;
             var pendingAtStart = management.Updates.Where(ExecutionRuntimeManagementState.Pending)
                 .SelectMany(update => update.Runtimes.Select(candidate => candidate.CurrentRuntime)).ToHashSet();
-            error = await RefreshPendingUpdatesAsync(management, token);
-            await ApplyPreparedWhenStoppedAsync(token);
-            management = await state.ReadAsync(token);
-            var identities = (await installed.ListAsync(token)).SelectMany(package => installed.ToDescriptor(package).ExecutionRuntimeBindings)
-                .Select(binding => binding.Runtime)
-                .Concat(management.ManualInstalls.Select(value => value.Runtime)).Distinct().ToArray();
-            foreach (var identity in identities)
+            if (pendingAtStart.Count != 0)
             {
+                error = await RefreshPendingUpdatesAsync(management, token);
+                await ApplyPreparedWhenStoppedAsync(token);
+                management = await state.ReadAsync(token);
+            }
+            // The validated catalog is sufficient to check availability. Avoid
+            // hashing every installed file and holding the mutation gate over
+            // vendor I/O, especially during repeated offline checks.
+            var bindings = (await installed.ListAsync(token)).SelectMany(package => package.ExecutionRuntimeBindings)
+                .Select(binding => (binding.Runtime, binding.Requirement))
+                .Concat(management.ManualInstalls.Select(value => (value.Runtime, value.Requirement)));
+            foreach (var group in bindings.GroupBy(binding => binding.Runtime))
+            {
+                var identity = group.Key;
                 // A stale/blocked prepared intent is not replaced by a different download
                 // in the same check. A later check may create a fresh independent plan.
                 if (pendingAtStart.Contains(identity)) continue;
                 if (management.Updates.Where(ExecutionRuntimeManagementState.Pending).Any(update => update.Runtimes.Any(candidate => candidate.CurrentRuntime == identity))) continue;
                 try
                 {
-                    var preview = await PreviewAsync(new(Runtime: identity), token);
+                    var selections = new Dictionary<RuntimeExecutionRuntimeRequirement, RuntimeExecutionRuntimeResolution>();
+                    foreach (var requirement in group.Select(value => value.Requirement).Distinct())
+                        selections.Add(requirement, await installation.ResolveAsync(requirement, token, identity));
+                    if (!selections.Values.Any(resolution => IsForward(identity, resolution))) continue;
+                    // Under the gate reload bindings, validate participating
+                    // package bytes and reject new or expired requirements.
+                    var preview = await PreviewCoreAsync(new(Runtime: identity), selections, token);
                     var rejected = management.Updates.Where(value => value.State == RuntimeExecutionRuntimeUpdateState.Error);
                     if (rejected.Any(value => SameTransition(value, preview))) continue;
                     var prepared = await PrepareCoreAsync(new(preview.Plan!.PlanId, preview.Plan.Fingerprint), true, token);

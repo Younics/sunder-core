@@ -66,10 +66,10 @@ internal static class ExecutionRuntimeProcessGuardian
             return 69;
         }
 
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var parentMonitor = OperatingSystem.IsWindows()
-            ? Task.CompletedTask
-            : MonitorParentAsync(parentProcessId, lifetime.Token);
+        if (!OperatingSystem.IsWindows())
+        {
+            UnixParentMonitor.Start(parentProcessId);
+        }
         var hostInput = Console.OpenStandardInput();
         var hostOutput = Console.OpenStandardOutput();
         var hostError = Console.OpenStandardError();
@@ -172,8 +172,6 @@ internal static class ExecutionRuntimeProcessGuardian
         }
         finally
         {
-            lifetime.Cancel();
-            await ObserveAsync(parentMonitor).ConfigureAwait(false);
             payload?.Dispose();
         }
     }
@@ -265,21 +263,6 @@ internal static class ExecutionRuntimeProcessGuardian
 
     [DllImport("kernel32.dll")]
     private static extern uint GetConsoleCP();
-
-    private static async Task MonitorParentAsync(
-        int parentProcessId,
-        CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            if (UnixProcessGroups.GetParentProcessId() != parentProcessId)
-            {
-                UnixProcessGroups.Signal(Environment.ProcessId, UnixProcessGroups.SignalKill);
-                return;
-            }
-            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-        }
-    }
 
     private static async Task PumpAsync(
         Stream source,

@@ -51,8 +51,8 @@ public partial class MainWindowViewModel
 
     public bool ShowRuntimeError => _runtimeStatus.ShowRuntimeError;
 
-    internal Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken token)
-        => _runtimeStatus.ObserveConnectionAsync(policyUnavailable, token);
+    internal Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken token, long? provenGeneration = null)
+        => _runtimeStatus.ObserveConnectionAsync(policyUnavailable, token, provenGeneration);
 
     [RelayCommand]
     private Task StartHostAsync() => _runtimeStatus.StartHostAsync(_tasks.Token);

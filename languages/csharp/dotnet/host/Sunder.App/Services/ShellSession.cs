@@ -196,8 +196,11 @@ public sealed class ShellSession : IAsyncDisposable
         {
             do
             {
-                var reconnecting = RuntimeEventSubscription?.ProcessPolicy?.PendingConnection is not null;
-                await _uiDispatcher.InvokeAsync(() => MainWindowViewModel.ObserveConnectionAsync(reconnecting, token)).ConfigureAwait(false);
+                var policy = RuntimeEventSubscription?.ProcessPolicy;
+                var generation = policy?.ConnectionGeneration;
+                if (generation is { } current && !policy!.HasProof(current)) generation = null;
+                var reconnecting = policy?.PendingConnection is not null;
+                await _uiDispatcher.InvokeAsync(() => MainWindowViewModel.ObserveConnectionAsync(reconnecting, token, generation)).ConfigureAwait(false);
                 await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
             } while (!token.IsCancellationRequested);
         }, "observing Host and Runtime status");

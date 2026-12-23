@@ -233,6 +233,35 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
     }
 
     [Fact]
+    public async Task AutomaticCheck_ProbesSharedRequirementsOnceOutsideGateAndStillValidatesBothPackagesBeforePreparing()
+    {
+        await using var fixture = await ManagementFixture.CreateAsync();
+        var receipt = await fixture.EnsureAndBindPackageAsync("first.package");
+        await fixture.AddBoundPackageAsync("second.package", receipt);
+        fixture.Handler.Operations.Clear();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using (await fixture.Provider.GetRequiredService<RuntimeOperationGate>().EnterAsync(deadline.Token))
+            await fixture.Updates.CheckAutomaticallyAsync(deadline.Token);
+        Assert.Equal(["metadata"], fixture.Handler.Operations);
+        Assert.Empty((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
+        var package = (await fixture.InstalledPackages.ListAsync()).Single(item => item.PackageId == "second.package");
+        var manifest = await File.ReadAllBytesAsync(package.ManifestPath);
+        await File.WriteAllTextAsync(package.ManifestPath, "{}");
+        await fixture.Updates.CheckAutomaticallyAsync(default);
+        Assert.Empty((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+        Assert.DoesNotContain("download", fixture.Handler.Operations);
+
+        await File.WriteAllBytesAsync(package.ManifestPath, manifest);
+        await fixture.Updates.CheckAutomaticallyAsync(default);
+        var prepared = Assert.Single((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+        Assert.Single(prepared.Runtimes);
+        Assert.Equal(["first.package", "second.package"], prepared.BindingChanges.Select(change => change.PackageId).Order());
+    }
+
+    [Fact]
     public async Task AutomaticUpdateOffKeepsPreparedPolicyAndOfflineInstalledRuntimeUsable()
     {
         await using var fixture = await ManagementFixture.CreateAsync();
