@@ -30,6 +30,7 @@ case "$(uname -s)" in
     bash scripts/release/macos/bundle-host.sh "$work/publish" "$icon" \
       --force --options runtime --timestamp=none --sign -
     supervisor="$work/publish/RuntimeHost/Sunder Supervisor.app"
+    python3 -B scripts/release/macos/verify_architecture.py "$supervisor" "$1"
     runtime="$supervisor/Contents/Resources/RuntimeHost/Sunder Runtime.app"
     cmp "$icon" "$supervisor/Contents/Resources/Sunder.icns"
     cmp "$icon" "$runtime/Contents/Resources/Sunder.icns"
