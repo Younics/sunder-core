@@ -1764,6 +1764,18 @@ internal sealed partial class RuntimeRpcBroker
         {
             return cancellation;
         }
+        if (exception is ProcessRpcProviderFaultException { Code: ProcessRpcProviderFaultException.HandlerFaultCode })
+        {
+            // Both worker SDKs return this terminal frame for a failed invocation.
+            // The worker answered on a valid channel. Neither its message nor an
+            // optional diagnostic proves the activation failed or permits replay.
+            return await RecordProviderFailureAsync(
+                call,
+                SunderRpcErrorKind.Unavailable,
+                ProcessRpcProviderFaultException.HandlerFaultCode,
+                "The provider could not complete this request.",
+                exception).ConfigureAwait(false);
+        }
         if (exception is WorkerTransportResourceException { Kind: WorkerTransportFailureKind.WriteQueueAdmission or WorkerTransportFailureKind.WriteQueueClosed } transport)
         {
             // The process monitor owns a terminal transport fault. Do not also
@@ -1931,9 +1943,32 @@ internal sealed partial class RuntimeRpcBroker
         string message,
         Exception exception)
     {
+        var failure = await RecordProviderFailureAsync(
+            call, SunderRpcErrorKind.ProviderFaulted, code, message, exception).ConfigureAwait(false);
+        try
+        {
+            using var current = AcquireSessionLease(call.Provider.Owner);
+            if (call.Provider.Owner.IsCurrent(current))
+                _sessionOwner.HandleRpcProviderFault(call.Provider.Snapshot.PackageId,
+                    current.GetPackageActivationIdentity(call.Provider.Owner.Package), exception, code);
+        }
+        catch (RuntimeUnavailableException)
+        {
+            // A withdrawn activation cannot fault its replacement during publication.
+        }
+        return failure;
+    }
+
+    private async ValueTask<SunderRpcException> RecordProviderFailureAsync(
+        RuntimeRpcCallLease call,
+        SunderRpcErrorKind kind,
+        string code,
+        string message,
+        Exception exception)
+    {
         var provider = call.Provider.Snapshot;
         var failure = RuntimeRpcFailureContextStore.AttachProviderFault(
-            SunderRpcException.Infrastructure(SunderRpcErrorKind.ProviderFaulted, code, message),
+            SunderRpcException.Infrastructure(kind, code, message),
             call.Caller.PackageId,
             call.Caller.PackageVersion,
             call.Caller.ActivationId,
@@ -1948,20 +1983,10 @@ internal sealed partial class RuntimeRpcBroker
         }
         _sessionOwner.LogRpcProviderFaultDiagnostic(diagnostic);
         if (call.Provider.Owner.Package.Worker is ProcessRuntimeWorker processWorker
-            && exception is not ProcessRpcProviderFaultException { ProviderExceptionType: not null })
+            && (kind == SunderRpcErrorKind.ProviderFaulted
+                || exception is not ProcessRpcProviderFaultException { ProviderExceptionType: not null }))
         {
             await processWorker.WriteHostProviderFaultDiagnosticAsync(diagnostic).ConfigureAwait(false);
-        }
-        try
-        {
-            using var current = AcquireSessionLease(call.Provider.Owner);
-            if (call.Provider.Owner.IsCurrent(current))
-                _sessionOwner.HandleRpcProviderFault(provider.PackageId,
-                    current.GetPackageActivationIdentity(call.Provider.Owner.Package), exception, code);
-        }
-        catch (RuntimeUnavailableException)
-        {
-            // A withdrawn activation cannot fault its replacement during publication.
         }
         return failure;
     }
