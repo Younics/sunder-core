@@ -115,6 +115,29 @@ package. Match PIDs from the same activation when comparing resource usage.
 Recovery checks the executable and process birth identity independently of
 display names.
 
+### Idle activity
+
+The Guardian watches its parent and Runtime independently watches the Worker
+using `kqueue` on macOS or a process descriptor on Linux. If the OS denies
+the native watch, the Guardian checks its parent every 50 ms and Runtime
+uses the standard process wait. Parent loss still terminates the process
+group even if a Worker blocks or ignores its input.
+
+Automatic execution-runtime checks group identical requirements for each
+installed runtime. The Host checks vendor metadata outside the package
+operation lock. It only reads and verifies installed package files for a
+potential update, after reacquiring the lock. Download and activation still
+require current bindings, valid update selections and enabled automatic updates.
+
+While the desktop is open, policy supervision checks the gateway and private
+Runtime every second. The status bar refreshes its display details about every
+ten seconds while the same Runtime remains healthy. A change in supervision
+or connection identity restores the two-second checks. **Refresh** is immediate.
+
+Compare idle measurements with the same packages, view and network conditions.
+Separate startup and update activity from sustained idle time. Measure CPU time
+and wakeups for the entire process tree, then repeat after exiting the desktop.
+
 ## State And Authentication
 
 Host state defaults to:

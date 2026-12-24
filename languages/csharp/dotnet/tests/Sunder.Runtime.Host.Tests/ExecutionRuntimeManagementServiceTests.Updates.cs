@@ -233,6 +233,42 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
     }
 
     [Fact]
+    public async Task AutomaticCheck_ProbesSharedRequirementsOnceOutsideGateAndStillValidatesBothPackagesBeforePreparing()
+    {
+        await using var fixture = await ManagementFixture.CreateAsync();
+        var receipt = await fixture.EnsureAndBindPackageAsync("first.package");
+        await fixture.AddBoundPackageAsync("second.package", receipt);
+        fixture.Handler.Operations.Clear();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using (await fixture.Provider.GetRequiredService<RuntimeOperationGate>().EnterAsync(deadline.Token))
+            await fixture.Updates.CheckAutomaticallyAsync(deadline.Token);
+        Assert.Equal(["metadata"], fixture.Handler.Operations);
+        var current = await fixture.Updates.StatusAsync(default);
+        Assert.Empty(current.PreparedUpdates);
+        Assert.InRange(current.NextCheckAtUtc!.Value - current.LastCheckedAtUtc!.Value,
+            TimeSpan.FromHours(6), TimeSpan.FromMinutes(370));
+
+        fixture.Handler.Version = "11.0.2";
+        fixture.Handler.ArchiveBytes = fixture.CreateArchiveBytes("11.0.2", 0x43);
+        var package = (await fixture.InstalledPackages.ListAsync()).Single(item => item.PackageId == "second.package");
+        var manifest = await File.ReadAllBytesAsync(package.ManifestPath);
+        await File.WriteAllTextAsync(package.ManifestPath, "{}");
+        await fixture.Updates.CheckAutomaticallyAsync(default);
+        var failure = await fixture.Updates.StatusAsync(default);
+        Assert.Empty(failure.PreparedUpdates);
+        // The first durable result must already contain the scheduler's retry,
+        // without a second write to correct a provisional 15-minute delay.
+        Assert.Equal(TimeSpan.FromSeconds(10), failure.NextCheckAtUtc!.Value - failure.LastCheckedAtUtc!.Value);
+        Assert.DoesNotContain("download", fixture.Handler.Operations);
+
+        await File.WriteAllBytesAsync(package.ManifestPath, manifest);
+        await fixture.Updates.CheckAutomaticallyAsync(default);
+        var prepared = Assert.Single((await fixture.Updates.StatusAsync(default)).PreparedUpdates);
+        Assert.Single(prepared.Runtimes);
+        Assert.Equal(["first.package", "second.package"], prepared.BindingChanges.Select(change => change.PackageId).Order());
+    }
+
+    [Fact]
     public async Task AutomaticUpdateOffKeepsPreparedPolicyAndOfflineInstalledRuntimeUsable()
     {
         await using var fixture = await ManagementFixture.CreateAsync();
@@ -246,6 +282,7 @@ public sealed partial class ExecutionRuntimeManagementServiceTests
         await fixture.Updates.CheckAutomaticallyAsync(CancellationToken.None);
         var status = await fixture.Updates.StatusAsync(CancellationToken.None);
         Assert.False(status.CheckInProgress);
+        Assert.Null(status.NextCheckAtUtc);
         Assert.True(events.GetSnapshot(before).Events.Count(item => item.Kind == RuntimeEventKind.ExecutionRuntimesChanged) >= 2);
         Assert.Empty(status.PreparedUpdates);
         before = events.GetSnapshot().SequenceId;
