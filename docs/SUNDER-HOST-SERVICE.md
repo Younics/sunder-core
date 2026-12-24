@@ -4,7 +4,7 @@
 
 This is the canonical documentation for implemented current-user Host behavior. The Host is the public current-user gateway implemented by `Sunder.Host.Supervisor`; its nested Runtime worker is `Sunder.Runtime.Host`. A direct-loopback standalone Runtime is a development fallback and is not the managed Host.
 
-Opening Sunder starts its managed current-user Host when needed. Closing a desktop window leaves it running. Explicit **Quit Sunder** normally drains this Host; Settings can keep it running. A manually stopped Runtime stays stopped when the App reopens. The Host is not registered as a machine service and does not start before the user opens Sunder after login.
+Opening Sunder starts its managed current-user Host when needed. Closing a desktop window or choosing **Quit Sunder** leaves it running. A manually stopped Runtime stays stopped when the App reopens or starts at login. Starting automatically at login is opt-in under **Settings → General**.
 
 The Host remains bound to `http://127.0.0.1:5275/`; remote TLS and pairing are separate work. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
 
@@ -79,9 +79,11 @@ Durable Host and Runtime state are not stored with executable payloads and survi
 
 - Windows launches the staged Host Supervisor as an independent current-user process.
 - Linux uses a transient `systemd-run --user` service with restart-on-failure and falls back to `setsid` when no user systemd manager is available.
-- macOS submits a `launchctl` job in the current login session from an app-private definition. It does not install a login-start LaunchAgent.
+- macOS submits a `launchctl` job in the current login session from an app-private definition.
 
-These launchers keep the Host independent from the App UI without registering login-start or machine-wide services.
+The optional login registration runs the installed App with a single argument. `--background` uses normal Host installation and startup checks without creating an Avalonia lifetime or activating a desktop. `--open-at-login` takes the usual desktop path. Neither mode rebinds a running Host at a different address on sign-in. You can still choose **Start Host** to change its address later. A stopped Runtime stays stopped until you choose **Start Runtime**. The entry contains no credentials, development paths or versioned Host path.
+
+The current user's registration is the `Sunder` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, `~/Library/LaunchAgents/com.younics.sunder.login.plist` on macOS, or `autostart/com.younics.sunder.login.desktop` under the XDG configuration directory on Linux. Turning off startup removes the matching entry. Windows uninstall also removes it. Disable startup before moving or deleting an AppImage or macOS app bundle. An externally removed entry stays removed.
 
 ### Identifying background processes
 
@@ -131,10 +133,12 @@ The Host Supervisor creates a stable Host identity and a new external bearer cre
 
 `RuntimeWorkerCoordinator` is the sole mutable owner of the Runtime worker process, private IPC and pipe leases, worker connection publication, durable lifecycle state, termination, and crash recovery. The stateless `RuntimeWorkerLaunchProbe` creates launch metadata, returns a launched process for immediate coordinator adoption, and borrows process and diagnostic handles only while probing readiness; it never retains or disposes those resources or mutates lifecycle state. Authenticated Host shutdown remains available for App-owned payload replacement.
 
-Only an App-managed Supervisor advertises `app-managed-quit.v1`. The App captures
-its credential, address and Supervisor instance when Quit is requested, then confirms
-that same instance before asking it to drain. This exit leaves the user's Runtime
-start/stop preference intact. A replacement Supervisor cannot accept its predecessor's Quit.
+Only an App-managed Supervisor advertises `app-managed-quit.v1` for older clients.
+That endpoint still requires the correct Supervisor instance. Current desktop
+Quit does not send a Host shutdown request. While the desktop drains, the
+App bridge reports `Unavailable` (`rpc.app.stopping`) for ordinary package
+calls blocked by shutdown. Caller cancellation stays distinct. The retiring
+package can still complete authorized cleanup within its deadline.
 
 ## Package Session Startup
 

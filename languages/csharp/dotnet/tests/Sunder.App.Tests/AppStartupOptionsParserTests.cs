@@ -7,6 +7,24 @@ namespace Sunder.App.Tests;
 public sealed class AppStartupOptionsParserTests
 {
     [Fact]
+    public void LoginModesAreExclusiveAndIgnoreDevelopmentEnvironment()
+    {
+        using var environment = PreserveRuntimeEnvironment();
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", "http://127.0.0.1:6000");
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "custom");
+        var background = AppStartupOptionsParser.Parse(["--background"]);
+        Assert.Equal(LoginMode.Background, background.Login);
+        Assert.Null(background.RuntimeHostPath);
+        Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, background.RuntimeUrl);
+        Assert.False(background.HasExplicitRuntimeUrl);
+        Assert.Equal(LoginMode.Window, AppStartupOptionsParser.Parse(["--open-at-login"]).Login);
+        Assert.Equal(LoginMode.Disabled, AppStartupOptionsParser.Parse([]).Login);
+        var mixed = AppStartupOptionsParser.Parse(["--background", "--dev-package", "untrusted"]);
+        Assert.Equal(LoginMode.Disabled, mixed.Login);
+        Assert.NotEmpty(mixed.ParseErrors);
+    }
+
+    [Fact]
     public void Parse_WhenRuntimeUrlArgumentIsValid_NormalizesUrlAndMarksExplicit()
     {
         using var environment = PreserveRuntimeEnvironment();

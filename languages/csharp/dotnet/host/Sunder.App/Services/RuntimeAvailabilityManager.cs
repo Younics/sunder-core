@@ -172,14 +172,19 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private enum ConnectionIntent { Startup, StartHost, StartRuntime }
+
     public async Task EnsureStartedAsync(CancellationToken cancellationToken = default)
         => await EnsureStartedAsync(_startupOptions.RuntimeUrl, cancellationToken);
 
     public async Task EnsureStartedAsync(Uri runtimeUrl, CancellationToken cancellationToken = default)
-        => await ConnectAsync(runtimeUrl, startStoppedRuntime: true, cancellationToken).ConfigureAwait(false);
+        => await ConnectAsync(runtimeUrl, ConnectionIntent.StartRuntime, cancellationToken).ConfigureAwait(false);
+
+    internal Task StartHostAsync(Uri runtimeUrl, CancellationToken cancellationToken)
+        => ConnectAsync(runtimeUrl, ConnectionIntent.StartHost, cancellationToken);
 
     internal Task<bool> ConnectForStartupAsync(Uri runtimeUrl, CancellationToken cancellationToken)
-        => ConnectAsync(runtimeUrl, startStoppedRuntime: false, cancellationToken);
+        => ConnectAsync(runtimeUrl, ConnectionIntent.Startup, cancellationToken);
 
     internal Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
         => _tryGetHostStatusAsync(_runtimeConnectionState.RuntimeUrl, token);
@@ -206,7 +211,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             throw new InvalidOperationException("Restart requires a connected Sunder Host.");
     }
 
-    private async Task<bool> ConnectAsync(Uri runtimeUrl, bool startStoppedRuntime, CancellationToken cancellationToken)
+    private async Task<bool> ConnectAsync(Uri runtimeUrl, ConnectionIntent intent, CancellationToken cancellationToken)
     {
         runtimeUrl = RuntimeUrlHelper.Normalize(runtimeUrl);
         _runtimeConnectionState.RuntimeUrl = runtimeUrl;
@@ -214,7 +219,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         try
         {
             // Payload verification can hash local files before the first network await.
-            return await Task.Run(() => EnsureStartedCoreAsync(runtimeUrl, startStoppedRuntime, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => EnsureStartedCoreAsync(runtimeUrl, intent, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -236,9 +241,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         await _shutdownRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> EnsureStartedCoreAsync(Uri runtimeUrl, bool startStoppedRuntime, CancellationToken cancellationToken)
+    private async Task<bool> EnsureStartedCoreAsync(Uri runtimeUrl, ConnectionIntent intent, CancellationToken cancellationToken)
     {
-        using var payload = runtimeUrl.IsLoopback ? _userHostPayloadStore?.Prepare() : null;
+        var startStoppedRuntime = intent == ConnectionIntent.StartRuntime;
+        // A user opening the desktop during background sign-in can race its
+        // deployment. Wait for that transaction, then inspect the published Host.
+        using var payload = runtimeUrl.IsLoopback
+            ? _userHostPayloadStore?.Prepare(_startupTimeout, cancellationToken)
+            : null;
         var runtimeHostPath = payload?.ExecutablePath ?? _resolveRuntimeHostPath();
         RefreshPublishedConnection(runtimeUrl);
         var hostHandshake = payload is null
@@ -281,6 +291,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
             var stoppedPublishedHostUrl = await RejectOrRemoveMismatchedPublishedRuntimeAsync(
                     runtimeUrl,
+                    allowRebind: intent != ConnectionIntent.Startup || _startupOptions.Login == LoginMode.Disabled,
                     cancellationToken)
                 .ConfigureAwait(false);
             if (stoppedPublishedHostUrl is not null && payload is not null)
@@ -652,6 +663,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
     private async Task<Uri?> RejectOrRemoveMismatchedPublishedRuntimeAsync(
         Uri runtimeUrl,
+        bool allowRebind,
         CancellationToken cancellationToken)
     {
         var published = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
@@ -671,6 +683,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                     HostProtocol.Identity,
                     StringComparison.Ordinal))
             {
+                if (!allowRebind)
+                    throw new InvalidOperationException($"Sunder Host is already running at '{published.RuntimeUrl}'. Sign-in startup cannot change its address.");
                 AppSessionLog.WriteInfo(
                     $"Stopping the managed Sunder Host at '{published.RuntimeUrl}' before rebinding to '{runtimeUrl}'.");
                 await _shutdownRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);

@@ -10,6 +10,8 @@ public sealed class AppStartupOptions
 
     public bool HasExplicitRuntimeUrl { get; init; }
 
+    internal LoginMode Login { get; init; }
+
     public string? RuntimeHostPath { get; init; }
 
     public IReadOnlyList<string> DevPackageFolders { get; init; } = [];

@@ -37,6 +37,34 @@ public sealed partial class AppStartupProcessTests
         Assert.Contains(entry.ReturnType, new[] { typeof(void), typeof(int) });
     }
 
+    [Fact]
+    [Trait("Capability", "Process")]
+    public async Task BackgroundLoginExitsWithoutDesktopOrLocalDeploymentForRemotePreferences()
+    {
+        using var root = TemporaryDirectoryScope.Create("login");
+        var appState = root.GetPath("app-state");
+        AppLocalState.EnsureInitialized(appState);
+        using var settings = new ShellStateService(Path.Combine(appState, "shell-state.json"));
+        settings.Save(new ShellState { PreferredRuntimeUrl = "https://remote.invalid/" });
+        var image = Path.GetDirectoryName(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
+        var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(key);
+        start.ArgumentList.Add(LoginStartup.BackgroundArgument);
+        start.Environment[AppLocalState.StateRootEnvironmentVariable] = appState;
+        start.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = root.GetPath("runtime-state");
+        start.Environment["SUNDER_HOST_STATE_ROOT"] = root.GetPath("host-state");
+        start.Environment["SUNDER_HOST_PAYLOAD_ROOT"] = root.GetPath("payloads");
+        start.Environment["HOME"] = root.CreateDirectory("home");
+        await using var process = CapturedProcess.Start(start);
+        await process.EnsureSuccessAsync(TimeSpan.FromSeconds(30));
+        Assert.False(Directory.Exists(root.GetPath("payloads")));
+        Assert.False(Directory.Exists(root.GetPath("host-state")));
+        Assert.Contains(Directory.EnumerateFiles(Path.Combine(appState, "logs"), "*.log"),
+            file => File.ReadAllText(file).Contains("Skipped background startup for an external runtime address.", StringComparison.Ordinal));
+    }
+
     [WindowsFact]
     [Trait("Capability", "NativeUI")]
     [Trait("Capability", "Process")]

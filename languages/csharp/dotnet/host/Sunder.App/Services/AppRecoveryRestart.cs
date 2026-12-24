@@ -8,8 +8,7 @@ internal static class AppRecoveryRestart
 {
     private const string PreviousProcess = "SUNDER_APP_RESTART_PARENT";
 
-    // The old process may still own its single-instance mutex and a Host
-    // retirement obligation after the desktop lifetime returns.
+    // The old process may still own its single-instance mutex after the desktop lifetime returns.
     internal static bool WaitForPreviousProcess()
     {
         var value = Environment.GetEnvironmentVariable(PreviousProcess);

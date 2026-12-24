@@ -33,7 +33,7 @@ loads the package tooling on the first restore, before NuGet build imports exist
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.1" />
   </ItemGroup>
 </Project>
 ```

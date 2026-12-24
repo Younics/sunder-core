@@ -25,8 +25,6 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
     private SettingsSectionItemViewModel? _presentedSection;
     private bool _disposed;
     private bool _windowVisible;
-    private bool _keepPackageWorkersRunningAfterQuit;
-    private readonly Action<bool>? _saveKeepWorkersRunning;
     public const string PackageRuntimesSectionId = "runtime";
 
     public SettingsWindowViewModel(
@@ -43,15 +41,13 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         SettingsPackageRuntimesViewModel? packageRuntimes = null,
         SettingsAppearanceViewModel? appearance = null,
         SettingsNotificationsViewModel? notifications = null,
-        bool keepPackageWorkersRunningAfterQuit = false,
-        Action<bool>? saveKeepWorkersRunning = null)
+        SettingsGeneralViewModel? general = null)
     {
         _runtimeApiClient = runtimeApiClient;
         PackageRuntimes = packageRuntimes;
         Appearance = appearance;
         Notifications = notifications;
-        _keepPackageWorkersRunningAfterQuit = keepPackageWorkersRunningAfterQuit;
-        _saveKeepWorkersRunning = saveKeepWorkersRunning;
+        General = general;
         _packageViewHostService = packageViewHostService;
         var resolvedUpdateService = updateService ?? new SunderUpdateService();
         _cli = new SettingsCliViewModel(new SettingsCliCoordinator(cliInstallationService));
@@ -82,6 +78,7 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
 
         CoreSections =
         [
+            new("general", "General", "Choose how Sunder starts when you sign in to this computer.", false),
             new("appearance", "Appearance", "Choose the theme used by Sunder and its package views.", false),
             new(PackageRuntimesSectionId, "Package Runtimes", ".NET and Node.js runtimes used by your packages.", false),
             new("cli", "CLI", "Terminal command installation and shell profile instructions.", false),
@@ -113,16 +110,12 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
 
     public SettingsNotificationsViewModel? Notifications { get; }
 
-    public bool KeepPackageWorkersRunningAfterQuit
-    {
-        get => _keepPackageWorkersRunningAfterQuit;
-        set
-        {
-            if (value == _keepPackageWorkersRunningAfterQuit) return;
-            _saveKeepWorkersRunning?.Invoke(value);
-            SetProperty(ref _keepPackageWorkersRunningAfterQuit, value);
-        }
-    }
+    public SettingsGeneralViewModel? General { get; }
+
+    [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
+    private bool _isGeneralSelection;
+
+    partial void OnIsGeneralSelectionChanged(bool value) => OnPropertyChanged(nameof(ShowPlainCoreSelection));
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private bool _isPackageRuntimesSelection;
@@ -136,7 +129,11 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
 
     public void SetWindowVisible(bool visible)
     {
-        if (visible && !_windowVisible) PackageSettings.CollapseNavigationGroups();
+        if (visible && !_windowVisible)
+        {
+            PackageSettings.CollapseNavigationGroups();
+            if (IsGeneralSelection) LoadGeneral();
+        }
         if (!visible) Appearance?.CancelPreview();
         _windowVisible = visible;
         if (visible && IsPackageRuntimesSelection && PackageRuntimes is not null)
@@ -159,6 +156,7 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
     public bool IsCoreSelection => !IsPackageSelection;
 
     public bool ShowPlainCoreSelection => IsCoreSelection
+                                          && !IsGeneralSelection
                                           && !IsAppearanceSelection
                                           && !IsNotificationsSelection
                                           && !IsPackageRuntimesSelection
@@ -187,10 +185,10 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
     public bool ShowApplySaveButtons => !HasHostedSettingsView && !IsCliSelection && !IsPackageRuntimesSelection;
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
-    private string _selectedTitle = "Appearance";
+    private string _selectedTitle = string.Empty;
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
-    private string _selectedDescription = "Choose the theme used by Sunder and its package views.";
+    private string _selectedDescription = string.Empty;
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string _detailsTitle = "Selection Details";
@@ -310,11 +308,13 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
             return false;
         }
 
-        if (IsCoreSelection && (IsAppearanceSelection || IsNotificationsSelection))
+        if (IsCoreSelection && (IsGeneralSelection || IsAppearanceSelection || IsNotificationsSelection))
         {
             try
             {
-                if (IsAppearanceSelection)
+                if (IsGeneralSelection)
+                    (General ?? throw new InvalidOperationException("Login startup settings are unavailable.")).Save();
+                else if (IsAppearanceSelection)
                     (Appearance ?? throw new InvalidOperationException("Appearance settings are unavailable.")).Save();
                 else
                     (Notifications ?? throw new InvalidOperationException("Notification settings are unavailable.")).Save();
@@ -631,6 +631,19 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         ApplyPackageSelectionHeader(refreshedSelection, schema);
     }
 
+    private void LoadGeneral()
+    {
+        try
+        {
+            General?.LoadSettings();
+            StatusText = string.Empty;
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            StatusText = $"Could not load login settings: {error.Message}";
+        }
+    }
+
     private void ApplyCoreSelection(SettingsSectionItemViewModel item)
     {
         _presentedSection = item;
@@ -638,6 +651,7 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         ReleaseStagedHostedSettingsView();
         HostedSettingsView = null;
         IsPackageSelection = false;
+        IsGeneralSelection = item.Id == "general";
         IsPackageRuntimesSelection = item.Id == PackageRuntimesSectionId;
         IsCliSelection = string.Equals(item.Id, "cli", StringComparison.OrdinalIgnoreCase);
         IsUpdatesSelection = string.Equals(item.Id, "updates", StringComparison.OrdinalIgnoreCase);
@@ -653,6 +667,11 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         PackageSettings.SelectedPackageSections.Clear();
         SelectedCoreLines.Clear();
 
+        if (IsGeneralSelection)
+        {
+            LoadGeneral();
+            return;
+        }
         if (IsAppearanceSelection)
         {
             Appearance?.LoadSettings();
@@ -849,6 +868,7 @@ public sealed partial class SettingsWindowViewModel : ViewModelBase, IDisposable
         IsUpdatesSelection = false;
         IsAdvancedSelection = false;
         IsPackageRuntimesSelection = false;
+        IsGeneralSelection = false;
         IsAppearanceSelection = false;
         IsPackageSelection = true;
     }

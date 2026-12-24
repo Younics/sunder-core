@@ -633,6 +633,62 @@ public sealed class WorkerRuntimeTests
     }
 
     [Fact]
+    public async Task Worker_CallerCancellationAfterErrorBeforeFlushKeepsTheCallerTokenAndSibling()
+    {
+        var activated = new TaskCompletionSource<ISunderRpcClient>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sibling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new TestRpcHandler
+        {
+            Unary = (_, _, _, request, _) =>
+            {
+                sibling.TrySetResult();
+                return ValueTask.FromResult(request.Clone());
+            },
+        };
+        await using var worker = new WorkerHarness(_ => new SunderWorkerOptions([WorkerHarness.Registration(handler)])
+        {
+            OnActivated = (context, _) =>
+            {
+                activated.TrySetResult(context.Rpc);
+                return ValueTask.CompletedTask;
+            },
+        });
+        await worker.HandshakeAndActivateAsync();
+        var client = await activated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var caller = new CancellationTokenSource();
+        var flush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        worker.Output.FlushBarrier = flush.Task;
+        var lookup = client.DiscoverAsync("example.outbound", caller.Token).AsTask();
+        using var request = await worker.ReadAsync();
+        await worker.SendAsync(new
+        {
+            type = "host.error",
+            id = request.RootElement.GetProperty("id").GetString(),
+            error = new
+            {
+                kind = "unavailable",
+                code = "rpc.host.unavailable",
+                message = "Unavailable.",
+                dispatchState = "possibly-dispatched",
+                retrySafety = "unsafe",
+            },
+        });
+        // The reader processes the error before dispatching this invocation.
+        await worker.SendInvocationAsync("sibling", "unary", "echo");
+        await sibling.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(lookup.IsCompleted);
+        caller.Cancel();
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => lookup.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(caller.Token, cancelled.CancellationToken);
+        flush.SetResult();
+        using var reply = await worker.ReadAsync();
+        Assert.Equal("worker.result", reply.RootElement.GetProperty("type").GetString());
+        Assert.Equal("sibling", reply.RootElement.GetProperty("id").GetString());
+        await worker.ShutdownAsync();
+    }
+
+    [Fact]
     public async Task Worker_PreservesHostDomainErrorDetailsAndRejectsInfrastructureDetails()
     {
         var activated = new TaskCompletionSource<ISunderRpcClient>(TaskCreationOptions.RunContinuationsAsynchronously);

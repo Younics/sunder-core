@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Sunder.Package.Hosting;
 using Sunder.Sdk.Rpc;
 
 namespace Sunder.Sdk.Worker.Internal;
@@ -43,12 +44,10 @@ internal sealed partial class WorkerRpcClient
                     if (!call.Cancelled)
                     {
                         var queuedValue = WorkerJson.CloneValueForQueue(value, _limits, out var bytes);
-                        if (call.Events.TryWrite(queuedValue, bytes) is { } rejection)
+                        if (call.Response.Events.TryWrite(queuedValue, bytes) is { } rejection)
                         {
                             call.Cancelled = true;
-                            var exhausted = StreamQueueResourceExhausted(call, rejection);
-                            call.UnaryCompletion.TrySetException(exhausted);
-                            call.Events.Fail(exhausted);
+                            call.Response.Fail(StreamQueueResourceExhausted(call, rejection));
                             _ = SendCancellationAsync(call);
                         }
                     }
@@ -108,10 +107,10 @@ internal sealed partial class WorkerRpcClient
         switch (type)
         {
             case "host.result":
-                call.UnaryCompletion.TrySetResult(value);
+                call.Response.Unary.TrySetResult(value);
                 break;
             case "host.complete":
-                call.Events.Complete();
+                call.Response.Events.Complete();
                 break;
             default:
                 call.ReleaseTerminalResource();
@@ -121,8 +120,7 @@ internal sealed partial class WorkerRpcClient
                 }
                 else
                 {
-                    call.UnaryCompletion.TrySetException(error!);
-                    call.Events.Fail(error!);
+                    call.Response.Fail(error!);
                 }
                 break;
         }
@@ -162,15 +160,27 @@ internal sealed partial class WorkerRpcClient
             terminalResourceRelease?.Invoke();
             throw;
         }
-        if (terminalResourceRelease is null && !awaitHostTerminalAfterCancellation)
+        var reply = call.Response.Unary;
+        try
         {
-            await call.RequestWrite.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (terminalResourceRelease is null && !awaitHostTerminalAfterCancellation)
+            {
+                await call.RequestWrite.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await call.RequestWrite.ConfigureAwait(false);
+            }
         }
-        else
+        catch
         {
-            await call.RequestWrite.ConfigureAwait(false);
+            // The Host can respond before the request flush completes. If the
+            // write wait fails, close the unused receiver or observe its error.
+            // Wire cancellation and resource cleanup still own the terminal.
+            if (!reply.TrySetCanceled()) _ = reply.Task.Exception;
+            throw;
         }
-        return await call.UnaryCompletion.Task.ConfigureAwait(false);
+        return await reply.Task.ConfigureAwait(false);
     }
 
     private async IAsyncEnumerable<JsonElement> StreamCallAsync(
@@ -194,7 +204,7 @@ internal sealed partial class WorkerRpcClient
         try
         {
             await call.RequestWrite.WaitAsync(cancellationToken).ConfigureAwait(false);
-            await foreach (var value in call.Events.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var value in call.Response.Events.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 yield return value;
             }
@@ -343,8 +353,8 @@ internal sealed partial class WorkerRpcClient
             call.CancellationRegistration.Dispose();
             call.ReleaseTerminalResource();
             call.TerminalCompletion.TrySetResult();
-            call.UnaryCompletion.TrySetException(exception);
-            call.Events.Fail(exception);
+            // Both callers await RequestWrite before reading a reply. The write
+            // already carries this failure, and neither receiver will be read.
             if (exception is not OperationCanceledException || !_runtime.StoppingToken.IsCancellationRequested)
                 _runtime.Fail(exception is WorkerProtocolException
                     ? exception
@@ -390,11 +400,11 @@ internal sealed partial class WorkerRpcClient
         try
         {
             await call.ResultConsumer!(value).ConfigureAwait(false);
-            call.UnaryCompletion.TrySetResult(value);
+            call.Response.Unary.TrySetResult(value);
         }
         catch (Exception exception)
         {
-            call.UnaryCompletion.TrySetException(exception);
+            call.Response.Fail(exception);
         }
         finally
         {
@@ -414,8 +424,7 @@ internal sealed partial class WorkerRpcClient
             call.Cancelled = true;
             if (!call.HasTerminalResourceRelease && !call.AwaitHostTerminalAfterCancellation)
             {
-                call.UnaryCompletion.TrySetCanceled(cancellationToken);
-                call.Events.Fail(new OperationCanceledException(cancellationToken));
+                call.Response.Cancel(cancellationToken);
             }
         }
         _ = SendCancellationAsync(call);
@@ -648,22 +657,16 @@ internal sealed partial class WorkerRpcClient
         public CancellationToken CancellationToken { get; } = cancellationToken;
         public Task RequestWrite { get; set; } = Task.CompletedTask;
         public CancellationTokenRegistration CancellationRegistration { get; set; }
-        public TaskCompletionSource<JsonElement> UnaryCompletion { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public WorkerCallResponse Response { get; } = new(kind == OutboundCallKind.Stream, streamCapacity, streamQueueBytes);
         public TaskCompletionSource TerminalCompletion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public WorkerJsonEventQueue Events { get; } = new(streamCapacity, streamQueueBytes);
         public bool Cancelled { get; set; }
         public bool Terminal { get; set; }
 
         public void ReleaseTerminalResource()
             => Interlocked.Exchange(ref _terminalResourceRelease, null)?.Invoke();
 
-        public void CompleteCancellation()
-        {
-            UnaryCompletion.TrySetCanceled(CancellationToken);
-            Events.Fail(new OperationCanceledException(CancellationToken));
-        }
+        public void CompleteCancellation() => Response.Cancel(CancellationToken);
     }
 
     private readonly record struct OutboundStreamIdentity(
