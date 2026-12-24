@@ -272,6 +272,8 @@ await WriteFrameAsync(output, new
 
 (string Id, byte[] Body)? shutdownBufferedWorkerCall = null;
 string? shutdownBufferedWorkerCallScopeId = null;
+string? heldStreamId = null;
+string? failingStreamId = null;
 long committedSessionGeneration = 0;
 if (mode == "v2-ready-buffered-discover")
 {
@@ -1045,6 +1047,14 @@ while (true)
         }
         if (kind == "server-stream")
         {
+            if (mode == "v2-provider-fault")
+            {
+                if (root.GetProperty("request").GetProperty("message").GetString() == "held")
+                    heldStreamId = id;
+                else failingStreamId = id;
+                await WriteFrameAsync(output, new { type = "worker.event", id, value = new { accepted = true } });
+                continue;
+            }
             if (mode == "stream-queue-overflow")
             {
                 // Deliver the first event before deliberately overflowing the
@@ -1069,6 +1079,29 @@ while (true)
         {
             if (mode == "v2-provider-fault")
             {
+                if (root.GetProperty("request").GetProperty("message").GetString() == "healthy")
+                {
+                    await WriteFrameAsync(output, new { type = "worker.result", id, value = new { accepted = true } });
+                    if (heldStreamId is not null)
+                    {
+                        await WriteFrameAsync(output, new { type = "worker.event", id = heldStreamId, value = new { accepted = true } });
+                        await WriteFrameAsync(output, new { type = "worker.complete", id = heldStreamId });
+                        heldStreamId = null;
+                    }
+                    continue;
+                }
+                // The caller waits for both first events before making this unary call.
+                // Fail one stream without a diagnostic and leave its sibling running.
+                if (failingStreamId is not null)
+                {
+                    await WriteFrameAsync(output, new
+                    {
+                        type = "worker.error",
+                        id = failingStreamId,
+                        error = new { kind = "provider-fault", code = "rpc.provider.handler-fault", message = "secret-from-worker" },
+                    });
+                    failingStreamId = null;
+                }
                 const string secret = "provider-secret=must-never-persist";
                 var exception = new SecretBearingProviderException(secret);
                 var exceptionType = exception.GetType().FullName ?? exception.GetType().Name;
@@ -1102,13 +1135,23 @@ while (true)
                 });
                 continue;
             }
-            if (mode == "handler-fault")
+            if (mode == "unknown-provider-fault")
             {
                 await WriteFrameAsync(output, new
                 {
                     type = "worker.error",
                     id,
-                    error = new { kind = "provider-fault", code = "rpc.provider.handler-fault", message = "handler failed" },
+                    error = new { kind = "provider-fault", code = "unknown-fault", message = "unknown fault" },
+                });
+                continue;
+            }
+            if (mode == "handler-fault-with-details")
+            {
+                await WriteFrameAsync(output, new
+                {
+                    type = "worker.error",
+                    id,
+                    error = new { kind = "provider-fault", code = "rpc.provider.handler-fault", message = "failed", details = new { } },
                 });
                 continue;
             }

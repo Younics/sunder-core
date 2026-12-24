@@ -288,12 +288,22 @@ a .NET or Node provider is normalized to a **provider-reported operational outco
 forbidden. Host discards the worker message and creates its own kind, message, and `rpc.provider.<code>` error.
 The enclosing call is `possibly-dispatched` / `unsafe` unless the broker knows that unary method is idempotent.
 A nested admission rejection never proves that an enclosing mutation was not dispatched and never permits replay.
-These outcomes neither grant permission nor fault/retire the provider. Arbitrary provider-created infrastructure
-exceptions, undeclared domain errors, invalid output schemas, and protocol faults retain provider-fault behavior.
+These outcomes neither grant permission nor fault/retire the provider.
 The existing `resource-exhausted` / `rpc.worker.response-limit` worker outcome remains separately supported.
 A .NET provider can observe retirement of a required service reference before its caller sends `host.cancel`.
 When that retirement cancels the handler, the Worker reports `operational` / `unavailable` on the enclosing call.
 Cancellation by the provider alone does not establish that a required service retired.
+
+An invocation can also end with a well-formed `worker.error` carrying `kind: "provider-fault"` and
+`code: "rpc.provider.handler-fault"` without details. Both SDKs use this fallback for unhandled exceptions,
+including local attempts to raise undeclared errors. Host discards the worker message, records a bounded
+diagnostic and returns `unavailable` / `rpc.provider.handler-fault` for that call. The usual dispatch and
+retry rules apply, including after a stream has emitted events. The exact endpoint, other calls, and package
+generation stay active. This works with existing V2 workers, with or without a preceding diagnostic.
+
+Unknown provider faults, invalid output, undeclared domain errors on the wire, forged infrastructure
+errors, and protocol violations still fault the provider or process. Explicit generation faults, process
+exit and accepted invariant reports still trigger activation retirement.
 
 Each received RPC stream has a nonblocking per-call queue bounded independently by message count and encoded JSON
 bytes. If a producer outruns its consumer, the receiver atomically classifies the rejection as `count`, `bytes`, or

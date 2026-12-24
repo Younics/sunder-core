@@ -3820,15 +3820,20 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
 
 internal sealed class ProcessRpcProviderFaultException : Exception
 {
+    internal const string HandlerFaultCode = "rpc.provider.handler-fault";
+
     public ProcessRpcProviderFaultException(
         string code,
         string? providerExceptionType = null,
         string? providerExceptionFingerprint = null)
         : base($"Process RPC provider reported fault '{code}'.")
     {
+        Code = code;
         ProviderExceptionType = providerExceptionType;
         ProviderExceptionFingerprint = providerExceptionFingerprint;
     }
+
+    public string Code { get; }
 
     public string? ProviderExceptionType { get; }
 

@@ -180,8 +180,8 @@ internal sealed partial class ProcessRuntimeWorker
                         ["rpc.provider_activation_id"] = context.Provider.ActivationId,
                         ["rpc.service_id"] = invocation.ServiceId,
                         ["rpc.method_id"] = invocation.MethodId,
-                        ["rpc.error_kind"] = nameof(SunderRpcErrorKind.ProviderFaulted),
-                        ["rpc.error_code"] = "rpc.provider.handler-fault",
+                        ["rpc.error_kind"] = nameof(SunderRpcErrorKind.Unavailable),
+                        ["rpc.error_code"] = ProcessRpcProviderFaultException.HandlerFaultCode,
                         ["rpc.exception_type"] = exceptionType,
                         ["rpc.exception_fingerprint"] = exceptionFingerprint,
                     },
@@ -232,7 +232,9 @@ internal sealed partial class ProcessRuntimeWorker
             await _packageData.Logging.Events.WriteAsync(
                 PackageLogLevel.Error,
                 "runtime.rpc.provider-fault",
-                "A Runtime RPC provider activation faulted.",
+                context.ErrorKind == SunderRpcErrorKind.ProviderFaulted
+                    ? "A Runtime RPC provider activation faulted."
+                    : "A process RPC provider handler faulted.",
                 new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
                     ["rpc.caller_package_id"] = context.CallerPackageId,
