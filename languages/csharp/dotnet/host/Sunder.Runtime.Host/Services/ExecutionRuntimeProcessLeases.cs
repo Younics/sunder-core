@@ -84,6 +84,8 @@ internal interface IExecutionRuntimeContainedProcess : IAsyncDisposable
 
     Stream StandardError { get; }
 
+    Task WaitForPayloadExitAsync() => Process.WaitForExitAsync();
+
     Task TerminateAndDrainAsync(CancellationToken cancellationToken = default);
 }
 

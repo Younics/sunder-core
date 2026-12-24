@@ -97,6 +97,8 @@ public sealed class ExecutionRuntimeProcessContainmentTests
                 Assert.Equal("Sunder Guardian\n", await File.ReadAllTextAsync($"/proc/{pending.ContainmentProcess.ProcessId}/comm"));
             var contained = await pending.AuthorizePayloadAsync();
             var payload = processes.Observe(contained.Process);
+            if (!OperatingSystem.IsWindows()) Assert.False(contained.Process.EnableRaisingEvents);
+            var exited = contained.WaitForPayloadExitAsync();
             var now = DateTimeOffset.UtcNow;
             var lease = new ExecutionRuntimeProcessLeaseV1(
                 ExecutionRuntimeProcessLeaseV1.CurrentSchemaVersion,
@@ -130,8 +132,9 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             }
 
             Assert.Equal(ExecutionRuntimeContainmentProbe.Active, controller.Probe(lease));
+            Assert.False(exited.IsCompleted);
             Assert.True(await controller.TerminateAndDrainAsync(lease, CancellationToken.None));
-            await contained.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await exited.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(contained.Process.HasExited);
         }
         finally
@@ -791,6 +794,48 @@ public sealed class ExecutionRuntimeProcessContainmentTests
             catch (UnauthorizedAccessException)
             {
             }
+        }
+    }
+
+    [UnixFact]
+    [Trait("Capability", "Process")]
+    public async Task Guardian_TerminatesTheGroupOnParentLossEvenWhenPayloadIgnoresInput()
+    {
+        using var scope = TemporaryDirectoryScope.Create("guardian-parent");
+        var report = scope.GetPath("report");
+        var generation = Guid.NewGuid().ToString("N");
+        // Only the shell is killed. The Guardian is in a different session,
+        // and sleep does not exit on EOF, so cleanup requires parent observation.
+        var start = new ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            ArgumentList =
+            {
+                "-c", """
+                printf '%s\n' "$3" | "$1" "$2" "$$" "$3" "$4" /bin/sleep 1 60 &
+                echo "$!"
+                wait
+                """, "guardian-parent", Path.Combine(AppContext.BaseDirectory, "Sunder.Host.Guardian"),
+                ExecutionRuntimeProcessGuardian.InvocationArgument, generation, report,
+            },
+        };
+        using var shell = Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        try
+        {
+            var id = int.Parse((await shell.StandardOutput.ReadLineAsync(timeout.Token))!);
+            using var guardian = Process.GetProcessById(id);
+            await FileSignal.WaitForAsync(report, TimeSpan.FromSeconds(10));
+            var published = await SystemExecutionRuntimeProcessContainmentController.ReadPayloadReportAsync(report, timeout.Token);
+            using var payload = Process.GetProcessById(published.ProcessId);
+            Assert.Equal(id, UnixProcessGroups.GetProcessGroupId(payload.Id));
+            shell.Kill();
+            await Task.WhenAll(guardian.WaitForExitAsync(timeout.Token), payload.WaitForExitAsync(timeout.Token));
+        }
+        finally
+        {
+            if (!shell.HasExited) shell.Kill(entireProcessTree: true);
         }
     }
 
