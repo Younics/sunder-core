@@ -10,6 +10,7 @@
     <Compile Include="..\..\shared\RegistryUpdateDiscovery.cs" Link="Services\RegistryUpdateDiscovery.cs" />
     <Compile Include="..\..\shared\PackageSessionDirectories.cs" Link="Services\PackageSessionDirectories.cs" />
     <Compile Include="..\..\shared\WorkerFrameProtocol.cs" Link="Services\WorkerFrameProtocol.cs" />
+    <Compile Include="..\..\shared\WorkerCallResponse.cs" Link="Services\WorkerCallResponse.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
 
