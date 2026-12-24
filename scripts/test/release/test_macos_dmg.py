@@ -27,9 +27,34 @@ BUILDER = ROOT / "scripts/release/macos/create-sunder-dmg.sh"
 SPEC = importlib.util.spec_from_file_location("dmg_image", ROOT / "scripts/release/macos/dmg_image.py")
 dmg = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dmg)
+sys.path.insert(0, str(BUILDER.parent))
+import verify_architecture
 
 
 class DmgImageTests(unittest.TestCase):
+    def test_nested_intel_only_helper_fails_an_otherwise_native_arm_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            helper = app / "Nested Host" / "Helper"
+            helper.parent.mkdir()
+            helper.write_bytes(bytes.fromhex("cffaedfe"))
+            (app / "UpdateMac").write_bytes(bytes.fromhex("cafebabe"))
+            (app / "managed.dll").write_bytes(b"MZ")
+
+            def lipo(command, check):
+                self.assertEqual(command[0], "lipo")
+                self.assertEqual(command[2], "-verify_arch")
+                self.assertNotEqual(Path(command[1]).suffix, ".dll")
+                missing = Path(command[1]) == helper and command[3] == "arm64"
+                return subprocess.CompletedProcess(command, int(missing))
+
+            # Only mock the platform tool: run the real recursive discovery on every OS.
+            with patch.object(subprocess, "run", side_effect=lipo) as calls:
+                verify_architecture.verify(app, "osx-x64")
+                self.assertEqual(calls.call_count, 2)
+                with self.assertRaisesRegex(ValueError, "Helper lacks required native architecture arm64"):
+                    verify_architecture.verify(app, "osx-arm64")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="sunder-dmg-test-")
         self.addCleanup(temporary.cleanup)

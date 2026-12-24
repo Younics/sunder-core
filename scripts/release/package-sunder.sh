@@ -578,6 +578,7 @@ case "$runtime" in
       exit 1
     fi
     codesign --verify --deep --strict --verbose=2 "$app_path"
+    python3 -B "$script_dir/macos/verify_architecture.py" "$app_path" "$runtime"
     app_signature="$(codesign --display --verbose=4 "$app_path" 2>&1)"
     app_team_id="$(printf '%s\n' "$app_signature" | sed -n 's/^TeamIdentifier=//p' | sed -n '1p')"
     if [[ "$app_team_id" != "$mac_team_id" ]]; then
@@ -620,6 +621,7 @@ case "$runtime" in
     ln -s ../Resources/sq.version "$version_link"
     cmp "$app_path/Contents/MacOS/Sunder.App" "$update_app/Contents/MacOS/Sunder.App"
     codesign --verify --deep --strict --verbose=2 -R="$app_requirement" "$update_app"
+    python3 -B "$script_dir/macos/verify_architecture.py" "$update_app" "$runtime"
     update_supervisor="$update_app/Contents/Resources/RuntimeHost/Sunder Supervisor.app"
     cmp "$supervisor_bundle/Contents/MacOS/Sunder.Host.Supervisor" \
         "$update_supervisor/Contents/MacOS/Sunder.Host.Supervisor"
