@@ -1488,6 +1488,34 @@ test("Host is sole deadline authority for inbound and invocation client calls", 
   }
 });
 
+test("worker delivers buffered events in order before the Host error", async () => {
+  const worker = startWorker("outbound-stream-error");
+  try {
+    await handshake(worker);
+    const stream = await worker.messages.next();
+    const sibling = await worker.messages.next();
+    assert.equal(stream.type, "worker.subscribe");
+    assert.equal(sibling.type, "worker.invoke");
+    if (typeof stream.id !== "string" || typeof sibling.id !== "string") throw new Error("Missing call id.");
+    send(worker, { type: "host.event", id: stream.id, value: 1 });
+    send(worker, { type: "host.event", id: stream.id, value: 2 });
+    send(worker, {
+      type: "host.error", id: stream.id,
+      error: {
+        kind: "unavailable", code: "rpc.provider.handler-fault", message: "Unavailable.",
+        dispatchState: "possibly-dispatched", retrySafety: "unsafe",
+      },
+    });
+    send(worker, { type: "host.result", id: sibling.id, value: true });
+    await waitForStderr(worker, "STREAM_ERROR_AFTER_1_2");
+    send(worker, { type: "host.shutdown", shutdownId: "stream-stop", reason: "test" });
+    assert.equal((await worker.messages.next()).type, "worker.shutdown-ack");
+    assert.equal(await exitCode(worker.child), 0);
+  } finally {
+    worker.child.kill("SIGKILL");
+  }
+});
+
 test("worker rejects missing required values and isolates bounded stream queue exhaustion", async () => {
   const missing = startWorker();
   try {

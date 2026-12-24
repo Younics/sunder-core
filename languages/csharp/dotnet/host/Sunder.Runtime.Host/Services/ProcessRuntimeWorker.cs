@@ -1661,9 +1661,13 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     call.Terminal = true;
                     _hostCalls.Remove(id);
                     CleanupWorkerContentFiles(call);
-                    if (!call.Cancelled)
+                    if (exception is ProcessRpcProviderFaultException { Code: not ProcessRpcProviderFaultException.HandlerFaultCode })
                     {
-                        call.Response.Fail(exception!);
+                        call.Response.Fail(exception);
+                    }
+                    else if (exception is not null)
+                    {
+                        call.Response.CompleteWithError(exception);
                     }
                     return;
             }
