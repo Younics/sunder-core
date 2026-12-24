@@ -85,7 +85,6 @@ public sealed class ShellState
     public string ThemeId { get; set; } = SunderThemeDefinition.GraphiteDark.Id;
 
     public string? PreferredRuntimeUrl { get; set; }
-    public bool KeepPackageWorkersRunningAfterQuit { get; set; }
 
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal PackageUiRecoveryHint? PackageUiRecovery { get; set; }

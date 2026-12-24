@@ -38,6 +38,7 @@ public sealed class RuntimeHostStartupIntegrationTests
         var url = new Uri($"http://127.0.0.1:{ReservePort()}/");
         var options = new AppStartupOptions
         {
+            Login = LoginMode.Background,
             RuntimeUrl = url,
             RuntimeHostPath = Path.Combine(TestPaths.GetSunderAppOutputDirectory(), "RuntimeHost"),
         };
@@ -61,10 +62,13 @@ public sealed class RuntimeHostStartupIntegrationTests
         var token = deadline.Token;
         try
         {
-            await manager.EnsureStartedAsync(url, token);
+            Assert.True(await manager.ConnectForStartupAsync(url, token));
             using var host = new HostManagementClient(connection.GetConnectionInfo);
             var original = await host.GetHandshakeAsync(token);
+            Assert.True(await manager.ConnectForStartupAsync(url, token));
+            Assert.Equal(original.SupervisorInstanceId, (await host.GetHandshakeAsync(token)).SupervisorInstanceId);
             await manager.StopAsync(url, token);
+            Assert.False(await manager.ConnectForStartupAsync(url, token));
             await host.ShutdownHostAsync(token);
             await WaitForHostExitAsync();
             Assert.False(File.Exists(discovery));

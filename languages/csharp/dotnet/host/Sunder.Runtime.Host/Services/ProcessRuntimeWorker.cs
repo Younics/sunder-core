@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Sunder.Package.Format;
+using Sunder.Package.Hosting;
 using Sunder.Package.Projections;
 using Sunder.Runtime.Host.Infrastructure.Storage;
 using Sunder.Runtime.LocalState;
@@ -871,7 +872,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         CancellationToken cancellationToken)
     {
         using var registration = cancellationToken.Register(() => CancelHostCall(call, cancellationToken));
-        return await call.UnaryCompletion.Task.ConfigureAwait(false);
+        return await call.Response.Unary.Task.ConfigureAwait(false);
     }
 
     private async IAsyncEnumerable<JsonElement> InvokeServerStreamCoreAsync(
@@ -881,7 +882,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         using var registration = cancellationToken.Register(() => CancelHostCall(call, cancellationToken));
         try
         {
-            await foreach (var item in call.Events.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var item in call.Response.Events.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 yield return item;
             }
@@ -1069,7 +1070,6 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             if (call.Terminal || !_hostCalls.Remove(call.Id)) return;
             call.Terminal = true;
             CleanupWorkerContentFiles(call);
-            call.Events.Fail(HostRequestResourceExhausted());
         }
     }
 
@@ -1123,8 +1123,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         {
             if (call.Terminal || call.Cancelled) return;
             call.Cancelled = true;
-            call.UnaryCompletion.TrySetCanceled(cancellationToken);
-            call.Events.Fail(new OperationCanceledException(cancellationToken));
+            call.Response.Cancel(cancellationToken);
         }
         _ = SendCallControlAsync(new { type = "host.cancel", id = call.Id });
         _ = EnforceCancellationDrainAsync(call);
@@ -1622,12 +1621,10 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                             value,
                             _transportLimits,
                             out var valueBytes);
-                        if (call.Events.TryWrite(queuedValue, valueBytes) is { } rejection)
+                        if (call.Response.Events.TryWrite(queuedValue, valueBytes) is { } rejection)
                         {
                             call.Cancelled = true;
-                            var exhausted = StreamQueueResourceExhausted(call, rejection);
-                            call.UnaryCompletion.TrySetException(exhausted);
-                            call.Events.Fail(exhausted);
+                            call.Response.Fail(StreamQueueResourceExhausted(call, rejection));
                             _ = SendCallControlAsync(new { type = "host.cancel", id = call.Id });
                             _ = EnforceCancellationDrainAsync(call);
                         }
@@ -1643,7 +1640,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     CleanupWorkerContentFiles(call);
                     if (!call.Cancelled)
                     {
-                        call.UnaryCompletion.TrySetResult(
+                        call.Response.Unary.TrySetResult(
                             SunderWorkerProtocol.RequiredValue(root, "value").Clone());
                     }
                     return;
@@ -1655,7 +1652,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     call.Terminal = true;
                     _hostCalls.Remove(id);
                     CleanupWorkerContentFiles(call);
-                    if (!call.Cancelled) call.Events.Complete();
+                    if (!call.Cancelled) call.Response.Events.Complete();
                     return;
                 default:
                     var exception = call.Cancelled
@@ -1666,8 +1663,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     CleanupWorkerContentFiles(call);
                     if (!call.Cancelled)
                     {
-                        call.UnaryCompletion.TrySetException(exception!);
-                        call.Events.Fail(exception!);
+                        call.Response.Fail(exception!);
                     }
                     return;
             }
@@ -3418,8 +3414,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         {
             call.Terminal = true;
             CleanupWorkerContentFiles(call);
-            call.UnaryCompletion.TrySetException(exception);
-            call.Events.Fail(exception);
+            call.Response.Fail(exception);
         }
     }
 
@@ -3629,7 +3624,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
 
     private static SunderRpcException StreamQueueResourceExhausted(
         HostCall call,
-        HostEventQueueRejection rejection)
+        WorkerJsonEventQueueRejection rejection)
     {
         var message = FormattableString.Invariant(
             $"The process worker stream queue exceeded its count or byte bound. Local diagnostic: limit={FormatQueueLimit(rejection.Limit)}; queuedMessages={rejection.QueuedMessages}/{rejection.MaximumMessages}; queuedBytes={rejection.QueuedBytes}/{rejection.MaximumBytes}; incomingBytes={rejection.IncomingBytes}; provider={SanitizeQueueIdentity(call.ProviderId)}; service={SanitizeQueueIdentity(call.ServiceId)}; method={SanitizeQueueIdentity(call.MethodId)}.");
@@ -3643,12 +3638,12 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 SunderRpcRetrySafety.Unsafe);
     }
 
-    private static string FormatQueueLimit(HostEventQueueLimit limit)
+    private static string FormatQueueLimit(WorkerJsonEventQueueLimit limit)
         => limit switch
         {
-            HostEventQueueLimit.Count => "count",
-            HostEventQueueLimit.Bytes => "bytes",
-            HostEventQueueLimit.Count | HostEventQueueLimit.Bytes => "count+bytes",
+            WorkerJsonEventQueueLimit.Count => "count",
+            WorkerJsonEventQueueLimit.Bytes => "bytes",
+            WorkerJsonEventQueueLimit.Count | WorkerJsonEventQueueLimit.Bytes => "count+bytes",
             _ => "unknown",
         };
 
@@ -3715,8 +3710,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         public string ServiceId { get; } = serviceId;
         public string MethodId { get; } = methodId;
         public Dictionary<string, string> ContentFiles { get; } = new(StringComparer.Ordinal);
-        public TaskCompletionSource<JsonElement> UnaryCompletion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public BoundedHostEventQueue Events { get; } = new(StreamBufferCapacity, streamQueueBytes);
+        public WorkerCallResponse Response { get; } = new(kind == HostCallKind.ServerStream, StreamBufferCapacity, streamQueueBytes);
         public bool Cancelled { get; set; }
         public bool Terminal { get; set; }
         public bool InvocationQueued { get; set; }
@@ -3724,103 +3718,6 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         public string? ProviderExceptionType { get; set; }
         public string? ProviderExceptionFingerprint { get; set; }
     }
-
-    private sealed class BoundedHostEventQueue
-    {
-        private readonly Channel<QueuedHostEvent> _channel;
-        private readonly int _maximumMessages;
-        private readonly long _maximumBytes;
-        private readonly object _gate = new();
-        private int _queuedMessages;
-        private long _queuedBytes;
-
-        public BoundedHostEventQueue(int maximumMessages, long maximumBytes)
-        {
-            _maximumMessages = maximumMessages;
-            _maximumBytes = maximumBytes;
-            _channel = Channel.CreateBounded<QueuedHostEvent>(new BoundedChannelOptions(maximumMessages)
-            {
-                FullMode = BoundedChannelFullMode.Wait,
-                SingleReader = false,
-                SingleWriter = true,
-                AllowSynchronousContinuations = false,
-            });
-        }
-
-        public HostEventQueueRejection? TryWrite(JsonElement value, int bytes)
-        {
-            lock (_gate)
-            {
-                var exceededLimit = HostEventQueueLimit.None;
-                if (_queuedMessages >= _maximumMessages) exceededLimit |= HostEventQueueLimit.Count;
-                if (bytes > _maximumBytes - _queuedBytes) exceededLimit |= HostEventQueueLimit.Bytes;
-                if (exceededLimit != HostEventQueueLimit.None)
-                {
-                    return new HostEventQueueRejection(
-                        exceededLimit,
-                        _queuedMessages,
-                        _queuedBytes,
-                        _maximumMessages,
-                        _maximumBytes,
-                        bytes);
-                }
-                _queuedMessages++;
-                _queuedBytes += bytes;
-            }
-            if (_channel.Writer.TryWrite(new QueuedHostEvent(value, bytes))) return null;
-            Release(bytes);
-            throw new InvalidOperationException("Host event queue rejected an admitted value.");
-        }
-
-        public async IAsyncEnumerable<JsonElement> ReadAllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            await foreach (var item in _channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                Release(item.Bytes);
-                yield return item.Value;
-            }
-        }
-
-        public void Complete() => _channel.Writer.TryComplete();
-
-        public void Fail(Exception exception)
-        {
-            _channel.Writer.TryComplete(exception);
-            while (_channel.Reader.TryRead(out var item)) Release(item.Bytes);
-        }
-
-        private void Release(int bytes)
-        {
-            lock (_gate)
-            {
-                _queuedMessages--;
-                _queuedBytes -= bytes;
-                if (_queuedMessages < 0 || _queuedBytes < 0)
-                {
-                    throw new InvalidOperationException("Host event-queue accounting underflowed.");
-                }
-            }
-        }
-
-        private sealed record QueuedHostEvent(JsonElement Value, int Bytes);
-    }
-
-    [Flags]
-    private enum HostEventQueueLimit
-    {
-        None = 0,
-        Count = 1,
-        Bytes = 2,
-    }
-
-    private readonly record struct HostEventQueueRejection(
-        HostEventQueueLimit Limit,
-        int QueuedMessages,
-        long QueuedBytes,
-        int MaximumMessages,
-        long MaximumBytes,
-        int IncomingBytes);
 
     private sealed class WorkerCallScope(string id, ISunderRpcCallScope scope)
     {
@@ -3923,15 +3820,20 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
 
 internal sealed class ProcessRpcProviderFaultException : Exception
 {
+    internal const string HandlerFaultCode = "rpc.provider.handler-fault";
+
     public ProcessRpcProviderFaultException(
         string code,
         string? providerExceptionType = null,
         string? providerExceptionFingerprint = null)
         : base($"Process RPC provider reported fault '{code}'.")
     {
+        Code = code;
         ProviderExceptionType = providerExceptionType;
         ProviderExceptionFingerprint = providerExceptionFingerprint;
     }
+
+    public string Code { get; }
 
     public string? ProviderExceptionType { get; }
 

@@ -67,6 +67,9 @@ public sealed partial class AppStartupProcessTests
             await RunDesktopAsync(image, upgraded, "upgrade-keep");
             Assert.Equal(HostRuntimeState.Ready, (await upgradedHost.GetStatusAsync()).State);
             await RunDesktopAsync(image, upgraded, "upgrade-quit");
+            Assert.Equal(HostRuntimeState.Ready, (await upgradedHost.GetStatusAsync()).State);
+            Assert.Equal(upgraded.AppManagedSupervisorInstanceId, (await upgradedHost.GetHandshakeAsync()).SupervisorInstanceId);
+            await upgradedHost.ShutdownHostAsync();
             await current.EnsureSuccessAsync(timeout);
             Assert.False(File.Exists(connectionPath));
         }

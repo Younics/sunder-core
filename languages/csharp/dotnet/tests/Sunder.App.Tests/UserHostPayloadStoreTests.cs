@@ -417,7 +417,7 @@ public sealed class UserHostPayloadStoreTests
     }
 
     [Fact]
-    public void Prepare_HoldsActivationLockUntilTransactionCompletes()
+    public async Task Prepare_HoldsActivationLockUntilTransactionCompletes()
     {
         var root = CreateRoot();
         try
@@ -436,8 +436,11 @@ public sealed class UserHostPayloadStoreTests
             var exception = Assert.Throws<InvalidOperationException>(() => secondStore.Prepare());
 
             Assert.Contains("updating", exception.Message, StringComparison.OrdinalIgnoreCase);
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            Assert.Throws<OperationCanceledException>(() => secondStore.Prepare(TimeSpan.FromSeconds(5), cancellation.Token));
+            var waiting = Task.Run(() => secondStore.Prepare(TimeSpan.FromSeconds(5), default));
             firstStore.Commit(first);
-            using var second = secondStore.Prepare();
+            using var second = await waiting;
             secondStore.Commit(second);
             Assert.Contains("2.0.0", File.ReadAllText(Path.Combine(payloadRoot, "current.json")), StringComparison.Ordinal);
         }

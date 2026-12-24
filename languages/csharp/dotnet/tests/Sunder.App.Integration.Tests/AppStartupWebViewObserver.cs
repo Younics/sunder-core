@@ -6,8 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Automation.Peers;
-using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
@@ -114,8 +112,8 @@ internal static class StartupHook
     {
         const string view = "test.startup.webview.view";
         var model = window.ViewModel!;
-        var keep = mode == "upgrade-keep";
-        if (keep)
+        var firstLaunch = mode == "upgrade-keep";
+        if (firstLaunch)
         {
             await UntilAsync(() => model.ShowStartRuntimeButton && model.RuntimeStatusText == "Runtime stopped", token);
             await UseServerButtonAsync("Start Runtime");
@@ -123,7 +121,7 @@ internal static class StartupHook
         await UntilAsync(() => model.IsRuntimeReady && model.ShowStopRuntimeButton && model.IsViewInHotbar(view), token);
         Require(model.ListHotbarViews().Single(item => item.ViewId == view).Placement == Sunder.Sdk.Abstractions.PackageViewPlacement.LeftBottom,
             "Upgrade lost the layout written by the shipped App.");
-        if (keep)
+        if (firstLaunch)
         {
             Require(await model.OpenPackageViewPanelAsync(view), "The installed view could not be opened.");
             var original = await PageAsync(window, token);
@@ -153,14 +151,13 @@ internal static class StartupHook
         var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
         var settingsWindow = desktop.Windows.OfType<SettingsWindow>().Single();
         var settings = (SettingsWindowViewModel)settingsWindow.DataContext!;
-        Require(await settings.SelectCoreSectionAsync("advanced", token), "Advanced settings did not open.");
+        Require(settings.IsGeneralSelection, "Settings did not open on General.");
         settingsWindow.ShowDetails();
-        var preference = settingsWindow.GetVisualDescendants().OfType<CheckBox>()
-            .Single(box => Equals(box.Content, "Keep package workers running after quitting Sunder"));
-        await UntilAsync(() => preference.IsEffectivelyVisible && preference.IsEffectivelyEnabled, token);
-        Require(preference.IsChecked == !keep, "The quit preference was not default-off or did not persist.");
-        ControlAutomationPeer.CreatePeerForElement(preference)!.GetProvider<IToggleProvider>()!.Toggle();
-        await UntilAsync(() => settings.KeepPackageWorkersRunningAfterQuit == keep, token);
+        var preference = settingsWindow.FindControl<CheckBox>("StartAtLogin")!;
+        await UntilAsync(() => preference.IsEffectivelyVisible, token);
+        Require(await settings.SelectCoreSectionAsync("advanced", token), "Advanced settings did not open.");
+        Require(!settingsWindow.GetVisualDescendants().OfType<CheckBox>()
+            .Any(box => Equals(box.Content, "Keep package workers running after quitting Sunder")), "Obsolete quit option remains.");
         Console.WriteLine(mode + ": passed");
         if (OperatingSystem.IsMacOS()) desktop.TryShutdown();
         else

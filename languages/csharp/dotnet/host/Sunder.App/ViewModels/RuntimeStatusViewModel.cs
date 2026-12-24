@@ -159,7 +159,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         => RunLifecycleAsync("Starting runtime...", _startRuntimeAsync, cancellationToken, useAddressEditor: true);
 
     public Task StartHostAsync(CancellationToken cancellationToken)
-        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.ConnectForStartupAsync, cancellationToken, useAddressEditor: true);
+        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.StartHostAsync, cancellationToken, useAddressEditor: true);
 
     public Task RestartRuntimeAsync(CancellationToken cancellationToken)
         => RunLifecycleAsync("Restarting runtime...", _runtimeAvailabilityManager.RestartAsync, cancellationToken);
