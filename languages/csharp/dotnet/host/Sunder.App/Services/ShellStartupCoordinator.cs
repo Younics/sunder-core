@@ -966,7 +966,7 @@ public sealed class ShellStartupCoordinator
         );
     }
 
-    private static Uri ResolveRuntimeUrl(
+    internal static Uri ResolveRuntimeUrl(
         AppStartupOptions startupOptions,
         ShellState shellState,
         ICollection<string> warnings

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Sunder.App.Models;
 using Sunder.App.Services;
+using Sunder.App.ViewModels;
 using Sunder.Host.Client;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
@@ -1135,8 +1136,11 @@ public sealed class RuntimeAvailabilityManagerTests
         }
     }
 
-    [Fact]
-    public async Task EnsureStartedAsync_WhenManagedHostIsPublishedAtAnotherUrl_RebindsIt()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(LoginStartup.BackgroundArgument)]
+    [InlineData(LoginStartup.WindowArgument)]
+    public async Task ManagedHostAtAnotherUrl_CanRebindManuallyButNotAtLogin(string? loginArgument)
     {
         var (rootPath, runtimeHostPath) = await CreateRuntimeHostFileAsync();
         var publishedUrl = new Uri("http://127.0.0.1:5275/");
@@ -1146,20 +1150,23 @@ public sealed class RuntimeAvailabilityManagerTests
             new RuntimeConnectionInfo(publishedUrl, "published-token"),
             connectionInfoPath);
         var publishedHostRunning = true;
-        var requestedRuntimeStarted = false;
+        var options = loginArgument is null ? new AppStartupOptions() : AppStartupOptionsParser.Parse([loginArgument]);
+        var connection = new RuntimeConnectionState(requestedUrl, _ => null);
+        var startHostOnly = options.Login == LoginMode.Window;
+        var requestedHostStarted = false;
         var shutdownCount = 0;
         var startCount = 0;
         using var manager = new RuntimeAvailabilityManager(
-            new AppStartupOptions(),
+            options, connection,
             resolveRuntimeHostPath: () => runtimeHostPath,
             tryGetRuntimeHandshakeAsync: (url, _) => Task.FromResult<RuntimeHandshakeResponse?>(
                 url == publishedUrl && publishedHostRunning
-                    || url == requestedUrl && requestedRuntimeStarted
+                    || url == requestedUrl && requestedHostStarted && !startHostOnly
                         ? CreateHandshake()
                         : null),
             isRuntimeHealthyAsync: (url, _) => Task.FromResult(
                 url == publishedUrl && publishedHostRunning
-                || url == requestedUrl && requestedRuntimeStarted),
+                || url == requestedUrl && requestedHostStarted),
             shutdownRuntimeAsync: (url, _) =>
             {
                 Assert.Equal(publishedUrl, url);
@@ -1170,8 +1177,12 @@ public sealed class RuntimeAvailabilityManagerTests
             hostServiceManager: new StartProcessHostServiceManager(_ =>
             {
                 startCount++;
-                requestedRuntimeStarted = true;
+                requestedHostStarted = true;
             }),
+            tryGetHostStatusAsync: (url, _) => Task.FromResult<HostRuntimeStatus?>(
+                url == requestedUrl && requestedHostStarted && startHostOnly
+                    ? new(HostRuntimeDesiredState.Stopped, HostRuntimeState.Stopped, 1, null, null, null, null)
+                    : null),
             delayAsync: (_, _) => Task.CompletedTask,
             connectionInfoPath: connectionInfoPath,
             isRuntimeLeaseAvailable: () => true,
@@ -1182,12 +1193,30 @@ public sealed class RuntimeAvailabilityManagerTests
 
         try
         {
-            await manager.EnsureStartedAsync(requestedUrl);
+            if (loginArgument is not null)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ConnectForStartupAsync(requestedUrl, default));
+                Assert.Equal(0, startCount);
+                Assert.Equal(0, shutdownCount);
+                Assert.Equal(publishedUrl, RuntimeConnectionInfoStore.Load(connectionInfoPath)?.RuntimeUrl);
+            }
+            if (startHostOnly)
+            {
+                using var transport = new RuntimeClientTransport(connection.GetConnectionInfo);
+                var model = new RuntimeStatusViewModel(connection, new RuntimeApiClientFactory(transport), manager,
+                    string.Empty, null, [], address => Assert.Equal(requestedUrl, address));
+                Assert.True(model.ShowStartHostButton);
+                await model.StartHostAsync(default);
+                Assert.Empty(model.RuntimeLastError);
+                Assert.True(model.IsHostOnline);
+                Assert.True(model.ShowStartRuntimeButton);
+            }
+            else await manager.EnsureStartedAsync(requestedUrl);
 
             Assert.Equal(1, shutdownCount);
             Assert.Equal(1, startCount);
             Assert.False(publishedHostRunning);
-            Assert.True(requestedRuntimeStarted);
+            Assert.True(requestedHostStarted);
         }
         finally
         {

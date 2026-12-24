@@ -6,6 +6,11 @@ using Sunder.Sdk.Rpc;
 
 namespace Sunder.App.Services;
 
+// The shell cancels its own admission waits on shutdown. The package bridge
+// must distinguish this from cancellation requested by the package itself.
+internal sealed class AppRpcAdmissionClosedException(CancellationToken token)
+    : OperationCanceledException("The App is no longer accepting package calls.", token);
+
 // Stable App activation, replaceable Host connection. Ordinary scopes/streams
 // capture the inner client; cleanup additionally binds them to its bounded authority.
 internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initial,
@@ -61,7 +66,7 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             // It may refresh metadata for this exact retiring client, never dispatch
             // business work or borrow another activation's cleanup authority.
             if (catalogObservation && _cleanupObservation is { IsActive: true } observation) return (observation.Client, null);
-            quit.ThrowIfCancellationRequested();
+            if (quit.IsCancellationRequested) throw new AppRpcAdmissionClosedException(quit);
             // Candidate navigation uses the same SDK observer. Only catalog reads can
             // accompany preparation without inheriting the selected view's call context.
             var wait = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait);
@@ -206,6 +211,7 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
         async IAsyncEnumerable<T> OpenCandidateStreamAsync([EnumeratorCancellation] CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
+            if (quit.IsCancellationRequested) throw new AppRpcAdmissionClosedException(quit);
             // A stream created during navigation may first be enumerated after preparation ends.
             var pending = wait ?? publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
             var current = pending is null ? client : await WaitForAccessAsync(pending, catalogObservation, options, cancellation).ConfigureAwait(false);
@@ -223,9 +229,16 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             closing = _closing.Token;
         }
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(token, closing, quit, publication.RevocationToken);
+        void RequireAdmission()
+        {
+            token.ThrowIfCancellationRequested();
+            // Quit uses CancelAsync. Its own token can precede the linked callback.
+            if (quit.IsCancellationRequested) throw new AppRpcAdmissionClosedException(quit);
+            if (stopping.IsCancellationRequested) throw new AppRpcAdmissionClosedException(stopping.Token);
+        }
         while (true)
         {
-            stopping.Token.ThrowIfCancellationRequested();
+            RequireAdmission();
             var timeout = Timeout.InfiniteTimeSpan;
             if (options?.DeadlineUtc is { } deadline)
             {
@@ -234,9 +247,16 @@ internal sealed partial class AppPackageManagedRpcClient(ISunderRpcClient initia
             }
             try { await pending.WaitAsync(timeout, stopping.Token).ConfigureAwait(false); }
             catch (TimeoutException) { continue; }
+            // Revocation can cancel the publication task before the linked wait.
+            catch (OperationCanceledException error) when (error.CancellationToken == stopping.Token
+                || error.CancellationToken == publication.RevocationToken)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new AppRpcAdmissionClosedException(error.CancellationToken);
+            }
             lock (_retirements)
             {
-                stopping.Token.ThrowIfCancellationRequested();
+                RequireAdmission();
                 if (options?.DeadlineUtc is { } dispatchDeadline) RemainingTime(dispatchDeadline);
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 var wait = publication.RequireRuntimeAccess("rpc", catalogObservation, allowWait: true);
