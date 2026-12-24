@@ -1075,7 +1075,7 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV2_ProviderFaultPersistsOnlySafeIdentityAndCorrelatesBrokerFailure()
+    public async Task WorkerV2_HandlerErrorsPreserveSiblingStreamAndActivationWithSafeDiagnostics()
     {
         const string secret = "provider-secret=must-never-persist";
         const string exceptionType = "SecretBearingProviderException";
@@ -1084,18 +1084,27 @@ public sealed partial class ProcessRuntimeWorkerTests
             "v2-provider-fault",
             logger: logger);
         var activation = await fixture.PublishBrokerSessionAsync();
+        await fixture.SetSubscribePermissionAsync(RuntimeRpcPermissionState.Granted);
+        var generation = fixture.Owner.Generation;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var sibling = activation.Client.SubscribeAsync(activation.Endpoint, "messages", "watch",
+            JsonSerializer.SerializeToElement(new { message = "held" })).GetAsyncEnumerator(timeout.Token);
+        Assert.True(await sibling.MoveNextAsync());
+        await using var stream = activation.Client.SubscribeAsync(activation.Endpoint, "messages", "watch",
+            JsonSerializer.SerializeToElement(new { message = "error" })).GetAsyncEnumerator(timeout.Token);
+        Assert.True(await stream.MoveNextAsync());
+        Assert.True(stream.Current.GetProperty("accepted").GetBoolean());
 
         var failure = await Assert.ThrowsAsync<SunderRpcException>(() => activation.Client.InvokeAsync(
             activation.Endpoint,
             "messages",
             "send",
-            JsonSerializer.SerializeToElement(new { message = "hello" })).AsTask());
+            JsonSerializer.SerializeToElement(new { message = "hello" }), cancellationToken: timeout.Token).AsTask());
 
         var exceptionFingerprint = RuntimeRpcFailureContextStore.CreateExceptionFingerprint(exceptionType);
-        Assert.Equal(SunderRpcErrorKind.ProviderFaulted, failure.Error.Kind);
-        Assert.Equal("rpc.provider.handler-fault", failure.Error.Code);
-        Assert.Equal("The provider handler violated the RPC invocation contract.", failure.Error.Message);
+        AssertHandlerFailure(failure);
         Assert.True(RuntimeRpcFailureContextStore.TryGet(failure, out var context));
+        Assert.Equal(SunderRpcErrorKind.Unavailable, context.ErrorKind);
         Assert.Equal("caller.package", context.CallerPackageId);
         Assert.Equal("process.test", context.ProviderPackageId);
         Assert.Equal("1.0.0", context.ProviderPackageVersion);
@@ -1106,6 +1115,22 @@ public sealed partial class ProcessRuntimeWorkerTests
         Assert.Equal("send", context.MethodId);
         Assert.Equal(exceptionType, context.ExceptionType);
         Assert.Equal(exceptionFingerprint, context.ExceptionFingerprint);
+
+        var terminal = await Assert.ThrowsAsync<SunderRpcException>(() => stream.MoveNextAsync().AsTask());
+        AssertHandlerFailure(terminal);
+        Assert.True(RuntimeRpcFailureContextStore.TryGet(terminal, out var streamContext));
+        Assert.Equal("server-stream", streamContext.CallKind);
+        var next = await activation.Client.InvokeAsync(activation.Endpoint, "messages", "send",
+            JsonSerializer.SerializeToElement(new { message = "healthy" }), cancellationToken: timeout.Token);
+        Assert.True(next.GetProperty("accepted").GetBoolean());
+        Assert.True(await sibling.MoveNextAsync());
+        Assert.False(await sibling.MoveNextAsync());
+        var current = Assert.Single(fixture.Catalog.GetSnapshot().Providers);
+        Assert.Equal(activation.Endpoint, current.Endpoint);
+        Assert.Equal(fixture.ActivationId, current.ActivationId);
+        Assert.Equal(generation, fixture.Owner.Generation);
+        Assert.Equal(PackageReadinessState.Ready, fixture.Owner.State.GetSessionPackage("process.test")!.Readiness);
+        Assert.False(fixture.Worker.GenerationCompletion.IsCompleted);
         await fixture.Worker.StopAsync();
 
         var logFiles = Directory.GetFiles(fixture.Context.Storage.LogsRootPath, "*.log");
@@ -1126,6 +1151,9 @@ public sealed partial class ProcessRuntimeWorkerTests
             StringComparison.Ordinal);
         Assert.Contains("rpc_service_id=messages", persisted, StringComparison.Ordinal);
         Assert.Contains("rpc_method_id=send", persisted, StringComparison.Ordinal);
+        Assert.Contains("rpc_method_id=watch", persisted, StringComparison.Ordinal);
+        Assert.Contains("rpc_error_kind=Unavailable", persisted, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-from-worker", persisted, StringComparison.Ordinal);
         Assert.Contains($"rpc_exception_type={exceptionType}", persisted, StringComparison.Ordinal);
         Assert.Contains(
             $"rpc_exception_fingerprint={exceptionFingerprint}",
@@ -1140,6 +1168,18 @@ public sealed partial class ProcessRuntimeWorkerTests
         Assert.DoesNotContain(
             fixture.Owner.GetSnapshot().Errors,
             error => error.Contains(secret, StringComparison.Ordinal));
+
+        static void AssertHandlerFailure(SunderRpcException failure)
+        {
+            Assert.True(failure.IsHostAuthenticated);
+            Assert.Equal(SunderRpcErrorKind.Unavailable, failure.Error.Kind);
+            Assert.Equal("rpc.provider.handler-fault", failure.Error.Code);
+            Assert.Equal("The provider could not complete this request.", failure.Error.Message);
+            Assert.Equal(SunderRpcDispatchState.PossiblyDispatched, failure.Error.DispatchState);
+            Assert.Equal(SunderRpcRetrySafety.Unsafe, failure.Error.RetrySafety);
+            Assert.False(SunderRpcException.HasTrustedNoDispatchEvidence(failure));
+            Assert.Null(failure.Error.Details);
+        }
     }
 
     [Theory]
@@ -2494,7 +2534,7 @@ public sealed partial class ProcessRuntimeWorkerTests
 
     [Theory]
     [InlineData("invalid-output")]
-    [InlineData("handler-fault")]
+    [InlineData("unknown-provider-fault")]
     public async Task Broker_InvalidFakeWorkerOutputFaultsExactProcessActivation(string mode)
     {
         await using var fixture = await WorkerFixture.CreateAsync(mode);
@@ -2569,10 +2609,12 @@ public sealed partial class ProcessRuntimeWorkerTests
         Assert.Equal(PackageReadinessState.Ready, fixture.Owner.State.GetSessionPackage("process.test")!.Readiness);
     }
 
-    [Fact]
-    public async Task Broker_RejectsProcessProviderForgedInfrastructureError()
+    [Theory]
+    [InlineData("forwarded-error")]
+    [InlineData("handler-fault-with-details")]
+    public async Task Broker_RejectsProcessProviderForgedInfrastructureError(string mode)
     {
-        await using var fixture = await WorkerFixture.CreateAsync("forwarded-error");
+        await using var fixture = await WorkerFixture.CreateAsync(mode);
         var activation = await fixture.PublishBrokerSessionAsync();
 
         var failure = await Assert.ThrowsAsync<SunderRpcException>(async () =>

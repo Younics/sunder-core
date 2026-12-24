@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Sunder.Package.Hosting;
 using Sunder.Sdk.Worker.Internal;
 using Sunder.Sdk.Worker.Tests.TestSupport;
 
@@ -291,6 +292,22 @@ public sealed class WorkerFramingTests
             both.Value.Limit);
         Assert.Equal(1, both.Value.QueuedMessages);
         Assert.Equal(8, both.Value.QueuedBytes);
+    }
+
+    [Fact]
+    public async Task CallResponse_FailureHasExactlyOneReceiver()
+    {
+        var unary = new WorkerCallResponse(streaming: false, maximumMessages: 1, maximumBytes: 8);
+        var stream = new WorkerCallResponse(streaming: true, maximumMessages: 1, maximumBytes: 8);
+        var failure = new InvalidOperationException("Call failed.");
+        unary.Fail(failure);
+        stream.Fail(failure);
+
+        Assert.Throws<InvalidOperationException>(() => unary.Events);
+        Assert.Throws<InvalidOperationException>(() => stream.Unary);
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => unary.Unary.Task));
+        await using var reader = stream.Events.ReadAllAsync(CancellationToken.None).GetAsyncEnumerator();
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => reader.MoveNextAsync().AsTask()));
     }
 
     [Fact]
