@@ -203,6 +203,23 @@
             <ScrollViewer x:Name="SettingsSelectionScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                           IsVisible="{Binding ShowScrollableSelectionContent}">
               <StackPanel Spacing="{DynamicResource Sunder.Spacing.Large}" Margin="{DynamicResource Sunder.Padding.Panel}">
+                <Border Classes="card-surface" IsVisible="{Binding IsGeneralSelection}">
+                  <StackPanel Spacing="12">
+                    <TextBlock Classes="section-title" Text="Startup" />
+                    <StackPanel Spacing="4" IsEnabled="{Binding General.CanConfigure}">
+                      <CheckBox x:Name="StartAtLogin" IsChecked="{Binding General.StartAtLogin, Mode=TwoWay}">
+                        <TextBlock Text="Start Sunder when I sign in" TextWrapping="Wrap" />
+                      </CheckBox>
+                      <CheckBox x:Name="OpenWindowAtLogin" Margin="28,0,0,0"
+                                IsEnabled="{Binding General.StartAtLogin}"
+                                IsChecked="{Binding General.OpenWindowAtLogin, Mode=TwoWay}">
+                        <TextBlock Text="Also open the Sunder window" TextWrapping="Wrap" />
+                      </CheckBox>
+                    </StackPanel>
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="Sunder can run packages in the background without opening a window. Quitting the app leaves them running. To pause them, choose Stop Runtime in Sunder Server." />
+                  </StackPanel>
+                </Border>
                 <Border IsVisible="{Binding IsPackageRuntimesSelection}">
                   <controls:PackageRuntimesSettings DataContext="{Binding PackageRuntimes}" />
                 </Border>
@@ -407,8 +424,6 @@
 
                 <StackPanel Spacing="16"
                             IsVisible="{Binding ShowAdvancedSettings}">
-                  <CheckBox Content="Keep package workers running after quitting Sunder"
-                            IsChecked="{Binding KeepPackageWorkersRunningAfterQuit, Mode=TwoWay}" />
                   <Border Classes="card-surface">
                     <StackPanel Spacing="14">
                       <Grid ColumnDefinitions="*,Auto"

@@ -23,6 +23,8 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     private readonly Func<Uri, CancellationToken, Task> _startRuntimeAsync;
     private readonly SemaphoreSlim _operationSemaphore = new(1, 1);
     private int _failedObservations;
+    private long? _observedGeneration;
+    private int _healthyObservations;
 
     public RuntimeStatusViewModel(
         RuntimeConnectionState runtimeConnectionState,
@@ -157,7 +159,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         => RunLifecycleAsync("Starting runtime...", _startRuntimeAsync, cancellationToken, useAddressEditor: true);
 
     public Task StartHostAsync(CancellationToken cancellationToken)
-        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.ConnectForStartupAsync, cancellationToken, useAddressEditor: true);
+        => RunLifecycleAsync("Starting Host...", _runtimeAvailabilityManager.StartHostAsync, cancellationToken, useAddressEditor: true);
 
     public Task RestartRuntimeAsync(CancellationToken cancellationToken)
         => RunLifecycleAsync("Restarting runtime...", _runtimeAvailabilityManager.RestartAsync, cancellationToken);
@@ -210,13 +212,21 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         }
     }
 
-    internal async Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken cancellationToken)
+    internal async Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken cancellationToken, long? provenGeneration = null)
     {
         if (!await _operationSemaphore.WaitAsync(0, cancellationToken)) return;
         try
         {
+            // Supervision already checks the gateway and private Runtime every
+            // second. Refresh display metadata every fifth two-second tick while
+            // that proof is current. Loss, replacement and manual actions never wait.
+            if (!policyUnavailable && provenGeneration is not null && provenGeneration == _observedGeneration
+                && IsRuntimeReady && _failedObservations == 0 && ++_healthyObservations < 5) return;
+            _healthyObservations = 0;
+            _observedGeneration = null;
             // Never apply or overwrite an address being edited in the flyout.
             await RefreshRuntimeStateAsync(cancellationToken, passive: true, policyUnavailable);
+            if (!policyUnavailable && IsRuntimeReady) _observedGeneration = provenGeneration;
         }
         finally
         {

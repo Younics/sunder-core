@@ -735,7 +735,9 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
                     $"The execution-runtime payload exited before durable attachment. {diagnostic}".Trim(),
                     exception);
             }
-            payload.EnableRaisingEvents = true;
+            // On Unix enabling events on a grandchild starts a timer even if
+            // nobody subscribes. WaitForPayloadExitAsync owns that observation.
+            if (OperatingSystem.IsWindows()) payload.EnableRaisingEvents = true;
             var observation = _processes.Observe(payload);
             if (!string.Equals(
                     observation.BirthIdentity,
@@ -770,6 +772,23 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
             _payload = payload;
             _payloadObservation = observation;
             return this;
+        }
+
+        public async Task WaitForPayloadExitAsync()
+        {
+            var payload = Process;
+            if (!OperatingSystem.IsWindows() && _payloadObservation is { } identity)
+            {
+                // Keep exit detection independent of the Guardian and both pipe
+                // pumps. Termination still proves the whole group drained.
+                bool OriginalExited() => _processes.Probe(identity.ProcessId, identity.BirthIdentity, identity.ExecutablePath)
+                    is ExecutionRuntimeProcessProbe.Missing or ExecutionRuntimeProcessProbe.BirthMismatch;
+                var exited = await Task.Factory.StartNew(
+                    () => UnixProcessExitMonitor.TryWait(identity.ProcessId, OriginalExited),
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+                if (exited || OriginalExited()) return;
+            }
+            await payload.WaitForExitAsync().ConfigureAwait(false);
         }
 
         public Task TerminateAndDrainAsync(CancellationToken cancellationToken = default)

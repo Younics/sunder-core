@@ -46,8 +46,7 @@ public sealed class SettingsWindowFactory(
                 runtimes,
                 new SettingsAppearanceViewModel(themeManager, id => shellStateService.Update(shellState, state => state.ThemeId = id)),
                 new SettingsNotificationsViewModel(notificationCenter),
-                shellState.KeepPackageWorkersRunningAfterQuit,
-                keep => shellStateService.Update(shellState, state => state.KeepPackageWorkersRunningAfterQuit = keep));
+                new SettingsGeneralViewModel(LoginStartup.ForCurrentUser));
         return window;
     }
 }

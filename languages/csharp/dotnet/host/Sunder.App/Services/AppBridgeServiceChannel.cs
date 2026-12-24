@@ -65,6 +65,7 @@ internal class AppBridgeServiceChannel(
         RequireAlive();
         token.ThrowIfCancellationRequested();
         try { return await InvokeCoreAsync(operation, args, token).ConfigureAwait(false); }
+        catch (AppRpcAdmissionClosedException error) { throw Translate(error); }
         catch (SunderRpcException error) { throw Translate(error); }
     }
 
@@ -104,6 +105,7 @@ internal class AppBridgeServiceChannel(
     public async IAsyncEnumerable<JsonElement> WatchAsync(string operation, JsonElement a, [EnumeratorCancellation] CancellationToken token)
     {
         RequireAlive();
+        token.ThrowIfCancellationRequested();
         IAsyncEnumerator<JsonElement> items;
         try
         {
@@ -115,6 +117,7 @@ internal class AppBridgeServiceChannel(
             };
             items = stream.GetAsyncEnumerator(token);
         }
+        catch (AppRpcAdmissionClosedException error) { throw Translate(error); }
         catch (SunderRpcException error) { throw Translate(error); }
         try
         {
@@ -126,6 +129,7 @@ internal class AppBridgeServiceChannel(
                     if (!await items.MoveNextAsync().ConfigureAwait(false)) break;
                     current = items.Current;
                 }
+                catch (AppRpcAdmissionClosedException error) { throw Translate(error); }
                 catch (SunderRpcException error) { throw Translate(error); }
                 yield return current;
             }
@@ -165,6 +169,7 @@ internal class AppBridgeServiceChannel(
             await child.DisposeAsync().ConfigureAwait(false);
             throw new ObjectDisposedException(nameof(AppBridgeServiceChannel));
         }
+        catch (AppRpcAdmissionClosedException error) { throw Translate(error); }
         catch (SunderRpcException error) { throw Translate(error); }
         finally
         {
@@ -268,4 +273,10 @@ internal class AppBridgeServiceChannel(
 
     private static AppServiceExceptionV1 Translate(SunderRpcException error)
         => new("rpc", Encode(error.Error), error.Message, error.IsHostAuthenticated);
+
+    // The package may still be running while the shell drains its views. A
+    // private cancellation token would look like an unrelated task failure.
+    private static AppServiceExceptionV1 Translate(AppRpcAdmissionClosedException error)
+        => new("rpc", Encode(new SunderRpcError(SunderRpcErrorKind.Unavailable, "rpc.app.stopping", error.Message,
+            SunderRpcDispatchState.NotDispatched, SunderRpcRetrySafety.Unsafe)), error.Message);
 }

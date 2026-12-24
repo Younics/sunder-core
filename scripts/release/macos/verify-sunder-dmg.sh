@@ -41,6 +41,7 @@ if [[ -n "$runtime" ]]; then
   executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
   architecture=x86_64; [[ "$runtime" != osx-arm64 ]] || architecture=arm64
   lipo -archs "$app/Contents/MacOS/$executable" | grep -w "$architecture"
+  python3 -B "$scripts/verify_architecture.py" "$app" "$runtime"
   xcrun stapler validate "$app"
   spctl --assess --type execute "$app"
 fi

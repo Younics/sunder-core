@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace Sunder.Runtime.Host.Services;
 
 internal sealed class ExecutionRuntimeUpdateScheduler(ExecutionRuntimeUpdateService updates, ExecutionRuntimeManagementState state,
@@ -13,7 +11,6 @@ internal sealed class ExecutionRuntimeUpdateScheduler(ExecutionRuntimeUpdateServ
         await started.Task.WaitAsync(stoppingToken);
         PolicyClockReading? previous = null;
         var next = clock.GetUtcNow();
-        var retries = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -22,20 +19,13 @@ internal sealed class ExecutionRuntimeUpdateScheduler(ExecutionRuntimeUpdateServ
                 var resumed = previous is null || !reading.SameEpoch(previous) || reading.Ticks < previous.Ticks
                     || (Int128)reading.Ticks - previous.Ticks > (Int128)reading.Frequency * 120;
                 previous = reading;
-                var settings = (await state.ReadAsync(stoppingToken)).Settings;
-                if (settings.AutomaticUpdatesEnabled)
+                var management = await state.ReadAsync(stoppingToken);
+                if (management.Settings.AutomaticUpdatesEnabled)
                 {
-                    await updates.ApplyPreparedWhenStoppedAsync(stoppingToken);
+                    if (management.Updates.Any(ExecutionRuntimeManagementState.Pending))
+                        await updates.ApplyPreparedWhenStoppedAsync(stoppingToken);
                     if (resumed || clock.GetUtcNow() >= next)
-                    {
-                        await updates.CheckAutomaticallyAsync(stoppingToken);
-                        var result = await state.ReadAsync(stoppingToken);
-                        retries = result.LastErrorCode is null ? 0 : Math.Min(retries + 1, 8);
-                        var delay = retries == 0 ? TimeSpan.FromHours(6) + TimeSpan.FromSeconds(RandomNumberGenerator.GetInt32(601))
-                            : TimeSpan.FromSeconds(Math.Min(900, 5 * (1 << retries)));
-                        next = clock.GetUtcNow() + delay;
-                        await state.ChangeAsync(value => value with { NextCheckAtUtc = next }, stoppingToken);
-                    }
+                        next = await updates.CheckAutomaticallyAsync(stoppingToken) ?? clock.GetUtcNow();
                 }
                 else next = clock.GetUtcNow();
             }
