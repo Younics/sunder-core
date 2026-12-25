@@ -120,7 +120,7 @@ internal sealed partial class WorkerRpcClient
                 }
                 else
                 {
-                    call.Response.Fail(error!);
+                    call.Response.CompleteWithError(error!);
                 }
                 break;
         }

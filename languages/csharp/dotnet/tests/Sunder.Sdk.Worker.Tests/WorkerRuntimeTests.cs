@@ -76,6 +76,61 @@ public sealed class WorkerRuntimeTests
     }
 
     [Fact]
+    public async Task Worker_OutboundStreamDeliversBufferedEventsBeforeHostError()
+    {
+        var activated = new TaskCompletionSource<ISunderRpcClient>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var worker = new WorkerHarness(_ => new SunderWorkerOptions(
+            [WorkerHarness.Registration(new TestRpcHandler())])
+        {
+            OnActivated = (context, _) =>
+            {
+                activated.TrySetResult(context.Rpc);
+                return ValueTask.CompletedTask;
+            },
+        });
+        await worker.HandshakeAndActivateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var client = await activated.Task.WaitAsync(timeout.Token);
+        var endpoint = new SunderRpcEndpointReference("rpc1_example");
+        var payload = JsonSerializer.SerializeToElement(new { message = "hello" });
+        await using var stream = client.SubscribeAsync(endpoint, "messages", "watch", payload)
+            .GetAsyncEnumerator(timeout.Token);
+        var first = stream.MoveNextAsync().AsTask();
+        using var request = await worker.ReadAsync();
+        var id = request.RootElement.GetProperty("id").GetString();
+        await worker.SendAsync(new { type = "host.event", id, value = 1 });
+        Assert.True(await first.WaitAsync(timeout.Token));
+        Assert.Equal(1, stream.Current.GetInt32());
+        await worker.SendAsync(new { type = "host.event", id, value = 2 });
+        await worker.SendAsync(new { type = "host.event", id, value = 3 });
+        await worker.SendAsync(new
+        {
+            type = "host.error", id,
+            error = new
+            {
+                kind = "unavailable", code = "rpc.provider.handler-fault", message = "Unavailable.",
+                dispatchState = "possibly-dispatched", retrySafety = "unsafe",
+            },
+        });
+
+        // A response on the same transport establishes that the reader has
+        // processed the terminal before we resume consuming the subscription.
+        var sibling = client.InvokeAsync(endpoint, "messages", "send", payload, cancellationToken: timeout.Token).AsTask();
+        using var send = await worker.ReadAsync();
+        await worker.SendAsync(new { type = "host.result", id = send.RootElement.GetProperty("id").GetString(), value = true });
+        Assert.True((await sibling).GetBoolean());
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal(2, stream.Current.GetInt32());
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal(3, stream.Current.GetInt32());
+        var failure = await Assert.ThrowsAsync<SunderRpcException>(() => stream.MoveNextAsync().AsTask());
+        Assert.Equal("rpc.provider.handler-fault", failure.Error.Code);
+        Assert.Equal(SunderRpcDispatchState.PossiblyDispatched, failure.Error.DispatchState);
+        Assert.Equal(SunderRpcRetrySafety.Unsafe, failure.Error.RetrySafety);
+        await worker.ShutdownAsync();
+    }
+
+    [Fact]
     public async Task Worker_OutboundSubscribeCountOverflowCancelsOnlyThatCall()
     {
         var activated = new TaskCompletionSource<ISunderRpcClient>(TaskCreationOptions.RunContinuationsAsynchronously);

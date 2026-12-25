@@ -126,6 +126,22 @@ async function outbound(client: RpcClient): Promise<void> {
     for await (const _ of client.watch(0, 0)) {
       // The mock Host controls stream termination.
     }
+  } else if (mode === "outbound-stream-error") {
+    const events = client.subscribe("rpc1_endpoint", "messages", "watch", null);
+    // The mock Host replies to the sibling only after the terminal frame.
+    await client.invoke("rpc1_endpoint", "messages", "echo", null);
+    const seen = [];
+    try {
+      for await (const value of events) seen.push(value);
+      throw new Error("Expected the subscription to fail.");
+    } catch (error) {
+      if (!(error instanceof RpcError)
+        || !error.isHostAuthenticated
+        || error.error.code !== "rpc.provider.handler-fault"
+        || error.error.dispatchState !== "possibly-dispatched"
+        || error.error.retrySafety !== "unsafe") throw error;
+      safeStderr(`STREAM_ERROR_AFTER_${seen.join("_")}`);
+    }
   } else if (mode === "outbound-stream-overflow" || mode === "outbound-subscribe-count-overflow") {
     const countOverflow = mode === "outbound-subscribe-count-overflow";
     const endpointReference = "rpc1_private-endpoint";
@@ -144,7 +160,7 @@ async function outbound(client: RpcClient): Promise<void> {
     await released;
     try {
       for await (const _ of events) {
-        // The queue must already have rejected the burst before consumption starts.
+        throw new Error("A locally exhausted stream delivered buffered events.");
       }
       throw new Error("Stream queue exhaustion unexpectedly completed normally.");
     } catch (error) {

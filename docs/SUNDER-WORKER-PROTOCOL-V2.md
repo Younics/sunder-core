@@ -215,7 +215,10 @@ and no additional properties are accepted.
 ```
 
 `kind` is exactly `unary` or `server-stream`. A unary call terminates with `worker.result` or `worker.error`. A
-server-stream call emits ordered `worker.event` frames and then `worker.complete`, or terminates with `worker.error`.
+server-stream call emits ordered `worker.event` frames followed by `worker.complete` or `worker.error`.
+In either direction a valid remote error follows the events already accepted in the receiver's queue.
+Consumers can observe partial results before the error and must not infer success or replay the call.
+Local cancellation, queue overflow and transport failure can discard unread events.
 The provider snapshot must identify the registered package, process activation, provider, and contract, be active and
 unfaulted, and meet the generation floor established by the initial commit. `host.cancel` is advisory but must be
 drained to a terminal frame within the cancellation deadline.
