@@ -220,8 +220,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 // Startup instrumentation must not change Worker launch behavior.
             }
             _package.StartupTrace?.RecordProcessStarted(process.Id, processStartedAtUtc);
-            _logger.LogInformation("Sunder Worker ({PackageId}) started with PID {ProcessId}; containment guardian PID {GuardianProcessId}",
-                _package.PackageId, process.Id, containedProcess.GuardianProcessId);
+            _logger.LogInformation("Sunder Worker ({PackageId}) started with PID {ProcessId}",
+                _package.PackageId, process.Id);
             _writes = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(_policy.MaxWriteQueueMessages)
             {
                 FullMode = BoundedChannelFullMode.Wait,
@@ -3235,7 +3235,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                         : $"Process Runtime target for package '{_package.PackageId}' exited unexpectedly with code {exitCode}."));
             }
         }
-        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or IOException)
         {
             if (!IsStopping())
             {

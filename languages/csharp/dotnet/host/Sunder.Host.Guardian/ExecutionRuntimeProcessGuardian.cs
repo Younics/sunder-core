@@ -24,6 +24,18 @@ internal static class ExecutionRuntimeProcessGuardian
 
     private static Task<int> Main(string[] args)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            if (args is [UnixWorkerChannel.ServeArgument])
+            {
+                LinuxProcessDisplayName.Set("Sunder Guardian");
+                using var channel = UnixWorkerChannel.TakeInherited();
+                new UnixWorkerSupervisor(Environment.ProcessPath!).Serve(channel);
+                return Task.FromResult(0);
+            }
+            if (args is [UnixWorkerChannel.LaunchArgument])
+                return Task.FromResult(UnixWorkerLauncher.Run());
+        }
         LinuxProcessDisplayName.Set("Sunder Guardian");
         return RunAsync(args);
     }
@@ -176,14 +188,14 @@ internal static class ExecutionRuntimeProcessGuardian
         }
     }
 
-    private static void ConfigureUnixDisplay(ProcessStartInfo worker)
+    internal static void ConfigureUnixDisplay(ProcessStartInfo worker, bool guardian = true)
     {
         if (!worker.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol)
             || protocol != WorkerProtocol
             || !worker.Environment.TryGetValue("SUNDER_PACKAGE_ID", out var id)
             || !PackageId.TryParse(id, out var packageId)) return;
 
-        MacOsProcessDisplay.Register($"Sunder Guardian ({packageId})");
+        if (guardian) MacOsProcessDisplay.Register($"Sunder Guardian ({packageId})");
         // Only decorate the two verified launch recipes after authorization.
         // Keep the installed executable, entry point and lease identity intact.
         if (Path.GetFileName(worker.FileName) == "dotnet" && worker.ArgumentList is ["exec", var entryPoint])

@@ -138,6 +138,7 @@ public sealed partial class OfficialProcessRuntimeTests(
                 var lease = Assert.Single(await fixture.ReadLeasesAsync());
                 Assert.True(lease.HasContainment);
                 Assert.True(lease.IsAttached);
+                Assert.Equal(lease.ProcessId, lease.ContainmentProcessId);
                 Assert.Equal(receipt.ContentIdentity, lease.ContentIdentity);
                 Assert.Equal(package.PackageId, lease.PackageId);
                 if (isDotNet) Assert.False(statusRoot.GetProperty("hasStartupHook").GetBoolean());
@@ -145,7 +146,6 @@ public sealed partial class OfficialProcessRuntimeTests(
                 {
                     if (!disableHooks)
                         MacOsProcessAssertions.BackgroundName(lease.ProcessId!.Value, $"Sunder Worker ({package.PackageId})");
-                    MacOsProcessAssertions.BackgroundName(lease.ContainmentProcessId!.Value, $"Sunder Guardian ({package.PackageId})");
                 }
                 if (OperatingSystem.IsLinux() && !disableHooks)
                 {

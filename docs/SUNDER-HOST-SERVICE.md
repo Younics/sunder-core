@@ -88,23 +88,29 @@ The current user's registration is the `Sunder` value under `HKCU\Software\Micro
 ### Identifying background processes
 
 **Sunder Supervisor** owns the session and **Sunder Runtime** manages packages.
-Each active package Worker has a dedicated Guardian:
+Each active package has its own `Sunder Worker (<package ID>)` running in
+the selected .NET or Node runtime. With twelve Workers the background session
+has fourteen Sunder processes, excluding OS services and package-created children.
+The Runtime communicates directly with each Worker and owns its durable lease.
 
-- `Sunder Worker (<package ID>)` runs the package in its selected .NET or Node runtime.
-- `Sunder Guardian (<package ID>)` starts the authorized Worker and monitors its lifetime.
-  The Runtime uses a Windows job or Unix process group for containment.
+On Unix, the Supervisor launches each Worker in its own session. A short-lived
+`Sunder.Host.Guardian` process waits for Runtime authorization and then becomes
+the Worker, keeping its PID. The Supervisor drains the group on root exit or
+Runtime loss. Standalone Unix development sessions start one shared Guardian
+when the first Worker starts. On Windows the Runtime creates each Worker
+suspended in a separate kill-on-close Job and authorizes it by resuming its
+primary thread.
 
 - **macOS:** Search for `Sunder` in Activity Monitor. The desktop build supplies
-  the Sunder icon for the Supervisor, Runtime, Guardians and managed Workers.
+  the Sunder icon for the Supervisor, Runtime and managed Workers.
   Node sets its own process title and retains its launcher icon. Background
   registration uses an optional Launch Services entry point. If unavailable,
   process tools can show the executable name instead.
-- **Windows:** The three Host executables embed the Sunder icon and the descriptions
-  `Sunder Supervisor`, `Sunder Runtime` and `Sunder Guardian`. Tools that show
-  image names use `Sunder.Host.Supervisor.exe`, `Sunder.Runtime.Host.exe` and
-  `Sunder.Host.Guardian.exe`. Workers retain the signed vendor launcher identity.
+- **Windows:** The background Host processes show as `Sunder Supervisor` and
+  `Sunder Runtime`, or `Sunder.Host.Supervisor.exe` and `Sunder.Runtime.Host.exe`
+  in tools that show image names. Workers retain the signed vendor launcher identity.
 - **Linux:** Tools that read `/proc/<pid>/comm` show `Sunder Supervis` (the
-  15-byte limit), `Sunder Runtime`, `Sunder Guardian` and `Sunder Worker` for
+  15-byte limit), `Sunder Runtime` and `Sunder Worker` for
   managed Workers. For Node, use the command line to see the full Worker title.
   Desktop icons depend on the process viewer.
 

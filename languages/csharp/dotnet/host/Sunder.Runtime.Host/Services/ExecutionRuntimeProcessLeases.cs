@@ -107,6 +107,8 @@ internal interface IExecutionRuntimeProcessContainmentController
 
 internal interface IExecutionRuntimePendingContainedProcess : IAsyncDisposable
 {
+    bool PreservesProcessIdentity => false;
+
     string Kind { get; }
 
     string Identity { get; }
@@ -405,10 +407,20 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
-        if (startInfo.UseShellExecute
-            || !Path.IsPathFullyQualified(startInfo.FileName)
-            || !Path.IsPathFullyQualified(startInfo.WorkingDirectory)
-            || !PathsEqual(startInfo.FileName, executablePath))
+        // Binding a projection and writing the lease can both yield. Keep the
+        // exact recipe we validate private until the gate is authorized.
+        var launch = new ProcessStartInfo(startInfo.FileName)
+        {
+            WorkingDirectory = startInfo.WorkingDirectory,
+            UseShellExecute = startInfo.UseShellExecute,
+        };
+        foreach (var argument in startInfo.ArgumentList) launch.ArgumentList.Add(argument);
+        launch.Environment.Clear();
+        foreach (var variable in startInfo.Environment) launch.Environment[variable.Key] = variable.Value;
+        if (launch.UseShellExecute
+            || !Path.IsPathFullyQualified(launch.FileName)
+            || !Path.IsPathFullyQualified(launch.WorkingDirectory)
+            || !PathsEqual(launch.FileName, executablePath))
         {
             throw new InvalidDataException(
                 "The execution-runtime process launch does not use its exact shell-free leased executable.");
@@ -431,7 +443,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             pending = await _containment.StartAsync(
                     reservation.LeaseId,
                     generation,
-                    startInfo,
+                    launch,
                     payloadReportPath,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -439,14 +451,15 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
                     reservation,
                     generation,
                     pending,
+                    executablePath,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var guardian = ToProjectionProcessIdentity(pending.ContainmentProcess);
+            var owner = ToProjectionProcessIdentity(pending.ContainmentProcess);
             if (packageProjection is not null)
             {
                 await packageProjection.AttachToProcessTreeAsync(
                         reservation.LeaseId,
-                        [guardian],
+                        [owner],
                         cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -455,14 +468,15 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
                     reservation,
                     runtimeRootPath,
                     executablePath,
+                    pending,
                     contained.Process,
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (packageProjection is not null)
+            if (packageProjection is not null && !pending.PreservesProcessIdentity)
             {
                 await packageProjection.AttachToProcessTreeAsync(
                         reservation.LeaseId,
-                        [guardian, ToProjectionProcessIdentity(worker)],
+                        [owner, ToProjectionProcessIdentity(worker)],
                         cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -527,6 +541,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         ExecutionRuntimeProcessLeaseV1 reservation,
         Guid generation,
         IExecutionRuntimePendingContainedProcess pending,
+        string executablePath,
         CancellationToken cancellationToken)
     {
         var observation = pending.ContainmentProcess;
@@ -557,7 +572,12 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             ContainmentProcessId = observation.ProcessId,
             ContainmentProcessBirthIdentity = observation.BirthIdentity,
             ContainmentProcessStartedAtUtc = observation.StartedAtUtc.ToUniversalTime(),
-            ContainmentExecutablePath = Path.GetFullPath(observation.ExecutablePath),
+            // For an exec-in-place gate, persist the only image authorized to
+            // run under this PID before sending the recipe. A crash between
+            // exec and the final write must leave a verifiable Worker. An
+            // unapproved gate simply exits on EOF without executing user code.
+            ContainmentExecutablePath = Path.GetFullPath(pending.PreservesProcessIdentity
+                ? executablePath : observation.ExecutablePath),
             ContainmentAttachedAtUtc = _timeProvider.GetUtcNow(),
         };
         Validate(attached, path);
@@ -569,6 +589,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         ExecutionRuntimeProcessLeaseV1 reservation,
         string runtimeRootPath,
         string executablePath,
+        IExecutionRuntimePendingContainedProcess pending,
         Process process,
         CancellationToken cancellationToken)
     {
@@ -586,7 +607,14 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         var path = _layout.GetLeasePath(reservation.LeaseId);
         var current = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
         Validate(current, path);
-        if (!current.HasContainment || current.IsAttached || !SameReservation(current, reservation))
+        if (!current.HasContainment || current.IsAttached || !SameReservation(current, reservation)
+            || current.ContainmentKind != pending.Kind || current.ContainmentIdentity != pending.Identity
+            || current.ContainmentProcessId != pending.ContainmentProcess.ProcessId
+            || current.ContainmentProcessBirthIdentity != pending.ContainmentProcess.BirthIdentity
+            || pending.PreservesProcessIdentity
+                && (current.ContainmentProcessId != observation.ProcessId
+                    || current.ContainmentProcessBirthIdentity != observation.BirthIdentity
+                    || !PathsEqual(current.ContainmentExecutablePath!, executablePath)))
         {
             throw new InvalidDataException("The execution-runtime containment changed before Worker attachment.");
         }
@@ -846,11 +874,14 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         if (!lease.HasContainment
             || lease.ProcessStartRequestedAtUtc is null
             || lease.ProcessId <= 0
+            || !Path.IsPathFullyQualified(lease.ExecutablePath!)
+            || lease.ProcessId == lease.ContainmentProcessId
+                && (lease.ProcessBirthIdentity != lease.ContainmentProcessBirthIdentity
+                    || !PathsEqual(lease.ExecutablePath!, lease.ContainmentExecutablePath!))
             || lease.ProcessStartedAtUtc == default
             || lease.AttachedAtUtc == default
             || lease.AttachedAtUtc < lease.ReservedAtUtc
-            || !Path.IsPathFullyQualified(lease.RuntimeRootPath!)
-            || !Path.IsPathFullyQualified(lease.ExecutablePath!))
+            || !Path.IsPathFullyQualified(lease.RuntimeRootPath!))
         {
             throw new InvalidDataException($"Execution-runtime lease '{path}' has invalid process metadata.");
         }

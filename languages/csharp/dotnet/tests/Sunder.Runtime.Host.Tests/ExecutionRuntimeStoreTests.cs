@@ -740,8 +740,10 @@ public sealed class ExecutionRuntimeStoreTests
         Assert.False(File.Exists(leasePath));
     }
 
-    [Fact]
-    public async Task Initialize_TerminatesAndReapsVerifiedOrphanProcessTree()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Initialize_TerminatesAndReapsVerifiedOrphanProcessTree(bool conflictingBirth)
     {
         using var controller = new FakeContainmentController { ProbeResult = ExecutionRuntimeContainmentProbe.Active };
         using var fixture = await StoreFixture.CreateAsync(containmentController: controller);
@@ -749,9 +751,21 @@ public sealed class ExecutionRuntimeStoreTests
         await using var lease = await ReserveAsync(fixture, receipt, "package.a");
         var leasePath = Assert.Single(Directory.EnumerateFiles(fixture.Layout.LeaseRootPath, "*.json"));
         var current = await ReadLeaseAsync(leasePath);
-        await File.WriteAllTextAsync(leasePath, JsonSerializer.Serialize(CreateAttachedContainment(current, fixture.Layout.GetContentRootPath(receipt.ContentIdentity), GetLauncherPath(fixture.Layout.GetContentRootPath(receipt.ContentIdentity), receipt.LauncherPath), 100), ExecutionRuntimeStore.JsonOptions));
+        var root = fixture.Layout.GetContentRootPath(receipt.ContentIdentity);
+        var attached = CreateAttachedContainment(current, root, GetLauncherPath(root, receipt.LauncherPath), 100);
+        if (conflictingBirth)
+            attached = attached with { ProcessBirthIdentity = ExecutionRuntimeProcessBirthIdentity.CreateSyntheticForCurrentPlatform(101) };
+        await File.WriteAllTextAsync(leasePath, JsonSerializer.Serialize(attached, ExecutionRuntimeStore.JsonOptions));
 
-        await fixture.CreateStore(containmentController: controller).RecoverProcessLeasesAsync(CancellationToken.None);
+        var recovery = fixture.CreateStore(containmentController: controller);
+        if (conflictingBirth)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => recovery.RecoverProcessLeasesAsync(CancellationToken.None));
+            Assert.Equal(0, controller.TerminateCalls);
+            Assert.True(File.Exists(fixture.Layout.LeaseRecoveryFailurePath));
+            return;
+        }
+        await recovery.RecoverProcessLeasesAsync(CancellationToken.None);
 
         Assert.Equal(1, controller.TerminateCalls);
         Assert.False(File.Exists(leasePath));
@@ -930,11 +944,11 @@ public sealed class ExecutionRuntimeStoreTests
             ContainmentProcessId = Environment.ProcessId,
             ContainmentProcessBirthIdentity = ExecutionRuntimeProcessBirthIdentity.CreateSyntheticForCurrentPlatform(birthIdentity),
             ContainmentProcessStartedAtUtc = startRequestedAtUtc,
-            ContainmentExecutablePath = Path.GetFullPath(typeof(object).Assembly.Location),
+            ContainmentExecutablePath = launcherPath,
             ContainmentAttachedAtUtc = containmentAttachedAtUtc,
             ProcessId = Environment.ProcessId,
-            ProcessBirthIdentity = ExecutionRuntimeProcessBirthIdentity.CreateSyntheticForCurrentPlatform(birthIdentity + 1),
-            ProcessStartedAtUtc = containmentAttachedAtUtc,
+            ProcessBirthIdentity = ExecutionRuntimeProcessBirthIdentity.CreateSyntheticForCurrentPlatform(birthIdentity),
+            ProcessStartedAtUtc = startRequestedAtUtc,
             ExecutablePath = launcherPath,
             RuntimeRootPath = runtimeRoot,
             AttachedAtUtc = reservation.ReservedAtUtc.AddMilliseconds(300),

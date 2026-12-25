@@ -740,33 +740,7 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
     }
 
     internal static string QuoteWindowsArgument(string value)
-    {
-        if (value.Length > 0 && value.All(character => !char.IsWhiteSpace(character) && character != '"'))
-        {
-            return value;
-        }
-
-        var builder = new StringBuilder("\"");
-        var backslashes = 0;
-        foreach (var character in value)
-        {
-            if (character == '\\')
-            {
-                backslashes++;
-                continue;
-            }
-            if (character == '"')
-            {
-                builder.Append('\\', backslashes * 2 + 1).Append(character);
-                backslashes = 0;
-                continue;
-            }
-            builder.Append('\\', backslashes).Append(character);
-            backslashes = 0;
-        }
-        builder.Append('\\', backslashes * 2).Append('"');
-        return builder.ToString();
-    }
+        => Sunder.Runtime.LocalState.WindowsCommandLine.Quote(value);
 
     private static bool PathEquals(string left, string right)
         => string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);

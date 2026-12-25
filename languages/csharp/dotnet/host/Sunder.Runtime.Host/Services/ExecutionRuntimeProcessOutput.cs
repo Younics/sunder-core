@@ -6,7 +6,7 @@ namespace Sunder.Runtime.Host.Services;
 // ReadAsync on those handles parks a shared ThreadPool worker for the entire idle
 // read, so two idle pipes per package can starve Runtime HTTP/IPC dispatch. Keep
 // those native waits on owned readers instead, with one bounded chunk of read-ahead.
-// The guardian still owns/closes the source; containment exit must settle the real
+// The containment owner closes the source; containment exit must settle the real
 // read before this owner reports its drain complete.
 internal sealed class ExecutionRuntimeProcessOutput
 {
