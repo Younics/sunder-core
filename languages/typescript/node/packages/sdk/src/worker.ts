@@ -959,7 +959,7 @@ class WorkerRuntime {
             "unsafe",
           );
           call.reject(error);
-          call.queue.close(error);
+          call.queue.abort(error);
           void this.#writer.write({ type: "worker.cancel", id: call.id }).catch((writeError: unknown) => this.#fail(writeError));
         }
       }
@@ -997,7 +997,8 @@ class WorkerRuntime {
           if (!call.cancelled) call.hostError?.(error);
           if (call.cancelled && error.error.kind === "cancelled") call.reject(abortError());
           else call.reject(error);
-          call.queue.close(call.cancelled && error.error.kind === "cancelled" ? abortError() : error);
+          if (call.cancelled) call.queue.abort(error.error.kind === "cancelled" ? abortError() : error);
+          else call.queue.close(error);
         }
       } finally {
         if (releaseTerminalResource) call.releaseTerminalResource?.();
@@ -2270,7 +2271,7 @@ class WorkerRuntime {
         call.terminal = true;
         call.cleanup();
         call.reject(error);
-        call.queue.close(error);
+        call.queue.abort(error);
         call.releaseTerminalResource?.();
         call.resolveTerminal();
       }
@@ -2285,7 +2286,7 @@ class WorkerRuntime {
     if (!call.awaitTerminalAfterAbort && call.releaseTerminalResource === undefined) {
       const error = abortError();
       call.reject(error);
-      call.queue.close(error);
+      call.queue.abort(error);
     }
     void this.#writer.write({ type: "worker.cancel", id: call.id }).catch((error: unknown) => this.#fail(error));
   }
@@ -2340,7 +2341,7 @@ class WorkerRuntime {
       call.terminal = true;
       call.cleanup();
       call.reject(failure);
-      call.queue.close(failure);
+      call.queue.abort(failure);
       call.releaseTerminalResource?.();
       call.resolveTerminal();
     }
@@ -2426,14 +2427,18 @@ class AsyncQueue {
     return null;
   }
 
+  public abort(error: unknown): void {
+    if (this.#closed) return;
+    this.#values.length = 0;
+    this.#queuedBytes = 0;
+    this.close(error);
+  }
+
+  // A valid Host terminal follows every event already accepted for this call.
   public close(error?: unknown): void {
     if (this.#closed) return;
     this.#closed = true;
     this.#error = error;
-    if (error !== undefined) {
-      this.#values.length = 0;
-      this.#queuedBytes = 0;
-    }
     for (const waiter of this.#waiters.splice(0)) {
       if (error === undefined) waiter.resolve({ done: true, value: undefined });
       else waiter.reject(error);

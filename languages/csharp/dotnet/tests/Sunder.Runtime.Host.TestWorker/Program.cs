@@ -1094,6 +1094,7 @@ while (true)
                 // Fail one stream without a diagnostic and leave its sibling running.
                 if (failingStreamId is not null)
                 {
+                    await WriteFrameAsync(output, new { type = "worker.event", id = failingStreamId, value = new { accepted = false } });
                     await WriteFrameAsync(output, new
                     {
                         type = "worker.error",

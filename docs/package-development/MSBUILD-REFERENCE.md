@@ -27,7 +27,7 @@ Use the versioned MSBuild SDK entry point in the canonical project:
     <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.1" />
+    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.2" />
   </ItemGroup>
 </Project>
 ```

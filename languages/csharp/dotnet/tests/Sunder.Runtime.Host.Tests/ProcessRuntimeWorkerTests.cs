@@ -1116,6 +1116,10 @@ public sealed partial class ProcessRuntimeWorkerTests
         Assert.Equal(exceptionType, context.ExceptionType);
         Assert.Equal(exceptionFingerprint, context.ExceptionFingerprint);
 
+        // Both the last event and its terminal preceded the unary response.
+        // The paused subscriber must still see that event exactly once.
+        Assert.True(await stream.MoveNextAsync());
+        Assert.False(stream.Current.GetProperty("accepted").GetBoolean());
         var terminal = await Assert.ThrowsAsync<SunderRpcException>(() => stream.MoveNextAsync().AsTask());
         AssertHandlerFailure(terminal);
         Assert.True(RuntimeRpcFailureContextStore.TryGet(terminal, out var streamContext));

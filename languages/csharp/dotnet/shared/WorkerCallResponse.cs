@@ -17,6 +17,14 @@ internal readonly struct WorkerCallResponse(bool streaming, int maximumMessages,
     public WorkerJsonEventQueue Events => _events
         ?? throw new InvalidOperationException("A unary call has no event queue.");
 
+    // A peer's validated terminal frame follows the events it already sent.
+    // Local failures (including overflow and transport loss) abort immediately.
+    public void CompleteWithError(Exception error)
+    {
+        if (_unary is not null) _unary.TrySetException(error);
+        else Events.Complete(error);
+    }
+
     public void Fail(Exception error)
     {
         if (_unary is not null) _unary.TrySetException(error);
@@ -83,11 +91,12 @@ internal sealed class WorkerJsonEventQueue
         await foreach (var item in _channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             Release(item.Bytes);
+            cancellationToken.ThrowIfCancellationRequested();
             yield return item.Value;
         }
     }
 
-    public void Complete() => _channel.Writer.TryComplete();
+    public void Complete(Exception? error = null) => _channel.Writer.TryComplete(error);
 
     public void Fail(Exception exception)
     {
