@@ -2063,20 +2063,42 @@ public sealed partial class ProcessRuntimeWorkerTests
     }
 
     [Fact]
-    public async Task WorkerV2_RejectsUnknownCallerScope()
+    public async Task WorkerV2_RejectsRequestCrossingScopeCloseWithoutRetiringWorker()
     {
-        await using var fixture = await WorkerFixture.CreateAsync("v2-unknown-scope");
+        await using var fixture = await WorkerFixture.CreateAsync("v2-crossed-scope");
+        await fixture.PublishBrokerSessionAsync();
+        using var status = await fixture.WaitForWorkerStatusAsync("v2-crossed-scope.json");
+
+        var error = status.RootElement.GetProperty("error");
+        Assert.Equal("unavailable", error.GetProperty("kind").GetString());
+        Assert.Equal("rpc.scope.unavailable", error.GetProperty("code").GetString());
+        Assert.Equal("not-dispatched", error.GetProperty("dispatchState").GetString());
+        Assert.Equal("safe", error.GetProperty("retrySafety").GetString());
+        Assert.True(status.RootElement.GetProperty("providers").GetInt32() > 0);
+        Assert.Equal(0, fixture.WorkerCallScopeCount());
+        Assert.False(fixture.Worker.GenerationCompletion.IsCompleted);
+        await fixture.Worker.StopAsync();
+    }
+
+    [Theory]
+    [InlineData("v2-unknown-scope", "unknown RPC call-scope")]
+    [InlineData("v2-duplicate-scope-close", "duplicate RPC call scope")]
+    [InlineData("v2-evicted-scope", "unknown RPC call-scope")]
+    public async Task WorkerV2_RejectsUnknownCallerScope(string mode, string reason)
+    {
+        await using var fixture = await WorkerFixture.CreateAsync(mode, new() { MaxRememberedMessageIds = 1 });
         try
         {
-            await fixture.StartAndActivateAsync();
+            await fixture.PublishBrokerSessionAsync();
         }
         catch
         {
             // The protocol fault may race the activation acknowledgement.
         }
 
-        await Assert.ThrowsAnyAsync<Exception>(async () =>
-            await fixture.Worker.GenerationCompletion.WaitAsync(TimeSpan.FromSeconds(5)));
+        var error = await Assert.ThrowsAsync<SunderWorkerProtocolException>(() =>
+            fixture.Worker.GenerationCompletion.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains(reason, error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

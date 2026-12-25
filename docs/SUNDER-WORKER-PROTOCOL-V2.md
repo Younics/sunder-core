@@ -346,6 +346,12 @@ Caller-owned RPC scope envelopes have these exact authority fields:
   arm a private deadline timer retain their SDK's limit.
 - `worker.scope-close` carries `id` and `scopeId`. A successful result is JSON `null`. Closing an unknown or
   already closed scope is a protocol violation; closing is otherwise idempotent in the SDK.
+- Scope disposal cancels pending work before sending the close. The .NET SDK checks cancellation again
+  when queuing a serialized request. For compatibility with earlier Workers, the Host rejects a request
+  that crosses a close with `unavailable` / `rpc.scope.unavailable`, `not-dispatched` / `safe`. It never
+  reopens the scope or dispatches the request. Each activation remembers only the last
+  `MaxRememberedMessageIds` explicitly closed scope IDs, independently of Worker message IDs. Unknown
+  and evicted scope IDs remain protocol violations.
 - Scoped `worker.get-provider`, `worker.report-invariant-violation`, `worker.discover`, `worker.watch`, `worker.invoke`, and `worker.subscribe`
   retain their unscoped fields and add `scopeId`; opted-in scoped invoke/subscribe retain nullable
   `parentInvocationId`.

@@ -40,7 +40,7 @@ point is the managed `.dll` loaded by the exact bound execution runtime:
   <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.2" />
+  <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.3" />
   <PackageReference Include="Sunder.Package.Build" Version="1.3.1" PrivateAssets="all" />
   <SunderPackageTarget Include="runtime/$(RuntimeIdentifier)"
                        Role="runtime"

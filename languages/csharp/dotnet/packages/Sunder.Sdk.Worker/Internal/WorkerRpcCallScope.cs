@@ -326,7 +326,7 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
                 {
                     retained = true;
                     _client.ReleaseScopeContentDetached(
-                        ScopeId,
+                        this,
                         handle.HandleId,
                         reservation);
                 }

@@ -336,14 +336,11 @@ internal sealed partial class WorkerRpcClient
             reservation);
 
     internal void ReleaseScopeContentDetached(
-        string scopeId,
+        WorkerRpcCallScope scope,
         string handleId,
         WorkerResourceReservation reservation)
         => _ = ObserveDetachedReleaseAsync(
-            () => ReleaseScopeContentAsync(
-                scopeId,
-                handleId,
-                CancellationToken.None),
+            () => scope.ReleaseAbandonedContentAsync(handleId),
             reservation);
 
     private bool ValidateAbandonedContentHandle(

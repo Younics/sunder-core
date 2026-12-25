@@ -257,6 +257,9 @@ internal sealed partial class WorkerRpcClient
             cancellationToken);
         lock (_runtime.Gate)
         {
+            // Serialization runs outside the gate. Scope cleanup cancels linked calls
+            // before taking this same gate to close, so a close cannot overtake admission.
+            cancellationToken.ThrowIfCancellationRequested();
             if (control
                     ? !_runtime.CanSendControlUnderGate
                     : logging
