@@ -196,6 +196,7 @@ internal sealed record SunderRpcCSharpCompilationResult(
     internal IReadOnlyList<SunderRpcCSharpPackageApiSurface> ImportedPackageApis { get; init; } = [];
     internal IReadOnlyList<SunderRpcCSharpImportedUse> ImportedUses { get; init; } = [];
     internal IReadOnlyList<Sunder.Package.Format.SunderRpcConsumerRequirements> ConsumerRequirements { get; init; } = [];
+    internal IReadOnlyList<SunderRpcMethodUse> MethodUses { get; init; } = [];
     internal CSharpCompilation? SourceCompilation { get; init; }
     internal IReadOnlySet<INamedTypeSymbol> TrustedImportedModelTypes { get; init; }
         = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -203,7 +204,6 @@ internal sealed record SunderRpcCSharpCompilationResult(
 
 internal sealed partial class SunderRpcCSharpSourceCompiler
 {
-    private const int MaximumSourceBytes = 4_194_304;
     private const int MaximumContracts = 128;
     private const int MaximumProviders = 128;
     private const int MaximumIdentityCharacters = 128;
@@ -236,12 +236,11 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
             return new([], diagnostics);
         }
 
-        var sourceBytes = input.Sources.Sum(static source => (long)NormalizedSourceByteCount(source.Text));
-        if (sourceBytes > MaximumSourceBytes)
+        if (SunderCSharpSourceBudget.Check(input.Sources, "RPC compilation") is { } limit)
         {
             diagnostics.Add(new(
                 "rpc-authoring.source-limit-exceeded",
-                $"RPC-significant C# source exceeds the inclusive {MaximumSourceBytes} byte limit.",
+                limit,
                 null,
                 null,
                 null));
@@ -473,6 +472,7 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
         var importedProviders = new List<SunderRpcCSharpImportedProvider>();
         IReadOnlyList<SunderRpcCSharpImportedUse> importedUses = [];
         IReadOnlyList<Sunder.Package.Format.SunderRpcConsumerRequirements> consumerRequirements = [];
+        var methodUses = new List<SunderRpcMethodUse>();
         var contractIds = new Dictionary<string, INamedTypeSymbol>(StringComparer.OrdinalIgnoreCase);
         var contractKeys = new Dictionary<string, INamedTypeSymbol>(StringComparer.OrdinalIgnoreCase);
         var generatedNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.OrdinalIgnoreCase);
@@ -652,7 +652,7 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
                     && attribute.NamedArguments.Any(pair => pair.Key == nameof(SunderMethodAttribute.CompleteOnResponseContentRetirement))))
                     throw Failure("rpc-authoring.method-invalid", "Response-content completion policy must bind an owned or imported natural provider method.", method);
             importedUses = CompileImportedUses(compilation, input, sourceTreeSet, sourceTypes, attributes, importedProviders);
-            consumerRequirements = CompileConsumerRequirements(compilation, input, sourceTreeSet);
+            consumerRequirements = CompileConsumerRequirements(compilation, input, sourceTreeSet, contracts, methodUses);
             ValidateOptionalReferences(sourceTypes, contracts);
             var providerCount = packageProviderIds.Count;
             if (providerCount > MaximumProviders)
@@ -691,6 +691,7 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
             ImportedPackageApis = input.ImportedPackageApis ?? [],
             ImportedUses = importedUses,
             ConsumerRequirements = consumerRequirements,
+            MethodUses = methodUses,
             ImportedProviders = importedProviders.OrderBy(static item => item.Surface.Key, StringComparer.Ordinal)
                 .ThenBy(static item => item.Provider.ProviderId, StringComparer.Ordinal)
                 .ToArray(),
@@ -1480,14 +1481,6 @@ internal sealed partial class SunderRpcCSharpSourceCompiler
             return null;
         }
         return packageId ?? string.Empty;
-    }
-
-    private static int NormalizedSourceByteCount(string text)
-    {
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace('\r', '\n')
-            .TrimEnd('\n');
-        return checked(Encoding.UTF8.GetByteCount(normalized) + 1);
     }
 
     private static bool IsCancellationToken(ITypeSymbol type)

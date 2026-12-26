@@ -853,8 +853,10 @@ type public static class Sunder.Sdk.Compatibility.SunderSdkCapabilities
   field public const System.String DevelopmentToolchainV1 = "development-toolchain.v1"
   field public const System.String DockerEnvironmentV1 = "docker-environment.v1"
   field public const System.String LoggingV1 = "logging.v1"
+  field public const System.String ManagedRpcClientV1 = "managed-rpc-client.v1"
   field public const System.String NativeBrowserTabsV1 = "native-browser-tabs.v1"
   field public const System.String NotificationsV1 = "notifications.v1"
+  field public const System.String PackageApiSelectionV1 = "package-api.selection.v1"
   field public const System.String PackageDevelopmentFeedbackV1 = "package-development-feedback.v1"
   field public const System.String PackageDevelopmentLogQueriesV1 = "package-development-log-queries.v1"
   field public const System.String PackageDevelopmentLogsV1 = "package-development-logs.v1"
@@ -1245,6 +1247,12 @@ type public enum Sunder.Sdk.Rpc.SunderRpcErrorKind : System.Int32, System.ICompa
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("rpc.v1")
 type public sealed class Sunder.Sdk.Rpc.SunderRpcException : System.Exception, System.Runtime.Serialization.ISerializable
   method public .ctor(Sunder.Sdk.Rpc.SunderRpcError error)
+  attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("managed-rpc-client.v1")
+  property System.Boolean IsAppStopping { public get; }
+  attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("managed-rpc-client.v1")
+  property System.Boolean IsBindingRetired { public get; }
+  attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("managed-rpc-client.v1")
+  property System.Boolean IsHandlerFailure { public get; }
   property Sunder.Sdk.Rpc.SunderRpcError Error { public get; }
   attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("worker-execution-observations.v1")
   method public static System.Boolean HasTrustedNoDispatchEvidence(System.Exception? exception)
@@ -1513,6 +1521,8 @@ type public sealed class Sunder.Sdk.Services.SunderContent : System.IAsyncDispos
   property System.String FileName { public get; }
   property System.String MediaType { public get; }
   property System.String? Sha256 { public get; }
+  attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("managed-rpc-client.v1")
+  method public System.Threading.Tasks.ValueTask<System.Byte[]> ReadAllBytesAsync(System.Int32 maximumBytes, System.Boolean requireSha256 = false, System.Threading.CancellationToken cancellationToken = null)
   method public System.Threading.Tasks.ValueTask<System.IO.Stream> OpenReadAsync(System.Threading.CancellationToken cancellationToken = null)
   method public final virtual System.Threading.Tasks.ValueTask DisposeAsync()
   method public static Sunder.Sdk.Services.SunderContent FromBytes(System.ReadOnlyMemory<System.Byte> bytes, System.String mediaType = "application/octet-stream", System.String fileName = "content.bin")

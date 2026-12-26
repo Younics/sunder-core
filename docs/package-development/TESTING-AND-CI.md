@@ -1,6 +1,6 @@
 # Testing And CI
 
-> **Applies to:** Sunder SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.4.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
 
 Package tests should cover package-owned behavior at the narrowest boundary, then prove that Release output can be activated and packaged. Do not reference App or Runtime implementation projects just to make a unit test easier.
 
@@ -18,6 +18,12 @@ Package tests should cover package-owned behavior at the narrowest boundary, the
 The repository's [quickstart project](../../languages/csharp/dotnet/samples/Sunder.Package.Quickstart/) is the compiled-package layer for these guides. `Sunder.Core.slnx` builds its current-RID Worker leaf and composed App/Runtime package directly from the canonical project in normal CI. Generated-template CI separately builds and publishes universal headless, Avalonia, Stack, and package-dependency variants so all six Worker leaves and the `Sunder.Package.Build` path are exercised with packed NuGet dependencies.
 
 ## Unit-Test Package Code
+
+Use a [generated role reference](MSBUILD-REFERENCE.md#reference-a-generated-role-from-implementation-tests)
+to test the real Worker or App assembly. Start with a filter for the changed
+class, for example `dotnet test tests/MyPackage.Tests --filter FullyQualifiedName~GreetingTests`.
+Run the full owning suite before integration. Exercise the archive and installed
+Host when changing activation, generated contracts, grants, or role assets.
 
 Test handlers directly. Keep host-neutral logic behind package-owned services and pass only the SDK abstractions it uses:
 

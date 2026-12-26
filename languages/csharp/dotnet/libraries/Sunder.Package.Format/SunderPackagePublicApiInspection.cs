@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sunder.Sdk.Rpc;
+using static Sunder.Package.Format.SunderPackageInspectionFiles;
 
 namespace Sunder.Package.Format;
 
@@ -31,7 +32,7 @@ internal static class SunderPackagePublicApiInspection
         var manifestBytes = ReadBounded(SunderArchive.ResolveFile(root, ArchiveRelativePath.Parse(SunderPackageFormat.ManifestPath)), 1_048_576);
         var indexBytes = ReadBounded(SunderArchive.ResolveFile(root, ArchiveRelativePath.Parse(SunderPackageFormat.ContentIndexPath)), 1_048_576);
         var manifestHash = SHA256.HashData(manifestBytes); var indexHash = SHA256.HashData(indexBytes);
-        var contentIdentity = Convert.ToHexStringLower(SHA256.HashData([.. manifestHash, .. indexHash]));
+        var contentIdentity = ContentIdentity(manifestHash, indexHash);
         var contracts = new JsonArray(); var descriptors = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var parsedDescriptors = new Dictionary<string, SunderRpcContractDescriptor>(StringComparer.Ordinal);
         foreach (var bundle in (manifest.ContractBundles ?? []).Where(bundle => bundle?.Exposure == "public").OrderBy(bundle => bundle!.ContractId, StringComparer.Ordinal))
@@ -86,7 +87,7 @@ internal static class SunderPackagePublicApiInspection
         try
         {
             var copy = Path.Combine(temporary, "candidate.sunderpkg");
-            var archiveHash = await CopyArchiveAsync(archivePath, copy, token);
+            var archiveHash = await HashArchiveAsync(archivePath, copy, token);
             var extracted = Path.Combine(temporary, "extracted");
             var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(copy, extracted, token);
             if (!validation.Success || validation.Manifest is not { } manifest) return validation;
@@ -124,44 +125,54 @@ internal static class SunderPackagePublicApiInspection
         }
     }
 
-    private static async Task<string> CopyArchiveAsync(string source, string target, CancellationToken token)
-    {
-        EnsureSafePath(source);
-        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (input.Length is <= 0 or > SunderPackageFormat.MaxArchiveBytes) throw new InvalidDataException("Candidate archive exceeds its compressed byte bound.");
-        var length = input.Length;
-        await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[65_536]; long copied = 0;
-        while (true)
-        {
-            var count = await input.ReadAsync(buffer, token); if (count == 0) break;
-            if (count > SunderPackageFormat.MaxArchiveBytes - copied) throw new InvalidDataException("Candidate grew beyond its compressed byte bound.");
-            copied += count; hash.AppendData(buffer, 0, count); await output.WriteAsync(buffer.AsMemory(0, count), token);
-        }
-        if (copied != length || input.Length != length) throw new IOException("Candidate archive changed during snapshot capture.");
-        await output.FlushAsync(token);
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
-    }
-
-    private static byte[] ReadBounded(string path, int maximum)
-    {
-        EnsureSafePath(path);
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (input.Length > maximum) throw new InvalidDataException("Inspection input exceeds its byte bound.");
-        var bytes = new byte[(int)input.Length]; input.ReadExactly(bytes);
-        if (input.ReadByte() != -1) throw new IOException("Inspection input changed during reading.");
-        return bytes;
-    }
-
     private static async Task WriteNewAsync(string path, byte[] bytes, CancellationToken token)
     {
         EnsureSafePath(path);
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous | FileOptions.WriteThrough);
         await stream.WriteAsync(bytes, token); await stream.FlushAsync(token); stream.Flush(flushToDisk: true);
     }
+}
 
-    private static string Normalize(string path)
+internal static class SunderPackageInspectionFiles
+{
+    internal static string ContentIdentity(byte[] manifestHash, byte[] indexHash)
+        => Convert.ToHexStringLower(SHA256.HashData([.. manifestHash, .. indexHash]));
+
+    internal static async Task<string> HashArchiveAsync(string source, string? copyTo, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        EnsureSafePath(source);
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var length = input.Length;
+        if (length is <= 0 or > SunderPackageFormat.MaxArchiveBytes) throw new InvalidDataException("Candidate archive exceeds its compressed byte bound.");
+        await using var output = copyTo is null ? null : new FileStream(copyTo, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[65_536]; long copied = 0;
+        while (true)
+        {
+            var count = await input.ReadAsync(buffer, token); if (count == 0) break;
+            if (count > length - copied) throw new IOException("Candidate archive grew during snapshot capture.");
+            copied += count;
+            hash.AppendData(buffer, 0, count);
+            if (output is not null) await output.WriteAsync(buffer.AsMemory(0, count), token);
+        }
+        if (copied != length || input.Length != length) throw new IOException("Candidate archive changed during snapshot capture.");
+        if (output is not null) await output.FlushAsync(token);
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    internal static byte[] ReadBounded(string path, int maximum)
+    {
+        EnsureSafePath(path);
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var length = input.Length;
+        if (length > maximum) throw new InvalidDataException("Inspection input exceeds its byte bound.");
+        var bytes = new byte[(int)length]; input.ReadExactly(bytes);
+        if (input.ReadByte() != -1) throw new IOException("Inspection input changed during reading.");
+        return bytes;
+    }
+
+    internal static string Normalize(string path)
     {
         path = Path.GetFullPath(path);
         if (OperatingSystem.IsMacOS()) foreach (var alias in new[] { "/var", "/tmp", "/etc" })
@@ -170,7 +181,7 @@ internal static class SunderPackagePublicApiInspection
         return path;
     }
 
-    private static void EnsureSafePath(string path)
+    internal static void EnsureSafePath(string path)
     {
         path = Normalize(path); var root = Path.GetPathRoot(path)!; var current = root;
         var segments = path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);

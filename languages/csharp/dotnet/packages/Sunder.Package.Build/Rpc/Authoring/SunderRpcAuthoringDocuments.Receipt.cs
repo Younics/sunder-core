@@ -46,7 +46,7 @@ internal static partial class SunderRpcAuthoringDocuments
         {
             throw new InvalidDataException("rpc-authoring.receipt-invalid: Cannot publish a failed compilation.");
         }
-        if (role == "runtime") ValidateImportedProviderReferenceUses(contractLock, compilation);
+        ValidateImportedProviderReferenceUses(contractLock, compilation, role);
         ValidatePrivatePackageVersion(packageVersion);
         foreach (var contract in compilation.Contracts.Where(contract => contract.Exposure == SunderServiceExposure.Package))
             if (contract.Descriptor.Version != packageVersion)
@@ -228,16 +228,18 @@ internal static partial class SunderRpcAuthoringDocuments
         root["packageApiImports"] = ReceiptArray(consumers
             .OrderBy(static import => import.PackageId, StringComparer.Ordinal).Select(import =>
             {
-                var contracts = contractLock.PackageArtifacts[import.PackageId].Contracts.Values
-                    .Where(static contract => contract.AuthorityKind == "package")
+                var artifact = contractLock.PackageArtifacts[import.PackageId];
+                var contracts = import.Selected(artifact)
                     .OrderBy(static contract => contract.ContractId, StringComparer.Ordinal).ToArray();
-                return new JsonObject
+                var group = new JsonObject
                 {
                     ["packageId"] = import.PackageId,
                     ["presence"] = import.Presence,
-                    ["bundleRefs"] = ReceiptArray(contracts.Select(contract => ReceiptReference(contract.ContractId, contract.ResolvedContractVersion))),
+                    ["bundleRefs"] = ReceiptArray(ConsumerClosure(contracts, artifact, importedByKey).Select(contract => ReceiptReference(contract.ContractId, contract.ResolvedContractVersion))),
                     ["useRefs"] = ReceiptArray(contracts.Select(contract => ReceiptReference(contract.ContractId, contract.ResolvedContractVersion, role))),
                 };
+                if (import.SelectedContracts is not null) group["selection"] = "contracts";
+                return group;
             }));
         root["providerImports"] = ReceiptArray(providerImports.OrderBy(static import => import.Key, StringComparer.Ordinal).Select(import =>
         {
@@ -293,8 +295,7 @@ internal static partial class SunderRpcAuthoringDocuments
             ["contractKey"] = item.ContractKey,
         }));
         var uses = consumers.SelectMany(import =>
-                contractLock.PackageArtifacts[import.PackageId].Contracts.Values
-                    .Where(static contract => contract.AuthorityKind == "package")
+                import.Selected(contractLock.PackageArtifacts[import.PackageId])
                     .Select(contract => (contract.ContractId, Required: import.RequiredContracts.Contains(contract.ContractId, StringComparer.Ordinal))))
             .GroupBy(static item => item.ContractId, StringComparer.Ordinal)
             .OrderBy(static group => group.Key, StringComparer.Ordinal);
@@ -302,7 +303,7 @@ internal static partial class SunderRpcAuthoringDocuments
         {
             ["role"] = role,
             ["required"] = group.Any(static use => use.Required),
-            ["actions"] = new JsonArray(ReceiptActions(importedByKey[group.Key].Descriptor).Select(static action => (JsonNode?)JsonValue.Create(action)).ToArray()),
+            ["actions"] = new JsonArray(ConsumerActions(contractLock, importedByKey[group.Key].Descriptor, role).Select(static action => (JsonNode?)JsonValue.Create(action)).ToArray()),
             ["contractKey"] = group.Key,
         });
         var ownedUses = compilation.Contracts.Select(contract => (Contract: contract, Policy: role == "runtime" ? contract.RuntimeUse : ResolveAppUse(contract.Exposure, contract.Descriptor, contract.AppUse)))
@@ -387,6 +388,34 @@ internal static partial class SunderRpcAuthoringDocuments
         result["contractId"] = contractId;
         result["contractVersion"] = contractVersion;
         return result;
+    }
+
+    // Preserve passive service-reference metadata without turning a referenced
+    // type into a use grant. Each import must prove its own reference closure.
+    private static IEnumerable<SunderRpcLockedArtifactContract> ConsumerClosure(
+        SunderRpcLockedArtifactContract[] contracts, SunderRpcLockedPackageArtifact artifact,
+        IReadOnlyDictionary<string, SunderRpcCSharpImportedContract> imported)
+    {
+        var projections = imported.ToDictionary(pair => pair.Key, pair => pair.Value.ModelProjection, StringComparer.Ordinal);
+        return SunderPackageApiImportManifest.ReferenceClosure(contracts.Select(contract => contract.ContractId), projections)
+            .Select(id => artifact.Contracts[id]);
+    }
+
+    private static IEnumerable<SunderRpcLockedPackageImport> Consumers(SunderRpcContractLock selection, string id, string role)
+        => selection.PackageImports.Values.Where(import => import.ConsumerRoles.Contains(role, StringComparer.Ordinal)
+            && (import.SelectedContracts?.ContainsKey(id) ?? selection.PackageArtifacts[import.PackageId].Contracts.ContainsKey(id)));
+
+    internal static IReadOnlyList<string> ConsumerActions(SunderRpcContractLock selection, SunderRpcContractDescriptor descriptor, string role)
+    {
+        IReadOnlyList<string>? policy = null;
+        foreach (var import in Consumers(selection, descriptor.ContractId, role))
+        {
+            var actions = ValidateUsePolicy(descriptor, false, import.SelectedContracts?[descriptor.ContractId], role).Actions;
+            if (policy is not null && !policy.SequenceEqual(actions, StringComparer.Ordinal))
+                throw new InvalidDataException($"package-api.actions-invalid: Conflicting {role} actions for '{descriptor.ContractId}' across imports.");
+            policy = actions;
+        }
+        return policy ?? throw new InvalidDataException($"package-api.selection-invalid: '{descriptor.ContractId}' has no {role} selection.");
     }
 
     internal static IEnumerable<string> ReceiptActions(SunderRpcContractDescriptor descriptor)

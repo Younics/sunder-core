@@ -75,6 +75,10 @@ public static class SunderSdkCapabilities
     public const string RpcV1 = "rpc.v1";
     /// <summary>Consumer-surface RPC compatibility with authenticated current-provider schemas.</summary>
     public const string RpcConsumerRequirementsV1 = "rpc.consumer-requirements.v1";
+    /// <summary>Package API imports with explicit contract roots and narrower role actions.</summary>
+    public const string PackageApiSelectionV1 = "package-api.selection.v1";
+    /// <summary>Managed RPC failure hints and bounded content reads introduced with SDK 1.4.</summary>
+    public const string ManagedRpcClientV1 = "managed-rpc-client.v1";
     /// <summary>Explicit Worker RPC parent ownership, including independently bounded activation-owned root calls.</summary>
     public const string RpcCallOwnershipV1 = "rpc.call-ownership.v1";
     /// <summary>Capability-gated support for caller-requested RPC deadlines beyond the Host default.</summary>

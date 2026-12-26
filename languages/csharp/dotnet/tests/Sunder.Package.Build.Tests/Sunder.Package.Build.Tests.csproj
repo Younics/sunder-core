@@ -58,6 +58,17 @@
           DestinationFiles="$(TargetDir)Sunder.Package.Build.Editor.dll" SkipUnchangedFiles="true" />
     <ItemGroup><FileWrites Include="$(TargetDir)Sunder.Package.Build.Editor.dll" /></ItemGroup>
   </Target>
+  <!-- Synthetic Worker leaves share the App fixture's identity, never its UI dependencies. -->
+  <Target Name="BuildManifestWorkerFixture" AfterTargets="Build" DependsOnTargets="ResolveReferences"
+          Inputs="../Sunder.Package.Build.TestFixtures/ManifestPackage/Metadata.cs;@(ReferencePathWithRefAssemblies)"
+          Outputs="$(TargetDir)manifest-worker/ManifestPackage.dll">
+    <MakeDir Directories="$(TargetDir)manifest-worker" />
+    <Csc Sources="../Sunder.Package.Build.TestFixtures/ManifestPackage/Metadata.cs" References="@(ReferencePathWithRefAssemblies)"
+         OutputAssembly="$(TargetDir)manifest-worker/ManifestPackage.dll" TargetType="Library" DisabledWarnings="$(NoWarn)"
+         NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
+         ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
+    <ItemGroup><FileWrites Include="$(TargetDir)manifest-worker/ManifestPackage.dll" /></ItemGroup>
+  </Target>
   <Target Name="BuildPackedAppActivationProbe" AfterTargets="Build" DependsOnTargets="ResolveReferences"
           Inputs="PackedAppActivationProbe.cs;@(ReferencePathWithRefAssemblies)"
           Outputs="$(TargetDir)packed-app-probe/PackedAppActivationProbe.dll">

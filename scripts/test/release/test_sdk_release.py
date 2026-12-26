@@ -156,6 +156,8 @@ class PackageReleaseTests(unittest.TestCase):
                 if name == template:
                     for member, text in template_files.items():
                         package.writestr(member, text)
+                if name == build and version == "4.1.0":
+                    package.writestr("Sdk/Sdk.props", "<Project><PropertyGroup><_SunderDefaultWorkerVersion>3.3.0</_SunderDefaultWorkerVersion></PropertyGroup></Project>")
 
         def download(row, directory):
             write_package(directory / row["archive"], row["name"], row["version"])
@@ -172,7 +174,7 @@ class PackageReleaseTests(unittest.TestCase):
             with patch.object(sdk, "package_history", return_value={"present": True}), \
                  patch.object(sdk, "download_dependency", side_effect=download) as fetched:
                 sdk.feed(plan, candidate, feed)
-            self.assertEqual({(template, "6.0.0"), (build, "4.1.0"), (worker, "3.4.0")},
+            self.assertEqual({(template, "6.0.0"), (build, "4.1.0"), (worker, "3.4.0"), (worker, "3.3.0")},
                              {(call.args[0]["name"], call.args[0]["version"]) for call in fetched.call_args_list})
             self.assertEqual(original, plan)
             self.assertEqual(candidate_bytes, {name: (feed / name).read_bytes() for name in candidate_bytes})

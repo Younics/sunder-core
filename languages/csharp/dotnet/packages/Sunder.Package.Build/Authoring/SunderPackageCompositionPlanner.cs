@@ -16,11 +16,14 @@ internal static class SunderPackageCompositionPlanner
         var roles = analysis.RolePlan.Types.ToDictionary(type => type.MetadataName, type => type.Roles, StringComparer.Ordinal);
         var apis = analysis.Compilation.Contracts.ToDictionary(SunderRpcCSharpServiceApiEmitter.ApiType, StringComparer.Ordinal);
         var importedApis = analysis.Compilation.ImportedPackageApis.ToDictionary(api => "global::" + api.InterfaceMetadataName, StringComparer.Ordinal);
-        var importedServices = analysis.Compilation.ImportedPackageApis.SelectMany(api => api.Services.Select(service => (Api: api, Service: service)))
+        var importedServices = analysis.Compilation.ImportedPackageApis.SelectMany(api => api.Contracts
+            .Where(contract => api.SelectedContracts is null || api.SelectedContracts[contract.ContractKey].Contains("discover", StringComparer.Ordinal))
+            .SelectMany(contract => contract.NaturalServices.Select(service => (Api: api, Service: service))))
             .GroupBy(value => "global::" + value.Service.InterfaceMetadataName, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.SelectMany(value => value.Api.ConsumerRoles).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
         foreach (var use in analysis.Compilation.ImportedUses)
         {
+            if (!use.Policy.Actions.Contains("discover", StringComparer.Ordinal)) continue;
             var key = "global::" + use.Service.InterfaceMetadataName;
             if (!importedServices.TryGetValue(key, out var rolesForService)) importedServices.Add(key, rolesForService = new(StringComparer.Ordinal));
             rolesForService.Add("runtime");
@@ -135,11 +138,11 @@ internal static class SunderPackageCompositionPlanner
                         var service = Name(requested.TypeArguments[0]);
                         var roleName = role == SunderPackageRoleMembership.App ? "app" : "runtime";
                         var allowed = apis.TryGetValue(service, out var own)
-                            ? role == SunderPackageRoleMembership.App
-                                ? SunderRpcAuthoringDocuments.ResolveAppUse(own.Exposure, own.Descriptor, own.AppUse) is not null
-                                : own.RuntimeUse is not null
+                            ? (role == SunderPackageRoleMembership.App
+                                ? SunderRpcAuthoringDocuments.ResolveAppUse(own.Exposure, own.Descriptor, own.AppUse)
+                                : own.RuntimeUse)?.Actions.Contains("discover", StringComparer.Ordinal) == true
                             : importedServices.TryGetValue(service, out var grantedRoles) && grantedRoles.Contains(roleName);
-                        if (!allowed) Add("di-use-required", $"Catalog '{name}' requires reviewed {roleName} consumer use of its service contract; implementing a provider does not grant consumption.", at);
+                        if (!allowed) Add("di-use-required", $"Catalog '{name}' requires reviewed {roleName} 'discover' access to its service contract; implementing a provider does not grant consumption.", at);
                         else arguments.Add(new(parameter, requested, deferred));
                         continue;
                     }

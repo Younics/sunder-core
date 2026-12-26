@@ -42,13 +42,10 @@ public sealed partial class ImplementationFirstRpcBuildTests
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
               <ItemGroup>
-                <ProjectReference Include="{{SecurityElement.Escape(packageProject)}}" Targets="GetSunderPackageRoleReference"
-                                  ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false"
-                                  AdditionalProperties="SunderPackageReferenceRole=worker" Aliases="Worker" />
-                <ProjectReference Include="{{SecurityElement.Escape(packageProject)}}" Targets="GetSunderPackageRoleReference"
-                                  ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false"
-                                  AdditionalProperties="SunderPackageReferenceRole=app" Aliases="App" />
+                <SunderPackageReference Include="{{SecurityElement.Escape(packageProject)}}" Role="worker" Aliases="Worker" />
+                <SunderPackageReference Include="{{SecurityElement.Escape(packageProject)}}" Role="app" Aliases="App" />
               </ItemGroup>
+              <Import Project="{{SecurityElement.Escape(Path.Combine(FindRepositoryRoot(), "languages/csharp/dotnet/packages/Sunder.Package.Build/Sdk/TestReferences.targets"))}}" />
               <Target Name="RecordRoleReferences" AfterTargets="ResolveProjectReferences">
                 <WriteLinesToFile File="$(MSBuildProjectDirectory)/resolved.txt" Lines="@(Reference->WithMetadataValue('Targets', 'GetSunderPackageRoleReference')->'%(FullPath)|%(Aliases)')" Overwrite="true" />
                 <WriteLinesToFile File="$(MSBuildProjectDirectory)/project-references.txt" Lines="@(_ResolvedProjectReferencePaths)" Overwrite="true" />

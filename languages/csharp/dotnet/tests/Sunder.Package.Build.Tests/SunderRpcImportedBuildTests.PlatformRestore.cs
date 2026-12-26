@@ -53,7 +53,14 @@ public sealed partial class SunderRpcImportedBuildTests
             .RestoreAsync(LockPath, cache, [], platformCatalog: platform.Path));
         Assert.Contains("contract-cache.entry-missing", incomplete.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(cache)); Assert.Equal(before, File.ReadAllBytes(LockPath));
-        Assert.Equal(2, await new SunderRpcContractRestore(http).RestoreAsync(LockPath, cache, [archive], platformCatalog: platform.Path));
+        var absent = await Assert.ThrowsAsync<InvalidDataException>(() => new SunderRpcContractRestore(http).RestoreAsync(LockPath, cache, [archive]));
+        var identity = Assert.Single(SunderRpcPlatformCatalogCache.Requirements(SunderRpcAuthoringDocuments.ReadContractLock(LockPath))).ContentIdentity;
+        Assert.Contains(identity, absent.Message);
+        Assert.Contains("-p:SunderPlatformCatalogPath", absent.Message);
+        var inputs = Directory.CreateDirectory(Path.Combine(_root, "inputs")).FullName;
+        File.Copy(platform.Path, Path.Combine(inputs, identity + ".json"));
+        File.WriteAllText(Path.Combine(inputs, "sunder-platform-contracts.v1.json"), "{}");
+        Assert.Equal(2, await new SunderRpcContractRestore(http).RestoreAsync(LockPath, cache, [archive], platformCatalog: inputs));
         var selected = SunderRpcAuthoringDocuments.ReadContractLock(LockPath);
         Assert.Equal(2, SunderRpcContractCache.Resolve(selected, cache).EntriesByDescriptorSha256.Count);
         Assert.Single(SunderRpcPlatformCatalogCache.Resolve(selected, cache));

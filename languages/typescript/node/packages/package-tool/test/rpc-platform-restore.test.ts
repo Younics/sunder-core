@@ -212,7 +212,11 @@ test("metadata-only platform inventory verifies complete sidecar bytes without c
     const descriptor = Buffer.from(canonicalRpcDescriptorBytes(parseRpcContractDescriptor(await readFile(resolve(ROOT, "../../../conformance/valid/minimal.rpc.json")))));
     await publishContractCache(c.cache, new Map([[required.descriptorSha256, descriptor]]), selection.requirements);
     await publishFixtureModelProjections(c.cache,selection,new Map([[required.descriptorSha256,descriptor],...c.envelopeValue.contracts.map((entry:{descriptorSha256:string;canonicalDescriptor:string})=>[entry.descriptorSha256,Buffer.from(entry.canonicalDescriptor)] as const)]));
-    const count = await restoreContracts(c.root, { cacheRoot: c.cache, platformCatalog: c.path, fetchImplementation: async () => { assert.fail("Unexpected HTTP"); } });
+    await assert.rejects(readPlatformCatalogs(selection, c.cache), error => error instanceof Error
+      && error.message.includes(c.requirement.contentIdentity) && error.message.includes("--platform-catalog")
+      && error.message.includes([...selection.packageArtifacts.keys()][0]!));
+    await writeFile(join(c.root, `${c.requirement.contentIdentity}.json`), c.envelope);
+    const count = await restoreContracts(c.root, { cacheRoot: c.cache, platformCatalog: c.root, fetchImplementation: async () => { assert.fail("Unexpected HTTP"); } });
     assert.equal(count, 1); assert.deepEqual((await readdir(c.cache)).sort(), [".sunder-contract-cache", required.descriptorSha256 + ".json", required.descriptorSha256 + ".receipt.json",
       c.requirement.descriptorSha256+".json",c.requirement.descriptorSha256+".receipt.json","model-projections", "platform-catalogs"].sort());
     const imports=await preparePackageImports(selection,c.cache,"example.owner",[]);

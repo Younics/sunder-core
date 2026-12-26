@@ -44,7 +44,12 @@ public sealed partial class SunderPackageRoleProjectionTests
         var contract = analysis.Compilation.Contracts.Single(value => value.ContractKey == "embedding-provider");
         Assert.Empty(contract.Providers);
         var denied = SunderPackageCompositionPlannerTests.Analyze(source.Replace(", SunderRuntimeUse", "", StringComparison.Ordinal));
-        Assert.Contains(denied.RolePlan.Diagnostics, value => value.Id == "package-authoring.di-use-required");
+        Assert.Contains(denied.RolePlan.Diagnostics, value => value.Id == "package-authoring.missing-action" && value.Message.Contains("invoke"));
+        Assert.Contains(SunderPackageCompositionPlanner.Plan(denied).Diagnostics, value => value.Id == "package-authoring.di-use-required");
+        var invokeOnly = SunderPackageCompositionPlannerTests.Analyze(source.Replace("SunderRuntimeUse]",
+            "SunderRuntimeUse(Actions = [\"invoke\"])]", StringComparison.Ordinal));
+        Assert.Contains(invokeOnly.RolePlan.Diagnostics, value => value.Id == "package-authoring.di-use-required"
+            && value.Message.Contains("discover", StringComparison.Ordinal));
 
         var load = new AssemblyLoadContext("declaration-catalog", isCollectible: true);
         try

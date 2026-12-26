@@ -8,6 +8,57 @@ namespace Sunder.Sdk.PublicApi.Tests;
 public sealed partial class SunderServiceResourceTests
 {
     [Fact]
+    public async Task BoundedReadChecksMetadataBeforeConsumingTheStreamAndVerifiesTheEntirePayload()
+    {
+        await using var source = SunderContent.FromStream(new MemoryStream([1, 2]), length: 2);
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadAllBytesAsync(1).AsTask());
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadAllBytesAsync(2, requireSha256: true).AsTask());
+        Assert.Equal(new byte[] { 1, 2 }, await source.ReadAllBytesAsync(2));
+        await using var unknown = SunderContent.FromStream(new MemoryStream());
+        await Assert.ThrowsAsync<InvalidDataException>(() => unknown.ReadAllBytesAsync(100).AsTask());
+        await using var truncated = SunderContent.FromStream(new MemoryStream([1]), length: 2);
+        await Assert.ThrowsAsync<EndOfStreamException>(() => truncated.ReadAllBytesAsync(2).AsTask());
+        await using var trailing = SunderContent.FromStream(new MemoryStream([1]), length: 0);
+        await Assert.ThrowsAsync<InvalidDataException>(() => trailing.ReadAllBytesAsync(0).AsTask());
+        await using var empty = SunderContent.FromBytes(ReadOnlyMemory<byte>.Empty);
+        Assert.Empty(await empty.ReadAllBytesAsync(0, requireSha256: true));
+        await using var corrupt = new SunderContent("text/plain", "test", 1, empty.Sha256, null, false,
+            _ => ValueTask.FromResult<Stream>(new MemoryStream([1])));
+        await Assert.ThrowsAsync<InvalidDataException>(() => corrupt.ReadAllBytesAsync(1).AsTask());
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("read")]
+    [InlineData("acquisition-fault")]
+    [InlineData("cleanup-fault")]
+    public async Task BoundedReadTranslatesOnlyOwnedCancellationAndPropagatesFailures(string phase)
+    {
+        using var caller = new CancellationTokenSource();
+        var fault = new IOException(phase);
+        await using var content = new SunderContent("text/plain", "test", 1, null, null, false, token =>
+        {
+            if (phase == "open") { caller.Cancel(); token.ThrowIfCancellationRequested(); }
+            if (phase == "acquisition-fault") { caller.Cancel(); throw fault; }
+            return ValueTask.FromResult<Stream>(new CancellingRead(caller, phase == "cleanup-fault" ? fault : null));
+        });
+        var read = content.ReadAllBytesAsync(1, cancellationToken: caller.Token).AsTask();
+        if (phase.EndsWith("-fault", StringComparison.Ordinal))
+            Assert.Same(fault, await Assert.ThrowsAsync<IOException>(() => read));
+        else Assert.Equal(caller.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read)).CancellationToken);
+    }
+
+    private sealed class CancellingRead(CancellationTokenSource caller, Exception? fault) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            caller.Cancel();
+            return ValueTask.FromCanceled<int>(cancellationToken);
+        }
+        public override ValueTask DisposeAsync() => fault is null ? base.DisposeAsync() : ValueTask.FromException(fault);
+    }
+
+    [Fact]
     public async Task UntimedReceiverHasNoPrivateDeadlineTimerAndStillReleasesOnCancellation()
     {
         var clock = new Sunder.Core.TestSupport.ManualTimeProvider();

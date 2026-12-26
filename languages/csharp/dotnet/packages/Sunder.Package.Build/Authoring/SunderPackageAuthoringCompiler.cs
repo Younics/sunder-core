@@ -37,7 +37,7 @@ internal static class SunderPackageAuthoringCompiler
         var trees = compilation.SyntaxTrees.Where(tree => sourcePaths.Contains(tree.FilePath)).ToArray();
         var plan = SunderPackageRolePlanner.Plan(compilation, trees, verified.Contracts.SelectMany(contract => contract.SourceTypes).Select(value => value.SourceType),
             trustedImportedModelTypes: verified.TrustedImportedModelTypes);
-        return Complete(new(verified, plan, generated) { OrdinarySourcePaths = sourcePaths });
+        return Complete(new(verified, SunderPackageMethodAccess.Validate(verified, plan), generated) { OrdinarySourcePaths = sourcePaths });
     }
 
     internal static SunderPackageAuthoringAnalysis Complete(SunderPackageAuthoringAnalysis analysis)

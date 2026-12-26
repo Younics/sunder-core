@@ -2,6 +2,7 @@
   "name": "__SUNDER_NPM_PACKAGE_NAME_JSON__",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "imports": {
     "#sunder/api": {
       "types": "./.sunder/generated/rpc/api.d.ts",
@@ -27,7 +28,7 @@
     "@younics/sunder-sdk": ">=1.1.0 <2.0.0"
   },
   "devDependencies": {
-    "@younics/sunder-package-tool": ">=1.1.0 <2.0.0",
+    "@younics/sunder-package-tool": ">=1.4.0 <2.0.0",
     "@types/node": "24.19.5",
     "typescript": "7.1.2"
   },

@@ -297,7 +297,7 @@ and rejects operational outcomes from that Worker. This also protects old SDKs w
 new environment variable. Callback/auth contribution work shares the finite lane, never the
 observation lane, once both peers have opted in.
 
-An SDK-generated or authenticated Host `resource-exhausted`, `unavailable`, or `deadline-exceeded` failure escaping
+An SDK-generated or authenticated Host `resource-exhausted`, `unavailable` (except `rpc.provider.handler-fault`), or `deadline-exceeded` failure escaping
 a .NET or Node provider is normalized to a **provider-reported operational outcome**, not forwarded Host authority:
 `worker.error.error` has exactly `kind: "operational"`, `code`, and bounded `message`. `code` is exactly
 `resource-exhausted`, `unavailable`, or `deadline-exceeded`. Details, dispatch/retry claims, and other codes are
@@ -316,6 +316,10 @@ including local attempts to raise undeclared errors. Host discards the worker me
 diagnostic and returns `unavailable` / `rpc.provider.handler-fault` for that call. The usual dispatch and
 retry rules apply, including after a stream has emitted events. The exact endpoint, other calls, and package
 generation stay active. This works with existing V2 workers, with or without a preceding diagnostic.
+If the handler of a nested call fails and the exception escapes the enclosing handler, .NET and Node
+Workers from 1.4.0 report a fresh handler failure on the enclosing call. This keeps a failed handler
+distinct from a missing dependency. The Host assigns dispatch and retry metadata for each call separately;
+the nested message, details and retry metadata never pass through.
 
 Unknown provider faults, invalid output, undeclared domain errors on the wire, forged infrastructure
 errors, and protocol violations still fault the provider or process. Explicit generation faults, process

@@ -55,6 +55,8 @@ internal static class PackageManifestFixture
         string rid,
         MSBuildTaskItem? target = null)
     {
+        if (task.TargetAssemblyPath == ManifestAssemblyPath)
+            task.TargetAssemblyPath = Path.Combine(AppContext.BaseDirectory, "manifest-worker", CSharpWorkerModuleName());
         target ??= new MSBuildTaskItem("runtime/" + rid);
         target.SetMetadata("Role", SunderPackageFormat.RuntimeHostRole);
         target.SetMetadata("Rid", rid);

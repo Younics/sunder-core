@@ -2,6 +2,7 @@ import { authoringBindingModel } from "./generator";
 import { createHash } from "node:crypto";
 import type { LoadedContract } from "./model";
 import { contractSymbol, type PackageImportAnalysis } from "./rpc-package-imports";
+import { selectedContracts } from "./rpc-contract-lock";
 import { camel, pascal, importedProviderMethodNames, type SourceService } from "./service-source";
 import { coalesceRoleUses,roleUsesOuter } from "./rpc-owned-uses";
 
@@ -81,7 +82,8 @@ export function serviceApiSource(owner: string, contracts: readonly LoadedContra
   for (const selection of imports.lock.packageImports.values()) {
     const alias = pascal(selection.localName); if (aliases.has(alias) || aliases.has(alias + "Models")) throw new Error(`rpc-authoring.generated-name-collision: API token '${alias}' collides with a reserved/generated name.`); aliases.add(alias); aliases.add(alias + "Models");
     const artifact = imports.lock.packageArtifacts.get(selection.packageId)!;
-    const selected = contracts.filter(contract => contract.imported && artifact.contracts.get(contract.descriptor.contractId)?.authorityKind === "package");
+    const roots = new Set(selectedContracts(artifact, selection).map(contract => contract.contractId));
+    const selected = contracts.filter(contract => contract.imported && roots.has(contract.descriptor.contractId));
     factories.push(`function $create${alias}(context: ApiBindingContext) { return Object.freeze({${members(selected, selection.packageId, true, artifact.requestedVersionRange, artifact.includePrerelease, false, true)}}); }`);
     tokens.push(alias);
     serviceGroups.push(`${JSON.stringify(alias)}:Object.freeze({${members(selected,selection.packageId,true,artifact.requestedVersionRange,artifact.includePrerelease,true,true)}})`);

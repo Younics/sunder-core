@@ -18,9 +18,21 @@ signing keys or trust bundles. Local selections omit `registryOrigin` and never
 infer a default Registry. Explicit Development-Registry transport is described below.
 Present null or malformed origins remain invalid; absence alone denotes local selection.
 
+For local Core contracts use `SunderPlatformCatalogPath` or `--platform-catalog`.
+Supply the catalog file or a directory containing `<content-identity>.json` or
+`sunder-platform-contracts.v1.json`. A matching identity filename takes priority.
+An invalid pinned file stops restore. Supply the catalog again on another machine
+or when working with a fresh cache. Machine paths stay outside the tracked lock.
+
+Registry requests allow 15 seconds to connect and receive headers, 30 seconds
+without body progress, and a total body time of 60 seconds plus one second per
+256 KiB allowed for that response. The diagnostic identifies the failed phase.
+Archive transfers use bounded temporary files. After an interrupted download,
+repeat restore with the same lock.
+
 ## Ordinary .NET Development
 
-Use `<Project Sdk="Sunder.Package.Build/1.3.1">` (it includes `Microsoft.NET.Sdk`).
+Use `<Project Sdk="Sunder.Package.Build/1.4.0">` (it includes `Microsoft.NET.Sdk`).
 `dotnet restore`, Build's normal restore prepass and solution restore fill missing
 evidence for each canonical project's existing lock. Direct source-target imports
 use the same restore hook. A Build `PackageReference` alone cannot provide this
@@ -70,7 +82,15 @@ Online restore verifies the complete selected public inventory, exact descriptor
 metadata, package authority, canonical descriptor and ABI hashes, byte length and
 strong ETag. Metadata uses `application/json`; descriptors use
 `application/schema+json`. Redirects and changed response origins are rejected.
-Requests have bounded bodies and a 15-second request/body deadline. An edited
+Both tools allow 15 seconds for connection and headers and 30 seconds without
+body progress. The total body budget is 60 seconds plus one second per 256 KiB
+of declared length (or the bounded maximum for unknown lengths). Canonical
+archives stream to temporary files; only verified contents enter the cache.
+For offline inputs, `SunderPlatformCatalogPath` and `--platform-catalog` accept a
+file or a directory. When restoring an exact pin the tools first look for
+`<catalog-content-identity>.json`, then `sunder-platform-contracts.v1.json`.
+An invalid pinned file is an error. Initial platform selection uses the latter
+name. Supply the same directory during selection and cold restore. An edited
 lock invalidates a pending restore before cache publication.
 
 ## Development Localhost Registry

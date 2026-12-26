@@ -24,14 +24,22 @@ internal static class PackageContractValidator
             errors,
             validateDescriptorPayload,
             descriptors);
-        if (validateDescriptorPayload) ValidateModelProjection(manifest, physicalFiles, descriptors, errors);
+        if (validateDescriptorPayload)
+        {
+            ValidateModelProjection(manifest, physicalFiles, descriptors, errors);
+            var scoped = SunderPackageApiImportManifest.ScopedRoles(manifest);
+            foreach (var target in (manifest.Targets ?? []).Take(SunderPackageFormat.MaxTargets))
+                if (target?.Role is { } role && scoped.Contains(role)
+                    && target.RequiredHostCapabilities?.Contains(Sunder.Sdk.Compatibility.SunderSdkCapabilities.PackageApiSelectionV1, StringComparer.Ordinal) != true)
+                    errors.Add($"Scoped package API imports require package-api.selection.v1 on every {role} target.");
+        }
         var targetRoles = (manifest.Targets ?? [])
             .Take(SunderPackageFormat.MaxTargets)
             .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
             .Select(static target => target!.Role!)
             .ToHashSet(StringComparer.Ordinal);
         var packageApiUses = (manifest.PackageApiImports ?? []).Take(SunderPackageFormat.MaxContractUses)
-            .Where(static import => import is not null)
+            .Where(static import => import is { Selection: null })
             .SelectMany(static import => (import!.UseRefs ?? []).Take(SunderPackageFormat.MaxContractUses))
             .OfType<SunderPackageContractUseReferenceManifest>()
             .Select(static reference => RoleKey(reference.Role ?? string.Empty,
@@ -251,6 +259,9 @@ internal static class PackageContractValidator
             if (stream.ReadByte() != -1) throw new IOException("Model projection sidecar changed size during validation.");
             var projection = SunderRpcModelProjectionDocument.Parse(bytes);
             projection.Validate(manifest, descriptors);
+            var projections = projection.Contracts.ToDictionary(entry => entry.ContractId, entry => entry.ModelProjection, StringComparer.Ordinal);
+            foreach (var api in (manifest.PackageApiImports ?? []).Take(SunderPackageFormat.MaxContractUses))
+                if (api?.Selection == "contracts") api.ValidateClosure(projections);
             foreach (var use in (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses).OfType<SunderPackageContractUseManifest>().Where(use => use.ConsumerRequirements is not null))
             {
                 var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptors[use.ContractId!]);

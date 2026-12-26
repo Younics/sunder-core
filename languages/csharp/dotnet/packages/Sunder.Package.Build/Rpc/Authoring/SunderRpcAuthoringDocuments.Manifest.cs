@@ -38,16 +38,20 @@ internal static partial class SunderRpcAuthoringDocuments
             throw new InvalidDataException($"rpc-authoring.evidence-mismatch: {role} package API groups do not exactly project reviewed consumerRoles.");
         foreach (var (id, import) in expected)
         {
-            var selected = contractLock.PackageArtifacts[id].Contracts.Values.Where(contract => contract.AuthorityKind == "package")
+            var selected = import.Selected(contractLock.PackageArtifacts[id])
                 .Select(contract => (contract.ContractId, contract.ResolvedContractVersion)).OrderBy(contract => contract.ContractId, StringComparer.Ordinal).ToArray();
             var group = actual[id];
-            if (group.Presence != import.Presence || group.UseRefs is null || group.UseRefs.Any(reference => reference!.Role != role)
+            if (group.Presence != import.Presence || group.Selection != (import.SelectedContracts is null ? null : "contracts")
+                || group.UseRefs is null || group.UseRefs.Any(reference => reference!.Role != role)
                 || !selected.SequenceEqual(group.UseRefs.Select(reference => (reference!.ContractId!, reference.ContractVersion!)).OrderBy(reference => reference.Item1, StringComparer.Ordinal)))
                 throw new InvalidDataException($"rpc-authoring.evidence-mismatch: '{id}' {role} useRefs or presence differ from the reviewed lock.");
         }
         foreach (var use in (projection.UsesContracts ?? []).Where(use => projection.ContractBundles!.Any(bundle => bundle!.Source == "imported" && bundle.ContractId == use!.ContractId)))
         {
-            var consuming = expected.Values.Where(import => contractLock.PackageArtifacts[import.PackageId].Contracts.ContainsKey(use!.ContractId!)).ToArray();
+            var consuming = Consumers(contractLock, use!.ContractId!, role).ToArray();
+            foreach (var consumer in consuming)
+                if (consumer.SelectedContracts is { } scope && !(use.Actions ?? []).SequenceEqual(scope[use.ContractId!], StringComparer.Ordinal))
+                    throw new InvalidDataException($"rpc-authoring.evidence-mismatch: '{use.ContractId}' {role} actions differ from the reviewed lock.");
             var required = consuming.Length != 0 ? consuming.Any(import => import.RequiredContracts.Contains(use!.ContractId!, StringComparer.Ordinal))
                 : (roleUses ?? []).FirstOrDefault(intent => intent.Role == role && intent.ContractId == use!.ContractId)?.Policy.Required
                     ?? throw new InvalidDataException("rpc-authoring.evidence-mismatch: Imported use has no reviewed source or package API intent.");
@@ -119,12 +123,18 @@ internal static partial class SunderRpcAuthoringDocuments
             _ = RequirePackageId(artifact, "packageId", label);
             _ = ReceiptRecords(artifact, "authorityConstraints", ["authorityKind", "authorityId", "selectedAuthorityRelease", "selectedAuthorityContentIdentity"]).ToArray();
         }
-        foreach (var import in ReceiptRecords(root, "packageApiImports", ["packageId", "presence", "bundleRefs", "useRefs"]))
+        var scopedUses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var import in ReceiptRecords(root, "packageApiImports", ["packageId", "presence", "bundleRefs", "useRefs"], ["selection"]))
         {
             _ = RequirePackageId(import, "packageId", label);
             _ = RequireString(import, "presence", label);
             _ = ReceiptRecords(import, "bundleRefs", ["contractId", "contractVersion"]).ToArray();
-            _ = ReceiptRecords(import, "useRefs", ["role", "contractId", "contractVersion"]).ToArray();
+            var references = ReceiptRecords(import, "useRefs", ["role", "contractId", "contractVersion"]).ToArray();
+            if (import.TryGetProperty("selection", out _))
+            {
+                _ = RequireOneOf(import, "selection", label, "contracts");
+                foreach (var reference in references) scopedUses.Add(RequirePackageId(reference, "contractId", label));
+            }
         }
         foreach (var import in root.GetProperty("providerImports").EnumerateArray())
         {
@@ -254,6 +264,8 @@ internal static partial class SunderRpcAuthoringDocuments
                     || RequireBoolean(value, "required", label) != policy.Required)
                     throw new InvalidDataException("rpc-authoring.evidence-mismatch: Consumer use does not match its owned role policy.");
             }
+            if (!owned && policy is null && scopedUses.Contains(descriptor.ContractId))
+                policy = ValidateUsePolicy(descriptor, RequireBoolean(value, "required", label), actions.Select(action => action!).ToArray(), useRole);
             if (!actions.SequenceEqual(policy is not null ? policy.Actions : ReceiptActions(descriptor), StringComparer.Ordinal))
                 throw new InvalidDataException("rpc-authoring.evidence-mismatch: Receipt actions do not match its descriptor.");
             return record;
@@ -332,12 +344,10 @@ internal static partial class SunderRpcAuthoringDocuments
         foreach (var import in projected.PackageApiImports!.OfType<SunderPackageApiImportManifest>())
         {
             if (!inventories.TryGetValue(import.PackageId!, out var inventory)
-                || import.BundleRefs is null
-                || !inventory.Contracts.Values.Where(static contract => contract.AuthorityKind == "package")
-                    .Select(static contract => (ContractId: (string?)contract.ContractId, ContractVersion: (string?)contract.ResolvedContractVersion))
-                    .OrderBy(static contract => contract.ContractId, StringComparer.Ordinal)
-                    .SequenceEqual(import.BundleRefs.Select(reference => (reference?.ContractId, reference?.ContractVersion))))
+                || !import.MatchesInventory(inventory.Contracts.Values.Where(static contract => contract.AuthorityKind == "package")
+                    .Select(static contract => (contract.ContractId, contract.ResolvedContractVersion))))
                 throw new InvalidDataException("rpc-authoring.evidence-mismatch: Package API references must exactly cover their selected artifact inventory.");
+            import.ValidateClosure(modelProjections);
         }
         foreach (var import in projected.ProviderImports!.OfType<SunderPackageProviderImportManifest>())
         {

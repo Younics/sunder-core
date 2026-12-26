@@ -57,13 +57,10 @@ internal static partial class SunderRpcAuthoringDocuments
             foreach (var (key, descriptor) in contracts)
             {
                 uses.TryGetValue(descriptor.ContractId, out var use);
-                var methods = descriptor.Services.SelectMany(service => service.Methods).Where(method => provides.Contains(descriptor.ContractId)
-                    || method.Kind == SunderRpcMethodKind.Unary && use?.Actions?.Contains("invoke", StringComparer.Ordinal) == true
-                    || method.Kind == SunderRpcMethodKind.ServerStream && use?.Actions?.Contains("subscribe", StringComparer.Ordinal) == true).ToArray();
                 // Complete inventory is still validated above. Only execution
                 // permitted/provided in this role makes a value graph reachable;
                 // discover-only use never admits a method's request/result values.
-                foreach (var reference in ReachableServiceReferences(descriptor, projections[key], methods))
+                foreach (var reference in ReachableServiceReferences(descriptor, projections[key], provides.Contains(descriptor.ContractId), use?.Actions))
                     if (!uses.TryGetValue(reference.ContractId, out var targetUse)
                         || targetUse.Actions?.Contains("discover", StringComparer.Ordinal) != true)
                         throw MissingServiceReferenceUse(role!, reference.ContractId, descriptor.ContractId);
@@ -74,40 +71,59 @@ internal static partial class SunderRpcAuthoringDocuments
     // Selection must reach the same role denial before committing a new sidecar
     // pin, rather than accepting the lock and failing later during receipt emit.
     // These contracts have already passed the complete pinned projection proof.
-    internal static void ValidateImportedProviderReferenceUses(SunderRpcContractLock contractLock, SunderRpcCSharpCompilationResult compilation)
+    internal static void ValidateInitialConsumerReferences(SunderRpcContractLock contractLock, SunderRpcCSharpImportPrepassResult imports)
     {
-        var discover = contractLock.PackageImports.Values.Where(import => import.ConsumerRoles.Contains("runtime", StringComparer.Ordinal))
-            .SelectMany(import => contractLock.PackageArtifacts[import.PackageId].Contracts.Values.Where(contract => contract.AuthorityKind == "package"))
-            .Select(contract => contract.ContractId).ToHashSet(StringComparer.Ordinal);
-        foreach (var use in compilation.ImportedUses)
+        if (!contractLock.PackageImports.Values.Any(import => import.SelectedContracts is not null)) return;
+        var selection = new SunderRpcCSharpCompilationResult([], []) { ImportedPackageApis = imports.PackageApis };
+        foreach (var role in imports.PackageApis.SelectMany(api => api.ConsumerRoles).Distinct(StringComparer.Ordinal))
+            ValidateImportedProviderReferenceUses(contractLock, selection, role);
+    }
+
+    internal static void ValidateImportedProviderReferenceUses(SunderRpcContractLock contractLock, SunderRpcCSharpCompilationResult compilation,
+        string role = "runtime")
+    {
+        var grants = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var contracts = new Dictionary<string, SunderRpcCSharpImportedContract>(StringComparer.Ordinal);
+        foreach (var api in compilation.ImportedPackageApis.Where(api => api.ConsumerRoles.Contains(role, StringComparer.Ordinal)))
+            foreach (var contract in api.Contracts)
+            {
+                contracts[contract.ContractKey] = contract;
+                grants[contract.ContractKey] = ConsumerActions(contractLock, contract.Descriptor, role);
+            }
+        foreach (var use in role == "runtime" ? compilation.ImportedUses : [])
         {
-            var consuming = contractLock.PackageImports.Values.Where(import => import.ConsumerRoles.Contains("runtime", StringComparer.Ordinal)
-                && contractLock.PackageArtifacts[import.PackageId].Contracts.ContainsKey(use.Contract.ContractKey)).ToArray();
+            var consuming = Consumers(contractLock, use.Contract.ContractKey, "runtime").ToArray();
             if (consuming.Length != 0 && (use.Policy.Required != consuming.Any(import => import.RequiredContracts.Contains(use.Contract.ContractKey, StringComparer.Ordinal))
-                    || !use.Policy.Actions.SequenceEqual(ReceiptActions(use.Contract.Descriptor), StringComparer.Ordinal)))
+                    || !use.Policy.Actions.SequenceEqual(ConsumerActions(contractLock, use.Contract.Descriptor, "runtime"), StringComparer.Ordinal)))
                 throw new InvalidDataException("rpc-authoring.runtime-use-invalid: Typed use conflicts with the existing package API consumer policy; review one consistent intent.");
-            if (use.Policy.Actions.Contains("discover", StringComparer.Ordinal)) discover.Add(use.Contract.ContractKey);
+            grants[use.Contract.ContractKey] = use.Policy.Actions;
+            contracts[use.Contract.ContractKey] = use.Contract;
         }
-        foreach (var contract in compilation.ImportedProviders.Select(provider => provider.Surface.Contract).DistinctBy(contract => contract.ContractKey))
-            foreach (var reference in ReachableServiceReferences(contract.Descriptor, contract.ModelProjection,
-                          contract.Descriptor.Services.SelectMany(service => service.Methods).ToArray()))
-                if (!discover.Contains(reference.ContractId))
-                    throw MissingServiceReferenceUse("runtime", reference.ContractId, contract.Descriptor.ContractId);
-        foreach (var use in compilation.ImportedUses)
-            foreach (var reference in ReachableServiceReferences(use.Contract.Descriptor, use.Contract.ModelProjection,
-                         use.Contract.Descriptor.Services.SelectMany(service => service.Methods).Where(method =>
-                             method.Kind == SunderRpcMethodKind.Unary && use.Policy.Actions.Contains("invoke", StringComparer.Ordinal)
-                             || method.Kind == SunderRpcMethodKind.ServerStream && use.Policy.Actions.Contains("subscribe", StringComparer.Ordinal)).ToArray()))
-                if (!discover.Contains(reference.ContractId))
-                    throw MissingServiceReferenceUse("runtime", reference.ContractId, use.Contract.ContractKey);
+        var providers = new HashSet<string>(StringComparer.Ordinal);
+        if (role == "runtime")
+            foreach (var provider in compilation.ImportedProviders)
+            {
+                var contract = provider.Surface.Contract;
+                providers.Add(contract.ContractKey);
+                contracts[contract.ContractKey] = contract;
+            }
+        foreach (var (id, contract) in contracts)
+        {
+            foreach (var reference in ReachableServiceReferences(contract.Descriptor, contract.ModelProjection, providers.Contains(id), grants.GetValueOrDefault(id)))
+                if (grants.GetValueOrDefault(reference.ContractId)?.Contains("discover", StringComparer.Ordinal) != true)
+                    throw MissingServiceReferenceUse(role, reference.ContractId, id);
+        }
     }
 
     private static InvalidDataException MissingServiceReferenceUse(string role, string targetId, string sourceId)
         => new($"rpc-authoring.service-reference-use-missing: Role '{role}' has no reviewed discover use of '{targetId}' referenced by reachable contract '{sourceId}'; a projected service reference cannot widen grants.");
 
     private static IEnumerable<SunderRpcServiceReferenceProjection> ReachableServiceReferences(SunderRpcContractDescriptor descriptor,
-        SunderRpcModelProjection projection, IReadOnlyList<SunderRpcMethodDescriptor> methods)
+        SunderRpcModelProjection projection, bool provided, IReadOnlyList<string?>? actions)
     {
+        var methods = descriptor.Services.SelectMany(service => service.Methods).Where(method => provided
+            || method.Kind == SunderRpcMethodKind.Unary && actions?.Contains("invoke", StringComparer.Ordinal) == true
+            || method.Kind == SunderRpcMethodKind.ServerStream && actions?.Contains("subscribe", StringComparer.Ordinal) == true).ToArray();
         var pending = new Queue<string>(methods.SelectMany(method => new[] { method.RequestSchemaReference, method.OutputSchemaReference })
             .Concat(methods.SelectMany(method => method.Errors).Distinct(StringComparer.Ordinal)
                 .Select(code => descriptor.Errors[code].DetailsSchema).OfType<string>()));

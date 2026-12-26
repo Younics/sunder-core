@@ -360,8 +360,10 @@ internal sealed partial class SunderWorkerRuntime
             code = "unavailable";
             message = "A required service is no longer available.";
         }
+        // A failed nested handler also has kind Unavailable. Keep it on the
+        // handler-fault path so a caller cannot mistake it for a missing service.
         else if (_environment.OperationalOutcomesV1
-                 && exception is SunderRpcException { IsHostAuthenticated: true } operational
+                 && exception is SunderRpcException { IsHostAuthenticated: true, IsHandlerFailure: false } operational
                  && operational.Error.Kind is SunderRpcErrorKind.ResourceExhausted
                      or SunderRpcErrorKind.Unavailable or SunderRpcErrorKind.DeadlineExceeded)
         {

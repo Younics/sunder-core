@@ -21,7 +21,7 @@ public sealed class ImportSunderContractPublicationTask : Microsoft.Build.Utilit
             if (BuildEngine is IBuildEngine6 engine && new[] { "SunderContractKey", "SunderContractCurrentVersion", "SunderContractNextVersion",
                     "SunderAcknowledgeBreakingChange", "SunderPackageCandidatePath", "SunderPlatformCatalogPath" }.Any(engine.GetGlobalProperties().ContainsKey))
                 throw new InvalidDataException("Publication import accepts exact retained-package evidence, not contract/version selection, acceptance or restore inputs.");
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = SunderRpcContractRestore.CreateClient();
             var changed = new SunderRpcPublicationImport(http, AllowDevelopmentRegistryOrigin).ImportAsync(ProjectDirectory, OwnedContractsPath, PackagePath, RegistryOrigin, _cancellation.Token).GetAwaiter().GetResult();
             Log.LogMessage(MessageImportance.High, changed ? "Imported exact Registry publication evidence into the owned baseline." : "Exact publication evidence is already retained; no files changed.");
             return true;

@@ -66,6 +66,36 @@ async function setup(language:"ts"|"js"){
 }
 const discover=`,runtimeUses:[{service:${targetToken},actions:["discover"]}]`;
 
+test("scoped consumer metadata follows references without granting calls or leaking a Runtime provider into App", async () => {
+  const c = await setup("ts");
+  try {
+    await c.write(discover);
+    const path = join(c.consumer, "sunder-contracts.lock.json");
+    const candidate = join(c.root, "candidate.sunderpkg");
+    const command = (operation: "add" | "update", services: string) => packageApiCommand(c.consumer, {
+      operation, packageId: c.project.config.id, candidate, cacheRoot: c.cache, consumerRoles: ["app"], services,
+    });
+    await assert.rejects(command("add", "example.typed.holder:invoke"), /service-reference-use-missing.*app.*example\.typed\.target/);
+    assert.deepEqual(await readFile(path), c.modern);
+    await command("add", "example.typed.holder:discover");
+    const loaded = await c.load();
+    const receipt = (prefix: string) => JSON.parse(loaded.ownedRpc!.files.get(`${prefix}authoring-receipt.v1.json`)!);
+    const app = receipt("app-"), worker = receipt("");
+    assert.deepEqual(app.providerImports, []);
+    assert.equal(worker.providerImports.length, 1);
+    assert.deepEqual(worker.packageApiImports, []);
+    const group = app.packageApiImports[0];
+    assert.equal(group.selection, "contracts");
+    assert.deepEqual(group.bundleRefs.map((ref: {contractId: string}) => ref.contractId),
+      ["example.typed.holder", "example.typed.leaf", "example.typed.target"]);
+    assert.deepEqual(group.useRefs, [{role: "app", contractId: "example.typed.holder", contractVersion: "1.0.0"}]);
+    assert.equal(app.packageArtifactImports[0].publicContractCount, 4);
+    await command("update", "example.typed.holder:invoke|example.typed.target:discover");
+    const approved = await c.load();
+    assert.deepEqual(approved.config.usesContracts!.filter(use => use.role === "app").map(use => use.actions), [["invoke"], ["discover"]]);
+  } finally { await c.dispose(); }
+});
+
 for(const language of ["ts","js"] as const)test(`${language} provider-only Update requires explicit typed discovery, retains pinned recursive metadata and no App/package API grant`,async()=>{
   const c=await setup(language);try{
     await assert.rejects(c.update(),/service-reference-use-missing/);assert.deepEqual(await readFile(join(c.consumer,"sunder-contracts.lock.json")),c.modern);

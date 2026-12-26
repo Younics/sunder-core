@@ -21,19 +21,22 @@ export interface PackageApiRequest extends RegistryOriginOptions {
   readonly registryOrigin?: string; readonly presence?: "required" | "optional"; readonly localName?: string; readonly candidate?: string; readonly platformCatalog?: string;
   readonly cacheRoot?: string; readonly fetchImplementation?: typeof fetch; readonly signal?: AbortSignal;
   readonly consumerRoles?: readonly ConsumerRole[];
+  readonly services?: string;
+  readonly preview?: boolean;
 }
-type Draft = { lockVersion: number; packageArtifacts: Record<string, OuterObject>; packageImports: Record<string, { localName: string; presence: string; requiredContracts: string[]; consumerRoles: readonly ConsumerRole[] }>;
+type Draft = { lockVersion: number; packageArtifacts: Record<string, OuterObject>; packageImports: Record<string, { localName: string; presence: string; requiredContracts: string[]; consumerRoles: readonly ConsumerRole[]; selectedContracts?: OuterObject }>;
   providerImports: Record<string, { packageId: string; contractId: string; presence?: "required" | "optional" }>; platformImports: Record<string, OuterObject> };
-export interface PackageApiResult { readonly changed: boolean; readonly lock: ContractLock }
+export interface PackageApiResult { readonly changed: boolean; readonly lock: ContractLock; readonly previous?: ContractLock }
 export async function packageApiCommand(project: string, request: PackageApiRequest): Promise<PackageApiResult> {
   try { return await execute(project, request); }
   catch (error) {
-    if (error instanceof Error && /^(?:rpc-authoring|package-api|contract-cache|platform-api)\.[a-z-]+:/u.test(error.message)) throw error;
+    if (error instanceof Error && /^(?:rpc-authoring|package-authoring|package-api|contract-cache|platform-api)\.[a-z-]+:/u.test(error.message)) throw error;
     throw new Error("package-api.public-inventory-invalid: Package API operation could not validate its bounded inputs; the prior lock was retained.", { cause: error });
   }
 }
 async function execute(project: string, request: PackageApiRequest): Promise<PackageApiResult> {
   validateRequest(request); project = await cachePath(project);
+  const services = parseServices(request.services);
   const path = join(project, "sunder-contracts.lock.json"); const cache = request.cacheRoot ?? DEFAULT_CONTRACT_CACHE;
   const original = await contractCacheFiles.read(path, 33_554_432);
   const before = parseContractLock(original, request.allowDevelopmentRegistryOrigin);
@@ -93,10 +96,14 @@ async function execute(project: string, request: PackageApiRequest): Promise<Pac
     if (request.operation === "add") {
       const current = before.packageImports.get(id); const localName = request.localName ?? current?.localName ?? id.split(".").at(-1)!; const presence = request.presence ?? "required";
       if (current) {
-        if (current.localName !== localName || current.presence !== presence || request.consumerRoles !== undefined && JSON.stringify(current.consumerRoles) !== JSON.stringify(request.consumerRoles)) contractError("package-api.local-name-collision", "Existing consumer intent differs; use targeted update for presence/role changes.");
+        if (current.localName !== localName || current.presence !== presence
+          || request.services !== undefined && JSON.stringify(draft.packageImports[id]!.selectedContracts) !== JSON.stringify(services)
+          || request.consumerRoles !== undefined && JSON.stringify(current.consumerRoles) !== JSON.stringify(request.consumerRoles))
+          contractError("package-api.local-name-collision", "Existing consumer intent differs; use targeted update to review changes.");
         await verify(); return { changed: false, lock: before };
       }
-      draft.packageImports[id] = { localName, presence, requiredContracts: [], consumerRoles: request.consumerRoles ?? ["app", "runtime"] };
+      draft.packageImports[id] = { localName, presence, requiredContracts: [], consumerRoles: request.consumerRoles ?? ["app", "runtime"],
+        ...(services ? {selectedContracts: services} : {}) };
     } else {
       if (!isPublic((draft.packageArtifacts[id]!.contracts as OuterObject)[request.contractId!]))
         contractError("package-api.provider-contract-not-public", "Provider intent must select a public package-authority contract.");
@@ -131,6 +138,11 @@ async function execute(project: string, request: PackageApiRequest): Promise<Pac
       draft.packageArtifacts[id] = next;
       if (request.presence !== undefined) draft.packageImports[id]!.presence = request.presence;
       if (request.consumerRoles !== undefined) { if (!draft.packageImports[id]) missing(); draft.packageImports[id]!.consumerRoles = request.consumerRoles; }
+      if (request.services !== undefined) {
+        const consumer = draft.packageImports[id]; if (!consumer) missing();
+        const {localName, presence, requiredContracts, consumerRoles} = consumer;
+        draft.packageImports[id] = {localName, presence, requiredContracts, consumerRoles, ...(services ? {selectedContracts: services} : {})};
+      }
     }
     if (request.packageId === undefined) for (const [key, value] of before.platformImports)
       draft.platformImports[key] = await selectPlatformContract(value.contractId as string, value.registryOrigin as string | undefined, request.fetchImplementation, request.signal, request.allowDevelopmentRegistryOrigin, request.platformCatalog, value.authorityReleaseRange as string);
@@ -158,7 +170,7 @@ async function execute(project: string, request: PackageApiRequest): Promise<Pac
   const proposal = outerBytes({ lockVersion: 1, packageArtifacts: map(draft.packageArtifacts), packageImports: map(draft.packageImports), providerImports: map(draft.providerImports), platformImports: map(draft.platformImports) });
   const after = parseContractLock(proposal, request.allowDevelopmentRegistryOrigin); const changed = !proposal.equals(original);
   for (const artifact of after.packageArtifacts.values()) for (const contract of artifact.contracts.values())
-    if (after.requirements.has(contract.descriptorSha256) && contract.authorityKind === "package" && !after.packageArtifacts.has(contract.authorityId))
+    if (contract.authorityKind === "package" && !after.packageArtifacts.has(contract.authorityId))
       contractError("package-api.authority-release-conflict", "An ultimate package authority still needs an explicitly reviewed selection; retain its consumer or provider intent.");
   if (!changed && !hydrate) { await verify(); return { changed: false, lock: before }; }
   let verifySource: (() => Promise<void>) | undefined;
@@ -194,8 +206,9 @@ async function execute(project: string, request: PackageApiRequest): Promise<Pac
       try { await file.writeFile(proposal); await file.sync(); } finally { await file.close(); }
       if (!(await contractCacheFiles.read(stage, 33_554_432)).equals(proposal)) contractError("rpc-authoring.evidence-mismatch", "Staged lock changed before selection commit.");
       await verifySource?.(); await verify(); for (const candidate of candidates.values()) await candidate.revalidate();
-      request.signal?.throwIfAborted(); await cachePath(path); await rename(stage, path); created = false;
-      return { changed: true, lock: after };
+      request.signal?.throwIfAborted(); await cachePath(path);
+      if (!request.preview) { await rename(stage, path); created = false; }
+      return { changed: true, lock: after, previous: before };
     } finally {
       if (created) try { if ((await contractCacheFiles.read(stage, 33_554_432)).equals(proposal)) await unlink(stage); } catch { /* Preserve an unproven source-tree stage. */ }
     }
@@ -209,8 +222,23 @@ function clone(value: Outer): Outer {
   return value;
 }
 function missing(): never { return contractError("package-api.import-not-found", "The exact requested import or target does not exist."); }
+function parseServices(value: string | undefined): OuterObject | undefined {
+  if (value === undefined || value === "all") return undefined;
+  const entries = new Map<string, string[]>();
+  for (const item of value.split("|", 129)) {
+    const [id, actions, extra] = item.split(":");
+    if (!id || !isPackageId(id) || !actions || extra !== undefined || entries.has(id) || entries.size === 128)
+      contractError("package-api.selection-invalid", "Select distinct services as contract.id:discover+invoke|other.id:discover or use all.");
+    entries.set(id, actions.split("+", 4));
+  }
+  return ordered([...entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+}
 function validateRequest(value: PackageApiRequest): void {
-  if (Object.keys(value).some(key => !["operation", "packageId", "contractId", "versionRange", "includePrerelease", "registryOrigin", "presence", "localName", "candidate", "platformCatalog", "cacheRoot", "fetchImplementation", "signal", "allowDevelopmentRegistryOrigin", "consumerRoles"].includes(key))) missing();
+  if (Object.keys(value).some(key => !["operation", "packageId", "contractId", "versionRange", "includePrerelease", "registryOrigin", "presence", "localName", "candidate", "platformCatalog", "cacheRoot", "fetchImplementation", "signal", "allowDevelopmentRegistryOrigin", "consumerRoles", "services", "preview"].includes(key))) missing();
+  if (value.preview !== undefined && typeof value.preview !== "boolean") missing();
+  if (value.services !== undefined && (typeof value.services !== "string" || !value.packageId || !["add", "update"].includes(value.operation)
+    || value.operation === "add" && value.services !== "all" && !value.consumerRoles))
+    contractError("package-api.selection-invalid", "Select services on a targeted add with explicit consumer roles, or on a targeted update.");
   if (value.consumerRoles !== undefined) {
     consumerRoles(value.consumerRoles, value.packageId);
     if (!["add", "update"].includes(value.operation) || value.packageId === undefined) missing();

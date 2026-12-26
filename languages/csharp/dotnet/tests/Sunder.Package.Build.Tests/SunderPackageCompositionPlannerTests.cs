@@ -62,7 +62,17 @@ public sealed class SunderPackageCompositionPlannerTests
     {
         var analysis = Analyze(Service.Replace("CounterService()", "CounterService(" + parameters + ")", StringComparison.Ordinal) + helpers);
         Assert.False(analysis.Success);
-        var error = Assert.Single(analysis.RolePlan.Diagnostics, value => value.Id == "package-authoring." + diagnostic);
+        var diagnostics = analysis.RolePlan.Diagnostics;
+        if (parameters.StartsWith("Sunder.Sdk.", StringComparison.Ordinal))
+        {
+            var capability = Assert.Single(diagnostics);
+            Assert.Equal("package-authoring.unsupported-capability", capability.Id);
+            Assert.Equal("composition.cs", capability.Path);
+            Assert.Contains("Worker", capability.Message);
+            // Verify resolution independently even when the role check failed first.
+            diagnostics = SunderPackageCompositionPlanner.Plan(analysis).Diagnostics;
+        }
+        var error = Assert.Single(diagnostics, value => value.Id == "package-authoring." + diagnostic);
         Assert.Equal("composition.cs", error.Path); Assert.True(error.Line > 0); Assert.True(error.Column > 0);
     }
 

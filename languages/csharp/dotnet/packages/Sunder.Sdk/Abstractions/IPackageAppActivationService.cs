@@ -3,7 +3,7 @@ using Sunder.Sdk.Compatibility;
 namespace Sunder.Sdk.Abstractions;
 
 /// <summary>An App-activation-owned service which starts independently of opening a package view.</summary>
-/// <remarks>Start must return promptly. Own and drain asynchronous work through IAsyncDisposable; the supplied token stops admission immediately when this exact App activation is revoked. Constructors and candidate contribution registration must remain effect-free.</remarks>
+/// <remarks>Start must return promptly. Own and drain asynchronous work through IAsyncDisposable. Stop observing when the supplied token signals App shutdown or revocation of this exact activation. A replacement Runtime session leaves this token active. Constructors and candidate contribution registration must remain effect-free.</remarks>
 [SunderSdkCapability(SunderSdkCapabilities.AppActivationServicesV1)]
 public interface IPackageAppActivationService
 {

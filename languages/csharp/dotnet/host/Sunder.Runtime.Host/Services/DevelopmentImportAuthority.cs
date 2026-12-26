@@ -114,9 +114,9 @@ internal sealed class DevelopmentImportAuthorityStore(RuntimePackagePaths paths)
         foreach (var api in (manifest.PackageApiImports ?? []).OfType<SunderPackageApiImportManifest>())
         {
             var inventory = evidence.Inventories.Single(value => value.Artifact.Inventory.PackageId == api.PackageId).Artifact.Inventory;
-            var expected = inventory.Contracts.Where(value => value.AuthorityKind == "package").Select(value => value.ContractId + "\0" + value.ContractVersion).Order(StringComparer.Ordinal);
-            if (!expected.SequenceEqual((api.BundleRefs ?? []).Select(value => value!.ContractId + "\0" + value.ContractVersion).Order(StringComparer.Ordinal), StringComparer.Ordinal))
-                throw Invalid("A development package API must cover the complete public package-authority inventory.");
+            if (!api.MatchesInventory(inventory.Contracts.Where(value => value.AuthorityKind == "package")
+                    .Select(value => (value.ContractId, value.ContractVersion))))
+                throw Invalid("Development package API references differ from the complete public package-authority inventory or the selected tuples.");
             foreach (var reference in api.BundleRefs ?? []) VerifyBundle(api.PackageId!, reference!);
         }
         foreach (var provider in (manifest.ProviderImports ?? []).OfType<SunderPackageProviderImportManifest>()) VerifyBundle(provider.PackageId!, provider.BundleRef!);

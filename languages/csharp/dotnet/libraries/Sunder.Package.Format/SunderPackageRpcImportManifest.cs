@@ -42,6 +42,52 @@ public sealed class SunderPackageApiImportManifest
 
     [JsonPropertyName("useRefs")]
     public IReadOnlyList<SunderPackageContractUseReferenceManifest?>? UseRefs { get; init; }
+
+    /// <summary>Absent for complete API imports. "contracts" selects explicit roots and their reference metadata.</summary>
+    [JsonPropertyName("selection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Selection { get; init; }
+
+    /// <summary>Checks exact membership against an independently authenticated package-authority inventory.</summary>
+    internal bool MatchesInventory(IEnumerable<(string Id, string Version)> packageContracts)
+    {
+        if (BundleRefs is not { Count: > 0 } || Selection is not (null or "contracts")) return false;
+        var remaining = packageContracts.ToHashSet();
+        foreach (var reference in BundleRefs)
+            if (reference?.ContractId is not { } id || reference.ContractVersion is not { } version || !remaining.Remove((id, version)))
+                return false;
+        return Selection == "contracts" || remaining.Count == 0;
+    }
+
+    internal static IReadOnlySet<string> ScopedRoles(SunderPackageManifest manifest) =>
+        (manifest.PackageApiImports ?? []).Take(SunderPackageFormat.MaxContractUses)
+            .Where(import => import?.Selection == "contracts")
+            .SelectMany(import => (import!.UseRefs ?? []).Take(SunderPackageFormat.MaxContractUses))
+            .Select(reference => reference?.Role).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    internal static IEnumerable<string> ReferenceClosure(IEnumerable<string> roots, IReadOnlyDictionary<string, SunderRpcModelProjection> projections)
+    {
+        var visited = new SortedSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<string>(roots);
+        while (pending.TryDequeue(out var id))
+        {
+            if (!visited.Add(id)) continue;
+            if (!projections.TryGetValue(id, out var projection))
+                throw new InvalidDataException($"rpc-authoring.evidence-mismatch: Missing projection for '{id}'.");
+            foreach (var reference in projection.ServiceReferences.Values) pending.Enqueue(reference.ContractId);
+        }
+        return visited;
+    }
+
+    internal void ValidateClosure(IReadOnlyDictionary<string, SunderRpcModelProjection> projections)
+    {
+        if (UseRefs is not { Count: > 0 and <= SunderPackageFormat.MaxContractUses }
+            || BundleRefs is not { Count: > 0 and <= SunderPackageFormat.MaxContractUses }
+            || UseRefs.Any(reference => reference?.ContractId is null)
+            || !ReferenceClosure(UseRefs.Select(reference => reference!.ContractId!), projections)
+                .SequenceEqual(BundleRefs.Select(reference => reference?.ContractId), StringComparer.Ordinal))
+            throw new InvalidDataException("rpc-authoring.evidence-mismatch: Package API bundles must exactly cover the selected reference closure.");
+    }
 }
 
 public sealed class SunderPackageProviderImportManifest

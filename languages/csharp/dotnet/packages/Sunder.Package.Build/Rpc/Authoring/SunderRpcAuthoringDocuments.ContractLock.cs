@@ -38,7 +38,13 @@ internal sealed record SunderRpcLockedPackageImport(
     string LocalName,
     string Presence,
     IReadOnlyList<string> RequiredContracts,
-    IReadOnlyList<string> ConsumerRoles);
+    IReadOnlyList<string> ConsumerRoles,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? SelectedContracts = null)
+{
+    internal IEnumerable<SunderRpcLockedArtifactContract> Selected(SunderRpcLockedPackageArtifact artifact)
+        => artifact.Contracts.Values.Where(contract => contract.AuthorityKind == "package"
+            && (SelectedContracts is null || SelectedContracts.ContainsKey(contract.ContractId)));
+}
 
 internal sealed record SunderRpcLockedProviderImport(
     string Key,
@@ -318,9 +324,9 @@ internal static partial class SunderRpcAuthoringDocuments
             RequireObject(
                 property.Value,
                 label,
+                ["localName", "presence", "requiredContracts", "consumerRoles", "selectedContracts"],
                 ["localName", "presence", "requiredContracts", "consumerRoles"],
-                ["localName", "presence", "requiredContracts", "consumerRoles"],
-                []);
+                ["selectedContracts"]);
             var localName = RequireLocalName(property.Value, "localName", label);
             var presence = RequireOneOf(property.Value, "presence", label, "required", "optional");
             var requiredValues = RequireProperty(property.Value, "requiredContracts", JsonValueKind.Array, label)
@@ -349,7 +355,23 @@ internal static partial class SunderRpcAuthoringDocuments
                 requiredContracts.Add(contractId);
                 previous = contractId;
             }
-            result.Add(packageId, new(packageId, localName, presence, requiredContracts, consumerRoles));
+            Dictionary<string, IReadOnlyList<string>>? selected = null;
+            if (property.Value.TryGetProperty("selectedContracts", out _))
+            {
+                selected = new(StringComparer.Ordinal);
+                var contracts = RequireProperty(property.Value, "selectedContracts", JsonValueKind.Object, label);
+                foreach (var item in ReadOrderedLockMap(contracts, label + " selectedContracts", requireNonempty: true))
+                {
+                    RequireCanonicalPackageId(item.Name, label + " selected contract");
+                    if (item.Value.ValueKind != JsonValueKind.Array || item.Value.GetArrayLength() is < 1 or > 3)
+                        throw ContractLockError("package-api.actions-invalid", $"Select actions for '{item.Name}'.");
+                    var actions = item.Value.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String ? value.GetString()! : "").ToArray();
+                    if (!actions.SequenceEqual(new[] { "discover", "invoke", "subscribe" }.Where(action => actions.Contains(action, StringComparer.Ordinal))))
+                        throw ContractLockError("package-api.actions-invalid", $"'{item.Name}' actions must be a distinct, ordered subset of discover, invoke, subscribe.");
+                    selected.Add(item.Name, actions);
+                }
+            }
+            result.Add(packageId, new(packageId, localName, presence, requiredContracts, consumerRoles, selected));
         }
         return result;
     }
@@ -542,9 +564,9 @@ internal static partial class SunderRpcAuthoringDocuments
                     $"Package import '{import.PackageId}' has no selected package artifact.");
             }
             referencedArtifacts.Add(import.PackageId);
-            var packageContracts = artifact.Contracts.Values
-                .Where(static contract => string.Equals(contract.AuthorityKind, "package", StringComparison.Ordinal))
-                .ToArray();
+            var packageContracts = import.Selected(artifact).ToArray();
+            if (import.SelectedContracts is { } selection && selection.Count != packageContracts.Length)
+                throw ContractLockError("package-api.selection-invalid", $"'{import.PackageId}' must expose every selected contract under package authority. Review the service selection.");
             if (packageContracts.Length == 0)
             {
                 throw ContractLockError(

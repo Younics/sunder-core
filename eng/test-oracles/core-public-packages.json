@@ -53,6 +53,7 @@
       "requiredEntries": [
         "Sdk/Sdk.props",
         "Sdk/Sdk.targets",
+        "Sdk/TestReferences.targets",
         "buildTransitive/Sunder.Package.Build.props",
         "buildTransitive/Sunder.Package.Build.targets",
         "buildTransitive/Sunder.Package.Build.Contracts.Restore.targets",
@@ -327,6 +328,9 @@
         "dist/rpc-runtime-inputs.d.ts",
         "dist/rpc-runtime-inputs.js",
         "dist/rpc-runtime-inputs.js.map",
+        "dist/rpc-selection-review.d.ts",
+        "dist/rpc-selection-review.js",
+        "dist/rpc-selection-review.js.map",
         "dist/service-bindings.d.ts",
         "dist/service-bindings.js",
         "dist/service-bindings.js.map",

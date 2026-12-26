@@ -59,6 +59,20 @@ public sealed partial class SunderPackageArchiveInspectorTests
                 .. Convert.FromHexString(receipt.GetProperty("manifestSha256").GetString()!), .. Convert.FromHexString(receipt.GetProperty("contentIndexSha256").GetString()!),
             ]));
             Assert.Equal(contentIdentity, inventory.Payload.GetProperty("packageContentIdentity").GetString());
+            var offline = await SunderPackageArchiveInspector.InspectArchiveAsync(archive);
+            Assert.True(offline.Success, string.Join(Environment.NewLine, offline.Errors));
+            Assert.Equal(Sha256(before), offline.ArchiveSha256);
+            Assert.Equal(contentIdentity, offline.SourceContentIdentity);
+            Assert.Equal("test.package", offline.Manifest!.Id);
+            var extracted = Path.Combine(root, "development");
+            SunderPackageArchiveInspector.ExtractArchive(archive, extracted);
+            var development = await SunderPackageArchiveInspector.InspectDevelopmentAsync(extracted);
+            Assert.Equal(contentIdentity, development.SourceContentIdentity);
+            Assert.Null(development.ArchiveSha256);
+            File.AppendAllText(Path.Combine(extracted, "payload/shared/contracts/private.json"), " ");
+            var changed = await SunderPackageArchiveInspector.InspectDevelopmentAsync(extracted);
+            Assert.False(changed.Success);
+            Assert.Null(changed.SourceContentIdentity);
             var contract = Assert.Single(inventory.Payload.GetProperty("contracts").EnumerateArray());
             Assert.Equal("example.public", contract.GetProperty("contractId").GetString());
             Assert.Equal(contentIdentity, contract.GetProperty("selectedAuthorityContentIdentity").GetString());
@@ -82,6 +96,10 @@ public sealed partial class SunderPackageArchiveInspectorTests
             var tamperedOutput = Path.Combine(root, "tampered-api");
             var rejected = await SunderPackagePublicApiInspection.ExportArchiveAsync(archive, tamperedOutput);
             Assert.False(rejected.Success);
+            var invalid = await SunderPackageArchiveInspector.InspectArchiveAsync(archive);
+            Assert.False(invalid.Success);
+            Assert.Null(invalid.ArchiveSha256);
+            Assert.Null(invalid.SourceContentIdentity);
             Assert.Contains(rejected.Errors, error => error.Contains(SunderPackageFormat.RpcModelProjectionFileName, StringComparison.Ordinal));
             Assert.False(Directory.Exists(tamperedOutput));
         }
