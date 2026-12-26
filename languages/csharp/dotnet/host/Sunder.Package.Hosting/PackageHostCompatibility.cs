@@ -24,6 +24,7 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.LoggingV1,
         SunderSdkCapabilities.RpcV1,
         SunderSdkCapabilities.RpcConsumerRequirementsV1,
+        SunderSdkCapabilities.PackageApiSelectionV1,
         SunderSdkCapabilities.RpcCallOwnershipV1,
         SunderSdkCapabilities.RpcExtendedDeadlineV1,
         SunderSdkCapabilities.StacksV1,
@@ -53,7 +54,7 @@ public static class PackageHostCompatibility
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),
         new("app", "web", new[] { 1 }.ToFrozenSet(),
             new[] { "core.v1", "views.v1", "web-bridge.v1", "rpc.v1", "rpc.consumer-requirements.v1", "rpc.call-ownership.v1",
-                "rpc.extended-deadline.v1", SunderSdkCapabilities.SystemPermissionsV1 }.ToFrozenSet(StringComparer.Ordinal),
+                "rpc.extended-deadline.v1", SunderSdkCapabilities.PackageApiSelectionV1, SunderSdkCapabilities.SystemPermissionsV1 }.ToFrozenSet(StringComparer.Ordinal),
             Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
     ]);
 

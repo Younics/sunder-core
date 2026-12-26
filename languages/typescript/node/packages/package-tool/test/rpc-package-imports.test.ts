@@ -148,13 +148,19 @@ test("consumer roles project per-role grants, readiness and dependencies without
     reexport.publicInventorySha256 = createHash("sha256").update("sunder.package-public-api-inventory.v1\0").update(JSON.stringify(inventory)).digest("hex");
     const projection=rebindFixtureProjection("example.reexport",reexport,c.projection);
     raw.packageArtifacts["example.reexport"] = reexport;
-    raw.packageImports["example.reexport"] = { localName: "reexport", presence: "optional", requiredContracts: [], consumerRoles: ["runtime"] };
+    raw.packageImports["example.reexport"] = { localName: "reexport", presence: "optional", requiredContracts: [], consumerRoles: ["runtime"],
+      selectedContracts: { [c.requirement.contractId]: ["discover"] } };
     const lock = parseContractLock(Buffer.from(JSON.stringify(raw, null, 2) + "\n"));
     await publishModelProjectionCache(c.cache,new Map([["example.reexport",projection]]),lock.packageArtifacts,new Map([[c.requirement.descriptorSha256,Buffer.from(canonicalRpcDescriptorBytes(c.descriptor))]]));
     const imports = await preparePackageImports(lock, c.cache, "example.owner", [], new Set(["app", "runtime"]));
     assert.deepEqual(imports.uses.map(use => [use.role, use.required]), [["app", true], ["runtime", false]]);
     assert.deepEqual(importProjection(imports, new Set(["runtime"])).packageApiImports.map(group => [group.packageId, group.useRefs.map(ref => ref.role)]), [["example.reexport", ["runtime"]]]);
     assert.equal(importedDependenciesForRoles(imports, new Set(["runtime"])).find(value => value.packageId === "example.dependency")!.presence, "optional");
+    assert.equal(importedDependenciesForRoles(imports, new Set(["runtime","app"])).find(value => value.packageId === "example.dependency")!.presence, "required");
+    assert.deepEqual(imports.uses.map(use => use.actions), [["discover", "invoke"], ["discover"]]);
+    raw.packageImports["example.dependency"].consumerRoles = ["app", "runtime"];
+    await assert.rejects(preparePackageImports(parseContractLock(Buffer.from(JSON.stringify(raw, null, 2) + "\n")),
+      c.cache, "example.owner", [], new Set(["app", "runtime"])), /conflicting runtime actions/);
     await assert.rejects(preparePackageImports(lock, c.cache, "example.owner", [], new Set(["runtime"])), /consumer-roles-unavailable/);
   } finally { await c.dispose(); }
 });
@@ -229,6 +235,38 @@ test("global update's last member failure and concurrent lock edits preserve the
     };
     await assert.rejects(packageApiCommand(c.root, { operation: "update", packageId: "example.dependency", cacheRoot: c.cache, fetchImplementation: mutate }), /lock changed/u);
     assert.equal(await readFile(c.lockPath, "utf8"), changed); assert.deepEqual(await snapshot(c.cache), cache);
+  } finally { await c.dispose(); }
+});
+
+test("service selection previews, commits and reopens full scope without losing immutable inventory", {timeout: 180_000}, async () => {
+  const c = await fixture();
+  try {
+    const command = (value: PackageApiRequest) => packageApiCommand(c.root, { ...value, cacheRoot: c.cache,
+      fetchImplementation: (input, init) => registryResponse(c, String(input), init) });
+    const update: PackageApiRequest = { operation: "update", packageId: "example.dependency", consumerRoles: ["runtime"],
+      services: `${c.requirement.contractId}:discover` };
+    const preview = await command({...update, preview: true});
+    assert.ok(preview.changed);
+    assert.deepEqual(await readFile(c.lockPath), c.original);
+    const result = await command(update);
+    assert.deepEqual(result.lock.exactBytes, preview.lock.exactBytes);
+    const listed = await c.run("api", "list");
+    assert.match(listed.stdout, /required dependency \[runtime\]: example\.rpc\.v1\.minimal:discover/);
+    await c.run("build"); await c.run("package", "--discovery-root", join(c.root, "dist/targets"));
+    const manifest = JSON.parse(await readFile(join(c.root, "dist/package/manifest/sunder-package.json"), "utf8"));
+    assert.equal(manifest.packageApiImports[0].selection, "contracts");
+    assert.equal(manifest.packageArtifactImports[0].publicInventorySha256, result.lock.packageArtifacts.get("example.dependency")!.publicInventorySha256);
+    assert.deepEqual(manifest.usesContracts[0].actions, ["discover"]);
+    assert.equal(manifest.usesContracts[0].required, true);
+    assert.ok(manifest.targets.every((target: any) => target.requiredHostCapabilities.includes("package-api.selection.v1")));
+    for (const services of ["missing:discover", `${c.requirement.contractId}:subscribe`, `${c.requirement.contractId}:discover+discover`,
+      `${c.requirement.contractId}:invoke+discover`, `${c.requirement.contractId}:`]) {
+      await assert.rejects(command({...update, services}), /selection-invalid|actions-invalid/);
+      assert.deepEqual(await readFile(c.lockPath), result.lock.exactBytes);
+    }
+    const full = await command({...update, services: "all"});
+    assert.equal(full.lock.packageImports.get("example.dependency")!.selectedContracts, undefined);
+    assert.deepEqual(full.lock.packageArtifacts, result.lock.packageArtifacts);
   } finally { await c.dispose(); }
 });
 

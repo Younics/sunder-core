@@ -125,7 +125,8 @@ internal static class PackageTargetBuilder
         IReadOnlySet<string> roles,
         TaskLoggingHelper log,
         IReadOnlySet<string>? extendedDeadlineRoles = null,
-        IReadOnlySet<string>? consumerRequirementRoles = null)
+        IReadOnlySet<string>? consumerRequirementRoles = null,
+        IReadOnlySet<string>? scopedRoles = null)
     {
         var result = new List<SunderPackageTargetManifest>(targets.Count);
         foreach (var target in targets)
@@ -143,6 +144,8 @@ internal static class PackageTargetBuilder
                 capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.RpcExtendedDeadlineV1);
             if (consumerRequirementRoles?.Contains(target.Role!) == true)
                 capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.RpcConsumerRequirementsV1);
+            if (scopedRoles?.Contains(target.Role!) == true)
+                capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.PackageApiSelectionV1);
             if (capabilities.Count > SunderPackageFormat.MaxHostCapabilities)
             {
                 log.LogError(

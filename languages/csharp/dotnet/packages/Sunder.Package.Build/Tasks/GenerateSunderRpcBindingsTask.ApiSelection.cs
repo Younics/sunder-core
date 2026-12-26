@@ -34,8 +34,9 @@ public sealed partial class GenerateSunderRpcBindingsTask
             var lockPath = ResolveProjectFile(projectDirectory, ContractLockPath, SunderRpcAuthoringDocuments.ContractLockFileName);
             var contractLock = SunderRpcAuthoringDocuments.ReadContractLock(lockPath, AllowDevelopmentRegistryOrigin);
             inputs.Record(lockPath, contractLock.ExactBytes);
-            _ = Sunder.Package.Build.Rpc.Authoring.CSharp.SunderRpcCSharpImportPrepass.Prepare(contractLock,
+            var imports = Sunder.Package.Build.Rpc.Authoring.CSharp.SunderRpcCSharpImportPrepass.Prepare(contractLock,
                 string.IsNullOrWhiteSpace(ContractCacheRoot) ? SunderRpcContractCache.DefaultRoot : Path.GetFullPath(ContractCacheRoot, projectDirectory));
+            SunderRpcAuthoringDocuments.ValidateInitialConsumerReferences(contractLock, imports);
             inputs.Verify();
             VerifyBootstrap();
             return;

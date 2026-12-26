@@ -21,7 +21,33 @@ export interface PackageArtifact {
   readonly contracts: ReadonlyMap<string, ArtifactContract>;
 }
 export type ConsumerRole = "app" | "runtime";
-export interface PackageImport { readonly packageId: string; readonly localName: string; readonly presence: "required" | "optional"; readonly requiredContracts: readonly string[]; readonly consumerRoles: readonly ConsumerRole[] }
+type Actions = readonly ("discover" | "invoke" | "subscribe")[];
+export interface PackageImport {
+  readonly packageId: string; readonly localName: string; readonly presence: "required" | "optional";
+  readonly requiredContracts: readonly string[]; readonly consumerRoles: readonly ConsumerRole[];
+  readonly selectedContracts?: ReadonlyMap<string, Actions>;
+}
+export function selectedContracts(artifact: PackageArtifact, selection: PackageImport): ArtifactContract[] {
+  return [...artifact.contracts.values()].filter(contract => contract.authorityKind === "package"
+    && (!selection.selectedContracts || selection.selectedContracts.has(contract.contractId)));
+}
+
+function readSelection(raw: OuterObject, artifact: PackageArtifact): ReadonlyMap<string, Actions> {
+  const keys = outerKeys(raw);
+  if (!keys.length || keys.length > 128 || keys.some((key, index) => index > 0 && keys[index - 1]! >= key))
+    contractError("package-api.selection-invalid", "Selected contracts must be a nonempty, bounded, sorted set.");
+  const selected = new Map<string, Actions>();
+  for (const key of keys) {
+    if (artifact.contracts.get(id(key))?.authorityKind !== "package")
+      contractError("package-api.selection-invalid", `${artifact.packageId} has no public package-authority contract '${key}'.`);
+    const actions = raw[key];
+    if (!Array.isArray(actions) || !actions.length || actions.length > 3
+      || JSON.stringify(actions) !== JSON.stringify(["discover", "invoke", "subscribe"].filter(action => actions.includes(action))))
+      contractError("package-api.actions-invalid", `${key}: select a distinct ordered subset of discover, invoke, subscribe.`);
+    selected.set(key, actions as Actions);
+  }
+  return selected;
+}
 export function consumerRoles(value: unknown, selection = "package import"): readonly ConsumerRole[] {
   if (!Array.isArray(value) || !['["app"]', '["runtime"]', '["app","runtime"]'].includes(JSON.stringify(value)))
     contractError("package-api.consumer-roles-invalid", `${selection}: consumerRoles must be exactly ["app"], ["runtime"], or ["app","runtime"].`);
@@ -128,19 +154,22 @@ export function parseContractLock(bytes: Buffer, allowDevelopment = false): Cont
   const consumerNames = new Set<string>(); const providerNames = new Set<string>(); const providerTuples = new Set<string>(); const platformTuples = new Set<string>();
   for (const [packageId, raw] of map(root, "packageImports")) {
     if (!Object.hasOwn(raw, "consumerRoles")) contractError("package-api.consumer-roles-invalid", `${packageId}: explicit consumerRoles intent is required; restore the current reviewed lock.`);
-    const value = fields(raw, ["localName", "presence", "requiredContracts", "consumerRoles"]); const artifact = artifacts.get(id(packageId));
+    const value = fields(raw, ["localName", "presence", "requiredContracts", "consumerRoles"], ["selectedContracts"]); const artifact = artifacts.get(id(packageId));
     if (!artifact) invalid("Consumer intent has no artifact.");
     const localName = name(value.localName); unique(consumerNames, localName.toLowerCase(), "package-api.local-name-collision");
     const presence = value.presence; if (presence !== "required" && presence !== "optional") invalid("Explicit required/optional presence is mandatory.");
     const requiredContracts = value.requiredContracts;
     if (!Array.isArray(requiredContracts) || requiredContracts.length > 128) invalid("Required contract set exceeds its bound.");
     const required = requiredContracts.map(item => id(item));
-    if (required.some((item, index) => index > 0 && required[index - 1]! >= item || artifact.contracts.get(item)?.authorityKind !== "package")) invalid("Required contract set is not a sorted subset of the public package API.");
-    const consumable = [...artifact.contracts.values()].filter(contract => contract.authorityKind === "package");
+    const selection: PackageImport = { packageId, localName, presence, requiredContracts: required, consumerRoles: consumerRoles(value.consumerRoles, packageId),
+      ...(Object.hasOwn(value, "selectedContracts") ? { selectedContracts: readSelection(object(value.selectedContracts), artifact) } : {}) };
+    const consumable = selectedContracts(artifact, selection);
+    if (required.some((item, index) => index > 0 && required[index - 1]! >= item || !consumable.some(contract => contract.contractId === item)))
+      invalid("Required contract set is not a sorted subset of the selected public package API.");
     if (!consumable.length) contractError("package-api.consumer-api-empty", "Selected inventory has no public package-authority contracts.");
     referenced.add(packageId); dependencies.add(packageId);
     for (const contract of consumable) { require(contract); dependencies.add(contract.authorityId); }
-    consumers.set(packageId, { packageId, localName, presence, requiredContracts: required, consumerRoles: consumerRoles(value.consumerRoles, packageId) });
+    consumers.set(packageId, selection);
   }
   for (const [key, raw] of map(root, "providerImports")) {
     name(key); unique(providerNames, key.toLowerCase(), "rpc-authoring.duplicate-projected-key");

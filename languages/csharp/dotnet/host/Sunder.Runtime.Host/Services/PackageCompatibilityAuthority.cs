@@ -110,9 +110,9 @@ internal static class PackageCompatibilityAuthority
             foreach (var api in (manifest.PackageApiImports ?? []).OfType<SunderPackageApiImportManifest>())
             {
                 var inventory = inventories[api.PackageId!];
-                var complete = inventory.Contracts.Where(value => value.AuthorityKind == "package").Select(value => Key(value.ContractId, value.ContractVersion)).Order(StringComparer.Ordinal);
-                Require(complete.SequenceEqual((api.BundleRefs ?? []).Select(value => Key(value!.ContractId!, value.ContractVersion!)).Order(StringComparer.Ordinal), StringComparer.Ordinal),
-                    "Package API imports must cover the complete package-authority public inventory.");
+                Require(api.MatchesInventory(inventory.Contracts.Where(value => value.AuthorityKind == "package")
+                    .Select(value => (value.ContractId, value.ContractVersion))),
+                    "Package API imports differ from the complete package-authority public inventory or the selected tuples.");
                 foreach (var reference in api.BundleRefs ?? []) VerifyTuple(api.PackageId!, reference!, api.Presence == "optional" && Omitted(source, api.PackageId!));
             }
             foreach (var provider in (manifest.ProviderImports ?? []).OfType<SunderPackageProviderImportManifest>())

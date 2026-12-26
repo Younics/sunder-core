@@ -139,7 +139,7 @@ internal static partial class SunderRpcCSharpImportPrepass
                 .Append("    public ").Append(name).AppendLine("(global::Sunder.Sdk.Rpc.ISunderRpcClient rpc)")
                 .AppendLine("    {")
                 .AppendLine("        global::System.ArgumentNullException.ThrowIfNull(rpc);");
-            var selected = artifact.Contracts.Values.Where(static contract => contract.AuthorityKind == "package")
+            var selected = import.Selected(artifact)
                 .OrderBy(static contract => contract.ContractId, StringComparer.Ordinal).ToArray();
             foreach (var contract in selected)
             {

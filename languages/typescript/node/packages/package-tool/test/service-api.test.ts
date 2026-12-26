@@ -35,6 +35,44 @@ export function configure(context: WorkerContext) {
   } finally { await c.dispose(); }
 });
 
+test("scoped service imports check Worker captures, App calls and dynamic requirements before grant projection", async () => {
+  const c = await serviceApiFixture(toolRoot, "ts");
+  try {
+    const raw = JSON.parse(c.lockBytes.toString()), consumer = raw.packageImports["example.dependency"];
+    const select = async (actions: string[]) => {
+      consumer.selectedContracts = { "example.dependency.first": actions };
+      await writeFile(join(c.root, "sunder-contracts.lock.json"), JSON.stringify(raw, null, 2) + "\n");
+    };
+    await select(["discover"]);
+    const loaded = await c.load();
+    assert.deepEqual(loaded.ownedRpc!.imports.contracts.map(contract => contract.descriptor.contractId), ["example.dependency.first"]);
+    assert.equal(loaded.ownedRpc!.imports.lock.packageArtifacts.get("example.dependency")!.publicContractCount, 2);
+    assert.deepEqual(loaded.ownedRpc!.imports.uses.map(use => use.actions), [["discover"], ["discover"]]);
+    const source = join(c.root, "src/services.ts");
+    await writeFile(source, c.source + `
+import {Dependency} from "#sunder/api";
+export function capture(context: WorkerContext) { return context.api(Dependency).example_Dependency_First.messages.send; }`);
+    await assert.rejects(c.load(), /missing-action: .*services.ts.*runtime.*send.*invoke/);
+    await writeFile(source, c.source + `
+import {declareRpcUse} from "@younics/sunder-sdk";
+import {Services} from "#sunder/api";
+declareRpcUse(Services.Dependency.example_Dependency_First.messages, ["send"]);`);
+    await assert.rejects(c.load(), /missing-action: .*services.ts.*runtime.*send.*invoke/);
+    await writeFile(source, c.source);
+    await writeFile(join(c.root, "app/consumer.ts"), `import {Self, Dependency} from "#sunder/api";
+import {createBrowserContext} from "@younics/sunder-sdk/browser";
+export function connect() {return createBrowserContext(Self).api(Dependency).example_Dependency_First.messages.send({});}`);
+    await assert.rejects(c.load(), /missing-action: .*consumer.ts.*app.*send.*invoke/);
+    await select(["discover", "invoke"]);
+    const allowed = await c.load();
+    assert.equal(allowed.ownedRpc!.appConsumerRequirements[0]!.methods.length, 1);
+    assert.equal(allowed.ownedRpc!.consumerRequirements[0]!.methods.length, 0);
+    consumer.requiredContracts = ["example.dependency.second"];
+    await select(["discover"]);
+    await assert.rejects(c.load(), /Required contract set/);
+  } finally { await c.dispose(); }
+});
+
 test("single-contract imports have contract scopes and true service collisions remain rejected", async () => {
   const c = await serviceApiFixture(toolRoot, "ts", ["example.dependency.first"]);
   try {

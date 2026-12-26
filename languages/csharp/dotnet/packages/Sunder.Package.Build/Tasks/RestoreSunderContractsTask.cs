@@ -69,7 +69,8 @@ public sealed class RestoreSunderContractsTask : Microsoft.Build.Utilities.Task,
         catch (Exception error)
         {
             Log.LogError("Contract {0} failed: {1}", VerifyOnly ? "cache check" : "restore",
-                error is InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException ? error.Message : error.GetType().Name);
+                error is OperationCanceledException ? $"{nameof(OperationCanceledException)}: {error.Message}"
+                    : error is InvalidDataException or IOException or UnauthorizedAccessException ? error.Message : error.GetType().Name);
             return false;
         }
     }

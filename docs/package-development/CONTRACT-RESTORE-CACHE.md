@@ -18,6 +18,18 @@ signing keys or trust bundles. Local selections omit `registryOrigin` and never
 infer a default Registry. Explicit Development-Registry transport is described below.
 Present null or malformed origins remain invalid; absence alone denotes local selection.
 
+For local Core contracts use `SunderPlatformCatalogPath` or `--platform-catalog`.
+Supply the catalog file or a directory containing `<content-identity>.json` or
+`sunder-platform-contracts.v1.json`. A matching identity filename takes priority.
+An invalid pinned file stops restore. Supply the catalog again on another machine
+or when working with a fresh cache. Machine paths stay outside the tracked lock.
+
+Registry requests allow 15 seconds to connect and receive headers, 30 seconds
+without body progress, and a total body time of 60 seconds plus one second per
+256 KiB allowed for that response. The diagnostic identifies the failed phase.
+Archive transfers use bounded temporary files. After an interrupted download,
+repeat restore with the same lock.
+
 ## Ordinary .NET Development
 
 Use `<Project Sdk="Sunder.Package.Build/1.3.1">` (it includes `Microsoft.NET.Sdk`).

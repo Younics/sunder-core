@@ -1022,9 +1022,10 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         foreach (var import in contractLock.PackageImports.Values)
             if (!import.ConsumerRoles.Any(presentRoles.Contains)) throw new InvalidDataException($"package-api.consumer-roles-unavailable: '{import.PackageId}' has no matching role in this canonical project; add a matching role or explicitly review consumerRoles.");
 
-        SunderRpcAuthoringDocuments.ValidateImportedProviderReferenceUses(contractLock, verified);
         if (validateSelection is not null)
         {
+            foreach (var role in presentRoles)
+                SunderRpcAuthoringDocuments.ValidateImportedProviderReferenceUses(contractLock, verified, role);
             if (!SelectionProviders(accepted).SequenceEqual(SelectionProviders(verified), StringComparer.Ordinal))
                 throw new InvalidDataException("rpc-authoring.evidence-mismatch: Proposed provider metadata changed after resolving generated source.");
             validateSelection(verified);

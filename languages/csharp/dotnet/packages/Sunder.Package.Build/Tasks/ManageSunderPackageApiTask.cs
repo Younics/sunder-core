@@ -23,6 +23,8 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
     public bool AllowDevelopmentRegistryOrigin { get; set; }
     public string Presence { get; set; } = string.Empty;
     public string ConsumerRoles { get; set; } = string.Empty;
+    public string Services { get; set; } = string.Empty;
+    public bool Preview { get; set; }
     public string LocalName { get; set; } = string.Empty;
     public string Candidate { get; set; } = string.Empty;
     public string PlatformCatalogPath { get; set; } = string.Empty;
@@ -63,18 +65,30 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
                 prerelease is null ? null : prerelease == "true", Option("SunderRegistryOrigin", RegistryOrigin),
                 Option("SunderPackageApiPresence", Presence), Operation == "Implement" ? null : localName,
                 Operation == "Implement" ? localName : null, candidate is null or "" ? candidate : Path.GetFullPath(candidate, ProjectDirectory),
-                 platformCatalog is null or "" ? platformCatalog : Path.GetFullPath(platformCatalog, ProjectDirectory), Option("SunderPackageApiConsumerRoles", ConsumerRoles));
+                platformCatalog is null or "" ? platformCatalog : Path.GetFullPath(platformCatalog, ProjectDirectory),
+                Option("SunderPackageApiConsumerRoles", ConsumerRoles), Option("SunderPackageApiServices", Services), Preview);
             var lockPath = Path.GetFullPath(string.IsNullOrEmpty(ContractLockPath) ? SunderRpcAuthoringDocuments.ContractLockFileName : ContractLockPath, ProjectDirectory);
             var cacheRoot = string.IsNullOrEmpty(ContractCacheRoot) ? SunderRpcContractCache.DefaultRoot : Path.GetFullPath(ContractCacheRoot, ProjectDirectory);
             using var http = SunderRpcContractRestore.CreateClient();
+            SunderRpcContractLock? original = null;
             var result = new SunderRpcPackageApiCommands(new(http, AllowDevelopmentRegistryOrigin)).ExecuteAsync(lockPath, cacheRoot, request,
-                (before, _, stage) => ValidateSource(before, stage, cacheRoot, request), _cancellation.Token).GetAwaiter().GetResult();
-            Log.LogMessage(MessageImportance.High, result.Changed ? "Committed package API lock changes. Run Build to regenerate bindings." : "Package API lock is unchanged.");
+                (before, _, stage) => { original = before; ValidateSource(before, stage, cacheRoot, request); }, _cancellation.Token).GetAwaiter().GetResult();
+            Log.LogMessage(MessageImportance.High, !result.Changed ? "Package API lock is unchanged."
+                : Preview ? "Proposed package API changes. The lock is unchanged." : "Committed package API lock changes. Run Build to regenerate bindings.");
+            if (original is not null && result.Changed)
+                foreach (var line in SunderRpcSelectionReview.Changes(original, result.ContractLock))
+                    Log.LogMessage(MessageImportance.High, "{0}", line);
+            if (result.ServiceAliases.Count != 0)
+            {
+                Log.LogMessage(MessageImportance.High, "File-local service aliases (copy the ones you use):");
+                foreach (var alias in result.ServiceAliases) Log.LogMessage(MessageImportance.High, "{0}", alias);
+            }
             foreach (var artifact in result.ContractLock.PackageArtifacts.Values)
             {
                 var consumer = result.ContractLock.PackageImports.GetValueOrDefault(artifact.PackageId);
-                Log.LogMessage(MessageImportance.High, "{0} {1} ({2}; prerelease={3}; presence={4}; {5} public contracts)", artifact.PackageId,
-                    artifact.SelectedPackageVersion, artifact.RequestedVersionRange, artifact.IncludePrerelease, consumer?.Presence ?? "provider-only", artifact.PublicContractCount);
+                Log.LogMessage(MessageImportance.High, "{0} {1} ({2}; prerelease={3}; {4} public contracts); {5}",
+                    artifact.PackageId, artifact.SelectedPackageVersion, artifact.RequestedVersionRange, artifact.IncludePrerelease, artifact.PublicContractCount,
+                    SunderRpcSelectionReview.Intent(result.ContractLock, artifact.PackageId));
                 foreach (var contract in artifact.Contracts.Values)
                     Log.LogMessage(MessageImportance.Normal, "  {0} {1}; descriptor={2}; ABI={3}; authority={4}/{5}; required={6}",
                         contract.ContractId, contract.ResolvedContractVersion, contract.DescriptorSha256, contract.AbiSha256,

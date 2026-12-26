@@ -83,6 +83,8 @@ export async function prepareInitialApiSelection(project: LoadedProject, configB
   if (!project.config.services) fail("unsupported-source", "Package API selection requires services.module.");
   const generated = resolve(project.root, ".sunder/generated/rpc"); const sdk = project.sdk;
   const imports = await preparePackageImports(lock, cacheRoot, project.config.id, project.config.dependencies ?? [], presentRoles(project));
+  if ([...lock.packageImports.values()].some(selection => selection.selectedContracts))
+    validateServiceReferenceRoleUses(imports.contracts, imports.uses, [], imports.presentRoles);
   const virtual = new Map([...imports.sources].map(([name, source]) => [resolve(generated, name), source]));
   virtual.set(resolve(generated, "catalogs.ts"), imports.facadeSource);
   virtual.set(resolve(generated, "api.ts"), serviceApiSource(project.config.id, imports.contracts, [], imports, project.config.version));
@@ -177,12 +179,11 @@ export async function analyzeOwnedRpc(project: LoadedProject, configBytes: Buffe
   const diagnostics = ts.getPreEmitDiagnostics(checked);
   if (diagnostics.length) fail("handler-incomplete", ts.formatDiagnostics(diagnostics, { getCanonicalFileName: path => path, getCurrentDirectory: () => project.root, getNewLine: () => "\n" }));
   const checkedServices = analyzeServices(checked, checked.getSourceFile(modulePath)!, sdk, project.config.id, project.config.version, baseline, imports.providerSurfaces, nodes, {root:generated,contracts:imports.contracts});
-  const requirements = analyzeConsumerRequirements(checked, generated, imports.contracts);
+  const requirements = analyzeConsumerRequirements(checked, generated, imports.contracts, "runtime", reviewedUses);
   // App sources have their own role requirements. Do not infer App use from a
   // Worker's references or scan generated bindings as if they were authored code.
-  const appImports = importedContractsForRoles(imports, new Set(["app"]));
-  const browserRoot = project.config.app && imports.contracts.some(contract => contract.imported?.authorityKind === "package"
-    && appImports.has(contract.descriptor.contractId)) ? resolve(project.root, project.config.app.root) : undefined;
+  const browserRoot = project.config.app && imports.contracts.some(contract => contract.imported?.authorityKind === "package")
+    ? resolve(project.root, project.config.app.root) : undefined;
   const browserFiles = (): string[] => browserRoot ? ts.sys.readDirectory(browserRoot, [".ts", ".tsx", ".js", ".jsx"],
     ["**/node_modules/**", "**/.sunder/**"], undefined, 24).map(path => resolve(path)).sort(ordinal) : [];
   const appFiles = browserFiles();
@@ -215,7 +216,7 @@ export async function analyzeOwnedRpc(project: LoadedProject, configBytes: Buffe
   // those pull Worker implementation references into the App's requirements.
   const appProgram = browserRoot ? ts.createProgram([...appFiles, resolve(generated, "api.ts")],
     { ...frame.options, jsx: ts.JsxEmit.ReactJSX }, frame.host) : undefined;
-  const appRequirements = appProgram ? analyzeConsumerRequirements(appProgram, generated, imports.contracts, "app") : [];
+  const appRequirements = appProgram ? analyzeConsumerRequirements(appProgram, generated, imports.contracts, "app", reviewedUses) : [];
   const declarations = ts.createProgram([...virtual.keys()], { ...frame.options, noEmit: false, declaration: true, emitDeclarationOnly: true }, frame.host);
   for (const path of virtual.keys()) {
     const emitted = declarations.emit(declarations.getSourceFile(path), (output, text) => {

@@ -29,6 +29,84 @@ public sealed partial class ImplementationFirstRpcBuildTests
         """;
 
     [Fact]
+    public async Task ScopedConsumer_PreviewsAndPinsOnlyGrantedActionsWhileRetainingReferenceClosure()
+    {
+        await using var scope = TemporaryDirectoryScope.Create("sunder-selected-services");
+        var root = scope.CreateDirectory("consumer"); var cache = scope.CreateDirectory("cache");
+        var candidate = await WriteProjectedCandidateAsync(scope.CreateDirectory("candidate"), "2.0.0", ReferenceClosureDeclaration);
+        _ = await CreateProjectedConsumerAsync(root, cache, "", app: false);
+        var path = Path.Combine(root, SunderRpcAuthoringDocuments.ContractLockFileName);
+        using var http = new HttpClient(new OfflineProjectionHandler());
+        var commands = new SunderRpcPackageApiCommands(new(http));
+        var add = new SunderRpcPackageApiRequest("Add", "example.models", VersionRange: ">=1.0.0 <3.0.0", Candidate: candidate,
+            ConsumerRoles: "runtime", Services: "example.models.holder:discover");
+        var original = await File.ReadAllBytesAsync(path);
+        var preview = await commands.ExecuteAsync(path, cache, add with { Preview = true });
+        Assert.True(preview.Changed);
+        Assert.Equal("using IHolderService = global::Sunder.Generated.Packages.Example_Models_Services.CExample_Models_Holder.IHolderService;",
+            Assert.Single(preview.ServiceAliases));
+        Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        Assert.DoesNotContain(Directory.EnumerateFiles(root), file => file.Contains(".stage-", StringComparison.Ordinal));
+        var selected = (await commands.ExecuteAsync(path, cache, add)).ContractLock;
+        Assert.Equal(preview.ContractLock.ExactBytes, selected.ExactBytes);
+        Assert.Equal(4, selected.PackageArtifacts["example.models"].PublicContractCount);
+        Assert.Contains("example.models.holder:discover", SunderRpcSelectionReview.Intent(selected, "example.models"));
+        var imports = SunderRpcCSharpImportPrepass.Prepare(selected, cache);
+        var api = Assert.Single(imports.PackageApis);
+        var service = Assert.Single(api.Services);
+        var other = service with { InterfaceMetadataName = "Other.IHolderService" };
+        var collision = SunderRpcSelectionReview.Aliases(imports with { PackageApis = [api with { Services = [service, other] }] });
+        Assert.Equal(2, collision.Count);
+        Assert.All(collision, example => Assert.StartsWith("// Choose a distinct alias", example, StringComparison.Ordinal));
+        Assert.Equal(["example.models.holder", "example.models.leaf", "example.models.target"], imports.Contracts.Select(contract => contract.ContractKey));
+        Assert.Equal("example.models.holder", Assert.Single(Assert.Single(imports.PackageApis).Contracts).ContractKey);
+        var input = TypedUseInput(imports, "public class Consumer { }") with { ImportedPackageApis = imports.PackageApis };
+        var compiled = SunderRpcCSharpOwnedClientPrepass.Compile(new(), input).Compilation;
+        Assert.True(compiled.Success, string.Join(Environment.NewLine, compiled.Diagnostics));
+        var bytes = SunderRpcAuthoringDocuments.WriteAuthoringReceipt("1.1.0", new string('a', 64), selected, "example.consumer", "1.0.0", compiled, imports);
+        var projection = SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(bytes, selected.Sha256, "example.consumer", "1.0.0");
+        var group = Assert.Single(projection.Manifest.PackageApiImports!)!;
+        Assert.Equal("contracts", group.Selection);
+        Assert.Equal(3, group.BundleRefs!.Count);
+        Assert.Equal("example.models.holder", Assert.Single(group.UseRefs!)!.ContractId);
+        var use = Assert.Single(projection.Manifest.UsesContracts!)!;
+        Assert.Equal(["discover"], use.Actions);
+        SunderRpcAuthoringDocuments.ValidateReceiptConsumerRoles(selected, projection.Manifest, "runtime", new HashSet<string> { "runtime" });
+        var denied = SunderPackageAuthoringCompiler.Analyze(input with
+        {
+            Sources = [new("client.cs", """
+                using Sunder.Generated.Packages.Example_Models_Services.CExample_Models_Holder;
+                using Sunder.Generated.Packages.Example_Models_Models;
+                public class Client { public void Call(IHolderService service, HolderContext context) => _ = service.HandleAsync(context); }
+                """)],
+        });
+        Assert.True(denied.Compilation.Success, string.Join(Environment.NewLine, denied.Compilation.Diagnostics));
+        Assert.Equal("package-authoring.missing-action", Assert.Single(denied.RolePlan.Diagnostics).Id);
+        foreach (var invalid in new[] { "example.models.holder:subscribe", "example.models.missing:discover", "example.models.holder:invoke+invoke", "example.models.holder:" })
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => commands.ExecuteAsync(path, cache, add with { Operation = "Update", Services = invalid }));
+            Assert.Equal(selected.ExactBytes, await File.ReadAllBytesAsync(path));
+        }
+        foreach (var role in new[] { "runtime", "app" })
+        {
+            var missing = await Assert.ThrowsAsync<InvalidDataException>(() => commands.ExecuteAsync(path, cache, add with
+            {
+                Operation = "Update", ConsumerRoles = role, Services = "example.models.holder:discover+invoke",
+            }));
+            Assert.Contains($"Role '{role}' has no reviewed discover use of 'example.models.target'", missing.Message, StringComparison.Ordinal);
+            Assert.Equal(selected.ExactBytes, await File.ReadAllBytesAsync(path));
+        }
+        var callable = await commands.ExecuteAsync(path, cache, add with
+        {
+            Operation = "Update", Services = "example.models.holder:discover+invoke|example.models.target:discover",
+        });
+        Assert.Equal(2, callable.ContractLock.PackageImports["example.models"].SelectedContracts!.Count);
+        var full = await commands.ExecuteAsync(path, cache, add with { Operation = "Update", Services = "all" });
+        Assert.Null(full.ContractLock.PackageImports["example.models"].SelectedContracts);
+        Assert.Equal(4, SunderRpcCSharpImportPrepass.Prepare(full.ContractLock, cache).Contracts.Count);
+    }
+
+    [Fact]
     public async Task ProviderOnlyImport_MaterializesPinnedRecursiveReferenceClosureWithoutConsumerIntent()
     {
         await using var scope = TemporaryDirectoryScope.Create("sunder-provider-reference-closure");

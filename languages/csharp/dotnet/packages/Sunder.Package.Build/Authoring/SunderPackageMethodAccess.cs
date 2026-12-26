@@ -45,7 +45,8 @@ internal static class SunderPackageMethodAccess
                 return policy?.Actions.Contains(use.Action, StringComparer.Ordinal) == true;
             }
             if (compilation.ImportedPackageApis.Any(api => api.ConsumerRoles.Contains(role, StringComparer.Ordinal)
-                && api.Contracts.Any(contract => contract.ContractKey == use.Contract))) return true;
+                && api.Contracts.Any(contract => contract.ContractKey == use.Contract)
+                && (api.SelectedContracts is null || api.SelectedContracts[use.Contract].Contains(use.Action, StringComparer.Ordinal)))) return true;
             return role == "runtime" && compilation.ImportedUses.Any(intent => intent.Contract.ContractKey == use.Contract
                 && intent.Policy.Actions.Contains(use.Action, StringComparer.Ordinal));
         }

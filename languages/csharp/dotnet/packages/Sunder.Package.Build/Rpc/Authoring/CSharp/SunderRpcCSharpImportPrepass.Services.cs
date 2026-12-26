@@ -11,6 +11,7 @@ internal sealed record SunderRpcCSharpPackageApiSurface(string PackageId, string
 {
     internal IReadOnlyList<SunderRpcCSharpNaturalService> Services { get; init; } = [];
     internal IReadOnlyList<SunderRpcCSharpImportedContract> Contracts { get; init; } = [];
+    internal IReadOnlyDictionary<string, IReadOnlyList<string>>? SelectedContracts { get; init; }
 }
 
 internal static partial class SunderRpcCSharpImportPrepass
@@ -40,9 +41,13 @@ internal static partial class SunderRpcCSharpImportPrepass
         foreach (var import in contractLock.PackageImports.Values.OrderBy(value => value.PackageId, StringComparer.Ordinal))
         {
             var artifact = contractLock.PackageArtifacts[import.PackageId];
-            var selected = artifact.Contracts.Values.Where(value => value.AuthorityKind == "package")
+            var selected = import.Selected(artifact)
                 .OrderBy(value => value.ContractId, StringComparer.Ordinal).Select(value => contracts[value.ContractId]).ToArray();
-            result.Add(EmitInjectedPackageApi(import.PackageId, ReviewedPackageSelection(import.PackageId, artifact), selected, sources, import.ConsumerRoles));
+            foreach (var contract in selected)
+                foreach (var role in import.ConsumerRoles)
+                    _ = SunderRpcAuthoringDocuments.ConsumerActions(contractLock, contract.Descriptor, role);
+            result.Add(EmitInjectedPackageApi(import.PackageId, ReviewedPackageSelection(import.PackageId, artifact), selected, sources, import.ConsumerRoles)
+                with { SelectedContracts = import.SelectedContracts });
         }
         return result;
     }

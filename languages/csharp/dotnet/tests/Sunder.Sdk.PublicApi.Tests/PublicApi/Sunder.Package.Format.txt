@@ -45,6 +45,7 @@ type public sealed class Sunder.Package.Format.SunderPackageApiImportManifest
   property System.Collections.Generic.IReadOnlyList<Sunder.Package.Format.SunderPackageContractUseReferenceManifest?>? UseRefs { public get; public init; }
   property System.String? PackageId { public get; public init; }
   property System.String? Presence { public get; public init; }
+  property System.String? Selection { public get; public init; }
 type public static class Sunder.Package.Format.SunderPackageArchiveInspector
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ExtractAndValidateAsync(System.String packagePath, System.String stagingPath, Sunder.Package.Format.SunderArchiveExtractionOptions options)
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ExtractAndValidateAsync(System.String packagePath, System.String stagingPath, System.Threading.CancellationToken cancellationToken = null)

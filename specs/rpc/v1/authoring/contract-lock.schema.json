@@ -273,7 +273,7 @@
     "packageImport": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 4,
+      "maxProperties": 5,
       "required": [
         "localName",
         "presence",
@@ -297,6 +297,16 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/packageId"
+          }
+        },
+        "selectedContracts": {
+          "description": "Explicit package-authority roots and reviewed actions. Absence preserves full-package selection.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/packageId" },
+          "additionalProperties": {
+            "enum": [["discover"], ["invoke"], ["subscribe"], ["discover", "invoke"], ["discover", "subscribe"], ["invoke", "subscribe"], ["discover", "invoke", "subscribe"]]
           }
         },
         "consumerRoles": {

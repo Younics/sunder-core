@@ -966,7 +966,7 @@
     "packageApiImport": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 4,
+      "maxProperties": 5,
       "required": [
         "packageId",
         "presence",
@@ -983,6 +983,7 @@
             "optional"
           ]
         },
+        "selection": { "const": "contracts" },
         "bundleRefs": {
           "type": "array",
           "minItems": 1,
