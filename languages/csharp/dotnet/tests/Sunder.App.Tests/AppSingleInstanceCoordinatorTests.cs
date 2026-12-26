@@ -104,6 +104,20 @@ public sealed class AppSingleInstanceCoordinatorTests
             : "^/tmp/short-profile/CoreFxPipe_sunder-app-[0-9a-f]{24}$", coordinator.PipeName);
     }
 
+    [UnixFact]
+    public void TemporaryDirectoryAliasesShareTheFallbackForTheSamePrimary()
+    {
+        using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-launch");
+        var scope = $"Sunder.App.Tests.{Guid.NewGuid():N}";
+        var physical = Directory.CreateDirectory(Path.Combine(temp.RootPath, new string('a', 120)));
+        var alias = Directory.CreateSymbolicLink(Path.Combine(temp.RootPath, "alias"), physical.FullName);
+        using var primary = AppSingleInstanceCoordinator.Create(scope, physical.FullName);
+        using var secondary = AppSingleInstanceCoordinator.Create(scope, alias.FullName);
+        Assert.True(primary.IsPrimary);
+        Assert.False(secondary.IsPrimary);
+        Assert.Equal(primary.PipeName, secondary.PipeName);
+    }
+
     [Fact]
     public async Task TryForwardLaunchArgumentsAsync_RejectsOversizedPayloadBeforeConnecting()
     {

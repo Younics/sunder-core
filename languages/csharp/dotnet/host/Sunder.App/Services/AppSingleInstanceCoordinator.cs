@@ -52,11 +52,23 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
 
     private static string UnixPipePath(string name, string temporaryDirectory)
     {
-        // Preserve the existing .NET pipe address for launches across an upgrade.
-        // Validate the whole address, including the UTF-8 terminator, before either
-        // peer opens it. CurrentUserOnly authenticates both ends in shared /tmp.
-        var fileName = "CoreFxPipe_" + name;
-        var path = Path.GetFullPath(Path.Combine(temporaryDirectory, fileName));
+        // The Unix mutex lives in the physical temp directory. Two spellings of
+        // that directory must agree on both the length check and the fallback.
+        // Resolve only the directory, never an existing socket entry.
+        var directory = RuntimeOwnedFileSystem.GetCanonicalPhysicalPath(temporaryDirectory);
+        var path = Path.Combine(directory, "CoreFxPipe_" + name);
+        if (OperatingSystem.IsMacOS() &&
+            (path.StartsWith("/private/var/", StringComparison.Ordinal) ||
+             path.StartsWith("/private/tmp/", StringComparison.Ordinal)))
+        {
+            // Keep the shorter system spelling usable across an upgrade, even
+            // when the physical spelling alone would exceed the socket limit.
+            var alias = path["/private".Length..];
+            if (RuntimeOwnedFileSystem.GetCanonicalPhysicalPath(Path.GetDirectoryName(alias)!) == directory)
+                path = alias;
+        }
+
+        // Validate the whole address including the UTF-8 terminator.
         try
         {
             _ = new UnixDomainSocketEndPoint(path);
@@ -64,8 +76,8 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
         }
         catch (ArgumentOutOfRangeException)
         {
-            // Unix named mutexes in different temporary directories can elect
-            // independent primaries for one profile. Keep their sockets separate.
+            // Distinct temp directories can elect independent primaries for one
+            // profile. CurrentUserOnly authenticates both ends in shared /tmp.
             return Path.Combine("/tmp", $"CoreFxPipe_sunder-app-{ComputeInstanceId(path)}");
         }
     }
