@@ -220,9 +220,16 @@ public sealed partial class ImplementationFirstRpcBuildTests
             """, app: false);
         AssertSuccess(await RunDotnetAsync(root, ["restore", project, "--nologo"]));
         AssertSuccess(await Select("Implement", candidate, "-p:SunderPackageVersionRange=>=1.0.0 <3.0.0", "-p:SunderContractId=example.models.holder", "-p:SunderPackageApiLocalName=holder"));
-        AssertSuccess(await RunDotnetAsync(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"]));
         var lockPath = Path.Combine(root, SunderRpcAuthoringDocuments.ContractLockFileName);
         var reviewedLock = await File.ReadAllBytesAsync(lockPath);
+        // This private provider has no owned baseline. Its first preview must
+        // catch the missing grant before any build has produced a receipt.
+        var coldPreview = await Select("Update", next, "-p:SunderPackageApiPreview=true");
+        Assert.NotEqual(0, coldPreview.ExitCode);
+        Assert.Contains("rpc-authoring.service-reference-use-missing", coldPreview.StandardOutput + coldPreview.StandardError, StringComparison.Ordinal);
+        Assert.Equal(reviewedLock, await File.ReadAllBytesAsync(lockPath));
+        Assert.Empty(Directory.GetFiles(root, "sunder-contracts.lock.json.stage-*"));
+        AssertSuccess(await RunDotnetAsync(root, ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"]));
         var incomplete = JsonNode.Parse(reviewedLock)!;
         var artifact = incomplete["packageArtifacts"]!["example.models"]!.AsObject();
         artifact.Remove("modelProjectionBytes"); artifact.Remove("modelProjectionSha256");

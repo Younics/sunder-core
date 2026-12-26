@@ -24,7 +24,10 @@ public sealed partial class GenerateSunderRpcBindingsTask
         var inputs = new SunderRpcInputSnapshot();
         if (baseline is not null) inputs.Record(path, baseline.ExactBytes);
         else inputs.ExpectAbsent(path);
-        if (baseline is null && !HasPriorAuthoringEvidence(projectDirectory, generatedDirectory, publicOnly: false))
+        // Updating an existing selection must check its providers and typed
+        // uses even on a clean checkout with no owned API or generated files.
+        if (operation is "Add" or "Implement" or "PlatformImplement"
+            && baseline is null && !HasPriorAuthoringEvidence(projectDirectory, generatedDirectory, publicOnly: false))
         {
             foreach (var evidence in BootstrapEvidencePaths(generatedDirectory))
                 if (File.Exists(evidence)) _ = inputs.Read(evidence, 67_108_864, "prior private authoring evidence"); else inputs.ExpectAbsent(evidence);
