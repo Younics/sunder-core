@@ -122,15 +122,49 @@ separate, explicit `runtimeUse` policy.
 
 ## Use generated APIs
 
-`#sunder/api` exports `Self` and Pascal-case selected-package aliases:
+`#sunder/api` exports `Self` and a token for each selected package. To read an
+Agent profile from the JavaScript starter, preview the Runtime permissions first.
+This example uses a local Agent archive and the matching Core catalog:
 
-```ts
-import { Self, Weather } from "#sunder/api";
-
-const own = context.api(Self);
-const weather = context.api(Weather);
-const message = await own.greeting.greet("Sunder", { signal });
+```sh
+sunder-package api add younics.ai.agent --version '>=2.0.0 <3.0.0' \
+  --candidate ./agent.sunderpkg --platform-catalog ./sunder-platform-contracts.v1.json \
+  --consumer-roles runtime --services 'younics.ai.agent.runtime.catalog:discover+invoke' --preview
 ```
+
+Review the version, origin and actions. Repeat without `--preview` to save the
+selection. In `src/services.js`, keep the `WorkerContext` supplied to `configure`
+for the lifetime of this Worker. It provides `api(token)`. Each method gets a
+separate `ServiceContext` for its caller, deadline and cancellation signal.
+Pass that signal to the operations that belong to the call.
+
+```js
+// @ts-check
+import { defineService } from "@younics/sunder-sdk";
+import { Agent } from "#sunder/api";
+
+/** @type {import("@younics/sunder-sdk").WorkerContext} */
+let worker;
+
+/** @param {import("@younics/sunder-sdk").WorkerContext} context */
+export function configure(context) {
+  worker = context;
+  return {};
+}
+
+export const profiles = defineService({
+  /** @param {string} profileId @param {import("@younics/sunder-sdk").ServiceContext} call */
+  async hasProfile(profileId, call) {
+    const catalog = worker.api(Agent).younics_Ai_Agent_Runtime_Catalog.runtimeCatalog;
+    return (await catalog.getProfile(profileId, { signal: call.signal })) !== null;
+  },
+});
+```
+
+Run `npm run typecheck` to generate and check the bindings. Use completion on
+`worker.api(Agent)` to find the contract and service. `discover` also lets you
+list providers with `catalog.Providers.list({ signal: call.signal })`. A missing
+profile returns `null`; a failed call propagates to the caller.
 
 `Self` uses the normalized source definition keys, even when distinct contracts
 preserve the same wire service name. Selected packages always have a full-contract-ID
