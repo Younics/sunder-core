@@ -260,6 +260,7 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageOperation
 type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ICancelableTask, Microsoft.Build.Framework.ITask
   method public .ctor()
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BuildSdkInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] PackageReferences { public get; public set; }

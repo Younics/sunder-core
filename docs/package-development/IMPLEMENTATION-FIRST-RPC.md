@@ -1105,7 +1105,7 @@ predicate, not selected-package provider choice.
 
 Package-import presence projects unchanged into `packageApiImports` and into the
 selected-artifact and ultimate package-authority `dependsOn` contributors.
-Provider imports remain required dependency contributors. Normalized dependencies
+Provider imports contribute their reviewed presence, defaulting to required. Normalized dependencies
 have mandatory `presence: required|optional`; `required` wins when compatible
 contributors coalesce by package ID, without rewriting the source API presence.
 The C# manifest projection now preserves each selected artifact's canonical

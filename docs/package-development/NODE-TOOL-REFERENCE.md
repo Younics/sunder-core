@@ -296,7 +296,13 @@ canonical and pinned. A targeted update can bind a local selection to a Registry
 an existing origin cannot be overridden. `--include-prerelease`/`--exclude-prerelease`
 are explicit tri-state review inputs. `--local-name` selects the generated token alias.
 
-Add defaults to required package presence, optional provider readiness, and stored
+For a [scoped selection](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses),
+pass `--consumer-roles runtime --services 'example.weather.forecast:discover+invoke'`
+on Add. Use `--preview` to review the proposed permissions and provenance without
+writing the lock. Targeted Update keeps the selected services unless you supply
+`--services`; use `--services all` to select the complete API.
+
+Full-package Add defaults to required package presence, optional provider readiness, and stored
 `consumerRoles: ["app","runtime"]`. Only present package roles receive grants.
 Targeted Update preserves roles unless `--consumer-roles app|runtime|app,runtime`
 is supplied. Global updates reject per-selection overrides. Required readiness is

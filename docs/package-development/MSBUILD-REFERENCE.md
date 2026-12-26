@@ -351,13 +351,19 @@ Registry origin cannot be overridden. Restore never rewrites selections.
 
 | Target | Selection properties |
 | --- | --- |
-| `AddSunderPackageApi` | `SunderPackageId`, reviewed range, local candidate or Registry origin; optional presence/prerelease/local name |
-| `UpdateSunderPackageApi` | Optional `SunderPackageId`; targeted omission retains range, prerelease and presence; global update rejects overrides |
+| `AddSunderPackageApi` | `SunderPackageId`, reviewed range, local candidate or Registry origin; optional presence/prerelease/local name. A scoped `SunderPackageApiServices` selection requires explicit `SunderPackageApiConsumerRoles`. |
+| `UpdateSunderPackageApi` | Optional `SunderPackageId`; a targeted update keeps omitted range, prerelease, presence, roles and services. Global update rejects overrides. |
 | `RemoveSunderPackageApi` | `SunderPackageId`; requires an empty required-contract set |
 | `ListSunderPackageApis` | None; reads the committed lock |
 | `RequireSunderPackageApi`, `UnrequireSunderPackageApi` | `SunderPackageId`, `SunderContractId`; changes provider readiness only |
 | `ImplementSunderPackageApi` | `SunderPackageId`, `SunderContractId`; new artifacts also require range and candidate or origin |
 | `UnimplementSunderPackageApi` | `SunderPackageId`, `SunderContractId`; bounded source analysis must find no remaining provider binding |
+
+For a [scoped selection](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses),
+set `SunderPackageApiServices` to a quoted list such as
+`example.library.books:discover+invoke|example.library.author:discover`.
+Use `all` to select the complete API. Set `SunderPackageApiPreview=true` to
+review the proposed lock changes before committing them.
 
 Consumer and provider intents share one artifact selection. Removing a consumer
 retains provider intent and shared metadata. Updates refuse to remove contracts
