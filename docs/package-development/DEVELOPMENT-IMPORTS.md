@@ -62,6 +62,30 @@ HTTPS is required when Registry preparation is explicitly selected. Local prepar
 needs neither a Registry URL nor a Development-Registry transport flag. Both local and
 published [platform imports](PLATFORM-CONTRACT-IMPORTS.md) retain exact catalog pins.
 
+## Installing A Local Archive
+
+`sunder package install --file` can verify imports offline using a retained receipt,
+the exact selected dependency in the installation, or a complete set of bundled
+contracts. A provider or a consumer that selected specific services may carry only
+part of the public API. A compatible installed dependency can run the package even
+when its bytes differ from the original selection, but it cannot supply the missing
+inventory for that selection.
+
+If installation reports `package.policy-required` with a partial contract count,
+prepare the **consumer** in the same Runtime profile, then retry:
+
+```sh
+sunder dev package prepare-imports ./consumer/sunder-dev --candidate ./owner.sunderpkg --platform-catalog ./catalogs
+sunder package install --file ./consumer.sunderpkg
+```
+
+Use the complete build folder whose manifest matches the archive byte for byte,
+or a clean folder containing the extracted consumer archive. Repeat `--candidate`
+for each exact archive selected at build time. Omit `--platform-catalog` if there
+are no platform constraints. For published selections, use `--registry <https-origin>`
+in place of the local inputs. Preparation grants no additional permissions and
+leaves installed versions unchanged.
+
 ## Offline Iteration
 
 For an automatic edit/build/reload loop, open two terminals in your package project's

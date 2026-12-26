@@ -27,6 +27,7 @@ internal static class LocalArchiveImportEvidence
 
         var artifacts = (manifest.PackageArtifactImports ?? []).OfType<SunderPackageArtifactImportManifest>()
             .ToDictionary(value => value.PackageId!, StringComparer.Ordinal);
+        var platforms = DevelopmentImportAuthorityStore.Platforms(manifest);
         var inventories = new List<DevelopmentPackageImport>();
         var catalogSources = new List<RuntimePackageSource> { consumer };
         foreach (var artifact in artifacts.Values)
@@ -49,6 +50,16 @@ internal static class LocalArchiveImportEvidence
                     owned ? artifact.SelectedPackageVersion! : bundle.SelectedAuthorityRelease!,
                     owned ? artifact.SelectedPackageContentIdentity! : bundle.SelectedAuthorityContentIdentity!);
             }).ToArray();
+            // A selection can intentionally omit contracts. Only a complete inventory can
+            // be checked against the digest, even when the dependency itself is optional.
+            if (!fromProvider && contracts.Length < artifact.PublicContractCount)
+            {
+                var catalog = platforms.Length == 0 ? "" : " --platform-catalog <file-or-directory>";
+                throw new InvalidDataException($"{PackagePolicyErrorCodes.PolicyRequired}: '{consumer.PackageId}' includes "
+                    + $"{contracts.Length} of {artifact.PublicContractCount} public contracts from '{artifact.PackageId}' {artifact.SelectedPackageVersion}. "
+                    + $"Run 'sunder dev package prepare-imports <extracted-consumer-folder> --candidate <archive>{catalog}' "
+                    + "with the exact archive for each selected package import, then retry installation.");
+            }
             var inventory = new RegistryPackagePublicApiInventoryV1(1, artifact.PackageId!, artifact.SelectedPackageVersion!,
                 artifact.SelectedPackageContentIdentity!, contracts.Length, contracts);
             var response = new RegistryPackagePublicApiInventoryResponseV1(inventory, artifact.PublicInventorySha256!);
@@ -63,7 +74,7 @@ internal static class LocalArchiveImportEvidence
         // The consumer may omit a platform descriptor re-exported by its selected
         // provider. Use only descriptors naming this exact catalog; the full catalog
         // hash must match even when a package supplies all of the input descriptors.
-        var catalogs = DevelopmentImportAuthorityStore.Platforms(manifest).Select(subject =>
+        var catalogs = platforms.Select(subject =>
         {
             var descriptors = new Dictionary<string, SunderRpcContractDescriptor>(StringComparer.Ordinal);
             foreach (var source in catalogSources)

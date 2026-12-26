@@ -160,6 +160,10 @@ Optionally install that same file into a development profile:
 sunder package install --file .\bin\Release\net11.0\MyPackage.1.2.3.sunderpkg
 ```
 
+If an import has only part of the selected public API, see
+[Installing a local archive](DEVELOPMENT-IMPORTS.md#installing-a-local-archive)
+for the exact inputs to prepare before retrying.
+
 ## Publish To A Registry
 
 Authenticate, then upload the exact validated file:
