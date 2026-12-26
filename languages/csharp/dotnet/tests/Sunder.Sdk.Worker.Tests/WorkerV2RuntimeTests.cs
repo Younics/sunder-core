@@ -2239,6 +2239,60 @@ public sealed class WorkerV2RuntimeTests
     }
 
     [Fact]
+    public async Task WorkerV2_ScopeCloseDuringSerializationPreventsLateRequestAndCancellation()
+    {
+        SunderWorkerContext? configured = null;
+        await using var worker = new WorkerHarness(context =>
+        {
+            configured = context;
+            return new SunderWorkerOptions([WorkerHarness.Registration(new TestRpcHandler())]);
+        });
+        await worker.HandshakeAndActivateAsync();
+        var opening = configured!.Rpc.CreateCallScopeAsync();
+        const string scopeId = "closing-scope";
+        using (var open = await worker.ReadAsync())
+        {
+            Assert.Equal("worker.scope-open", open.RootElement.GetProperty("type").GetString());
+            await worker.SendAsync(new
+            {
+                type = "host.result",
+                id = open.RootElement.GetProperty("id").GetString(),
+                value = new { scopeId, deadlineUtc = DateTimeOffset.UtcNow.AddMinutes(1).UtcDateTime.ToString("O") },
+            });
+        }
+
+        var scope = await opening;
+        // Reading Message runs inside request serialization, after the initial cancellation check.
+        var exception = new CloseDuringSerialization(scope);
+        var report = scope.TryReportInvariantViolationAsync(
+            new SunderRpcEndpointReference("rpc1_example"), exception).AsTask();
+        using (var close = await worker.ReadAsync())
+        {
+            AssertScopedRequest(close.RootElement, "worker.scope-close", scopeId);
+            await worker.SendAsync(new { type = "host.result", id = close.RootElement.GetProperty("id").GetString(), value = (object?)null });
+        }
+        Assert.NotNull(exception.Closing);
+        await exception.Closing;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => report.WaitAsync(TimeSpan.FromSeconds(5)));
+        // The very next frame must be the acknowledgement, with no request or cancel after close.
+        await worker.ShutdownAsync();
+    }
+
+    private sealed class CloseDuringSerialization(ISunderRpcCallScope scope) : Exception
+    {
+        public Task? Closing { get; private set; }
+
+        public override string Message
+        {
+            get
+            {
+                Closing ??= scope.DisposeAsync().AsTask();
+                return "closing";
+            }
+        }
+    }
+
+    [Fact]
     public async Task WorkerV2_ScopeCloseUsesControlLaneWhenRpcLaneIsFull()
     {
         var limits = WorkerLimits.Default with { MaximumOutboundCalls = 1 };

@@ -656,13 +656,23 @@ while (true)
             await WriteStatusAsync("v2-shutdown-worker-call.json", new { started = true });
             continue;
         }
+        if (mode is "v2-crossed-scope" or "v2-duplicate-scope-close" or "v2-evicted-scope")
+        {
+            await RunV2ClosedScopeAsync(input, output, mode);
+            continue;
+        }
         if (mode == "v2-unknown-scope")
         {
+            // Remember this exact string as a completed Worker message. That does
+            // not make it a scope issued by the Host.
+            const string invented = "worker-scope-0123456789abcdef0123456789abcdef";
+            await WriteFrameAsync(output, new { type = "worker.discover", id = invented, contractId = "example.rpc" });
+            using var discovery = await ReadExpectedHostResultAsync(input, invented);
             await WriteFrameAsync(output, new
             {
                 type = "worker.discover",
                 id = "unknownScopeCall",
-                scopeId = "worker-scope-unknown",
+                scopeId = invented,
                 contractId = "example.rpc",
             });
         }
@@ -2065,6 +2075,44 @@ static async Task RunV2LeakedScopeAsync(Stream input, Stream output, bool closeB
         // This worker can acknowledge shutdown while the Host still owns the
         // asynchronous teardown of the already closed scope.
     }
+}
+
+static async Task RunV2ClosedScopeAsync(Stream input, Stream output, string mode)
+{
+    async Task<string> OpenAndCloseAsync(string suffix)
+    {
+        var id = "open" + suffix;
+        await WriteFrameAsync(output, new { type = "worker.scope-open", id, deadlineUtc = (string?)null });
+        using var opened = await ReadExpectedHostResultAsync(input, id);
+        var scopeId = opened.RootElement.GetProperty("value").GetProperty("scopeId").GetString()!;
+        id = "close" + suffix;
+        await WriteFrameAsync(output, new { type = "worker.scope-close", id, scopeId });
+        using var closed = await ReadExpectedHostResultAsync(input, id);
+        return scopeId;
+    }
+
+    var scopeId = await OpenAndCloseAsync("First");
+    if (mode == "v2-duplicate-scope-close")
+    {
+        await WriteFrameAsync(output, new { type = "worker.scope-close", id = "closeAgain", scopeId });
+        return;
+    }
+    if (mode == "v2-evicted-scope") await OpenAndCloseAsync("Second");
+    await WriteFrameAsync(output, new { type = "worker.discover", id = "late", scopeId, contractId = "example.rpc" });
+    if (mode == "v2-evicted-scope") return;
+    await WriteFrameAsync(output, new { type = "worker.cancel", id = "late" });
+    using var response = await ReadFrameAsync(input);
+    if (response.RootElement.GetProperty("type").GetString() != "host.error"
+        || response.RootElement.GetProperty("id").GetString() != "late")
+        throw new InvalidDataException("Expected a call-local rejection of the late request.");
+
+    await WriteFrameAsync(output, new { type = "worker.discover", id = "next", contractId = "example.rpc" });
+    using var next = await ReadExpectedHostResultAsync(input, "next");
+    await WriteStatusAsync("v2-crossed-scope.json", new
+    {
+        error = response.RootElement.GetProperty("error"),
+        providers = next.RootElement.GetProperty("value").GetProperty("providers").GetArrayLength(),
+    });
 }
 
 static async Task RunV2DeniedScopeAsync(Stream input, Stream output)

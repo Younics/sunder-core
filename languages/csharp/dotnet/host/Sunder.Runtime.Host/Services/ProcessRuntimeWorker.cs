@@ -57,8 +57,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
     private int _closingScopeContentHandles;
     private int _pendingMaterializedWorkerContentHandles;
     private int _releasingMaterializedWorkerContentHandles;
-    private readonly HashSet<string> _rememberedWorkerIds = new(StringComparer.Ordinal);
-    private readonly Queue<string> _rememberedWorkerIdOrder = new();
+    private readonly RecentIds _rememberedWorkerIds;
+    private readonly RecentIds _closedWorkerScopeIds;
     private readonly CancellationTokenSource _forceStop = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _candidateStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,6 +118,8 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         ValidateResolvedLaunch(package, _launch);
         _packageSessionState = packageSessionState;
         _policy = ValidatePolicy(policy ?? new RuntimeProcessPolicyOptions());
+        _rememberedWorkerIds = new RecentIds(_policy.MaxRememberedMessageIds);
+        _closedWorkerScopeIds = new RecentIds(_policy.MaxRememberedMessageIds);
         _resourcePolicy = ResolveEffectiveResourcePolicy(_policy);
         _resourceProfileHash = RuntimeResourcePolicyContract.GetEffectiveProfileHash(_resourcePolicy);
         _transportLimits = SunderWorkerProtocol.CreateTransportLimits(_resourcePolicy, _policy);
@@ -1820,7 +1822,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                             : "Process worker exceeded its outstanding logging-call limit.");
                     ValidateRejectedWorkerCall(type, root);
                     ReleaseRejectedWorkerPayload(type, root);
-                    RememberWorkerId(id);
+                    _rememberedWorkerIds.Remember(id);
                     // Reject synchronously, without another running handler or an admission queue.
                     // The bounded protocol writer remains the final transport-pressure boundary.
                     QueueEnvelope(new
@@ -1970,7 +1972,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 // cancellation/duplicate-request history at completion, not
                 // admission: a long-lived observation can outlast many finite
                 // calls, but its terminal response may still cross cancellation.
-                RememberWorkerId(call.Id);
+                _rememberedWorkerIds.Remember(call.Id);
                 if (call.ClosesWorkerScope) _closingWorkerCallScopes--;
                 if (call.ClosingScopeContentHandles > 0)
                 {
@@ -2536,7 +2538,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
             {
                 id = "worker-scope-" + Guid.NewGuid().ToString("N");
             }
-            while (_workerCallScopes.ContainsKey(id));
+            while (_workerCallScopes.ContainsKey(id) || _closedWorkerScopeIds.Contains(id));
             workerScope = new WorkerCallScope(id, scope);
             _workerCallScopes.Add(id, workerScope);
         }
@@ -2574,6 +2576,17 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         {
             if (!_workerCallScopes.TryGetValue(scopeId, out var scope) || scope.Closed)
             {
+                // Older Workers can finish serializing a request after scope-close
+                // reached the wire. Only this activation's own closed IDs qualify.
+                if (_closedWorkerScopeIds.Contains(scopeId))
+                {
+                    throw new SunderRpcException(new SunderRpcError(
+                        SunderRpcErrorKind.Unavailable,
+                        "rpc.scope.unavailable",
+                        "The RPC call scope is stale or unavailable.",
+                        SunderRpcDispatchState.NotDispatched,
+                        SunderRpcRetrySafety.Safe));
+                }
                 throw new SunderWorkerProtocolException(
                     $"Process worker used unknown RPC call-scope id '{scopeId}'.");
             }
@@ -2597,6 +2610,7 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                 throw new SunderWorkerProtocolException(
                     $"Process worker closed unknown or duplicate RPC call scope '{scopeId}'.");
             }
+            _closedWorkerScopeIds.Remember(scopeId);
             ReserveClosingWorkerCallScopeUnderGate(scope, call);
             return scope;
         }
@@ -3137,13 +3151,20 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
                     ? "worker.files.validation"
                     : "worker.state.validation";
 
-    private void RememberWorkerId(string id)
+    // Accessed under _callGate. Message and scope IDs have independent histories:
+    // a Worker-chosen request ID must never establish Host-issued scope provenance.
+    private sealed class RecentIds(int capacity)
     {
-        _rememberedWorkerIds.Add(id);
-        _rememberedWorkerIdOrder.Enqueue(id);
-        while (_rememberedWorkerIdOrder.Count > _policy.MaxRememberedMessageIds)
+        private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
+        private readonly Queue<string> _order = new();
+
+        public bool Contains(string id) => _ids.Contains(id);
+
+        public void Remember(string id)
         {
-            _rememberedWorkerIds.Remove(_rememberedWorkerIdOrder.Dequeue());
+            if (!_ids.Add(id)) return;
+            _order.Enqueue(id);
+            if (_order.Count > capacity) _ids.Remove(_order.Dequeue());
         }
     }
 
