@@ -275,7 +275,7 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
         try
         {
             var entry = Get(request, peer);
-            await RequestShutdownAsync(entry, PackagePolicyErrorCodes.AppProcessTerminationRequired);
+            await RequestShutdownAsync(entry);
             return Status(entry.Record);
         }
         finally { _gate.Release(); }
@@ -305,6 +305,8 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
                 {
                     entry.Record = entry.Record with { State = RuntimeAppPolicySessionStates.TerminationRequired };
                     await PersistEnforcementAsync(entry.Record);
+                    logger.LogWarning("App process {ProcessId} exit remains unconfirmed; enforcing termination for policy session {PolicySessionId}, Runtime instance {RuntimeInstanceId}.",
+                        entry.Record.Process.ProcessId, entry.Record.SessionId, protocol.RuntimeInstanceId);
                 }
                 if (now is not null && entry.NextAttempt is { } next && now.SameEpoch(next) && now.Ticks < next.Ticks) continue;
                 try { entry.Process?.Terminate(); }
@@ -341,15 +343,16 @@ internal sealed partial class AppProcessPolicySessions(RuntimePackagePaths paths
     private static bool PeerMatches(AppPolicyPeer expected, AppPolicyPeer actual) => expected.ProcessId == actual.ProcessId
         && (expected.AuditToken is null && actual.AuditToken is null || expected.AuditToken is { } left && actual.AuditToken is { } right
             && left.ProcessId == right.ProcessId && left.ProcessVersion == right.ProcessVersion && left.EffectiveUserId == right.EffectiveUserId);
-    private async Task RequestShutdownAsync(Session entry, string cause, string? deniedPackage = null)
+    private async Task RequestShutdownAsync(Session entry)
     {
         if (NeedsExit(entry.Record)) return;
         PolicyClockReading? now = null;
         try { now = clock.Read(); } catch { }
-        entry.Record = entry.Record with { State = RuntimeAppPolicySessionStates.ShutdownRequested, ShutdownStarted = now, Cause = cause };
+        entry.Record = entry.Record with { State = RuntimeAppPolicySessionStates.ShutdownRequested, ShutdownStarted = now,
+            Cause = PackagePolicyErrorCodes.AppProcessTerminationRequired };
         await PersistEnforcementAsync(entry.Record);
-        logger.LogWarning("App process {ProcessId} shutdown requested: {Cause}; affected package {PackageId}; policy session {PolicySessionId}; Runtime instance {RuntimeInstanceId}.",
-            entry.Record.Process.ProcessId, cause, deniedPackage, entry.Record.SessionId, protocol.RuntimeInstanceId);
+        logger.LogInformation("App process {ProcessId} requested shutdown for policy session {PolicySessionId}, Runtime instance {RuntimeInstanceId}.",
+            entry.Record.Process.ProcessId, entry.Record.SessionId, protocol.RuntimeInstanceId);
     }
     private async Task VerifyPendingExitsAsync()
     {
