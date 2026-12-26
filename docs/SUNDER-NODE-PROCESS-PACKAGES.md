@@ -114,9 +114,11 @@ UI access without another role flag. Explicit `appUse` overrides readiness/actio
 Public declaration-only services remain opt-in; implementations of local declarations
 or imported contracts add no consumer grants. Worker broker consumption always
 requires independent explicit `runtimeUse`. Package imports store reviewed
-`consumerRoles` for App, Runtime or both; Add defaults to both, Update preserves the
-selection, and Restore never widens or migrates it. See the
-[tool lifecycle and selection guide](package-development/NODE-TOOL-REFERENCE.md#private-and-public-versions).
+`consumerRoles` for App, Runtime or both. Full-package Add defaults to both.
+To add individual services, supply `--consumer-roles` with `--services`.
+A targeted Update preserves omitted roles and services. Restore keeps the
+reviewed selection. See the
+[package selection and consumer roles guide](package-development/NODE-TOOL-REFERENCE.md#package-selection-and-consumer-roles).
 
 ## Package And Runtime Trust
 
