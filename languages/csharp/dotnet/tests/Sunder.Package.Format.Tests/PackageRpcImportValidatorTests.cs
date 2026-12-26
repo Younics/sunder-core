@@ -999,6 +999,33 @@ public sealed class PackageRpcImportValidatorTests
         if (!valid) Assert.Contains(errors, static error => error.Contains("actions", StringComparison.Ordinal));
         if (valid && scoped)
         {
+            if (kind == "unary")
+            {
+                // A real, correctly hashed descriptor from the same selected owner
+                // still cannot be attached as unrelated passive metadata.
+                var extra = json.DeepClone().AsObject();
+                var unrelated = descriptorJson.DeepClone();
+                unrelated["contractId"] = "example.rpc.second";
+                var text = unrelated.ToJsonString();
+                var second = SunderRpcContractDescriptor.Parse(Encoding.UTF8.GetBytes(text));
+                var bundle = At(extra, "contractBundles/0").DeepClone();
+                bundle["contractId"] = second.ContractId;
+                bundle["descriptorPath"] = "contracts/second.json";
+                bundle["descriptorSha256"] = second.Sha256;
+                bundle["abiSha256"] = second.AbiSha256;
+                extra["contractBundles"]!.AsArray().Add(bundle);
+                At(extra, "packageApiImports/0/bundleRefs").AsArray().Add(Reference(second.ContractId));
+                Assert.Empty(Validate(extra));
+                var payload = new Dictionary<string, string>(files)
+                {
+                    [SunderPackageFormat.SharedPayloadRoot + "contracts/second.json"] = directory.WriteAllText("second.json", text),
+                    [SunderPackageFormat.RpcModelProjectionPath] = directory.WriteAllText("extra.json",
+                        Encoding.UTF8.GetString(ModelProjectionFixture.EmptyDocument(Read(extra)))),
+                };
+                PackageContractValidator.Validate(Read(extra), payload, errors);
+                Assert.Contains("reference closure", Assert.Single(errors), StringComparison.Ordinal);
+                errors.Clear();
+            }
             foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"] = new JsonArray();
             PackageContractValidator.Validate(Read(json), files, errors);
             Assert.Contains(errors, message => message.Contains("package-api.selection.v1", StringComparison.Ordinal));
