@@ -309,6 +309,26 @@ dependency. Caller/callee cancellation and required-reference participants still
 apply. Permission denial, malformed metadata and unsafe/possibly-dispatched failures
 are not converted to null; this is no retry or blanket exception-suppression policy.
 
+## A failed call
+
+Handle a declared domain error as part of the service's contract. For other
+failures, `SunderRpcException` provides three hints. The Node `RpcError` names
+use a lowercase initial (`isAppStopping`, `isBindingRetired`, `isHandlerFailure`).
+
+| Hint | How to respond |
+| --- | --- |
+| `IsAppStopping` | End App-owned work and drain it without reconnecting. |
+| `IsBindingRetired` | Discard the old binding. A resumable observer may select a current provider and restore its snapshot after checking identity and continuity. |
+| `IsHandlerFailure` | Report the failed operation once. Keep any accepted stream items. The failure alone says nothing about whether the provider can handle a later call. |
+
+None of these hints proves that a handler did or did not run. A remote side
+effect may already have happened. Keep the original operation's ticket or
+receipt and reconcile it before considering a new request. The transport never
+automatically repeats a submission, mutation or stream. The App-only
+`HasTrustedNoDispatchEvidence` check applies to the original unary call alone.
+The managed hints and bounded content read infer `managed-rpc-client.v1`
+on the role using them. Use a compatible Host and CLI for archive validation.
+
 ## Content and transient authority
 
 Use `SunderContent` in ordinary arguments, results and nested records. Create local
@@ -325,6 +345,19 @@ Sending does not dispose the author's content. `FromStream` owns its input unles
 call or stream iteration, within its cancellation, deadline, provider and DI lifetime.
 Borrowed provider request content remains bounded by the handler. Generated bindings
 own registration, forwarding and resource leases; authors create no RPC scopes.
+
+For a small result with a known length, set the largest size your operation
+accepts. For example, to require a digest and read at most 64 KiB:
+
+```csharp
+await using var result = await documents.DownloadAsync(id, token);
+var bytes = await result.ReadAllBytesAsync(64 * 1024, requireSha256: true, cancellationToken: token);
+```
+
+The read checks the length before opening, verifies exact end of stream and
+checks any advertised SHA-256 even when the digest is optional. It closes its
+read stream. The caller still disposes the content. For unknown lengths or
+large transfers, stream with `OpenReadAsync` and enforce your own byte limit.
 
 A replayable content-output watch may put
 `[SunderMethod(CompleteOnResponseContentRetirement = true)]` on its **provider

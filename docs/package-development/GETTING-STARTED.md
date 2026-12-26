@@ -10,6 +10,9 @@ the [Node/React initializer](../../languages/typescript/node/packages/create-sun
 - Sunder App and the `sunder` CLI for package development and installation.
 - Access to NuGet.org to install the templates and SDK packages.
 
+Use the 1.4 release of the CLI and App/Host with scoped API selections. The
+CLI checks the archive locally, and the Host checks each role at installation.
+
 Sunder-managed execution runtimes are separate from your development SDK. Install
 required package runtimes through the App or CLI when prompted.
 
@@ -55,12 +58,11 @@ for all options and the Stack selection command.
 
 ## Add Services And UI
 
-Implement ordinary public async methods on a partial `[SunderService]` class. The
-template's `SampleService` produces `ISampleService`; for package ID
-`my.company.package`, it is in `Sunder.Generated.Packages.My_Company_Package_Services`.
-The starter view model injects that API, not the Worker implementation. Optional
-views use `[SunderPackageView]`. Author business values once; Sunder handles their
-wire projection.
+Edit `SampleService` in the new project. Implement ordinary public async
+methods on the partial `[SunderService]` class. The starter view model shows
+how to inject the generated `ISampleService` and call it from the App.
+Optional views use `[SunderPackageView]`. Author business values once; Sunder
+handles their wire projection.
 
 Normal packages do not write App modules, maintain explicit role leaves or bootstrap
 Workers. Those are advanced integration details, not extra scaffold steps.

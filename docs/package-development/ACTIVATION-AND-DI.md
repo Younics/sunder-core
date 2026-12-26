@@ -49,6 +49,20 @@ App receives an authenticated, generation-scoped package UI snapshot from Runtim
 
 Views are registered during activation but constructed lazily from the package provider. Candidate generations are not externally usable until publication succeeds.
 
+For a generated App singleton that owns work across views, implement
+`IPackageAppActivationService`. Its `Start(CancellationToken)` runs after
+publication. Use this token for the singleton's work and keep constructors
+free of subscriptions. A watch needed only after navigation can still start
+on first use. Replacing a Runtime session may retire a binding while the
+same App singleton remains active.
+
+Revoking that App publication or quitting cancels the token, including when
+`Start` is still running. Return promptly from `Start`, stop accepting work
+on cancellation, and await outstanding work during asynchronous disposal.
+The App waits for startup to return before releasing the singleton. See
+[handling a failed call](ORDINARY-SERVICES.md#a-failed-call) for reconnect
+and shutdown decisions.
+
 ## DI Rules
 
 Normal package source uses the [single-project constructor composition](SINGLE-PROJECT-AUTHORING.md)
