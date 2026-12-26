@@ -32,7 +32,7 @@ public sealed class RestoreSunderContractsTask : Microsoft.Build.Utilities.Task,
                 if (properties.TryGetValue("SunderPlatformCatalogPath", out var catalog) && string.IsNullOrWhiteSpace(catalog))
                     throw new InvalidDataException("platform-api.catalog-invalid: An explicit platform catalog input must be nonempty; offline restore cannot fall back to network.");
             }
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = SunderRpcContractRestore.CreateClient();
             var lockPath = Path.GetFullPath(string.IsNullOrWhiteSpace(ContractLockPath) ? "sunder-contracts.lock.json" : ContractLockPath, ProjectDirectory);
             var cacheRoot = string.IsNullOrWhiteSpace(ContractCacheRoot) ? SunderRpcContractCache.DefaultRoot : Path.GetFullPath(ContractCacheRoot, ProjectDirectory);
             Log.LogMessage(MessageImportance.High, "Sunder contract cache: {0}", cacheRoot);
@@ -69,7 +69,7 @@ public sealed class RestoreSunderContractsTask : Microsoft.Build.Utilities.Task,
         catch (Exception error)
         {
             Log.LogError("Contract {0} failed: {1}", VerifyOnly ? "cache check" : "restore",
-                error is InvalidDataException or IOException or UnauthorizedAccessException ? error.Message : error.GetType().Name);
+                error is InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException ? error.Message : error.GetType().Name);
             return false;
         }
     }

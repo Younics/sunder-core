@@ -193,7 +193,18 @@ members, and validates the projected compilation before using it.
 Diagnostics are stable `package-authoring.*` codes with source locations:
 `role-invalid`, `role-conflict`, `role-ambiguous`, `view-invalid`,
 `view-id-duplicate`, `settings-view-duplicate`, `source-invalid` and
-`source-limit-exceeded`. No plan with errors is usable for role compilation.
+`source-limit-exceeded`, `missing-action` and `unsupported-capability`. No plan
+with errors is usable for role compilation. A method call or delegate capture
+requires `invoke` for a unary method or `subscribe` for a server stream in the
+calling role. Carrying a reference in a value does not call the target. Use
+App-only SDK APIs such as `HasTrustedNoDispatchEvidence` in App code.
+
+Selection, compilation and role planning share a C# project budget: 4,096
+distinct source files, 4 MiB per file and 16 MiB overall before decoding, then
+6 MiB of normalized UTF-8 including generated global imports. CRLF and CR count
+as LF, with exactly one final LF per file. Normalization only affects the size
+calculation. Input hashes still cover original bytes. Linked sources count in
+each project that compiles them. Schema and graph limits apply independently.
 Constructor composition adds `di-unresolved`, `di-ambiguous`, `di-cycle`,
 `di-constructor-invalid`, `di-parameter-invalid`, `di-role-conflict`,
 `di-lifetime-conflict`, `di-use-required`, `di-context-required` and

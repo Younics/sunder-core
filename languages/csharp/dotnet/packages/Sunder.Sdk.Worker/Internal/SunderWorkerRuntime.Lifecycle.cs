@@ -234,43 +234,7 @@ internal sealed partial class SunderWorkerRuntime
         writer.WritePropertyName("rules");
         writer.WriteStartArray();
         foreach (var migration in migrations)
-        {
-            var descriptor = migration.Descriptor;
-            writer.WriteStartObject();
-            switch (descriptor.Kind)
-            {
-                case PackageStorageKeyMigrationDescriptorKind.Exact:
-                    writer.WriteString("kind", "exact");
-                    writer.WriteString("legacyKey", descriptor.LegacyPrefix);
-                    writer.WriteString("destinationKey", descriptor.DestinationKey);
-                    break;
-                case PackageStorageKeyMigrationDescriptorKind.OpaqueId:
-                case PackageStorageKeyMigrationDescriptorKind.OpaqueIdWithJsonIdentity:
-                case PackageStorageKeyMigrationDescriptorKind.OpaqueIdWithCaseInsensitiveJsonIdentity:
-                    writer.WriteString("kind", descriptor.Kind switch
-                    {
-                        PackageStorageKeyMigrationDescriptorKind.OpaqueId => "opaque-id",
-                        PackageStorageKeyMigrationDescriptorKind.OpaqueIdWithJsonIdentity => "opaque-id-json",
-                        _ => "opaque-id-json-case-insensitive",
-                    });
-                    writer.WriteString("legacyPrefix", descriptor.LegacyPrefix);
-                    writer.WriteString("legacySuffix", descriptor.LegacySuffix);
-                    writer.WriteString("destinationPrefix", descriptor.DestinationPrefix);
-                    writer.WriteNumber("destinationVersion", descriptor.DestinationVersion);
-                    if (descriptor.JsonIdentityProperty is not null)
-                    {
-                        writer.WriteString("identityProperty", descriptor.JsonIdentityProperty);
-                    }
-                    break;
-                case PackageStorageKeyMigrationDescriptorKind.DynamicCleanup:
-                    writer.WriteString("kind", "dynamic-cleanup");
-                    break;
-                default:
-                    throw new InvalidOperationException(
-                        "The worker storage migration kind is unsupported.");
-            }
-            writer.WriteEndObject();
-        }
+            WorkerRpcClient.WriteMigrationRule(writer, migration.Descriptor);
         writer.WriteEndArray();
         writer.WriteEndObject();
     }

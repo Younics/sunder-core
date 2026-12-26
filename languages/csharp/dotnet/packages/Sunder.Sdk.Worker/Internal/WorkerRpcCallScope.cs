@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Sunder.Sdk.Rpc;
@@ -171,57 +170,15 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
         if (!source.CanRead) throw new ArgumentException("RPC content source must be readable.", nameof(source));
         WorkerInvocationAuthority.ValidateOptions(_limits, options);
         EnsureActive();
-        var dataPath = _environment.PackageDataPath
-                       ?? throw WorkerInvocationAuthority.ContentPathsUnavailable();
-        var directory = Path.Combine(dataPath, "tmp", "sunder-sdk-worker", "rpc-content");
-        Directory.CreateDirectory(directory);
-        var filePath = Path.Combine(directory, "caller-" + Guid.NewGuid().ToString("N") + ".content");
-        var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
-        long length = 0;
         try
         {
             using var linked = CreateLinkedCancellation(cancellationToken);
-            await using (var destination = new FileStream(
-                             filePath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.Read,
-                             128 * 1024,
-                             FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                while (true)
-                {
-                    var read = await source.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-                    if (read == 0) break;
-                    length += read;
-                    if (length > _limits.MaximumContentBytes)
-                    {
-                        throw new InvalidDataException(
-                            $"RPC content exceeds the {_limits.MaximumContentBytes} byte worker limit.");
-                    }
-                    await destination.WriteAsync(buffer.AsMemory(0, read), linked.Token).ConfigureAwait(false);
-                }
-                await destination.FlushAsync(linked.Token).ConfigureAwait(false);
-            }
-
-            if (options.Length is { } expectedLength && expectedLength != length)
-            {
-                throw new InvalidDataException("RPC content length does not match the declared length.");
-            }
-            return await RegisterContentFileCoreAsync(
-                endpoint,
-                filePath,
-                options,
-                linked.Token).ConfigureAwait(false);
+            return await WorkerContentFiles.RegisterAsync(_environment, _limits, "caller", source, options,
+                (path, token) => RegisterContentFileCoreAsync(endpoint, path, options, token), linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (DeadlineExpired())
         {
             throw DeadlineExceeded();
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-            WorkerInvocationAuthority.TryDelete(filePath);
         }
     }
 
@@ -254,7 +211,6 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
         var reservation = _client.ReserveContentHandle();
         var retained = false;
         WorkerContentFileHandle? handle = null;
-        FileStream? file = null;
         WorkerContentReadStream? openedStream = null;
         try
         {
@@ -267,35 +223,15 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
                 value =>
                 {
                     handle = _client.ParseHostValue(value, WorkerWire.ReadContentFileHandle);
-                    var filePath = WorkerInvocationAuthority.ResolveHostContentFile(
-                        _environment,
-                        handle.FilePath);
-                    file = new FileStream(
-                        filePath,
-                        FileMode.Open,
-                        FileAccess.Read,
-                        FileShare.Read | FileShare.Delete,
-                        128 * 1024,
-                        FileOptions.Asynchronous | FileOptions.SequentialScan);
-                    if (file.Length != reference.Length)
+                    openedStream = WorkerContentFiles.Open(_environment, handle, reference, this, reservation, _revocation.Token, stream =>
                     {
-                        throw new WorkerProtocolException("Host RPC content file length does not match its reference.");
-                    }
-
-                    var stream = new WorkerContentReadStream(
-                        file,
-                        this,
-                        handle.HandleId,
-                        reservation,
-                        _revocation.Token);
-                    lock (_streamGate)
-                    {
-                        EnsureActive();
-                        _streams.Add(stream);
-                    }
-                    openedStream = stream;
+                        lock (_streamGate)
+                        {
+                            EnsureActive();
+                            _streams.Add(stream);
+                        }
+                    });
                     retained = true;
-                    file = null;
                     return ValueTask.CompletedTask;
                 },
                 reservation,
@@ -304,10 +240,6 @@ internal sealed class WorkerRpcCallScope : ISunderRpcCallScope, IWorkerContentHa
         }
         catch (Exception exception)
         {
-            if (file is not null)
-            {
-                await file.DisposeAsync().ConfigureAwait(false);
-            }
             if (exception is WorkerProtocolException protocolException)
             {
                 throw _client.FailProtocol(protocolException);

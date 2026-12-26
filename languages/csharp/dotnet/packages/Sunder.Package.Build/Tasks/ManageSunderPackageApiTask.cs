@@ -66,7 +66,7 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
                  platformCatalog is null or "" ? platformCatalog : Path.GetFullPath(platformCatalog, ProjectDirectory), Option("SunderPackageApiConsumerRoles", ConsumerRoles));
             var lockPath = Path.GetFullPath(string.IsNullOrEmpty(ContractLockPath) ? SunderRpcAuthoringDocuments.ContractLockFileName : ContractLockPath, ProjectDirectory);
             var cacheRoot = string.IsNullOrEmpty(ContractCacheRoot) ? SunderRpcContractCache.DefaultRoot : Path.GetFullPath(ContractCacheRoot, ProjectDirectory);
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = SunderRpcContractRestore.CreateClient();
             var result = new SunderRpcPackageApiCommands(new(http, AllowDevelopmentRegistryOrigin)).ExecuteAsync(lockPath, cacheRoot, request,
                 (before, _, stage) => ValidateSource(before, stage, cacheRoot, request), _cancellation.Token).GetAwaiter().GetResult();
             Log.LogMessage(MessageImportance.High, result.Changed ? "Committed package API lock changes. Run Build to regenerate bindings." : "Package API lock is unchanged.");
@@ -89,7 +89,7 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
         }
         catch (Exception error)
         {
-            Log.LogError("Package API operation failed: {0}", error is InvalidDataException ? error.Message : error.GetType().Name);
+            Log.LogError("Package API operation failed: {0}", error is InvalidDataException or OperationCanceledException ? error.Message : error.GetType().Name);
             return false;
         }
     }

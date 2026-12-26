@@ -32,43 +32,11 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.AuthV1,
     ];
 
-    private static readonly FrozenSet<string> WorkerCapabilities = SharedCapabilities.Concat(
-    [
-        SunderSdkCapabilities.BackgroundServicesV1,
-        SunderSdkCapabilities.RuntimeGenerationsV1,
-        SunderSdkCapabilities.DockerEnvironmentV1,
-        SunderPackageFormat.ExecutionRuntimeV1Capability,
-        SunderPackageFormat.WorkerFrameworkSelectionV1Capability,
-        SunderPackageFormat.WorkerProtocolV2Capability,
-    ]).ToFrozenSet(StringComparer.Ordinal);
-
-    private static readonly string[] AvaloniaCapabilities =
-    [
-        SunderSdkCapabilities.ViewsV1,
-        SunderSdkCapabilities.SettingsViewsV1,
-        SunderSdkCapabilities.SettingsNavigationV1,
-        SunderSdkCapabilities.PackageDevelopmentV1,
-        SunderSdkCapabilities.PackageDevelopmentRevisionsV1,
-        SunderSdkCapabilities.PackageDevelopmentReloadV1,
-        SunderSdkCapabilities.PackageDevelopmentLogsV1,
-        SunderSdkCapabilities.PackageDevelopmentLogQueriesV1,
-        SunderSdkCapabilities.PackageDevelopmentViewsV1,
-        SunderSdkCapabilities.PackageDevelopmentFeedbackV1,
-        SunderSdkCapabilities.WorkerExecutionObservationsV1,
-        SunderSdkCapabilities.PackageLogNavigationV1,
-        SunderSdkCapabilities.AppStateUpdatesV1,
-        SunderSdkCapabilities.AppActivationServicesV1,
-        SunderSdkCapabilities.NativeBrowserTabsV1,
-        SunderSdkCapabilities.SystemPermissionsV1,
-        SunderSdkCapabilities.BackgroundProcessesV1,
-        SunderSdkCapabilities.NotificationsV1,
-        SunderSdkCapabilities.ShellViewV1,
-        SunderSdkCapabilities.ViewNavigationPreparationV1,
-        SunderSdkCapabilities.ThemingV1,
-    ];
+    private static readonly FrozenSet<string> WorkerCapabilities = SharedCapabilities
+        .Concat(SunderManagedRoleCapabilities.WorkerOnly).ToFrozenSet(StringComparer.Ordinal);
 
     public static IReadOnlyDictionary<string, bool> WorkerV2CapabilityClassification { get; } =
-        new ReadOnlyDictionary<string, bool>(WorkerCapabilities.Concat(AvaloniaCapabilities)
+        new ReadOnlyDictionary<string, bool>(WorkerCapabilities.Concat(SunderManagedRoleCapabilities.AppOnly)
             .ToDictionary(static id => id, WorkerCapabilities.Contains, StringComparer.Ordinal));
 
     private static string Metadata(string name) => typeof(PackageHostCompatibility).Assembly
@@ -81,7 +49,7 @@ public static class PackageHostCompatibility
                 .Concat(SunderToolchainPolicy.NodeRuntimeMajors.Select(major => $"node{major}"))
                 .ToFrozenSet(StringComparer.Ordinal)),
         new("app", "avalonia", new[] { 1 }.ToFrozenSet(),
-            SharedCapabilities.Concat(AvaloniaCapabilities).Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
+            SharedCapabilities.Concat(SunderManagedRoleCapabilities.AppOnly).Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),
         new("app", "web", new[] { 1 }.ToFrozenSet(),
             new[] { "core.v1", "views.v1", "web-bridge.v1", "rpc.v1", "rpc.consumer-requirements.v1", "rpc.call-ownership.v1",

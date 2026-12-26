@@ -70,7 +70,15 @@ Online restore verifies the complete selected public inventory, exact descriptor
 metadata, package authority, canonical descriptor and ABI hashes, byte length and
 strong ETag. Metadata uses `application/json`; descriptors use
 `application/schema+json`. Redirects and changed response origins are rejected.
-Requests have bounded bodies and a 15-second request/body deadline. An edited
+Both tools allow 15 seconds for connection and headers and 30 seconds without
+body progress. The total body budget is 60 seconds plus one second per 256 KiB
+of declared length (or the bounded maximum for unknown lengths). Canonical
+archives stream to temporary files; only verified contents enter the cache.
+For offline inputs, `SunderPlatformCatalogPath` and `--platform-catalog` accept a
+file or a directory. When restoring an exact pin the tools first look for
+`<catalog-content-identity>.json`, then `sunder-platform-contracts.v1.json`.
+An invalid pinned file is an error. Initial platform selection uses the latter
+name. Supply the same directory during selection and cold restore. An edited
 lock invalidates a pending restore before cache publication.
 
 ## Development Localhost Registry

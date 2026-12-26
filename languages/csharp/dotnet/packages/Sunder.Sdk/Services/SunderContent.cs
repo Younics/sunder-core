@@ -53,6 +53,43 @@ public sealed class SunderContent : IAsyncDisposable
     /// <summary>Gets whether repeated reads are supported, subject to the receiving host's use limit.</summary>
     public bool IsRepeatable { get; }
 
+    /// <summary>Reads known-length content within an inclusive byte limit and checks its length and any advertised SHA-256.</summary>
+    /// <remarks>
+    /// Set <paramref name="requireSha256"/> to reject sources without a digest before opening them.
+    /// This closes the read stream. The caller still owns the content. For streaming or unknown
+    /// lengths, use <see cref="OpenReadAsync"/> and enforce the limit as you read.
+    /// </remarks>
+    public async ValueTask<byte[]> ReadAllBytesAsync(int maximumBytes, bool requireSha256 = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Length is not { } length || length < 0 || length > maximumBytes || length > Array.MaxLength)
+            throw new InvalidDataException($"Content must have a known length of at most {maximumBytes} bytes.");
+        if (requireSha256 && Sha256 is null)
+            throw new InvalidDataException("Content requires a SHA-256 digest.");
+
+        // Acquisition and cleanup failures belong to the resource owner. Only
+        // translate cancellation during our own read back to the caller's token.
+        await using var stream = await OpenReadAsync(cancellationToken).ConfigureAwait(false);
+        var bytes = new byte[(int)length];
+        try
+        {
+            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+            if (await stream.ReadAsync(new byte[1], cancellationToken).ConfigureAwait(false) != 0)
+                throw new InvalidDataException("Content exceeds its declared length.");
+        }
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested
+            && error.CancellationToken != cancellationToken && error.CancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(error.Message, error, cancellationToken);
+        }
+        if (Sha256 is not null && !string.Equals(Sha256, Convert.ToHexStringLower(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Content differs from its SHA-256 digest.");
+        cancellationToken.ThrowIfCancellationRequested();
+        return bytes;
+    }
+
     /// <summary>Creates repeatable local content from a private copy of the supplied bytes.</summary>
     public static SunderContent FromBytes(ReadOnlyMemory<byte> bytes,
         string mediaType = "application/octet-stream", string fileName = "content.bin")
@@ -119,10 +156,13 @@ public sealed class SunderContent : IAsyncDisposable
             result.ObserveCancellation();
             return result;
         }
-        catch
+        catch (Exception error)
         {
+            var ownedCancellation = error is OperationCanceledException cancelled
+                && cancelled.CancellationToken == linked.Token && cancellationToken.IsCancellationRequested;
             try { if (stream is not null) await stream.DisposeAsync().ConfigureAwait(false); }
             finally { linked.Dispose(); }
+            if (ownedCancellation) throw new OperationCanceledException(error.Message, error, cancellationToken);
             throw;
         }
         finally

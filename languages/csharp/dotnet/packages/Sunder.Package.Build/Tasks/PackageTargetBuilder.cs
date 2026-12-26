@@ -70,6 +70,10 @@ internal static class PackageTargetBuilder
             {
                 log.LogError($"Sunder package target '{key}' kind '{target.Kind}' is invalid for role '{target.Role}'.");
             }
+            foreach (var capability in target.RequiredHostCapabilities ?? [])
+                if (capability is not null && (target.Kind == SunderPackageFormat.WorkerTargetKind && SunderManagedRoleCapabilities.AppOnly.Contains(capability)
+                    || target.Kind == SunderPackageFormat.AvaloniaTargetKind && SunderManagedRoleCapabilities.WorkerOnly.Contains(capability)))
+                    log.LogError($"package-authoring.unsupported-capability: '{key}' cannot use '{capability}'. Review SDK calls and explicit capability declarations for this role.");
             if (string.Equals(target.Kind, SunderPackageFormat.WebTargetKind, StringComparison.Ordinal)
                 && target.Views is not { Count: > 0 })
             {

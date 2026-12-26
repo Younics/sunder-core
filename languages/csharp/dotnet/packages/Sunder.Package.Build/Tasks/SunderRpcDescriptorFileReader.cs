@@ -43,7 +43,7 @@ internal static class SunderRpcDescriptorFileReader
         EnsureUnchanged(before, afterOpen, openedLength, fullPath, label);
         if (openedLength > maximumBytes)
         {
-            throw new InvalidDataException($"The {label} '{fullPath}' exceeds the {maximumBytes}-byte limit.");
+            throw new InvalidDataException($"The {label} '{fullPath}' exceeds the {maximumBytes}-byte limit ({openedLength} bytes).");
         }
 
         var bytes = new byte[checked((int)openedLength)];

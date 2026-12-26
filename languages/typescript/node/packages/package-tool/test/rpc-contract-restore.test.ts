@@ -8,7 +8,7 @@ import test from "node:test";
 import { canonicalRpcDescriptorBytes, parseRpcContractDescriptor } from "@younics/sunder-sdk";
 import { parseContractLock, inventoryBytes, parseContractWireJson } from "../src/rpc-contract-lock";
 import { publishContractCache, readContractCache, receiptBytes } from "../src/rpc-contract-cache";
-import { restoreContracts } from "../src/rpc-contract-restore";
+import { downloadResponse, restoreContracts } from "../src/rpc-contract-restore";
 import { canonicalCandidateFixture, installFixtureInspector } from "./model-projection-fixtures";
 import { createHash } from "node:crypto";
 
@@ -34,6 +34,42 @@ async function context() {
   };
   return { root, cache, lock, lockBytes, descriptor, requirement, candidate, fetchImplementation, requests: () => requests, dispose: async () => {restoreInspector();await rm(root, { recursive: true, force: true });} };
 }
+
+test("Registry transfers accept progress beyond 15s, expire idle reads and preserve cancellation", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const url = new URL("https://example.test/api/v1/packages/example.notes/versions/1.0.0/canonical");
+  for (const mode of ["progress", "idle", "cancel", "total"]) {
+    const caller = new AbortController();
+    const stopped = new Error("user cancelled");
+    const chunks: number[] = [];
+    let disposed = false;
+    const request: typeof fetch = async () => {
+      const response = new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(1));
+          if (mode === "progress" || mode === "total") {
+            controller.enqueue(Uint8Array.of(2)); controller.enqueue(Uint8Array.of(3)); controller.close();
+          }
+        },
+        cancel() { disposed = true; },
+      }), { headers: { "content-type": "application/octet-stream" } });
+      Object.defineProperty(response, "url", { value: url.href });
+      return response;
+    };
+    const result = downloadResponse(url, "application/octet-stream", 4, undefined, request, chunk => {
+      chunks.push(chunk[0]!);
+      if (mode === "cancel") caller.abort(stopped);
+      else t.mock.timers.tick(mode === "progress" ? 10_000 : mode === "total" ? 21_000 : 30_001);
+    }, caller.signal);
+    if (mode === "progress") { await result; assert.deepEqual(chunks, [1, 2, 3]); }
+    else if (mode === "total") await assert.rejects(result, /download-timeout: total transfer budget/);
+    else {
+      if (mode === "cancel") await assert.rejects(result, error => error === stopped);
+      else await assert.rejects(result, /download-timeout: no progress .*example.notes\/versions\/1.0.0\/canonical, body, .*1 bytes/);
+      assert.equal(disposed, true);
+    }
+  }
+});
 
 test("Node lock reader consumes the existing C# lock and cache receipt oracles", async () => {
   const names = (await readdir(join(ROOT, "authoring/conformance/valid"))).filter(name => name.endsWith("contract-lock.json"));

@@ -522,6 +522,24 @@ public sealed class SunderRpcException : Exception
     /// <summary>Gets the safe typed error.</summary>
     public SunderRpcError Error { get; }
 
+    /// <summary>Indicates closed admission for this App activation. Stop observing; replacing the Runtime session cannot reopen it.</summary>
+    /// <remarks>This is a lifetime hint, never authority to repeat an operation.</remarks>
+    public bool IsAppStopping => Error is
+    {
+        Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.app.stopping",
+        DispatchState: SunderRpcDispatchState.NotDispatched, RetrySafety: SunderRpcRetrySafety.Unsafe,
+    };
+
+    /// <summary>Indicates that an exact service binding or session ended. New observations require fresh authorization.</summary>
+    /// <remarks>Does not indicate whether an outstanding operation ran.</remarks>
+    public bool IsBindingRetired => Error.Kind == SunderRpcErrorKind.StaleEndpoint
+        || Error is { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.binding.retired" or "rpc.provider-retired"
+            or "rpc.caller-retired" or "rpc.app-session.retired" or "rpc.app-activation.retired" };
+
+    /// <summary>Identifies a failed provider handler, distinct from a faulted provider activation.</summary>
+    /// <remarks>Side effects may already have occurred. The original error retains all dispatch metadata.</remarks>
+    public bool IsHandlerFailure => Error is { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.provider.handler-fault" };
+
     /// <summary>Reports SDK-authenticated evidence that this generated unary operation did not dispatch its service handler.</summary>
     /// <remarks>
     /// Use only on the exception received from that operation. Public error flags and arbitrary inner exceptions are not authority.

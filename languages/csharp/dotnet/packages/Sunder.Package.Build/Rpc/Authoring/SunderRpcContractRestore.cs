@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Sunder.Package.Build.Tasks;
@@ -172,32 +173,78 @@ internal sealed partial class SunderRpcContractRestore(HttpClient http, bool all
     private async Task<byte[]> ReadAsync(Uri uri, string? etag, int maximumBytes, CancellationToken token, string mediaType = "application/json",
         Action<HttpResponseMessage>? validateHeaders = null, string? notFoundCode = null)
     {
+        using var output = new MemoryStream();
+        await DownloadAsync(uri, output, maximumBytes, mediaType, token, etag, validateHeaders, notFoundCode);
+        return output.ToArray();
+    }
+
+    // Allow slow, progressing transfers without giving tiny trickles an unlimited
+    // lease. This policy is identical for selection, restore and publication.
+    private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
+    internal static HttpClient CreateClient() => new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, ConnectTimeout = HeaderTimeout, UseCookies = false,
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
+    internal async Task DownloadAsync(Uri uri, Stream output, int maximumBytes, string mediaType, CancellationToken token,
+        string? etag = null, Action<HttpResponseMessage>? validateHeaders = null, string? notFoundCode = null)
+    {
         try { SunderRpcAuthoringDocuments.RequireCanonicalRegistryOrigin(uri.GetLeftPart(UriPartial.Authority) + "/", "restore", AllowDevelopmentRegistryOrigin); }
         catch (InvalidDataException) { throw Error("package-api.registry-origin-invalid", "Restore requires canonical HTTPS, or explicit Development mode for http://localhost/."); }
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-        if (response.StatusCode == HttpStatusCode.NotFound && notFoundCode is not null)
-            throw Error(notFoundCode, "The selected Registry package was not found.");
-        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != uri
-            || response.Content.Headers.ContentType?.MediaType != mediaType
-            || response.Content.Headers.ContentLength > maximumBytes || etag is not null && response.Headers.ETag?.ToString() != etag)
-            throw Error("package-api.public-inventory-invalid", "Registry restore response status, origin, media type, length or immutable ETag is invalid.");
-        validateHeaders?.Invoke(response);
-        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-        using var output = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        while (true)
+        var elapsed = Stopwatch.StartNew();
+        var received = 0L;
+        var phase = "connect/headers";
+        using var total = new CancellationTokenSource();
+        using var progress = CancellationTokenSource.CreateLinkedTokenSource(token, total.Token);
+        string Context() => $"{uri.AbsolutePath}, {phase}, {elapsed.ElapsedMilliseconds} ms, {received} bytes";
+        try
         {
-            var count = await stream.ReadAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, maximumBytes + 1L - output.Length)), deadline.Token);
-            if (count == 0) break;
-            output.Write(chunk, 0, count);
-            if (output.Length > maximumBytes) throw Error("contract-cache.entry-corrupt", "Restored response exceeds its byte limit.");
+            token.ThrowIfCancellationRequested();
+            progress.CancelAfter(HeaderTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, progress.Token);
+            var length = response.Content.Headers.ContentLength;
+            if (response.StatusCode == HttpStatusCode.NotFound && notFoundCode is not null)
+                throw Error(notFoundCode, "The selected Registry package was not found.");
+            if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != uri
+                || response.Content.Headers.ContentType?.MediaType != mediaType
+                || length > maximumBytes || etag is not null && response.Headers.ETag?.ToString() != etag)
+                throw Error("package-api.public-inventory-invalid", "Registry restore response status, origin, media type, length or immutable ETag is invalid.");
+            validateHeaders?.Invoke(response);
+            phase = "body";
+            var limit = length ?? maximumBytes;
+            total.CancelAfter(TimeSpan.FromSeconds(60 + limit / 262144d));
+            progress.CancelAfter(IdleTimeout);
+            await using var stream = await response.Content.ReadAsStreamAsync(progress.Token);
+            var chunk = new byte[64 * 1024];
+            while (true)
+            {
+                var count = await stream.ReadAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, limit + 1 - received)), progress.Token);
+                progress.Token.ThrowIfCancellationRequested();
+                if (count == 0) break;
+                received += count;
+                if (received > limit) throw Error("contract-cache.entry-corrupt", "Restored response exceeds its byte limit.");
+                await output.WriteAsync(chunk.AsMemory(0, count), progress.Token);
+                progress.CancelAfter(IdleTimeout);
+            }
+            if (length is not null && received != length)
+                throw Error("contract-cache.entry-corrupt", "Restored response differs from its declared byte length.");
         }
-        if (response.Content.Headers.ContentLength is { } expectedLength && output.Length != expectedLength)
-            throw Error("contract-cache.entry-corrupt", "Restored response differs from its declared byte length.");
-        return output.ToArray();
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw new OperationCanceledException($"Registry download cancelled ({Context()}).", token);
+        }
+        catch (OperationCanceledException error)
+        {
+            var reason = total.IsCancellationRequested ? "total transfer budget" : phase == "body" ? "no progress" : "connection or headers";
+            throw new InvalidDataException($"package-api.download-timeout: {reason} ({Context()}).", error);
+        }
+        catch (InvalidDataException error) { throw new InvalidDataException($"{error.Message} ({Context()})", error); }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        {
+            throw new InvalidDataException($"package-api.download-failed: {error.GetType().Name} ({Context()}).", error);
+        }
     }
 
     private static void RequireInventory(SunderRpcLockedPackageArtifact artifact, SunderPackagePublicApiInventory observed)

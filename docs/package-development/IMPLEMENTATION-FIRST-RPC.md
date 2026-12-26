@@ -623,7 +623,7 @@ inputs and generated registrations are checked before one transactional output
 publication; standalone tsc/checkJs, editors and Vite use the emitted JS/declarations
 through the ordinary package-import mapping below.
 
-One canonical package-root authoring graph permits at most 4,194,304 bytes of
+One Node package-root authoring graph permits at most 4,194,304 bytes of
 normalized RPC-significant UTF-8 source, 65,536 visited syntax/type/expression
 nodes, traversal/reference depth 64, 4,096 resolved local constant bindings, 128
 contracts, and 128 local provider bindings. Each derived descriptor retains its

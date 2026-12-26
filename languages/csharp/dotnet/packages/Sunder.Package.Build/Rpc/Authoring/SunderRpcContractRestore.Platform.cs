@@ -8,6 +8,21 @@ namespace Sunder.Package.Build.Rpc.Authoring;
 
 internal sealed partial class SunderRpcContractRestore
 {
+    private static byte[] ReadLocalCatalog(string input, string? identity = null)
+    {
+        var path = GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(input);
+        if (Directory.Exists(path))
+        {
+            GeneratedOutputPathSafety.EnsureRegularDirectory(path, "platform catalog inputs");
+            var pinned = identity is null ? null : Path.Combine(path, identity + ".json");
+            path = pinned is not null && GeneratedOutputPathSafety.PathExists(pinned)
+                ? pinned : Path.Combine(path, "sunder-platform-contracts.v1.json");
+        }
+        if (!GeneratedOutputPathSafety.PathExists(path))
+            throw Error("contract-cache.entry-missing", $"Supply the sunder.core catalog {identity} at '{path}' with -p:SunderPlatformCatalogPath. No Registry is inferred.");
+        return SunderRpcDescriptorFileReader.ReadStableBytes(path, SunderRpcPlatformCatalogCache.MaximumBytes, "local platform catalog");
+    }
+
     internal async Task<JsonObject> SelectPlatformAsync(string contractId, string? registryOrigin, CancellationToken token, string? localCatalog = null,
         string? versionRange = null)
     {
@@ -20,8 +35,7 @@ internal sealed partial class SunderRpcContractRestore
         if (localCatalog is not null)
         {
             token.ThrowIfCancellationRequested();
-            catalog = SunderPlatformContractCatalog.Verify(SunderRpcDescriptorFileReader.ReadStableBytes(
-                localCatalog, SunderRpcPlatformCatalogCache.MaximumBytes, "local platform catalog"));
+            catalog = SunderPlatformContractCatalog.Verify(ReadLocalCatalog(localCatalog));
             if (!PackageVersionRange.IsSatisfiedBy(catalog.ReleaseVersion, versionRange))
                 throw Error("platform-api.catalog-version-unsupported", "The local catalog is outside the requested release range.");
         }
@@ -61,9 +75,13 @@ internal sealed partial class SunderRpcContractRestore
         if (requirements.Count == 0) return result;
         if (localCatalog is not null)
         {
-            var bytes = SunderRpcDescriptorFileReader.ReadStableBytes(localCatalog, SunderRpcPlatformCatalogCache.MaximumBytes, "selected Registry catalog input");
-            var catalog = SunderRpcPlatformCatalogCache.Verify(bytes, requirements);
-            result.Add(catalog.ContentIdentity, catalog);
+            foreach (var group in requirements.GroupBy(item => item.ContentIdentity))
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes = ReadLocalCatalog(localCatalog, group.Key);
+                var catalog = SunderRpcPlatformCatalogCache.Verify(bytes, group.ToArray());
+                result.Add(catalog.ContentIdentity, catalog);
+            }
             return result;
         }
         if (offlineCandidate) return SunderRpcPlatformCatalogCache.Resolve(contractLock, cacheRoot, token);

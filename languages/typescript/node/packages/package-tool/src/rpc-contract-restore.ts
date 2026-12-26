@@ -118,36 +118,66 @@ async function add(entries: Map<string, Buffer>, requirement: CacheRequirement, 
 }
 export async function readResponse(url: URL, mediaType: string, maximum: number, etag: string | undefined, request: typeof fetch, caller?: AbortSignal,
   validateHeaders?: (response: Response) => void, notFoundCode?: string, allowDevelopmentRegistryOrigin = false): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  await downloadResponse(url, mediaType, maximum, etag, request, (chunk) => { chunks.push(Buffer.from(chunk)); },
+    caller, validateHeaders, notFoundCode, allowDevelopmentRegistryOrigin);
+  return Buffer.concat(chunks);
+}
+
+export async function downloadResponse(url: URL, mediaType: string, maximum: number, etag: string | undefined, request: typeof fetch,
+  write: (chunk: Uint8Array, signal: AbortSignal) => void | Promise<void>, caller?: AbortSignal,
+  validateHeaders?: (response: Response) => void, notFoundCode?: string, allowDevelopmentRegistryOrigin = false): Promise<void> {
   if (url.username || url.password) contractError("package-api.registry-origin-invalid", "Registry origins cannot contain credentials.");
   registryOrigin(url.origin + "/", allowDevelopmentRegistryOrigin);
-  const timeout = AbortSignal.timeout(15_000); const signal = caller === undefined ? timeout : AbortSignal.any([caller, timeout]);
-  signal.throwIfAborted();
-  const response = await request(url, { headers: { accept: mediaType }, redirect: "error", signal });
-  if (response.status === 404 && notFoundCode !== undefined) { await response.body?.cancel(); contractError(notFoundCode, "The selected Registry package was not found."); }
-  const length = response.headers.get("content-length");
-  const valid = response.status === 200 && response.url === url.href && !response.redirected
-    && response.headers.get("content-type")?.split(";", 1)[0]?.trim() === mediaType
-    && (length === null || /^(?:0|[1-9][0-9]*)$/u.test(length) && length.length <= 10 && Number(length) <= maximum)
-    && (etag === undefined || response.headers.get("etag") === etag);
-  if (!valid || !response.body) {
-    await response.body?.cancel();
-    return contractError("package-api.public-inventory-invalid", "Registry response status, origin, media type, length or immutable ETag is invalid.");
-  }
-  try { validateHeaders?.(response); } catch (error) { await response.body.cancel(); throw error; }
-  const reader = response.body.getReader(); const chunks: Buffer[] = []; let received = 0;
-  const abort = (): void => { void reader.cancel(signal.reason).catch(() => undefined); };
-  signal.addEventListener("abort", abort, { once: true });
+  caller?.throwIfAborted();
+  const started = performance.now();
+  const timeout = new AbortController();
+  const signal = caller === undefined ? timeout.signal : AbortSignal.any([caller, timeout.signal]);
+  let received = 0, phase = "connect/headers";
+  const context = (): string => `${url.pathname}, ${phase}, ${Math.round(performance.now() - started)} ms, ${received} bytes`;
+  let progress = setTimeout(() => timeout.abort("connection or headers"), 15_000);
+  let total: NodeJS.Timeout | undefined;
+  let response: Response | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const abort = (): void => { void reader?.cancel(signal.reason).catch(() => undefined); };
   try {
+    response = await request(url, { headers: { accept: mediaType }, redirect: "error", signal });
+    signal.throwIfAborted();
+    if (response.status === 404 && notFoundCode !== undefined) contractError(notFoundCode, "The selected Registry package was not found.");
+    const length = response.headers.get("content-length");
+    if (response.status !== 200 || response.url !== url.href || response.redirected || !response.body
+      || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== mediaType
+      || length !== null && (!/^(?:0|[1-9][0-9]*)$/u.test(length) || length.length > 10 || Number(length) > maximum)
+      || etag !== undefined && response.headers.get("etag") !== etag)
+      contractError("package-api.public-inventory-invalid", "Registry response status, origin, media type, length or immutable ETag is invalid.");
+    validateHeaders?.(response);
+    phase = "body";
+    const limit = length === null ? maximum : Number(length);
+    clearTimeout(progress);
+    const idle = (): NodeJS.Timeout => setTimeout(() => timeout.abort("no progress"), 30_000);
+    progress = idle();
+    total = setTimeout(() => timeout.abort("total transfer budget"), 60_000 + 1000 * limit / 262144);
+    reader = response.body.getReader();
+    signal.addEventListener("abort", abort, { once: true });
     while (true) {
       signal.throwIfAborted(); const next = await reader.read(); signal.throwIfAborted();
       if (next.done) break;
+      if (!next.value.byteLength) continue;
       received += next.value.byteLength;
-      if (received > maximum) contractError("contract-cache.entry-corrupt", "Restored response exceeds its byte limit.");
-      chunks.push(Buffer.from(next.value));
+      if (received > limit) contractError("contract-cache.entry-corrupt", "Restored response exceeds its byte limit.");
+      await write(next.value, signal);
+      clearTimeout(progress); progress = idle();
     }
     if (length !== null && received !== Number(length)) contractError("contract-cache.entry-corrupt", "Restored response differs from its declared length.");
-    return Buffer.concat(chunks, received);
+  } catch (error) {
+    caller?.throwIfAborted();
+    if (timeout.signal.aborted) contractError("package-api.download-timeout", `${timeout.signal.reason} (${context()}).`);
+    if (error instanceof Error && /^[a-z.-]+: /u.test(error.message)) throw new Error(`${error.message} (${context()})`, { cause: error });
+    throw new Error(`package-api.download-failed: Registry download failed (${context()}).`, { cause: error });
   } finally {
-    signal.removeEventListener("abort", abort); await reader.cancel().catch(() => undefined); reader.releaseLock();
+    clearTimeout(progress); clearTimeout(total);
+    signal.removeEventListener("abort", abort);
+    if (reader) { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    else await response?.body?.cancel().catch(() => undefined);
   }
 }

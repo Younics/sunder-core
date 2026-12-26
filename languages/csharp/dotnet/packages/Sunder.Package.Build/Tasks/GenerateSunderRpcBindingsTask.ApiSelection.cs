@@ -29,10 +29,8 @@ public sealed partial class GenerateSunderRpcBindingsTask
             foreach (var evidence in BootstrapEvidencePaths(generatedDirectory))
                 if (File.Exists(evidence)) _ = inputs.Read(evidence, 67_108_864, "prior private authoring evidence"); else inputs.ExpectAbsent(evidence);
             ValidateSourceDocumentDimensions();
-            var sources = ReadSourceFiles(projectDirectory, inputs)
+            _ = ReadSourceFiles(projectDirectory, inputs)
                 ?? throw new InvalidDataException("rpc-authoring.evidence-mismatch: Initial dependency source inputs could not be captured.");
-            if (sources.Count > 512 || sources.Sum(source => (long)Utf8NoBom.GetByteCount(source.Text)) > 4_194_304)
-                throw new InvalidDataException("rpc-authoring.source-limit-exceeded: Initial dependency source inputs exceed the authoring budget.");
             var lockPath = ResolveProjectFile(projectDirectory, ContractLockPath, SunderRpcAuthoringDocuments.ContractLockFileName);
             var contractLock = SunderRpcAuthoringDocuments.ReadContractLock(lockPath, AllowDevelopmentRegistryOrigin);
             inputs.Record(lockPath, contractLock.ExactBytes);

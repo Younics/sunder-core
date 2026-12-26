@@ -64,14 +64,14 @@ internal static partial class SunderRpcPlatformCatalogCache
         var result = new Dictionary<string, SunderVerifiedPlatformContractCatalog>(StringComparer.Ordinal);
         if (requirements.Count == 0) return result;
         var root = GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(cacheRoot);
-        if (!GeneratedOutputPathSafety.PathExists(root)) throw Missing();
+        if (!GeneratedOutputPathSafety.PathExists(root)) throw Missing(contractLock, requirements[0]);
         using var lease = GeneratedOutputLock.Acquire([root], TimeSpan.FromSeconds(30), token);
         SunderRpcContractCacheStore.ValidateRoot(root, requireComplete: true);
         foreach (var group in requirements.GroupBy(item => item.ContentIdentity, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
             var path = CatalogPath(root, group.Key);
-            if (!GeneratedOutputPathSafety.PathExists(path)) throw Missing();
+            if (!GeneratedOutputPathSafety.PathExists(path)) throw Missing(contractLock, group.First());
             var bytes = ReadOwnedPair(Path.GetDirectoryName(path)!, group.Key);
             result.Add(group.Key, Verify(bytes, group.ToArray()));
         }
@@ -119,5 +119,14 @@ internal static partial class SunderRpcPlatformCatalogCache
     }
     private static byte[]? ReadExisting(string path) => GeneratedOutputPathSafety.PathExists(path)
         ? SunderRpcDescriptorFileReader.ReadStableBytes(path, MaximumBytes, "existing Registry catalog") : null;
-    private static InvalidDataException Missing() => new("contract-cache.entry-missing: The exact selected platform catalog is absent. Supply SunderPlatformCatalogPath to RestoreSunderContracts for local selections.");
+    private static InvalidDataException Missing(SunderRpcContractLock? selection = null, SunderRpcPlatformRequirement? pin = null)
+    {
+        var owners = selection?.PackageArtifacts.Values.Where(artifact => artifact.Contracts.Values
+            .Any(contract => contract.AuthorityKind == "platform" && contract.SelectedAuthorityContentIdentity == pin?.ContentIdentity))
+            .Select(artifact => $"{artifact.PackageId} {artifact.SelectedPackageVersion}").Order(StringComparer.Ordinal).ToArray();
+        var detail = pin is null ? "" : $" sunder.core {pin.ReleaseVersion} ({pin.ContentIdentity}) for {pin.Descriptor.ContractId}"
+            + (owners?.Length > 0 ? $" required by {string.Join(", ", owners)}" : "") + ".";
+        return new("contract-cache.entry-missing: The exact selected platform catalog is absent." + detail
+            + " Supply -p:SunderPlatformCatalogPath=<file-or-directory> on this command or RestoreSunderContracts. No Registry is inferred.");
+    }
 }

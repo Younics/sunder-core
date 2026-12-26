@@ -1003,14 +1003,18 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         }
 
         IReadOnlySet<string> presentRoles = new HashSet<string>(StringComparer.Ordinal) { "runtime" };
+        Sunder.Package.Build.Authoring.SunderPackageRolePlan? roles = null;
+        IReadOnlyList<string> markupAssemblies = [];
         if (GeneratePackageRoles)
         {
             var compilation = verified.SourceCompilation!;
             var ordinary = sources.Select(source => source.Path).ToHashSet(StringComparer.Ordinal);
             var markup = Sunder.Package.Build.Authoring.SunderPackageResourcePlanner.Markup(compilation, resourceInputs);
-            var roles = Sunder.Package.Build.Authoring.SunderPackageRolePlanner.Plan(compilation,
+            markupAssemblies = markup.Assemblies;
+            roles = Sunder.Package.Build.Authoring.SunderPackageRolePlanner.Plan(compilation,
                 compilation.SyntaxTrees.Where(tree => ordinary.Contains(tree.FilePath)).ToArray(), verified.Contracts.SelectMany(contract => contract.SourceTypes).Select(value => value.SourceType), markup.Types,
                 verified.TrustedImportedModelTypes);
+            roles = Sunder.Package.Build.Authoring.SunderPackageMethodAccess.Validate(verified, roles);
             if (!roles.Success) { LogCompilerDiagnostics(roles.Diagnostics); return null; }
             if (roles.Views.Count != 0 || roles.Types.Any(type => type.Roles == Sunder.Package.Build.Authoring.SunderPackageRoleMembership.App))
                 presentRoles = new HashSet<string>(StringComparer.Ordinal) { "app", "runtime" };
@@ -1083,7 +1087,7 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
             receipt,
             compile: false,
             scope: SourceOutputScope.Implementation);
-        if (GeneratePackageRoles && !AddPackageRoleSources(files, generatedDirectory, projectDirectory, verified, sources, ownedClients.Sources, inputFingerprint,
+        if (roles is not null && !AddPackageRoleSources(files, generatedDirectory, projectDirectory, verified, roles, markupAssemblies, sources, ownedClients.Sources, inputFingerprint,
                 resourceInputs, ownedClients.FrameworkSources.Where(source => !Sunder.Package.Build.Authoring.SunderFrameworkSourceGenerator.IsRoleGenerated(source.Path)).ToArray(),
                 new[] { frameworkGenerator?.AssemblyInput }.OfType<Sunder.Package.Build.Authoring.SunderPackageFileEvidence>()
                     .Concat(roleGenerators.Select(generator => generator.AssemblyInput)).ToArray(), roleGenerators, contractLock, imports, presentRoles, inputSnapshot!))
@@ -1108,40 +1112,46 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
 
     internal IReadOnlyList<SunderRpcCSharpSourceFile>? ReadSourceFiles(string projectDirectory, SunderRpcInputSnapshot? inputSnapshot = null)
     {
-        inputSnapshot?.CaptureSourceMembership(projectDirectory, () => SourceFiles
+        IEnumerable<string> EvaluatedPaths() => SourceFiles
             .Where(item => !string.Equals(item.GetMetadata("AutoGen"), "true", StringComparison.OrdinalIgnoreCase))
-            .Select(item => ResolveTaskItemPath(item, projectDirectory)), [IntermediateOutputPath, ProjectExtensionsPath]);
+            .Select(item => ResolveTaskItemPath(item, projectDirectory)).Distinct(PathComparer)
+            .Take(SunderCSharpSourceBudget.MaximumFiles + 1);
+        var paths = EvaluatedPaths().ToArray();
+        if (paths.Length > SunderCSharpSourceBudget.MaximumFiles)
+            throw new InvalidDataException($"rpc-authoring.source-limit-exceeded: Source capture exceeds {SunderCSharpSourceBudget.MaximumFiles} C# files, including generated imports.");
+        inputSnapshot?.CaptureSourceMembership(projectDirectory, EvaluatedPaths, [IntermediateOutputPath, ProjectExtensionsPath]);
         foreach (var path in ProjectImports.Select(item => ResolveTaskItemPath(item, projectDirectory))
                      .Concat(string.IsNullOrWhiteSpace(ProjectFile) ? [] : new[] { Path.GetFullPath(ProjectFile, projectDirectory) }).Distinct(PathComparer))
             inputSnapshot?.Read(path, 16_777_216, "evaluated RPC project/import input");
-        var result = new List<SunderRpcCSharpSourceFile>(SourceFiles.Length);
-        var seen = new HashSet<string>(PathComparer);
-        foreach (var item in SourceFiles)
+        var result = new List<SunderRpcCSharpSourceFile>(paths.Length);
+        var remaining = SunderCSharpSourceBudget.MaximumRawBytes;
+        foreach (var path in paths)
         {
-            if (string.Equals(item.GetMetadata("AutoGen"), "true", StringComparison.OrdinalIgnoreCase)) continue;
-            string path;
             byte[] bytes;
             try
             {
-                path = ResolveTaskItemPath(item, projectDirectory);
-                if (!seen.Add(path)) continue;
                 bytes = SunderRpcDescriptorFileReader.ReadStableBytes(
                     path,
-                    4_194_304,
+                    Math.Min(remaining, SunderCSharpSourceBudget.MaximumFileBytes),
                     "C# RPC source file");
-                inputSnapshot?.Record(path, bytes);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException($"rpc-authoring.source-limit-exceeded: Source capture ({SunderCSharpSourceBudget.MaximumRawBytes - remaining} raw bytes so far, "
+                    + $"project limit {SunderCSharpSourceBudget.MaximumRawBytes}). {error.Message}", error);
             }
             catch (Exception exception) when (exception is ArgumentException
                                               or NotSupportedException
                                               or PathTooLongException
                                               or IOException
-                                              or UnauthorizedAccessException
-                                              or InvalidDataException)
+                                              or UnauthorizedAccessException)
             {
-                Log.LogError($"C# RPC source input '{item.ItemSpec}' is invalid: {exception.Message}");
+                Log.LogError($"C# RPC source input '{path}' is invalid: {exception.Message}");
                 continue;
             }
 
+            remaining -= bytes.Length;
+            inputSnapshot?.Record(path, bytes);
             try
             {
                 var start = bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? 3 : 0;
@@ -1149,9 +1159,11 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
             }
             catch (DecoderFallbackException exception)
             {
-                Log.LogError($"C# RPC source input '{item.ItemSpec}' is not UTF-8: {exception.Message}");
+                Log.LogError($"C# RPC source input '{path}' is not UTF-8: {exception.Message}");
             }
         }
+        if (SunderCSharpSourceBudget.Check(result, "Source capture") is { } errorMessage)
+            throw new InvalidDataException("rpc-authoring.source-limit-exceeded: " + errorMessage);
         return Log.HasLoggedErrors ? null : result;
     }
 
