@@ -141,9 +141,13 @@ export async function downloadResponse(url: URL, mediaType: string, maximum: num
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const abort = (): void => { void reader?.cancel(signal.reason).catch(() => undefined); };
   try {
-    response = await request(url, { headers: { accept: mediaType }, redirect: "error", signal });
+    // Fetch can decode the body while retaining the compressed representation's ETag and length.
+    response = await request(url, { headers: { accept: mediaType, "accept-encoding": "identity" }, redirect: "error", signal });
     signal.throwIfAborted();
     if (response.status === 404 && notFoundCode !== undefined) contractError(notFoundCode, "The selected Registry package was not found.");
+    const encoding = response.headers.get("content-encoding");
+    if (encoding !== null && encoding.toLowerCase() !== "identity")
+      contractError("package-api.public-inventory-invalid", "Registry downloads require uncompressed content (Accept-Encoding: identity).");
     const length = response.headers.get("content-length");
     if (response.status !== 200 || response.url !== url.href || response.redirected || !response.body
       || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== mediaType

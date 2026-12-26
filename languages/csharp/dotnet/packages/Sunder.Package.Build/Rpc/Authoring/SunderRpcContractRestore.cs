@@ -203,10 +203,15 @@ internal sealed partial class SunderRpcContractRestore(HttpClient http, bool all
             token.ThrowIfCancellationRequested();
             progress.CancelAfter(HeaderTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            // The pinned ETag and length describe the original catalog bytes.
+            request.Headers.AcceptEncoding.Add(new("identity"));
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, progress.Token);
             var length = response.Content.Headers.ContentLength;
             if (response.StatusCode == HttpStatusCode.NotFound && notFoundCode is not null)
                 throw Error(notFoundCode, "The selected Registry package was not found.");
+            var encoding = response.Content.Headers.ContentEncoding;
+            if (encoding.Count > 1 || encoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+                throw Error("package-api.public-inventory-invalid", "Registry downloads require uncompressed content (Accept-Encoding: identity).");
             if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != uri
                 || response.Content.Headers.ContentType?.MediaType != mediaType
                 || length > maximumBytes || etag is not null && response.Headers.ETag?.ToString() != etag)

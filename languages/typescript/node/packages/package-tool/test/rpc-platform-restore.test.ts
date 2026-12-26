@@ -160,6 +160,7 @@ test("online platform restoration uses original catalogs and matches exact offli
     let requests = 0;
     const fetchImplementation: typeof fetch = async (input, init) => {
       requests++; assert.equal(init?.redirect, "error"); const url = String(input);
+      assert.equal(new Headers(init?.headers).get("accept-encoding"), "identity");
       return url.endsWith("/catalog") ? response(url, c.envelope, { etag: `"${c.requirement.contentIdentity}"` }) : response(url, compact(metadata(c, url)));
     };
     assert.equal(await restoreContracts(c.root, { cacheRoot: c.cache, fetchImplementation }), 1);
@@ -172,7 +173,7 @@ test("online platform restoration uses original catalogs and matches exact offli
   } finally { await c.dispose(); }
 });
 
-for (const failure of ["content", "inventory", "digest", "url", "etag", "length", "size-kind", "media", "redirect", "origin", "lock-edit"]) test(`platform restore rejects ${failure} before cache publication`, async () => {
+for (const failure of ["content", "inventory", "digest", "url", "etag", "encoding", "length", "size-kind", "media", "redirect", "origin", "lock-edit"]) test(`platform restore rejects ${failure} before cache publication`, async () => {
   const c = await fixture();
   try {
     const fetchImplementation: typeof fetch = async input => {
@@ -181,6 +182,7 @@ for (const failure of ["content", "inventory", "digest", "url", "etag", "length"
         bytes = c.envelope; headers.etag = `"${c.requirement.contentIdentity}"`;
         if (failure === "content") bytes = compact({ ...c.envelopeValue, releaseVersion: "1.1.1" });
         if (failure === "etag") headers.etag = "W/" + headers.etag;
+        if (failure === "encoding") headers["content-encoding"] = "gzip";
         if (failure === "length") headers["content-length"] = String(bytes.length - 1);
         if (failure === "media") headers["content-type"] = "application/schema+json";
         if (failure === "redirect") status = 302;

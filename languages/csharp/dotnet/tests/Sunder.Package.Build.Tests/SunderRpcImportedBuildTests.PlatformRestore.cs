@@ -110,7 +110,11 @@ public sealed partial class SunderRpcImportedBuildTests
     public async Task PlatformRestore_OnlineBytesMatchOfflineAndMetadataOnlyConstraintsDoNotGrantBodies()
     {
         var fixture = PlatformFixture();
-        using var handler = new RestoreHandler(request => PlatformResponse(request, fixture));
+        using var handler = new RestoreHandler(request =>
+        {
+            Assert.Equal("identity", Assert.Single(request.Headers.AcceptEncoding).ToString());
+            return PlatformResponse(request, fixture);
+        });
         using var http = new HttpClient(handler);
         var restore = new SunderRpcContractRestore(http);
         var online = Path.Combine(_root, "online-platform"); var offline = Path.Combine(_root, "offline-platform");
@@ -145,6 +149,7 @@ public sealed partial class SunderRpcImportedBuildTests
     [InlineData("digest")]
     [InlineData("url")]
     [InlineData("etag")]
+    [InlineData("encoding")]
     [InlineData("length")]
     [InlineData("size-kind")]
     [InlineData("media")]
@@ -165,6 +170,7 @@ public sealed partial class SunderRpcImportedBuildTests
                     response.Content = new ByteArrayContent(Compact(value)); response.Content.Headers.ContentType = new("application/json");
                 }
                 if (failure == "etag") response.Headers.ETag = new EntityTagHeaderValue("\"" + fixture.Requirement.ContentIdentity + "\"", true);
+                if (failure == "encoding") response.Content.Headers.ContentEncoding.Add("gzip");
                 if (failure == "length") response.Content.Headers.ContentLength = fixture.Envelope.Length - 1;
                 if (failure == "media") response.Content.Headers.ContentType = new("application/schema+json");
                 if (failure == "redirect") response.StatusCode = HttpStatusCode.Redirect;
