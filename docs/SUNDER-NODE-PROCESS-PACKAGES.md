@@ -83,18 +83,19 @@ are not a second authoring mode.
 ## Managed Package APIs And Lifecycle
 
 Generation publishes `#sunder/api` JS and `.d.ts` together. The creator supplies the
-ordinary package-import mapping used by tsc/checkJs, editors and Vite. Worker code
-uses its existing `context.api(Self)`; browser/React code uses the owners below.
+ordinary package-import mapping used by tsc/checkJs, editors and Vite. In the
+Worker, `configure` receives the `WorkerContext` that provides `api(token)`.
+Each handler can pass its own `ServiceContext.signal` to nested calls.
+See [calling the Agent catalog from a service](package-development/NODE-SDK-REFERENCE.md#use-generated-apis).
 Acquisition performs no discovery. Calls and lazy streams own selection,
 cancellation/deadlines and cleanup; stale, cloned or wrong-owner tokens fail closed.
 
 `Self` uses source service keys: the example above exposes `api.greeting.greet(name)`.
 Selected packages use the lock's local name to generate a token such as `Dependency`.
-One public contract exposes its services directly; multiple contracts get full-ID
-camel-case scopes. For `example.dependency.first` and `example.dependency.second`,
-both with `messages.send`, callers use
-`api.exampleDependencyFirst.messages.send(request)` and
-`api.exampleDependencySecond.messages.send(request)`. Imported arguments/results
+Each imported contract has a scope, even when you select just one. For
+`example.dependency.first` and `example.dependency.second`, both with
+`messages.send`, callers use `api.example_Dependency_First.messages.send(request)`
+and `api.example_Dependency_Second.messages.send(request)`. Imported arguments/results
 come from the descriptor, including an explicit `{}` for an empty request; they do
 not reconstruct the producer's source signature.
 
@@ -114,9 +115,11 @@ UI access without another role flag. Explicit `appUse` overrides readiness/actio
 Public declaration-only services remain opt-in; implementations of local declarations
 or imported contracts add no consumer grants. Worker broker consumption always
 requires independent explicit `runtimeUse`. Package imports store reviewed
-`consumerRoles` for App, Runtime or both; Add defaults to both, Update preserves the
-selection, and Restore never widens or migrates it. See the
-[tool lifecycle and selection guide](package-development/NODE-TOOL-REFERENCE.md#private-and-public-versions).
+`consumerRoles` for App, Runtime or both. Full-package Add defaults to both.
+To add individual services, supply `--consumer-roles` with `--services`.
+A targeted Update preserves omitted roles and services. Restore keeps the
+reviewed selection. See the
+[package selection and consumer roles guide](package-development/NODE-TOOL-REFERENCE.md#package-selection-and-consumer-roles).
 
 ## Package And Runtime Trust
 
