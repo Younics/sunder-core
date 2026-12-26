@@ -205,8 +205,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(payload, "sunder-contracts.lock.json")), generatedLock);
             Assert.DoesNotContain((byte)'\r', generatedLock);
             Assert.Equal("1.0.0", Assert.Single(generatedProject.Descendants("Version")).Value);
-            Assert.Equal("false", Assert.Single(generatedProject.Descendants("IsPackable")).Value);
-            Assert.Equal("true", Assert.Single(generatedProject.Descendants("RestorePackagesWithLockFile")).Value);
+            foreach (var setting in new[] { "IsPackable", "SunderPackageProject", "RestorePackagesWithLockFile",
+                         "CopyLocalLockFileAssemblies", "RuntimeIdentifiers", "PackageReference" })
+                Assert.Empty(generatedProject.Descendants(setting));
 
             var workerProject = XDocument.Load(Path.Combine(
                 output,
@@ -296,10 +297,13 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             var payload = Path.Combine(project, "templates/sunder-package/Sunder.Package.Template");
             var buildSdkVersion = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in"))
                 .Root!.Attribute("Sdk")!.Value.Split('/')[1];
-            // Test NuGet minimums with a local patch above all three role SDKs.
-            // The MSBuild SDK is resolved separately at its exact authored version.
-            var highest = TemplateDependencies(payload).Values.Select(SemanticVersion.Parse).Max();
-            var version = $"{highest.Major}.{highest.Minor}.{int.Parse(highest.Patch) + 1}";
+            // The SDK must supply the exact reviewed Worker in a fresh cache.
+            var version = XDocument.Load(Path.Combine(project, "../Sunder.Package.Build/Sdk/Sdk.props"))
+                .Descendants("_SunderDefaultWorkerVersion").Single().Value;
+            Assert.Equal(XDocument.Load(Path.Combine(project, "../Sunder.Sdk.Worker/Sunder.Sdk.Worker.csproj"))
+                .Descendants("Version").Single().Value, version);
+            Assert.Equal(XDocument.Load(Path.Combine(project, "../Sunder.Package.Build/Sunder.Package.Build.csproj"))
+                .Descendants("Version").Single().Value, buildSdkVersion);
             AssertSuccess(await RunDotnetAsync(repositoryRoot, "pack", Path.Combine(project, "Sunder.Package.Templates.csproj"),
                 "-c", ResolveConfiguration(), "--no-restore", "-o", root, $"-p:Version={version}",
                 $"-p:PackageVersion={version}", "-p:GeneratePackageOnBuild=false"));
@@ -419,6 +423,15 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     primaryProject,
                     "--disable-build-servers");
                 AssertSuccess(build);
+                using (var restored = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, "packages.lock.json"))))
+                {
+                    var dependencies = restored.RootElement.GetProperty("dependencies").GetProperty("net11.0");
+                    var worker = dependencies.GetProperty("Sunder.Sdk.Worker");
+                    Assert.Equal("Direct", worker.GetProperty("type").GetString());
+                    Assert.Equal($"[{worker.GetProperty("resolved").GetString()}, {worker.GetProperty("resolved").GetString()}]",
+                        worker.GetProperty("requested").GetString());
+                    Assert.False(dependencies.TryGetProperty("Sunder.Package.Build", out _));
+                }
 
                 Assert.False(Directory.Exists(Path.Combine(output, projectName + ".Protocol")));
                 Assert.False(File.Exists(Path.Combine(output, "sunder-contracts.owned.json")));
@@ -442,6 +455,8 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 await AssertTemplateInputsAsync(output, authored);
                 if (shape.Name is "Default" or "Avalonia")
                     await VerifyTemplateRebuildAsync(output, primaryProject, generatedBindingPath);
+                if (shape.Name == "Avalonia")
+                    await VerifyPackedTestReferencesAsync(root, primaryProject);
                 foreach (var generatedProject in Directory.EnumerateFiles(output, "*.csproj", SearchOption.AllDirectories))
                 {
                     Assert.True(
@@ -644,6 +659,38 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
         {
             TryDeleteDirectory(root);
         }
+    }
+
+    private static async Task VerifyPackedTestReferencesAsync(string root, string package)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(root, "tests")).FullName;
+        var project = Path.Combine(directory, "Tests.csproj");
+        var sdk = XDocument.Load(package).Root!.Attribute("Sdk")!.Value.Split('/');
+        Assert.Equal(2, sdk.Length);
+        var relative = System.Security.SecurityElement.Escape(Path.GetRelativePath(directory, package));
+        await File.WriteAllTextAsync(project, $$"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+              <ItemGroup>
+                <SunderPackageReference Include="{{relative}}" Role="worker" Aliases="Backend" />
+                <SunderPackageReference Include="{{relative}}" Role="app" Aliases="Frontend" />
+              </ItemGroup>
+              <Import Project="TestReferences.targets" Sdk="{{sdk[0]}}" Version="{{sdk[1]}}" />
+            </Project>
+            """);
+        await File.WriteAllTextAsync(Path.Combine(directory, "RoleProbe.cs"), """
+            extern alias Backend;
+            extern alias Frontend;
+            internal static class RoleProbe
+            {
+                public static System.Type Worker => typeof(Backend::Buildable.Avalonia.SampleService);
+                public static System.Type App => typeof(Frontend::Buildable.Avalonia.Views.DefaultPackageViewModel);
+            }
+            """);
+        AssertSuccess(await RunDotnetAsync(directory, "build", project, "--disable-build-servers", "-p:BuildProjectReferences=false"));
+        var assembly = Path.GetFileNameWithoutExtension(package);
+        foreach (var suffix in new[] { ".dll", ".App.dll" })
+            Assert.True(File.Exists(Path.Combine(directory, "bin", "Debug", "net11.0", assembly + suffix)));
     }
 
     private static async Task<string> PackLocalSunderFeedAsync(string repositoryRoot, string localFeed, string version, string buildSdkVersion)

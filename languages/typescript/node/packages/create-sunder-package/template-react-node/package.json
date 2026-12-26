@@ -30,7 +30,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@younics/sunder-package-tool": ">=1.1.0 <2.0.0",
+    "@younics/sunder-package-tool": ">=1.4.0 <2.0.0",
     "@types/node": "24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

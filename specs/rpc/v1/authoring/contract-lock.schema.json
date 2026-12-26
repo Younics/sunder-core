@@ -304,9 +304,38 @@
           "type": "object",
           "minProperties": 1,
           "maxProperties": 128,
-          "propertyNames": { "$ref": "#/$defs/packageId" },
+          "propertyNames": {
+            "$ref": "#/$defs/packageId"
+          },
           "additionalProperties": {
-            "enum": [["discover"], ["invoke"], ["subscribe"], ["discover", "invoke"], ["discover", "subscribe"], ["invoke", "subscribe"], ["discover", "invoke", "subscribe"]]
+            "enum": [
+              [
+                "discover"
+              ],
+              [
+                "invoke"
+              ],
+              [
+                "subscribe"
+              ],
+              [
+                "discover",
+                "invoke"
+              ],
+              [
+                "discover",
+                "subscribe"
+              ],
+              [
+                "invoke",
+                "subscribe"
+              ],
+              [
+                "discover",
+                "invoke",
+                "subscribe"
+              ]
+            ]
           }
         },
         "consumerRoles": {

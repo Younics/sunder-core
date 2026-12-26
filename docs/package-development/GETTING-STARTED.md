@@ -23,11 +23,13 @@ dotnet new sunder-package --name MyPackage --packageId my.company.package --pack
 dotnet build MyPackage/MyPackage.csproj
 ```
 
-Omit `--withAvalonia` for a headless service package. The template creates **one authored Library project** with `SunderPackageProject=true`,
+Omit `--withAvalonia` for a headless service package. The template creates **one library project** with
 package metadata, an ordinary private service and a contract lock. Sunder generates
 interfaces, clients, DI, Worker entry points and optional App composition.
 Its versioned Build SDK restores declared exact contract inputs during ordinary
-restore; no preparation script is needed. Explicit API selection remains separate.
+restore. It selects the Worker and target platforms. Keep the NuGet and contract
+locks in source control. [Preview an API selection](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses)
+to inspect the grants and copy the generated service aliases.
 
 | Option | Result |
 | --- | --- |

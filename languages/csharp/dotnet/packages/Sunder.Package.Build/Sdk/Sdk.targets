@@ -3,5 +3,26 @@
        SDK consumes AfterMicrosoftNETSdkTargets. -->
   <Import Project="$(_SunderPackageBuildSdkTargetsDirectory)Sunder.Package.Build.targets"
           Condition="'$(_SunderPackageBuildTargetsImported)' != 'true'" />
+  <!-- Evaluate the authored items first. PackageReference consumers and Core
+       source fixtures that import the build targets directly keep their graph. -->
+  <PropertyGroup Condition="'$(SunderPackageProject)' == 'true'">
+    <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">$(SunderPackageRuntimeIdentifiers)</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SunderPackageProject)' == 'true' and '@(PackageReference->WithMetadataValue('Identity', 'Sunder.Sdk.Worker'))' == ''
+                        and '@(ProjectReference->WithMetadataValue('Filename', 'Sunder.Sdk.Worker'))' == ''">
+    <PackageVersion Include="Sunder.Sdk.Worker" Version="[$(_SunderDefaultWorkerVersion)]"
+                    Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '@(PackageVersion->WithMetadataValue('Identity', 'Sunder.Sdk.Worker'))' == ''" />
+    <PackageReference Include="Sunder.Sdk.Worker">
+      <Version Condition="'$(ManagePackageVersionsCentrally)' != 'true'">[$(_SunderDefaultWorkerVersion)]</Version>
+    </PackageReference>
+  </ItemGroup>
+  <Target Name="_CheckSunderWorkerVersion" AfterTargets="ResolveReferences"
+          Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageCompilationRole)' == '' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_SunderWorkerReference Include="@(ReferencePath->WithMetadataValue('NuGetPackageId', 'Sunder.Sdk.Worker'))" />
+    </ItemGroup>
+    <Error Condition="'%(_SunderWorkerReference.NuGetPackageVersion)' != '' and !$([System.String]::Copy('%(_SunderWorkerReference.NuGetPackageVersion)').StartsWith('1.'))"
+           Text="package-authoring.worker-version-invalid: Sunder.Package.Build requires Sunder.Sdk.Worker major 1. Review the resolved Worker version '%(_SunderWorkerReference.NuGetPackageVersion)' and central package pins." />
+  </Target>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>

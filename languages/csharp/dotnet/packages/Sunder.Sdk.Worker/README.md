@@ -19,12 +19,8 @@ You supply the service behavior and any lifecycle work your package needs.
 - Sunder and its CLI for running the package.
 - A Sunder-managed .NET 11 execution runtime, selected before launch.
 
-```sh
-dotnet add package Sunder.Sdk.Worker
-dotnet add package Sunder.Package.Build --private-assets all
-```
-
-For a new package, use the template below; it configures both references.
+The template uses the Sunder project SDK, which selects the Worker dependency
+during restore. Review its exact version in `packages.lock.json`.
 
 ## Tutorial: initialize a worker with a user preference
 

@@ -59,6 +59,7 @@ public sealed class SunderContent : IAsyncDisposable
     /// This closes the read stream. The caller still owns the content. For streaming or unknown
     /// lengths, use <see cref="OpenReadAsync"/> and enforce the limit as you read.
     /// </remarks>
+    [SunderSdkCapability(SunderSdkCapabilities.ManagedRpcClientV1)]
     public async ValueTask<byte[]> ReadAllBytesAsync(int maximumBytes, bool requireSha256 = false,
         CancellationToken cancellationToken = default)
     {

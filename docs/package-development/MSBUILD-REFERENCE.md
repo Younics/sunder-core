@@ -12,28 +12,35 @@ contract](https://github.com/Younics/sunder-core/blob/main/docs/package-developm
 RPC-prefixed declaration aliases are retired. Advanced descriptor/runtime APIs and
 the historical readers below do not provide a second source-authoring mode.
 
-Reference this tooling from the canonical package project with `Sunder.Sdk.Worker`
-and, for UI, `Sunder.Sdk.Avalonia`. A single source-authored `SunderPackageProject=true`
-library generates isolated Worker/App outputs, composition and one development tree.
+Use the project SDK in the package library. Add `Sunder.Sdk.Avalonia` for a UI.
+One library generates isolated Worker/App outputs, composition and one development tree.
 
 ## Install
 
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.3.1">
+<Project Sdk="Sunder.Package.Build/1.4.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.3" />
-  </ItemGroup>
 </Project>
 ```
 
 The SDK includes `Microsoft.NET.Sdk`; no additional Build `PackageReference` is needed.
 It is available on the first restore, unlike ordinary NuGet `buildTransitive` imports.
+It enables `SunderPackageProject`, selects all six RIDs for restore, and supplies
+an exact `Sunder.Sdk.Worker` reference. The default for Build 1.4.0 is Worker 1.4.0.
+The SDK also enables lock files and copies implementation assemblies for role planning.
+Commit `packages.lock.json` and review it on upgrades. An existing Worker
+`PackageReference` takes precedence. With central package management, a
+`PackageVersion` for Worker selects the version for the implicit reference.
+Keep the Worker, core SDK and optional role SDKs on compatible versions. Build
+rejects a Worker from another major. For a repository-wide Build pin, set
+`msbuild-sdks` in `global.json` and use `<Project Sdk="Sunder.Package.Build">`.
+
+### Advanced: building the tooling from source
+
 Source consumers may import the same `build/Sunder.Package.Build.targets` directly.
 The NuGet package exposes no compile or runtime assembly asset; its task assembly and private dependencies live only under `tasks/net11.0` and are loaded by `buildTransitive/Sunder.Package.Build.targets`.
 
@@ -246,26 +253,21 @@ await SunderWorker.RunAsync(_ => new SunderWorkerOptions([]));
 
 ### Reference A Generated Role From Implementation Tests
 
-An ordinary .NET test/tool project can explicitly reference the canonical package's
-generated role with the standard `ProjectReference` target and global-property metadata:
+In a normal .NET test project, name the roles you exercise, then import the
+test targets with the same SDK version as the package:
 
 ```xml
 <ItemGroup>
-  <ProjectReference Include="../MyPackage/MyPackage.csproj"
-                    Targets="GetSunderPackageRoleReference"
-                    AdditionalProperties="SunderPackageReferenceRole=worker"
-                    ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false"
-                    Aliases="Worker" />
-  <ProjectReference Include="../MyPackage/MyPackage.csproj"
-                    Targets="GetSunderPackageRoleReference"
-                    AdditionalProperties="SunderPackageReferenceRole=app"
-                    ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false"
-                    Aliases="App" />
+  <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="worker" Aliases="Worker" />
+  <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="app" Aliases="App" />
 </ItemGroup>
+<Import Project="TestReferences.targets" Sdk="Sunder.Package.Build" Version="1.4.0" />
 ```
 
 Use `extern alias Worker;` / `extern alias App;` when testing both role-local type
-identities. The explicit target builds the canonical package and returns only the
+identities. Omit the App reference for a headless package. Each item becomes a
+`ProjectReference` with `Targets="GetSunderPackageRoleReference"` and the
+corresponding `SunderPackageReferenceRole`. It builds the package and returns only the
 selected role DLL for the evaluated RID (the native SDK RID when omitted).
 The assembly-output metadata retains the build dependency without exposing the
 canonical project's combined editor compilation as a source-project reference.

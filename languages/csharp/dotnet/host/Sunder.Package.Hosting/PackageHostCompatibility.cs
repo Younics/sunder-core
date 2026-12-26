@@ -25,6 +25,7 @@ public static class PackageHostCompatibility
         SunderSdkCapabilities.RpcV1,
         SunderSdkCapabilities.RpcConsumerRequirementsV1,
         SunderSdkCapabilities.PackageApiSelectionV1,
+        SunderSdkCapabilities.ManagedRpcClientV1,
         SunderSdkCapabilities.RpcCallOwnershipV1,
         SunderSdkCapabilities.RpcExtendedDeadlineV1,
         SunderSdkCapabilities.StacksV1,

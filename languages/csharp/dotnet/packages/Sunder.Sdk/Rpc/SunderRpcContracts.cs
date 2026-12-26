@@ -524,6 +524,7 @@ public sealed class SunderRpcException : Exception
 
     /// <summary>Indicates closed admission for this App activation. Stop observing; replacing the Runtime session cannot reopen it.</summary>
     /// <remarks>This is a lifetime hint, never authority to repeat an operation.</remarks>
+    [SunderSdkCapability(SunderSdkCapabilities.ManagedRpcClientV1)]
     public bool IsAppStopping => Error is
     {
         Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.app.stopping",
@@ -532,12 +533,14 @@ public sealed class SunderRpcException : Exception
 
     /// <summary>Indicates that an exact service binding or session ended. New observations require fresh authorization.</summary>
     /// <remarks>Does not indicate whether an outstanding operation ran.</remarks>
+    [SunderSdkCapability(SunderSdkCapabilities.ManagedRpcClientV1)]
     public bool IsBindingRetired => Error.Kind == SunderRpcErrorKind.StaleEndpoint
         || Error is { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.binding.retired" or "rpc.provider-retired"
             or "rpc.caller-retired" or "rpc.app-session.retired" or "rpc.app-activation.retired" };
 
     /// <summary>Identifies a failed provider handler, distinct from a faulted provider activation.</summary>
     /// <remarks>Side effects may already have occurred. The original error retains all dispatch metadata.</remarks>
+    [SunderSdkCapability(SunderSdkCapabilities.ManagedRpcClientV1)]
     public bool IsHandlerFailure => Error is { Kind: SunderRpcErrorKind.Unavailable, Code: "rpc.provider.handler-fault" };
 
     /// <summary>Reports SDK-authenticated evidence that this generated unary operation did not dispatch its service handler.</summary>

@@ -983,7 +983,9 @@
             "optional"
           ]
         },
-        "selection": { "const": "contracts" },
+        "selection": {
+          "const": "contracts"
+        },
         "bundleRefs": {
           "type": "array",
           "minItems": 1,

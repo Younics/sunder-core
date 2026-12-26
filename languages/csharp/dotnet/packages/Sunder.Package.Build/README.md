@@ -27,16 +27,16 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.3.1">
+<Project Sdk="Sunder.Package.Build/1.4.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <SunderPackageProject>true</SunderPackageProject>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.3" />
-  </ItemGroup>
 </Project>
 ```
+
+The SDK sets up a package library and restores the exact Worker dependency for
+all six supported platforms. Commit `packages.lock.json` and the contract lock.
+An explicit Worker reference or central `PackageVersion` takes precedence.
 
 For the complete project setup, use [Sunder.Package.Templates](../Sunder.Package.Templates/README.md).
 
@@ -50,7 +50,7 @@ dotnet new sunder-package --name HelloSunder --packageId example.hello --package
 cd HelloSunder
 ```
 
-The project sets `SunderPackageProject=true`, contains a service in `Services/`,
+The project contains a service in `Services/`
 and declares package identity in `PackageMetadata.cs`. Add `--withAvalonia` when
 creating the project if you also want a desktop view.
 
@@ -132,7 +132,6 @@ version of this build-tool NuGet.
 
 | Property | Purpose |
 | --- | --- |
-| `SunderPackageProject` | Enables single-project package authoring; set to `true`. |
 | `Version` | Your extension's version. |
 | `SunderPackageRuntimeIdentifiers` | Semicolon-separated target platforms. |
 | `SunderPackageAssetsDirectory` | Source asset directory; defaults to `Assets`. |
@@ -171,7 +170,7 @@ accept/check/freeze workflow described in the
 
 | Symptom | Next step |
 | --- | --- |
-| No development package appears | Confirm `SunderPackageProject=true` and use the template's complete project configuration. |
+| No development package appears | Check the project SDK and build the package project for the current platform. |
 | Generated-output lock is blocked | Stop or observe the owning build. Recovery requires its matching private process marker and exact process-start identity; PID or lock age alone is insufficient. C# and Node tooling share markers under the OS account's `.sunder/generated-output/processes`, independent of Maker's isolated settings home. Unverifiable historical markers remain protected; follow the reported recovery guidance without deleting generated output. |
 | Editing source does not reload | Run both `dotnet watch build` and the Sunder output watcher. |
 | Contract cache input is missing | Run ordinary restore with the declared exact local inputs or locked Registry origin; check the reported effective cache root. |

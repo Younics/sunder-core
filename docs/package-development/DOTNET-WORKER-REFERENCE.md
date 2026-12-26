@@ -22,9 +22,7 @@ There is at most one plan provider. Preparation participants run in dependency
 order, and all implementations share ordinary generated Worker DI ownership.
 Neither interface requires implementing the full background-service lifecycle.
 
-```powershell
-dotnet add package Sunder.Sdk.Worker
-```
+The [project SDK](MSBUILD-REFERENCE.md#install) selects the Worker during restore.
 
 ## Low-level Worker integration
 
@@ -40,8 +38,8 @@ point is the managed `.dll` loaded by the exact bound execution runtime:
   <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.3" />
-  <PackageReference Include="Sunder.Package.Build" Version="1.3.1" PrivateAssets="all" />
+  <PackageReference Include="Sunder.Sdk.Worker" Version="1.4.0" />
+  <PackageReference Include="Sunder.Package.Build" Version="1.4.0" PrivateAssets="all" />
   <SunderPackageTarget Include="runtime/$(RuntimeIdentifier)"
                        Role="runtime"
                        Rid="$(RuntimeIdentifier)"

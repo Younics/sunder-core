@@ -149,6 +149,27 @@ export class RpcError extends Error {
   public readonly error: RpcErrorValue;
   public readonly isHostAuthenticated: boolean;
 
+  /** Stop activation-owned observations. These hints never authorize replay. */
+  public get isAppStopping(): boolean {
+    const { kind, code, dispatchState, retrySafety } = this.error;
+    return kind === "unavailable" && code === "rpc.app.stopping"
+      && dispatchState === "not-dispatched" && retrySafety === "unsafe";
+  }
+
+  /** A new observation needs a freshly authorized binding. */
+  public get isBindingRetired(): boolean {
+    const { kind, code } = this.error;
+    return kind === "stale-endpoint" || (kind === "unavailable" && [
+      "rpc.binding.retired", "rpc.provider-retired", "rpc.caller-retired",
+      "rpc.app-session.retired", "rpc.app-activation.retired",
+    ].includes(code));
+  }
+
+  /** The provider handler failed. Side effects may already have occurred. */
+  public get isHandlerFailure(): boolean {
+    return this.error.kind === "unavailable" && this.error.code === "rpc.provider.handler-fault";
+  }
+
   public constructor(
     error: Omit<RpcErrorValue, "dispatchState" | "retrySafety"> & Partial<Pick<RpcErrorValue, "dispatchState" | "retrySafety">>,
     isHostAuthenticated = false,

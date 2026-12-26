@@ -3,6 +3,13 @@
        buildTransitive import from an ordinary PackageReference. -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
+    <SunderPackageProject Condition="'$(SunderPackageProject)' == ''">true</SunderPackageProject>
+    <IsPackable Condition="'$(IsPackable)' == ''">false</IsPackable>
+    <RestorePackagesWithLockFile Condition="'$(RestorePackagesWithLockFile)' == ''">true</RestorePackagesWithLockFile>
+    <!-- The outer role plan needs implementation assemblies, including for
+         Avalonia dependencies where the reference DLL has the same name. -->
+    <CopyLocalLockFileAssemblies Condition="'$(CopyLocalLockFileAssemblies)' == ''">true</CopyLocalLockFileAssemblies>
+    <_SunderDefaultWorkerVersion>1.4.0</_SunderDefaultWorkerVersion>
     <_SunderPackageBuildSdkDirectory>$(MSBuildThisFileDirectory)</_SunderPackageBuildSdkDirectory>
     <_SunderPackageBuildSdkTargetsDirectory Condition="Exists('$(MSBuildThisFileDirectory)../buildTransitive/Sunder.Package.Build.targets')">$(MSBuildThisFileDirectory)../buildTransitive/</_SunderPackageBuildSdkTargetsDirectory>
     <_SunderPackageBuildSdkTargetsDirectory Condition="'$(_SunderPackageBuildSdkTargetsDirectory)' == ''">$(MSBuildThisFileDirectory)../build/</_SunderPackageBuildSdkTargetsDirectory>

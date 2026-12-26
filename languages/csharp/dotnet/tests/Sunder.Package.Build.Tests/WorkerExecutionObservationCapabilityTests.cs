@@ -34,6 +34,23 @@ public sealed class WorkerExecutionObservationCapabilityTests
     }
 
     [Theory]
+    [InlineData("Services", "SunderContent", "ReadAllBytesAsync")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsAppStopping")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsBindingRetired")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsHandlerFailure")]
+    public void OnlyNewManagedClientMembersRequireTheirHostImplementation(string area, string type, string member)
+    {
+        var diagnostics = new List<string>();
+        var catalog = SdkCapabilityCatalog.Create([typeof(IPackageContext).Assembly.Location], diagnostics);
+        var ns = "Sunder.Sdk." + area;
+        var result = catalog.ResolveMember("Sunder.Sdk", ns, type, member);
+        Assert.Empty(diagnostics);
+        Assert.True(result.IsResolved);
+        Assert.Contains(SunderSdkCapabilities.ManagedRpcClientV1, result.DeclaredCapabilities);
+        Assert.DoesNotContain(SunderSdkCapabilities.ManagedRpcClientV1, catalog.ResolveType("Sunder.Sdk", ns, type).DeclaredCapabilities);
+    }
+
+    [Theory]
     [InlineData(nameof(PackageDevelopmentStatus), "get_RuntimeRevision", SunderSdkCapabilities.PackageDevelopmentRevisionsV1)]
     [InlineData(nameof(PackageDevelopmentStatus), "get_AppliedRevision", SunderSdkCapabilities.PackageDevelopmentRevisionsV1)]
     [InlineData(nameof(IPackageDevelopmentSession), "ReloadAsync", SunderSdkCapabilities.PackageDevelopmentReloadV1)]

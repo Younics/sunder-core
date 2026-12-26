@@ -1,0 +1,16 @@
+<Project>
+  <!-- Import in a normal test project after declaring the references. Keep
+       Aliases and the build dependency; the compiler needs the projected
+       assembly instead of the package's design-time source compilation. -->
+  <ItemGroup>
+    <ProjectReference Include="@(SunderPackageReference)"
+                      Targets="GetSunderPackageRoleReference"
+                      AdditionalProperties="SunderPackageReferenceRole=%(Role)"
+                      ReferenceOutputAssembly="false" OutputItemType="Reference" ResolveableAssembly="false" />
+  </ItemGroup>
+  <Target Name="_ValidateSunderTestReferences" BeforeTargets="ResolveProjectReferences"
+          Condition="'@(SunderPackageReference)' != ''">
+    <Error Condition="'%(SunderPackageReference.Role)' != 'worker' and '%(SunderPackageReference.Role)' != 'app'"
+           Text="package-authoring.reference-role-invalid: Specify Role=&quot;worker&quot; or Role=&quot;app&quot; for '%(SunderPackageReference.Identity)'." />
+  </Target>
+</Project>

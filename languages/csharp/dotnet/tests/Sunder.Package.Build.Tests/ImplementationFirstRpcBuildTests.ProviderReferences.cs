@@ -72,6 +72,37 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var use = Assert.Single(projection.Manifest.UsesContracts!)!;
         Assert.Equal(["discover"], use.Actions);
         SunderRpcAuthoringDocuments.ValidateReceiptConsumerRoles(selected, projection.Manifest, "runtime", new HashSet<string> { "runtime" });
+        // An authentic inventory contains more services than a scoped consumer can use.
+        // Check edits to the receipt even when the inventory and descriptors are intact.
+        void RejectEdit(Action<JsonNode> edit, string diagnostic)
+        {
+            var document = JsonNode.Parse(bytes)!;
+            edit(document);
+            var changed = SunderRpcAuthoringDocuments.WriteDeterministicDocument(JsonSerializer.SerializeToElement(document));
+            var error = Assert.Throws<InvalidDataException>(() =>
+            {
+                var parsed = SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(changed, selected.Sha256, "example.consumer", "1.0.0");
+                SunderRpcAuthoringDocuments.ValidateReceiptConsumerRoles(selected, parsed.Manifest, "runtime", new HashSet<string> { "runtime" });
+            });
+            Assert.Contains(diagnostic, error.Message, StringComparison.Ordinal);
+        }
+        RejectEdit(doc => doc["packageApiImports"]![0]!["bundleRefs"]!.AsArray().RemoveAt(1), "reference closure");
+        RejectEdit(doc => doc["packageApiImports"]![0]!["bundleRefs"]![1]!["contractVersion"] = "9.0.0", "inventory");
+        RejectEdit(doc => doc["packageApiImports"]![0]!["useRefs"]![0]!["role"] = "app", "reviewed package API group");
+        RejectEdit(doc => doc["uses"]![0]!["actions"]!.AsArray().Add("invoke"), "service-reference-use-missing");
+        var differentIntent = selected with
+        {
+            PackageImports = new Dictionary<string, SunderRpcLockedPackageImport>
+            {
+                ["example.models"] = selected.PackageImports["example.models"] with
+                {
+                    SelectedContracts = new Dictionary<string, IReadOnlyList<string>> { ["example.models.holder"] = ["discover", "invoke"] },
+                },
+            },
+        };
+        Assert.Contains("actions differ from the reviewed lock", Assert.Throws<InvalidDataException>(() =>
+            SunderRpcAuthoringDocuments.ValidateReceiptConsumerRoles(differentIntent, projection.Manifest, "runtime",
+                new HashSet<string> { "runtime" })).Message, StringComparison.Ordinal);
         var denied = SunderPackageAuthoringCompiler.Analyze(input with
         {
             Sources = [new("client.cs", """
@@ -104,6 +135,14 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var full = await commands.ExecuteAsync(path, cache, add with { Operation = "Update", Services = "all" });
         Assert.Null(full.ContractLock.PackageImports["example.models"].SelectedContracts);
         Assert.Equal(4, SunderRpcCSharpImportPrepass.Prepare(full.ContractLock, cache).Contracts.Count);
+        var overlapping = await commands.ExecuteAsync(path, cache, new("Implement", "example.models",
+            "example.models.unrelated", ">=1.0.0 <3.0.0", ProviderKey: "extra", Candidate: candidate));
+        var narrowed = await commands.ExecuteAsync(path, cache, add with { Operation = "Update" });
+        Assert.Equal(Assert.Single(overlapping.ContractLock.ProviderImports), Assert.Single(narrowed.ContractLock.ProviderImports));
+        var mixed = SunderRpcCSharpImportPrepass.Prepare(narrowed.ContractLock, cache);
+        Assert.Equal(4, mixed.Contracts.Count);
+        Assert.Equal("extra", Assert.Single(mixed.ProviderSurfaces).Key);
+        Assert.Equal("example.models.holder", Assert.Single(Assert.Single(mixed.PackageApis).Contracts).ContractKey);
     }
 
     [Fact]

@@ -23,7 +23,7 @@ dotnet add package Sunder.Sdk.Stacks
 For generated single-project packages, use the same reference shape as the template:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Stacks" Version="1.3.0" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker" />
+<PackageReference Include="Sunder.Sdk.Stacks" Version="1.4.0" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker" />
 ```
 
 The explicit platform selection supplies the contract used by generated registration.

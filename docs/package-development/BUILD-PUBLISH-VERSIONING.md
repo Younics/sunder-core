@@ -1,6 +1,6 @@
 # Build, Validate, Publish, And Version
 
-> **Source channel:** Applies to SDK `1.3.0`, package manifest V1, .NET 11, and Runtime protocol revision 1. Use the selected component's release tag for released build behavior.
+> **Source channel:** Applies to SDK `1.4.0`, package manifest V1, .NET 11, and Runtime protocol revision 1. Use the selected component's release tag for released build behavior.
 
 Use [single-project authoring](SINGLE-PROJECT-AUTHORING.md) and
 [implementation-first RPC](IMPLEMENTATION-FIRST-RPC.md). Manifest and archive
@@ -11,25 +11,13 @@ outputs are generated; service/view declarations are the authored inputs.
 ## Authored Project Baseline
 
 ```xml
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Sunder.Package.Build/1.4.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.2.3</Version>
-    <RuntimeIdentifiers>linux-x64;linux-arm64;win-x64;win-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
-    <SunderPackageProject>true</SunderPackageProject>
-    <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
-    <EnableAppHostPackDownload>false</EnableAppHostPackDownload>
-    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Worker" Version="1.3.0" />
-    <PackageReference Include="Sunder.Package.Build"
-                      Version="1.3.0"
-                      PrivateAssets="all" />
-  </ItemGroup>
 </Project>
 ```
 
@@ -39,7 +27,7 @@ explicit generated target, self-reference or aggregate wrapper is authored. A C#
 uses its official managed assembly name under `lib/`; runtime/apphost/tooling binaries
 are not package payload. `Sunder.Package.Build` remains private build tooling.
 
-Declare identity and display metadata in the target assemblies. Composed leaves must compile the same metadata:
+Declare identity and display metadata once in `PackageMetadata.cs`:
 
 ```csharp
 using Sunder.Sdk.Packaging;
@@ -51,7 +39,9 @@ using Sunder.Sdk.Packaging;
     Icon = "assets/icon.png")]
 ```
 
-`Version` is separate assembly/package build metadata. Runtime dependencies use `[assembly: SunderPackageDependency(...)]`; NuGet `PackageReference` items are compile/build dependencies and do not create installed-package dependencies.
+`Version` is separate assembly/package build metadata. API imports generate their own
+runtime dependencies. Use `[assembly: SunderPackageDependency(...)]` for installation-only
+dependencies. NuGet `PackageReference` items supply build inputs.
 
 Keep one normal MSBuild `<Version>` in the authored project (or an intentionally shared
 props file). Internal role builds inherit it; there are no separately versioned role projects.

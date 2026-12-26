@@ -32,7 +32,7 @@ repeat restore with the same lock.
 
 ## Ordinary .NET Development
 
-Use `<Project Sdk="Sunder.Package.Build/1.3.1">` (it includes `Microsoft.NET.Sdk`).
+Use `<Project Sdk="Sunder.Package.Build/1.4.0">` (it includes `Microsoft.NET.Sdk`).
 `dotnet restore`, Build's normal restore prepass and solution restore fill missing
 evidence for each canonical project's existing lock. Direct source-target imports
 use the same restore hook. A Build `PackageReference` alone cannot provide this
