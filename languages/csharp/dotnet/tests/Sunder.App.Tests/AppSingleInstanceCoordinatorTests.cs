@@ -40,12 +40,31 @@ public sealed class AppSingleInstanceCoordinatorTests
         Assert.Equal(request, await received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
-    [Fact]
-    public async Task TryForwardLaunchArgumentsAsync_WhenPrimaryIsListening_ForwardsParsedRequest()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryForwardLaunchArgumentsAsync_WhenPrimaryIsListening_ForwardsParsedRequest(bool longTemp)
     {
         var scope = $"Sunder.App.Tests.{Guid.NewGuid():N}";
-        using var primary = AppSingleInstanceCoordinator.Create(scope);
+        // The first path fits in characters but exceeds the Unix socket byte limit.
+        // Avoid changing the test process's temporary directory or pipe defaults.
+        var directory = longTemp ? "/tmp/" + new string('界', 24) : null;
+        using var primary = AppSingleInstanceCoordinator.Create(scope, directory);
         Assert.True(primary.IsPrimary);
+        if (longTemp)
+        {
+            Assert.Matches(OperatingSystem.IsWindows()
+                ? "^sunder-app-[0-9a-f]{24}$"
+                : "^/tmp/CoreFxPipe_sunder-app-[0-9a-f]{24}$", primary.PipeName);
+            using var other = AppSingleInstanceCoordinator.Create(scope + ".other", directory);
+            Assert.True(other.IsPrimary);
+            Assert.NotEqual(primary.PipeName, other.PipeName);
+            using var otherDirectory = AppSingleInstanceCoordinator.Create(scope, "/tmp/" + new string('x', 160));
+            if (OperatingSystem.IsWindows())
+                Assert.Equal(primary.PipeName, otherDirectory.PipeName);
+            else
+                Assert.NotEqual(primary.PipeName, otherDirectory.PipeName);
+        }
 
         var received = new TaskCompletionSource<AppLaunchRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
         primary.SetLaunchRequestHandler((request, _) =>
@@ -55,8 +74,9 @@ public sealed class AppSingleInstanceCoordinatorTests
         });
         primary.StartListening();
 
-        using var secondary = AppSingleInstanceCoordinator.Create(scope);
+        using var secondary = AppSingleInstanceCoordinator.Create(scope, longTemp ? directory + "/" : null);
         Assert.False(secondary.IsPrimary);
+        Assert.Equal(primary.PipeName, secondary.PipeName);
 
         var forwarded = await secondary.TryForwardLaunchArgumentsAsync(
             ["sunder://stacks/sunder.stack.demo"],
@@ -69,8 +89,19 @@ public sealed class AppSingleInstanceCoordinatorTests
 
         // A secondary still finishing its handoff must not prevent a restart.
         await Task.Run(primary.Dispose);
-        using var restarted = AppSingleInstanceCoordinator.Create(scope);
+        if (!OperatingSystem.IsWindows()) Assert.False(File.Exists(primary.PipeName));
+        using var restarted = AppSingleInstanceCoordinator.Create(scope, directory);
         Assert.True(restarted.IsPrimary);
+        Assert.Equal(primary.PipeName, restarted.PipeName);
+    }
+
+    [Fact]
+    public void ShortTemporaryDirectoryKeepsTheExistingProfilePipeLocation()
+    {
+        using var coordinator = AppSingleInstanceCoordinator.Create($"Sunder.App.Tests.{Guid.NewGuid():N}", "/tmp/short-profile/");
+        Assert.Matches(OperatingSystem.IsWindows()
+            ? "^sunder-app-[0-9a-f]{24}$"
+            : "^/tmp/short-profile/CoreFxPipe_sunder-app-[0-9a-f]{24}$", coordinator.PipeName);
     }
 
     [Fact]

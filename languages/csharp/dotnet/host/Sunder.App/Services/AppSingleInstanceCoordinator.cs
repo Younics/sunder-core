@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,12 +9,14 @@ namespace Sunder.App.Services;
 internal sealed class AppSingleInstanceCoordinator : IDisposable
 {
     private static readonly TimeSpan DefaultForwardTimeout = TimeSpan.FromSeconds(5);
+    private static readonly PipeOptions LaunchPipeOptions = OperatingSystem.IsWindows()
+        ? PipeOptions.Asynchronous
+        : PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
     internal const int MaxLaunchPayloadCharacters = 64 * 1024;
     private readonly object _gate = new();
     private readonly Queue<AppLaunchRequest> _pendingLaunchRequests = [];
     private readonly HashSet<Task> _dispatchTasks = [];
     private readonly Mutex? _instanceMarker;
-    private readonly string _pipeName;
     private CancellationTokenSource? _serverCancellation;
     private Task? _serverTask;
     private Func<AppLaunchRequest, CancellationToken, Task>? _launchRequestHandler;
@@ -22,22 +25,49 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
     private AppSingleInstanceCoordinator(Mutex? instanceMarker, string pipeName)
     {
         _instanceMarker = instanceMarker;
-        _pipeName = pipeName;
+        PipeName = pipeName;
     }
 
     public bool IsPrimary => _instanceMarker is not null;
+    internal string PipeName { get; }
 
     public static AppSingleInstanceCoordinator CreateForCurrentUser()
         => Create(BuildCurrentUserScope(Environment.GetEnvironmentVariable(AppLocalState.StateRootEnvironmentVariable)));
 
-    internal static AppSingleInstanceCoordinator Create(string scope)
+    internal static AppSingleInstanceCoordinator Create(string scope, string? temporaryDirectory = null)
     {
         var instanceId = ComputeInstanceId(scope);
+        var name = $"sunder-app-{instanceId}";
+        if (!OperatingSystem.IsWindows())
+        {
+            name = UnixPipePath(name, temporaryDirectory ?? Path.GetTempPath());
+        }
+
         // Creating the named object elects the primary atomically. Its handle can
         // be closed after an await on any thread. Only the primary keeps it alive.
         var marker = new Mutex(initiallyOwned: false, $"Sunder.App.{instanceId}", out var created);
         if (!created) marker.Dispose();
-        return new AppSingleInstanceCoordinator(created ? marker : null, $"sunder-app-{instanceId}");
+        return new AppSingleInstanceCoordinator(created ? marker : null, name);
+    }
+
+    private static string UnixPipePath(string name, string temporaryDirectory)
+    {
+        // Preserve the existing .NET pipe address for launches across an upgrade.
+        // Validate the whole address, including the UTF-8 terminator, before either
+        // peer opens it. CurrentUserOnly authenticates both ends in shared /tmp.
+        var fileName = "CoreFxPipe_" + name;
+        var path = Path.GetFullPath(Path.Combine(temporaryDirectory, fileName));
+        try
+        {
+            _ = new UnixDomainSocketEndPoint(path);
+            return path;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // Unix named mutexes in different temporary directories can elect
+            // independent primaries for one profile. Keep their sockets separate.
+            return Path.Combine("/tmp", $"CoreFxPipe_sunder-app-{ComputeInstanceId(path)}");
+        }
     }
 
     public void StartListening()
@@ -94,9 +124,9 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
             {
                 using var client = new NamedPipeClientStream(
                     ".",
-                    _pipeName,
+                    PipeName,
                     PipeDirection.Out,
-                    PipeOptions.Asynchronous);
+                    LaunchPipeOptions);
 
                 var remaining = deadline - DateTimeOffset.UtcNow;
                 var connectTimeoutMilliseconds = (int)Math.Clamp(remaining.TotalMilliseconds, 100, 500);
@@ -140,16 +170,21 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
 
     private async Task ListenAsync(CancellationToken cancellationToken)
     {
+        const int initialDelayMs = 250;
+        var delayMs = initialDelayMs;
         while (!cancellationToken.IsCancellationRequested)
         {
+            var opening = true;
             try
             {
                 using var server = new NamedPipeServerStream(
-                    _pipeName,
+                    PipeName,
                     PipeDirection.In,
                     maxNumberOfServerInstances: 1,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    LaunchPipeOptions);
+                opening = false;
+                delayMs = initialDelayMs;
                 await server.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
 
                 using var reader = new StreamReader(
@@ -167,10 +202,21 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                AppSessionLog.WriteError("Failed to receive forwarded Sunder launch request.", ex);
+                // A malformed request affects one connection. An invalid listener
+                // address cannot recover by retrying the same constructor.
+                if (opening && ex is ArgumentException or NotSupportedException)
+                {
+                    AppSessionLog.WriteError("Sunder launch forwarding is unavailable for this session.", ex);
+                    return;
+                }
+                if (delayMs == initialDelayMs)
+                {
+                    AppSessionLog.WriteError("Failed to receive forwarded Sunder launch request.", ex);
+                }
                 try
                 {
-                    await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                    if (opening) delayMs = Math.Min(delayMs * 2, 5000);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
