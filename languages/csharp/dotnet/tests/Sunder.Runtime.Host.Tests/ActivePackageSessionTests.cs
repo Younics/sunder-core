@@ -2158,25 +2158,31 @@ public sealed class ActivePackageSessionTests
             var pending = await publisher.BeginPublishAsync(candidate, CancellationToken.None);
 
             var commit = publisher.CommitAsync(pending);
-            await service.CommitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            try
+            {
+                await service.CommitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(0, owner.Generation);
+                Assert.Equal(0, owner.GetSnapshot().SessionGeneration);
+                Assert.Empty(owner.GetSnapshot().ActivePackages);
+                Assert.Throws<RuntimeUnavailableException>(() => owner.State.AcquireLease());
 
-            Assert.Equal(0, owner.Generation);
-            Assert.Equal(0, owner.GetSnapshot().SessionGeneration);
-            Assert.Empty(owner.GetSnapshot().ActivePackages);
-            Assert.Throws<RuntimeUnavailableException>(() => owner.State.AcquireLease());
-
-            await Assert.ThrowsAsync<TimeoutException>(() => commit.WaitAsync(TimeSpan.FromSeconds(2)));
-            await service.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
-
-            Assert.Equal(0, owner.Generation);
-            Assert.True(owner.State.ActiveSession.IsEmpty);
-            Assert.Empty(owner.GetSnapshot().ActivePackages);
-            Assert.Throws<RuntimeUnavailableException>(() => owner.State.AcquireLease());
-            Assert.Equal(1, service.CommitCount);
-            Assert.Equal(0, service.StopCount);
-
-            service.ReleaseCommit();
-            await Assert.ThrowsAsync<TimeoutException>(() => commit);
+                // The deadline cancels the worker. Rollback must still wait for
+                // the in-flight callback before stopping it or reopening leases.
+                await service.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.False(commit.IsCompleted);
+                Assert.Equal(0, owner.Generation);
+                Assert.True(owner.State.ActiveSession.IsEmpty);
+                Assert.Empty(owner.GetSnapshot().ActivePackages);
+                Assert.Throws<RuntimeUnavailableException>(() => owner.State.AcquireLease());
+                Assert.Equal(1, service.CommitCount);
+                Assert.Equal(0, service.StopCount);
+            }
+            finally
+            {
+                service.ReleaseCommit();
+                var error = await Assert.ThrowsAsync<TimeoutException>(() => commit).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
+            }
             await service.StopObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
             using (var lease = owner.State.AcquireLease())
             {
@@ -2188,7 +2194,6 @@ public sealed class ActivePackageSessionTests
         }
         finally
         {
-            service.ReleaseCommit();
             await session.DisposeAsync(TimeSpan.FromSeconds(2));
             await owner.State.ClearActiveSessionAsync();
             TryDeleteDirectory(rootPath);

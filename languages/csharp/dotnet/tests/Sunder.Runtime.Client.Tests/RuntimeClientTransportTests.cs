@@ -869,22 +869,28 @@ public sealed class RuntimeClientTransportTests
             declaredContentLength: 1);
         await using var server = LoopbackStreamingHttpServer.Start(handshake, streaming);
         var connection = new RuntimeConnectionInfo(server.BaseAddress, "secret");
+        // The request deadline also covers connecting and receiving the headers.
+        // Keep the body gated so a slow connection still exercises the read.
+        var watchdog = TimeSpan.FromSeconds(10);
         using var transport = new RuntimeClientTransport(
             () => connection,
-            policy: new RuntimeClientPolicyOptions { RequestTimeout = TimeSpan.FromMilliseconds(250) });
-        await transport.NegotiateAsync();
-
-        using var response = await transport.GetAsync(
-            transport.CreateRequestUri("content"),
-            HttpCompletionOption.ResponseHeadersRead);
-        await streaming.HeadersSent.WaitAsync(TimeSpan.FromSeconds(2));
-        await using var stream = await response.Content.ReadAsStreamAsync();
-        var read = stream.ReadAsync(new byte[1], CancellationToken.None).AsTask();
-        await bodyGate.Entered.WaitAsync(TimeSpan.FromSeconds(2));
+            policy: new RuntimeClientPolicyOptions { RequestTimeout = TimeSpan.FromSeconds(2) });
 
         try
         {
-            await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(TimeSpan.FromSeconds(3)));
+            await transport.NegotiateAsync();
+            using var response = await transport.GetAsync(
+                transport.CreateRequestUri("content"),
+                HttpCompletionOption.ResponseHeadersRead);
+            await streaming.HeadersSent.WaitAsync(watchdog);
+            await bodyGate.Entered.WaitAsync(watchdog);
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            var read = stream.ReadAsync(new byte[1], CancellationToken.None).AsTask();
+            Assert.False(read.IsCompleted);
+
+            // Only the transport's timeout can satisfy the assertion.
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => read).WaitAsync(watchdog);
+            Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
             Assert.Equal(["/api/handshake", "/api/v1/content"], server.Requests.Select(request => request.PathAndQuery));
         }
         finally

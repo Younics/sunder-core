@@ -294,9 +294,9 @@ public sealed class DevelopmentImportAuthorityTests
         await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (cancel) cancellation.Cancel();
         else fixture.Policy.Time.Advance(TimeSpan.FromSeconds(RuntimePolicyTiming.RequestDeadlineSeconds));
-        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation.WaitAsync(TimeSpan.FromSeconds(10)));
-        else Assert.Contains("Development Registry evidence exceeded", (await Assert.ThrowsAsync<TimeoutException>(
-            () => operation.WaitAsync(TimeSpan.FromSeconds(10)))).Message);
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation).WaitAsync(TimeSpan.FromSeconds(10));
+        else Assert.Contains("Development Registry evidence exceeded",
+            (await Assert.ThrowsAsync<TimeoutException>(() => operation).WaitAsync(TimeSpan.FromSeconds(10))).Message);
         Assert.Equal(prior, File.ReadAllBytes(path));
     }
 
