@@ -314,6 +314,74 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
         }
     }
 
+    [Fact]
+    public async Task PackedProjectSdk_RespectsExplicitAndCentralWorkerPinsAndRejectsAnIncompatibleMajor()
+    {
+        var (_, localFeed, configuration) = await feed.Packages.Value;
+        var repository = FindRepositoryRoot();
+        var root = CreateTempDirectory();
+        try
+        {
+            var packages = Path.Combine(repository, "languages/csharp/dotnet/packages");
+            var sdkVersion = XDocument.Load(Path.Combine(packages, "Sunder.Package.Build/Sunder.Package.Build.csproj"))
+                .Descendants("Version").Single().Value;
+            // Keep the extra versions private to this test. Exercise the version
+            // carried through real restore, including NuGet's central pin path.
+            var versions = Path.Combine(root, "versions");
+            foreach (var version in new[] { "1.999.0", "2.0.0" })
+            {
+                foreach (var package in new[] { "Sunder.Sdk", "Sunder.Sdk.Worker" })
+                    AssertSuccess(await RunDotnetAsync(repository, "pack",
+                        Path.Combine(packages, package, package + ".csproj"), "-c", configuration,
+                        "--no-build", "--no-restore", "-o", versions, "-p:PackageVersion=" + version));
+            }
+            await File.WriteAllTextAsync(Path.Combine(root, "NuGet.Config"), $"""
+                <configuration><config><add key="globalPackagesFolder" value="packages"/></config>
+                  <fallbackPackageFolders><clear/></fallbackPackageFolders>
+                  <packageSources><clear/><add key="local" value="{System.Security.SecurityElement.Escape(localFeed)}"/>
+                  <add key="versions" value="{System.Security.SecurityElement.Escape(versions)}"/></packageSources>
+                </configuration>
+                """);
+            foreach (var (name, central, version) in new[]
+            {
+                ("Central", true, "1.999.0"), ("Explicit", false, "1.999.0"), ("Incompatible", true, "2.0.0")
+            })
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+                var project = Path.Combine(directory, "Test.csproj");
+                var reference = $"""<ItemGroup><PackageReference Include="Sunder.Sdk.Worker" Version="[{version}]" /></ItemGroup>""";
+                if (central)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(directory, "Directory.Packages.props"), $"""
+                        <Project>
+                          <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                          <ItemGroup><PackageVersion Include="Sunder.Sdk.Worker" Version="[{version}]" /></ItemGroup>
+                        </Project>
+                        """);
+                }
+                await File.WriteAllTextAsync(project, $"""
+                    <Project Sdk="Sunder.Package.Build/{sdkVersion}">
+                      <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+                      {(central ? "" : reference)}
+                    </Project>
+                    """);
+                AssertSuccess(await RunDotnetAsync(directory, "restore", project, "-warnaserror"));
+                using var graph = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(directory, "packages.lock.json")));
+                var worker = graph.RootElement.GetProperty("dependencies").GetProperty("net11.0").GetProperty("Sunder.Sdk.Worker");
+                Assert.Equal("Direct", worker.GetProperty("type").GetString());
+                Assert.Equal(version, worker.GetProperty("resolved").GetString());
+                var resolve = await RunDotnetAsync(directory, "msbuild", project, "-t:ResolveReferences", "-nologo");
+                if (name != "Incompatible") AssertSuccess(resolve);
+                else
+                {
+                    Assert.NotEqual(0, resolve.ExitCode);
+                    Assert.Contains("package-authoring.worker-version-invalid", resolve.StandardOutput + resolve.StandardError, StringComparison.Ordinal);
+                }
+            }
+        }
+        finally { TryDeleteDirectory(root); }
+    }
+
     [Theory]
     [InlineData("Default")]
     [InlineData("Avalonia")]
