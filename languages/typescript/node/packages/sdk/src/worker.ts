@@ -656,7 +656,8 @@ class WorkerRuntime {
       return;
     }
 
-    if (this.#environment.operationalOutcomesV1 && error instanceof RpcError && operationalErrors.has(error)
+    // Keep nested handler failures distinct from missing services across provider calls.
+    if (this.#environment.operationalOutcomesV1 && error instanceof RpcError && operationalErrors.has(error) && !error.isHandlerFailure
       && (error.error.kind === "resource-exhausted" || error.error.kind === "unavailable" || error.error.kind === "deadline-exceeded")) {
       // Never forward a nested call's NotDispatched/Safe stamp to the enclosing
       // provider call. The Host owns its code, message and dispatch/retry metadata.
