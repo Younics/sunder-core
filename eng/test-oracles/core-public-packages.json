@@ -53,6 +53,7 @@
       "requiredEntries": [
         "Sdk/Sdk.props",
         "Sdk/Sdk.targets",
+        "Sdk/TestReferences.targets",
         "buildTransitive/Sunder.Package.Build.props",
         "buildTransitive/Sunder.Package.Build.targets",
         "buildTransitive/Sunder.Package.Build.Contracts.Restore.targets",
