@@ -11,6 +11,25 @@ internal static class SunderPlatformContractCatalog
 {
     private const string MandatoryContractId = "sunder.stack.contributor";
 
+    // Callers guard the input directory and the selected file before reading it.
+    // Only a missing pin permits the default, never a bad file or a dangling link.
+    internal static string FileInDirectory(string directory, string? contentIdentity)
+    {
+        if (contentIdentity is not null)
+        {
+            if (!PackageContentSignatureValidator.IsLowercaseSha256(contentIdentity))
+                throw new InvalidDataException("A platform catalog requires a canonical content identity.");
+            var pinned = Path.Combine(directory, contentIdentity + ".json");
+            try
+            {
+                _ = File.GetAttributes(pinned);
+                return pinned;
+            }
+            catch (FileNotFoundException) when (new FileInfo(pinned).LinkTarget is null && new DirectoryInfo(pinned).LinkTarget is null) { }
+        }
+        return Path.Combine(directory, "sunder-platform-contracts.v1.json");
+    }
+
     public static byte[] Create(
         string releaseVersion,
         IReadOnlyList<SunderRpcContractDescriptor> contracts)

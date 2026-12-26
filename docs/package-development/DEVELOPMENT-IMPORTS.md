@@ -26,8 +26,11 @@ sunder dev package run ./dist/sunder-dev --watch
 Use your actual canonical output folder. Node normally emits `dist/sunder-dev`; a
 .NET canonical project emits `bin/<configuration>/<target-framework>/sunder-dev`.
 The same Runtime operation consumes either language's validated manifest.
-Repeat `--candidate` for every selected package artifact. Omit `--platform-catalog`
-when the package has no platform constraints. For published imports, use
+Repeat `--candidate` for every selected package artifact. For `--platform-catalog`,
+pass the catalog file or the same directory used for [contract restore](CONTRACT-RESTORE-CACHE.md).
+For each selected catalog the Runtime looks for `<catalog-content-identity>.json`.
+It tries `sunder-platform-contracts.v1.json` only when that file is absent.
+Omit `--platform-catalog` when the package has no platform constraints. For published imports, use
 `prepare-imports <folder> --registry <https-origin>` instead of local inputs.
 
 ## Preparation

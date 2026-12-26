@@ -14,9 +14,7 @@ internal sealed partial class SunderRpcContractRestore
         if (Directory.Exists(path))
         {
             GeneratedOutputPathSafety.EnsureRegularDirectory(path, "platform catalog inputs");
-            var pinned = identity is null ? null : Path.Combine(path, identity + ".json");
-            path = pinned is not null && GeneratedOutputPathSafety.PathExists(pinned)
-                ? pinned : Path.Combine(path, "sunder-platform-contracts.v1.json");
+            path = SunderPlatformContractCatalog.FileInDirectory(path, identity);
         }
         if (!GeneratedOutputPathSafety.PathExists(path))
             throw Error("contract-cache.entry-missing", $"Supply the sunder.core catalog {identity} at '{path}' with -p:SunderPlatformCatalogPath. No Registry is inferred.");

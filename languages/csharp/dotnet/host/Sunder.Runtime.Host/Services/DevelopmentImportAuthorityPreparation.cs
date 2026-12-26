@@ -62,12 +62,24 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
             foreach (var artifact in artifacts)
                 AddInventory(artifact, selected.GetValueOrDefault(artifact.PackageId!)
                     ?? throw DevelopmentImportAuthorityStore.Invalid("A selected package needs its exact local --candidate archive."));
-            if (request.PlatformCatalogPath is not null)
+            if (subjects.Length == 0 && request.PlatformCatalogPath is not null)
+                throw DevelopmentImportAuthorityStore.Invalid("This package has no platform constraints. Omit --platform-catalog.");
+            var input = request.PlatformCatalogPath is null ? null : Path.GetFullPath(request.PlatformCatalogPath);
+            var directory = Directory.Exists(input) ? Path.TrimEndingDirectorySeparator(input) : null;
+            if (directory is not null) PackageStorePathGuard.EnsureNotReparsePoint(directory);
+            foreach (var subject in subjects)
             {
-                var path = Path.GetFullPath(request.PlatformCatalogPath);
+                token.ThrowIfCancellationRequested();
+                var path = directory is null ? input : SunderPlatformContractCatalog.FileInDirectory(directory, subject.CatalogSha256);
+                if (path is null || !File.Exists(path))
+                    throw DevelopmentImportAuthorityStore.Invalid($"Supply the {subject.AuthorityId} catalog {subject.CatalogSha256} with --platform-catalog <file-or-directory>. No Registry is inferred.");
                 PackageStorePathGuard.EnsureSafe(path, Path.GetDirectoryName(path)!);
-                var bytes = await DevelopmentImportAuthorityStore.ReadAsync(path, (int)Math.Min(67_108_864, remaining), token);
-                _ = SunderPlatformContractCatalog.Verify(bytes);
+                var bytes = await DevelopmentImportAuthorityStore.ReadAsync(path, (int)remaining, token);
+                remaining -= bytes.Length;
+                // Bind each file to its own pin even when multiple catalogs are supplied.
+                // Validate below checks canonical encoding, release and descriptor inventory.
+                if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != subject.CatalogSha256)
+                    throw DevelopmentImportAuthorityStore.Invalid($"The local catalog differs from {subject.AuthorityId} {subject.ReleaseVersion} ({subject.CatalogSha256}).");
                 catalogs.Add(Convert.ToBase64String(bytes));
             }
         }

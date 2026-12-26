@@ -157,10 +157,61 @@ public sealed class DevelopmentImportAuthorityTests
 
         var path = fixture.Store.PathFor(result.ManifestSha256); var retained = File.ReadAllBytes(path);
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(new(fixture.Folder), default));
+        if (!platform)
+        {
+            var extra = request with { PlatformCatalogPath = fixture.Folder };
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(extra, default));
+            Assert.Contains("Omit --platform-catalog", error.Message);
+        }
         Assert.Equal(retained, File.ReadAllBytes(path));
         var missingKind = JsonNode.Parse(retained)!.AsObject(); missingKind.Remove("sourceKind");
         File.WriteAllText(path, missingKind.ToJsonString());
         await Assert.ThrowsAsync<JsonException>(() => fixture.Store.ResolveAsync(fixture.Source(), default));
+    }
+
+    [Fact]
+    public async Task LocalPreparationUsesThePinnedCatalogBeforeTheDefaultAndPreservesEarlierEvidenceOnFailure()
+    {
+        using var fixture = new Fixture(optional: true, platform: true) { Offline = true };
+        var inputs = await fixture.LocalInputs();
+        var directory = fixture.Temp.CreateDirectory("catalogs");
+        var canonical = File.ReadAllBytes(inputs.PlatformCatalogPath!);
+        var identity = Assert.Single(DevelopmentImportAuthorityStore.Platforms(fixture.Source().Manifest!)).CatalogSha256;
+        var pinned = Path.Combine(directory, identity + ".json");
+        var fallback = Path.Combine(directory, "sunder-platform-contracts.v1.json");
+        var request = inputs with { PlatformCatalogPath = directory };
+        var missing = await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(request, default));
+        Assert.Contains(identity, missing.Message);
+        Assert.Contains("--platform-catalog", missing.Message);
+
+        File.WriteAllBytes(fallback, canonical);
+        var prepared = await fixture.Preparation.PrepareAsync(request, default);
+        File.WriteAllText(fallback, "{}");
+        File.WriteAllBytes(pinned, canonical);
+        Assert.Equal(prepared, await fixture.Preparation.PrepareAsync(request, default));
+        var path = fixture.Store.PathFor(prepared.ManifestSha256);
+        var evidence = File.ReadAllBytes(path);
+        File.WriteAllBytes(fallback, canonical);
+        File.WriteAllText(pinned, "{}");
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(request, default));
+        Assert.Equal(evidence, File.ReadAllBytes(path));
+        Assert.Equal(0, fixture.Requests);
+    }
+
+    [SymbolicLinkFact(directory: false)]
+    public async Task LocalPreparationRejectsALinkAtThePinnedCatalogEvenWithAValidDefault()
+    {
+        using var fixture = new Fixture(optional: true, platform: true) { Offline = true };
+        var inputs = await fixture.LocalInputs();
+        var directory = fixture.Temp.CreateDirectory("catalogs");
+        var identity = Assert.Single(DevelopmentImportAuthorityStore.Platforms(fixture.Source().Manifest!)).CatalogSha256;
+        File.Copy(inputs.PlatformCatalogPath!, Path.Combine(directory, "sunder-platform-contracts.v1.json"));
+        File.CreateSymbolicLink(Path.Combine(directory, identity + ".json"), inputs.PlatformCatalogPath!);
+        var request = inputs with { PlatformCatalogPath = directory };
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(request, default));
+        File.Delete(inputs.PlatformCatalogPath!);
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Preparation.PrepareAsync(request, default));
+        Assert.Equal(0, fixture.Requests);
     }
 
     [Fact]

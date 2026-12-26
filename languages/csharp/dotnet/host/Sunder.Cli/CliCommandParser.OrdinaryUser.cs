@@ -50,7 +50,7 @@ internal sealed partial class CliCommandParser
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };
-        var catalog = ValueOption("--platform-catalog", "Exact local Core platform catalog.", "path");
+        var catalog = ValueOption("--platform-catalog", "Local Core platform catalog file or directory of pinned catalogs.", "path");
         prepare.Arguments.Add(prepareFolder); prepare.Options.Add(registry); prepare.Options.Add(candidates); prepare.Options.Add(catalog);
         prepare.Validators.Add(result =>
         {
