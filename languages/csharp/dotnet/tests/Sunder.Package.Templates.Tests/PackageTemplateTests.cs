@@ -157,7 +157,15 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             var authoredDependencies = TemplateDependencies(payload);
             Assert.Equal(authoredDependencies.Keys.Order(StringComparer.Ordinal),
                 sunderReferences.Select(reference => reference.Attribute("Include")!.Value).Order(StringComparer.Ordinal));
-            Assert.All(sunderReferences, reference => Assert.Equal(authoredDependencies[reference.Attribute("Include")!.Value], reference.Attribute("Version")?.Value));
+            Assert.All(sunderReferences, reference =>
+            {
+                var version = reference.Attribute("Version")!.Value;
+                Assert.Equal(authoredDependencies[reference.Attribute("Include")!.Value], version);
+                // Maker can select an unpublished package from a developer feed
+                // only when the generated project requests that exact version.
+                Assert.True(version is ['[', .., ']'] && SemanticVersion.TryParse(version[1..^1], out _),
+                    $"The generated {reference.Attribute("Include")!.Value} reference needs an exact pin.");
+            });
             var generatedSdk = XDocument.Load(Path.Combine(output, "Escaped.Sample.csproj")).Root!.Attribute("Sdk")!.Value;
             var authoredSdk = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in")).Root!.Attribute("Sdk")!.Value;
             Assert.Equal(authoredSdk, generatedSdk);
