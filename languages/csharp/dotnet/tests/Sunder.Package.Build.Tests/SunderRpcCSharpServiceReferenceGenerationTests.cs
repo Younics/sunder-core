@@ -59,12 +59,23 @@ public sealed partial class SunderRpcCSharpServiceReferenceGenerationTests
         }
         else Assert.False(File.Exists(Path.Combine(output, "app-authoring-receipt.v1.json")));
 
-        // Availability of the neutral factory type must not grant consumption.
-        await File.WriteAllTextAsync(sourcePath, source.Replace(runtimeUse + "\npublic interface TargetService", "public interface TargetService", StringComparison.Ordinal)
-            .Replace(runtimeUse + "\n[SunderAppUse", "[SunderAppUse", StringComparison.Ordinal));
+        // Discovering a transported reference does not authorize a call on it.
+        var targetUseIndex = source.IndexOf(runtimeUse, StringComparison.Ordinal);
+        var withoutUse = source.Remove(targetUseIndex, runtimeUse.Length);
+        await File.WriteAllTextAsync(sourcePath, withoutUse.Insert(targetUseIndex, "[SunderRuntimeUse(Actions = [\"discover\"])]"));
+        var invocation = await Run("Check");
+        Assert.NotEqual(0, invocation.Exit);
+        Assert.Contains("package-authoring.missing-action", invocation.Output, StringComparison.Ordinal);
+        Assert.Contains("Producer.cs(", invocation.Output, StringComparison.Ordinal);
+        Assert.Contains("Runtime references 'target'", invocation.Output, StringComparison.Ordinal);
+        Assert.Contains("without 'invoke'", invocation.Output, StringComparison.Ordinal);
+
+        // Even without a call, the reachable reference still requires discovery.
+        await File.WriteAllTextAsync(sourcePath, withoutUse.Replace("target.Service.ReadAsync(token)", "ValueTask.FromResult(\"unused\")", StringComparison.Ordinal));
         var denied = await Run("Check");
         Assert.NotEqual(0, denied.Exit);
         Assert.Contains("rpc-authoring.service-reference-use-missing", denied.Output, StringComparison.Ordinal);
+        Assert.Contains("Role 'runtime'", denied.Output, StringComparison.Ordinal);
 
         // The strict generated-member pass still rejects unresolved authored calls.
         await File.WriteAllTextAsync(sourcePath, source.Replace("target.Service.ReadAsync(token)", "target.Service.MissingAsync(token)", StringComparison.Ordinal));
