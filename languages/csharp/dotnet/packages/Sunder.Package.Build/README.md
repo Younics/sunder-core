@@ -40,6 +40,24 @@ An explicit Worker reference or central `PackageVersion` takes precedence.
 
 For the complete project setup, use [Sunder.Package.Templates](../Sunder.Package.Templates/README.md).
 
+### Offline package inspection
+
+Tools that inspect local builds can opt into the validator shipped with this
+SDK. Add the reference only in the inspecting tool:
+
+```xml
+<ItemGroup>
+  <Reference Include="Sunder.Package.Format" HintPath="$(SunderPackageFormatAssembly)" Private="true" />
+</ItemGroup>
+```
+
+Use `Sunder.Package.Format.SunderPackageArchiveInspector.InspectDevelopmentAsync`
+for a development folder or `InspectArchiveAsync` for an archive. Neither runs
+the project or its payload. Check `Success` before using `Manifest` or
+`SourceContentIdentity`. For an archive, `ArchiveSha256` identifies the exact
+compressed bytes inspected. Check that digest again if you reopen the file.
+Keep the SDK version pinned and revalidate the tool when upgrading it.
+
 ## Tutorial: from source to an installable extension
 
 ### 1. Create a package

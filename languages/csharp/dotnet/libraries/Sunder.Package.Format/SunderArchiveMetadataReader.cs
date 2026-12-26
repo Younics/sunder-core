@@ -22,16 +22,18 @@ internal static class SunderArchiveMetadataReader
             FileShare.Read,
             CopyBufferSize,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (stream.Length > maxBytes)
+        var length = stream.Length;
+        if (length > maxBytes)
         {
             throw new InvalidDataException($"Metadata file '{relativePath}' exceeds the {maxBytes}-byte limit.");
         }
 
-        var bytes = new byte[checked((int)stream.Length)];
+        var bytes = new byte[checked((int)length)];
         var startPosition = stream.Position;
         try
         {
             await stream.ReadExactlyAsync(bytes, cancellationToken);
+            if (stream.Length != length) throw new IOException($"Metadata file '{relativePath}' changed during reading.");
             return StrictUtf8.GetString(bytes);
         }
         finally

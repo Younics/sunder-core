@@ -49,6 +49,8 @@ type public sealed class Sunder.Package.Format.SunderPackageApiImportManifest
 type public static class Sunder.Package.Format.SunderPackageArchiveInspector
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ExtractAndValidateAsync(System.String packagePath, System.String stagingPath, Sunder.Package.Format.SunderArchiveExtractionOptions options)
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ExtractAndValidateAsync(System.String packagePath, System.String stagingPath, System.Threading.CancellationToken cancellationToken = null)
+  method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> InspectArchiveAsync(System.String packagePath, System.Threading.CancellationToken cancellationToken = null)
+  method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> InspectDevelopmentAsync(System.String folder, System.Threading.CancellationToken cancellationToken = null)
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ValidateExtractedPackageAsync(System.String stagingPath, System.Int32 maxMetadataJsonBytes, System.Threading.CancellationToken cancellationToken = null)
   method public static System.Threading.Tasks.Task<Sunder.Package.Format.SunderPackageArchiveValidationResult> ValidateExtractedPackageAsync(System.String stagingPath, System.Threading.CancellationToken cancellationToken = null)
   method public static System.Void ExtractArchive(System.String packagePath, System.String stagingPath)
@@ -59,6 +61,8 @@ type public sealed class Sunder.Package.Format.SunderPackageArchiveValidationRes
   property Sunder.Package.Format.SunderPackageManifest? Manifest { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<System.String> Errors { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<System.String> Warnings { public get; public init; }
+  property System.String? ArchiveSha256 { public get; public init; }
+  property System.String? SourceContentIdentity { public get; public init; }
   method public Sunder.Package.Format.SunderPackageArchiveValidationResult <Clone>$()
   method public System.Void Deconstruct(out Sunder.Package.Format.SunderPackageManifest? Manifest, out System.Collections.Generic.IReadOnlyList<System.String> Warnings, out System.Collections.Generic.IReadOnlyList<System.String> Errors)
   method public final virtual System.Boolean Equals(Sunder.Package.Format.SunderPackageArchiveValidationResult? other)
@@ -296,6 +300,10 @@ type public static class Sunder.Package.Format.SunderPackageManifestValidator
   method public static System.Collections.Generic.IReadOnlyList<System.String> Validate(Sunder.Package.Format.SunderPackageManifest? manifest, System.String rootPath)
   method public static System.Collections.Generic.IReadOnlyList<System.String> ValidateTargetMetadata(Sunder.Package.Format.SunderPackageTargetManifest target)
   method public static System.Void Validate(Sunder.Package.Format.SunderPackageManifest? manifest, System.String rootPath, System.Collections.Generic.ICollection<System.String> errors)
+type public static class Sunder.Package.Format.SunderPackageNames
+  field public const System.Int32 MaximumDisplayNameLength = 256
+  method public static System.String GeneratedNamespace(System.String packageId, System.String area)
+  method public static System.String ProjectName(System.String displayName)
 type public enum Sunder.Package.Format.SunderPackagePayloadLayer : System.Int32, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
   field public const Sunder.Package.Format.SunderPackagePayloadLayer RoleShared = 1
   field public const Sunder.Package.Format.SunderPackagePayloadLayer Shared = 0

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,6 +15,40 @@ public static class SunderPackageArchiveInspector
     private static readonly SunderPackageJsonContext JsonContext = new(JsonOptions);
     private static readonly ArchiveRelativePath ManifestPath = ArchiveRelativePath.Parse(SunderPackageFormat.ManifestPath);
     private static readonly ArchiveRelativePath ContentIndexPath = ArchiveRelativePath.Parse(SunderPackageFormat.ContentIndexPath);
+
+    /// <summary>Inspect a private snapshot without executing package or project code.</summary>
+    public static async Task<SunderPackageArchiveValidationResult> InspectArchiveAsync(
+        string packagePath, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var source = SunderPackageInspectionFiles.Normalize(packagePath);
+        var temporary = Directory.CreateTempSubdirectory("sunder-inspect-");
+        try
+        {
+            var copy = Path.Combine(temporary.FullName, "candidate.sunderpkg");
+            var hash = await SunderPackageInspectionFiles.HashArchiveAsync(source, copy, cancellationToken);
+            var root = Path.Combine(temporary.FullName, "extracted");
+            await SunderArchive.ExtractAtomicAsync(copy, root,
+                SunderArchiveExtractionOptions.Default with { CancellationToken = cancellationToken });
+            var result = await InspectDevelopmentAsync(root, cancellationToken);
+            if (!result.Success) return result;
+            if (hash != await SunderPackageInspectionFiles.HashArchiveAsync(source, null, cancellationToken))
+                throw new IOException("The selected archive changed during inspection.");
+            return result with { ArchiveSha256 = hash };
+        }
+        finally { SunderArchiveFileSystem.TryDeleteDirectory(temporary.FullName); }
+    }
+
+    /// <summary>Validate all local output and bind the exact metadata to its reload identity.</summary>
+    public static Task<SunderPackageArchiveValidationResult> InspectDevelopmentAsync(
+        string folder, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var root = SunderPackageInspectionFiles.Normalize(folder);
+        SunderPackageInspectionFiles.EnsureSafePath(root);
+        return ValidateExtractedPackageCoreAsync(root, SunderArchiveExtractionOptions.Default.MaxMetadataJsonBytes,
+            cancellationToken, ioObserver: null, inspect: true);
+    }
 
     public static Task<SunderPackageArchiveValidationResult> ExtractAndValidateAsync(
         string packagePath,
@@ -94,7 +129,8 @@ public static class SunderPackageArchiveInspector
         int maxMetadataJsonBytes,
         CancellationToken cancellationToken,
         ISunderPackageValidationIoObserver? ioObserver,
-        IReadOnlyList<SunderPackageTargetKey>? acquiredTargets = null)
+        IReadOnlyList<SunderPackageTargetKey>? acquiredTargets = null,
+        bool inspect = false)
     {
         var warnings = new List<string>();
         var errors = new List<string>();
@@ -118,24 +154,15 @@ public static class SunderPackageArchiveInspector
 
         SunderPackageManifest? manifest;
         SunderPackageContentIndex? contentIndex;
+        string manifestJson, indexJson;
         try
         {
-            manifest = StrictJsonSerializer.Deserialize(
-                await SunderArchiveMetadataReader.ReadJsonAsync(
-                    stagingPath,
-                    ManifestPath,
-                    maxMetadataJsonBytes,
-                    cancellationToken,
-                    ioObserver),
-                JsonContext.SunderPackageManifest);
-            contentIndex = StrictJsonSerializer.Deserialize(
-                await SunderArchiveMetadataReader.ReadJsonAsync(
-                    stagingPath,
-                    ContentIndexPath,
-                    maxMetadataJsonBytes,
-                    cancellationToken,
-                    ioObserver),
-                JsonContext.SunderPackageContentIndex);
+            manifestJson = await SunderArchiveMetadataReader.ReadJsonAsync(
+                stagingPath, ManifestPath, maxMetadataJsonBytes, cancellationToken, ioObserver);
+            manifest = StrictJsonSerializer.Deserialize(manifestJson, JsonContext.SunderPackageManifest);
+            indexJson = await SunderArchiveMetadataReader.ReadJsonAsync(
+                stagingPath, ContentIndexPath, maxMetadataJsonBytes, cancellationToken, ioObserver);
+            contentIndex = StrictJsonSerializer.Deserialize(indexJson, JsonContext.SunderPackageContentIndex);
         }
         catch (OperationCanceledException)
         {
@@ -160,9 +187,26 @@ public static class SunderPackageArchiveInspector
             errors,
             cancellationToken,
             ioObserver);
+        string? identity = null;
+        if (inspect && errors.Count == 0)
+        {
+            // Strict UTF-8 preserves the exact bytes, including line endings.
+            // Recheck after the digest pass over the payload, before handing
+            // a reload identity to a caller observing a live build directory.
+            async Task<byte[]> VerifiedHash(ArchiveRelativePath path, string original)
+            {
+                var current = await SunderArchiveMetadataReader.ReadJsonAsync(
+                    stagingPath, path, maxMetadataJsonBytes, cancellationToken);
+                if (current != original) throw new IOException("Development metadata changed during output validation.");
+                return SHA256.HashData(Encoding.UTF8.GetBytes(original));
+            }
+            identity = SunderPackageInspectionFiles.ContentIdentity(
+                await VerifiedHash(ManifestPath, manifestJson), await VerifiedHash(ContentIndexPath, indexJson));
+        }
         return new SunderPackageArchiveValidationResult(errors.Count == 0 ? manifest : null, warnings, errors)
         {
             ContentIndex = errors.Count == 0 ? contentIndex : null,
+            SourceContentIdentity = identity,
         };
     }
 }

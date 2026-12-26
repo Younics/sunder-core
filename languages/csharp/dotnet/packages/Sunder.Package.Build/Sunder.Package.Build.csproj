@@ -93,7 +93,7 @@
     <_SunderEditorPackageRoot>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))</_SunderEditorPackageRoot>
   </PropertyGroup>
   <ItemGroup>
-    <_SunderEditorSource Include="Editor/*.cs;Editor/Shared/*.cs" />
+    <_SunderEditorSource Include="Editor/*.cs;Editor/Shared/*.cs;../../libraries/Sunder.Package.Format/SunderPackageNames.cs;../Sunder.Sdk/Packaging/PackageIdSyntax.cs" />
     <_SunderEditorReference Include="$(_SunderEditorPackageRoot)netstandard.library/$(_SunderEditorReferenceVersion)/build/netstandard2.0/ref/*.dll" />
     <_SunderEditorReference Include="$(_SunderEditorPackageRoot)microsoft.codeanalysis.common/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.dll" />
     <_SunderEditorReference Include="$(_SunderEditorPackageRoot)microsoft.codeanalysis.csharp/$(_SunderEditorRoslynVersion)/lib/netstandard2.0/Microsoft.CodeAnalysis.CSharp.dll" />

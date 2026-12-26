@@ -11,6 +11,9 @@
     <CopyLocalLockFileAssemblies Condition="'$(CopyLocalLockFileAssemblies)' == ''">true</CopyLocalLockFileAssemblies>
     <_SunderDefaultWorkerVersion>1.4.0</_SunderDefaultWorkerVersion>
     <_SunderPackageBuildSdkDirectory>$(MSBuildThisFileDirectory)</_SunderPackageBuildSdkDirectory>
+    <!-- Offline inspection tools may explicitly reference the matching validator.
+         Ordinary packages acquire no additional assembly or runtime dependency. -->
+    <SunderPackageFormatAssembly>$(MSBuildThisFileDirectory)../tasks/net11.0/Sunder.Package.Format.dll</SunderPackageFormatAssembly>
     <_SunderPackageBuildSdkTargetsDirectory Condition="Exists('$(MSBuildThisFileDirectory)../buildTransitive/Sunder.Package.Build.targets')">$(MSBuildThisFileDirectory)../buildTransitive/</_SunderPackageBuildSdkTargetsDirectory>
     <_SunderPackageBuildSdkTargetsDirectory Condition="'$(_SunderPackageBuildSdkTargetsDirectory)' == ''">$(MSBuildThisFileDirectory)../build/</_SunderPackageBuildSdkTargetsDirectory>
   </PropertyGroup>
