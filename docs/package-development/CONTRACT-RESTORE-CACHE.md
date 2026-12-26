@@ -81,10 +81,11 @@ without generating consumer uses.
 Online restore verifies the complete selected public inventory, exact descriptor
 metadata, package authority, canonical descriptor and ABI hashes, byte length and
 strong ETag. Metadata uses `application/json`; descriptors use
-`application/schema+json`. Both tools request `Accept-Encoding: identity` so the
-catalog length and ETag refer to the exact bytes being verified. A proxy must
-honor this request. Both tools reject compressed responses, redirects and
-changed response origins.
+`application/schema+json`. The C# and Node tools and the Runtime's development
+import preparation request `Accept-Encoding: identity` so the catalog length
+and ETag refer to the exact bytes being verified. A proxy must honor this
+request. These clients reject compressed responses, redirects and changed
+response origins.
 Both tools allow 15 seconds for connection and headers and 30 seconds without
 body progress. The total body budget is 60 seconds plus one second per 256 KiB
 of declared length (or the bounded maximum for unknown lengths). Canonical

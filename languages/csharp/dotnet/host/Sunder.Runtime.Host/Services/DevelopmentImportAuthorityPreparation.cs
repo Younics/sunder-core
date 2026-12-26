@@ -131,12 +131,16 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
             {
                 var uri = new Uri(new Uri(origin + "/"), route);
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                // The catalog length and strong ETag identify the uncompressed representation.
+                request.Headers.AcceptEncoding.Add(new("identity"));
                 using var response = await http.SendAsync(request, requestToken);
+                var encoding = response.Content.Headers.ContentEncoding;
                 if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != uri
                     || response.Content.Headers.ContentType?.MediaType != "application/json"
+                    || encoding.Count > 1 || encoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase))
                     || etag is not null && response.Headers.ETag?.ToString() != etag
                     || length is not null && response.Content.Headers.ContentLength != length)
-                    throw DevelopmentImportAuthorityStore.Invalid("Registry evidence must be an exact successful same-origin JSON response.");
+                    throw DevelopmentImportAuthorityStore.Invalid("Registry evidence must be an exact successful same-origin uncompressed JSON response.");
                 maximum = (int)Math.Min(maximum, remaining);
                 if (maximum < 1 || response.Content.Headers.ContentLength > maximum) throw DevelopmentImportAuthorityStore.Invalid("Registry evidence exceeds its total byte budget.");
                 await using var input = await response.Content.ReadAsStreamAsync(requestToken); using var output = new MemoryStream(); var buffer = new byte[16 * 1024];

@@ -209,6 +209,7 @@ public sealed class DevelopmentImportAuthorityTests
     [InlineData("signature")]
     [InlineData("catalog-metadata")]
     [InlineData("catalog-etag")]
+    [InlineData("catalog-encoding")]
     [InlineData("catalog-length")]
     [InlineData("catalog-missing")]
     public async Task InvalidOriginalCatalogCannotReplaceRetainedDevelopmentEvidence(string failure)
@@ -318,6 +319,7 @@ public sealed class DevelopmentImportAuthorityTests
     public async Task MetadataOnlyPlatformEvidenceKeepsOriginalSignatureOffline()
     {
         using var fixture = new Fixture(platform: true); var result = await fixture.Prepare();
+        Assert.Equal(["identity", "identity", "identity"], fixture.AcceptedEncodings);
         Assert.Equal(1, result.PlatformCatalogs); var source = fixture.Source();
         var evidence = await fixture.Store.ResolveAsync(source, default);
         source = source with { DevelopmentImports = evidence };
@@ -427,7 +429,8 @@ public sealed class DevelopmentImportAuthorityTests
         internal bool Offline { get; set; }
         internal string? Failure { get; set; }
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? SendOverride { get; set; }
-        internal int Requests { get; private set; }
+        internal List<string> AcceptedEncodings { get; } = [];
+        internal int Requests => AcceptedEncodings.Count;
         private readonly byte[]? _envelope;
         private readonly SunderVerifiedPlatformContractCatalog? _catalog;
         internal Fixture(bool optional = false, bool required = false, bool platform = false)
@@ -530,7 +533,8 @@ public sealed class DevelopmentImportAuthorityTests
             ContractId = Contract.ContractId, Version = Contract.Version, DescriptorPath = "contracts/api.json", DescriptorSha256 = Contract.Sha256, AbiSha256 = Contract.AbiSha256, Exposure = "public" };
         private HttpResponseMessage Send(HttpRequestMessage request)
         {
-            if (Offline) throw new InvalidOperationException("Offline load must not use HTTP."); Requests++;
+            if (Offline) throw new InvalidOperationException("Offline load must not use HTTP.");
+            AcceptedEncodings.Add(request.Headers.AcceptEncoding.ToString());
             object body = Inventory; byte[]? bytes = null;
             if (request.RequestUri!.AbsolutePath.EndsWith("/catalog", StringComparison.Ordinal)) bytes = _envelope!;
             else if (request.RequestUri.AbsolutePath.Contains("/platform-contracts/", StringComparison.Ordinal)) body = new RegistryPlatformContractReleaseV1("sunder.core", _catalog!.ReleaseVersion,
@@ -552,6 +556,7 @@ public sealed class DevelopmentImportAuthorityTests
             response.Content.Headers.ContentType = new(Failure == "media" ? "text/plain" : "application/json");
             if (bytes is not null && _catalog is not null) response.Headers.ETag = new EntityTagHeaderValue("\"" + (Failure == "catalog-etag" ? new string('0', 64) : _catalog.ContentIdentity) + "\"");
             if (Failure == "catalog-missing" && bytes is not null) response.StatusCode = HttpStatusCode.NotFound;
+            if (Failure == "catalog-encoding" && bytes is not null) response.Content.Headers.ContentEncoding.Add("gzip");
             if (Failure == "catalog-length" && bytes is not null) response.Content.Headers.ContentLength = bytes.Length + 1;
             if (Failure == "oversize") response.Content.Headers.ContentLength = 1_048_577;
             return response;
