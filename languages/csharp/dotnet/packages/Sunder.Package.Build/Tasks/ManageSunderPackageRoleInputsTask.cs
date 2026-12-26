@@ -35,6 +35,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
     public ITaskItem[] ProjectReferences { get; set; } = [];
     public ITaskItem[] References { get; set; } = [];
     public ITaskItem[] ProjectImports { get; set; } = [];
+    public ITaskItem[] BuildSdkInputs { get; set; } = [];
     public ITaskItem[] GeneratorAnalyzers { get; set; } = [];
     public ITaskItem[] Properties { get; set; } = [];
     public ITaskItem[] Usings { get; set; } = [];
@@ -145,12 +146,16 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
             var hint = reference.GetMetadata("HintPath");
             if (hint.Length != 0) Track("reference:" + reference.ItemSpec, Full(Path.GetFullPath(hint, project)));
         }
+        // Keep Sunder's Sdk.props and Sdk.targets distinct from same-named
+        // framework imports. They must match byte for byte across native hosts.
+        var sdkFiles = BuildSdkInputs.Select(item => Full(item.ItemSpec)).ToHashSet(StringComparer.Ordinal);
+        foreach (var path in sdkFiles) Track("build-sdk:" + Path.GetFileName(path), path);
         foreach (var import in ProjectImports)
         {
             var path = Full(Path.GetFullPath(import.ItemSpec, project));
             // MSBuildAllProjects includes the entry project only in some request
             // frames. Its exact bytes are always bound by the source-tree record.
-            if (path == Full(ProjectFile)) continue;
+            if (path == Full(ProjectFile) || sdkFiles.Contains(path)) continue;
             if (path.EndsWith(".nuget.g.props", StringComparison.Ordinal) || path.EndsWith(".nuget.g.targets", StringComparison.Ordinal)) continue;
             if (GeneratedOutputPathSafety.IsDescendantOf(path, sourceRoot)) Track("import:" + Relative(sourceRoot, path), path);
             // External tool/SDK imports are identified by content, never by their

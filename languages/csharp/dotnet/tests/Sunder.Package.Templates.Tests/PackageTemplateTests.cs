@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
 using Sunder.Core.TestSupport;
@@ -533,6 +534,24 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 }
 
                 var primaryOutput = Path.Combine(output, "bin", "Debug", "net11.0");
+                if (shape.Name == "Default")
+                {
+                    var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+                    using var leaf = JsonDocument.Parse(await File.ReadAllBytesAsync(
+                        Path.Combine(primaryOutput, "sunder-targets", rid, "role-inputs.v1.json")));
+                    var inputs = leaf.RootElement.GetProperty("inputs").GetProperty("externalInputs").EnumerateArray()
+                        .Where(item => item.GetProperty("path").GetString()!.StartsWith("build-sdk:", StringComparison.Ordinal))
+                        .ToDictionary(item => item.GetProperty("path").GetString()!, item => item.GetProperty("sha256").GetString());
+                    using var package = ZipFile.OpenRead(Directory.GetFiles(localFeed, "Sunder.Package.Build.*.nupkg").Single());
+                    var imports = package.Entries.Where(entry => entry.FullName is "Sdk/Sdk.props" or "Sdk/Sdk.targets"
+                        || entry.FullName.StartsWith("buildTransitive/", StringComparison.Ordinal)).ToArray();
+                    Assert.Equal(imports.Length, inputs.Count);
+                    foreach (var import in imports)
+                    {
+                        using var bytes = import.Open();
+                        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), inputs["build-sdk:" + import.Name]);
+                    }
+                }
                 var devPackage = Path.Combine(primaryOutput, "sunder-dev");
                 var workerLeaf = Path.Combine(
                     primaryOutput,

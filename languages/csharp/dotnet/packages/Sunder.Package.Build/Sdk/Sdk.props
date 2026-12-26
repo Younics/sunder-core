@@ -14,5 +14,8 @@
     <_SunderPackageBuildSdkTargetsDirectory Condition="Exists('$(MSBuildThisFileDirectory)../buildTransitive/Sunder.Package.Build.targets')">$(MSBuildThisFileDirectory)../buildTransitive/</_SunderPackageBuildSdkTargetsDirectory>
     <_SunderPackageBuildSdkTargetsDirectory Condition="'$(_SunderPackageBuildSdkTargetsDirectory)' == ''">$(MSBuildThisFileDirectory)../build/</_SunderPackageBuildSdkTargetsDirectory>
   </PropertyGroup>
+  <ItemGroup>
+    <_SunderBuildSdkInput Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
   <Import Project="$(_SunderPackageBuildSdkTargetsDirectory)Sunder.Package.Build.props" />
 </Project>
