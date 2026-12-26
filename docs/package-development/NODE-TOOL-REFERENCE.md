@@ -15,7 +15,6 @@ distribution. The Host launches it with `sunder.runtime.node`, range
   "id": "example.package",
   "name": "Example",
   "version": "1.0.0",
-  "workerCapabilities": [],
   "services": { "module": "src/services.ts" }
 }
 ```
@@ -372,7 +371,7 @@ projection. Failure preserves previous archives and evidence.
 
 ## Capabilities, native assets and archive layout
 
-`workerCapabilities` is required even when empty. Optional APIs include settings,
+Omitting `workerCapabilities` selects no optional APIs. Optional APIs include settings,
 storage, key migrations, role-local workspace, secrets, logging, callbacks/auth and
 extended deadlines. The tool adds the fixed core/runtime/protocol/SDK capabilities;
 auth closes over callbacks and key migration closes over storage.

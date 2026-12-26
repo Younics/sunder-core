@@ -2,6 +2,7 @@
   "name": "__SUNDER_NPM_PACKAGE_NAME_JSON__",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "imports": {
     "#sunder/api": {
       "types": "./.sunder/generated/rpc/api.d.ts",

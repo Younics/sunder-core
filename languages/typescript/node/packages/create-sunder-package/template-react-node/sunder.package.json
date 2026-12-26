@@ -4,7 +4,6 @@
   "name": "__SUNDER_PACKAGE_NAME_JSON__",
   "summary": "A React App and runtime-backed TypeScript Worker V2 package for Sunder.",
   "version": "1.0.0",
-  "workerCapabilities": [],
   "app": {
     "root": "app",
     "entryPoint": "index.html",
@@ -18,6 +17,5 @@
       }
     ]
   },
-  "services": { "module": "src/services.ts" },
-  "maximumPackageBytes": 536870912
+  "services": { "module": "src/services.ts" }
 }

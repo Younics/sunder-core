@@ -127,7 +127,7 @@ test("smoke builds the canonical dev package and delegates to the managed Sunder
   }
 });
 
-test("worker capabilities are explicit, closed, canonical, and stamped on every worker target", async () => {
+test("worker capabilities default to none, are closed, canonical, and stamped on every worker target", async () => {
   const root = await createFixture();
   try {
     const configPath = resolve(root, "sunder.package.json");
@@ -165,6 +165,8 @@ test("worker capabilities are explicit, closed, canonical, and stamped on every 
     const missing = { ...baseline };
     delete missing.workerCapabilities;
     await writeFile(configPath, `${JSON.stringify(missing, null, 2)}\n`, "utf8");
+    assert.deepEqual((await prepareProject(root)).config.workerCapabilities, []);
+    await writeFile(configPath, JSON.stringify({ ...missing, workerCapabilities: null }));
     await assert.rejects(() => prepareProject(root), /workerCapabilities must be an array/u);
     await writeFile(configPath, `${JSON.stringify({ ...baseline, workerCapabilities: ["storage.key-migration.v1"] }, null, 2)}\n`, "utf8");
     assert.deepEqual(
