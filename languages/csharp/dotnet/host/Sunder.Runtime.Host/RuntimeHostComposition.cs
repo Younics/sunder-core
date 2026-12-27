@@ -195,6 +195,8 @@ internal static class RuntimeHostComposition
         services.AddSingleton<IHostExecutionRuntimeBindingPreparer>(provider => provider.GetRequiredService<HostExecutionRuntimeBindingPreparer>());
         services.AddSingleton<RegistryPackageArtifactDownloader>();
         services.AddSingleton<BrowserPresentationSource>();
+        services.AddSingleton<CompanionBrowserAccess>();
+        services.AddSingleton<CompanionBrowserDelivery>();
         services.AddSingleton<RegistryPackagePlanResolver>();
         services.AddSingleton<RegistryPackageChangeOrchestrator>();
         services.AddSingleton<RegistryAuthenticatedOperations>();

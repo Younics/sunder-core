@@ -36,6 +36,8 @@ internal interface IRemoteSession : IAsyncDisposable
     Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token);
     Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token);
     Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token);
+    Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token);
+    Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token);
 }
 
 internal sealed class RemoteRuntimeOfflineException : IOException;
@@ -102,6 +104,10 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
             => client.ReadPackagesAsync(instance, page, token);
         public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
             => client.WaitPackagesAsync(after, token);
+        public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
+            => client.ReadBrowserPageAsync(request, token);
+        public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
+            => client.ReadBrowserChunkAsync(request, token);
         public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }

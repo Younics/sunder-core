@@ -1,0 +1,42 @@
+import { create, add, place, show, reveal, close } from "./surface.js";
+
+const surface = create();
+const arrange = () => place(surface, 0, 0, innerWidth, innerHeight);
+addEventListener("resize", arrange);
+addEventListener("pagehide", () => close(surface), {once:true});
+arrange();
+
+// Only the native shell writes into this document. The generated application
+// runs in the opaque child and has no native messaging or script bindings.
+let pending, offset = 0, status = 0;
+globalThis.companion = Object.freeze({
+    append(name, size, encoded) {
+        if (status !== 0) return false;
+        pending ??= new Uint8Array(size);
+        const data = atob(encoded);
+        if (pending.length !== size || data.length > size - offset) return false;
+        for (let i = 0; i < data.length; i++) pending[offset++] = data.charCodeAt(i);
+        if (offset === size) {
+            add(surface, name, pending);
+            pending = null;
+            offset = 0;
+        }
+        return true;
+    },
+    open(view, theme) {
+        if (status !== 0 || pending) return false;
+        status = 1;
+        show(surface, view, theme).then(() => status = 2, () => status = -1);
+        return true;
+    },
+    get status() { return surface.closed ? -1 : status; },
+    shutdown() {
+        void close(surface);
+        return !surface.frame.isConnected;
+    },
+    reveal() {
+        if (status !== 2) return false;
+        reveal(surface);
+        return true;
+    }
+});

@@ -11,6 +11,10 @@ internal sealed partial class RemoteHostsViewModel
 {
     public sealed class PackageRow(RuntimeCompanionPackage package)
     {
+        internal RuntimeCompanionPackage Package => package;
+        public bool CanOpen => package.HasBrowserPresentation && package.Readiness == PackageReadinessState.Ready;
+        public string Availability => !package.HasApp ? "Host service"
+            : package.HasBrowserPresentation ? "Remote views" : "Local Desktop UI";
         public string Name => string.IsNullOrWhiteSpace(package.DisplayName) ? package.PackageId : package.DisplayName;
         public string Details => Name == package.PackageId ? package.Version : $"{package.PackageId} · {package.Version}";
         public string Status => package.Readiness switch
@@ -61,7 +65,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private async Task ChangePageAsync(PackagePage shown, int direction)
     {
-        if (!ShowingPackages || ChangingPage || Catalog != shown
+        if (!ShowingPackages || ShowingPresentation || ChangingPage || Catalog != shown
             || _selection is not { Connection: { } connection, Packages: { } current, PageStop: { } stop } attempt) return;
         ChangingPage = true;
         try
@@ -116,6 +120,12 @@ internal sealed partial class RemoteHostsViewModel
         if (prior is not null && prior.Page == result.Page && prior.TotalPackages == result.TotalPackages
             && prior.BootstrapState == result.BootstrapState && prior.PackageOperationActive == result.PackageOperationActive
             && prior.SessionGeneration == result.SessionGeneration && prior.Packages.SequenceEqual(result.Packages)) return;
+        if (_opening is { } opening && (prior?.SessionGeneration != result.SessionGeneration
+            || result.BootstrapState != RuntimeBootstrapState.Ready || !result.Packages.Contains(opening.Row.Package)))
+        {
+            _ = CloseViewAsync();
+            Notice = "The package changed on the Host. Choose a view again.";
+        }
         Catalog = new(result);
     }
 }

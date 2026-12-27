@@ -25,6 +25,7 @@ internal static class CompanionPackageRules
         foreach (var row in value.Packages)
         {
             if (!Token(row.PackageId, MaxIdLength) || !ValidLabel(row.DisplayName) || !Token(row.Version, MaxVersionLength)
+                || row.HasBrowserPresentation && !row.HasApp
                 || row.SourceContentIdentity is not { Length: 64 }
                 || !row.SourceContentIdentity.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
                 || !Enum.IsDefined(row.Readiness) || row.Readiness == PackageReadinessState.Disabled

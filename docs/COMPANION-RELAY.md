@@ -6,8 +6,9 @@ connects paired Desktop and Browser devices to a
 an outbound connection only when the local owner opens remote access. Leave
 access off to use Desktop locally, including offline.
 
-This preview supports pairing, shared navigation and the installed package
-catalog. Package views and remote package management are still in development.
+This preview supports pairing, shared navigation, the installed package
+catalog and isolated Browser presentations on both companions. Package
+services and remote package management are still in development.
 
 ## Try the complete connection locally
 
@@ -77,7 +78,22 @@ for `/` and `/<route>` with no redirect. Keep missing assets as errors. Serve
 `companion-origin.txt`, the document and the service worker with `Cache-Control:
 no-store`. Use `Referrer-Policy: no-referrer`. Restrict scripts to the published
 application and the exact hash of its inline bootstrap, allow WebAssembly,
-limit connections to the same origin and its WSS endpoint, and forbid framing.
+limit connections to the same origin and its WSS endpoint, and forbid embedding
+the shell (`frame-ancestors 'none'`). Allow only the exact presentation frame
+as a child, for example `frame-src https://companion.invalid/presentation.html`.
+
+Serve `/presentation.html` directly, without redirects, on the shell origin.
+This is a trusted bootstrap for an **opaque** frame. Give this one resource
+its own `Content-Security-Policy` response header:
+
+```text
+sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'
+```
+
+Keep the bootstrap and shell scripts out of caches. Never serve package
+scripts or documents on this origin. The companion transfers verified bytes
+directly to the isolated frame. Desktop uses the same bootstrap inside a
+private loopback document with native messaging disabled.
 
 The bootstrap clears the invitation from the address bar before it fetches
 the origin file. It verifies that the file matches the current origin before
@@ -103,6 +119,22 @@ the Supervisor, and verify the new address. Use **Replace keys or change
 relay** and pair each device again. A changed setting alone cannot move
 existing registration credentials. To keep using the original pairings,
 restore the original setting before replacing keys.
+
+## Open a package
+
+Select **Packages → Open views** on an enabled, ready package with a compatible
+`app/browser-wasm` target. **Local Desktop UI** means that the installed version
+has only a native UI. **Host service** packages run without a view. Selecting a
+hotbar view updates the shared selection. A settings panel stays on the device
+that opened it. Selecting **‹ Packages** closes that device's view.
+
+The Host checks the installed version and generation, reads the retained local
+projection or obtains the exact Registry projection, and returns a bounded
+inventory and file ranges over the encrypted connection. The companion checks
+each digest and revalidates the selection before revealing the view. Files can
+be reused in memory on the same enrollment. A change of package generation,
+loss of access or a disconnect retires the running view. The relay never needs
+the package archive or a Registry token.
 
 ## What crosses the relay
 

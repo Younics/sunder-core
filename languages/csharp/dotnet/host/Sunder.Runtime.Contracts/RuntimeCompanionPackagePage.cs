@@ -8,7 +8,8 @@ public sealed record RuntimeCompanionPackage(
     string Version,
     string SourceContentIdentity,
     PackageReadinessState Readiness,
-    bool HasApp);
+    bool HasApp,
+    bool HasBrowserPresentation = false);
 
 public sealed record RuntimeCompanionPackagePage(
     Guid RuntimeInstanceId,

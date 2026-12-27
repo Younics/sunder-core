@@ -1,0 +1,69 @@
+using System.Runtime.InteropServices.JavaScript;
+using Avalonia;
+using Avalonia.Controls;
+using Sunder.App.ViewModels;
+using Sunder.Runtime.Contracts;
+
+namespace Sunder.Browser;
+
+internal sealed partial class BrowserCompanionSurface : ICompanionSurface
+{
+    private readonly JSObject _surface = Create();
+    private Rect? _bounds;
+    private bool _disposed;
+
+    public Control Content { get; } = new Border();
+
+    public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
+    {
+        Content.LayoutUpdated += Arrange;
+        Arrange(null, EventArgs.Empty);
+        foreach (var (name, bytes) in files)
+        {
+            token.ThrowIfCancellationRequested();
+            Add(_surface, name, bytes);
+        }
+        await Show(_surface, view.ViewId, "dark").WaitAsync(token);
+    }
+
+    private void Arrange(object? sender, EventArgs args)
+    {
+        if (_disposed) return;
+        var bounds = TopLevel.GetTopLevel(Content) is { } root && Content.TranslatePoint(default, root) is { } offset
+            ? new Rect(offset, Content.Bounds.Size) : default;
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        Place(_surface, bounds.X, bounds.Y, bounds.Width, bounds.Height);
+    }
+
+    public Task RevealAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Reveal(_surface);
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            Content.LayoutUpdated -= Arrange;
+            try { await Close(_surface); }
+            finally { _surface.Dispose(); }
+        }
+    }
+
+    [JSImport("create", "surface")]
+    private static partial JSObject Create();
+    [JSImport("add", "surface")]
+    private static partial void Add(JSObject surface, string name, byte[] bytes);
+    [JSImport("place", "surface")]
+    private static partial void Place(JSObject surface, double x, double y, double width, double height);
+    [JSImport("show", "surface")]
+    private static partial Task Show(JSObject surface, string view, string theme);
+    [JSImport("reveal", "surface")]
+    private static partial void Reveal(JSObject surface);
+    [JSImport("close", "surface")]
+    private static partial Task Close(JSObject surface);
+}

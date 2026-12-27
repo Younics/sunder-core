@@ -170,6 +170,61 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_BrowserDeliveryBindsFragmentedRangesToTheSelectedPresentation()
+    {
+        var worker = new Worker();
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 1, "studio.last", "1.0.0", new string('c', 64));
+        var page = new RuntimeBrowserPageRequest(key, null, 0);
+        var file = new RuntimeBrowserFile("index.html", RuntimeBrowserChunk.MaxBytes + 7, new string('a', 64));
+        var range = new RuntimeBrowserChunkRequest(key, new string('b', 64), file.Sha256, 0);
+        var bytes = Enumerable.Range(0, file.Size).Select(i => (byte)(i % 251)).ToArray();
+        var reads = 0;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(browser: true));
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (request.RequestUri!.PathAndQuery == "/api/v1/packages/companion/browser/page")
+            {
+                Assert.Equal(page, await request.Content!.ReadFromJsonAsync<RuntimeBrowserPageRequest>(token));
+                return Json(new RuntimeBrowserPage(key, range.ProjectionIdentity, 0, 1, 1,
+                    [new("studio.last.main", "Main")], [file]));
+            }
+            Assert.Equal("/api/v1/packages/companion/browser/chunk", request.RequestUri.PathAndQuery);
+            var query = await request.Content!.ReadFromJsonAsync<RuntimeBrowserChunkRequest>(token);
+            Assert.NotNull(query);
+            Assert.Equal(range, query with { Offset = 0 });
+            var length = Math.Min(RuntimeBrowserChunk.MaxBytes, file.Size - query.Offset);
+            var result = new RuntimeBrowserChunk(query, file.Size, bytes.AsMemory(query.Offset, length));
+            switch (++reads)
+            {
+                case 3: return Json(result with { Request = query with { FileSha256 = new string('d', 64) } });
+                case 4: return Json(result with { Data = result.Data[..^1] });
+                case 5: worker.ChangeEpoch(); break;
+            }
+            return Json(result);
+        };
+
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var stale = page with { Key = key with { RuntimeInstanceId = Guid.NewGuid() } };
+            Assert.Equal(CompanionMessage.Stale, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadBrowserPageAsync(stale, Token))).Code);
+            var initial = await client.ReadBrowserPageAsync(page, Token);
+            Assert.Equal(file, Assert.Single(initial.Files));
+            Assert.Equal(range.ProjectionIdentity, initial.ProjectionIdentity);
+            var first = await client.ReadBrowserChunkAsync(range, Token);
+            Assert.Equal(RuntimeBrowserChunk.MaxBytes, first.Data.Length);
+            Assert.Equal(bytes[..first.Data.Length], first.Data.ToArray());
+            var resume = range with { Offset = first.Data.Length };
+            Assert.Equal(bytes[resume.Offset..], (await client.ReadBrowserChunkAsync(resume, Token)).Data.ToArray());
+            foreach (var error in new[] { CompanionMessage.Unavailable, CompanionMessage.Unavailable, CompanionMessage.Stale })
+                Assert.Equal(error, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                    client.ReadBrowserChunkAsync(resume, Token))).Code);
+        });
+        Assert.Equal(5, reads);
+    }
+
+    [Fact]
     public async Task Application_RequiresNegotiationAndSuppressesLocalProblemDetails()
     {
         var worker = new Worker();
@@ -192,6 +247,10 @@ public sealed partial class CompanionAccessTests
             var unsupported = await Assert.ThrowsAsync<CompanionRequestException>(() =>
                 client.ReadPackagesAsync(worker.Snapshot.RuntimeInstanceId, 0, Token));
             Assert.Equal(CompanionMessage.Unsupported, unsupported.Code);
+            var page = new RuntimeBrowserPageRequest(new(worker.Snapshot.RuntimeInstanceId, 1,
+                "studio.last", "1.0.0", new string('c', 64)), null, 0);
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadBrowserPageAsync(page, Token))).Code);
             var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
             Assert.Equal(CompanionMessage.Conflict, error.Code);
             foreach (var secret in new[] { "private diagnostic", "private-credential", "/private/home" })
@@ -213,10 +272,21 @@ public sealed partial class CompanionAccessTests
         var server = ServeAsync(connection.Session, worker);
         var body = JsonSerializer.Serialize(worker.Update, CompanionJson.Strict.RuntimeShellNavigationUpdate);
         uint id = 0;
-        foreach (var json in new[] { "null", "{}", "{\"expectedRevision\":0," + body[1..],
-                     "{\"url\":\"/api/host/v1/shutdown\"," + body[1..] })
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 1, "studio.last", "1.0.0", new string('c', 64));
+        var malformed = JsonSerializer.Serialize(new RuntimeBrowserPageRequest(key, null, 1), CompanionJson.Strict.RuntimeBrowserPageRequest);
+        foreach (var (code, json) in new[]
         {
-            var request = new CompanionMessage(CompanionMessage.UpdateNavigation, ++id, System.Text.Encoding.UTF8.GetBytes(json));
+            (CompanionMessage.UpdateNavigation, "null"),
+            (CompanionMessage.UpdateNavigation, "{}"),
+            (CompanionMessage.UpdateNavigation, "{\"expectedRevision\":0," + body[1..]),
+            (CompanionMessage.UpdateNavigation, "{\"url\":\"/api/host/v1/shutdown\"," + body[1..]),
+            (CompanionMessage.ReadBrowserPage, malformed),
+            (CompanionMessage.ReadBrowserPage, "{\"page\":0," + malformed[1..]),
+            (CompanionMessage.ReadBrowserChunk, JsonSerializer.Serialize(new RuntimeBrowserChunkRequest(
+                key, new string('b', 64), "../index.html", 0), CompanionJson.Strict.RuntimeBrowserChunkRequest)),
+        })
+        {
+            var request = new CompanionMessage(code, ++id, System.Text.Encoding.UTF8.GetBytes(json));
             await request.WriteAsync(client.WriteAsync, Token);
             var response = await CompanionMessage.ReadAsync(await client.ReadAsync(Token), false, t => client.ReadAsync(t), Token);
             Assert.Equal(CompanionMessage.Invalid, response.Code);
@@ -289,9 +359,10 @@ public sealed partial class CompanionAccessTests
         internal Func<CancellationToken, Task<HttpResponseMessage>>? Negotiate;
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
-        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true)
+        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
+                    browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));
         public RuntimeWorkerConnection GetWorkerConnection() => Volatile.Read(ref _connection);

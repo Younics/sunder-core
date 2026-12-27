@@ -11,6 +11,43 @@ namespace Sunder.App.Tests;
 public sealed class AppBrowserManagerTests
 {
     [Fact]
+    public async Task RemotePackageSurfaceServesOnlyEmbeddedShellFilesWithSeparateFramePolicies()
+    {
+        await using var server = AppWebContentServer.StartCompanion();
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = server.SnapshotEntry };
+        using var page = await client.GetAsync(server.SnapshotEntry);
+        using var frame = await client.GetAsync("presentation.html");
+        page.EnsureSuccessStatusCode();
+        frame.EnsureSuccessStatusCode();
+        var shellPolicy = Assert.Single(page.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("frame-ancestors 'none'", shellPolicy);
+        Assert.Contains("frame-src 'self'", shellPolicy);
+        Assert.DoesNotContain("wasm-unsafe-eval", shellPolicy);
+        var framePolicy = Assert.Single(frame.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("sandbox allow-scripts;", framePolicy);
+        Assert.Contains("frame-ancestors 'self'", framePolicy);
+        Assert.DoesNotContain("allow-same-origin", framePolicy);
+        foreach (var response in new[] { page, frame })
+        {
+            Assert.Contains("connect-src 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
+            Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+            Assert.True(response.Headers.CacheControl!.NoStore);
+        }
+        foreach (var name in new[] { "desktop.js", "surface.js" })
+        {
+            using var script = await client.GetAsync(name);
+            script.EnsureSuccessStatusCode();
+            Assert.Equal("text/javascript", script.Content.Headers.ContentType!.MediaType);
+            Assert.False(server.ContainsSnapshotFile(new Uri(server.SnapshotEntry, name), document: true));
+        }
+        foreach (var name in new[] { "/desktop.html", "desktop.html?other", "index.html", "profiles.js", "_framework/dotnet.js" })
+        {
+            using var other = await client.GetAsync(name);
+            Assert.Equal(System.Net.HttpStatusCode.NotFound, other.StatusCode);
+        }
+    }
+
+    [Fact]
     public Task ChildNavigationChecksPolicyWithoutChangingAnInFlightParent() => RunAsync(async () =>
     {
         var ui = new InlineDispatcher();

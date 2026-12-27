@@ -4,7 +4,7 @@ namespace Sunder.App.Services;
 
 internal sealed partial class AppWebContentServer
 {
-    private sealed record SnapshotFile(string MediaType, byte[] Bytes);
+    private sealed record SnapshotFile(string MediaType, byte[] Bytes, string? DocumentPolicy = null);
     private readonly IReadOnlyDictionary<string, SnapshotFile>? _snapshot;
 
     // Snapshot requests never consult the file system or the package's web routes.
@@ -70,7 +70,7 @@ internal sealed partial class AppWebContentServer
             "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n" +
             "Cross-Origin-Resource-Policy: same-origin\r\n" +
             "X-DNS-Prefetch-Control: off\r\nPermissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\r\n" +
-            $"Content-Security-Policy: {policy}\r\n\r\n";
+            $"Content-Security-Policy: {file.DocumentPolicy ?? policy}\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(response), token).ConfigureAwait(false);
         await stream.WriteAsync(file.Bytes, token).ConfigureAwait(false);
     }

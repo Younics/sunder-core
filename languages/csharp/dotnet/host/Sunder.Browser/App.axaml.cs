@@ -17,7 +17,13 @@ public sealed partial class BrowserApp : Application
     {
         if (CompanionOrigin.Current != Origin()) throw new InvalidDataException("Invalid companion origin.");
         return AppBuilder.Configure<BrowserApp>().WithInterFont()
-            .StartBrowserAppAsync("sunder", new BrowserPlatformOptions { RegisterAvaloniaServiceWorker = false });
+            .StartBrowserAppAsync("sunder", new BrowserPlatformOptions
+            {
+                RegisterAvaloniaServiceWorker = false,
+                // The package frame owns its own GPU context. Keep the shell's
+                // navigation controls visible when that frame starts or resizes.
+                RenderingMode = [BrowserRenderingMode.Software2D],
+            });
     }
 
     [JSImport("origin", "launch")]
@@ -45,7 +51,7 @@ public sealed partial class BrowserApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime) throw new InvalidOperationException();
-        var hosts = new RemoteHostsViewModel(new CompanionConnections(new BrowserProfiles()));
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(new BrowserProfiles()), () => new BrowserCompanionSurface());
         _hosts = hosts;
         lifetime.MainView = new BrowserShell { DataContext = hosts };
         base.OnFrameworkInitializationCompleted();

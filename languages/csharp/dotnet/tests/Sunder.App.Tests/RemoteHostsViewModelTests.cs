@@ -11,7 +11,7 @@ using Xunit;
 namespace Sunder.App.Tests;
 
 [Collection(HeadlessAppCollection.Name)]
-public sealed class RemoteHostsViewModelTests
+public sealed partial class RemoteHostsViewModelTests
 {
     [Fact]
     public Task PairingMasksAndClearsTheLinkThenChecksBothFingerprintsBeforeAdmission()
@@ -371,6 +371,12 @@ public sealed class RemoteHostsViewModelTests
         }
         public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
             => WaitPage?.Invoke(after, token) ?? new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
+        internal Func<RuntimeBrowserPageRequest, RuntimeBrowserPage>? Metadata;
+        internal Func<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>? Range;
+        public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
+            => Task.FromResult(Metadata?.Invoke(request) ?? throw new InvalidOperationException("Unexpected presentation."));
+        public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
+            => Task.FromResult(Range?.Invoke(request) ?? throw new InvalidOperationException("Unexpected download."));
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
         {
             Reads++;

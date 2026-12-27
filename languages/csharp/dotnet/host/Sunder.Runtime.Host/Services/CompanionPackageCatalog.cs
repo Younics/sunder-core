@@ -1,3 +1,4 @@
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using static Sunder.Companions.CompanionPackageRules;
 using static Sunder.Runtime.Contracts.RuntimeCompanionPackagePage;
@@ -28,7 +29,10 @@ internal static class CompanionPackageCatalog
             var current = Math.Min(page, Math.Max(0, eligible.Length - 1) / PageSize);
             var rows = eligible.Skip(current * PageSize).Take(PageSize)
                 .Select(p => new RuntimeCompanionPackage(p.PackageId, ValidLabel(p.DisplayName) ? p.DisplayName : "", p.Version,
-                    p.SourceContentIdentity!, p.Readiness, (p.HostRoles & PackageHostRoles.App) != 0)).ToArray();
+                    p.SourceContentIdentity!, p.Readiness, (p.HostRoles & PackageHostRoles.App) != 0,
+                    (p.HostRoles & PackageHostRoles.App) != 0
+                    && installed[p.PackageId].Manifest is { ManifestVersion: SunderPackageFormat.BrowserManifestVersion } manifest
+                    && SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out _))).ToArray();
             return new(snapshot.RuntimeInstanceId, snapshot.SessionGeneration, snapshot.EventSequence,
                 snapshot.BootstrapState, phase == RuntimeOperationPhase.PackageOperation, current, eligible.Length, rows);
         }

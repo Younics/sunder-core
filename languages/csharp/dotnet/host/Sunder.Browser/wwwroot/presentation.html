@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
+  <title>Package view</title>
+  <style>html,body,#out{height:100%;margin:0;overflow:hidden;background:#19191c}</style>
+</head>
+<body>
+  <div id="out"></div>
+  <script>
+  // Only a fresh, opaque, script-only frame can consume this bootstrap.
+  // Never render a package's HTML in a trusted document or serve its scripts
+  // from the shell origin. All resource lookup is local to the transferred map.
+  async function start(event) {
+      if (self === parent || self.origin !== "null" || event.source !== parent ||
+          event.origin === "null" || event.origin !== new URL(location.href).origin ||
+          event.ports.length !== 1 || event.data?.protocol !== "browser-bridge.v1") return;
+      removeEventListener("message", start);
+      const [port] = event.ports;
+      const { rows, viewId, theme } = event.data;
+      let close, retired = false;
+      port.onmessage = async ({ data }) => {
+          if (data !== "close" || retired) return;
+          retired = true;
+          try { await close?.(); }
+          finally { port.postMessage("closed"); port.close(); }
+      };
+      const status = value => { if (!retired) port.postMessage(value); };
+      try {
+          const files = new Map(rows);
+          function resource(name) {
+              const bytes = files.get(name);
+              if (!(bytes instanceof Uint8Array)) throw new Error();
+              return bytes;
+          }
+          const modules = new Map();
+          function moduleUrl(name) {
+              if (modules.has(name)) return modules.get(name);
+              let source = resource(name);
+              // The generated loaders resolve relative names against import.meta
+              // before the resource hook runs. A blob URL has no directory.
+              // Give those operations an inert base inside this sandbox only.
+              if (name === "_framework/dotnet.js" || name === "_content/Avalonia.Browser/avalonia.js") {
+                  const base = JSON.stringify("https://assets.invalid/" + name);
+                  source = new TextDecoder("utf-8", {fatal:true}).decode(source)
+                      .replaceAll("import.meta.url", base)
+                      .replaceAll(/=\s*import\.meta;/g, `={url:${base}};`);
+              }
+              const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
+              modules.set(name, url);
+              return url;
+          }
+          globalThis.sunderPresentationAvalonia = () => moduleUrl("_content/Avalonia.Browser/avalonia.js");
+          const { dotnet } = await import(moduleUrl("_framework/dotnet.js"));
+          if (retired) return;
+          globalThis.sunderPresentationStatus = status;
+          const runtime = await dotnet.withApplicationArguments(viewId, theme)
+              .withResourceLoader((kind, name) => {
+                  const key = "_framework/" + name;
+                  if (name.endsWith(".js")) return moduleUrl(key);
+                  return Promise.resolve(new Response(resource(key), {headers:{
+                      "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
+                  }}));
+              }).create();
+          if (retired) return;
+          const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
+          close = exports.Sunder.Presentation.PresentationApp.Close;
+          if (!retired) await runtime.runMain();
+      } catch { status("unavailable"); }
+  }
+  addEventListener("message", start);
+  </script>
+</body>
+</html>

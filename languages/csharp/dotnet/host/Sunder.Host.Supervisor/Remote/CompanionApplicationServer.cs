@@ -112,14 +112,29 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     private async Task<CompanionMessage> DispatchAsync(CompanionMessage request, CancellationToken token)
     {
         RuntimeShellNavigationUpdate? update = null;
-        if (request.Code == UpdateNavigation)
+        RuntimeBrowserPageRequest? browserPage = null;
+        RuntimeBrowserChunkRequest? browserChunk = null;
+        try
         {
-            try { update = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeShellNavigationUpdate); }
-            catch (JsonException) { return new(Invalid, request.Id, []); }
-            if (update is null || update.RuntimeInstanceId == Guid.Empty || update.MutationId == Guid.Empty
-                || update.ExpectedRevision < 0 || update.Navigation is null)
-                return new(Invalid, request.Id, []);
+            switch (request.Code)
+            {
+                case UpdateNavigation:
+                    update = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeShellNavigationUpdate);
+                    if (update is null || update.RuntimeInstanceId == Guid.Empty || update.MutationId == Guid.Empty
+                        || update.ExpectedRevision < 0 || update.Navigation is null)
+                        return new(Invalid, request.Id, []);
+                    break;
+                case ReadBrowserPage:
+                    browserPage = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserPageRequest);
+                    if (!CompanionBrowserRules.Valid(browserPage)) return new(Invalid, request.Id, []);
+                    break;
+                case ReadBrowserChunk:
+                    browserChunk = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserChunkRequest);
+                    if (!CompanionBrowserRules.Valid(browserChunk)) return new(Invalid, request.Id, []);
+                    break;
+            }
         }
+        catch (JsonException) { return new(Invalid, request.Id, []); }
         try
         {
             session.EnsureActive();
@@ -133,13 +148,32 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 });
             var handshake = await _transport.NegotiateAsync(token).ConfigureAwait(false);
             var packages = request.Code is ReadPackages or WaitPackages;
-            var feature = packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : RuntimeProtocolFeatures.ShellNavigationV1;
+            var feature = request.Code switch
+            {
+                ReadBrowserPage or ReadBrowserChunk => RuntimeProtocolFeatures.CompanionBrowserV1,
+                ReadPackages or WaitPackages => RuntimeProtocolFeatures.CompanionPackagesV1,
+                _ => RuntimeProtocolFeatures.ShellNavigationV1,
+            };
             if (!handshake.SupportedFeatures.Contains(feature, StringComparer.Ordinal))
                 return new(Unsupported, request.Id, []);
             var instance = handshake.RuntimeInstanceId;
             using var client = new RuntimeManagementClient(_transport);
             byte[] body;
-            if (update is not null)
+            if (browserPage is not null)
+            {
+                if (browserPage.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                var result = await client.ReadBrowserPageAsync(browserPage, token, RequireWorker).ConfigureAwait(false);
+                if (!CompanionBrowserRules.Matches(browserPage, result)) return new(Unavailable, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeBrowserPage);
+            }
+            else if (browserChunk is not null)
+            {
+                if (browserChunk.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                var result = await client.ReadBrowserChunkAsync(browserChunk, token, RequireWorker).ConfigureAwait(false);
+                if (!CompanionBrowserRules.Matches(browserChunk, result)) return new(Unavailable, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeBrowserChunk);
+            }
+            else if (update is not null)
             {
                 if (update.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
                 var commit = await client.UpdateShellNavigationAsync(update, token, RequireWorker).ConfigureAwait(false);

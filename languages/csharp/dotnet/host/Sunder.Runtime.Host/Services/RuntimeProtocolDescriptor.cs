@@ -31,6 +31,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.AppSessionReconnectV1,
         RuntimeProtocolFeatures.ShellNavigationV1,
         RuntimeProtocolFeatures.CompanionPackagesV1,
+        RuntimeProtocolFeatures.CompanionBrowserV1,
     });
 
     public RuntimeProtocolDescriptor(RuntimeResourcePolicy? resourcePolicy = null)

@@ -15,6 +15,16 @@ public sealed partial class RuntimeManagementClient
         => GetRequiredAsync<RuntimeCompanionPackagePage>(
             $"packages/companion/{page}", RuntimeProtocolFeatures.CompanionPackagesV1, token, expectedConnection);
 
+    public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request,
+        CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
+        => PostAsync<RuntimeBrowserPageRequest, RuntimeBrowserPage>(
+            "packages/companion/browser/page", request, RuntimeProtocolFeatures.CompanionBrowserV1, token, expectedConnection);
+
+    public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request,
+        CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
+        => PostAsync<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>(
+            "packages/companion/browser/chunk", request, RuntimeProtocolFeatures.CompanionBrowserV1, token, expectedConnection);
+
     public Task<RuntimePackageStageStatus> GetPackageStageStatusAsync(
         string stageId,
         CancellationToken token = default)

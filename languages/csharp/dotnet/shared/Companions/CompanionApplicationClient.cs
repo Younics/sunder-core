@@ -68,6 +68,20 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     internal Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
         => PackagesAsync(after.RuntimeInstanceId, after.Page, after, token);
 
+    internal Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
+    {
+        if (!CompanionBrowserRules.Valid(request)) throw InvalidMessage();
+        return CallAsync(ReadBrowserPage, JsonSerializer.SerializeToUtf8Bytes(request, CompanionJson.Strict.RuntimeBrowserPageRequest),
+            CompanionJson.Strict.RuntimeBrowserPage, result => CompanionBrowserRules.Matches(request, result), token);
+    }
+
+    internal Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
+    {
+        if (!CompanionBrowserRules.Valid(request)) throw InvalidMessage();
+        return CallAsync(ReadBrowserChunk, JsonSerializer.SerializeToUtf8Bytes(request, CompanionJson.Strict.RuntimeBrowserChunkRequest),
+            CompanionJson.Strict.RuntimeBrowserChunk, result => CompanionBrowserRules.Matches(request, result), token);
+    }
+
     private Task<RuntimeCompanionPackagePage> PackagesAsync(Guid instance, int page,
         RuntimeCompanionPackagePage? after, CancellationToken token)
     {

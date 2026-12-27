@@ -9,7 +9,8 @@ namespace Sunder.App.ViewModels;
 
 // Dispatcher-owned. Even two connections to the same enrollment and Runtime
 // have distinct lifetimes. No late response can take over a newer selection.
-internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions) : ObservableObject, IAsyncDisposable
+internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions, Func<ICompanionSurface>? createSurface = null)
+    : ObservableObject, IAsyncDisposable
 {
     private sealed class Selection
     {
@@ -182,6 +183,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         try
         {
             await companions.ForgetAsync(row.Host, _lifetime.Token);
+            _downloads = new();
             Notice = "Forgot this Host. To revoke access, remove this device on the Host.";
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
@@ -309,11 +311,17 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         if (_selection is not { Current: { } current, Connection: { } connection } attempt
             || ShowingPackages || Editing || !Views.Contains(view) || view.Primary) return;
+        await CommitNavigationAsync(attempt, connection, current, current.Navigation with { PrimaryViewId = view.Name });
+    }
+
+    private async Task CommitNavigationAsync(Selection attempt, IRemoteSession connection,
+        RuntimeShellNavigationSnapshot current, RuntimeShellNavigation navigation)
+    {
         Editing = true;
         Notice = "";
         var token = attempt.Stop.Token;
         var edit = new RuntimeShellNavigationUpdate(current.RuntimeInstanceId, current.Revision,
-            Guid.NewGuid(), current.Navigation with { PrimaryViewId = view.Name });
+            Guid.NewGuid(), navigation);
         try
         {
             RuntimeShellNavigationSnapshot next;
@@ -352,6 +360,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         attempt.Current = snapshot;
         var nav = snapshot.Navigation;
+        if (_opening is { View.ShowInHotbar: true } opening && !IsFocused(opening, nav))
+        {
+            Notice = "The selection changed on another device.";
+            _ = CloseViewAsync();
+        }
         var rows = new List<ViewRow>(5);
         void AddView(string panel, RuntimeShellView? view)
         {
@@ -388,6 +401,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     internal Task ProfileRemovedAsync(string enrollment)
     {
+        _downloads = new();
         if (_disposed || Busy) return Task.CompletedTask;
         if (Choosing) return RefreshAsync();
         var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
@@ -400,6 +414,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         var previous = _selection;
         _selection = null;
         Busy = true;
+        await CloseViewAsync();
         TakeInvitation()?.Dispose();
         Link = "";
         HostName = "";
