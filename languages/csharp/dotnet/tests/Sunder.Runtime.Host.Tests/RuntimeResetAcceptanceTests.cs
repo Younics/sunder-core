@@ -44,7 +44,20 @@ public sealed class RuntimeResetAcceptanceTests
         RuntimeResetResult reset;
         try
         {
-            Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
+            // macOS reports a physical executable path after exec. A configured
+            // state root using the trusted /var alias must give the launcher
+            // and its durable lease the same path, including before install.
+            if (OperatingSystem.IsMacOS())
+            {
+                var child = Guid.NewGuid().ToString("N");
+                Environment.SetEnvironmentVariable(RuntimeLocalState.StateRootEnvironmentVariable, $"/var/tmp/{child}");
+                Assert.Equal(new RuntimePackagePaths($"/private/var/tmp/{child}").ExecutionRuntimeRootsPath,
+                    new RuntimePackagePaths().ExecutionRuntimeRootsPath);
+            }
+            var configured = OperatingSystem.IsMacOS() && runtimeRoot.StartsWith("/private/var/", StringComparison.Ordinal)
+                ? runtimeRoot["/private".Length..] : runtimeRoot;
+            Environment.SetEnvironmentVariable(RuntimeLocalState.StateRootEnvironmentVariable, configured);
+            Assert.Equal(paths.ExecutionRuntimeRootsPath, new RuntimePackagePaths().ExecutionRuntimeRootsPath);
             reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero);
         }
         finally

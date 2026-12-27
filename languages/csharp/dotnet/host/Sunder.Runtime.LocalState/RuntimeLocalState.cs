@@ -26,7 +26,7 @@ public static class RuntimeLocalState
                 throw new InvalidOperationException($"{StateRootEnvironmentVariable} must be an absolute path.");
             }
 
-            return Path.GetFullPath(configuredRoot);
+            return RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(Path.GetFullPath(configuredRoot));
         }
 
         var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -35,11 +35,11 @@ public static class RuntimeLocalState
             throw new InvalidOperationException("The current user's local application data directory is unavailable.");
         }
 
-        return Path.Combine(
+        return RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(Path.Combine(
             localApplicationData,
             RuntimeStateDescriptor.RootProductDirectory,
             RuntimeStateDescriptor.RootRuntimeDirectory,
-            RuntimeStateDescriptor.RootVersionDirectory);
+            RuntimeStateDescriptor.RootVersionDirectory));
     }
 
     public static void EnsureInitialized(

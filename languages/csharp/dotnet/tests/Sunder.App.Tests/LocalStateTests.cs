@@ -641,6 +641,14 @@ public sealed class LocalStateTests
             var result = await RuntimeStateReset.ResetAsync(TimeSpan.Zero, aliasRoot);
             Assert.True(result.Success);
             Assert.False(File.Exists(marker));
+
+            // Only the system prefix is trusted. Resolving an entire path
+            // here would hide a descendant link from state validation.
+            var target = Directory.CreateDirectory(Path.Combine(physicalRoot, "outside"));
+            Directory.CreateSymbolicLink(Path.Combine(physicalRoot, "redirect"), target.FullName);
+            var redirected = Path.Combine(aliasRoot, "redirect", "new");
+            Assert.Throws<InvalidDataException>(() => RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(redirected));
+            Assert.Empty(target.EnumerateFileSystemInfos());
         }
         finally
         {
