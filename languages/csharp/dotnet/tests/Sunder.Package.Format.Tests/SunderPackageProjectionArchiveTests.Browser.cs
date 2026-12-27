@@ -1,0 +1,167 @@
+using System.Text.Json.Nodes;
+using Sunder.Package.Format;
+using Xunit;
+
+namespace Sunder.Package.Format.Tests;
+
+public sealed partial class SunderPackageProjectionArchiveTests
+{
+    private static Task<PackageFixture> CreateBrowserPackageAsync()
+    {
+        var targets = new List<SunderPackageTargetManifest>();
+        var files = new Dictionary<string, byte[]>
+        {
+            ["payload/shared/global.txt"] = [1],
+            ["payload/app/shared/native.dll"] = [2],
+            ["payload/app/browser-wasm/index.html"] = "<!doctype html>"u8.ToArray(),
+            ["payload/app/browser-wasm/_framework/view.wasm"] = [0, 97, 115, 109, 1, 0, 0, 0],
+            ["payload/app/browser-wasm/assets/icon.png"] = [3],
+        };
+        foreach (var rid in SunderPackageFormat.SupportedRuntimeIdentifiers)
+        {
+            targets.Add(CreateTarget("app", rid, "avalonia", "app.dll"));
+            targets.Add(CreateTarget("runtime", rid, "worker", "runtime.module"));
+            files[$"payload/app/{rid}/app.dll"] = [4];
+            files[$"payload/runtime/{rid}/runtime.module"] = [5];
+        }
+        targets.Add(new()
+        {
+            Role = "app", Rid = "browser-wasm", Kind = "browser", EntryPoint = "index.html",
+            SdkVersion = "1.0.0", RequiredHostCapabilities = ["core.v1", "browser-bridge.v1"],
+            Views = [new() { ViewId = "test.projection.main", DisplayName = "Main", Route = "/",
+                Icon = "assets/icon.png", DefaultPlacement = "middle", ShowInHotbar = true }],
+        });
+        return CreatePackageAsync(CreateManifest(targets, manifestVersion: 2), files);
+    }
+
+    [Fact]
+    public async Task BrowserProjection_IsSelfContainedAlongsideEveryNativePair()
+    {
+        var fixture = await CreateBrowserPackageAsync();
+        try
+        {
+            const string rid = "browser-wasm";
+            Assert.False(SunderPackageFormat.IsRuntimeIdentifier(rid));
+            Assert.False(SunderPackageTargetKey.TryCreate("runtime", rid, out _));
+            Assert.False(SunderPackageProjectionKey.TryCreate("runtime", rid, out _));
+            Assert.False(SunderPackageFormat.IsAllowedArchivePath("payload/runtime/browser-wasm/worker.dll"));
+            var manifest = fixture.Validation.Manifest!;
+            Assert.Equal(13, SunderPackageTargetResolver.EnumerateTargets(manifest).Count);
+            var browser = new SunderPackageTargetKey("app", rid);
+            var plan = SunderPackageTargetResolver.CreateProjectionPlan(manifest, fixture.Validation.ContentIndex!, browser);
+            Assert.Equal(["_framework/view.wasm", "assets/icon.png", "index.html"],
+                plan.Files.Select(file => file.LogicalPath.ToString()));
+            var path = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.App(rid), "browser");
+            var inspected = await InspectAsync(fixture.Root, path, "published");
+            AssertSuccess(inspected);
+            Assert.Equal(fixture.SourceArchiveSha256, inspected.Descriptor!.SourceArchiveSha256);
+            Assert.Equal(plan.Files.Select(file => file.PhysicalPath), inspected.ExtractedProjection!.PayloadPaths);
+            var injected = await MutateProjectionAsync(fixture.Root, path, "extra",
+                root => WriteFile(root, "payload/app/shared/native.dll", [2]));
+            var bad = await InspectAsync(fixture.Root, injected, "injected");
+            Assert.Contains(bad.Errors, e => e.Contains("outside its declared payload layers", StringComparison.Ordinal));
+            var missing = await MutateProjectionAsync(fixture.Root, path, "missing", root =>
+            {
+                File.Delete(ToFilePath(root, "payload/app/browser-wasm/index.html"));
+                File.Delete(ToFilePath(root, "payload/app/browser-wasm/assets/icon.png"));
+            });
+            var incomplete = await InspectAsync(fixture.Root, missing, "incomplete");
+            Assert.Contains("Browser projection is missing index.html.", incomplete.Errors);
+            Assert.Contains(incomplete.Errors, e => e.Contains("icon 'assets/icon.png' does not resolve", StringComparison.Ordinal));
+
+            var native = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.App("win-x64"), "native");
+            var desktop = await InspectAsync(fixture.Root, native, "desktop");
+            AssertSuccess(desktop);
+            Assert.Equal(["payload/app/shared/native.dll", "payload/app/win-x64/app.dll"],
+                desktop.ExtractedProjection!.PayloadPaths.Select(p => p.ToString()));
+            KeepOnlyWindowsAppPayload(fixture.ExtractedPath);
+            // The fixture removed the Browser files but left their directories.
+            var empty = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(
+                fixture.ExtractedPath, [new("app", "win-x64")]);
+            Assert.Contains(empty.Errors, error => error.Contains("outside canonical roots", StringComparison.Ordinal));
+            Directory.Delete(ToFilePath(fixture.ExtractedPath, "payload/app/browser-wasm"), recursive: true);
+            var local = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(
+                fixture.ExtractedPath, [new("app", "win-x64")]);
+            Assert.True(local.Success, string.Join(" | ", local.Errors));
+            Assert.True(SunderPackageTargetResolver.TryResolveTarget(local.Manifest!, browser, out _));
+            var invalid = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(fixture.ExtractedPath, [browser]);
+            Assert.Contains("Installed projection acquisition targets are invalid or duplicated.", invalid.Errors);
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("downgrade", "manifestVersion 2")]
+    [InlineData("native-rid", "kind 'browser'")]
+    [InlineData("web", "kind 'web'")]
+    [InlineData("bridge", "must require 'browser-bridge.v1'")]
+    [InlineData("worker", "cannot require 'worker-protocol.v2'")]
+    [InlineData("permissions", "cannot require 'system-permissions.v1'")]
+    [InlineData("framework", "cannot require a Host targetFramework")]
+    [InlineData("entry", "requires index.html")]
+    [InlineData("views", "must declare at least one view")]
+    [InlineData("outside", "does not resolve")]
+    [InlineData("missing-desktop", "requires a native App target")]
+    public async Task BrowserProjection_RejectsInvalidDeclarationsEvenWhenResourcesAreShared(string change, string expected)
+    {
+        var fixture = await CreateBrowserPackageAsync();
+        try
+        {
+            var root = fixture.ExtractedPath;
+            MutateJson(root, SunderPackageFormat.ManifestPath, manifest =>
+            {
+                var targets = manifest["targets"]!.AsArray();
+                var browser = targets[^1]!;
+                switch (change)
+                {
+                    case "downgrade": manifest["manifestVersion"] = 1; break;
+                    case "native-rid": browser["rid"] = "win-x64"; break;
+                    case "web": browser["kind"] = "web"; break;
+                    case "bridge": browser["requiredHostCapabilities"] = new JsonArray("core.v1"); break;
+                    case "worker": browser["requiredHostCapabilities"]!.AsArray().Add("worker-protocol.v2"); break;
+                    case "permissions": browser["requiredHostCapabilities"]!.AsArray().Add("system-permissions.v1"); break;
+                    case "framework": browser["targetFramework"] = "net11.0"; break;
+                    case "entry": browser["entryPoint"] = "other.html"; break;
+                    case "views": browser["views"] = new JsonArray(); break;
+                    case "missing-desktop":
+                        foreach (var item in targets.Where(t => t!["kind"]!.GetValue<string>() == "avalonia").ToArray())
+                            targets.Remove(item);
+                        break;
+                }
+            });
+            if (change == "outside")
+            {
+                File.Delete(ToFilePath(root, "payload/app/browser-wasm/index.html"));
+                WriteFile(root, "payload/app/shared/index.html", "<!doctype html>"u8.ToArray());
+            }
+            RewriteInstalledIndex(root);
+            var result = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
+            Assert.False(result.Success);
+            Assert.Contains(result.Errors, e => e.Contains(expected, StringComparison.Ordinal));
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task BrowserProjection_EnforcesCanonicalPathsAndTransferBudgetOnExtractedBytes()
+    {
+        var fixture = await CreateBrowserPackageAsync();
+        try
+        {
+            var root = fixture.ExtractedPath;
+            const string alias = "payload/app/browser-wasm/%69ndex.html";
+            WriteFile(root, alias, [1]);
+            RewriteInstalledIndex(root);
+            var invalidPath = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
+            Assert.Contains(invalidPath.Errors, e => e.Contains("canonical asset path", StringComparison.Ordinal));
+            File.Delete(ToFilePath(root, alias));
+
+            var wasm = ToFilePath(root, "payload/app/browser-wasm/_framework/view.wasm");
+            using (var file = File.OpenWrite(wasm))
+                file.SetLength(SunderPackageFormat.MaxBrowserFileBytes + 1);
+            var oversized = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
+            Assert.Contains(oversized.Errors, e => e.StartsWith("Browser payload exceeds", StringComparison.Ordinal));
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+}

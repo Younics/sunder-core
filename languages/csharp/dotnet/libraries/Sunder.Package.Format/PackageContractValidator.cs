@@ -26,7 +26,7 @@ internal static class PackageContractValidator
             descriptors);
         if (validateDescriptorPayload) ValidateModelProjection(manifest, physicalFiles, descriptors, errors);
         var targetRoles = (manifest.Targets ?? [])
-            .Take(SunderPackageFormat.MaxTargets)
+            .Take(SunderPackageFormat.TargetLimit(manifest))
             .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
             .Select(static target => target!.Role!)
             .ToHashSet(StringComparer.Ordinal);

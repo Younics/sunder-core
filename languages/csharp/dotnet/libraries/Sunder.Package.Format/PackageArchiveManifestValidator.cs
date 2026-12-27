@@ -4,6 +4,18 @@ namespace Sunder.Package.Format;
 
 public static class SunderPackageManifestValidator
 {
+    internal static void ValidateManifestVersion(SunderPackageManifest manifest, string prefix, ICollection<string> errors)
+    {
+        var targets = (manifest.Targets ?? []).Take(SunderPackageFormat.MaxTargetsWithBrowser).ToArray();
+        var browser = targets.Any(t => t?.Rid == SunderPackageFormat.BrowserRid);
+        var expected = browser ? SunderPackageFormat.BrowserManifestVersion : SunderPackageFormat.CurrentManifestVersion;
+        if (manifest.ManifestVersion != expected)
+            errors.Add($"{prefix} manifest must declare manifestVersion {expected}.");
+        if (browser && !targets.Any(t => t?.Role == SunderPackageFormat.AppHostRole
+                                         && SunderPackageFormat.IsRuntimeIdentifier(t.Rid)))
+            errors.Add($"{prefix} Browser presentation requires a native App target.");
+    }
+
     public static IReadOnlyList<string> ValidateTargetMetadata(SunderPackageTargetManifest target)
     {
         var errors = new List<string>();
@@ -44,10 +56,7 @@ public static class SunderPackageManifestValidator
         {
             errors.Add($"Package manifest must declare archiveFormatVersion {SunderPackageFormat.CurrentArchiveFormatVersion}.");
         }
-        if (manifest.ManifestVersion != SunderPackageFormat.CurrentManifestVersion)
-        {
-            errors.Add($"Package manifest must declare manifestVersion {SunderPackageFormat.CurrentManifestVersion}.");
-        }
+        ValidateManifestVersion(manifest, "Package", errors);
         if (!PackageId.TryParse(manifest.Id, out _))
         {
             errors.Add($"Package id '{manifest.Id}' must use lowercase dot-separated ASCII identifiers.");

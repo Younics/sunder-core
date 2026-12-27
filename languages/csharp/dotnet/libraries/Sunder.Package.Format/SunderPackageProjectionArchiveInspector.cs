@@ -134,6 +134,7 @@ public static class SunderPackageProjectionArchiveInspector
         var payloadPaths = await ValidateContentAsync(
             contentIndex,
             key,
+            manifest,
             stagingPath,
             errors,
             cancellationToken);
@@ -213,10 +214,7 @@ public static class SunderPackageProjectionArchiveInspector
         {
             errors.Add($"Projection package manifest must declare archiveFormatVersion {SunderPackageFormat.CurrentArchiveFormatVersion}.");
         }
-        if (manifest.ManifestVersion != SunderPackageFormat.CurrentManifestVersion)
-        {
-            errors.Add($"Projection package manifest must declare manifestVersion {SunderPackageFormat.CurrentManifestVersion}.");
-        }
+        SunderPackageManifestValidator.ValidateManifestVersion(manifest, "Projection package", errors);
         if (!PackageId.TryParse(manifest.Id, out _))
         {
             errors.Add($"Projection package id '{manifest.Id}' must use lowercase dot-separated ASCII identifiers.");
@@ -266,7 +264,7 @@ public static class SunderPackageProjectionArchiveInspector
             errors.Add($"Projection package manifest has invalid target declarations: {exception.Message}");
         }
         var workerTargets = new List<SunderPackageTargetManifest>();
-        foreach (var target in (manifest.Targets ?? []).Take(SunderPackageFormat.MaxTargets))
+        foreach (var target in (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest)))
         {
             if (target is not null)
             {
@@ -392,6 +390,7 @@ public static class SunderPackageProjectionArchiveInspector
     private static async Task<IReadOnlyList<ArchiveRelativePath>> ValidateContentAsync(
         SunderPackageContentIndex? contentIndex,
         SunderPackageProjectionKey? key,
+        SunderPackageManifest? manifest,
         string stagingPath,
         ICollection<string> errors,
         CancellationToken cancellationToken)
@@ -440,7 +439,8 @@ public static class SunderPackageProjectionArchiveInspector
             static file => file.Path.ToString(),
             static file => file.FullPath,
             StringComparer.Ordinal);
-        var actualContentIsBounded = ValidateActualBounds(actualFiles, errors);
+        var actualContentIsBounded = ValidateActualBounds(actualFiles, errors)
+            && (key?.Rid != SunderPackageFormat.BrowserRid || PackageContentIndexValidator.ValidateBrowserPayload(actualFiles, errors));
         var indexedPaths = new HashSet<string>(StringComparer.Ordinal);
         if (contentIndex is null)
         {
@@ -578,7 +578,16 @@ public static class SunderPackageProjectionArchiveInspector
         {
             try
             {
-                SunderPackageTargetResolver.CreateProjectionPlan(targetKey, payloadPaths);
+                var plan = SunderPackageTargetResolver.CreateProjectionPlan(targetKey, payloadPaths);
+                // Only native targets can resolve their entry point or icons
+                // from a separate shared projection.
+                if (targetKey.Rid == SunderPackageFormat.BrowserRid && manifest is not null
+                    && SunderPackageTargetResolver.TryResolveTarget(manifest, targetKey, out var browser))
+                {
+                    if (!plan.TryResolveLogicalPath(ArchiveRelativePath.Parse(SunderPackageFormat.BrowserEntryPoint), out _))
+                        errors.Add("Browser projection is missing index.html.");
+                    PackageWebViewValidator.ValidateResolvedIcons(browser!, plan, errors, "Projection package");
+                }
             }
             catch (InvalidDataException exception)
             {

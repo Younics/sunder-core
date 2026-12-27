@@ -91,7 +91,8 @@ public static class PackageHostCompatibility
 
     public static RegistryClientCompatibilityProfile CreateRegistryProfile(string rid)
         => new(SupportedProfiles.Select(profile => new RegistrySupportedPackageProfile(
-            profile.Role, profile.Kind, [SunderPackageFormat.CurrentManifestVersion], profile.SdkMajors.Order().ToArray(),
+            profile.Role, profile.Kind, [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion],
+            profile.SdkMajors.Order().ToArray(),
             profile.HostCapabilities.Order(StringComparer.Ordinal).ToArray(), profile.TargetFrameworks.Order(StringComparer.Ordinal).ToArray(),
             profile.AvaloniaVersion)).ToArray(), rid);
 

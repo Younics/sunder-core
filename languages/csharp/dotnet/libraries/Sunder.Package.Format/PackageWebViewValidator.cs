@@ -11,7 +11,7 @@ internal static class PackageWebViewValidator
     {
         var declared = new Dictionary<string, (string ExactId, SunderPackageWebViewManifest View)>(
             StringComparer.OrdinalIgnoreCase);
-        foreach (var target in (manifest.Targets ?? []).Take(SunderPackageFormat.MaxTargets))
+        foreach (var target in (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest)))
         {
             if (target is null)
             {
@@ -20,11 +20,11 @@ internal static class PackageWebViewValidator
 
             var views = target.Views;
             var key = DisplayKey(target);
-            if (string.Equals(target.Kind, SunderPackageFormat.WebTargetKind, StringComparison.Ordinal))
+            if (target.Kind is SunderPackageFormat.WebTargetKind or SunderPackageFormat.BrowserTargetKind)
             {
                 if (views is null || views.Count == 0)
                 {
-                    errors.Add($"{prefix} web target '{key}' must declare at least one view.");
+                    errors.Add($"{prefix} {target.Kind} target '{key}' must declare at least one view.");
                     continue;
                 }
             }
@@ -94,7 +94,7 @@ internal static class PackageWebViewValidator
         ICollection<string> errors,
         string prefix)
     {
-        foreach (var view in target.Views ?? [])
+        foreach (var view in (target.Views ?? []).Take(SunderPackageFormat.MaxWebViewsPerTarget))
         {
             if (view?.Icon is null
                 || !ArchiveRelativePath.TryParse(

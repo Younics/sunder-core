@@ -33,6 +33,10 @@ public static class SunderPackageProjectionFormat
         var selected = key.Kind switch
         {
             SharedKind => layer == SunderPackagePayloadLayer.Shared,
+            // The isolated Browser application owns a complete publication.
+            // Native App shared files can include code for Desktop only.
+            AppKind when key.Rid == SunderPackageFormat.BrowserRid
+                => layer == SunderPackagePayloadLayer.Target && role == AppKind && rid == key.Rid,
             AppKind or RuntimeKind => layer != SunderPackagePayloadLayer.Shared
                                       && string.Equals(role, key.Kind, StringComparison.Ordinal)
                                       && (layer == SunderPackagePayloadLayer.RoleShared
@@ -71,7 +75,7 @@ public static class SunderPackageProjectionFormat
 
         var roleRoot = $"payload/{key.Kind}";
         return path == roleRoot
-               || IsRootOrDescendant(path, roleRoot + "/shared")
+               || key.Rid != SunderPackageFormat.BrowserRid && IsRootOrDescendant(path, roleRoot + "/shared")
                || IsRootOrDescendant(path, roleRoot + "/" + key.Rid);
     }
 
@@ -142,7 +146,7 @@ public readonly record struct SunderPackageProjectionKey
         {
             SunderPackageProjectionFormat.SharedKind => rid is null,
             SunderPackageProjectionFormat.AppKind or SunderPackageProjectionFormat.RuntimeKind
-                => SunderPackageFormat.IsRuntimeIdentifier(rid),
+                => SunderPackageFormat.IsTargetRid(kind, rid),
             _ => false,
         };
 }

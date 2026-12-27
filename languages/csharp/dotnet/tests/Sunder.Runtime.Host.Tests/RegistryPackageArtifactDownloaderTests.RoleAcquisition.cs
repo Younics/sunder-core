@@ -16,6 +16,54 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed partial class RegistryPackageArtifactDownloaderTests
 {
+    [Fact]
+    public async Task BrowserDeclarationSurvivesNativeAcquisitionWithoutConferringAnAppRole()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var fixture = await CreateProjectionFixtureAsync(root, "browser", new('a', 64), "browser publication",
+                runtimeIdentifiers: SunderPackageFormat.SupportedRuntimeIdentifiers,
+                configureManifest: (manifest, _) =>
+                {
+                    manifest["manifestVersion"] = 2;
+                    manifest["targets"]!.AsArray().Add(new JsonObject
+                    {
+                        ["role"] = "app", ["rid"] = "browser-wasm", ["kind"] = "browser",
+                        ["entryPoint"] = "index.html", ["sdkVersion"] = "1.0.0",
+                        ["requiredHostCapabilities"] = new JsonArray("core.v1", "browser-bridge.v1"),
+                        ["views"] = new JsonArray(new JsonObject
+                        {
+                            ["viewId"] = PackageId + ".main", ["displayName"] = "Main", ["route"] = "/",
+                            ["defaultPlacement"] = "middle", ["showInHotbar"] = true,
+                        }),
+                    });
+                    var publication = Path.Combine(root, "artifacts", "browser", "source", "payload", "app", "browser-wasm");
+                    Directory.CreateDirectory(publication);
+                    File.WriteAllText(Path.Combine(publication, "index.html"), "<!doctype html>");
+                });
+            Assert.Equal(13, fixture.Targets.Count);
+            await using var provider = CreateProvider(root, fixture.ContentByUrl);
+            var downloader = provider.GetRequiredService<RegistryPackageArtifactDownloader>();
+            var plan = CreatePlanItem(fixture.SharedArtifact, fixture.RuntimeArtifact, fixture.Targets);
+            var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => downloader.DownloadAsync(new(Origin),
+                plan, [new("app", "browser-wasm")], [], default));
+            Assert.Contains("current RID", rejected.Message);
+            var upload = await downloader.DownloadAsync(new(Origin), plan, RuntimeSelection(), [], default);
+            var transfers = provider.GetRequiredService<RuntimeContentTransferStore>();
+            var lease = transfers.AcquireUpload(upload.UploadId, RuntimeUploadKind.Package,
+                provider.GetRequiredService<PackageSessionLifecycleService>().Generation, consume: false)!;
+            var result = await SunderPackageArchiveInspector.ExtractAndValidateProjectionSetAsync(
+                lease.FilePath, Path.Combine(root, "composed"), RuntimeKeys());
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(13, result.Manifest!.Targets!.Count);
+            Assert.Equal(PackageHostRoles.Runtime, PackageTargetSelection.GetHostRoles(result.Manifest, RuntimeKeys()));
+            Assert.DoesNotContain(result.ContentIndex!.Files!, file => file!.Path!.StartsWith("payload/app/", StringComparison.Ordinal));
+            transfers.DiscardUpload(upload.UploadId);
+        }
+        finally { await Sunder.Core.TestSupport.TemporaryDirectoryScopeOptions.Default.DeleteDirectory(root, default); }
+    }
+
     [Theory]
     [InlineData("api", "runtime", "app")]
     [InlineData("api", "app", "runtime")]

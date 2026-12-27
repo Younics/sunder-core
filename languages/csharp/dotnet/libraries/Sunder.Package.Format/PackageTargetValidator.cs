@@ -22,16 +22,17 @@ internal static class PackageTargetValidator
         {
             errors.Add("Package manifest must declare at least one target or contract bundle.");
         }
-        if (targets.Count > SunderPackageFormat.MaxTargets)
+        var limit = SunderPackageFormat.TargetLimit(manifest);
+        if (targets.Count > limit)
         {
-            errors.Add($"Package manifest declares {targets.Count} targets; the limit is {SunderPackageFormat.MaxTargets}.");
+            errors.Add($"Package manifest declares {targets.Count} targets; the limit is {limit}.");
         }
 
         var targetKeys = new HashSet<SunderPackageTargetKey>();
         var targetRoles = new HashSet<string>(StringComparer.Ordinal);
         var workerTargets = new List<SunderPackageTargetManifest>();
         PackageWebViewValidator.ValidateDeclarations(manifest, errors, "Package");
-        foreach (var target in targets.Take(SunderPackageFormat.MaxTargets))
+        foreach (var target in targets.Take(limit))
         {
             if (target is null)
             {
@@ -45,7 +46,7 @@ internal static class PackageTargetValidator
             {
                 errors.Add($"Package manifest declares target '{key}' more than once.");
             }
-            if (hasKey) targetRoles.Add(key.Role);
+            if (hasKey && key.Rid != SunderPackageFormat.BrowserRid) targetRoles.Add(key.Role);
 
             ValidateKind(target, errors, "Package");
             ValidateExecutionRuntime(target, errors, "Package");
@@ -93,7 +94,7 @@ internal static class PackageTargetValidator
             if (acquiredTargets.Any(key => !targetKeys.Contains(key)))
                 errors.Add("Installed projection acquisition target is not declared in its complete source manifest.");
             targetKeys.IntersectWith(acquiredTargets);
-            targetRoles.IntersectWith(targetKeys.Select(key => key.Role));
+            targetRoles.IntersectWith(targetKeys.Where(key => key.Rid != SunderPackageFormat.BrowserRid).Select(key => key.Role));
         }
         ValidateClaimedRoleLayers(paths, targetKeys, targetRoles, errors);
     }
@@ -109,7 +110,7 @@ internal static class PackageTargetValidator
             errors.Add($"Package target declares unknown role '{target.Role}'.");
             valid = false;
         }
-        if (!SunderPackageFormat.IsRuntimeIdentifier(target.Rid))
+        if (!SunderPackageFormat.IsTargetRid(target.Role, target.Rid))
         {
             errors.Add($"Package target '{target.Role ?? "unknown"}' declares unknown RID '{target.Rid}'.");
             valid = false;
@@ -129,7 +130,8 @@ internal static class PackageTargetValidator
         ICollection<string> errors,
         string prefix)
     {
-        if (!SunderPackageFormat.IsTargetKind(target.Role, target.Kind))
+        if (!SunderPackageFormat.IsTargetKind(target.Role, target.Kind)
+            || (target.Kind == SunderPackageFormat.BrowserTargetKind) != (target.Rid == SunderPackageFormat.BrowserRid))
         {
             errors.Add($"{prefix} target '{DisplayKey(target)}' declares kind '{target.Kind}' that is invalid for role '{target.Role}'.");
         }
@@ -140,6 +142,8 @@ internal static class PackageTargetValidator
         ICollection<string> errors,
         string prefix)
     {
+        if (target.Kind == SunderPackageFormat.BrowserTargetKind && target.EntryPoint != SunderPackageFormat.BrowserEntryPoint)
+            errors.Add($"{prefix} Browser target '{DisplayKey(target)}' requires index.html at its root.");
         var expectedExtension = target.Kind switch
         {
             SunderPackageFormat.AvaloniaTargetKind => ".dll",
@@ -186,6 +190,8 @@ internal static class PackageTargetValidator
         }
         else if (target.AvaloniaVersion is not null)
             errors.Add($"{prefix} target '{DisplayKey(target)}' cannot declare avaloniaVersion.");
+        if (target.Kind == SunderPackageFormat.BrowserTargetKind && target.TargetFramework is not null)
+            errors.Add($"{prefix} Browser target '{DisplayKey(target)}' cannot require a Host targetFramework.");
 
         if (string.Equals(target.ExecutionRuntime?.ModuleAbi, SunderPackageFormat.DotNetWorkerModuleAbi, StringComparison.Ordinal)
             && !IsDotNetTargetFramework(target.TargetFramework))
@@ -233,6 +239,20 @@ internal static class PackageTargetValidator
             errors.Add($"{prefix} managed App target '{DisplayKey(target)}' must require 'app-bridge.v1'.");
         if (target.Kind == SunderPackageFormat.WebTargetKind && !seen.Contains("web-bridge.v1"))
             errors.Add($"{prefix} web App target '{DisplayKey(target)}' must require 'web-bridge.v1'.");
+        if (target.Kind == SunderPackageFormat.BrowserTargetKind)
+        {
+            if (!seen.Contains(SunderPackageFormat.BrowserBridgeV1Capability))
+                errors.Add($"{prefix} Browser target '{DisplayKey(target)}' must require '{SunderPackageFormat.BrowserBridgeV1Capability}'.");
+            foreach (var capability in seen)
+            {
+                if (capability is not (SunderPackageFormat.BrowserBridgeV1Capability or "core.v1" or "views.v1"
+                    or SunderPackageFormat.RpcV1Capability or SunderPackageFormat.RpcConsumerRequirementsV1Capability
+                    or SunderPackageFormat.RpcCallOwnershipV1Capability or SunderPackageFormat.RpcExtendedDeadlineV1Capability))
+                    errors.Add($"{prefix} Browser target '{DisplayKey(target)}' cannot require '{capability}'.");
+            }
+        }
+        else if (seen.Contains(SunderPackageFormat.BrowserBridgeV1Capability))
+            errors.Add($"{prefix} target '{DisplayKey(target)}' cannot require the Browser bridge.");
 
         if (!string.Equals(target.Role, SunderPackageFormat.RuntimeHostRole, StringComparison.Ordinal))
         {

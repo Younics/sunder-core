@@ -170,7 +170,7 @@ sunder package install younics.ai.agent --tag beta --dry-run
 sunder package install younics.ai.agent --version 2.4.0 --dry-run
 ```
 
-The CLI sends the user's exact/tag selection to Runtime rather than resolving installable artifacts itself. Runtime adds its bounded Manifest V1 and Worker V2 compatibility profile, including the complete supported Worker capability set and current exact RID, to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
+The CLI sends the user's exact/tag selection to Runtime for resolution. Runtime adds its supported manifest versions, Worker V2 capabilities and current exact native RID to every Registry plan request. Anonymous CLI search and version-detail commands remain historical browse operations and do not advertise Host compatibility.
 
 Install a local archive, with explicit downgrade/reinstall consent when needed:
 

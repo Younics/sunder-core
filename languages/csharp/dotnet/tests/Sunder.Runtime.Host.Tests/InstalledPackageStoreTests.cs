@@ -101,6 +101,7 @@ public sealed class InstalledPackageStoreTests
     [InlineData("duplicate")]
     [InlineData("role")]
     [InlineData("rid")]
+    [InlineData("browser")]
     [InlineData("null-entry")]
     [InlineData("overflow")]
     public async Task InvalidAcquisitionScopeCannotReplaceTheInstalledCatalog(string failure)
@@ -116,6 +117,7 @@ public sealed class InstalledPackageStoreTests
             "duplicate" => [key, key],
             "role" => [key with { Role = "unknown" }],
             "rid" => [key with { Rid = "any" }],
+            "browser" => [key with { Rid = SunderPackageFormat.BrowserRid }],
             "null-entry" => [null!],
             _ => Enumerable.Repeat(key, SunderPackageFormat.MaxTargets + 1).ToArray(),
         };

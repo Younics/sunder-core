@@ -988,11 +988,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
         IReadOnlyList<SunderPackageTargetManifest?> targets,
         IReadOnlyList<SunderPackageContractBundleManifest?>? contractBundles = null,
         IReadOnlyList<SunderPackageContractUseManifest?>? usesContracts = null,
-        IReadOnlyList<SunderPackageProviderManifest?>? provides = null)
+        IReadOnlyList<SunderPackageProviderManifest?>? provides = null,
+        int manifestVersion = SunderPackageFormat.CurrentManifestVersion)
         => new()
         {
             ArchiveFormatVersion = 1,
-            ManifestVersion = SunderPackageFormat.CurrentManifestVersion,
+            ManifestVersion = manifestVersion,
             Id = "test.projection",
             Name = "Projection Test Package",
             Summary = "Canonical projection archive test package.",

@@ -66,7 +66,7 @@ internal static class PackageRpcImportValidator
         {
             providers.TryAdd(Key(provider.Role, provider.ProviderId, provider.ContractId, provider.ContractVersion), provider);
         }
-        var roles = (manifest.Targets ?? []).Take(SunderPackageFormat.MaxTargets)
+        var roles = (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest))
             .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
             .Select(static target => target!.Role!).ToHashSet(StringComparer.Ordinal);
 

@@ -7,6 +7,7 @@ internal static class PackageContentIndexValidator
         string stagingPath,
         ICollection<string> errors,
         CancellationToken cancellationToken,
+        bool includeBrowser,
         ISunderPackageValidationIoObserver? ioObserver = null)
     {
         var actualFiles = SunderArchive.EnumerateFiles(stagingPath);
@@ -130,7 +131,7 @@ internal static class PackageContentIndexValidator
 
         foreach (var directory in SunderArchiveFileSystem.EnumerateDirectories(stagingPath))
         {
-            if (!SunderPackageFormat.IsAllowedArchiveDirectoryPath(directory.ToString()))
+            if (!SunderPackageFormat.IsAllowedArchiveDirectoryPath(directory.ToString(), includeBrowser))
             {
                 errors.Add($"Package archive contains directory outside canonical roots: '{directory}'.");
             }
@@ -145,12 +146,49 @@ internal static class PackageContentIndexValidator
             errors.Add($"Model projection sidecar path '{path}' shadows the reserved shared path '{SunderPackageFormat.RpcModelProjectionPath}'.");
     }
 
+    // Apply the same transfer limits to the complete package and a standalone
+    // projection. Measure the extracted files independently of the supplied index.
+    internal static bool ValidateBrowserPayload(
+        IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> files,
+        ICollection<string> errors)
+    {
+        const string root = SunderPackageFormat.AppPayloadRoot + SunderPackageFormat.BrowserRid + "/";
+        var remaining = SunderPackageFormat.MaxBrowserPayloadBytes;
+        var count = 0;
+        foreach (var file in files)
+        {
+            var path = file.Path.ToString();
+            if (!path.StartsWith(root, StringComparison.Ordinal)) continue;
+            var logical = path[root.Length..];
+            // The archive name must survive URL parsing without decoding or normalization.
+            if (logical.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('/' or '-' or '_' or '.' or '~')))
+            {
+                errors.Add($"Browser payload path '{logical}' is not a canonical asset path.");
+                return false;
+            }
+            var length = new FileInfo(file.FullPath).Length;
+            if (++count > SunderPackageFormat.MaxBrowserFiles || length > SunderPackageFormat.MaxBrowserFileBytes
+                || length > remaining)
+            {
+                errors.Add("Browser payload exceeds the file count, per-file or total byte limit.");
+                return false;
+            }
+            if (logical == SunderPackageFormat.BrowserEntryPoint && length == 0)
+            {
+                errors.Add("Browser entry point is empty.");
+                return false;
+            }
+            remaining -= length;
+        }
+        return true;
+    }
+
     private static bool ValidateActualContentBounds(
         IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> actualFiles,
         ICollection<string> errors)
     {
         var options = SunderArchiveExtractionOptions.Default;
-        var bounded = true;
+        var bounded = ValidateBrowserPayload(actualFiles, errors);
         if (actualFiles.Count > options.MaxEntries)
         {
             errors.Add($"Package staging directory contains {actualFiles.Count} files; the limit is {options.MaxEntries}.");

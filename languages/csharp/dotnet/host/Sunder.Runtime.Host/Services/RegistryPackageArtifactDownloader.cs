@@ -352,7 +352,7 @@ internal sealed class RegistryPackageArtifactDownloader(
         string currentRid)
     {
         if (item.Targets is null
-            || item.Targets.Count > SunderPackageFormat.MaxTargets)
+            || item.Targets.Count > SunderPackageFormat.MaxTargetsWithBrowser)
         {
             throw new InvalidDataException(
                 $"Package '{item.PackageId}' has an invalid install-plan target inventory.");
@@ -364,6 +364,7 @@ internal sealed class RegistryPackageArtifactDownloader(
         {
             if (target is null
                 || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out var key)
+                || (target.Kind == SunderPackageFormat.BrowserTargetKind) != (key.Rid == SunderPackageFormat.BrowserRid)
                 || target.RequiredHostCapabilities is null
                 || !uniqueTargetKeys.Add(key))
             {

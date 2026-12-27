@@ -185,6 +185,10 @@ type public static class Sunder.Package.Format.SunderPackageFormat
   field public const System.String AppHostRole = "app"
   field public const System.String AppPayloadRoot = "payload/app/"
   field public const System.String AvaloniaTargetKind = "avalonia"
+  field public const System.String BrowserBridgeV1Capability = "browser-bridge.v1"
+  field public const System.Int32 BrowserManifestVersion = 2
+  field public const System.String BrowserRid = "browser-wasm"
+  field public const System.String BrowserTargetKind = "browser"
   field public const System.String ContentIndexPath = "manifest/content-index.json"
   field public const System.Int32 CurrentArchiveFormatVersion = 1
   field public const System.Int32 CurrentContentIndexVersion = 1
@@ -214,6 +218,7 @@ type public static class Sunder.Package.Format.SunderPackageFormat
   field public const System.Int32 MaxLogicalPathLength = 200
   field public const System.Int32 MaxProviders = 128
   field public const System.Int32 MaxTargets = 12
+  field public const System.Int32 MaxTargetsWithBrowser = 13
   field public const System.Int32 MaxWebViewDisplayNameLength = 128
   field public const System.Int32 MaxWebViewRouteLength = 200
   field public const System.Int32 MaxWebViewsPerTarget = 32
@@ -242,6 +247,7 @@ type public static class Sunder.Package.Format.SunderPackageFormat
   method public static System.Boolean IsRuntimeIdentifier(System.String? value)
   method public static System.Boolean IsSdkCapabilityId(System.String? value)
   method public static System.Boolean IsTargetKind(System.String? role, System.String? kind)
+  method public static System.Boolean IsTargetRid(System.String? role, System.String? rid)
   method public static System.Boolean IsWebViewPlacement(System.String? value)
   method public static System.Boolean IsWebViewRoute(System.String? value)
 type public sealed class Sunder.Package.Format.SunderPackageInformation : System.IEquatable<Sunder.Package.Format.SunderPackageInformation>

@@ -4,9 +4,19 @@ public static class SunderPackageFormat
 {
     private static readonly IReadOnlyList<string> Rids = Array.AsReadOnly(
         ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"]);
+    private static readonly IReadOnlyList<string> AppRids = [.. Rids, BrowserRid];
 
     public const int CurrentArchiveFormatVersion = 1;
     public const int CurrentManifestVersion = 1;
+    // Native-only authoring stays on V1. Only packages with a Browser presentation use V2.
+    public const int BrowserManifestVersion = 2;
+    public const string BrowserRid = "browser-wasm";
+    public const string BrowserTargetKind = "browser";
+    public const string BrowserBridgeV1Capability = "browser-bridge.v1";
+    internal const string BrowserEntryPoint = "index.html";
+    internal const int MaxBrowserFiles = 512;
+    internal const long MaxBrowserFileBytes = 32L * 1024 * 1024;
+    internal const long MaxBrowserPayloadBytes = 64L * 1024 * 1024;
     public const int CurrentContentIndexVersion = 1;
     public const string AppHostRole = "app";
     public const string RuntimeHostRole = "runtime";
@@ -54,6 +64,7 @@ public static class SunderPackageFormat
     public const int MaxLogicalPathLength = 200;
     public const int MaxLogicalPathDepth = 24;
     public const int MaxTargets = 12;
+    public const int MaxTargetsWithBrowser = MaxTargets + 1;
     public const int MaxWebViewsPerTarget = 32;
     public const int MaxWebViewDisplayNameLength = 128;
     public const int MaxWebViewRouteLength = 200;
@@ -79,10 +90,17 @@ public static class SunderPackageFormat
     public static bool IsRuntimeIdentifier(string? value)
         => value is not null && Rids.Contains(value, StringComparer.Ordinal);
 
+    // A Browser is never a native execution platform.
+    public static bool IsTargetRid(string? role, string? rid)
+        => IsHostRole(role) && (IsRuntimeIdentifier(rid) || role == AppHostRole && rid == BrowserRid);
+
+    internal static int TargetLimit(SunderPackageManifest manifest)
+        => manifest.ManifestVersion == BrowserManifestVersion ? MaxTargetsWithBrowser : MaxTargets;
+
     public static bool IsTargetKind(string? role, string? kind)
         => role switch
         {
-            AppHostRole => kind is AvaloniaTargetKind or WebTargetKind,
+            AppHostRole => kind is AvaloniaTargetKind or WebTargetKind or BrowserTargetKind,
             RuntimeHostRole => kind is WorkerTargetKind,
             _ => false,
         };
@@ -157,7 +175,7 @@ public static class SunderPackageFormat
                 return true;
             }
 
-            foreach (var candidateRid in Rids)
+            foreach (var candidateRid in candidateRole == AppHostRole ? AppRids : Rids)
             {
                 if (!TryStrip(path, roleRoot + candidateRid + "/", out logicalPath)) continue;
                 layer = SunderPackagePayloadLayer.Target;
@@ -175,7 +193,7 @@ public static class SunderPackageFormat
            || string.Equals(path, ManifestPath, StringComparison.Ordinal)
            || TryClassifyPayloadPath(path, out _, out _, out _, out _);
 
-    internal static bool IsAllowedArchiveDirectoryPath(string path)
+    internal static bool IsAllowedArchiveDirectoryPath(string path, bool includeBrowser)
     {
         if (path is "manifest" or "payload" or "payload/shared" or "payload/app" or "payload/runtime")
         {
@@ -193,7 +211,7 @@ public static class SunderPackageFormat
             {
                 return true;
             }
-            foreach (var rid in Rids)
+            foreach (var rid in includeBrowser && role == AppHostRole ? AppRids : Rids)
             {
                 if (path == root + rid || TryStrip(path, root + rid + "/", out _))
                 {
