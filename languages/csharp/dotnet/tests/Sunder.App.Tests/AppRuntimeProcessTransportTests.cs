@@ -46,6 +46,17 @@ public sealed class AppRuntimeProcessTransportTests
     }
 
     [Fact]
+    public void NonLocalGatewayCannotDiscoverAPrivateWorkerOnThisDevice()
+    {
+        var remote = new RuntimeConnectionInfo(new Uri("https://remote.example/office/"), "remote-token");
+        using var gateway = new RuntimeClientTransport(() => remote);
+        using var direct = new AppRuntimeProcessTransport(gateway, _ => throw new InvalidOperationException("Local discovery"));
+
+        Assert.Null(direct.Transport.GetConnectionInfo());
+        Assert.Null(direct.PolicyTransport.GetConnectionInfo());
+    }
+
+    [Fact]
     public async Task AppRpcUsesDirectIpcAndThePrivateWorkerCredential()
     {
         var handshake = Handshake();
