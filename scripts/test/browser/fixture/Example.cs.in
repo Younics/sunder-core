@@ -1,0 +1,43 @@
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Sunder.Sdk.Packaging;
+
+[assembly: SunderPackage(Id = "example.presentation", Name = "Presentation")]
+
+namespace Example;
+
+[SunderPackageView("example.presentation.home", "Home", ViewModel = typeof(MainViewModel))]
+public sealed partial class MainView : UserControl
+{
+    public MainView() => InitializeComponent();
+}
+
+public sealed class MainViewModel
+{
+    public string Greeting { get; }
+
+    public MainViewModel()
+    {
+        using var reader = new StreamReader(AssetLoader.Open(new Uri("avares://Example.App/greeting.txt")));
+        Greeting = reader.ReadToEnd().Trim();
+        if (Greeting != "Shared Avalonia view") throw new InvalidDataException();
+    }
+}
+
+[SunderPackageView("example.presentation.other", "Other")]
+public sealed class Secondary : UserControl
+{
+    public Secondary() => Content = new TextBlock { Text = "Second panel" };
+}
+
+[SunderPackageSettingsView]
+public sealed class Settings : UserControl
+{
+    public Settings() => Content = new TextBlock { Text = "Settings panel" };
+}
+
+[SunderPackageCodeRole(SunderPackageCodeRole.Worker)]
+public sealed class Backend
+{
+    public string Read() => "Backend isolation marker";
+}

@@ -42,6 +42,21 @@ evidence. Run native tests against these retained bytes and bind the evidence di
 into the owning CI/release provenance. The digest sidecar is convenient producer
 output; an unauthenticated sidecar alone is not release approval or native attestation.
 
+### Browser inputs
+
+For a [Browser-enabled package](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental),
+select the producer first in the RID list used for Pack. Run its native Build
+with `SunderPackageBrowser=true` and the WASM workload installed. Run each
+other native Build with `-p:SunderPackageBrowser=false`. For example, with
+`linux-x64;win-x64` in that order, retain the Linux bundle containing
+`payload/app/browser-wasm/` and a native-only Windows bundle.
+
+Use `SunderPackageBrowser=true` at fan-in. Select the same native RIDs in
+the same order. The producer's qualification records the option and binds the
+complete presentation by path, size and hash. There is no additional Browser
+selection entry. Missing, extra or misplaced presentations fail validation.
+Fan-in needs neither the WASM workload nor a second publication step.
+
 ## Portable reviewed inputs
 
 `SunderPackageRoleInputSourceRoot` identifies the reviewed source tree. Its default

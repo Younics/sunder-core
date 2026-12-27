@@ -1,0 +1,4 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Example" x:Class="Example.MainView" x:DataType="local:MainViewModel" x:CompileBindings="True">
+  <TextBlock Text="{Binding Greeting}" />
+</UserControl>

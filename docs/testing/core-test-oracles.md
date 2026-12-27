@@ -254,6 +254,25 @@ LF source edits and invalid conformance JSON remain testable. Ordinary app setti
 NuGet `packages.lock.json`, ignored dependency/output files and authored deletions
 do not acquire a new canonical-byte gate. Existing byte/hash assertions remain.
 
+### Browser companion checks
+
+Use a local Chromium executable for these opt-in checks. Both start a fresh
+profile and serve only the selected test files on loopback. The storage check
+needs Node and Chromium. The presentation check additionally needs the .NET
+SDK, `wasm-tools`, the Release task binaries and access to the fixture's NuGet
+dependencies. From the repository root:
+
+```sh
+node scripts/test/browser/check-profiles.mjs "$CHROMIUM"
+dotnet build languages/csharp/dotnet/packages/Sunder.Package.Build -c Release
+node scripts/test/browser/check-presentation.mjs "$CHROMIUM"
+```
+
+The second check builds a disposable [single-project package](../package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental)
+for two RIDs, compares source and prebuilt archives, checks the indexed
+Browser files and launches each declared view in an opaque sandbox. It also
+checks early shutdown and a rejected view ID. It needs no installed Host.
+
 ### Owning-job CI evidence
 
 `run-dotnet-tests-with-results.mjs` executes selected .NET projects serially and

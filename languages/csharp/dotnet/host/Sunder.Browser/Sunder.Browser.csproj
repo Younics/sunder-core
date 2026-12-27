@@ -21,10 +21,10 @@
     <Compile Include="..\..\shared\Companions\*.cs" Link="Companions\%(Filename)%(Extension)" />
     <Compile Include="..\..\shared\Companions\Client\*.cs" Link="Companions\Client\%(Filename)%(Extension)" />
     <Compile Include="..\Sunder.App\Services\AppPackageUiFaultRouter.cs" Link="AppPackageUiFaultRouter.cs" />
-    <Compile Include="..\Sunder.App\Themes\SunderThemeDefinition.cs" Link="SunderThemeDefinition.cs" />
-    <Compile Include="..\Sunder.App\Themes\SunderThemeResources.cs" Link="SunderThemeResources.cs" />
+    <Compile Include="..\..\shared\Themes\*.cs" Link="Themes\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\..\shared\Companions\Client\RemoteHostsView.axaml" Link="Companions\Client\RemoteHostsView.axaml" />
     <AvaloniaResource Include="..\Sunder.App\Styles\ManagementWindowStyles.axaml" Link="ManagementWindowStyles.axaml" />
     <AvaloniaResource Include="wwwroot\icons\192.png" Link="Assets\logo.png" />
   </ItemGroup>
+  <Import Project="../../shared/BrowserPublish.targets" />
 </Project>

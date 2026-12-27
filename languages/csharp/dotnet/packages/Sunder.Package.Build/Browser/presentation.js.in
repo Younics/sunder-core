@@ -1,0 +1,33 @@
+async function start(event) {
+    if (parent === window || event.source !== parent || event.ports.length !== 1
+        || event.data?.protocol !== "browser-bridge.v1") return;
+    removeEventListener("message", start);
+    const [port] = event.ports;
+    const { viewId, theme } = event.data;
+    let closed = false;
+    let close;
+    globalThis.sunderPresentationStatus = status => {
+        if (!closed) port.postMessage({ status });
+    };
+    port.onmessage = async ({ data }) => {
+        if (closed || data !== "close") return;
+        closed = true;
+        try { await close?.(); }
+        catch { /* No package exception or diagnostic crosses the frame boundary. */ }
+        finally { port.postMessage({ status: "closed" }); port.close(); }
+    };
+    try {
+        if (typeof viewId !== "string" || (theme !== "dark" && theme !== "light"))
+            throw new Error("Invalid presentation request.");
+        const { dotnet } = await import("./_framework/dotnet.js");
+        if (closed) return;
+        const runtime = await dotnet.withApplicationArguments(viewId, theme).create();
+        if (closed) return;
+        const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
+        close = exports.Sunder.Presentation.PresentationApp.Close;
+        if (!closed) await runtime.runMain();
+    } catch {
+        globalThis.sunderPresentationStatus("unavailable");
+    }
+}
+addEventListener("message", start);

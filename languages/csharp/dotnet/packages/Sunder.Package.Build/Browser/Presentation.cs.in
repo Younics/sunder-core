@@ -1,0 +1,102 @@
+using System.Runtime.InteropServices.JavaScript;
+using Avalonia;
+using Avalonia.Browser;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Sunder.App.Bridge;
+using Sunder.App.Themes;
+using Sunder.Generated.Package;
+
+namespace Sunder.Presentation;
+
+// One instance of the generated application owns one view in one frame.
+internal sealed partial class PresentationApp : Application
+{
+    private static readonly CancellationTokenSource Lifetime = new();
+    private static readonly Dictionary<string, string?> Parameters = [];
+    private static string _viewId = "";
+    private static bool _light;
+    private IAppPackageActivationV1? _activation;
+    private IAppViewCallbacksV1? _callbacks;
+    private Task _presenting = Task.CompletedTask;
+
+    public static async Task Main(string[] args)
+    {
+        if (args is not [var id, "dark" or "light"] || !Identity.ViewIds.Contains(id, StringComparer.Ordinal))
+            throw new InvalidOperationException("The presentation requires a declared view and theme.");
+        _viewId = id;
+        _light = args[1] == "light";
+        await AppBuilder.Configure<PresentationApp>().WithInterFont().StartBrowserAppAsync("out",
+            new BrowserPlatformOptions { RegisterAvaloniaServiceWorker = false });
+    }
+
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        new SunderThemeResources(this).Apply(_light ? SunderThemeDefinition.GraphiteLight : SunderThemeDefinition.GraphiteDark);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        base.OnFrameworkInitializationCompleted();
+        if (!Lifetime.IsCancellationRequested) _presenting = PresentAsync();
+    }
+
+    private async Task PresentAsync()
+    {
+        var token = Lifetime.Token;
+        try
+        {
+            if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime)
+                throw new InvalidOperationException("A Browser presentation requires a single view.");
+            var host = new PresentationHost();
+            _activation = await new AppModule().CreateAsync(host, host);
+            token.ThrowIfCancellationRequested();
+            if (!host.Views.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(Identity.ViewIds))
+                throw new InvalidOperationException("Registrations differ from the generated role plan.");
+            _activation.Start(token);
+            var view = host.Views[_viewId]();
+            _callbacks = AppViewCallbacksV1.Get(view);
+            if (_callbacks is { } callbacks)
+            {
+                await callbacks.WarmupAsync(token);
+                if (callbacks.SupportsPreparation)
+                {
+                    if (!await callbacks.PrepareAsync(_viewId, Parameters, token))
+                        throw new InvalidOperationException("The view declined navigation.");
+                }
+                else await callbacks.NavigateAsync(_viewId, Parameters, token);
+            }
+            token.ThrowIfCancellationRequested();
+            lifetime.MainView = view;
+            if (_callbacks is not null) await _callbacks.PresentedAsync(_viewId, Parameters, token);
+            if (!token.IsCancellationRequested) Report("ready");
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested) Report("unavailable");
+        }
+    }
+
+    [JSImport("globalThis.sunderPresentationStatus")]
+    private static partial void Report(string status);
+
+    [JSExport]
+    internal static async Task Close()
+    {
+        if (Lifetime.IsCancellationRequested) return;
+        Lifetime.Cancel();
+        if (Current is not PresentationApp app) return;
+        await app._presenting;
+        if (app.ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
+        try
+        {
+            if (app._callbacks is IAsyncDisposable view) await view.DisposeAsync();
+        }
+        finally
+        {
+            if (app._activation is not null) await app._activation.DisposeAsync();
+        }
+    }
+}
