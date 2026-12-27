@@ -1,0 +1,162 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Sunder.Companions;
+
+// Listing a Host never unlocks its key. A saved profile may still be awaiting
+// approval, or have been revoked. Only an authenticated session grants access.
+internal sealed record RememberedHost(string Name, CompanionProfile Profile, string DeviceFingerprint);
+
+internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault vault)
+{
+    private const int Capacity = 32;
+
+    internal NativeCompanionProfiles(string appRoot) : this(appRoot, CompanionKeyVault.Native()) { }
+
+    internal RememberedHost[] List()
+    {
+        using var file = new CompanionStateFile(appRoot, "profiles");
+        return Read(file).Select(e => e.Selection).ToArray();
+    }
+
+    internal async Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
+        CompanionInvitation invitation, string hostName, string deviceName, CancellationToken token)
+    {
+        var seed = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!CompanionPairing.ValidName(hostName)) throw new ArgumentException("Invalid Host name.", nameof(hostName));
+            CheckNew(await Task.Run(List, token).ConfigureAwait(false), invitation.Host.Id);
+            token.ThrowIfCancellationRequested();
+            var key = new CompanionKey(seed);
+            var result = await CompanionPairing.PairAsync(socket, key, invitation, deviceName, (proposal, stagingToken) =>
+            {
+                var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
+                Stage(selected, seed, stagingToken);
+                CryptographicOperations.ZeroMemory(seed);
+                return Task.CompletedTask;
+            }, token).ConfigureAwait(false);
+            CheckAdmission(result.Channel, new RememberedHost(hostName, result.Profile, key.Fingerprint), token);
+            return result;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    private static void CheckNew(RememberedHost[] hosts, Guid hostId)
+    {
+        if (hosts.Any(h => h.Profile.Host.Id == hostId))
+            throw new InvalidOperationException("This Host is already remembered. Reconnect or forget the previous pairing.");
+        if (hosts.Length >= Capacity) throw new InvalidOperationException("Remembered Host limit reached.");
+    }
+
+    private void Stage(RememberedHost selected, byte[] seed, CancellationToken token)
+    {
+        using var file = new CompanionStateFile(appRoot, "profiles");
+        var entries = Read(file);
+        CheckNew(entries.Select(e => e.Selection).ToArray(), selected.Profile.Host.Id);
+        CompanionKeyVault.Commit(vault, file, Account(selected), seed, selected.DeviceFingerprint,
+            envelope => Serialize([.. entries, new Entry(selected.Name, selected.Profile.Host, selected.Profile.DeviceId,
+                selected.DeviceFingerprint, envelope)]), token);
+    }
+
+    internal async Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token)
+    {
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            // A native vault may prompt for access. Keep that wait off the UI
+            // thread and check cancellation again before sending a handshake.
+            var key = await Task.Run(() =>
+            {
+                using var file = new CompanionStateFile(appRoot, "profiles");
+                var entry = Find(Read(file), selected);
+                var result = CompanionKeyVault.Open(vault, Account(selected), entry.Envelope, selected.DeviceFingerprint);
+                file.VerifyCurrent();
+                return result;
+            }, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var channel = await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token).ConfigureAwait(false);
+            CheckAdmission(channel, selected, token);
+            return channel;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private void CheckAdmission(CompanionChannel channel, RememberedHost selected, CancellationToken token)
+    {
+        // A local forget or a route change can race the handshake or owner approval.
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            using var file = new CompanionStateFile(appRoot, "profiles");
+            Find(Read(file), selected);
+        }
+        catch { channel.Dispose(); throw; }
+    }
+
+    internal RememberedHost ChangeRoute(RememberedHost selected, string route)
+    {
+        using var file = new CompanionStateFile(appRoot, "profiles");
+        var entries = Read(file);
+        var current = Find(entries, selected);
+        var host = selected.Profile.Host with { Route = route };
+        host.Validate();
+        var updated = selected with { Profile = selected.Profile with { Host = host } };
+        file.Commit(Serialize(entries.Select(e => e == current ? e with { Host = host } : e).ToArray()));
+        return updated;
+    }
+
+    // The caller retires the active session separately. Forgetting a local
+    // profile cannot revoke the enrollment on a disconnected Host.
+    internal void Forget(RememberedHost selected)
+    {
+        using var file = new CompanionStateFile(appRoot, "profiles");
+        var entries = Read(file);
+        var current = Find(entries, selected);
+        file.Commit(Serialize(entries.Where(e => e != current).ToArray()));
+        vault.Delete(Account(selected));
+    }
+
+    private static string Account(RememberedHost selected)
+        => CompanionKeyVault.Account(selected.Profile.Host, selected.Profile.DeviceId, selected.DeviceFingerprint);
+
+    private static Entry Find(Entry[] entries, RememberedHost selected)
+        => entries.SingleOrDefault(e => e.Selection == selected) ?? throw CompanionKeyVault.Invalid();
+
+    private static byte[] Serialize(Entry[] entries)
+        => JsonSerializer.SerializeToUtf8Bytes(new Profiles(1, entries), CompanionStateFile.Options);
+
+    private static Entry[] Read(CompanionStateFile file)
+    {
+        var profiles = file.Read<Profiles>();
+        if (profiles is null) return [];
+        if (profiles.Version != 1 || profiles.Entries.Length > Capacity) throw CompanionKeyVault.Invalid();
+        var hosts = new HashSet<Guid>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in profiles.Entries)
+        {
+            if (entry is null || !CompanionPairing.ValidName(entry.Name)
+                || !hosts.Add(entry.Host.Id) || !keys.Add(entry.DeviceFingerprint))
+                throw CompanionKeyVault.Invalid();
+            Account(entry.Selection);
+        }
+        return profiles.Entries;
+    }
+
+    private sealed record Entry(string Name, CompanionHost Host, Guid DeviceId, string DeviceFingerprint, byte[] Envelope)
+    {
+        internal RememberedHost Selection => new(Name, new CompanionProfile(Host, DeviceId), DeviceFingerprint);
+    }
+    private sealed record Profiles(int Version, Entry[] Entries);
+}

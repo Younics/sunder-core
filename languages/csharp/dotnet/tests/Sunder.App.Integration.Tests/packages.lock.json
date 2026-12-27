@@ -279,6 +279,7 @@
           "Avalonia.Fonts.Inter": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
           "AvaloniaUI.DiagnosticsSupport": "[2.2.3, )",
+          "BouncyCastle.Cryptography": "[2.7.0, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "LiveMarkdown.Avalonia": "[3.2.0, )",
           "Microsoft.Extensions.DependencyInjection": "[11.0.1, )",
@@ -478,6 +479,12 @@
         "dependencies": {
           "Microsoft.IO.RecyclableMemoryStream": "3.0.1"
         }
+      },
+      "BouncyCastle.Cryptography": {
+        "type": "CentralTransitive",
+        "requested": "[2.7.0, )",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
       },
       "CommunityToolkit.Mvvm": {
         "type": "CentralTransitive",

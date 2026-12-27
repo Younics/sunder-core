@@ -1,6 +1,6 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sunder.Host.Contracts;
+using Sunder.Runtime.LocalState;
 
 namespace Sunder.Host.Supervisor;
 
@@ -146,7 +146,7 @@ internal sealed class HostLifecycleStore : IDisposable
             }
             if (!OperatingSystem.IsWindows())
             {
-                HostDirectory.TrySync(directory);
+                RuntimeOwnedFileSystem.TrySyncDirectory(directory);
             }
         }
         finally
@@ -240,36 +240,4 @@ internal sealed class HostLifecycleStore : IDisposable
         string? ActiveOperationId,
         HostOperationDescriptor[]? Operations,
         bool? ResetRequired = null);
-}
-
-internal static class HostDirectory
-{
-    internal static bool TrySync(string path)
-    {
-        var descriptor = NativeMethods.Open(path, 0);
-        if (descriptor < 0)
-        {
-            return false;
-        }
-        try
-        {
-            return NativeMethods.Fsync(descriptor) == 0;
-        }
-        finally
-        {
-            NativeMethods.Close(descriptor);
-        }
-    }
-
-    private static class NativeMethods
-    {
-        [DllImport("libc", EntryPoint = "open", SetLastError = true)]
-        internal static extern int Open(string path, int flags);
-
-        [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
-        internal static extern int Fsync(int descriptor);
-
-        [DllImport("libc", EntryPoint = "close")]
-        internal static extern int Close(int descriptor);
-    }
 }

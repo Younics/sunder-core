@@ -1,0 +1,126 @@
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using Sunder.Runtime.LocalState;
+
+namespace Sunder.Companions;
+
+// Windows returns a DPAPI envelope. External vaults keep the secret under
+// the opaque account and return an empty envelope. No file-only fallback.
+internal interface ICompanionKeyVault
+{
+    byte[] Store(string account, byte[] seed);
+    byte[] Load(string account, byte[] envelope);
+    void Delete(string account);
+}
+
+internal static class CompanionKeyVault
+{
+    internal static ICompanionKeyVault Native()
+    {
+        if (OperatingSystem.IsWindows()) return new WindowsVault();
+        if (OperatingSystem.IsMacOS()) return new MacCompanionKeychain();
+        if (OperatingSystem.IsLinux()) return new LinuxCompanionVault(CapturedProcessRunner.Run);
+        throw new PlatformNotSupportedException("No protected companion key store is available.");
+    }
+
+    // Do not put Host IDs, routes, names or enrollment IDs in platform tool
+    // arguments. Changing a route does not invalidate an enrolled identity.
+    internal static string Account(CompanionHost host, Guid? deviceId, string fingerprint)
+    {
+        host.Validate();
+        if (!CompanionHost.IsHex(fingerprint, 64) || deviceId == Guid.Empty
+            || (deviceId is null) != (host.Fingerprint == fingerprint)) throw Invalid();
+        var purpose = deviceId is null ? "host" : "device";
+        var binding = $"sunder/companion/v1/{purpose}/{host.Id:N}/{host.Fingerprint}/{deviceId:N}/{fingerprint}";
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(binding)));
+    }
+
+    internal static CompanionKey Open(ICompanionKeyVault vault, string account, byte[] envelope, string expected)
+    {
+        var seed = vault.Load(account, envelope);
+        try
+        {
+            if (seed.Length != 32) throw Invalid();
+            var key = new CompanionKey(seed);
+            if (key.Fingerprint != expected) throw Invalid();
+            return key;
+        }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    // Verify the actual vault entry before publishing a profile or acknowledging
+    // staging. Keep the key if replacement succeeded but directory sync failed.
+    internal static void Commit(ICompanionKeyVault vault, CompanionStateFile file, string account,
+        byte[] seed, string fingerprint, Func<byte[], byte[]> serialize, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        file.VerifyCurrent();
+        var prior = file.Contents;
+        var envelope = vault.Store(account, seed);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            Open(vault, account, envelope, fingerprint);
+            var data = serialize(envelope);
+            token.ThrowIfCancellationRequested();
+            file.Commit(data);
+        }
+        catch
+        {
+            if (ReferenceEquals(file.Contents, prior)) vault.Delete(account);
+            throw;
+        }
+    }
+
+    internal static InvalidDataException Invalid() => new("The protected companion identity is missing or does not match.");
+
+    [SupportedOSPlatform("windows")]
+    private sealed class WindowsVault : ICompanionKeyVault
+    {
+        public byte[] Store(string account, byte[] seed)
+            => ProtectedData.Protect(seed, Convert.FromHexString(account), DataProtectionScope.CurrentUser);
+
+        public byte[] Load(string account, byte[] envelope)
+            => ProtectedData.Unprotect(envelope, Convert.FromHexString(account), DataProtectionScope.CurrentUser);
+
+        public void Delete(string account) { } // The envelope lives only in the private document.
+    }
+}
+
+internal sealed class LinuxCompanionVault(
+    Func<string, IReadOnlyList<string>, string?, TimeSpan, CapturedProcessResult> run) : ICompanionKeyVault
+{
+    private const string Attribute = "sunder-companion-key-v1";
+
+    public byte[] Store(string account, byte[] seed)
+    {
+        Execute(["store", "--label=Sunder companion key", Attribute, account], Convert.ToBase64String(seed));
+        return [];
+    }
+
+    public byte[] Load(string account, byte[] envelope)
+    {
+        if (envelope.Length != 0) throw CompanionKeyVault.Invalid();
+        var text = Execute(["lookup", Attribute, account], null).TrimEnd('\r', '\n');
+        var bytes = new byte[32];
+        if (text.Length == 44 && Convert.TryFromBase64String(text, bytes, out var size) && size == bytes.Length) return bytes;
+        CryptographicOperations.ZeroMemory(bytes);
+        throw CompanionKeyVault.Invalid();
+    }
+
+    public void Delete(string account) => Execute(["clear", Attribute, account], null);
+
+    private string Execute(string[] arguments, string? input)
+    {
+        CapturedProcessResult result;
+        try { result = run("/usr/bin/secret-tool", arguments, input, TimeSpan.FromSeconds(5)); }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            throw new IOException("The desktop Secret Service requires /usr/bin/secret-tool.");
+        }
+        if (result.ExitCode != 0 || result.TimedOut || result.OutputTruncated)
+            throw new IOException("The desktop Secret Service could not access a companion key.");
+        return result.StandardOutput;
+    }
+}
