@@ -9,25 +9,28 @@ namespace Sunder.App.ViewModels;
 
 // Dispatcher-owned. Even two connections to the same enrollment and Runtime
 // have distinct lifetimes. No late response can take over a newer selection.
-internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions) : ViewModelBase, IAsyncDisposable
+internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions) : ObservableObject, IAsyncDisposable
 {
     private sealed class Selection
     {
         internal readonly CancellationTokenSource Stop = new();
-        internal IRemoteDesktop? Connection;
+        internal Guid? Enrollment;
+        internal IRemoteSession? Connection;
         internal RuntimeShellNavigationSnapshot? Current;
     }
 
     private readonly CancellationTokenSource _lifetime = new();
     private Selection? _selection;
+    private CompanionInvitation? _invitation;
+    private CancellationTokenSource? _expiry;
     private bool _disposed;
 
     public sealed class ProfileRow(RememberedHost host)
     {
         internal RememberedHost Host => host;
         public string Name => Host.Name;
-        public string HostKey => CompanionAccessViewModel.Fingerprint(Host.Profile.Host.Fingerprint);
-        public string DeviceKey => CompanionAccessViewModel.Fingerprint(Host.DeviceFingerprint);
+        public string HostKey => Fingerprint(Host.Profile.Host.Fingerprint);
+        public string DeviceKey => Fingerprint(Host.DeviceFingerprint);
     }
 
     public sealed class ViewRow(string panel, RuntimeShellView view, bool primary)
@@ -46,6 +49,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
     [ObservableProperty] private ProfileRow? _selected;
     [ObservableProperty] private ProfileRow? _forgetting;
     [ObservableProperty] private bool _busy;
+    [ObservableProperty] private bool _storageUnavailable;
     [ObservableProperty] private bool _editing;
     [ObservableProperty] private bool _pairing;
     [ObservableProperty] private bool _connecting;
@@ -56,15 +60,66 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
     public bool Verifying => Connecting && Selected is not null;
     public bool Reviewing => Forgetting is not null;
     public bool CanCancel => Pairing || Connecting || Reviewing;
+    public bool HasInvitation => _invitation is not null;
+    public string InvitationKey => Fingerprint(_invitation?.Host.Fingerprint);
     public bool NoViews => Views.Count == 0;
     public string Title => Connected ? Selected!.Name : Verifying ? "Compare fingerprints" : Connecting ? "Connecting…"
         : Reviewing ? "Forget this Host?" : Pairing ? "Pair with a Host" : "Remote Hosts";
-    public string ProfileLabel => Profiles.Count == 0 ? "No Hosts saved on this device" : "Saved on this device";
+    public string ProfileLabel => StorageUnavailable ? "Saved Hosts unavailable"
+        : Profiles.Count == 0 ? "No Hosts saved on this device" : "Saved on this device";
 
-    internal void ReportLaunch(AppLaunchRequest request)
+    internal static string Fingerprint(string? key)
+        => key is null ? "" : string.Join(" ", Enumerable.Range(0, 8).Select(i => key.Substring(i * 8, 8)));
+
+    // A QR launch pre-fills only the intended peer. Never bind the URL to a
+    // control or contact a Host until the user explicitly requests pairing.
+    internal void OfferInvitation(string link)
     {
-        if (request.Kind != AppLaunchRequestKind.None)
-            Notice = "Package and stack links require local mode. Nothing was opened.";
+        if (_disposed || Busy || StorageUnavailable || !Choosing) return;
+        CompanionInvitation invitation;
+        try { invitation = CompanionInvitation.ParseLink(link); }
+        catch (InvalidDataException)
+        {
+            Notice = "Invalid pairing link. Request a new link from the Host.";
+            return;
+        }
+        if (Profiles.Any(p => p.Host.Profile.Host.Id == invitation.Host.Id))
+        {
+            invitation.Dispose();
+            Notice = "This Host is already saved. Compare the fingerprint before connecting.";
+            return;
+        }
+        Add();
+        if (!Pairing)
+        {
+            invitation.Dispose();
+            return;
+        }
+        _invitation = invitation;
+        _expiry = new();
+        OnPropertyChanged(nameof(HasInvitation));
+        OnPropertyChanged(nameof(InvitationKey));
+        _ = ExpireAsync(_expiry.Token);
+    }
+
+    private async Task ExpireAsync(CancellationToken token)
+    {
+        try { await Task.Delay(TimeSpan.FromMinutes(2), token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        if (!token.IsCancellationRequested) await LeaveAsync("The invitation expired. Request a new one from the Host.");
+    }
+
+    private CompanionInvitation? TakeInvitation()
+    {
+        var result = _invitation;
+        if (result is null) return null;
+        _invitation = null;
+        _expiry!.Cancel();
+        _expiry.Dispose();
+        _expiry = null;
+        OnPropertyChanged(nameof(HasInvitation));
+        OnPropertyChanged(nameof(InvitationKey));
+        return result;
     }
 
     [RelayCommand]
@@ -76,12 +131,15 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
         {
             var profiles = await companions.ListAsync(_lifetime.Token);
             if (_disposed) return;
+            if (StorageUnavailable) Notice = "";
+            StorageUnavailable = false;
             Profiles = profiles.Select(h => new ProfileRow(h)).ToArray();
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
             Profiles = [];
-            Notice = "Unable to read saved Hosts. Check this device’s private app storage.";
+            StorageUnavailable = true;
+            Notice = "Check this device’s private app storage, then select Refresh to load saved Hosts.";
         }
         finally
         {
@@ -93,8 +151,8 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
     [RelayCommand]
     internal void Add()
     {
-        if (_disposed || Busy || !Choosing) return;
-        if (Profiles.Count >= 32)
+        if (_disposed || Busy || StorageUnavailable || !Choosing) return;
+        if (Profiles.Count >= RememberedHost.Capacity)
         {
             Notice = "Forget a saved Host before adding another one.";
             return;
@@ -148,7 +206,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
             return;
         }
         CompanionInvitation invitation;
-        try { invitation = CompanionInvitation.ParseLink(Link.Trim()); }
+        try { invitation = TakeInvitation() ?? CompanionInvitation.ParseLink(Link.Trim()); }
         catch (InvalidDataException)
         {
             Notice = "Paste the full private link from Remote access on the other computer.";
@@ -166,6 +224,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
             void Staged(RememberedHost profile) => Dispatcher.UIThread.Post(() =>
             {
                 if (_selection != attempt || !Connecting) return;
+                attempt.Enrollment = profile.Profile.DeviceId;
                 Selected = new(profile);
                 Changed();
             });
@@ -178,6 +237,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
     {
         if (_disposed || Busy || !Choosing || !Profiles.Contains(profile)) return;
         var attempt = Begin();
+        attempt.Enrollment = profile.Host.Profile.DeviceId;
         await OpenAsync(attempt, token => companions.ConnectAsync(profile.Host, token));
     }
 
@@ -190,7 +250,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
         return _selection = new Selection();
     }
 
-    private async Task OpenAsync(Selection attempt, Func<CancellationToken, Task<IRemoteDesktop>> open)
+    private async Task OpenAsync(Selection attempt, Func<CancellationToken, Task<IRemoteSession>> open)
     {
         var token = attempt.Stop.Token;
         try
@@ -202,6 +262,8 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
                 return;
             }
             attempt.Connection = connection;
+            // A fast approval can finish before the staged UI notification.
+            attempt.Enrollment = connection.Host.Profile.DeviceId;
             var initial = await connection.ReadAsync(token);
             if (_selection != attempt) return;
             Selected = new(connection.Host);
@@ -217,7 +279,7 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
         }
     }
 
-    private async Task ObserveAsync(Selection attempt, IRemoteDesktop connection, CancellationToken token)
+    private async Task ObserveAsync(Selection attempt, IRemoteSession connection, CancellationToken token)
     {
         try
         {
@@ -310,11 +372,28 @@ internal sealed partial class RemoteHostsViewModel(IDesktopCompanions companions
     [RelayCommand]
     internal Task BackAsync() => _disposed || Busy ? Task.CompletedTask : LeaveAsync("");
 
+    internal Task SuspendAsync()
+    {
+        Link = "";
+        if (_disposed || Busy || Choosing) return Task.CompletedTask;
+        return LeaveAsync(Connected || Connecting ? "Connection closed. Reconnect to refresh the Host state." : "");
+    }
+
+    internal Task ProfileRemovedAsync(string enrollment)
+    {
+        if (_disposed || Busy) return Task.CompletedTask;
+        if (Choosing) return RefreshAsync();
+        var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
+        return current?.ToString("D") == enrollment
+            ? LeaveAsync("Another tab forgot this Host. Pair again to reconnect.") : Task.CompletedTask;
+    }
+
     private async Task LeaveAsync(string message)
     {
         var previous = _selection;
         _selection = null;
         Busy = true;
+        TakeInvitation()?.Dispose();
         Link = "";
         HostName = "";
         DeviceName = "";

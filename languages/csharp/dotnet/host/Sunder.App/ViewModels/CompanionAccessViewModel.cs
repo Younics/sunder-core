@@ -86,8 +86,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         public string Paired => $"Paired {Device.PairedAt.ToLocalTime():g}";
     }
 
-    internal static string Fingerprint(string? key)
-        => key is null ? "" : string.Join(" ", Enumerable.Range(0, 8).Select(i => key.Substring(i * 8, 8)));
+    private static string Fingerprint(string? key) => RemoteHostsViewModel.Fingerprint(key);
 
     [RelayCommand]
     internal async Task RefreshAsync()

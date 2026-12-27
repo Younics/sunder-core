@@ -2,7 +2,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\Platform\MacOsProcessAssertions.cs" Link="TestSupport\MacOsProcessAssertions.cs" />
     <Compile Include="..\..\host\Sunder.App\Services\Companions\NativeCompanionProfiles.cs" Link="Companions\NativeCompanionProfiles.cs" />
-    <Compile Include="..\..\host\Sunder.App\Services\Companions\DesktopCompanions.cs" Link="Companions\DesktopCompanions.cs" />
+    <Compile Include="..\..\shared\Companions\Client\CompanionConnections.cs" Link="Companions\CompanionConnections.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\host\Sunder.Host.Supervisor\Sunder.Host.Supervisor.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Runtime.Host\Sunder.Runtime.Host.csproj" />

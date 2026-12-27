@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>$(SunderCurrentTargetFramework)-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <WasmBuildNative>true</WasmBuildNative>
+    <PublishTrimmed>true</PublishTrimmed>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Browser" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
+    <ProjectReference Include="..\..\packages\Sunder.Sdk.Avalonia\Sunder.Sdk.Avalonia.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\shared\Companions\*.cs" Link="Companions\%(Filename)%(Extension)" />
+    <Compile Include="..\..\shared\Companions\Client\*.cs" Link="Companions\Client\%(Filename)%(Extension)" />
+    <Compile Include="..\Sunder.App\Services\AppPackageUiFaultRouter.cs" Link="AppPackageUiFaultRouter.cs" />
+    <Compile Include="..\Sunder.App\Themes\SunderThemeDefinition.cs" Link="SunderThemeDefinition.cs" />
+    <Compile Include="..\Sunder.App\Themes\SunderThemeResources.cs" Link="SunderThemeResources.cs" />
+    <AvaloniaResource Include="..\..\shared\Companions\Client\RemoteHostsView.axaml" Link="Companions\Client\RemoteHostsView.axaml" />
+    <AvaloniaResource Include="..\Sunder.App\Styles\ManagementWindowStyles.axaml" Link="ManagementWindowStyles.axaml" />
+    <AvaloniaResource Include="wwwroot\icons\192.png" Link="Assets\logo.png" />
+  </ItemGroup>
+</Project>

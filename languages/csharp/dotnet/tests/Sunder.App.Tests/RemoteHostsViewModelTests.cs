@@ -80,6 +80,59 @@ public sealed class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task InvitationLaunchDoesNotDialOrBindTheSecretAndForgettingOnlyRetiresTheMatchingSession()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            await using var model = new RemoteHostsViewModel(store);
+            using var invitation = new CompanionInvitation(store.First.Profile.Host, new byte[32]);
+            store.DenyStorage = true;
+            await model.RefreshAsync();
+            model.Add();
+            model.OfferInvitation(invitation.CreateLink());
+            Assert.True(model.Choosing);
+            Assert.True(model.StorageUnavailable);
+            Assert.False(model.HasInvitation);
+            Assert.DoesNotContain("sensitive-marker", model.Notice);
+            store.DenyStorage = false;
+            await model.RefreshAsync();
+            Assert.False(model.StorageUnavailable);
+            Assert.Empty(model.Notice);
+            Assert.False(model.HasInvitation);
+            model.OfferInvitation(invitation.CreateLink() + "extra");
+            Assert.True(model.Choosing);
+            Assert.DoesNotContain("pair-v1", model.Notice);
+            model.OfferInvitation(invitation.CreateLink());
+            Assert.True(model.HasInvitation);
+            Assert.Empty(model.Link);
+            Assert.Equal(store.First.Profile.Host.Fingerprint, model.InvitationKey.Replace(" ", ""));
+            await model.SuspendAsync();
+            Assert.True(model.Choosing);
+            Assert.False(model.HasInvitation);
+            Assert.Empty(model.InvitationKey);
+            Assert.Equal(0, store.Enrollments);
+
+            model.OfferInvitation(invitation.CreateLink());
+            model.DeviceName = "Phone";
+            model.HostName = store.First.Name;
+            var session = new Session(store.First);
+            store.Admission.SetResult(session);
+            await model.PairAsync();
+            Assert.Equal(1, store.Enrollments);
+            Assert.False(model.HasInvitation);
+            Assert.True(model.Connected);
+            await model.ProfileRemovedAsync(Guid.NewGuid().ToString("D"));
+            Assert.False(session.Disposed);
+            store.Saved.Clear();
+            await model.ProfileRemovedAsync(store.First.Profile.DeviceId.ToString("D"));
+            Assert.True(session.Disposed);
+            Assert.Contains("Pair again", model.Notice);
+            Assert.True(model.Choosing);
+            Assert.Empty(model.Profiles);
+            Assert.Empty(model.Views);
+        });
+
+    [Fact]
     public Task InterruptedEnrollmentOnlyResumesTheSavedProfileAndNeverAcceptsALateAdmission()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
@@ -187,21 +240,23 @@ public sealed class RemoteHostsViewModelTests
     private static async Task WaitForUiAsync()
         => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 
-    private sealed class Directory : IDesktopCompanions
+    private sealed class Directory : ICompanionConnections
     {
         internal readonly RememberedHost First = new("Office", new(new(Guid.NewGuid(), new('a', 64), new('b', 32)), Guid.NewGuid()), new('c', 64));
         internal List<RememberedHost> Saved { get; } = [];
-        internal TaskCompletionSource<IRemoteDesktop> Admission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<IRemoteSession> Admission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Session? Next;
         internal int Enrollments;
+        internal bool DenyStorage;
 
-        public Task<RememberedHost[]> ListAsync(CancellationToken token) => Task.FromResult(Saved.ToArray());
+        public Task<RememberedHost[]> ListAsync(CancellationToken token) => DenyStorage
+            ? throw new UnauthorizedAccessException("sensitive-marker") : Task.FromResult(Saved.ToArray());
         public Task ForgetAsync(RememberedHost host, CancellationToken token)
         {
             Saved.Remove(host);
             return Task.CompletedTask;
         }
-        public Task<IRemoteDesktop> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
+        public Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
             Action<RememberedHost> staged, CancellationToken token)
         {
             Enrollments++;
@@ -209,11 +264,11 @@ public sealed class RemoteHostsViewModelTests
             staged(First);
             return Admission.Task;
         }
-        public Task<IRemoteDesktop> ConnectAsync(RememberedHost host, CancellationToken token)
-            => Task.FromResult<IRemoteDesktop>(Next!.Host == host ? Next : throw new InvalidDataException());
+        public Task<IRemoteSession> ConnectAsync(RememberedHost host, CancellationToken token)
+            => Task.FromResult<IRemoteSession>(Next!.Host == host ? Next : throw new InvalidDataException());
     }
 
-    private sealed class Session(RememberedHost host) : IRemoteDesktop
+    private sealed class Session(RememberedHost host) : IRemoteSession
     {
         public RememberedHost Host => host;
         internal bool IgnoreCancellation;

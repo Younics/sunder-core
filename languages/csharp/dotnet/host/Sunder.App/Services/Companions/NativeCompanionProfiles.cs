@@ -4,15 +4,14 @@ using System.Text.Json;
 
 namespace Sunder.Companions;
 
-// Listing a Host never unlocks its key. A saved profile may still be awaiting
-// approval, or have been revoked. Only an authenticated session grants access.
-internal sealed record RememberedHost(string Name, CompanionProfile Profile, string DeviceFingerprint);
-
-internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault vault)
+internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault vault) : ICompanionProfiles
 {
-    private const int Capacity = 32;
+    private const int Capacity = RememberedHost.Capacity;
 
     internal NativeCompanionProfiles(string appRoot) : this(appRoot, CompanionKeyVault.Native()) { }
+
+    public Task<RememberedHost[]> ListAsync(CancellationToken token) => Task.Run(List, token);
+    public Task ForgetAsync(RememberedHost host, CancellationToken token) => Task.Run(() => Forget(host), token);
 
     internal RememberedHost[] List()
     {
@@ -24,7 +23,7 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
         CompanionInvitation invitation, string hostName, string deviceName, CancellationToken token)
         => PairAsync(socket, invitation, hostName, deviceName, null, token);
 
-    internal async Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
+    public async Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
         CompanionInvitation invitation, string hostName, string deviceName, Action<RememberedHost>? staged, CancellationToken token)
     {
         var seed = RandomNumberGenerator.GetBytes(32);
@@ -71,7 +70,7 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
                 selected.DeviceFingerprint, envelope)]), token);
     }
 
-    internal async Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token)
+    public async Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token)
     {
         try
         {

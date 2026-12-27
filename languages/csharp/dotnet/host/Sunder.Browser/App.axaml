@@ -1,0 +1,23 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Sunder.Browser.BrowserApp" Name="Sunder" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Sunder.App.Bridge/Themes/SunderThemeResources.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Sunder.App.Bridge/Themes/SunderPackageStyles.axaml" />
+    <StyleInclude Source="avares://Sunder.Browser/ManagementWindowStyles.axaml" />
+    <Style Selector="Button.primary-action, Button.secondary-action">
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+  </Application.Styles>
+</Application>

@@ -135,9 +135,9 @@ public partial class App : Application
         new ThemeManager(this, state.Load()).Initialize();
         // The normal native menu routes to local package and settings windows.
         NativeMenu.SetMenu(this, new NativeMenu());
-        var hosts = new RemoteHostsViewModel(new DesktopCompanions(new NativeCompanionProfiles(AppLocalState.RootPath)));
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)));
         _remoteHosts = hosts;
-        hosts.ReportLaunch(Program.StartupOptions.LaunchRequest);
+        ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)
             hosts.Notice = "Start with --remote alone. Paste pairing links only in Remote Hosts.";
         var window = new RemoteHostsWindow(hosts);
@@ -147,9 +147,15 @@ public partial class App : Application
             AvaloniaUiDispatcher.Instance.InvokeAsync(() =>
             {
                 if (_desktopShutdownTask is not null) return;
-                hosts.ReportLaunch(request);
+                ReportRemoteLaunch(request);
                 window.Activate();
             }, token));
+    }
+
+    private void ReportRemoteLaunch(AppLaunchRequest request)
+    {
+        if (_remoteHosts is { } hosts && request.Kind != AppLaunchRequestKind.None)
+            hosts.Notice = "Package and stack links require local mode. Nothing was opened.";
     }
 
     private async Task<bool> CompleteStartupSafelyAsync(
@@ -455,7 +461,7 @@ public partial class App : Application
             {
                 _tasks.Run(token => active.WindowLauncher.HandleLaunchRequestAsync(request, token), "opening Sunder link");
             }
-            else _remoteHosts?.ReportLaunch(request);
+            else ReportRemoteLaunch(request);
         }
         else if (e.Kind == ActivationKind.Reopen && _session is { } session)
         {

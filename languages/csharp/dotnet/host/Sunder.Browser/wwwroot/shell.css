@@ -1,0 +1,27 @@
+html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #19191c;
+    color: #f0f0f1;
+    font: 16px system-ui, sans-serif;
+    color-scheme: dark;
+    overscroll-behavior: none;
+}
+#sunder {
+    position: absolute;
+    inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: hidden;
+    touch-action: none;
+}
+canvas { display: block; }
+#status {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    background: #19191c;
+    text-align: center;
+}
+#status p { max-width: 32ch; padding: 0 22px; line-height: 1.5; }

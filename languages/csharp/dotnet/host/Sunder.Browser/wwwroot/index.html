@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#19191c">
+  <meta name="apple-mobile-web-app-title" content="Sunder">
+  <title>Sunder</title>
+  <script>
+  (() => {
+      const valid = location.origin === "https://companion.invalid" && top === window && !location.search &&
+          (location.pathname === "/" || /^\/[0-9a-f]{32}$/.test(location.pathname));
+      let link = location.hash ? (location.href.length < 320 ? location.href : "invalid") : "";
+      const strip = () => history.replaceState(null, "", "/");
+      strip();
+      addEventListener("hashchange", strip);
+      const clear = () => { link = ""; };
+      addEventListener("pagehide", clear);
+      const expiry = setTimeout(clear, 120000);
+      addEventListener("DOMContentLoaded", async () => {
+          try {
+              if (!valid) throw new Error();
+              const { start } = await import("/launch.js");
+              await start(() => {
+                  const value = link;
+                  clear();
+                  clearTimeout(expiry);
+                  return value;
+              });
+          } catch {
+              clear();
+              document.querySelector("#status p").textContent =
+                  "Sunder couldn’t start. Check your connection and allow private site storage, then reload.";
+          }
+      }, { once: true });
+  })();
+  </script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/180.png">
+  <link rel="icon" href="/icons/192.png">
+  <link rel="stylesheet" href="/shell.css">
+</head>
+<body>
+  <main id="sunder" aria-label="Sunder"></main>
+  <div id="status" role="status"><img src="/icons/192.png" alt="" width="60" height="60"><p>Opening Sunder…</p></div>
+  <noscript>Sunder needs JavaScript and WebAssembly.</noscript>
+</body>
+</html>
