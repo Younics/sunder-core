@@ -39,7 +39,7 @@ for installed packages, pinned versions and local projects.
 | --- | --- |
 | Desktop shell | Avalonia app that hosts package views, settings views, marketplace/install UX, and Sunder visual theme resources. |
 | Current-user Host | Public authenticated loopback gateway, private Runtime worker lifecycle, durable lifecycle intent, and per-user Host identity. |
-| [Companion relay](docs/COMPANION-RELAY.md) (preview) | Self-hostable, outbound-only Host connectivity for paired Desktop and Browser devices. Local Desktop works offline without a relay. |
+| [Remote access](docs/COMPANION-RELAY.md) (preview) | Connect paired Desktop and Browser devices through [Sunder Tunnel](https://github.com/Younics/sunder-tunnel). Local Desktop works offline without a relay. |
 | Runtime worker | Nested package worker that owns local package state, archive validation, install/update/uninstall, activation, runtime services, and package asset serving. |
 | CLI | Commands for Registry discovery/publishing and local package operations through the Host gateway. |
 | SDK | Managed and TypeScript subsets for package metadata, modules, views, RPC, process workers, browser bridges, and host capabilities. |

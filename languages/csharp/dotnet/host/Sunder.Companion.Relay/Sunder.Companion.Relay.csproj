@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
-  <ItemGroup>
-    <Compile Include="..\..\shared\Companions\CompanionOrigin.cs" Link="CompanionOrigin.cs" />
-    <Compile Include="..\..\shared\Companions\CompanionRelayProtocol.cs" Link="CompanionRelayProtocol.cs" />
-  </ItemGroup>
-</Project>

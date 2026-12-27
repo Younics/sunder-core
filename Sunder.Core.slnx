@@ -1,7 +1,4 @@
 <Solution>
-  <Folder Name="/Companions/">
-    <Project Path="languages/csharp/dotnet/host/Sunder.Companion.Relay/Sunder.Companion.Relay.csproj" />
-  </Folder>
   <Folder Name="/Host/">
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.Contracts/Sunder.Host.Contracts.csproj" />
     <Project Path="languages/csharp/dotnet/host/Sunder.Host.Client/Sunder.Host.Client.csproj" />

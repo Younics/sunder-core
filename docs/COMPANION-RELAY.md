@@ -1,6 +1,7 @@
 # Self-hosting the companion relay
 
-**Preview.** The relay connects paired Desktop and Browser devices to a
+**Preview.** [Sunder Tunnel](https://github.com/Younics/sunder-tunnel)
+connects paired Desktop and Browser devices to a
 [Sunder Host](SUNDER-HOST-SERVICE.md). It runs independently. The Host makes
 an outbound connection only when the local owner opens remote access. Leave
 access off to use Desktop locally, including offline.
@@ -10,17 +11,25 @@ catalog. Package views and remote package management are still in development.
 
 ## Try the complete connection locally
 
-From the Core checkout with the repository's .NET SDK:
+Clone Sunder Tunnel separately and follow its
+[build and test instructions](https://github.com/Younics/sunder-tunnel#build-and-test).
+From the Core checkout with the repository's .NET SDK, set `TUNNEL` to the
+absolute path of that checkout:
 
 ```sh
 dotnet restore languages/csharp/dotnet/tests/Sunder.Host.Supervisor.Tests --locked-mode
-dotnet test languages/csharp/dotnet/tests/Sunder.Host.Supervisor.Tests -c Release --no-restore --filter FullyQualifiedName~CompanionRelayTests
+dotnet test languages/csharp/dotnet/tests/Sunder.Host.Supervisor.Tests -c Release --no-restore \
+  --filter FullyQualifiedName~CompanionRelayTests \
+  -p:SunderTunnelAssembly="$TUNNEL/artifacts/tunnel/Sunder.Tunnel.dll"
 ```
 
-The tests start a temporary HTTPS relay, pin a disposable certificate, pair
-devices and exercise a real Runtime over loopback. They also check registration
-loss, reconnect, HTTP/1.1 and HTTP/2, origin checks, revocation and rejection of
-management requests. They need no public address or existing Sunder installation.
+This runs the specified relay assembly on loopback with a pinned disposable
+certificate. The tests pair devices and exercise a real Runtime, registration
+loss, reconnect, revocation and rejection of management requests. Only use
+an assembly you trust. Without `SunderTunnelAssembly` the tests use paired
+loopback WebSockets and simulate registration. Tunnel's own tests cover
+HTTP/1.1 and HTTP/2, origin checks and wire limits. Neither suite requires
+a public address or an installed Sunder instance.
 
 ## Configure a relay
 
@@ -32,15 +41,8 @@ management requests. They need no public address or existing Sunder installation
    the relay, the Supervisor and each Desktop before starting them. Desktop
    passes its setting to a Supervisor it starts. Restart an already running
    Supervisor to pick up changes. The default is the reserved placeholder.
-3. Publish the standalone relay:
-
-   ```sh
-   dotnet restore languages/csharp/dotnet/host/Sunder.Companion.Relay --locked-mode
-   dotnet publish languages/csharp/dotnet/host/Sunder.Companion.Relay -c Release --no-restore -o artifacts/relay
-   ```
-
-   Configure a [Kestrel HTTPS endpoint](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints)
-   with your certificate, then run `dotnet artifacts/relay/Sunder.Companion.Relay.dll`.
+3. Follow the [Tunnel self-hosting guide](https://github.com/Younics/sunder-tunnel#self-hosting)
+   to configure an HTTPS endpoint and run the server.
    The relay accepts only secure WebSocket upgrades. Keep the Host's management
    listener on loopback. Never expose that listener through a reverse proxy.
 4. Route only `/<route>/listen` and `/<route>/connect` WebSocket requests to

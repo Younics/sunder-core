@@ -5,7 +5,6 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
-using Sunder.Companion.Relay;
 using Sunder.Companions;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
@@ -236,60 +235,6 @@ public sealed class CompanionRelayTests
             await WaitForListenerAsync();
         });
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Capability", "Process")]
-    public Task Relay_RequiresRegistrationAndOriginAndBoundsBothDirections(bool http2)
-        => WithRelayAsync(async (relay, token) =>
-        {
-            var credential = RandomNumberGenerator.GetBytes(CredentialBytes);
-            var route = Route(credential);
-            var listen = Endpoint(route, Listen);
-            var dial = Endpoint(route, Connect);
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(dial, token));
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(listen, token, BrowserOrigin));
-            using var wrong = await relay.OpenAsync(listen, token);
-            await wrong.SendAsync(RandomNumberGenerator.GetBytes(32).AsMemory(), WebSocketMessageType.Binary, true, token);
-            await DisconnectedAsync(() => ReadAsync(wrong));
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(dial, token));
-            using var registered = await relay.OpenAsync(listen, token);
-            await registered.SendAsync(credential.AsMemory(), WebSocketMessageType.Binary, true, token);
-            Assert.Equal(new byte[] { Ready }, await ReadAsync(registered));
-            using var duplicate = await relay.OpenAsync(listen, token);
-            await duplicate.SendAsync(credential.AsMemory(), WebSocketMessageType.Binary, true, token);
-            await DisconnectedAsync(() => ReadAsync(duplicate));
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(dial, token, BrowserOrigin + ".invalid"));
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(new Uri(dial + "?test"), token));
-            using var client = await relay.OpenAsync(dial, token, BrowserOrigin, http2);
-            Assert.Equal(new byte[] { Joined }, await ReadAsync(registered));
-            await Assert.ThrowsAsync<WebSocketException>(() => relay.OpenAsync(dial, token));
-            var data = RandomNumberGenerator.GetBytes(BlockBytes);
-            await client.SendAsync(data.AsMemory(0, 17), WebSocketMessageType.Binary, false, token);
-            await client.SendAsync(data.AsMemory(17), WebSocketMessageType.Binary, true, token);
-            Assert.Equal(data, await ReadAsync(registered));
-            await registered.SendAsync(data.AsMemory(), WebSocketMessageType.Binary, true, token);
-            Assert.Equal(data, await ReadAsync(client));
-            await client.SendAsync(new byte[BlockBytes + 1].AsMemory(), WebSocketMessageType.Binary, true, token);
-            await DisconnectedAsync(() => ReadAsync(registered));
-            await DisconnectedAsync(() => ReadAsync(client));
-
-            async Task<byte[]> ReadAsync(WebSocket socket)
-            {
-                var buffer = new byte[BlockBytes];
-                var length = 0;
-                while (true)
-                {
-                    var result = await socket.ReceiveAsync(buffer.AsMemory(length), token);
-                    if (result.MessageType == WebSocketMessageType.Close) throw new EndOfStreamException();
-                    Assert.Equal(WebSocketMessageType.Binary, result.MessageType);
-                    length += result.Count;
-                    if (result.EndOfMessage) return buffer[..length];
-                    Assert.InRange(length, 1, BlockBytes - 1);
-                }
-            }
-        });
-
     private static async Task DisconnectedAsync(Func<Task> read)
     {
         var error = await Record.ExceptionAsync(read);
@@ -315,38 +260,19 @@ public sealed class CompanionRelayTests
         public void Delete(string account) => _seeds.Remove(account);
     }
 
-    private sealed class Relay(string root, Uri origin, HttpMessageInvoker transport)
-    {
-        internal string Root => root;
-        internal async Task<WebSocket> OpenAsync(Uri endpoint, CancellationToken token,
-            string? browser = null, bool http2 = false)
-        {
-            var uri = new UriBuilder(origin) { Scheme = "wss", Path = endpoint.AbsolutePath, Query = endpoint.Query }.Uri;
-            if (browser is null) return await CompanionRelaySocket.OpenAsync(uri, transport, token);
-            var socket = new ClientWebSocket();
-            socket.Options.AddSubProtocol(Protocol);
-            socket.Options.SetRequestHeader("Origin", browser);
-            if (http2)
-            {
-                socket.Options.HttpVersion = HttpVersion.Version20;
-                socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
-            }
-            try
-            {
-                await socket.ConnectAsync(uri, transport, token);
-                return socket;
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-        }
-    }
+    private sealed record Relay(string Root, Func<Uri, CancellationToken, Task<WebSocket>> OpenAsync);
 
     private static async Task WithRelayAsync(Func<Relay, CancellationToken, Task> test)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var root = Directory.CreateTempSubdirectory("sunder-relay-");
+        try { await RunAsync(root.FullName, test, timeout.Token); }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task RunAsync(string root, Func<Relay, CancellationToken, Task> test, CancellationToken token)
+    {
+#if SUNDER_TUNNEL_INTEROP
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
         var names = new SubjectAlternativeNameBuilder();
@@ -358,7 +284,7 @@ public sealed class CompanionRelayTests
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(certificate)));
         await using var app = builder.Build();
-        RelayServer.Map(app);
+        Sunder.Tunnel.RelayServer.Map(app);
         using var pinned = new HttpMessageInvoker(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -366,17 +292,59 @@ public sealed class CompanionRelayTests
             UseProxy = false,
             SslOptions = { RemoteCertificateValidationCallback = (_, peer, _, _) => certificate.Equals(peer) },
         });
-        var root = Directory.CreateTempSubdirectory("sunder-relay-");
         try
         {
-            await app.StartAsync(timeout.Token);
-            await test(new Relay(root.FullName, new Uri(Assert.Single(app.Urls)), pinned), timeout.Token);
+            await app.StartAsync(token);
+            var origin = new Uri(Assert.Single(app.Urls));
+            await test(new Relay(root, (endpoint, ct) => CompanionRelaySocket.OpenAsync(
+                new UriBuilder(origin) { Scheme = "wss", Path = endpoint.AbsolutePath, Query = endpoint.Query }.Uri,
+                pinned, ct)), token);
         }
         finally
         {
             using var drain = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await app.StopAsync(drain.Token);
-            root.Delete(recursive: true);
         }
+#else
+        // Standalone Core tests hand the two ends of a loopback WebSocket to the
+        // Supervisor and device. Only the registration handshake is simulated.
+        var links = new List<CompanionTestLink>();
+        var registrations = new List<Task>();
+        var waiting = new System.Collections.Concurrent.ConcurrentDictionary<Uri, Task<WebSocket>>();
+        async Task<WebSocket> RegisterAsync(CompanionTestLink link, Uri address)
+        {
+            var credential = new byte[CredentialBytes];
+            var block = await link.Relay.ReceiveAsync(credential.AsMemory(), token);
+            Assert.True(block is { Count: CredentialBytes, EndOfMessage: true, MessageType: WebSocketMessageType.Binary });
+            Assert.Equal(Endpoint(Route(credential), Listen), address);
+            await link.Relay.SendAsync(new byte[] { Ready }.AsMemory(), WebSocketMessageType.Binary, true, token);
+            return link.Relay;
+        }
+
+        async Task<WebSocket> OpenAsync(Uri address, CancellationToken ct)
+        {
+            var route = address.Segments[1].TrimEnd('/');
+            if (address == Endpoint(route, Listen))
+            {
+                var link = await CompanionTestLink.OpenAsync(ct);
+                links.Add(link);
+                var registration = RegisterAsync(link, address);
+                registrations.Add(registration);
+                waiting[Endpoint(route, Connect)] = registration;
+                return link.End;
+            }
+            if (!waiting.TryRemove(address, out var pending)) throw new WebSocketException();
+            var socket = await pending.WaitAsync(ct);
+            await socket.SendAsync(new byte[] { Joined }.AsMemory(), WebSocketMessageType.Binary, true, ct);
+            return socket;
+        }
+
+        try { await test(new Relay(root, OpenAsync), token); }
+        finally
+        {
+            foreach (var link in links) link.Dispose();
+            await Task.WhenAll(registrations);
+        }
+#endif
     }
 }

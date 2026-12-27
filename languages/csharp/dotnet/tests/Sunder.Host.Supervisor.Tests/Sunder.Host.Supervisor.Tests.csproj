@@ -4,9 +4,19 @@
     <Compile Include="..\..\host\Sunder.App\Services\Companions\NativeCompanionProfiles.cs" Link="Companions\NativeCompanionProfiles.cs" />
     <Compile Include="..\..\shared\Companions\Client\CompanionConnections.cs" Link="Companions\CompanionConnections.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="..\..\host\Sunder.Companion.Relay\Sunder.Companion.Relay.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Host.Supervisor\Sunder.Host.Supervisor.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Runtime.Host\Sunder.Runtime.Host.csproj" />
   </ItemGroup>
 
+  <!-- Explicit interoperability check with a separately built Sunder Tunnel. -->
+  <PropertyGroup Condition="'$(SunderTunnelAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);SUNDER_TUNNEL_INTEROP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SunderTunnelAssembly)' != ''">
+    <Reference Include="Sunder.Tunnel" HintPath="$(SunderTunnelAssembly)" />
+  </ItemGroup>
+  <Target Name="RequireSunderTunnelAssembly" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(SunderTunnelAssembly)' != '' and !Exists('$(SunderTunnelAssembly)')">
+    <Error Text="SunderTunnelAssembly must point to a built Sunder.Tunnel.dll." />
+  </Target>
 </Project>
