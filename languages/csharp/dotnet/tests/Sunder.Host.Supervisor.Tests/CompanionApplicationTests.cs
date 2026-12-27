@@ -1,0 +1,255 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Text.Json;
+using Sunder.Companions;
+using Sunder.Runtime.Contracts;
+using Sunder.Runtime.LocalState;
+using Xunit;
+
+namespace Sunder.Host.Supervisor.Tests;
+
+public sealed partial class CompanionAccessTests
+{
+    [Fact]
+    public async Task Application_CancelsOneRequestAndRevocationDrainsAllRemainingCalls()
+    {
+        var worker = new Worker();
+        var atCapacity = Signal();
+        var cancelled = Signal();
+        var pending = 0;
+        var stopped = 0;
+        worker.Handle = async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v1/shell/navigation") return Json(worker.Snapshot);
+            Assert.Equal("/api/v1/runtime-events/stream?after=7", request.RequestUri.PathAndQuery);
+            if (Interlocked.Increment(ref pending) == CompanionMessage.MaxCalls) atCapacity.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                throw new InvalidOperationException();
+            }
+            finally
+            {
+                Interlocked.Increment(ref stopped);
+                cancelled.TrySetResult();
+            }
+        };
+        await WithApplicationAsync(worker, async (client, revoke) =>
+        {
+            using var one = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            var first = client.WaitNavigationAsync(worker.Snapshot, one.Token);
+            var others = Enumerable.Range(1, CompanionMessage.MaxCalls - 1)
+                .Select(_ => client.WaitNavigationAsync(worker.Snapshot, Token)).ToArray();
+            await atCapacity.Task.WaitAsync(Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReadNavigationAsync(Token));
+            await one.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            await cancelled.Task.WaitAsync(Token);
+            Assert.Equal(1, Volatile.Read(ref stopped));
+            Assert.All(others, task => Assert.False(task.IsCompleted));
+            Assert.Equal(worker.Snapshot, await client.ReadNavigationAsync(Token));
+            await revoke();
+            foreach (var task in others) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+            Assert.True(client.Lifetime.IsCancellationRequested);
+            Assert.False(Token.IsCancellationRequested);
+        });
+        Assert.Equal(CompanionMessage.MaxCalls, stopped);
+        Assert.Equal(1, worker.Handshakes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Application_WorkerChangeFencesDispatchAndCompletion(bool duringHandshake)
+    {
+        var worker = new Worker();
+        var reached = Signal();
+        var release = Signal();
+        var dispatched = 0;
+        worker.Handle = async (request, token) =>
+        {
+            Interlocked.Increment(ref dispatched);
+            reached.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return Json(new RuntimeShellNavigationCommit(Guid.NewGuid(), 1, worker.Snapshot));
+        };
+        if (duringHandshake)
+            worker.Negotiate = async token =>
+            {
+                reached.TrySetResult();
+                await release.Task.WaitAsync(token);
+                return worker.Handshake();
+            };
+
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var write = client.UpdateNavigationAsync(worker.Update, Token);
+            await reached.Task.WaitAsync(Token);
+            worker.ChangeEpoch();
+            release.SetResult();
+            var error = await Assert.ThrowsAsync<CompanionRequestException>(() => write);
+            Assert.Equal(CompanionMessage.Stale, error.Code);
+            Assert.Equal(CompanionMessage.Stale,
+                (await Assert.ThrowsAsync<CompanionRequestException>(() => client.ReadNavigationAsync(Token))).Code);
+        });
+        Assert.Equal(duringHandshake ? 0 : 1, dispatched);
+        Assert.Equal(1, worker.Handshakes);
+    }
+
+    [Fact]
+    public async Task Application_RejectsWrongInstanceBeforeDispatchAndUnrelatedReceiptsAfterwards()
+    {
+        var worker = new Worker();
+        var edit = worker.Update;
+        var dispatched = 0;
+        worker.Handle = (_, _) =>
+        {
+            Interlocked.Increment(ref dispatched);
+            var current = worker.Snapshot with { Revision = 1, LastMutationId = edit.MutationId };
+            return Task.FromResult(Json(new RuntimeShellNavigationCommit(Guid.NewGuid(), 1, current)));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var stale = edit with { RuntimeInstanceId = Guid.NewGuid() };
+            var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(stale, Token));
+            Assert.Equal(CompanionMessage.Stale, error.Code);
+            Assert.Equal(0, Volatile.Read(ref dispatched));
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.UpdateNavigationAsync(edit, Token));
+            Assert.True(client.Lifetime.IsCancellationRequested);
+        });
+        Assert.Equal(1, dispatched);
+    }
+
+    [Fact]
+    public async Task Application_RequiresNegotiationAndSuppressesLocalProblemDetails()
+    {
+        var worker = new Worker();
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(supported: false));
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
+            Assert.Equal(CompanionMessage.Unsupported, error.Code);
+        });
+        worker.Negotiate = null;
+        worker.Handle = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? Json(worker.Snapshot)
+            : new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = JsonContent.Create(new { title = "private diagnostic", code = "runtime.v1.conflict",
+                    detail = "private-credential", details = new { path = "/private/home" } }),
+            });
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
+            Assert.Equal(CompanionMessage.Conflict, error.Code);
+            foreach (var secret in new[] { "private diagnostic", "private-credential", "/private/home" })
+                Assert.DoesNotContain(secret, error.ToString(), StringComparison.Ordinal);
+            Assert.Equal(worker.Snapshot, await client.ReadNavigationAsync(Token));
+        });
+        Assert.Equal(2, worker.Handshakes);
+    }
+
+    [Fact]
+    public async Task Application_MalformedCommandsAndReusedCallNumbersCannotReachTheWorker()
+    {
+        var worker = new Worker();
+        await using var owner = Open();
+        var profile = await EnrollAsync(owner, _phone, "Phone");
+        using var wire = await CompanionTestLink.OpenAsync(Token);
+        await using var connection = await ResumeAsync(owner, _phone, profile, wire);
+        var client = connection.Client;
+        var server = ServeAsync(connection.Session, worker);
+        var body = JsonSerializer.Serialize(worker.Update, CompanionJson.Strict.RuntimeShellNavigationUpdate);
+        uint id = 0;
+        foreach (var json in new[] { "null", "{}", "{\"expectedRevision\":0," + body[1..],
+                     "{\"url\":\"/api/host/v1/shutdown\"," + body[1..] })
+        {
+            var request = new CompanionMessage(CompanionMessage.UpdateNavigation, ++id, System.Text.Encoding.UTF8.GetBytes(json));
+            await request.WriteAsync(client.WriteAsync, Token);
+            var response = await CompanionMessage.ReadAsync(await client.ReadAsync(Token), false, t => client.ReadAsync(t), Token);
+            Assert.Equal(CompanionMessage.Invalid, response.Code);
+            Assert.Equal(id, response.Id);
+            Assert.Empty(response.Body);
+        }
+        await new CompanionMessage(CompanionMessage.ReadNavigation, id, []).WriteAsync(client.WriteAsync, Token);
+        await Assert.ThrowsAsync<InvalidDataException>(() => server.WaitAsync(Token));
+        Assert.Equal(0, worker.Handshakes);
+        Assert.True(connection.Session.Lifetime.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task Application_FramingRejectsUnboundedOrAmbiguousMessagesBeforeReadingMore()
+    {
+        foreach (var header in new byte[][]
+        {
+            [CompanionMessage.UpdateNavigation, 0,0,0,1, 0,0,128,1], // > 32 KiB
+            [CompanionMessage.UpdateNavigation, 0,0,0,1, 0,0,0,2, 0], // incomplete first frame
+            [CompanionMessage.ReadNavigation, 0,0,0,0, 0,0,0,0],
+            [CompanionMessage.Cancel, 0,0,0,1, 0,0,0,1, 0],
+            "POST /api/host/v1/shutdown"u8.ToArray(),
+        })
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                CompanionMessage.ReadAsync(header, true, _ => throw new InvalidOperationException(), Token));
+    }
+
+    private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test)
+    {
+        await using var owner = Open();
+        var key = Key();
+        var profile = await EnrollAsync(owner, key, "Phone");
+        using var wire = await CompanionTestLink.OpenAsync(Token);
+        await using var connection = await ResumeAsync(owner, key, profile, wire);
+        var server = ServeAsync(connection.Session, worker);
+        try
+        {
+            await using var client = new CompanionApplicationClient(connection.Client);
+            await test(client, async () => Assert.True(await owner.RevokeAsync(profile.DeviceId)));
+        }
+        finally
+        {
+            try { await server.WaitAsync(Token); }
+            catch (Exception error) when (!Token.IsCancellationRequested && connection.Session.Lifetime.IsCancellationRequested
+                && error is WebSocketException or EndOfStreamException or OperationCanceledException
+                    or ObjectDisposedException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task ServeAsync(CompanionSession session, Worker worker)
+        => await new CompanionApplicationServer(session, worker, _ => new Handler(worker))
+            .RunAsync(await session.ReadAsync(session.Lifetime));
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static HttpResponseMessage Json<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+
+    private sealed class Worker : IRuntimeWorkerConnectionSource
+    {
+        private RuntimeWorkerConnection _connection = new(
+            new(RuntimeIpcEndpoint.LogicalRuntimeUrl, "private-credential"),
+            new(RuntimeIpcTransportKind.NamedPipe, "test-worker"), 1);
+        internal RuntimeShellNavigationSnapshot Snapshot { get; } = new(Guid.NewGuid(), 7, 0, null, new());
+        internal RuntimeShellNavigationUpdate Update => new(Snapshot.RuntimeInstanceId, 0, Guid.NewGuid(), new());
+        internal int Handshakes;
+        internal Func<CancellationToken, Task<HttpResponseMessage>>? Negotiate;
+        internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
+            throw new InvalidOperationException("Unexpected dispatch.");
+        internal HttpResponseMessage Handshake(bool supported = true)
+            => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
+                [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
+                    supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));
+        public RuntimeWorkerConnection GetWorkerConnection() => Volatile.Read(ref _connection);
+        internal void ChangeEpoch() => Volatile.Write(ref _connection, _connection with { WorkerEpoch = 2 });
+    }
+
+    private sealed class Handler(Worker worker) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal("Bearer private-credential", request.Headers.Authorization?.ToString());
+            Assert.Equal(RuntimeIpcEndpoint.LogicalRuntimeUrl.Host, request.RequestUri!.Host);
+            if (request.RequestUri.AbsolutePath != "/api/handshake") return worker.Handle(request, token);
+            Interlocked.Increment(ref worker.Handshakes);
+            return worker.Negotiate?.Invoke(token) ?? Task.FromResult(worker.Handshake());
+        }
+    }
+}

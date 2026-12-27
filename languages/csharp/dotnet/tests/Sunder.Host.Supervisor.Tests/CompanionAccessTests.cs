@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Sunder.Host.Supervisor.Tests;
 
-public sealed class CompanionAccessTests : IDisposable
+public sealed partial class CompanionAccessTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("sunder-pairing-").FullName;
     private readonly Guid _hostId = Guid.NewGuid();

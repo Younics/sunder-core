@@ -1,0 +1,194 @@
+using System.Buffers.Binary;
+using System.Net.WebSockets;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Sunder.Runtime.Contracts;
+using static Sunder.Companions.CompanionMessage;
+
+namespace Sunder.Companions;
+
+internal sealed class CompanionRequestException(byte code) : IOException(code switch
+{
+    Invalid => "The Host rejected the request.",
+    Conflict => "The selection changed. Read it again before making another change.",
+    Stale => "The Runtime changed. Reconnect to the Host.",
+    Unsupported => "This Host does not support the requested operation.",
+    Cancelled => "The Host cancelled the request.",
+    _ => "The Runtime is unavailable.",
+})
+{
+    internal byte Code { get; } = code;
+}
+
+// Owns an admitted channel for its entire lifetime. A cancelled call keeps its
+// slot until the final reply, even when an already-committed result wins the race.
+internal sealed class CompanionApplicationClient : IAsyncDisposable
+{
+    private readonly CompanionChannel _channel;
+    private readonly CancellationTokenSource _closed = new();
+    private readonly SemaphoreSlim _writer = new(1);
+    private readonly SemaphoreSlim _capacity = new(MaxCalls, MaxCalls);
+    private readonly Dictionary<uint, TaskCompletionSource<CompanionMessage>> _pending = [];
+    private readonly Task _reader;
+    private uint _last;
+
+    internal CompanionApplicationClient(CompanionChannel channel)
+    {
+        _channel = channel;
+        _reader = ReceiveAsync();
+    }
+
+    internal CancellationToken Lifetime => _closed.Token;
+
+    internal Task<RuntimeShellNavigationSnapshot> ReadNavigationAsync(CancellationToken token)
+        => CallAsync(ReadNavigation, [], CompanionJson.Strict.RuntimeShellNavigationSnapshot, ValidSnapshot, token);
+
+    internal Task<RuntimeShellNavigationCommit> UpdateNavigationAsync(RuntimeShellNavigationUpdate update, CancellationToken token)
+        => CallAsync(UpdateNavigation, JsonSerializer.SerializeToUtf8Bytes(update, CompanionJson.Strict.RuntimeShellNavigationUpdate),
+            CompanionJson.Strict.RuntimeShellNavigationCommit, receipt =>
+                receipt.MutationId == update.MutationId && receipt.AcceptedRevision == update.ExpectedRevision + 1
+                && ValidSnapshot(receipt.Current) && receipt.Current.RuntimeInstanceId == update.RuntimeInstanceId
+                && (receipt.Current.Revision > receipt.AcceptedRevision
+                    || receipt.Current.Revision == receipt.AcceptedRevision
+                    && receipt.Current.LastMutationId == update.MutationId && receipt.Current.Navigation == update.Navigation), token);
+
+    internal Task<RuntimeShellNavigationSnapshot> WaitNavigationAsync(RuntimeShellNavigationSnapshot after, CancellationToken token)
+    {
+        var cursor = new byte[24];
+        after.RuntimeInstanceId.TryWriteBytes(cursor, bigEndian: true, out _);
+        BinaryPrimitives.WriteInt64BigEndian(cursor.AsSpan(16), after.SequenceId);
+        return CallAsync(WaitNavigation, cursor, CompanionJson.Strict.RuntimeShellNavigationSnapshot,
+            result => ValidSnapshot(result) && result.RuntimeInstanceId == after.RuntimeInstanceId
+                && result.Revision >= after.Revision && result.SequenceId >= after.SequenceId, token);
+    }
+
+    private static bool ValidSnapshot(RuntimeShellNavigationSnapshot snapshot)
+        => snapshot.RuntimeInstanceId != Guid.Empty && snapshot.SequenceId >= 0 && snapshot.Navigation is not null
+            && (snapshot.Revision == 0 ? snapshot.LastMutationId is null
+                : snapshot.Revision > 0 && snapshot.LastMutationId is { } id && id != Guid.Empty);
+
+    private async Task<T> CallAsync<T>(byte code, byte[] body, JsonTypeInfo<T> resultType,
+        Func<T, bool> validate, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (body.Length > MaxBytes) throw InvalidMessage();
+        if (!await _capacity.WaitAsync(0, token).ConfigureAwait(false))
+            throw new InvalidOperationException("Too many active companion requests.");
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+            deadline.CancelAfter(TimeSpan.FromSeconds(40));
+            var completion = new TaskCompletionSource<CompanionMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            uint id;
+            using (var admission = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token))
+                await _writer.WaitAsync(admission.Token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                lock (_pending)
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    id = checked(++_last);
+                    _pending.Add(id, completion);
+                }
+                // Cancellation between fragments would corrupt every other call.
+                // Finish the write or retire the connection.
+                await SendAsync(new(code, id, body), deadline.Token).ConfigureAwait(false);
+            }
+            finally { _writer.Release(); }
+
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
+            CompanionMessage reply;
+            try { reply = await completion.Task.WaitAsync(waiting.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested && !deadline.IsCancellationRequested)
+            {
+                try
+                {
+                    using var drain = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                    drain.CancelAfter(TimeSpan.FromSeconds(5));
+                    await _writer.WaitAsync(drain.Token).ConfigureAwait(false);
+                    try
+                    {
+                        if (!completion.Task.IsCompleted)
+                            await SendAsync(new(Cancel, id, []), drain.Token).ConfigureAwait(false);
+                    }
+                    finally { _writer.Release(); }
+                    await completion.Task.WaitAsync(drain.Token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is OperationCanceledException or IOException or WebSocketException
+                    or ObjectDisposedException) { Close(); }
+                throw new OperationCanceledException(token);
+            }
+            catch (OperationCanceledException)
+            {
+                Close();
+                throw;
+            }
+            token.ThrowIfCancellationRequested();
+            Lifetime.ThrowIfCancellationRequested();
+            if (reply.Code != Ok) throw new CompanionRequestException(reply.Code);
+            try
+            {
+                var result = JsonSerializer.Deserialize(reply.Body, resultType);
+                return result is not null && validate(result) ? result : throw InvalidMessage();
+            }
+            catch (Exception error) when (error is JsonException or InvalidDataException)
+            {
+                Close();
+                throw InvalidMessage();
+            }
+        }
+        finally { _capacity.Release(); }
+    }
+
+    private async Task SendAsync(CompanionMessage message, CancellationToken token)
+    {
+        try { await message.WriteAsync(_channel.WriteAsync, token).ConfigureAwait(false); }
+        catch
+        {
+            Close();
+            throw;
+        }
+    }
+
+    private async Task ReceiveAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var first = await _channel.ReadAsync(Lifetime).ConfigureAwait(false);
+                var reply = await CompanionMessage.ReadAsync(first, false, ct => _channel.ReadAsync(ct), Lifetime)
+                    .ConfigureAwait(false);
+                lock (_pending)
+                {
+                    if (!_pending.Remove(reply.Id, out var completion)) throw InvalidMessage();
+                    completion.SetResult(reply);
+                }
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or WebSocketException
+            or InvalidDataException or ObjectDisposedException) { }
+        finally
+        {
+            Close();
+            lock (_pending)
+            {
+                foreach (var call in _pending.Values) call.TrySetCanceled(Lifetime);
+                _pending.Clear();
+            }
+        }
+    }
+
+    private void Close()
+    {
+        _channel.Dispose();
+        _closed.Cancel();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Close();
+        await _reader.ConfigureAwait(false);
+    }
+}

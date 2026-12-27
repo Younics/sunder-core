@@ -7,7 +7,8 @@ namespace Sunder.Host.Supervisor;
 // A registration owns exactly one socket. Matching it consumes the registration,
 // but the connected pair lives independently of subsequent registrations.
 internal sealed class CompanionTunnel(Func<bool> runtimeReady,
-    Func<Uri, CancellationToken, Task<WebSocket>>? connect = null, Action<string>? reportFailure = null)
+    Func<Uri, CancellationToken, Task<WebSocket>>? connect = null, Action<string>? reportFailure = null,
+    IRuntimeWorkerConnectionSource? workers = null)
 {
     private readonly Func<Uri, CancellationToken, Task<WebSocket>> _connect = connect ?? CompanionRelaySocket.OpenAsync;
 
@@ -89,9 +90,12 @@ internal sealed class CompanionTunnel(Func<bool> runtimeReady,
                 while (true)
                 {
                     var request = await session.ReadAsync(session.Lifetime).ConfigureAwait(false);
-                    // No HTTP requests, arbitrary paths, local credentials or
-                    // management commands can be encoded in this operation.
-                    if (request is not [CompanionPresence.Probe]) return;
+                    if (request is not [CompanionPresence.Probe])
+                    {
+                        if (workers is not null)
+                            await new CompanionApplicationServer(session, workers).RunAsync(request).ConfigureAwait(false);
+                        return;
+                    }
                     session.EnsureActive();
                     var ready = runtimeReady();
                     await session.WriteAsync(new byte[] { CompanionPresence.Probe, ready ? (byte)1 : (byte)0 },

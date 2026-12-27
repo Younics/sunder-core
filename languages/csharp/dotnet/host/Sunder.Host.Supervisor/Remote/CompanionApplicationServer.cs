@@ -1,0 +1,226 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Text.Json;
+using Sunder.Companions;
+using Sunder.Runtime.Client;
+using Sunder.Runtime.Contracts;
+using Sunder.Runtime.LocalState;
+using static Sunder.Companions.CompanionMessage;
+
+namespace Sunder.Host.Supervisor;
+
+// One reader owns the call table. Cancellation is a separate message so a
+// pending observation need not hold up an edit or another device's revocation.
+internal sealed class CompanionApplicationServer(CompanionSession session, IRuntimeWorkerConnectionSource workers,
+    Func<RuntimeIpcEndpoint, HttpMessageHandler>? createHandler = null)
+{
+    private readonly SemaphoreSlim _writer = new(1);
+    // The first application frame fixes the worker generation. Only the
+    // coordinator owns the connection and can supply current IPC credentials.
+    private readonly long? _epoch = workers.GetWorkerConnection()?.WorkerEpoch;
+    private RuntimeClientTransport? _transport;
+
+    private sealed class Call(CancellationToken token) : IDisposable
+    {
+        internal readonly CancellationTokenSource Deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        internal Task Completion = Task.CompletedTask;
+        internal volatile bool Sending;
+        public void Dispose() => Deadline.Dispose();
+    }
+
+    internal async Task RunAsync(byte[] first)
+    {
+        var calls = new Dictionary<uint, Call>();
+        uint last = 0;
+        try
+        {
+            while (true)
+            {
+                var request = await CompanionMessage.ReadAsync(first, true, session.ReadAsync, session.Lifetime)
+                    .ConfigureAwait(false);
+                if (request.Code == Cancel)
+                {
+                    if (request.Id > last) throw InvalidMessage();
+                    // A cancellation can cross a completed response. Never
+                    // allow the same number to address a different operation.
+                    if (calls.TryGetValue(request.Id, out var active) && !active.Sending)
+                        await active.Deadline.CancelAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    if (request.Id != checked(last + 1)) throw InvalidMessage();
+                    last = request.Id;
+                    // A peer may have received the reply just before the
+                    // corresponding local write continuation ran.
+                    if (calls.Count == MaxCalls && !calls.Values.Any(c => c.Completion.IsCompleted))
+                    {
+                        var sending = calls.Values.FirstOrDefault(c => c.Sending) ?? throw InvalidMessage();
+                        await sending.Completion.ConfigureAwait(false);
+                    }
+                    foreach (var (id, prior) in calls.Where(p => p.Value.Completion.IsCompleted).ToArray())
+                    {
+                        await prior.Completion.ConfigureAwait(false);
+                        calls.Remove(id);
+                        prior.Dispose();
+                    }
+                    var call = new Call(session.Lifetime);
+                    calls.Add(request.Id, call);
+                    call.Deadline.CancelAfter(TimeSpan.FromSeconds(30));
+                    call.Completion = RespondAsync(request, call);
+                }
+                first = await session.ReadAsync(session.Lifetime).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            try { await Task.WhenAll(calls.Values.Select(c => c.Completion)).ConfigureAwait(false); }
+            finally
+            {
+                foreach (var call in calls.Values) call.Dispose();
+                _transport?.Dispose();
+                _writer.Dispose();
+            }
+        }
+    }
+
+    private async Task RespondAsync(CompanionMessage request, Call call)
+    {
+        try
+        {
+            var reply = await DispatchAsync(request, call.Deadline.Token).ConfigureAwait(false);
+            await _writer.WaitAsync(session.Lifetime).ConfigureAwait(false);
+            try
+            {
+                call.Sending = true;
+                session.EnsureActive();
+                if (call.Deadline.IsCancellationRequested) reply = new(Cancelled, request.Id, []);
+                else if (_epoch is not null && workers.GetWorkerConnection()?.WorkerEpoch != _epoch)
+                    reply = new(Stale, request.Id, []);
+                await reply.WriteAsync(session.WriteAsync, session.Lifetime).ConfigureAwait(false);
+            }
+            finally { _writer.Release(); }
+        }
+        catch
+        {
+            // A partial write or a failed session guard invalidates the stream.
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<CompanionMessage> DispatchAsync(CompanionMessage request, CancellationToken token)
+    {
+        RuntimeShellNavigationUpdate? update = null;
+        if (request.Code == UpdateNavigation)
+        {
+            try { update = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeShellNavigationUpdate); }
+            catch (JsonException) { return new(Invalid, request.Id, []); }
+            if (update is null || update.RuntimeInstanceId == Guid.Empty || update.MutationId == Guid.Empty
+                || update.ExpectedRevision < 0 || update.Navigation is null)
+                return new(Invalid, request.Id, []);
+        }
+        try
+        {
+            session.EnsureActive();
+            if (_epoch is null) return new(Unavailable, request.Id, []);
+            _transport ??= new RuntimeClientTransport(RequireWorker,
+                new DispatchGuard(RequireWorker, (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(CurrentWorker().Endpoint)),
+                new RuntimeClientPolicyOptions
+                {
+                    MaxJsonRequestBytes = MaxBytes, MaxJsonResponseBytes = MaxBytes, MaxErrorResponseBytes = MaxBytes,
+                    MaxStreamEventBytes = 64 * 1024,
+                });
+            var handshake = await _transport.NegotiateAsync(token).ConfigureAwait(false);
+            if (!handshake.SupportedFeatures.Contains(RuntimeProtocolFeatures.ShellNavigationV1, StringComparer.Ordinal))
+                return new(Unsupported, request.Id, []);
+            var instance = handshake.RuntimeInstanceId;
+            using var client = new RuntimeManagementClient(_transport);
+            byte[] body;
+            if (update is not null)
+            {
+                if (update.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                var commit = await client.UpdateShellNavigationAsync(update, token, RequireWorker).ConfigureAwait(false);
+                if (commit.Current.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(commit, CompanionJson.Strict.RuntimeShellNavigationCommit);
+            }
+            else
+            {
+                if (request.Code == WaitNavigation)
+                {
+                    if (new Guid(request.Body.AsSpan(0, 16), bigEndian: true) != instance)
+                        return new(Stale, request.Id, []);
+                    var cursor = BinaryPrimitives.ReadInt64BigEndian(request.Body.AsSpan(16));
+                    if (cursor < 0) return new(Invalid, request.Id, []);
+                    await WaitForChangeAsync(client, instance, cursor, token).ConfigureAwait(false);
+                }
+                var snapshot = await client.GetShellNavigationAsync(token, RequireWorker).ConfigureAwait(false);
+                if (snapshot.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(snapshot, CompanionJson.Strict.RuntimeShellNavigationSnapshot);
+            }
+            return body.Length <= MaxBytes ? new(Ok, request.Id, body) : new(Unavailable, request.Id, []);
+        }
+        catch (WorkerChangedException) { return new(Stale, request.Id, []); }
+        catch (RuntimeProtocolException) { return new(Unsupported, request.Id, []); }
+        catch (RuntimeClientException error)
+        {
+            // Never forward backend problems, local URLs, headers or logs.
+            var code = error.StatusCode switch
+            {
+                HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => Invalid,
+                HttpStatusCode.Conflict when error.ErrorCode == "runtime.v1.stale-generation" => Stale,
+                HttpStatusCode.Conflict => Conflict,
+                _ => Unavailable,
+            };
+            return new(code, request.Id, []);
+        }
+        catch (Exception error) when (error is OperationCanceledException or TimeoutException or HttpRequestException
+            or IOException or InvalidDataException or JsonException or ObjectDisposedException)
+        {
+            return new(token.IsCancellationRequested ? Cancelled : Unavailable, request.Id, []);
+        }
+    }
+
+    private static async Task WaitForChangeAsync(RuntimeManagementClient client, Guid instance, long cursor,
+        CancellationToken token)
+    {
+        // The Runtime owns replay and gap detection. Only return a fresh
+        // selection; unrelated events and diagnostic payloads stay on the Host.
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+        wait.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            await foreach (var item in client.StreamRuntimeEventsAsync(cursor, wait.Token).ConfigureAwait(false))
+            {
+                if (item.RuntimeInstanceId != instance) throw new WorkerChangedException();
+                if (item.Kind is RuntimeEventKind.ShellNavigationChanged or RuntimeEventKind.Snapshot
+                    || item.SequenceId != cursor + 1) return;
+                cursor = item.SequenceId;
+            }
+            throw new EndOfStreamException();
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested && !token.IsCancellationRequested) { }
+    }
+
+    private RuntimeWorkerConnection CurrentWorker()
+    {
+        session.EnsureActive();
+        var current = workers.GetWorkerConnection();
+        if (current is null || current.WorkerEpoch != _epoch) throw new WorkerChangedException();
+        return current;
+    }
+
+    private RuntimeConnectionInfo RequireWorker() => CurrentWorker().ConnectionInfo;
+
+    private sealed class WorkerChangedException : Exception;
+
+    private sealed class DispatchGuard(Func<RuntimeConnectionInfo> check, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            check();
+            return base.SendAsync(request, token);
+        }
+    }
+}

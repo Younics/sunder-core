@@ -73,7 +73,8 @@ builder.Services.AddSingleton(provider =>
     var worker = provider.GetRequiredService<RuntimeWorkerCoordinator>();
     var log = provider.GetRequiredService<ILogger<CompanionTunnel>>();
     var tunnel = new CompanionTunnel(() => worker.GetWorkerConnection() is not null,
-        reportFailure: kind => log.LogWarning("A companion session ended unexpectedly ({FailureKind}).", kind));
+        reportFailure: kind => log.LogWarning("A companion session ended unexpectedly ({FailureKind}).", kind),
+        workers: worker);
     return new CompanionOwner(hostId, supervisorInstanceId, () => new CompanionIdentityStore(hostStateRoot, hostId),
         tunnel: tunnel);
 });
