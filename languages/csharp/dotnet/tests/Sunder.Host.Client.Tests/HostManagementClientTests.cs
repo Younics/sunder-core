@@ -65,12 +65,13 @@ public sealed class HostManagementClientTests
                  {
                      issued with { Status = issued.Status with { SupervisorInstanceId = Guid.NewGuid() } },
                      issued with { Status = issued.Status with { OwnerRevision = initial.OwnerRevision } },
-                     issued with { InvitationLink = link.Replace("remote.", "other.") },
+                     issued with { InvitationLink = link.Insert("https://".Length, "other.") },
                      issued with { InvitationLink = link.Replace(host.HostId.ToString("N"), Guid.NewGuid().ToString("N")) },
                      issued with { InvitationLink = link.Replace(initial.Identity.Fingerprint, new string('d', 64)) },
                      issued with { InvitationLink = null },
                  })
         {
+            Assert.NotEqual(issued, changed);
             reply = changed;
             await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
         }
