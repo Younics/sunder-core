@@ -52,7 +52,8 @@ internal static class CompanionKeyVault
     // Verify the actual vault entry before publishing a profile or acknowledging
     // staging. Keep the key if replacement succeeded but directory sync failed.
     internal static void Commit(ICompanionKeyVault vault, CompanionStateFile file, string account,
-        byte[] seed, string fingerprint, Func<byte[], byte[]> serialize, CancellationToken token)
+        byte[] seed, string fingerprint, Func<byte[], byte[]> serialize, CancellationToken token,
+        Action? beforeCommit = null)
     {
         token.ThrowIfCancellationRequested();
         file.VerifyCurrent();
@@ -64,6 +65,8 @@ internal static class CompanionKeyVault
             Open(vault, account, envelope, fingerprint);
             var data = serialize(envelope);
             token.ThrowIfCancellationRequested();
+            file.VerifyCurrent();
+            beforeCommit?.Invoke();
             file.Commit(data);
         }
         catch

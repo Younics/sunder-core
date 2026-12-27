@@ -11,6 +11,70 @@ namespace Sunder.Host.Client.Tests;
 public sealed class HostManagementClientTests
 {
     [Fact]
+    public async Task CompanionOwner_BindsLoopbackSessionInstanceAndCanonicalInvitation()
+    {
+        var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),
+            [HostProtocolFeatures.CompanionManagementV1], new("Supervisor", "1", "1"));
+        var local = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "local-owner");
+        var selected = local;
+        var initial = new HostCompanionStatus(host.HostId, host.SupervisorInstanceId, Guid.NewGuid(),
+            new(new string('a', 64), new string('b', 32)), [], null, null);
+        var link = $"https://companion.invalid/{initial.Identity!.Route}#pair-v1.{host.HostId:N}.{initial.Identity.Fingerprint}.{new string('c', 64)}";
+        var issued = new HostCompanionReply(initial with
+        {
+            OwnerRevision = Guid.NewGuid(),
+            InvitationExpiresAt = DateTimeOffset.UtcNow.AddMinutes(2),
+        }, link);
+        var reply = issued;
+        var command = new HostCompanionCommand(host.HostId, initial.OwnerRevision, HostCompanionActions.Invite);
+        var calls = 0;
+        var switchDuringRequest = false;
+        using var client = new HostManagementClient(() => selected, new RecordingHandler(async request =>
+        {
+            calls++;
+            Assert.Equal("Bearer local-owner", request.Headers.Authorization?.ToString());
+            Assert.Equal($"http://127.0.0.1:5275/api/host/v1/companions/{host.SupervisorInstanceId:D}", request.RequestUri!.AbsoluteUri);
+            if (switchDuringRequest) selected = local with { BearerToken = "replacement" };
+            if (request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(initial) };
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(command, await request.Content!.ReadFromJsonAsync<HostCompanionCommand>());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply) };
+        }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.GetCompanionStatusAsync(host with { SupportedFeatures = [] }));
+        foreach (var url in new[] { "https://companion.invalid/", "http://localhost.example/", "http://127.0.0.1:5275/proxy/" })
+        {
+            selected = local with { RuntimeUrl = new Uri(url) };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetCompanionStatusAsync(host));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host, command));
+        }
+        selected = local;
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.SubmitCompanionCommandAsync(host, command with { HostId = Guid.NewGuid() }));
+        Assert.Equal(0, calls);
+        Assert.Equal(initial.OwnerRevision, (await client.GetCompanionStatusAsync(host)).OwnerRevision);
+        Assert.Equal(link, (await client.SubmitCompanionCommandAsync(host, command)).InvitationLink);
+        foreach (var changed in new[]
+                 {
+                     issued with { Status = issued.Status with { SupervisorInstanceId = Guid.NewGuid() } },
+                     issued with { Status = issued.Status with { OwnerRevision = initial.OwnerRevision } },
+                     issued with { InvitationLink = link.Replace("remote.", "other.") },
+                     issued with { InvitationLink = link.Replace(host.HostId.ToString("N"), Guid.NewGuid().ToString("N")) },
+                     issued with { InvitationLink = link.Replace(initial.Identity.Fingerprint, new string('d', 64)) },
+                     issued with { InvitationLink = null },
+                 })
+        {
+            reply = changed;
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        }
+        switchDuringRequest = true;
+        reply = issued;
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        Assert.Equal(9, calls);
+    }
+
+    [Fact]
     public async Task PermissionChecksRequireACompatibleInstanceAndExactReply()
     {
         var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),

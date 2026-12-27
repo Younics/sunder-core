@@ -4,26 +4,10 @@ using System.Text;
 
 namespace Sunder.Companions;
 
-internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
-{
-    internal const string Origin = "https://companion.invalid/";
-    internal string Address => Origin + Route;
-
-    internal void Validate()
-    {
-        if (Id == Guid.Empty || !IsHex(Fingerprint, 64) || !IsHex(Route, 32))
-            throw new InvalidDataException("Invalid companion Host profile.");
-    }
-
-    internal static bool IsHex(string? value, int length)
-        => value?.Length == length && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
-}
-
 // Only the public route is sent to the web origin. UI code must strip the
 // fragment before loading other resources. Never log or persist the full link.
 internal sealed class CompanionInvitation : IDisposable
 {
-    private const string Marker = "#pair-v1.";
     private byte[]? _secret;
 
     internal CompanionInvitation(CompanionHost host, ReadOnlySpan<byte> secret)
@@ -36,18 +20,13 @@ internal sealed class CompanionInvitation : IDisposable
 
     internal CompanionHost Host { get; }
     private byte[] Secret => _secret ?? throw new ObjectDisposedException(nameof(CompanionInvitation));
-    internal string CreateLink() => $"{Host.Address}{Marker}{Host.Id:N}.{Host.Fingerprint}.{Convert.ToHexStringLower(Secret)}";
+    internal string CreateLink() => Host.InvitationPrefix + Convert.ToHexStringLower(Secret);
 
     internal static CompanionInvitation ParseLink(string link)
     {
-        // Match the single canonical encoding, including the exact origin.
-        if (link is not { Length: < 320 } || !link.StartsWith(CompanionHost.Origin, StringComparison.Ordinal)
-            || link[CompanionHost.Origin.Length..].Split(Marker, StringSplitOptions.None) is not [var route, var fragment]
-            || fragment.Split('.') is not [var id, var pin, var secret]
-            || !CompanionHost.IsHex(id, 32) || !CompanionHost.IsHex(secret, 64))
-            throw new InvalidDataException("Invalid companion invitation.");
+        var host = CompanionHost.ParseLink(link, out var secret);
         var bytes = Convert.FromHexString(secret);
-        try { return new CompanionInvitation(new CompanionHost(Guid.ParseExact(id, "N"), pin, route), bytes); }
+        try { return new CompanionInvitation(host, bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
@@ -73,8 +52,7 @@ internal static class CompanionPairing
     internal const int MaxRequestBytes = 33 + 64 * 3;
 
     internal static bool ValidName(string? value)
-        => value is { Length: > 0 and <= 64 } && value == value.Trim()
-            && value.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '.' or '_' or '(' or ')' or '\'' or '’');
+        => CompanionHost.ValidName(value);
 
     // Stage the proposed profile with this key before allowing approval. If the
     // last reply is lost, the caller can reconnect without replaying enrollment.

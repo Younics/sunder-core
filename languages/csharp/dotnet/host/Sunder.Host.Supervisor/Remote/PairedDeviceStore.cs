@@ -42,11 +42,19 @@ internal sealed class PairedDeviceStore : IDisposable
     internal void Save(PairedDevice[] devices)
     {
         Validate(devices);
-        var list = new DeviceList(1, _host.Id, _host.Fingerprint, devices);
+        Write(_file, _host, devices);
+    }
+
+    internal static void Reset(CompanionStateFile leasedDevices, CompanionHost replacement)
+        => Write(leasedDevices, replacement, []);
+
+    private static void Write(CompanionStateFile file, CompanionHost host, PairedDevice[] devices)
+    {
+        var list = new DeviceList(1, host.Id, host.Fingerprint, devices);
         var data = JsonSerializer.SerializeToUtf8Bytes(list, CompanionStateFile.Options);
         if (OperatingSystem.IsWindows())
-            data = ProtectedData.Protect(data, _host.Id.ToByteArray(), DataProtectionScope.CurrentUser);
-        _file.Commit(data);
+            data = ProtectedData.Protect(data, host.Id.ToByteArray(), DataProtectionScope.CurrentUser);
+        file.Commit(data);
     }
 
     private void Validate(PairedDevice[] devices)

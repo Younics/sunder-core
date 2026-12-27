@@ -61,12 +61,15 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.RuntimeLifecycleV1,
     HostProtocolFeatures.DurableOperationsV1,
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
+    HostProtocolFeatures.CompanionManagementV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
 if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
     hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
 builder.Services.AddSingleton(new HostBearerTokenValidator(externalToken));
+builder.Services.AddSingleton(_ => new CompanionOwner(hostId, supervisorInstanceId,
+    () => new CompanionIdentityStore(hostStateRoot, hostId)));
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
 builder.Services.AddSingleton(provider => new RuntimeWorkerCoordinator(
     options.RuntimeHostPath,
@@ -130,6 +133,7 @@ app.MapGet("/api/host/handshake", () => Results.Ok(new HostHandshakeResponse(
     DeploymentIdentity = options.DeploymentIdentity,
 }));
 app.MapGet("/api/host/v1/status", (RuntimeWorkerCoordinator worker) => Results.Ok(worker.GetStatus()));
+app.MapCompanionOwner(supervisorInstanceId);
 if (hostFeatures.Contains(HostProtocolFeatures.PermissionChecksV1))
 {
     app.MapGet("/api/host/v1/permissions/{instanceId:guid}/{permission}", (Guid instanceId, string permission, HttpContext context) =>

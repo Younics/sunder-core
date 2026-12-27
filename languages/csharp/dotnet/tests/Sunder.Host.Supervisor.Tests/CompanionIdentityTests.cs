@@ -1,6 +1,9 @@
 using System.Net.WebSockets;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using Sunder.Companions;
+using Sunder.Host.Contracts;
 using Sunder.Runtime.LocalState;
 using Xunit;
 
@@ -218,32 +221,49 @@ public sealed class CompanionIdentityTests : IDisposable
         Assert.True(session.Lifetime.IsCancellationRequested);
     }
 
-    [Fact]
-    public void Vault_BindsAnEnvelopeToItsExactEnrollment()
+    [WindowsFact]
+    public async Task WindowsVault_BindsTheEnrollmentAndRejectsSharedIdentityFiles()
     {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var vault = CompanionKeyVault.Native();
+        var store = new CompanionIdentityStore(_root, _id, vault);
+        var host = store.Provision(Token);
+        await using (var reopened = store.Open()) Assert.Equal(host, reopened.Listener.Host);
         var seed = RandomNumberGenerator.GetBytes(32);
-        var host = new CompanionHost(_id, new CompanionKey(RandomNumberGenerator.GetBytes(32)).Fingerprint,
-            Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
         var pin = new CompanionKey(seed).Fingerprint;
         var id = Guid.NewGuid();
         var account = CompanionKeyVault.Account(host, id, pin);
         var wrong = CompanionKeyVault.Account(host, Guid.NewGuid(), pin);
-        var vault = OperatingSystem.IsWindows() ? CompanionKeyVault.Native() : _vault;
+        Assert.NotEqual(wrong, account);
         var envelope = vault.Store(account, seed);
         Assert.Equal(pin, CompanionKeyVault.Open(vault, account, envelope, pin).Fingerprint);
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.NotEmpty(envelope);
-            Assert.Equal(-1, envelope.AsSpan().IndexOf(seed));
-            Assert.ThrowsAny<CryptographicException>(() => vault.Load(wrong, envelope));
-            envelope[^1] ^= 1;
-            Assert.ThrowsAny<CryptographicException>(() => vault.Load(account, envelope));
-        }
-        else
-        {
-            Assert.Empty(envelope);
-            Assert.Throws<InvalidDataException>(() => vault.Load(wrong, envelope));
-        }
+        Assert.NotEmpty(envelope);
+        Assert.Equal(-1, envelope.AsSpan().IndexOf(seed));
+        Assert.ThrowsAny<CryptographicException>(() => vault.Load(wrong, envelope));
+        envelope[^1] ^= 1;
+        Assert.ThrowsAny<CryptographicException>(() => vault.Load(account, envelope));
+
+        var file = new FileInfo(Identity);
+        var acl = file.GetAccessControl();
+        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            FileSystemRights.Read, AccessControlType.Allow));
+        file.SetAccessControl(acl);
+        Assert.Throws<InvalidDataException>(store.Open);
+        Assert.Throws<InvalidDataException>(store.PrepareRecovery);
+    }
+
+    [Fact]
+    public void Vault_BindsAnEnvelopeToItsExactEnrollment()
+    {
+        var host = new CompanionIdentityStore(_root, _id, _vault).Provision(Token);
+        var seed = RandomNumberGenerator.GetBytes(32);
+        var pin = new CompanionKey(seed).Fingerprint;
+        var account = CompanionKeyVault.Account(host, Guid.NewGuid(), pin);
+        var wrong = CompanionKeyVault.Account(host, Guid.NewGuid(), pin);
+        var envelope = _vault.Store(account, seed);
+        Assert.Empty(envelope);
+        Assert.Equal(pin, CompanionKeyVault.Open(_vault, account, envelope, pin).Fingerprint);
+        Assert.Throws<InvalidDataException>(() => _vault.Load(wrong, envelope));
     }
 
     [Fact]
@@ -273,7 +293,7 @@ public sealed class CompanionIdentityTests : IDisposable
         Assert.DoesNotContain(canary, error.ToString());
     }
 
-    private async Task<PairingRequest> RequestAsync(Task<PairingRequest> pending, Task pairing, Task accepting)
+    private async Task<HostCompanionClaim> RequestAsync(Task<HostCompanionClaim> pending, Task pairing, Task accepting)
     {
         await Task.WhenAny(pending, pairing, accepting).WaitAsync(Token);
         if (!pending.IsCompletedSuccessfully)
@@ -284,7 +304,7 @@ public sealed class CompanionIdentityTests : IDisposable
         return await pending.WaitAsync(Token);
     }
 
-    private sealed class Vault : ICompanionKeyVault
+    internal sealed class Vault : ICompanionKeyVault
     {
         internal Dictionary<string, byte[]> Values { get; } = new();
         internal int Writes { get; private set; }
@@ -313,5 +333,13 @@ public sealed class CompanionIdentityTests : IDisposable
     {
         _timeout.Dispose();
         Directory.Delete(_root, recursive: true);
+    }
+}
+
+internal sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows()) Skip = "Requires Windows DPAPI and ACLs.";
     }
 }

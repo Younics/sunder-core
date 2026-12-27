@@ -2,11 +2,9 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using Sunder.Companions;
+using Sunder.Host.Contracts;
 
 namespace Sunder.Host.Supervisor;
-
-internal sealed record PairingRequest(
-    Guid RequestId, Guid HostId, string HostFingerprint, string DeviceName, string DeviceFingerprint);
 
 // Created only after local opt-in. The owner methods have no remote wire opcodes.
 internal sealed class CompanionAccess : IAsyncDisposable
@@ -25,11 +23,15 @@ internal sealed class CompanionAccess : IAsyncDisposable
     private int _connecting;
     private bool _closed;
 
+    internal CompanionListener Listener { get; }
+    internal bool Closed { get { lock (_gate) return _closed; } }
+
     internal CompanionAccess(string hostRoot, Guid hostId, CompanionKey key, string route, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
         _key = key;
         _host = new(hostId, key.Fingerprint, route);
+        Listener = new(_host, _stopping.Token, AcceptAsync);
         _store = new PairedDeviceStore(hostRoot, _host);
         try { _devices = _store.Load(); }
         catch
@@ -51,7 +53,22 @@ internal sealed class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal (CompanionInvitation Invitation, Task<PairingRequest> Request) Invite()
+    internal HostCompanionStatus Describe(Guid instanceId, Guid revision)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_invitation is { } window && Expired(window)) EndInvitation();
+            // Claim() precedes durable staging. Never expose the provisional
+            // identity until the companion has echoed the enrollment ID.
+            var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
+            return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
+                _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt)).ToArray(),
+                _invitation?.Expires, pending);
+        }
+    }
+
+    internal (CompanionInvitation Invitation, Task<HostCompanionClaim> Request) Invite()
     {
         lock (_gate)
         {
@@ -83,7 +100,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal async Task<PairedDevice> ApproveAsync(PairingRequest request)
+    internal async Task<PairedDevice> ApproveAsync(HostCompanionClaim request)
     {
         try
         {
@@ -238,12 +255,12 @@ internal sealed class CompanionAccess : IAsyncDisposable
                 EndInvitation();
                 throw Denied();
             }
-            if (!CompanionPairing.ValidName(name) || _devices.Any(d => d.Fingerprint == fingerprint))
+            if (!CompanionPairing.ValidName(name) || fingerprint == _host.Fingerprint || _devices.Any(d => d.Fingerprint == fingerprint))
             {
                 EndInvitation();
                 throw Denied();
             }
-            window.Pending = new PairingRequest(Guid.NewGuid(), _host.Id, _host.Fingerprint, name, fingerprint);
+            window.Pending = new HostCompanionClaim(Guid.NewGuid(), _host.Id, _host.Fingerprint, name, fingerprint);
             return window;
         }
     }
@@ -251,13 +268,16 @@ internal sealed class CompanionAccess : IAsyncDisposable
     private Window CurrentWindow()
     {
         if (_closed || _invitation is null) throw Denied();
-        if (_clock.GetElapsedTime(_invitation.Started) >= Lifetime || _clock.GetUtcNow() >= _invitation.Expires)
+        if (Expired(_invitation))
         {
             EndInvitation();
             throw Denied();
         }
         return _invitation;
     }
+
+    private bool Expired(Window window)
+        => _clock.GetElapsedTime(window.Started) >= Lifetime || _clock.GetUtcNow() >= window.Expires;
 
     private void EndInvitation()
     {
@@ -273,10 +293,10 @@ internal sealed class CompanionAccess : IAsyncDisposable
         internal readonly byte[] Digest = digest;
         internal readonly long Started = clock.GetTimestamp();
         internal readonly DateTimeOffset Expires = clock.GetUtcNow() + Lifetime;
-        internal readonly TaskCompletionSource<PairingRequest> Request = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<HostCompanionClaim> Request = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<Guid> Approved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal ITimer? Timer;
-        internal PairingRequest? Pending;
+        internal HostCompanionClaim? Pending;
         internal int Attempts = 5;
     }
 

@@ -58,6 +58,7 @@ public sealed class CompanionAccessTests : IDisposable
         var pairing = CompanionPairing.PairAsync(wire.End, _phone, received, "Phone", (profile, _) =>
         {
             Assert.False(pending.IsCompleted);
+            Assert.Null(owner.Describe(Guid.NewGuid(), Guid.NewGuid()).Pending);
             staged = profile;
             return Task.CompletedTask;
         }, Token);
@@ -331,7 +332,7 @@ public sealed class CompanionAccessTests : IDisposable
         }
     }
 
-    private sealed class TestClock : TimeProvider
+    internal sealed class TestClock : TimeProvider
     {
         private long _ticks;
         public override long GetTimestamp() => _ticks;

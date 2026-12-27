@@ -1,5 +1,114 @@
 # sunder-public-api-v2
 assembly Sunder.Host.Contracts, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null
+type public static class Sunder.Host.Contracts.HostCompanionActions
+  field public const System.String Approve = "approve"
+  field public const System.String Cancel = "cancel"
+  field public const System.String Close = "close"
+  field public const System.String Invite = "invite"
+  field public const System.String Open = "open"
+  field public const System.String PrepareRecovery = "prepare-recovery"
+  field public const System.String Provision = "provision"
+  field public const System.String Recover = "recover"
+  field public const System.String Revoke = "revoke"
+type public sealed class Sunder.Host.Contracts.HostCompanionClaim : System.IEquatable<Sunder.Host.Contracts.HostCompanionClaim>
+  method public .ctor(System.Guid RequestId, System.Guid HostId, System.String HostFingerprint, System.String DeviceName, System.String DeviceFingerprint)
+  property System.Guid HostId { public get; public init; }
+  property System.Guid RequestId { public get; public init; }
+  property System.String DeviceFingerprint { public get; public init; }
+  property System.String DeviceName { public get; public init; }
+  property System.String HostFingerprint { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionClaim <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RequestId, out System.Guid HostId, out System.String HostFingerprint, out System.String DeviceName, out System.String DeviceFingerprint)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionClaim? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionClaim? left, Sunder.Host.Contracts.HostCompanionClaim? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionClaim? left, Sunder.Host.Contracts.HostCompanionClaim? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionCommand : System.IEquatable<Sunder.Host.Contracts.HostCompanionCommand>
+  method public .ctor(System.Guid HostId, System.Guid ExpectedOwnerRevision, System.String Action, Sunder.Host.Contracts.HostCompanionClaim? Approval = null, System.Guid? DeviceId = null, System.Guid? RecoveryChallengeId = null)
+  property Sunder.Host.Contracts.HostCompanionClaim? Approval { public get; public init; }
+  property System.Guid ExpectedOwnerRevision { public get; public init; }
+  property System.Guid HostId { public get; public init; }
+  property System.Guid? DeviceId { public get; public init; }
+  property System.Guid? RecoveryChallengeId { public get; public init; }
+  property System.String Action { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionCommand <Clone>$()
+  method public System.Void Deconstruct(out System.Guid HostId, out System.Guid ExpectedOwnerRevision, out System.String Action, out Sunder.Host.Contracts.HostCompanionClaim? Approval, out System.Guid? DeviceId, out System.Guid? RecoveryChallengeId)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionCommand? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionCommand? left, Sunder.Host.Contracts.HostCompanionCommand? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionCommand? left, Sunder.Host.Contracts.HostCompanionCommand? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionDevice : System.IEquatable<Sunder.Host.Contracts.HostCompanionDevice>
+  method public .ctor(System.Guid DeviceId, System.String Name, System.String Fingerprint, System.DateTimeOffset PairedAt)
+  property System.DateTimeOffset PairedAt { public get; public init; }
+  property System.Guid DeviceId { public get; public init; }
+  property System.String Fingerprint { public get; public init; }
+  property System.String Name { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionDevice <Clone>$()
+  method public System.Void Deconstruct(out System.Guid DeviceId, out System.String Name, out System.String Fingerprint, out System.DateTimeOffset PairedAt)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionDevice? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionDevice? left, Sunder.Host.Contracts.HostCompanionDevice? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionDevice? left, Sunder.Host.Contracts.HostCompanionDevice? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionIdentity : System.IEquatable<Sunder.Host.Contracts.HostCompanionIdentity>
+  method public .ctor(System.String Fingerprint, System.String Route)
+  property System.String Fingerprint { public get; public init; }
+  property System.String Route { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionIdentity <Clone>$()
+  method public System.Void Deconstruct(out System.String Fingerprint, out System.String Route)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionIdentity? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionIdentity? left, Sunder.Host.Contracts.HostCompanionIdentity? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionIdentity? left, Sunder.Host.Contracts.HostCompanionIdentity? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionRecovery : System.IEquatable<Sunder.Host.Contracts.HostCompanionRecovery>
+  method public .ctor(System.Guid ChallengeId, System.DateTimeOffset ExpiresAt)
+  property System.DateTimeOffset ExpiresAt { public get; public init; }
+  property System.Guid ChallengeId { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionRecovery <Clone>$()
+  method public System.Void Deconstruct(out System.Guid ChallengeId, out System.DateTimeOffset ExpiresAt)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionRecovery? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionRecovery? left, Sunder.Host.Contracts.HostCompanionRecovery? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionRecovery? left, Sunder.Host.Contracts.HostCompanionRecovery? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionReply : System.IEquatable<Sunder.Host.Contracts.HostCompanionReply>
+  method public .ctor(Sunder.Host.Contracts.HostCompanionStatus Status, System.String? InvitationLink, Sunder.Host.Contracts.HostCompanionRecovery? Recovery = null)
+  property Sunder.Host.Contracts.HostCompanionRecovery? Recovery { public get; public init; }
+  property Sunder.Host.Contracts.HostCompanionStatus Status { public get; public init; }
+  property System.String? InvitationLink { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionReply <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Host.Contracts.HostCompanionStatus Status, out System.String? InvitationLink, out Sunder.Host.Contracts.HostCompanionRecovery? Recovery)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionReply? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionReply? left, Sunder.Host.Contracts.HostCompanionReply? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionReply? left, Sunder.Host.Contracts.HostCompanionReply? right)
+type public sealed class Sunder.Host.Contracts.HostCompanionStatus : System.IEquatable<Sunder.Host.Contracts.HostCompanionStatus>
+  method public .ctor(System.Guid HostId, System.Guid SupervisorInstanceId, System.Guid OwnerRevision, Sunder.Host.Contracts.HostCompanionIdentity? Identity, System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices, System.DateTimeOffset? InvitationExpiresAt, Sunder.Host.Contracts.HostCompanionClaim? Pending)
+  property Sunder.Host.Contracts.HostCompanionClaim? Pending { public get; public init; }
+  property Sunder.Host.Contracts.HostCompanionIdentity? Identity { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices { public get; public init; }
+  property System.Guid HostId { public get; public init; }
+  property System.Guid OwnerRevision { public get; public init; }
+  property System.Guid SupervisorInstanceId { public get; public init; }
+  property System.DateTimeOffset? InvitationExpiresAt { public get; public init; }
+  method public Sunder.Host.Contracts.HostCompanionStatus <Clone>$()
+  method public System.Void Deconstruct(out System.Guid HostId, out System.Guid SupervisorInstanceId, out System.Guid OwnerRevision, out Sunder.Host.Contracts.HostCompanionIdentity? Identity, out System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices, out System.DateTimeOffset? InvitationExpiresAt, out Sunder.Host.Contracts.HostCompanionClaim? Pending)
+  method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionStatus? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionStatus? left, Sunder.Host.Contracts.HostCompanionStatus? right)
+  method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionStatus? left, Sunder.Host.Contracts.HostCompanionStatus? right)
 type public static class Sunder.Host.Contracts.HostDeploymentIdentity
   field public const System.String Sha256Prefix = "host-payload-v1:sha256:"
   method public static System.Boolean IsValid(System.String? value)
@@ -109,6 +218,7 @@ type public static class Sunder.Host.Contracts.HostProtocol
   field public const System.Int32 MinimumSupportedRevision = 1
 type public static class Sunder.Host.Contracts.HostProtocolFeatures
   field public const System.String AppManagedQuitV1 = "app-managed-quit.v1"
+  field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String DurableOperationsV1 = "durable-operations.v1"
   field public const System.String PermissionChecksV1 = "permission-checks.v1"
   field public const System.String RuntimeGatewayV1 = "runtime-gateway.v1"
