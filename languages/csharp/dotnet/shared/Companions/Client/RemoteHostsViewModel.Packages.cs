@@ -1,0 +1,121 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Companions;
+using Sunder.Runtime.Contracts;
+using static Sunder.Runtime.Contracts.RuntimeCompanionPackagePage;
+
+namespace Sunder.App.ViewModels;
+
+internal sealed partial class RemoteHostsViewModel
+{
+    public sealed class PackageRow(RuntimeCompanionPackage package)
+    {
+        public string Name => string.IsNullOrWhiteSpace(package.DisplayName) ? package.PackageId : package.DisplayName;
+        public string Details => Name == package.PackageId ? package.Version : $"{package.PackageId} · {package.Version}";
+        public string Status => package.Readiness switch
+        {
+            PackageReadinessState.Ready => "Ready",
+            PackageReadinessState.NeedsConfiguration => "Needs configuration",
+            PackageReadinessState.Degraded => "Limited functionality",
+            PackageReadinessState.Failed => "Failed to start",
+            _ => "Checking readiness…",
+        };
+    }
+
+    public sealed class PackagePage(RuntimeCompanionPackagePage page)
+    {
+        public IReadOnlyList<PackageRow> Rows { get; } = page.Packages.Select(p => new PackageRow(p)).ToArray();
+        public bool HasPrevious => page.Page > 0;
+        public bool HasNext => page.Page < (page.TotalPackages - 1) / PageSize;
+        public bool MultiplePages => page.TotalPackages > PageSize;
+        public string Range => page.TotalPackages == 0 ? "No enabled packages to show."
+            : $"{page.Page * PageSize + 1}–{page.Page * PageSize + Rows.Count} of {page.TotalPackages}";
+        public string Activity => page.BootstrapState switch
+        {
+            RuntimeBootstrapState.Starting => "The Host is starting…",
+            RuntimeBootstrapState.Failed => "The Host couldn’t start its packages.",
+            RuntimeBootstrapState.ShuttingDown => "The Host is shutting down…",
+            _ when page.PackageOperationActive => "The Host is updating packages…",
+            _ => "",
+        };
+    }
+
+    [ObservableProperty] private PackagePage? _catalog;
+    [ObservableProperty] private bool _showingPackages;
+    [ObservableProperty] private bool _changingPage;
+
+    [RelayCommand]
+    internal void ShowPackages() => ShowingPackages = Connected;
+
+    [RelayCommand]
+    internal void ShowViews() => ShowingPackages = false;
+
+    [RelayCommand]
+    internal Task PreviousPageAsync(PackagePage? page)
+        => page is { HasPrevious: true } ? ChangePageAsync(page, -1) : Task.CompletedTask;
+
+    [RelayCommand]
+    internal Task NextPageAsync(PackagePage? page)
+        => page is { HasNext: true } ? ChangePageAsync(page, 1) : Task.CompletedTask;
+
+    private async Task ChangePageAsync(PackagePage shown, int direction)
+    {
+        if (!ShowingPackages || ChangingPage || Catalog != shown
+            || _selection is not { Connection: { } connection, Packages: { } current, PageStop: { } stop } attempt) return;
+        ChangingPage = true;
+        try
+        {
+            // Drain the old long poll before using its call slot for the next
+            // range. An edit and the navigation observer can remain in flight.
+            await stop.CancelAsync();
+            await attempt.PageObservation;
+            if (_selection != attempt) return;
+            var page = current.Page + direction;
+            var result = await connection.ReadPackagesAsync(current.RuntimeInstanceId, page, attempt.Stop.Token);
+            if (_selection != attempt) return;
+            ApplyPackages(attempt, result, page);
+            attempt.PageObservation = ObservePackagesAsync(attempt, connection);
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_selection == attempt) await LeaveAsync(Reason(error));
+        }
+        finally { if (_selection == attempt) ChangingPage = false; }
+    }
+
+    private async Task ObservePackagesAsync(Selection attempt, IRemoteSession connection)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token);
+        attempt.PageStop = stop;
+        try
+        {
+            while (_selection == attempt && !stop.IsCancellationRequested)
+            {
+                var current = attempt.Packages!;
+                var result = await connection.WaitPackagesAsync(current, stop.Token);
+                if (_selection == attempt && !stop.IsCancellationRequested) ApplyPackages(attempt, result, current.Page);
+            }
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_selection == attempt && !stop.IsCancellationRequested) await LeaveAsync(Reason(error));
+        }
+        finally { attempt.PageStop = null; }
+    }
+
+    private void ApplyPackages(Selection attempt, RuntimeCompanionPackagePage result, int requested)
+    {
+        var prior = attempt.Packages;
+        if (result.RuntimeInstanceId != attempt.Current!.RuntimeInstanceId || !CompanionPackageRules.ValidPage(result, requested)
+            || prior is not null && (result.SequenceId < prior.SequenceId || result.SessionGeneration < prior.SessionGeneration))
+            throw new InvalidDataException();
+        attempt.Packages = result;
+        // Heartbeats and unrelated events can advance the cursor without
+        // changing anything visible. Preserve item identity and keyboard focus.
+        if (prior is not null && prior.Page == result.Page && prior.TotalPackages == result.TotalPackages
+            && prior.BootstrapState == result.BootstrapState && prior.PackageOperationActive == result.PackageOperationActive
+            && prior.SessionGeneration == result.SessionGeneration && prior.Packages.SequenceEqual(result.Packages)) return;
+        Catalog = new(result);
+    }
+}

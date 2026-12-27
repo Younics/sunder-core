@@ -38,7 +38,7 @@ public sealed partial class CompanionAccessTests
         await WithApplicationAsync(worker, async (client, revoke) =>
         {
             using var one = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            var first = client.WaitNavigationAsync(worker.Snapshot, one.Token);
+            var first = client.WaitPackagesAsync(worker.Packages, one.Token);
             var others = Enumerable.Range(1, CompanionMessage.MaxCalls - 1)
                 .Select(_ => client.WaitNavigationAsync(worker.Snapshot, Token)).ToArray();
             await atCapacity.Task.WaitAsync(Token);
@@ -122,6 +122,54 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_PackageWaitProjectsFreshPagesAndRejectsUnrelatedOrMalformedResults()
+    {
+        var worker = new Worker();
+        var page = worker.Packages;
+        var reads = 0;
+        worker.Handle = (request, _) =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.RequestUri!.AbsolutePath == "/api/v1/runtime-events/stream")
+            {
+                Assert.Equal("?after=7", request.RequestUri.Query);
+                var unrelated = new RuntimeEventDescriptor(page.RuntimeInstanceId, 8, DateTimeOffset.UtcNow,
+                    RuntimeEventKind.ShellNavigationChanged, 1, RuntimeOperationPhase.Idle, RuntimeBootstrapState.Ready,
+                    ["private-package"], Message: "private-diagnostic");
+                var activity = unrelated with { SequenceId = 9, Kind = RuntimeEventKind.OperationPhaseChanged };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"data: {JsonSerializer.Serialize(unrelated)}\n\ndata: {JsonSerializer.Serialize(activity)}\n\n"),
+                });
+            }
+            Assert.Equal("/api/v1/packages/companion/1", request.RequestUri.PathAndQuery);
+            Interlocked.Increment(ref reads);
+            return Task.FromResult(Json(page));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var wrong = await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadPackagesAsync(Guid.NewGuid(), 1, Token));
+            Assert.Equal(CompanionMessage.Stale, wrong.Code);
+            Assert.Equal(0, reads);
+            var initial = await client.ReadPackagesAsync(page.RuntimeInstanceId, 1, Token);
+            Assert.Equal(1, initial.Page);
+            Assert.Equal(Assert.Single(page.Packages), Assert.Single(initial.Packages));
+            page = new(page.RuntimeInstanceId, 2, 9, RuntimeBootstrapState.Ready, true, 0, 0, []);
+            var changed = await client.WaitPackagesAsync(initial, Token);
+            Assert.True(changed.PackageOperationActive);
+            Assert.Equal(9, changed.SequenceId);
+            Assert.Empty(changed.Packages);
+            Assert.Equal(0, changed.Page);
+            page = worker.Packages with { TotalPackages = 12 };
+            var invalid = await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadPackagesAsync(page.RuntimeInstanceId, 1, Token));
+            Assert.Equal(CompanionMessage.Unavailable, invalid.Code);
+            Assert.Equal(3, reads);
+        });
+    }
+
+    [Fact]
     public async Task Application_RequiresNegotiationAndSuppressesLocalProblemDetails()
     {
         var worker = new Worker();
@@ -131,7 +179,7 @@ public sealed partial class CompanionAccessTests
             var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
             Assert.Equal(CompanionMessage.Unsupported, error.Code);
         });
-        worker.Negotiate = null;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(packages: false));
         worker.Handle = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
             ? Json(worker.Snapshot)
             : new HttpResponseMessage(HttpStatusCode.Conflict)
@@ -141,6 +189,9 @@ public sealed partial class CompanionAccessTests
             });
         await WithApplicationAsync(worker, async (client, _) =>
         {
+            var unsupported = await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadPackagesAsync(worker.Snapshot.RuntimeInstanceId, 0, Token));
+            Assert.Equal(CompanionMessage.Unsupported, unsupported.Code);
             var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
             Assert.Equal(CompanionMessage.Conflict, error.Code);
             foreach (var secret in new[] { "private diagnostic", "private-credential", "/private/home" })
@@ -186,6 +237,8 @@ public sealed partial class CompanionAccessTests
             [CompanionMessage.UpdateNavigation, 0,0,0,1, 0,0,128,1], // > 32 KiB
             [CompanionMessage.UpdateNavigation, 0,0,0,1, 0,0,0,2, 0], // incomplete first frame
             [CompanionMessage.ReadNavigation, 0,0,0,0, 0,0,0,0],
+            [CompanionMessage.ReadPackages, 0,0,0,1, 0,0,0,0],
+            [CompanionMessage.WaitPackages, 0,0,0,1, 0,0,0,4, 0,0,0,1],
             [CompanionMessage.Cancel, 0,0,0,1, 0,0,0,1, 0],
             "POST /api/host/v1/shutdown"u8.ToArray(),
         })
@@ -228,14 +281,18 @@ public sealed partial class CompanionAccessTests
             new(RuntimeIpcEndpoint.LogicalRuntimeUrl, "private-credential"),
             new(RuntimeIpcTransportKind.NamedPipe, "test-worker"), 1);
         internal RuntimeShellNavigationSnapshot Snapshot { get; } = new(Guid.NewGuid(), 7, 0, null, new());
+        internal RuntimeCompanionPackagePage Packages => new(Snapshot.RuntimeInstanceId, 1, 7, RuntimeBootstrapState.Ready,
+            false, 1, RuntimeCompanionPackagePage.PageSize + 1,
+            [new("studio.last", "Last", "1.0.0", new string('c', 64), PackageReadinessState.Ready, true)]);
         internal RuntimeShellNavigationUpdate Update => new(Snapshot.RuntimeInstanceId, 0, Guid.NewGuid(), new());
         internal int Handshakes;
         internal Func<CancellationToken, Task<HttpResponseMessage>>? Negotiate;
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
-        internal HttpResponseMessage Handshake(bool supported = true)
+        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
+                    packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));
         public RuntimeWorkerConnection GetWorkerConnection() => Volatile.Read(ref _connection);
         internal void ChangeEpoch() => Volatile.Write(ref _connection, _connection with { WorkerEpoch = 2 });

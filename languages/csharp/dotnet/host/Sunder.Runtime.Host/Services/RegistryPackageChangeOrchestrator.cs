@@ -616,6 +616,9 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             });
         }
 
+        // Keep acquisition, staging, commit and cleanup in one observed
+        // operation without holding the mutation gate over network I/O.
+        using var activity = events?.BeginPackageOperation();
         ContentUploadDescriptor[] uploads = [];
         var uploadMetadataById = new Dictionary<string, RegistryPackageUploadMetadata>(StringComparer.Ordinal);
         string? stageId = null;

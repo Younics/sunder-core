@@ -12,6 +12,12 @@ internal static class PackageSessionEndpoints
             "snapshot",
             (RuntimeSnapshotService snapshots) => Results.Ok(snapshots.GetSnapshot()));
 
+        group.MapGet("companion/{page:int}", (int page, HttpResponse response, RuntimeSnapshotService snapshots) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(snapshots.GetCompanionPackages(page));
+        });
+
         group.MapGet(
             "stages/{stageId}",
             (string stageId, RuntimeSnapshotService snapshots) => Results.Ok(

@@ -81,26 +81,59 @@
           </StackPanel>
         </Border>
         <StackPanel Spacing="12" IsVisible="{Binding Connected}">
-          <TextBlock Classes="section-label" Text="Shared selection" />
-          <TextBlock Text="No views selected on this Host." IsVisible="{Binding NoViews}" TextWrapping="Wrap" />
-          <ItemsControl ItemsSource="{Binding Views}" IsEnabled="{Binding !Editing}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:RemoteHostsViewModel+ViewRow">
-                <Border Classes="detail-row" Margin="0,0,0,8">
-                  <StackPanel Spacing="5">
-                    <TextBlock Classes="section-label" Text="{Binding Panel}" />
-                    <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
-                    <TextBlock Classes="caption" Text="{Binding Package}" TextWrapping="Wrap" />
-                    <TextBlock Foreground="{DynamicResource Sunder.Brush.Accent}" Text="Primary view" IsVisible="{Binding Primary}" />
-                    <Button Classes="secondary-action compact-action" Content="Make primary" IsVisible="{Binding !Primary}"
-                            Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).FocusCommand}"
-                            CommandParameter="{Binding}" />
-                  </StackPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <TextBlock Classes="caption" TextWrapping="Wrap" Text="Changing the primary view updates all connected devices. This preview shares selections only. Package interfaces aren’t available here yet." />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+            <Button Classes.primary-action="{Binding !ShowingPackages}" Classes.secondary-action="{Binding ShowingPackages}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Views" Command="{Binding ShowViewsCommand}" />
+            <Button Grid.Column="1" Classes.primary-action="{Binding ShowingPackages}" Classes.secondary-action="{Binding !ShowingPackages}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Packages" Command="{Binding ShowPackagesCommand}" />
+          </Grid>
+          <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}" Text="{Binding Catalog.Activity}"
+                     IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <StackPanel Spacing="12" IsVisible="{Binding !ShowingPackages}">
+            <TextBlock Classes="section-label" Text="Shared selection" />
+            <TextBlock Text="No views selected on this Host." IsVisible="{Binding NoViews}" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Views}" IsEnabled="{Binding !Editing}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RemoteHostsViewModel+ViewRow">
+                  <Border Classes="detail-row" Margin="0,0,0,8">
+                    <StackPanel Spacing="5">
+                      <TextBlock Classes="section-label" Text="{Binding Panel}" />
+                      <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
+                      <TextBlock Classes="caption" Text="{Binding Package}" TextWrapping="Wrap" />
+                      <TextBlock Foreground="{DynamicResource Sunder.Brush.Accent}" Text="Primary view" IsVisible="{Binding Primary}" />
+                      <Button Classes="secondary-action compact-action" Content="Make primary" IsVisible="{Binding !Primary}"
+                              Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).FocusCommand}"
+                              CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="Changing the primary view updates all connected devices. Package interfaces aren’t available here yet." />
+          </StackPanel>
+          <StackPanel Spacing="10" IsVisible="{Binding ShowingPackages}">
+            <TextBlock Classes="section-label" Text="Enabled packages on this Host" TextWrapping="Wrap" />
+            <TextBlock Classes="caption" Text="{Binding Catalog.Range}" TextWrapping="Wrap" />
+            <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding Catalog.MultiplePages}" IsEnabled="{Binding !ChangingPage}">
+              <Button Classes="secondary-action compact-action" Content="Previous" IsEnabled="{Binding Catalog.HasPrevious}"
+                      Command="{Binding PreviousPageCommand}" CommandParameter="{Binding Catalog}" />
+              <Button Classes="secondary-action compact-action" Content="Next" IsEnabled="{Binding Catalog.HasNext}"
+                      Command="{Binding NextPageCommand}" CommandParameter="{Binding Catalog}" />
+            </WrapPanel>
+            <ItemsControl ItemsSource="{Binding Catalog.Rows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RemoteHostsViewModel+PackageRow">
+                  <Border Classes="detail-row" Margin="0,0,0,8">
+                    <StackPanel Spacing="4">
+                      <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
+                      <TextBlock Classes="caption" Text="{Binding Details}" TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

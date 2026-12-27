@@ -13,6 +13,8 @@ internal sealed class RuntimeEventStreamService
     private readonly TimeProvider _timeProvider;
     private long _sessionGeneration;
     private RuntimeOperationPhase _operationPhase;
+    private RuntimeOperationPhase _reloadPhase;
+    private int _packageOperations;
     private RuntimeBootstrapState _bootstrapState = RuntimeBootstrapState.Starting;
     private IReadOnlyList<string> _activePackageIds = [];
     private bool _completed;
@@ -85,15 +87,49 @@ internal sealed class RuntimeEventStreamService
     {
         lock (_stateGate)
         {
-            _operationPhase = phase;
-            _feed.Publish(sequenceId => CreateEvent(
-                sequenceId,
-                RuntimeEventKind.OperationPhaseChanged,
-                _sessionGeneration,
-                phase,
-                _bootstrapState,
-                NormalizePackageIds(packageIds ?? [])));
+            if (_operationPhase == RuntimeOperationPhase.ShuttingDown) return;
+            if (phase != RuntimeOperationPhase.ShuttingDown)
+            {
+                _reloadPhase = phase;
+                if (_packageOperations != 0) return;
+            }
+            SetPhaseUnderLock(phase, packageIds ?? []);
         }
+    }
+
+    // Registry preparation can overlap another transfer, the mutation gate and
+    // development reloads. Keep the outer activity visible until all work ends.
+    internal IDisposable BeginPackageOperation()
+    {
+        lock (_stateGate)
+        {
+            if (++_packageOperations == 1 && _operationPhase != RuntimeOperationPhase.ShuttingDown)
+                SetPhaseUnderLock(RuntimeOperationPhase.PackageOperation, []);
+        }
+        return new PackageOperation(this);
+    }
+
+    private sealed class PackageOperation(RuntimeEventStreamService events) : IDisposable
+    {
+        private RuntimeEventStreamService? _events = events;
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _events, null);
+            if (owner is null) return;
+            lock (owner._stateGate)
+            {
+                if (--owner._packageOperations == 0 && owner._operationPhase != RuntimeOperationPhase.ShuttingDown)
+                    owner.SetPhaseUnderLock(owner._reloadPhase, []);
+            }
+        }
+    }
+
+    private void SetPhaseUnderLock(RuntimeOperationPhase phase, IReadOnlyList<string> packageIds)
+    {
+        _operationPhase = phase;
+        _feed.Publish(sequenceId => CreateEvent(sequenceId, RuntimeEventKind.OperationPhaseChanged,
+            _sessionGeneration, phase, _bootstrapState, NormalizePackageIds(packageIds)));
     }
 
     public void PublishDevReloadResult(bool success, IReadOnlyList<string> packageIds, string? message)
@@ -240,6 +276,15 @@ internal sealed class RuntimeEventStreamService
         lock (_stateGate)
         {
             return capture(_feed.CurrentSequenceId);
+        }
+    }
+
+    internal T Capture<T>(Func<long, RuntimeOperationPhase, T> capture)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        lock (_stateGate)
+        {
+            return capture(_feed.CurrentSequenceId, _operationPhase);
         }
     }
 

@@ -1846,9 +1846,13 @@ public sealed partial class RegistryRuntimeArchitectureTests
                  currentVersion: null,
                  version: "1.0.0-beta.1",
                  runtimeIdentifiers: SunderPackageFormat.SupportedRuntimeIdentifiers);
-            var handler = new DelegateHandler(request => request.Method == HttpMethod.Get
-                ? artifact.CreateResponse(request.RequestUri!)
-                : PlanResponse(artifact.PlanItem));
+            var handler = new DelegateHandler(request =>
+            {
+                if (request.Method != HttpMethod.Get) return PlanResponse(artifact.PlanItem);
+                var events = provider!.GetRequiredService<RuntimeEventStreamService>();
+                Assert.Equal(RuntimeOperationPhase.PackageOperation, events.GetSnapshot().OperationPhase);
+                return artifact.CreateResponse(request.RequestUri!);
+            });
             var services = new ServiceCollection();
             services.AddRuntimeHostServices(paths, new RuntimeBearerTokenValidator("test-runtime-token"));
             services.UseTestExecutionRuntimeLaunchResolver();
@@ -1865,6 +1869,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 CancellationToken.None);
 
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
+            Assert.Equal(RuntimeOperationPhase.Idle, provider.GetRequiredService<RuntimeEventStreamService>().GetSnapshot().OperationPhase);
             var installed = Assert.Single(await new InstalledPackageStore(paths).ListAsync());
             Assert.Equal(InstalledPackageVersionPolicy.FollowTag, installed.Provenance?.VersionPolicy);
             Assert.Equal("beta", installed.Provenance?.RequestedTag);

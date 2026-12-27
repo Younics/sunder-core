@@ -1405,6 +1405,44 @@ type public enum Sunder.Runtime.Contracts.RuntimeBootstrapState : System.Int32, 
   field public const Sunder.Runtime.Contracts.RuntimeBootstrapState ShuttingDown = 3
   field public const Sunder.Runtime.Contracts.RuntimeBootstrapState Starting = 0
   field public System.Int32 value__
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionPackage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionPackage>
+  method public .ctor(System.String PackageId, System.String DisplayName, System.String Version, System.String SourceContentIdentity, Sunder.Runtime.Contracts.PackageReadinessState Readiness, System.Boolean HasApp)
+  property System.Boolean HasApp { public get; public init; }
+  property Sunder.Runtime.Contracts.PackageReadinessState Readiness { public get; public init; }
+  property System.String DisplayName { public get; public init; }
+  property System.String PackageId { public get; public init; }
+  property System.String SourceContentIdentity { public get; public init; }
+  property System.String Version { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionPackage <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String DisplayName, out System.String Version, out System.String SourceContentIdentity, out Sunder.Runtime.Contracts.PackageReadinessState Readiness, out System.Boolean HasApp)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionPackage? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionPackage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackage? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionPackage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackage? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionPackagePage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionPackagePage>
+  method public .ctor(System.Guid RuntimeInstanceId, System.Int64 SessionGeneration, System.Int64 SequenceId, Sunder.Runtime.Contracts.RuntimeBootstrapState BootstrapState, System.Boolean PackageOperationActive, System.Int32 Page, System.Int32 TotalPackages, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionPackage> Packages)
+  field public const System.Int32 MaxIdLength = 256
+  field public const System.Int32 MaxNameLength = 128
+  field public const System.Int32 MaxVersionLength = 128
+  field public const System.Int32 PageSize = 8
+  property System.Boolean PackageOperationActive { public get; public init; }
+  property System.Int32 Page { public get; public init; }
+  property System.Int32 TotalPackages { public get; public init; }
+  property System.Int64 SequenceId { public get; public init; }
+  property System.Int64 SessionGeneration { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeBootstrapState BootstrapState { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionPackage> Packages { public get; }
+  property System.Guid RuntimeInstanceId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionPackagePage <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RuntimeInstanceId, out System.Int64 SessionGeneration, out System.Int64 SequenceId, out Sunder.Runtime.Contracts.RuntimeBootstrapState BootstrapState, out System.Boolean PackageOperationActive, out System.Int32 Page, out System.Int32 TotalPackages, out System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionPackage> Packages)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeDevPackageImportsPrepared : System.IEquatable<Sunder.Runtime.Contracts.RuntimeDevPackageImportsPrepared>
   method public .ctor(System.String PackageId, System.String Version, System.String ManifestSha256, System.Int32 PackageArtifacts, System.Int32 PlatformCatalogs)
   property System.Int32 PackageArtifacts { public get; public init; }
@@ -2490,6 +2528,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AppWebRpcV1 = "app-web-rpc.v1"
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
+  field public const System.String CompanionPackagesV1 = "companion-packages.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
   field public const System.String DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1"
   field public const System.String DevPackageOwnerReleasePreflightV1 = "dev-package-owner-release-preflight.v1"

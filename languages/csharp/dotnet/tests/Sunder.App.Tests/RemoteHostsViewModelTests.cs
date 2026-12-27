@@ -207,6 +207,86 @@ public sealed class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task PackagePagesFollowActivityAndDiscardOldRangesAfterRemovalAndReconnect()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            store.Saved.Add(store.First);
+            await using var model = new RemoteHostsViewModel(store);
+            await model.RefreshAsync();
+            var session = store.Next = new Session(store.First);
+            var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readingLast = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var change = new TaskCompletionSource<RuntimeCompanionPackagePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = new TaskCompletionSource<RuntimeCompanionPackagePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            const int size = RuntimeCompanionPackagePage.PageSize;
+            var instance = session.Snapshot.RuntimeInstanceId;
+            var rows = Enumerable.Range(0, size + 1).Select(i => new RuntimeCompanionPackage($"studio.{i}", $"Studio {i}",
+                "1.2.3", new string('a', 64), i == 0 ? PackageReadinessState.NeedsConfiguration : PackageReadinessState.Ready, true)).ToArray();
+            var reads = 0;
+            session.ReadPage = page =>
+            {
+                if (++reads == 3)
+                {
+                    readingLast.TrySetResult();
+                    return pending.Task;
+                }
+                return Task.FromResult(new RuntimeCompanionPackagePage(instance, 1, reads, RuntimeBootstrapState.Ready,
+                    true, page, rows.Length, rows.Skip(page * size).Take(size).ToArray()));
+            };
+            session.WaitPage = (after, token) =>
+            {
+                if (after.SequenceId == 2) return change.Task.WaitAsync(token);
+                if (after.SequenceId == 3)
+                {
+                    Assert.Equal(0, after.Page);
+                    return Task.FromResult(new RuntimeCompanionPackagePage(instance, 3, 4, RuntimeBootstrapState.Ready,
+                        false, 0, rows.Length, rows.Take(size).ToArray()));
+                }
+                if (after.SequenceId == 4) refreshed.TrySetResult();
+                return new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
+            };
+            var dialog = new RemoteHostsWindow(model);
+            dialog.Show();
+            try
+            {
+                await model.ConnectAsync(Assert.Single(model.Profiles));
+                model.ShowPackages();
+                var first = model.Catalog!;
+                Assert.True(first.HasNext);
+                Assert.False(first.HasPrevious);
+                Assert.NotEmpty(first.Activity);
+                Assert.Equal("Needs configuration", first.Rows[0].Status);
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, state: "packages");
+                await model.NextPageAsync(first);
+                Assert.True(model.Catalog!.HasPrevious);
+                Assert.Equal($"Studio {size}", Assert.Single(model.Catalog.Rows).Name);
+                // Remove the last package then restore it. Returning to the same
+                // page must never re-enable a button from the previous generation.
+                change.SetResult(new(instance, 2, 3, RuntimeBootstrapState.Ready, false, 0, size, rows.Take(size).ToArray()));
+                await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Empty(model.Catalog.Activity);
+                Assert.False(model.Catalog.HasPrevious);
+                await model.NextPageAsync(first);
+                Assert.Equal(2, reads);
+                var reading = model.NextPageAsync(model.Catalog);
+                await readingLast.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(3, reads);
+                await model.BackAsync();
+                Assert.Null(model.Catalog);
+                store.Next = new Session(store.First);
+                await model.ConnectAsync(Assert.Single(model.Profiles));
+                pending.SetResult(new(instance, 3, 5, RuntimeBootstrapState.Ready, true, 1, rows.Length, [rows[^1]]));
+                await reading;
+                Assert.True(model.Connected);
+                Assert.False(model.ShowingPackages);
+                Assert.Empty(model.Catalog!.Rows);
+                Assert.Empty(model.Catalog.Activity);
+            }
+            finally { dialog.Close(); }
+        });
+
+    [Fact]
     public Task ConcurrentSelectionWinsAgainstAnOlderReceiptAndAnUncertainEditIsReadOnce()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
@@ -281,6 +361,16 @@ public sealed class RemoteHostsViewModelTests
         internal TaskCompletionSource<RuntimeShellNavigationCommit> Receipt = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal RuntimeShellNavigationSnapshot Snapshot = new(host.Profile.Host.Id, 1, 1, Guid.NewGuid(),
             new(new("agent", "Workspace"), new("agent", "Conversation"), PrimaryViewId: "Conversation"));
+        internal Func<int, Task<RuntimeCompanionPackagePage>>? ReadPage;
+        internal Func<RuntimeCompanionPackagePage, CancellationToken, Task<RuntimeCompanionPackagePage>>? WaitPage;
+        public Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token)
+        {
+            Assert.Equal(Snapshot.RuntimeInstanceId, instance);
+            return ReadPage?.Invoke(page) ?? Task.FromResult(new RuntimeCompanionPackagePage(
+                instance, 1, 1, RuntimeBootstrapState.Ready, false, 0, 0, []));
+        }
+        public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
+            => WaitPage?.Invoke(after, token) ?? new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
         {
             Reads++;

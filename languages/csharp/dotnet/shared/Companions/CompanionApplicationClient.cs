@@ -62,6 +62,25 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
                 && result.Revision >= after.Revision && result.SequenceId >= after.SequenceId, token);
     }
 
+    internal Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token)
+        => PackagesAsync(instance, page, null, token);
+
+    internal Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
+        => PackagesAsync(after.RuntimeInstanceId, after.Page, after, token);
+
+    private Task<RuntimeCompanionPackagePage> PackagesAsync(Guid instance, int page,
+        RuntimeCompanionPackagePage? after, CancellationToken token)
+    {
+        if (instance == Guid.Empty || page < 0) throw InvalidMessage();
+        var body = new byte[after is null ? 20 : 28];
+        instance.TryWriteBytes(body, bigEndian: true, out _);
+        if (after is not null) BinaryPrimitives.WriteInt64BigEndian(body.AsSpan(16), after.SequenceId);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(^4), page);
+        return CallAsync(after is null ? ReadPackages : WaitPackages, body, CompanionJson.Strict.RuntimeCompanionPackagePage,
+            result => result.RuntimeInstanceId == instance && CompanionPackageRules.ValidPage(result, page)
+                && (after is null || result.SequenceId >= after.SequenceId && result.SessionGeneration >= after.SessionGeneration), token);
+    }
+
     private static bool ValidSnapshot(RuntimeShellNavigationSnapshot snapshot)
         => snapshot.RuntimeInstanceId != Guid.Empty && snapshot.SequenceId >= 0 && snapshot.Navigation is not null
             && (snapshot.Revision == 0 ? snapshot.LastMutationId is null
@@ -132,7 +151,7 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
                 var result = JsonSerializer.Deserialize(reply.Body, resultType);
                 return result is not null && validate(result) ? result : throw InvalidMessage();
             }
-            catch (Exception error) when (error is JsonException or InvalidDataException)
+            catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException)
             {
                 Close();
                 throw InvalidMessage();

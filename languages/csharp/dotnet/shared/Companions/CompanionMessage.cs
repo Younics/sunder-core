@@ -12,6 +12,8 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
     internal const byte ReadNavigation = 0x20;
     internal const byte UpdateNavigation = 0x21;
     internal const byte WaitNavigation = 0x22;
+    internal const byte ReadPackages = 0x23;
+    internal const byte WaitPackages = 0x24;
     internal const byte Cancel = 0x2f;
 
     internal const byte Ok = 0x40;
@@ -41,6 +43,8 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
             ReadNavigation or Cancel => size == 0,
             UpdateNavigation => size > 0,
             WaitNavigation => size == 24,
+            ReadPackages => size == 20, // Runtime instance + page
+            WaitPackages => size == 28, // Runtime instance + cursor + page
             _ => false,
         } : code == Ok ? size > 0 : code is >= Invalid and <= Cancelled && size == 0;
         if (!valid) throw InvalidMessage();
@@ -89,6 +93,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
 [JsonSerializable(typeof(RuntimeShellNavigationSnapshot))]
 [JsonSerializable(typeof(RuntimeShellNavigationUpdate))]
 [JsonSerializable(typeof(RuntimeShellNavigationCommit))]
+[JsonSerializable(typeof(RuntimeCompanionPackagePage))]
 internal sealed partial class CompanionJson : JsonSerializerContext
 {
     internal static readonly CompanionJson Strict = new(new JsonSerializerOptions

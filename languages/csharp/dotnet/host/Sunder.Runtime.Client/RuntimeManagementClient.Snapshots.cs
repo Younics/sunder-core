@@ -10,6 +10,11 @@ public sealed partial class RuntimeManagementClient
             RuntimeProtocolFeatures.AtomicPackageSnapshotV1,
             token);
 
+    public Task<RuntimeCompanionPackagePage> GetCompanionPackagesAsync(
+        int page, CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
+        => GetRequiredAsync<RuntimeCompanionPackagePage>(
+            $"packages/companion/{page}", RuntimeProtocolFeatures.CompanionPackagesV1, token, expectedConnection);
+
     public Task<RuntimePackageStageStatus> GetPackageStageStatusAsync(
         string stageId,
         CancellationToken token = default)

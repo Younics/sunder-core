@@ -17,6 +17,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         internal Guid? Enrollment;
         internal IRemoteSession? Connection;
         internal RuntimeShellNavigationSnapshot? Current;
+        internal RuntimeCompanionPackagePage? Packages;
+        internal CancellationTokenSource? PageStop;
+        internal Task PageObservation = Task.CompletedTask;
     }
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -266,11 +269,15 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             attempt.Enrollment = connection.Host.Profile.DeviceId;
             var initial = await connection.ReadAsync(token);
             if (_selection != attempt) return;
+            var packages = await connection.ReadPackagesAsync(initial.RuntimeInstanceId, 0, token);
+            if (_selection != attempt) return;
             Selected = new(connection.Host);
             Apply(attempt, initial);
+            ApplyPackages(attempt, packages, 0);
             Connecting = false;
             Connected = true;
             Changed();
+            attempt.PageObservation = ObservePackagesAsync(attempt, connection);
             _ = ObserveAsync(attempt, connection, token);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
@@ -301,7 +308,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     internal async Task FocusAsync(ViewRow view)
     {
         if (_selection is not { Current: { } current, Connection: { } connection } attempt
-            || Editing || !Views.Contains(view) || view.Primary) return;
+            || ShowingPackages || Editing || !Views.Contains(view) || view.Primary) return;
         Editing = true;
         Notice = "";
         var token = attempt.Stop.Token;
@@ -363,7 +370,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         RemoteRuntimeOfflineException => "Host authenticated. Start the Runtime on that computer, then reconnect.",
         CompanionRequestException { Code: CompanionMessage.Stale } => "The Runtime restarted. Reconnect to refresh the selection.",
-        CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share its shell selection.",
+        CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share views and installed packages.",
         _ when Connected => "Connection lost. Check remote access on the Host, then reconnect.",
         _ when Verifying => "Approval was interrupted. If the Host approved this device, connect using its saved entry.",
         _ => "Unable to connect. Check the Host, your key store and the network. For a new pairing, use a fresh link.",
@@ -400,6 +407,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         Pairing = Connecting = Connected = Editing = false;
         Forgetting = Selected = null;
         Views = [];
+        Catalog = null;
+        ShowingPackages = ChangingPage = false;
         Notice = message;
         Changed();
         if (previous is not null)

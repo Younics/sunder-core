@@ -132,7 +132,9 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     MaxStreamEventBytes = 64 * 1024,
                 });
             var handshake = await _transport.NegotiateAsync(token).ConfigureAwait(false);
-            if (!handshake.SupportedFeatures.Contains(RuntimeProtocolFeatures.ShellNavigationV1, StringComparer.Ordinal))
+            var packages = request.Code is ReadPackages or WaitPackages;
+            var feature = packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : RuntimeProtocolFeatures.ShellNavigationV1;
+            if (!handshake.SupportedFeatures.Contains(feature, StringComparer.Ordinal))
                 return new(Unsupported, request.Id, []);
             var instance = handshake.RuntimeInstanceId;
             using var client = new RuntimeManagementClient(_transport);
@@ -146,17 +148,32 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             }
             else
             {
-                if (request.Code == WaitNavigation)
+                if ((packages || request.Code == WaitNavigation)
+                    && new Guid(request.Body.AsSpan(0, 16), bigEndian: true) != instance)
+                    return new(Stale, request.Id, []);
+                var page = packages ? BinaryPrimitives.ReadInt32BigEndian(request.Body.AsSpan(^4)) : 0;
+                if (page < 0) return new(Invalid, request.Id, []);
+                long cursor = 0;
+                if (request.Code is WaitNavigation or WaitPackages)
                 {
-                    if (new Guid(request.Body.AsSpan(0, 16), bigEndian: true) != instance)
-                        return new(Stale, request.Id, []);
-                    var cursor = BinaryPrimitives.ReadInt64BigEndian(request.Body.AsSpan(16));
+                    cursor = BinaryPrimitives.ReadInt64BigEndian(request.Body.AsSpan(16));
                     if (cursor < 0) return new(Invalid, request.Id, []);
-                    await WaitForChangeAsync(client, instance, cursor, token).ConfigureAwait(false);
+                    await WaitForChangeAsync(client, instance, cursor, packages, token).ConfigureAwait(false);
                 }
-                var snapshot = await client.GetShellNavigationAsync(token, RequireWorker).ConfigureAwait(false);
-                if (snapshot.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
-                body = JsonSerializer.SerializeToUtf8Bytes(snapshot, CompanionJson.Strict.RuntimeShellNavigationSnapshot);
+                if (packages)
+                {
+                    var result = await client.GetCompanionPackagesAsync(page, token, RequireWorker).ConfigureAwait(false);
+                    if (result.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                    if (result.SequenceId < cursor || !CompanionPackageRules.ValidPage(result, page))
+                        return new(Unavailable, request.Id, []);
+                    body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeCompanionPackagePage);
+                }
+                else
+                {
+                    var snapshot = await client.GetShellNavigationAsync(token, RequireWorker).ConfigureAwait(false);
+                    if (snapshot.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                    body = JsonSerializer.SerializeToUtf8Bytes(snapshot, CompanionJson.Strict.RuntimeShellNavigationSnapshot);
+                }
             }
             return body.Length <= MaxBytes ? new(Ok, request.Id, body) : new(Unavailable, request.Id, []);
         }
@@ -175,17 +192,17 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             return new(code, request.Id, []);
         }
         catch (Exception error) when (error is OperationCanceledException or TimeoutException or HttpRequestException
-            or IOException or InvalidDataException or JsonException or ObjectDisposedException)
+            or IOException or InvalidDataException or JsonException or ObjectDisposedException or ArgumentException)
         {
             return new(token.IsCancellationRequested ? Cancelled : Unavailable, request.Id, []);
         }
     }
 
-    private static async Task WaitForChangeAsync(RuntimeManagementClient client, Guid instance, long cursor,
+    private static async Task WaitForChangeAsync(RuntimeManagementClient client, Guid instance, long cursor, bool packages,
         CancellationToken token)
     {
         // The Runtime owns replay and gap detection. Only return a fresh
-        // selection; unrelated events and diagnostic payloads stay on the Host.
+        // projection; unrelated events and diagnostic payloads stay on the Host.
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
         wait.CancelAfter(TimeSpan.FromSeconds(20));
         try
@@ -193,8 +210,11 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             await foreach (var item in client.StreamRuntimeEventsAsync(cursor, wait.Token).ConfigureAwait(false))
             {
                 if (item.RuntimeInstanceId != instance) throw new WorkerChangedException();
-                if (item.Kind is RuntimeEventKind.ShellNavigationChanged or RuntimeEventKind.Snapshot
-                    || item.SequenceId != cursor + 1) return;
+                if (item.Kind == RuntimeEventKind.Snapshot || item.SequenceId != cursor + 1) return;
+                if (packages ? item.Kind is RuntimeEventKind.SessionGenerationChanged or RuntimeEventKind.BootstrapStateChanged
+                    or RuntimeEventKind.OperationPhaseChanged or RuntimeEventKind.SnapshotMetadataChanged
+                    or RuntimeEventKind.PackageRecoveryStarted or RuntimeEventKind.PackageRecoverySucceeded
+                    or RuntimeEventKind.PackageRecoverySuspended : item.Kind == RuntimeEventKind.ShellNavigationChanged) return;
                 cursor = item.SequenceId;
             }
             throw new EndOfStreamException();
