@@ -28,7 +28,13 @@ internal sealed partial class PresentationApp : Application
         _viewId = id;
         _light = args[1] == "light";
         await AppBuilder.Configure<PresentationApp>().WithInterFont().StartBrowserAppAsync("out",
-            new BrowserPlatformOptions { RegisterAvaloniaServiceWorker = false });
+            new BrowserPlatformOptions
+            {
+                RegisterAvaloniaServiceWorker = false,
+                // A verified in-memory presentation has no relative module base.
+                FrameworkAssetPathResolver = file => file.EndsWith("avalonia.js", StringComparison.Ordinal)
+                    ? AvaloniaModule() : throw new InvalidDataException("Unsupported presentation module."),
+            });
     }
 
     public override void Initialize()
@@ -78,6 +84,9 @@ internal sealed partial class PresentationApp : Application
             if (!token.IsCancellationRequested) Report("unavailable");
         }
     }
+
+    [JSImport("globalThis.sunderPresentationAvalonia")]
+    private static partial string AvaloniaModule();
 
     [JSImport("globalThis.sunderPresentationStatus")]
     private static partial void Report(string status);

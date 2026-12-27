@@ -6,6 +6,8 @@ async function start(event) {
     const { viewId, theme } = event.data;
     let closed = false;
     let close;
+    globalThis.sunderPresentationAvalonia = () =>
+        new URL("./_content/Avalonia.Browser/avalonia.js", import.meta.url).href;
     globalThis.sunderPresentationStatus = status => {
         if (!closed) port.postMessage({ status });
     };
