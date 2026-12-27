@@ -5,6 +5,8 @@
     <ApplicationIcon>..\Sunder.App\Assets\Images\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <Compile Include="..\..\shared\Companions\*.cs" Link="Companions\%(Filename)%(Extension)" />
     <Compile Include="..\..\shared\SystemPermissionChecks.cs" Link="SystemPermissionChecks.cs" />
     <ProjectReference Include="..\Sunder.Host.Contracts\Sunder.Host.Contracts.csproj" />
     <ProjectReference Include="..\Sunder.Host.ProcessDisplay\Sunder.Host.ProcessDisplay.csproj" />

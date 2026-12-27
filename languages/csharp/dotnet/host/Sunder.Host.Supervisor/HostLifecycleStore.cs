@@ -146,7 +146,7 @@ internal sealed class HostLifecycleStore : IDisposable
             }
             if (!OperatingSystem.IsWindows())
             {
-                TrySyncDirectory(directory);
+                HostDirectory.TrySync(directory);
             }
         }
         finally
@@ -231,23 +231,6 @@ internal sealed class HostLifecycleStore : IDisposable
         }
     }
 
-    private static void TrySyncDirectory(string path)
-    {
-        var descriptor = NativeMethods.Open(path, 0);
-        if (descriptor < 0)
-        {
-            return;
-        }
-        try
-        {
-            _ = NativeMethods.Fsync(descriptor);
-        }
-        finally
-        {
-            NativeMethods.Close(descriptor);
-        }
-    }
-
     public void Dispose() => _instanceLock.Dispose();
 
     private sealed record HostLifecycleDocument(
@@ -257,6 +240,26 @@ internal sealed class HostLifecycleStore : IDisposable
         string? ActiveOperationId,
         HostOperationDescriptor[]? Operations,
         bool? ResetRequired = null);
+}
+
+internal static class HostDirectory
+{
+    internal static bool TrySync(string path)
+    {
+        var descriptor = NativeMethods.Open(path, 0);
+        if (descriptor < 0)
+        {
+            return false;
+        }
+        try
+        {
+            return NativeMethods.Fsync(descriptor) == 0;
+        }
+        finally
+        {
+            NativeMethods.Close(descriptor);
+        }
+    }
 
     private static class NativeMethods
     {

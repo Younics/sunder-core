@@ -1,0 +1,360 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using Sunder.Companions;
+
+namespace Sunder.Host.Supervisor;
+
+internal sealed record PairingRequest(
+    Guid RequestId, Guid HostId, string HostFingerprint, string DeviceName, string DeviceFingerprint);
+
+// Created only after local opt-in. The owner methods have no remote wire opcodes.
+internal sealed class CompanionAccess : IAsyncDisposable
+{
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private readonly object _gate = new();
+    private readonly CompanionHost _host;
+    private readonly CompanionKey _key;
+    private readonly PairedDeviceStore _store;
+    private readonly TimeProvider _clock;
+    private readonly HashSet<CompanionSession> _sessions = [];
+    private readonly CancellationTokenSource _stopping = new();
+    private PairedDevice[] _devices;
+    private Window? _invitation;
+    private int _connecting;
+    private bool _closed;
+
+    internal CompanionAccess(string hostRoot, Guid hostId, CompanionKey key, string route, TimeProvider? clock = null)
+    {
+        _clock = clock ?? TimeProvider.System;
+        _key = key;
+        _host = new(hostId, key.Fingerprint, route);
+        _store = new PairedDeviceStore(hostRoot, _host);
+        try { _devices = _store.Load(); }
+        catch
+        {
+            _store.Dispose();
+            throw;
+        }
+    }
+
+    internal PairedDevice[] Devices
+    {
+        get
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                return [.. _devices];
+            }
+        }
+    }
+
+    internal (CompanionInvitation Invitation, Task<PairingRequest> Request) Invite()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_devices.Length >= PairedDeviceStore.Capacity) throw new InvalidOperationException("Device limit reached.");
+            EndInvitation();
+            Span<byte> secret = stackalloc byte[32];
+            RandomNumberGenerator.Fill(secret);
+            try
+            {
+                _invitation = new Window(SHA256.HashData(secret), _clock);
+                _invitation.Timer = _clock.CreateTimer(ExpireInvitation, _invitation, Lifetime, Timeout.InfiniteTimeSpan);
+                return (new CompanionInvitation(_host, secret), _invitation.Request.Task);
+            }
+            finally { CryptographicOperations.ZeroMemory(secret); }
+        }
+    }
+
+    internal void CancelInvitation()
+    {
+        lock (_gate) EndInvitation();
+    }
+
+    private void ExpireInvitation(object? window)
+    {
+        lock (_gate)
+        {
+            if (_invitation == window) EndInvitation();
+        }
+    }
+
+    internal async Task<PairedDevice> ApproveAsync(PairingRequest request)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                var window = CurrentWindow();
+                if (!window.Request.Task.IsCompletedSuccessfully || window.Pending != request) throw Denied();
+                var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow());
+                Save([.. _devices, device]);
+                window.Approved.SetResult(device.Id);
+                EndInvitation();
+                return device;
+            }
+        }
+        catch when (_closed)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async Task<bool> RevokeAsync(Guid deviceId)
+    {
+        CompanionSession[] retired;
+        try
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                if (!_devices.Any(d => d.Id == deviceId)) return false;
+                Save(_devices.Where(d => d.Id != deviceId).ToArray());
+                retired = _sessions.Where(s => s.Device.Id == deviceId).ToArray();
+                foreach (var session in retired) _sessions.Remove(session);
+            }
+        }
+        catch when (_closed)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        await RetireAsync(retired).ConfigureAwait(false);
+        return true;
+    }
+
+    private void Save(PairedDevice[] next)
+    {
+        try { _store.Save(next); }
+        catch
+        {
+            // A failure after replacement leaves an uncertain durable outcome.
+            // No lookup may use the old allowlist until an explicit reopen.
+            _closed = true;
+            throw;
+        }
+        _devices = next;
+    }
+
+    internal async Task<CompanionSession> AcceptAsync(WebSocket socket, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (_closed || _connecting >= 8 || _sessions.Count >= 64)
+            {
+                socket.Dispose();
+                throw Denied();
+            }
+            _connecting++;
+        }
+        CompanionSession? session = null;
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, _stopping.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            var channel = await CompanionChannel.AcceptAsync(socket, _key, deadline.Token).ConfigureAwait(false);
+            // A caller with only a public route can authenticate its own new
+            // key. Do not disclose the stable Host ID to such a caller.
+            var host = await channel.ReadAsync(deadline.Token, 16).ConfigureAwait(false);
+            if (host.Length != 16 || new Guid(host, bigEndian: true) != _host.Id) throw Denied();
+            await channel.WriteAsync(host, deadline.Token).ConfigureAwait(false);
+            var request = await channel.ReadAsync(deadline.Token, CompanionPairing.MaxRequestBytes).ConfigureAwait(false);
+            Guid id;
+            try
+            {
+                if (request is [CompanionPairing.Resume, ..] && request.Length == 17)
+                    id = new Guid(request.AsSpan(1), bigEndian: true);
+                else if (request is [CompanionPairing.Enroll, ..] && request.Length > 33)
+                {
+                    var window = Claim(channel.PeerFingerprint, request);
+                    CryptographicOperations.ZeroMemory(request);
+                    try
+                    {
+                        var proposal = window.DeviceId.ToByteArray(bigEndian: true);
+                        await channel.WriteAsync(proposal, deadline.Token).ConfigureAwait(false);
+                        var ready = await channel.ReadAsync(deadline.Token, proposal.Length).ConfigureAwait(false);
+                        if (!ready.AsSpan().SequenceEqual(proposal)) throw Denied();
+                        lock (_gate)
+                        {
+                            if (CurrentWindow() != window) throw Denied();
+                            window.Request.SetResult(window.Pending!);
+                        }
+                        deadline.CancelAfter(Lifetime);
+                        id = await window.Approved.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        lock (_gate)
+                        {
+                            if (_invitation == window) EndInvitation();
+                        }
+                    }
+                }
+                else throw Denied();
+            }
+            finally { CryptographicOperations.ZeroMemory(request); }
+
+            lock (_gate)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                var device = _devices.SingleOrDefault(d => d.Id == id && d.Fingerprint == channel.PeerFingerprint);
+                if (_closed || device is null || _sessions.Count >= 64) throw Denied();
+                session = new CompanionSession(this, device, channel);
+                _sessions.Add(session);
+            }
+            await session.WriteAsync(id.ToByteArray(bigEndian: true), deadline.Token).ConfigureAwait(false);
+            session.EnsureActive();
+            return session;
+        }
+        catch
+        {
+            if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
+            else socket.Dispose();
+            throw;
+        }
+        finally { lock (_gate) _connecting--; }
+    }
+
+    private Window Claim(string fingerprint, byte[] request)
+    {
+        lock (_gate)
+        {
+            var window = CurrentWindow();
+            if (window.Pending is not null) throw Denied();
+            if (!CryptographicOperations.FixedTimeEquals(window.Digest, SHA256.HashData(request.AsSpan(1, 32))))
+            {
+                if (--window.Attempts == 0) EndInvitation();
+                throw Denied();
+            }
+            string name;
+            try { name = StrictUtf8.GetString(request.AsSpan(33)); }
+            catch (DecoderFallbackException)
+            {
+                EndInvitation();
+                throw Denied();
+            }
+            if (!CompanionPairing.ValidName(name) || _devices.Any(d => d.Fingerprint == fingerprint))
+            {
+                EndInvitation();
+                throw Denied();
+            }
+            window.Pending = new PairingRequest(Guid.NewGuid(), _host.Id, _host.Fingerprint, name, fingerprint);
+            return window;
+        }
+    }
+
+    private Window CurrentWindow()
+    {
+        if (_closed || _invitation is null) throw Denied();
+        if (_clock.GetElapsedTime(_invitation.Started) >= Lifetime || _clock.GetUtcNow() >= _invitation.Expires)
+        {
+            EndInvitation();
+            throw Denied();
+        }
+        return _invitation;
+    }
+
+    private void EndInvitation()
+    {
+        _invitation?.Timer?.Dispose();
+        _invitation?.Request.TrySetCanceled();
+        _invitation?.Approved.TrySetCanceled();
+        _invitation = null;
+    }
+
+    private sealed class Window(byte[] digest, TimeProvider clock)
+    {
+        internal readonly Guid DeviceId = Guid.NewGuid();
+        internal readonly byte[] Digest = digest;
+        internal readonly long Started = clock.GetTimestamp();
+        internal readonly DateTimeOffset Expires = clock.GetUtcNow() + Lifetime;
+        internal readonly TaskCompletionSource<PairingRequest> Request = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<Guid> Approved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal ITimer? Timer;
+        internal PairingRequest? Pending;
+        internal int Attempts = 5;
+    }
+
+    private static UnauthorizedAccessException Denied() => new("Companion access denied.");
+
+    internal void EnsureActive(CompanionSession session)
+    {
+        lock (_gate)
+        {
+            if (_closed || !_sessions.Contains(session)) throw Denied();
+        }
+    }
+
+    internal void Detach(CompanionSession session)
+    {
+        lock (_gate) _sessions.Remove(session);
+    }
+
+    private static Task RetireAsync(CompanionSession[] sessions)
+        => Task.WhenAll(sessions.Select(s => s.DisposeAsync().AsTask()));
+
+    public async ValueTask DisposeAsync()
+    {
+        CompanionSession[] retired;
+        lock (_gate)
+        {
+            _closed = true;
+            EndInvitation();
+            retired = [.. _sessions];
+            _sessions.Clear();
+            _store.Dispose();
+        }
+        await Task.WhenAll(_stopping.CancelAsync(), RetireAsync(retired)).ConfigureAwait(false);
+    }
+}
+
+internal sealed class CompanionSession(CompanionAccess owner, PairedDevice device, CompanionChannel channel)
+    : IAsyncDisposable
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    internal PairedDevice Device => device;
+    internal CancellationToken Lifetime => _lifetime.Token;
+    internal void EnsureActive() => owner.EnsureActive(this);
+
+    internal async Task<byte[]> ReadAsync(CancellationToken token)
+    {
+        EnsureActive();
+        try
+        {
+            var frame = await channel.ReadAsync(token).ConfigureAwait(false);
+            EnsureActive();
+            return frame;
+        }
+        catch
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async Task WriteAsync(ReadOnlyMemory<byte> frame, CancellationToken token)
+    {
+        EnsureActive();
+        try
+        {
+            await channel.WriteAsync(frame, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        owner.Detach(this);
+        channel.Dispose();
+        return new ValueTask(_lifetime.CancelAsync());
+    }
+}
