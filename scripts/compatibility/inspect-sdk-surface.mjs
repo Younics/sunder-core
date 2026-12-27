@@ -20,6 +20,12 @@ const generatedTypes = new Set([
   "Sunder.Sdk.Rpc.SunderRpcMarshallingContext", "Sunder.Sdk.Rpc.SunderRpcResourceLifetime",
   "Sunder.Sdk.Rpc.SunderRpcServiceBindingLifetime", "Sunder.Sdk.Rpc.SunderRpcServiceCall",
 ]);
+const advancedTypes = new Set([
+  "Sunder.Sdk.Abstractions.ISunderAppPackageModule", "Sunder.Sdk.Abstractions.ISunderAppContributionRegistry",
+  "Sunder.Sdk.Abstractions.PackageViewRegistration",
+  "Sunder.Sdk.Avalonia.IAvaloniaPackageContributionRegistry", "Sunder.Sdk.Avalonia.AvaloniaPackageContributionRegistryExtensions",
+  "Sunder.Sdk.Services.SunderRpcConsumerViewAttribute", "Sunder.Sdk.Services.SunderRpcDynamicUseAttribute",
+]);
 const namespaces = new Set([
   "Sunder.Sdk.Abstractions", "Sunder.Sdk.Authentication", "Sunder.Sdk.Callbacks",
   "Sunder.Sdk.Compatibility", "Sunder.Sdk.Logging", "Sunder.Sdk.Notifications",
@@ -31,7 +37,7 @@ function dotnetCategory(assembly, name) {
   if (assembly === "Sunder.Package.Build") return "build-tooling";
   if (generatedTypes.has(name)) return "generated-runtime-support";
   if (assembly === "Sunder.Sdk.Worker" || name.startsWith("Sunder.Sdk.Rpc.")
-      || name.startsWith("Sunder.Sdk.Compatibility.") || /\.ISunder(?:App|Package)(?:Module|ContributionRegistry)$/u.test(name))
+      || name.startsWith("Sunder.Sdk.Compatibility.") || advancedTypes.has(name))
     return "advanced";
   return "author";
 }
@@ -57,6 +63,26 @@ for (const assembly of ["Sunder.Sdk", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks"
   dotnet.push({ assembly, input: pathOf(path), sha256: hash(bytes), types });
 }
 
+// Classify the public name at its entry point. ServiceContext aliases RpcInvocationContext,
+// and the React ApiProvider component shares a name with the root transport's provider record.
+const advancedExports = new Set([
+  "declareRpcUse", "declareRpcView", "ApiTransport", "createApiContext", "SunderBrowserRpc", "isSunderRpcFailure",
+  "JsonSchema", "canonicalizeDescriptor", "canonicalRpcAbiProjectionBytes", "canonicalRpcDescriptorBytes",
+  "computeRpcAbiSha256", "computeRpcDescriptorSha256", "parseRpcContractDescriptor", "rpcAbiV1Projection",
+  "validateRpcContractDescriptor", "validateRpcInstance",
+  "runWorker", "safeStderr", "WorkerLimits", "WorkerResourceProfile", "computeWorkerResourceProfileHash",
+  "FrameDecoder", "FrameLimits", "ProtocolError", "TransportResourceError", "encodeFrame", "encodedJsonByteLength",
+  "PACKAGE_ID_MAXIMUM_LENGTH", "PACKAGE_VERSION_RANGE_MAXIMUM_LENGTH", "SEMANTIC_VERSION_MAXIMUM_LENGTH",
+  "isArchiveRelativePath", "isPackageId", "isPackageVersionRange", "isSemanticVersion", "isVersionInRange",
+]);
+function npmCategory(entry, name) {
+  if (entry === "package-tool") return "build-tooling";
+  if (entry === "generated") return "generated-runtime-support";
+  if (entry === "index" && name === "ApiProvider") return "advanced";
+  if (/^(?:Rpc|BrowserRpc|SUNDER_RPC_|SUNDER_WORKER_)/u.test(name) || advancedExports.has(name)) return "advanced";
+  return "author";
+}
+
 const entries = ["index", "browser", "core", "generated", "react"];
 const toolEntry = resolve(nodeRoot, "packages/package-tool/src/index.ts");
 const program = ts.createProgram([...entries.map((entry) => resolve(sdkSource, `${entry}.ts`)), toolEntry], {
@@ -75,9 +101,7 @@ for (const entry of [...entries, "package-tool"]) {
     const declaration = symbol.getDeclarations()?.[0];
     if (!declaration) throw new Error(`Unresolved SDK export: ${exported.name}`);
     const declarationPath = pathOf(declaration.getSourceFile().fileName);
-    const category = entry === "package-tool" ? "build-tooling" : entry === "generated" ? "generated-runtime-support"
-      : ["runWorker", "safeStderr"].includes(exported.name) || /\/(?:descriptor(?:-v1)?|framing|resource-profile|validation)\.ts$/u.test(declarationPath)
-        ? "advanced" : "author";
+    const category = npmCategory(entry, exported.name);
     const type = symbol.flags & ts.SymbolFlags.Value ? checker.getTypeOfSymbolAtLocation(symbol, declaration) : checker.getDeclaredTypeOfSymbol(symbol);
     return { name: exported.name, category, declaration: declarationPath, type: checker.typeToString(type, declaration, ts.TypeFormatFlags.NoTruncation) };
   }).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
