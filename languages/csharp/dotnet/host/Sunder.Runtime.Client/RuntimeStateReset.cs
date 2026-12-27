@@ -511,6 +511,18 @@ public static class RuntimeStateReset
                 ValidateDirectory(root, entry);
                 continue;
             }
+            if (name == Path.GetFileName(RuntimeStateDescriptor.LocalBrowserProjectionDirectory))
+            {
+                ValidateDirectory(root, entry);
+                foreach (var projection in Directory.EnumerateFileSystemEntries(entry))
+                {
+                    ValidateDeletionRegularFile(root, projection);
+                    if (!RuntimeStateDescriptor.IsLocalBrowserProjectionFile(Path.GetFileName(projection)))
+                        throw UnsafePath(root, projection, "is not a local Browser projection archive");
+                }
+                relativePaths.Add(RelativePath(root, entry));
+                continue;
+            }
             if (name == Path.GetFileName(RuntimeStateDescriptor.PackagePolicyDirectory))
             {
                 ValidateDirectory(root, entry);

@@ -124,6 +124,10 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
                 throw new InvalidDataException("Installed package acquisition scope is invalid or disagrees with its runtime bindings.");
             if (package.SourcePackageContentIdentity is not null && !IsCanonicalHash(package.SourcePackageContentIdentity))
                 throw new InvalidDataException("Installed source package content identity is invalid.");
+            if (package.LocalBrowserArchiveSha256 is { } hash
+                && (!IsCanonicalHash(hash) || package.Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+                    || package.SourcePackageContentIdentity is null || package.AcquiredTargets is null))
+                throw new InvalidDataException("Invalid local Browser projection reference.");
             package.Policy?.Validate(package);
             package.Compatibility?.Validate(package);
 

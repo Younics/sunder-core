@@ -208,6 +208,25 @@ ordinary archive and logical path rules. The uncompressed limits are 512 files,
 the independently validated projection. Keep projection metadata on the Host
 when delivering assets to a companion.
 
+### Browser presentation sources on the Host (draft)
+
+The Host installs only the selected native targets. For a local V2 archive it
+also keeps a compressed Browser projection outside the installed payload.
+The catalog records its SHA-256 when the native transaction commits. A startup
+cache reset preserves this source. A full package reset removes it. If the
+retained archive is missing or corrupt, reinstall the original local package.
+
+For a Registry installation, the Host requests the installed version from the
+recorded origin. It checks the release content identity, manifest, complete
+target inventory and original native projection fingerprint before downloading
+`app/browser-wasm`. Changes to a tag cannot change this selection. A missing
+fingerprint requires a new verified installation. Both sources require strict
+projection inspection and per-file validation. Only logical Browser payload
+paths are available to the presentation reader.
+
+These checks establish the source of presentation files. Device authorization,
+view activation and package service access require separate checks.
+
 ## Layered Payload
 
 The physical archive layout is:

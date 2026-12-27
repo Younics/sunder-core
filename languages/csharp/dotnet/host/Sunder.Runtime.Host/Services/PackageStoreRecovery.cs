@@ -60,6 +60,7 @@ internal sealed class PackageStoreRecovery(
 
     private void ValidateExistingRoots()
     {
+        PackageStorePathGuard.EnsureSafe(paths.LocalBrowserProjectionRootPath, paths.RootPath);
         foreach (var path in EnumerateStoreRoots())
         {
             PackageStorePathGuard.EnsureNotReparsePoint(path);
@@ -238,6 +239,7 @@ internal sealed class PackageStoreRecovery(
         }
 
         var installedPackages = await store.ListAsync(cancellationToken);
+        LocalBrowserProjectionStore.CollectGarbage(paths, installedPackages, cancellationToken);
         var authoritativePaths = installedPackages.Select(package => package.InstallPath).ToHashSet(PathComparer);
         foreach (var packageDirectory in PackageStoreFileSystem.EnumerateDirectories(paths.InstalledRootPath))
         {

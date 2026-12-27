@@ -32,6 +32,9 @@ internal sealed record InstalledPackageRecord(
 
     [JsonPropertyName("sourcePackageContentIdentity"), JsonRequired]
     public string? SourcePackageContentIdentity { get; init; }
+    // A separately retained projection is never part of native acquisition.
+    [JsonPropertyName("localBrowserArchiveSha256"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalBrowserArchiveSha256 { get; init; }
     [JsonPropertyName("compatibility"), JsonRequired]
     public InstalledPackageCompatibilityRecord? Compatibility { get; init; }
     [JsonPropertyName("localImports"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -134,7 +137,8 @@ internal sealed record PreparedPackageArchiveMutation(
     InstalledPackageRecord InstalledRecord,
     string ConsentManifestSha256,
     string ActiveManifestSha256,
-    IReadOnlyList<string> SensitiveCapabilities);
+    IReadOnlyList<string> SensitiveCapabilities,
+    string? BrowserStagingDirectory = null);
 
 internal sealed record PackageArchiveMutationPreparationResult(
     PreparedPackageArchiveMutation? Mutation,

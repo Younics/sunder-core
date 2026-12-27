@@ -97,7 +97,7 @@ internal static partial class DurableJsonDocument
         MoveWindows(sourcePath, destinationPath, replaceExisting: false);
     }
 
-    private static void MoveFile(string sourcePath, string destinationPath, bool overwrite)
+    internal static void MoveFile(string sourcePath, string destinationPath, bool overwrite)
     {
         if (!OperatingSystem.IsWindows())
         {

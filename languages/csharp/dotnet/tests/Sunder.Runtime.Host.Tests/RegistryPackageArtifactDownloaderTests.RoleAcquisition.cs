@@ -24,24 +24,8 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
         {
             var fixture = await CreateProjectionFixtureAsync(root, "browser", new('a', 64), "browser publication",
                 runtimeIdentifiers: SunderPackageFormat.SupportedRuntimeIdentifiers,
-                configureManifest: (manifest, _) =>
-                {
-                    manifest["manifestVersion"] = 2;
-                    manifest["targets"]!.AsArray().Add(new JsonObject
-                    {
-                        ["role"] = "app", ["rid"] = "browser-wasm", ["kind"] = "browser",
-                        ["entryPoint"] = "index.html", ["sdkVersion"] = "1.0.0",
-                        ["requiredHostCapabilities"] = new JsonArray("core.v1", "browser-bridge.v1"),
-                        ["views"] = new JsonArray(new JsonObject
-                        {
-                            ["viewId"] = PackageId + ".main", ["displayName"] = "Main", ["route"] = "/",
-                            ["defaultPlacement"] = "middle", ["showInHotbar"] = true,
-                        }),
-                    });
-                    var publication = Path.Combine(root, "artifacts", "browser", "source", "payload", "app", "browser-wasm");
-                    Directory.CreateDirectory(publication);
-                    File.WriteAllText(Path.Combine(publication, "index.html"), "<!doctype html>");
-                });
+                configureManifest: (manifest, _) => CanonicalPackageTestBuilder.AddBrowserPresentation(
+                    Path.Combine(root, "artifacts", "browser", "source"), manifest));
             Assert.Equal(13, fixture.Targets.Count);
             await using var provider = CreateProvider(root, fixture.ContentByUrl);
             var downloader = provider.GetRequiredService<RegistryPackageArtifactDownloader>();

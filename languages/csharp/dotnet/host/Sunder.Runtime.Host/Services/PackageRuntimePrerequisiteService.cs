@@ -157,7 +157,10 @@ internal sealed class PackageRuntimePrerequisiteService(
         IReadOnlyList<SunderPackageTargetKey> Targets, IReadOnlyList<string> Capabilities);
 
     internal static string ProjectionFingerprint(RegistryPackageInstallPlanItem item)
-        => Hash(item.Artifacts.OrderBy(value => value.Kind, StringComparer.Ordinal).ThenBy(value => value.Rid, StringComparer.Ordinal)
+        => ProjectionFingerprint(item.Artifacts);
+
+    internal static string ProjectionFingerprint(IEnumerable<RegistryPackageProjectionArtifact> artifacts)
+        => Hash(artifacts.OrderBy(value => value.Kind, StringComparer.Ordinal).ThenBy(value => value.Rid, StringComparer.Ordinal)
             .Select(value => new { value.Kind, value.Rid, value.Size, value.Sha256, value.SourceArchiveSha256,
                 value.ManifestSha256, value.ProjectionContentIdentity, value.ProjectionFormatVersion }).ToArray());
 
@@ -189,7 +192,7 @@ internal sealed class PackageRuntimePrerequisiteService(
         foreach (var mutation in mutations.Where(value => value.Kind is PackageStoreMutationKind.Install or PackageStoreMutationKind.Upgrade))
         {
             var preparation = await installer.PrepareAsync(mutation.ArchiveFilePath!, true, token, mutation.Provenance,
-                mutation.ConsentManifestSha256, mutation.RegistryProjectionTargets);
+                mutation.ConsentManifestSha256, mutation.RegistryProjectionTargets, stageBrowserProjection: false);
             var archive = preparation.Mutation ?? throw new RuntimeValidationException(preparation.Failure?.Message ?? "Package inspection failed.");
             try
             {

@@ -34,9 +34,10 @@ public sealed class RuntimeResetAcceptanceTests
         Directory.CreateDirectory(paths.CatalogRootPath);
         File.WriteAllText(paths.RpcPermissionFilePath, "capability-decisions");
         WriteSentinel(userFile, "user-file");
-        CreateExecutionRuntimeDerivedState(paths);
         var policySentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory, new string('a', 64) + ".json");
         WriteSentinel(policySentinel, "disposable-policy");
+        var presentation = Path.Combine(paths.LocalBrowserProjectionRootPath, new string('c', 64) + ".zip");
+        WriteSentinel(presentation, "installed-presentation");
         var supervisionSentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory, new string('b', 32) + ".json");
         WriteSentinel(supervisionSentinel, "retained-loaded-process-evidence");
 
@@ -45,6 +46,15 @@ public sealed class RuntimeResetAcceptanceTests
         try
         {
             Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
+            Assert.True((await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero)).Success);
+            Assert.Equal("installed-presentation", File.ReadAllText(presentation));
+            var unknown = Path.Combine(paths.LocalBrowserProjectionRootPath, "user-file.zip");
+            WriteSentinel(unknown, "unknown");
+            await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero));
+            Assert.Equal("unknown", File.ReadAllText(unknown));
+            Assert.True(File.Exists(presentation));
+            File.Delete(unknown);
+            CreateExecutionRuntimeDerivedState(paths);
             reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero);
         }
         finally
@@ -69,6 +79,7 @@ public sealed class RuntimeResetAcceptanceTests
             runtimeReset.RelativePaths);
         Assert.False(Directory.EnumerateFileSystemEntries(paths.ExecutionRuntimeStoreRootPath).Any());
         Assert.False(File.Exists(policySentinel));
+        Assert.False(File.Exists(presentation));
         Assert.Equal("retained-loaded-process-evidence", File.ReadAllText(supervisionSentinel));
         Assert.Equal("package-data", File.ReadAllText(packageDataSentinel));
         Assert.Equal("credentials", File.ReadAllText(credentialsSentinel));

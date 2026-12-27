@@ -404,7 +404,7 @@ internal sealed class PackageStoreStageManager(
 
             foreach (var replacedPackageId in prepared.Keys.Where(packageId => !desired.ContainsKey(packageId)))
             {
-                SunderPackageArchiveInstaller.TryDeleteDirectory(prepared[replacedPackageId].StagingPath);
+                Cleanup([prepared[replacedPackageId]]);
             }
 
             // A dependent can be affected by its owner's upgrade without itself
@@ -530,6 +530,7 @@ internal sealed class PackageStoreStageManager(
         foreach (var archive in archives)
         {
             SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
+            SunderPackageArchiveInstaller.TryDeleteDirectory(archive.BrowserStagingDirectory);
         }
     }
 

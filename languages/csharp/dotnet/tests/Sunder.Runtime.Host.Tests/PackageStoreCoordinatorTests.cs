@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
@@ -79,7 +80,7 @@ public sealed class PackageStoreCoordinatorTests
     public async Task ArchiveMutation_WhenSuppliedBindingMismatchesManifest_RejectsWholeBatch()
     {
         var fixture = await CreateFixtureAsync();
-        var validArchive = CreatePackageArchive(fixture.Root, "test.valid", "1.0.0");
+        var validArchive = CreatePackageArchive(fixture.Root, "test.valid", "1.0.0", browser: true);
         var mismatchedArchive = CreatePackageArchive(fixture.Root, "test.mismatch", "1.0.0");
         var mismatchedBinding = CreateRuntimeBinding(runtimeVersion: "10.0.13");
 
@@ -294,7 +295,8 @@ public sealed class PackageStoreCoordinatorTests
         var faultPoint = (PackageStoreFaultPoint)faultPointValue;
         var injector = new OneShotFaultInjector(faultPoint, simulatedCrash: true);
         var fixture = await CreateFixtureAsync(injector);
-        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0");
+        var browser = faultPoint is PackageStoreFaultPoint.CatalogReplacing or PackageStoreFaultPoint.CatalogReplaced;
+        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0", browser: browser);
         var preparation = await fixture.Coordinator.PrepareStageAsync([
             new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive),
         ]);
@@ -311,19 +313,74 @@ public sealed class PackageStoreCoordinatorTests
                 () => fixture.Coordinator.CommitStageAsync(preparation.Stage!.StageId));
         }
 
+        File.Delete(archive);
         var recovery = CreateCoordinator(fixture.Paths, fixture.Store);
         await recovery.InitializeAsync();
 
-        Assert.Equal(expectedCommitted, (await fixture.Store.ListAsync()).Count == 1);
+        var installed = await fixture.Store.ListAsync();
+        Assert.Equal(expectedCommitted, installed.Count == 1);
         Assert.Equal(expectedCommitted, Directory.Exists(fixture.Paths.GetInstalledPackagePath("test.package", "1.0.0")));
         Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.TransactionRootPath));
+        Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.StagingRootPath));
+        var retained = fixture.Paths.LocalBrowserProjectionRootPath;
+        if (!browser || !expectedCommitted)
+        {
+            Assert.False(Directory.Exists(retained) && Directory.EnumerateFileSystemEntries(retained).Any());
+            return;
+        }
+
+        var package = Assert.Single(installed);
+        Assert.DoesNotContain(package.AcquiredTargets!, target => target.Rid == "browser-wasm");
+        Assert.False(Directory.Exists(Path.Combine(package.InstallPath, "payload", "app", "browser-wasm")));
+        var projection = Assert.Single(Directory.GetFiles(retained));
+        var sha = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(projection)));
+        Assert.Equal(sha, package.LocalBrowserArchiveSha256);
+        Assert.Equal(sha + ".zip", Path.GetFileName(projection));
+        var extracted = Path.Combine(fixture.Root, "browser");
+        var inspection = await SunderPackageProjectionArchiveInspector.ExtractAndValidateAsync(projection, extracted);
+        Assert.True(inspection.Success, string.Join(" | ", inspection.Errors));
+        Assert.Equal(package.Provenance.SourceIdentity, inspection.Descriptor!.SourceArchiveSha256);
+        Assert.Equal(SunderPackageProjectionKey.App("browser-wasm"), inspection.ExtractedProjection!.Key);
+        Assert.Equal("payload/app/browser-wasm/index.html", Assert.Single(inspection.ExtractedProjection.PayloadPaths).ToString());
+        Assert.Equal("<!doctype html>", await File.ReadAllTextAsync(Path.Combine(extracted, "payload/app/browser-wasm/index.html")));
+    }
+
+    [Fact]
+    public async Task ChangedStagedBrowserArchive_RollsBackNativeUpgradeAndRetainsPreviousPresentation()
+    {
+        var fixture = await CreateFixtureAsync();
+        var original = CreatePackageArchive(fixture.Root, "test.package", "1.0.0", browser: true);
+        var installed = await fixture.Coordinator.ExecuteAsync([
+            new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: original),
+        ]);
+        Assert.True(installed.Success, installed.Message);
+        var initial = Assert.Single(await fixture.Store.ListAsync());
+        var retained = Assert.Single(Directory.GetFiles(fixture.Paths.LocalBrowserProjectionRootPath));
+        var bytes = await File.ReadAllBytesAsync(retained);
+        var replacement = CreatePackageArchive(fixture.Root, "test.package", "2.0.0", browser: true);
+        var preparation = await fixture.Coordinator.PrepareStageAsync([
+            new PackageStoreMutation(PackageStoreMutationKind.Upgrade, "test.package", replacement),
+        ]);
+        Assert.True(preparation.Success, preparation.Failure?.Message);
+        var staged = Assert.Single(Directory.GetFiles(fixture.Paths.StagingRootPath, "*.zip", SearchOption.AllDirectories));
+        await File.AppendAllTextAsync(staged, "changed");
+
+        var result = await fixture.Coordinator.CommitStageAsync(preparation.Stage!.StageId);
+        Assert.False(result.Success);
+        Assert.Contains("Staged Browser projection changed", result.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.StagingRootPath));
+        await CreateCoordinator(fixture.Paths, fixture.Store).InitializeAsync();
+        Assert.True(PackageStorePolicy.CatalogsEqual([initial], await fixture.Store.ListAsync()));
+        Assert.True(Directory.Exists(initial.InstallPath));
+        Assert.False(Directory.Exists(fixture.Paths.GetInstalledPackagePath("test.package", "2.0.0")));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(fixture.Paths.LocalBrowserProjectionRootPath))));
     }
 
     [Fact]
     public async Task PrepareStage_PersistsPreparedCutoverBeforeReturningCandidate()
     {
         var fixture = await CreateFixtureAsync();
-        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0");
+        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0", browser: true);
 
         var preparation = await fixture.Coordinator.PrepareStageAsync([
             new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive),
@@ -339,6 +396,8 @@ public sealed class PackageStoreCoordinatorTests
 
         Assert.True(await fixture.Coordinator.DiscardStageAsync(stage.StageId));
         Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.TransactionRootPath));
+        Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.StagingRootPath));
+        Assert.False(Directory.Exists(fixture.Paths.LocalBrowserProjectionRootPath));
     }
 
     [Fact]
@@ -865,7 +924,7 @@ public sealed class PackageStoreCoordinatorTests
     public async Task Commit_WhenCancelledBeforeJournal_LeavesCatalogAndPayloadUntouched()
     {
         var fixture = await CreateFixtureAsync();
-        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0");
+        var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0", browser: true);
         var preparation = await fixture.Coordinator.PrepareStageAsync([
             new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive),
         ]);
@@ -876,6 +935,8 @@ public sealed class PackageStoreCoordinatorTests
             () => fixture.Coordinator.CommitStageAsync(preparation.Stage!.StageId, cancellation.Token));
 
         Assert.Empty(await fixture.Store.ListAsync());
+        Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.StagingRootPath));
+        Assert.False(Directory.Exists(fixture.Paths.LocalBrowserProjectionRootPath));
         Assert.False(Directory.Exists(fixture.Paths.GetInstalledPackagePath("test.package", "1.0.0")));
     }
 
@@ -1466,7 +1527,8 @@ public sealed class PackageStoreCoordinatorTests
         string packageId,
         string version,
         IReadOnlyList<InstalledPackageDependencyRecord>? dependencies = null,
-        string payloadContent = "test")
+        string payloadContent = "test",
+        bool browser = false)
     {
         var sourceRoot = Path.Combine(root, "package-source-" + Guid.NewGuid().ToString("N"));
         CanonicalPackageTestBuilder.WriteExplodedPackage(
@@ -1477,6 +1539,13 @@ public sealed class PackageStoreCoordinatorTests
             dependencies: dependencies);
         Directory.CreateDirectory(Path.Combine(sourceRoot, "payload", "shared", "assets"));
         File.WriteAllText(Path.Combine(sourceRoot, "payload", "shared", "assets", "test-content.txt"), payloadContent);
+        if (browser)
+        {
+            var path = Path.Combine(sourceRoot, SunderPackageFormat.ManifestPath);
+            var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            CanonicalPackageTestBuilder.AddBrowserPresentation(sourceRoot, manifest);
+            File.WriteAllText(path, manifest.ToJsonString());
+        }
         CanonicalPackageTestBuilder.WriteContentIndex(sourceRoot);
         var archivePath = Path.Combine(root, $"{packageId}.{version}.{Guid.NewGuid():N}.sunderpkg");
         ZipFile.CreateFromDirectory(sourceRoot, archivePath);

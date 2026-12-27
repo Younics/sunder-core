@@ -116,6 +116,10 @@ internal sealed class PackageStoreTransactionManager(
             await WriteJournalAsync(journalPath, journal);
             Hit(PackageStoreFaultPoint.PayloadsCommitting);
             journal = await _fileSystem.CommitPayloadsAsync(journal, journalPath);
+            // The catalog switch makes these immutable blobs reachable. A crash
+            // before that switch leaves only unreferenced files for recovery.
+            foreach (var archive in stage.PreparedArchives)
+                await LocalBrowserProjectionStore.PublishAsync(paths, archive);
 
             journal = journal with { Phase = PackageStoreTransactionPhase.PayloadsCommitted };
             await WriteJournalAsync(journalPath, journal);

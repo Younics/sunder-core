@@ -13,6 +13,7 @@ internal sealed class RuntimePackagePaths
     {
         RootPath = Path.GetFullPath(rootPath);
         CatalogRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.CatalogDirectory);
+        LocalBrowserProjectionRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.LocalBrowserProjectionDirectory);
         InstalledRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.InstalledDirectory);
         StagingRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.StagingDirectory);
         TransactionRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TransactionsDirectory);
@@ -42,6 +43,8 @@ internal sealed class RuntimePackagePaths
     public string RootPath { get; }
 
     public string CatalogRootPath { get; }
+
+    public string LocalBrowserProjectionRootPath { get; }
 
     public string InstalledRootPath { get; }
 
