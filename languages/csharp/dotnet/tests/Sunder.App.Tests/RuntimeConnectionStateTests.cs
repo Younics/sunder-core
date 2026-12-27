@@ -34,7 +34,7 @@ public sealed class RuntimeConnectionStateTests
     }
 
     [Fact]
-    public async Task GetConnectionInfo_DoesNotReturnPreviousUrlCredentialAfterConcurrentChange()
+    public async Task GetConnectionInfo_DoesNotReturnEitherHostsCredentialsToASupersededRequest()
     {
         var firstUrl = new Uri("http://127.0.0.1:5275/");
         var secondUrl = new Uri("http://127.0.0.1:5276/");
@@ -62,8 +62,35 @@ public sealed class RuntimeConnectionStateTests
         state.RuntimeUrl = secondUrl;
         releaseRefresh.Set();
 
-        var connection = await refresh;
-        Assert.NotNull(connection);
-        Assert.Equal("second-token", connection.BearerToken);
+        Assert.Null(await refresh);
+        Assert.Equal("second-token", state.GetConnectionInfo()?.BearerToken);
+    }
+
+    [Fact]
+    public async Task ReturningToTheSameAddressDiscardsCredentialRefreshFromPreviousSession()
+    {
+        var first = new Uri("http://127.0.0.1:5275/");
+        using var started = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        var reads = 0;
+        var state = new RuntimeConnectionState(first, url =>
+        {
+            if (Interlocked.Increment(ref reads) == 2)
+            {
+                started.Set();
+                if (!finish.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                return new RuntimeConnectionInfo(first, "late-token");
+            }
+            return new RuntimeConnectionInfo(url, "current-token");
+        });
+
+        var refresh = Task.Run(state.GetConnectionInfo);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+        state.RuntimeUrl = new Uri("http://127.0.0.1:5276/");
+        state.RuntimeUrl = first;
+        finish.Set();
+
+        Assert.Null(await refresh);
+        Assert.Equal("current-token", state.ConnectionInfo?.BearerToken);
     }
 }

@@ -78,6 +78,72 @@ public sealed class RuntimeStatusViewModelTests
     }
 
     [Fact]
+    public async Task PassiveObservationCannotMakeAnotherHostReadyOrReuseItsGeneration()
+    {
+        var first = AppStartupOptions.DefaultRuntimeUrl;
+        var state = new RuntimeConnectionState(first, _ => null);
+        using var manager = new RuntimeAvailabilityManager(new(), state,
+            tryGetHostStatusAsync: (_, _) => Task.FromResult<Sunder.Host.Contracts.HostRuntimeStatus?>(null));
+        var pending = new TaskCompletionSource<SystemStatusResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = new FakeRuntimeApiClientFactory(new FakeRuntimeApiClient
+        {
+            GetSystemStatus = _ => pending.Task,
+        });
+        var persisted = new List<Uri>();
+        var status = new RuntimeStatusViewModel(state, factory, manager, "",
+            new("Original", "0.9.0", true, DateTimeOffset.UtcNow), [], persisted.Add);
+
+        var observation = status.ObserveConnectionAsync(false, default, 1);
+        Assert.Equal(1, factory.CreateCount);
+        var refresh = status.RefreshRuntimeAsync();
+        var apply = status.ApplyRuntimeAddressAsync();
+        var second = new Uri("http://localhost:6000/");
+        state.RuntimeUrl = second;
+        pending.SetResult(new("Previous", "1.0.0", true, DateTimeOffset.UtcNow));
+        await Task.WhenAll(observation, refresh, apply);
+        Assert.Equal(second, state.RuntimeUrl);
+        Assert.Empty(persisted);
+        Assert.Equal(1, factory.CreateCount);
+        Assert.False(status.IsRuntimeReady);
+        Assert.NotEqual("Previous", status.RuntimeName);
+
+        await status.ObserveConnectionAsync(false, default, 1);
+        Assert.Equal(2, factory.CreateCount);
+        state.RuntimeUrl = first;
+        await status.ObserveConnectionAsync(false, default, 1);
+        Assert.Equal(3, factory.CreateCount);
+    }
+
+    [Fact]
+    public async Task SwitchingAwayAndBackDiscardsBothThePendingStartAndQueuedCommands()
+    {
+        var first = AppStartupOptions.DefaultRuntimeUrl;
+        var state = new RuntimeConnectionState(first, _ => null);
+        using var manager = new RuntimeAvailabilityManager(new(), state);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starts = 0;
+        var factory = new FakeRuntimeApiClientFactory();
+        var status = new RuntimeStatusViewModel(state, factory, manager, "", null, [], _ => { }, (_, _) =>
+        {
+            starts++;
+            return pending.Task;
+        });
+
+        var start = status.StartRuntimeAsync();
+        var queued = status.StartRuntimeAsync();
+        state.RuntimeUrl = new Uri("https://remote.example/office/");
+        state.RuntimeUrl = first;
+        pending.SetException(new InvalidOperationException("Earlier Host failed"));
+        await Task.WhenAll(start, queued);
+
+        Assert.Equal(1, starts);
+        Assert.Equal(0, factory.CreateCount);
+        Assert.False(status.IsRuntimeBusy);
+        Assert.Empty(status.RuntimeLastError);
+        Assert.True(status.ShowStartHostButton);
+    }
+
+    [Fact]
     public async Task RefreshRuntimeAsync_WhenStatusSucceeds_SetsReadyState()
     {
         var runtimeApiClient = new FakeRuntimeApiClient

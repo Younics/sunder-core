@@ -68,6 +68,58 @@ public sealed class RuntimeHealthProbeTests
             requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangingHostsDuringHandshakeCannotSendShutdownToTheNewHost(bool returnToFirst)
+    {
+        var first = new Uri("http://127.0.0.1:5275/");
+        var state = new RuntimeConnectionState(first, url => new RuntimeConnectionInfo(url, "host-token"));
+        var requests = new List<Uri>();
+        var handler = new RecordingHttpMessageHandler(request =>
+        {
+            requests.Add(request.RequestUri!);
+            state.RuntimeUrl = new Uri("http://127.0.0.1:5276/");
+            if (returnToFirst) state.RuntimeUrl = first;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new HostHandshakeResponse(
+                    HostProtocol.Identity, HostProtocol.CurrentRevision, HostProtocol.MinimumSupportedRevision,
+                    HostProtocol.MaximumSupportedRevision, Guid.NewGuid(), Guid.NewGuid(),
+                    [HostProtocolFeatures.RuntimeGatewayV1], new("Sunder.Host.Supervisor", "1.0.0", "test"))),
+            };
+        });
+        using var probe = new RuntimeHealthProbe(state, hostHandler: handler);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => probe.ShutdownRuntimeAsync(first, default));
+
+        Assert.Equal(new Uri(first, "api/host/handshake"), Assert.Single(requests));
+    }
+
+    [Fact]
+    public async Task StandaloneFallbackUsesTheSelectedTransportAndRejectsAReplacementAtTheSameAddress()
+    {
+        var url = new Uri("http://127.0.0.1:54321/");
+        var original = new RuntimeConnectionInfo(url, "original");
+        var transportConnection = original;
+        var state = new RuntimeConnectionState(url, _ => original);
+        var calls = new List<string>();
+        using var transport = new RuntimeClientTransport(() => transportConnection, new RecordingHttpMessageHandler(request =>
+        {
+            calls.Add($"{request.Method} {request.RequestUri!.AbsolutePath} {request.Headers.Authorization}");
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        using var probe = new RuntimeHealthProbe(state, transport,
+            new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
+
+        await probe.ShutdownRuntimeAsync(url, default);
+        transportConnection = original with { BearerToken = "replacement" };
+        Assert.Null(await probe.TryGetRuntimeHandshakeAsync(url, default));
+        await probe.ShutdownRuntimeAsync(url, default);
+
+        Assert.Equal("POST /api/v1/system/shutdown Bearer original", Assert.Single(calls));
+    }
+
     [Fact]
     public async Task RuntimeHealthProbe_StartsAndPollsDurableHostOperation()
     {
