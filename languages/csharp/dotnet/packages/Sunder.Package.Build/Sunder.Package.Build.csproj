@@ -32,9 +32,6 @@
 
   <ItemGroup>
     <Compile Remove="Editor/*.cs" />
-    <EmbeddedResource Include="Browser/*.in" LogicalName="Browser.%(Filename)" WithCulture="false" />
-    <EmbeddedResource Include="../../shared/BrowserPublish.targets" LogicalName="Browser.BrowserPublish.targets" WithCulture="false" />
-    <EmbeddedResource Include="../../shared/Themes/*.cs" LogicalName="Browser.%(Filename).cs" WithCulture="false" />
     <None Include="Sdk/Sdk.props;Sdk/Sdk.targets" Pack="true" PackagePath="Sdk/" />
     <None Include="build/Sunder.Package.Build.Contracts.Restore.targets" Pack="true" PackagePath="buildTransitive/" />
     <None Include="build\Sunder.Toolchains.props" Pack="true" PackagePath="buildTransitive\Sunder.Toolchains.props" />
@@ -63,6 +60,12 @@
     <None Include="icon.png" Pack="true" PackagePath="" />
     <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="LICENSE" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Browser/*.in" LogicalName="Browser.%(Filename)" WithCulture="false" />
+    <EmbeddedResource Include="../../shared/BrowserPublish.targets" LogicalName="Browser.BrowserPublish.targets" WithCulture="false" />
+    <EmbeddedResource Include="../../shared/Themes/*.cs" LogicalName="Browser.%(Filename).cs" WithCulture="false" />
   </ItemGroup>
 
   <ItemGroup>
