@@ -20,8 +20,12 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
         return Read(file).Select(e => e.Selection).ToArray();
     }
 
-    internal async Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
+    internal Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
         CompanionInvitation invitation, string hostName, string deviceName, CancellationToken token)
+        => PairAsync(socket, invitation, hostName, deviceName, null, token);
+
+    internal async Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
+        CompanionInvitation invitation, string hostName, string deviceName, Action<RememberedHost>? staged, CancellationToken token)
     {
         var seed = RandomNumberGenerator.GetBytes(32);
         try
@@ -36,6 +40,7 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
                 var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
                 Stage(selected, seed, stagingToken);
                 CryptographicOperations.ZeroMemory(seed);
+                staged?.Invoke(selected);
                 return Task.CompletedTask;
             }, token).ConfigureAwait(false);
             CheckAdmission(result.Channel, new RememberedHost(hostName, result.Profile, key.Fingerprint), token);

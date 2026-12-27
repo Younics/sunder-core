@@ -376,7 +376,12 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     {
         if (!RuntimeUrlHelper.TryParse(RuntimeAddressText, out var runtimeUrl) || runtimeUrl is null)
         {
-            RuntimeLastError = $"'{RuntimeAddressText}' is not a valid HTTP runtime URL.";
+            if (RuntimeUrlHelper.ContainsInvitation(RuntimeAddressText))
+            {
+                RuntimeAddressText = ConnectedRuntimeAddress;
+                RuntimeLastError = "Paste the pairing link in Remote Hosts.";
+            }
+            else RuntimeLastError = $"'{RuntimeAddressText}' is not a valid HTTP runtime URL.";
             SystemStatusText = "Runtime address invalid";
             RuntimeStatusBrush = RuntimeErrorBrush;
             return false;

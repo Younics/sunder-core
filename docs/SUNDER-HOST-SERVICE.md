@@ -4,7 +4,7 @@
 
 This is the canonical documentation for implemented current-user Host behavior. The Host is the public current-user gateway implemented by `Sunder.Host.Supervisor`; its nested Runtime worker is `Sunder.Runtime.Host`. A direct-loopback standalone Runtime is a development fallback and is not the managed Host.
 
-Opening Sunder starts its managed current-user Host when needed. Closing a desktop window or choosing **Quit Sunder** leaves it running. A manually stopped Runtime stays stopped when the App reopens or starts at login. Starting automatically at login is opt-in under **Settings → General**.
+Opening Sunder in local mode starts its managed current-user Host when needed. Closing a desktop window or choosing **Quit Sunder** leaves it running. A manually stopped Runtime stays stopped when the App reopens or starts at login. Starting automatically at login is opt-in under **Settings → General**.
 
 The Host remains bound to `http://127.0.0.1:5275/`. Optional remote access uses an outbound connection and leaves this listener on loopback. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
 

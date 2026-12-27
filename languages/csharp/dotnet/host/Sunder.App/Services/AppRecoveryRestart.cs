@@ -27,6 +27,19 @@ internal static class AppRecoveryRestart
     }
 
     internal static void Start(AppStartupOptions options, Uri runtimeUrl)
+        => Start(start =>
+        {
+            // Preserve the active connection and development options, never replay an install link.
+            start.ArgumentList.Add($"--runtime-url={RuntimeConnectionInfo.Normalize(runtimeUrl).AbsoluteUri}");
+            if (options.RuntimeHostPath is { } host) start.ArgumentList.Add($"--runtime-host-path={host}");
+            foreach (var folder in options.DevPackageFolders) start.ArgumentList.Add($"--dev-package={folder}");
+            if (options.WatchDevPackages) start.ArgumentList.Add("--watch");
+        });
+
+    internal static void SwitchHost(bool remote)
+        => Start(start => start.ArgumentList.Add(remote ? DesktopHostChoice.Remote : DesktopHostChoice.Local));
+
+    private static void Start(Action<ProcessStartInfo> configure)
     {
         try
         {
@@ -36,16 +49,12 @@ internal static class AppRecoveryRestart
             start.Environment[PreviousProcess] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             if (string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase))
                 start.ArgumentList.Add(typeof(Program).Assembly.Location);
-            // Preserve the active connection and development options, never replay an install link.
-            start.ArgumentList.Add($"--runtime-url={RuntimeConnectionInfo.Normalize(runtimeUrl).AbsoluteUri}");
-            if (options.RuntimeHostPath is { } host) start.ArgumentList.Add($"--runtime-host-path={host}");
-            foreach (var folder in options.DevPackageFolders) start.ArgumentList.Add($"--dev-package={folder}");
-            if (options.WatchDevPackages) start.ArgumentList.Add("--watch");
+            configure(start);
             using var child = Process.Start(start);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            AppSessionLog.WriteError("Could not restart Sunder. Reopen it to continue package recovery.", error);
+            AppSessionLog.WriteError("Could not restart Sunder. Reopen Desktop to continue.", error);
         }
     }
 }

@@ -65,6 +65,47 @@ public sealed partial class AppStartupProcessTests
             file => File.ReadAllText(file).Contains("Skipped background startup for an external runtime address.", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Capability", "NativeUI")]
+    [Trait("Capability", "Process")]
+    public async Task RemoteDesktopStaysInTheChooserWhenAnotherLaunchRequestsALocalPackage()
+    {
+        using var root = TemporaryDirectoryScope.Create("remote-app");
+        var appState = root.GetPath("app-state");
+        AppLocalState.EnsureInitialized(appState);
+        DesktopHostChoice.Save(appState, remote: true);
+        var output = Path.GetDirectoryName(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
+        var image = OperatingSystem.IsMacOS() ? output : CopyAppWithoutInstallers(root, output);
+        var start = new ProcessStartInfo(Path.Combine(image, AppExecutable)) { UseShellExecute = false, WorkingDirectory = image };
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("DOTNET_STARTUP_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(key);
+        start.Environment[AppLocalState.StateRootEnvironmentVariable] = appState;
+        start.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = root.GetPath("runtime-state");
+        start.Environment["SUNDER_HOST_STATE_ROOT"] = root.GetPath("host-state");
+        start.Environment["SUNDER_HOST_PAYLOAD_ROOT"] = root.GetPath("payloads");
+        start.Environment["SUNDER_RUNTIME_HOST_PATH"] = root.GetPath("inherited-host");
+        start.Environment["SUNDER_RUNTIME_URL"] = "http://127.0.0.1:1/";
+        start.Environment["HOME"] = root.CreateDirectory("home");
+        start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
+        start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "remote";
+        await using var primary = CapturedProcess.Start(start);
+        await primary.WaitForOutputAsync(output => output.Contains("startup: remote chooser ready"), TimeSpan.FromSeconds(45));
+        start.Environment.Remove("DOTNET_STARTUP_HOOKS");
+        start.Environment.Remove("SUNDER_TEST_STARTUP_WEBVIEW");
+        start.ArgumentList.Add("sunder://packages/test.remote.install/install");
+        await using var forwarded = CapturedProcess.Start(start);
+        await forwarded.EnsureSuccessAsync(TimeSpan.FromSeconds(20));
+        var result = await primary.EnsureSuccessAsync(TimeSpan.FromSeconds(45));
+        Assert.Contains("startup: local activation refused", result.StandardOutput);
+        Assert.DoesNotContain("Cleanup exceeded", result.CombinedOutput);
+        foreach (var path in new[] { "payloads", "host-state", "runtime-state" })
+            Assert.False(Directory.Exists(root.GetPath(path)), path);
+        Assert.False(File.Exists(Path.Combine(appState, "shell-state.json")));
+        Assert.False(File.Exists(Path.Combine(appState, "companions", "profiles.v1")));
+    }
+
     [WindowsFact]
     [Trait("Capability", "NativeUI")]
     [Trait("Capability", "Process")]

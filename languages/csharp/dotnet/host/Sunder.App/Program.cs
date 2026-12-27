@@ -14,6 +14,7 @@ sealed class Program
 
     internal static AppSingleInstanceCoordinator? SingleInstanceCoordinator { get; private set; }
     internal static Uri? RecoveryRestartUrl { get; set; }
+    internal static bool? RestartRemoteHosts { get; set; }
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
@@ -68,13 +69,17 @@ sealed class Program
             Environment.ExitCode = StartBackgroundAsync().GetAwaiter().GetResult();
             return;
         }
+        // Invitation secrets are only accepted by the masked field in the chooser.
+        if (args.Any(RuntimeUrlHelper.ContainsInvitation)) args = [DesktopHostChoice.Remote];
         if (TryForwardLaunchToPrimaryInstanceAsync(args).GetAwaiter().GetResult())
         {
             return;
         }
 
         var exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
-        if (exitCode == 0 && RecoveryRestartUrl is { } url)
+        if (exitCode == 0 && RestartRemoteHosts is { } remote)
+            AppRecoveryRestart.SwitchHost(remote);
+        else if (exitCode == 0 && RecoveryRestartUrl is { } url)
             AppRecoveryRestart.Start(StartupOptions, url);
     }
 

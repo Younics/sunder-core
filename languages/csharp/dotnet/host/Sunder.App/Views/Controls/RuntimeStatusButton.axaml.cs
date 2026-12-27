@@ -18,4 +18,11 @@ public partial class RuntimeStatusButton : UserControl
         await using var access = shell.CreateCompanionAccess();
         if (access is not null) await new CompanionAccessWindow(access).ShowDialog(window);
     }
+
+    private async void RemoteHosts_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window window) return;
+        if (Content is Button button) button.Flyout?.Hide();
+        await RemoteHostsWindow.ChangeModeAsync(window, remote: true);
+    }
 }

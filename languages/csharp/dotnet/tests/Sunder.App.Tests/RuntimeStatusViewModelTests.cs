@@ -49,6 +49,12 @@ public sealed class RuntimeStatusViewModelTests
         Assert.True(viewModel.IsRuntimeRunning);
         Assert.Equal("Runtime address invalid", viewModel.SystemStatusText);
         Assert.Contains("not a url", viewModel.RuntimeLastError);
+        viewModel.RuntimeAddressText = "https://companion.invalid/example#pair-v1.private";
+        await viewModel.ApplyRuntimeAddressAsync();
+        Assert.Equal(viewModel.ConnectedRuntimeAddress, viewModel.RuntimeAddressText);
+        Assert.DoesNotContain("private", viewModel.RuntimeLastError);
+        Assert.Equal(0, runtimeApiClientFactory.CreateCount);
+        Assert.Empty(persistedRuntimeUrls);
     }
 
     [Fact]

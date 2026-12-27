@@ -91,6 +91,8 @@
                     Command="{Binding RestartRuntimeCommand}" IsVisible="{Binding ShowRestartRuntimeButton}" IsEnabled="{Binding CanManageRuntime}" />
             <Button Classes="secondary-action compact-action" Content="Remote access…"
                     Click="RemoteAccess_OnClick" IsVisible="{Binding ShowRemoteAccessButton}" IsEnabled="{Binding CanManageRuntime}" />
+            <Button Classes="secondary-action compact-action" Content="Remote Hosts…"
+                    Click="RemoteHosts_OnClick" IsEnabled="{Binding CanManageRuntime}" />
             <Button
                     Classes="secondary-action compact-action danger-action"
                      Content="Stop Runtime"

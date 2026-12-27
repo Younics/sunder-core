@@ -11,6 +11,8 @@ public sealed class AppStartupOptions
     public bool HasExplicitRuntimeUrl { get; init; }
 
     internal LoginMode Login { get; init; }
+    internal bool? RemoteHosts { get; init; }
+    internal bool HasLocalLaunchArguments { get; init; }
 
     public string? RuntimeHostPath { get; init; }
 

@@ -32,7 +32,7 @@ internal sealed class CompanionStateFile : IDisposable
 
     internal CompanionStateFile(string root, string name)
     {
-        if (name is not ("devices" or "identity" or "profiles")) throw new ArgumentOutOfRangeException(nameof(name));
+        if (name is not ("devices" or "identity" or "profiles" or "desktop")) throw new ArgumentOutOfRangeException(nameof(name));
         // A full set of profiles includes 32 independently protected Windows
         // envelopes in addition to the escaped display names and public pins.
         _maximumBytes = name == "profiles" ? 64 * 1024 : 32 * 1024;
