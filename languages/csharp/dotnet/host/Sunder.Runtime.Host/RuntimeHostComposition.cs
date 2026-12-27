@@ -100,6 +100,7 @@ internal static class RuntimeHostComposition
         services.AddHostedService<RuntimeContentTransferCleanupService>();
         services.AddSingleton<RuntimeContentTransferService>();
         services.AddSingleton<RuntimeEventStreamService>();
+        services.AddSingleton<ShellNavigationStore>();
         services.AddSingleton<RuntimePackageRecoveryQueue>();
         services.AddSingleton<RuntimeRpcCatalog>();
         services.AddSingleton<RuntimeRpcPermissionStore>();

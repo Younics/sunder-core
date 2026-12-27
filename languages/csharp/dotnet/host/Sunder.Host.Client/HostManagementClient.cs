@@ -20,9 +20,18 @@ public sealed partial class HostManagementClient : IDisposable
     public HostManagementClient(
         Func<RuntimeConnectionInfo?> getConnection,
         HttpMessageHandler? handler = null)
+        : this(getConnection, handler, disposeHandler: true)
+    {
+    }
+
+    public HostManagementClient(
+        Func<RuntimeConnectionInfo?> getConnection,
+        HttpMessageHandler? handler,
+        bool disposeHandler)
     {
         _getConnection = getConnection ?? throw new ArgumentNullException(nameof(getConnection));
-        _client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
+        _client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null || disposeHandler)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };

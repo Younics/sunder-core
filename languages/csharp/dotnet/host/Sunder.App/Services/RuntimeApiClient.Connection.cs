@@ -2,8 +2,23 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
 
-public sealed partial class RuntimeApiClient
+internal interface IRuntimeShellNavigationClient : IRuntimeClient
 {
+    Task<RuntimeShellNavigationSnapshot> ReadAsync(Func<RuntimeConnectionInfo> expectedConnection, CancellationToken token);
+    Task<RuntimeShellNavigationCommit> UpdateAsync(
+        RuntimeShellNavigationUpdate update, Func<RuntimeConnectionInfo> expectedConnection, CancellationToken token);
+}
+
+public sealed partial class RuntimeApiClient : IRuntimeShellNavigationClient
+{
+    Task<RuntimeShellNavigationSnapshot> IRuntimeShellNavigationClient.ReadAsync(
+        Func<RuntimeConnectionInfo> expectedConnection, CancellationToken token)
+        => _management.GetShellNavigationAsync(token, expectedConnection);
+
+    Task<RuntimeShellNavigationCommit> IRuntimeShellNavigationClient.UpdateAsync(
+        RuntimeShellNavigationUpdate update, Func<RuntimeConnectionInfo> expectedConnection, CancellationToken token)
+        => _management.UpdateShellNavigationAsync(update, token, expectedConnection);
+
     public Task<SystemStatusResponse?> GetSystemStatusAsync(CancellationToken cancellationToken = default)
         => GetSystemStatusCoreAsync(cancellationToken);
 

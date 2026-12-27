@@ -249,6 +249,7 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.PackageDataDirectory,
         RuntimeStateDescriptor.CredentialsDirectory,
         RuntimeStateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.ShellNavigationFile,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
         RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
@@ -277,6 +278,7 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.ConnectionFile,
         RuntimeStateDescriptor.ConnectionLockFile,
         RuntimeStateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.ShellNavigationFile,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
         RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
@@ -526,12 +528,14 @@ public static class RuntimeStateReset
                 continue;
             }
             ValidateRegularFile(root, entry);
-            if (name == "rpc-permissions.json")
+            var navigationFile = Path.GetFileName(RuntimeStateDescriptor.ShellNavigationFile);
+            if (name == "rpc-permissions.json" || name == navigationFile)
             {
                 continue;
             }
             if (name == "installed-packages.json"
-                || IsDurableJsonTemporaryFile(name, "installed-packages.json"))
+                || IsDurableJsonTemporaryFile(name, "installed-packages.json")
+                || IsDurableJsonTemporaryFile(name, navigationFile))
             {
                 ValidateDeletionRegularFile(root, entry);
                 relativePaths.Add(RelativePath(root, entry));

@@ -123,11 +123,17 @@ internal sealed class RuntimeEventStreamService
     }
 
     public void PublishExecutionRuntimesChanged()
+        => PublishInvalidation(RuntimeEventKind.ExecutionRuntimesChanged);
+
+    public void PublishShellNavigationChanged()
+        => PublishInvalidation(RuntimeEventKind.ShellNavigationChanged);
+
+    private void PublishInvalidation(RuntimeEventKind kind)
     {
         lock (_stateGate)
         {
             if (_completed) return;
-            _feed.Publish(sequenceId => CreateEvent(sequenceId, RuntimeEventKind.ExecutionRuntimesChanged,
+            _feed.Publish(sequenceId => CreateEvent(sequenceId, kind,
                 _sessionGeneration, _operationPhase, _bootstrapState, []));
         }
     }

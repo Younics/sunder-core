@@ -145,6 +145,10 @@ public sealed class RuntimeResetAcceptanceTests
                 Permissions = Array.Empty<object>(),
             });
             File.WriteAllText(paths.RpcPermissionFilePath, rpcPermissionSentinel);
+            var navigation = Path.Combine(runtimeRoot, RuntimeStateDescriptor.ShellNavigationFile);
+            File.WriteAllText(navigation, "navigation-sentinel");
+            var uncommitted = navigation + $".tmp-{Guid.NewGuid():N}";
+            File.WriteAllText(uncommitted, "interrupted-write");
             var userFile = Path.Combine(root, "user-file.txt");
             File.WriteAllText(userFile, "user-file-sentinel");
             CreateExecutionRuntimeDerivedState(paths);
@@ -172,6 +176,8 @@ public sealed class RuntimeResetAcceptanceTests
             Assert.False(Directory.Exists(paths.ExecutionRuntimeTombstoneRootPath));
             Assert.Equal("credential-sentinel", File.ReadAllText(credentialsSentinel));
             Assert.Equal(rpcPermissionSentinel, File.ReadAllText(paths.RpcPermissionFilePath));
+            Assert.Equal("navigation-sentinel", File.ReadAllText(navigation));
+            Assert.False(File.Exists(uncommitted));
             Assert.Equal("user-file-sentinel", File.ReadAllText(userFile));
             Assert.False(string.IsNullOrWhiteSpace(reset.ReceiptRelativePath));
             Assert.True(File.Exists(Path.Combine(runtimeRoot, reset.ReceiptRelativePath)));

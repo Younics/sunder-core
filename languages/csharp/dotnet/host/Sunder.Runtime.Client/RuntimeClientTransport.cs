@@ -75,9 +75,12 @@ public sealed class RuntimeClientTransport : IDisposable
     }
 
     public Task<RuntimeHandshakeResponse> ProbeHandshakeAsync(CancellationToken cancellationToken = default)
+        => ProbeHandshakeAsync(null, cancellationToken);
+
+    internal Task<RuntimeHandshakeResponse> ProbeHandshakeAsync(RuntimeConnectionInfo? expected, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        return AuthenticatedHandler.ProbeHandshakeAsync(cancellationToken);
+        return AuthenticatedHandler.ProbeHandshakeAsync(cancellationToken, expected);
     }
 
     public Task<RuntimeHandshakeResponse> RefreshHandshakeAsync(CancellationToken cancellationToken = default)
@@ -86,11 +89,16 @@ public sealed class RuntimeClientTransport : IDisposable
         return AuthenticatedHandler.RefreshNegotiationAsync(cancellationToken);
     }
 
-    public async Task ShutdownWithoutProtocolNegotiationAsync(CancellationToken cancellationToken = default)
+    public Task ShutdownWithoutProtocolNegotiationAsync(CancellationToken cancellationToken = default)
+        => ShutdownWithoutProtocolNegotiationAsync(null, cancellationToken);
+
+    internal async Task ShutdownWithoutProtocolNegotiationAsync(
+        Func<RuntimeConnectionInfo>? expected, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         using var request = new HttpRequestMessage(HttpMethod.Post, CreateRequestUri("system/shutdown"));
         request.Options.Set(RuntimeAuthenticatedHttpMessageHandler.SkipProtocolNegotiationKey, true);
+        if (expected is not null) request.Options.Set(RuntimeAuthenticatedHttpMessageHandler.ExpectedConnectionKey, expected);
         using var response = await SendAsync(request, cancellationToken: cancellationToken).ConfigureAwait(false);
         await Responses.EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
     }

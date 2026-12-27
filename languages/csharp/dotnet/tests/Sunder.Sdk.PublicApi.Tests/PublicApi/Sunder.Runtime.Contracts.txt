@@ -1451,6 +1451,7 @@ type public enum Sunder.Runtime.Contracts.RuntimeEventKind : System.Int32, Syste
   field public const Sunder.Runtime.Contracts.RuntimeEventKind PackageRecoverySucceeded = 8
   field public const Sunder.Runtime.Contracts.RuntimeEventKind PackageRecoverySuspended = 9
   field public const Sunder.Runtime.Contracts.RuntimeEventKind SessionGenerationChanged = 1
+  field public const Sunder.Runtime.Contracts.RuntimeEventKind ShellNavigationChanged = 12
   field public const Sunder.Runtime.Contracts.RuntimeEventKind Snapshot = 0
   field public const Sunder.Runtime.Contracts.RuntimeEventKind SnapshotDiagnosticsChanged = 5
   field public const Sunder.Runtime.Contracts.RuntimeEventKind SnapshotMetadataChanged = 6
@@ -2502,6 +2503,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String RpcPermissionsV1 = "rpc-permissions.v1"
   field public const System.String RuntimeResourcePolicyV1 = "runtime-resource-policy.v1"
   field public const System.String SchemaFirstRpcV1 = "schema-first-rpc.v1"
+  field public const System.String ShellNavigationV1 = "shell-navigation.v1"
   field public const System.String StartupDiagnosticsV1 = "startup-diagnostics.v1"
   field public const System.String TargetAwarePackageSnapshotsV1 = "target-aware-package-snapshots.v1"
   field public const System.String VersionedApiV1 = "api.v1"
@@ -3743,6 +3745,77 @@ type public enum Sunder.Runtime.Contracts.RuntimeRpcRetrySafety : System.Int32, 
   field public const Sunder.Runtime.Contracts.RuntimeRpcRetrySafety Safe = 0
   field public const Sunder.Runtime.Contracts.RuntimeRpcRetrySafety Unsafe = 1
   field public System.Int32 value__
+type public sealed class Sunder.Runtime.Contracts.RuntimeShellNavigation : System.IEquatable<Sunder.Runtime.Contracts.RuntimeShellNavigation>
+  method public .ctor(Sunder.Runtime.Contracts.RuntimeShellView? LeftTop = null, Sunder.Runtime.Contracts.RuntimeShellView? Middle = null, Sunder.Runtime.Contracts.RuntimeShellView? RightTop = null, Sunder.Runtime.Contracts.RuntimeShellView? LeftBottom = null, Sunder.Runtime.Contracts.RuntimeShellView? RightBottom = null, Sunder.Runtime.Contracts.RuntimeShellView? ClosedMiddle = null, System.String? PrimaryViewId = null)
+  property Sunder.Runtime.Contracts.RuntimeShellView? ClosedMiddle { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellView? LeftBottom { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellView? LeftTop { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellView? Middle { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellView? RightBottom { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellView? RightTop { public get; public init; }
+  property System.String? PrimaryViewId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeShellNavigation <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeShellView? LeftTop, out Sunder.Runtime.Contracts.RuntimeShellView? Middle, out Sunder.Runtime.Contracts.RuntimeShellView? RightTop, out Sunder.Runtime.Contracts.RuntimeShellView? LeftBottom, out Sunder.Runtime.Contracts.RuntimeShellView? RightBottom, out Sunder.Runtime.Contracts.RuntimeShellView? ClosedMiddle, out System.String? PrimaryViewId)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeShellNavigation? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeShellNavigation? left, Sunder.Runtime.Contracts.RuntimeShellNavigation? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeShellNavigation? left, Sunder.Runtime.Contracts.RuntimeShellNavigation? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeShellNavigationCommit : System.IEquatable<Sunder.Runtime.Contracts.RuntimeShellNavigationCommit>
+  method public .ctor(System.Guid MutationId, System.Int64 AcceptedRevision, Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot Current)
+  property System.Int64 AcceptedRevision { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot Current { public get; public init; }
+  property System.Guid MutationId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeShellNavigationCommit <Clone>$()
+  method public System.Void Deconstruct(out System.Guid MutationId, out System.Int64 AcceptedRevision, out Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot Current)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeShellNavigationCommit? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeShellNavigationCommit? left, Sunder.Runtime.Contracts.RuntimeShellNavigationCommit? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeShellNavigationCommit? left, Sunder.Runtime.Contracts.RuntimeShellNavigationCommit? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot : System.IEquatable<Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot>
+  method public .ctor(System.Guid RuntimeInstanceId, System.Int64 SequenceId, System.Int64 Revision, System.Guid? LastMutationId, Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation)
+  property System.Int64 Revision { public get; public init; }
+  property System.Int64 SequenceId { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation { public get; public init; }
+  property System.Guid RuntimeInstanceId { public get; public init; }
+  property System.Guid? LastMutationId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RuntimeInstanceId, out System.Int64 SequenceId, out System.Int64 Revision, out System.Guid? LastMutationId, out Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot? left, Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot? left, Sunder.Runtime.Contracts.RuntimeShellNavigationSnapshot? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate : System.IEquatable<Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate>
+  method public .ctor(System.Guid RuntimeInstanceId, System.Int64 ExpectedRevision, System.Guid MutationId, Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation)
+  property System.Int64 ExpectedRevision { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation { public get; public init; }
+  property System.Guid MutationId { public get; public init; }
+  property System.Guid RuntimeInstanceId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RuntimeInstanceId, out System.Int64 ExpectedRevision, out System.Guid MutationId, out Sunder.Runtime.Contracts.RuntimeShellNavigation Navigation)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate? left, Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate? left, Sunder.Runtime.Contracts.RuntimeShellNavigationUpdate? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeShellView : System.IEquatable<Sunder.Runtime.Contracts.RuntimeShellView>
+  method public .ctor(System.String PackageId, System.String ViewId)
+  property System.String PackageId { public get; public init; }
+  property System.String ViewId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeShellView <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String ViewId)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeShellView? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeShellView? left, Sunder.Runtime.Contracts.RuntimeShellView? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeShellView? left, Sunder.Runtime.Contracts.RuntimeShellView? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeStackExportDetailSelection : System.IEquatable<Sunder.Runtime.Contracts.RuntimeStackExportDetailSelection>
   method public .ctor(System.String DetailId, System.Boolean IsSelected = true, System.String? ValueOverride = null, System.String? SensitivityOverride = null)
   property System.Boolean IsSelected { public get; public init; }

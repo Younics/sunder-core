@@ -2913,7 +2913,8 @@ public sealed partial class MainWindowViewModelShellViewTests
         IReadOnlyList<ShellPackageView>? initialViews = null,
         bool preserveStateForRestart = false,
         SunderUpdateService? updateService = null,
-        IWindowLauncher? windowLauncher = null
+        IWindowLauncher? windowLauncher = null,
+        RuntimeConnectionState? connections = null
     )
     {
         var state = initialState ?? new ShellState
@@ -2982,7 +2983,7 @@ public sealed partial class MainWindowViewModelShellViewTests
             new ShellStateService(statePath),
             snapshot,
             packageViewHostService,
-            new RuntimeConnectionState(AppStartupOptions.DefaultRuntimeUrl),
+            connections ?? new RuntimeConnectionState(AppStartupOptions.DefaultRuntimeUrl),
             runtimeApiClientFactory,
             new RuntimeAvailabilityManager(new AppStartupOptions()),
             new SystemStatusResponse("Runtime", "1.0.0", true, DateTimeOffset.UtcNow),

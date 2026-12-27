@@ -11,6 +11,8 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
         new("Sunder.Runtime.RequiredFeatures");
     internal static readonly HttpRequestOptionsKey<bool> SkipProtocolNegotiationKey =
         new("Sunder.Runtime.SkipProtocolNegotiation");
+    internal static readonly HttpRequestOptionsKey<Func<RuntimeConnectionInfo>> ExpectedConnectionKey =
+        new("Sunder.Runtime.ExpectedConnection");
     internal static readonly HttpRequestOptionsKey<JsonElement> RpcValueKey =
         new("Sunder.Runtime.RpcValue");
     internal static readonly HttpRequestOptionsKey<bool> RpcObservationKey = new("Sunder.Runtime.RpcObservation");
@@ -70,6 +72,8 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
     {
         var connection = _getConnection()
             ?? throw new InvalidOperationException("Authenticated Runtime connection information is not available.");
+        if (request.Options.TryGetValue(ExpectedConnectionKey, out var expected) && expected() != connection)
+            throw new InvalidOperationException("The Runtime connection changed before the request was sent.");
         if (request.RequestUri is null || !connection.CanSendTo(request.RequestUri))
         {
             throw new InvalidOperationException("Refusing to send Runtime credentials to a URL other than the authenticated Runtime URL.");
@@ -99,6 +103,9 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
                 limits.EnsureRpcValue(rpcValue, "Runtime RPC request value");
             }
             await PreflightJsonContentAsync(request, limits, deadline.Token).ConfigureAwait(false);
+            // A device can switch Hosts during protocol negotiation or preflight.
+            if (expected is not null && expected() != connection)
+                throw new InvalidOperationException("The Runtime connection changed before the request was sent.");
             var response = await base.SendAsync(request, deadline.Token).ConfigureAwait(false);
             EnsureResponseOrigin(connection, request, response);
             // The timeout bounds connection/setup. An established RPC observation
@@ -154,10 +161,13 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
         }
     }
 
-    internal Task<RuntimeHandshakeResponse> ProbeHandshakeAsync(CancellationToken cancellationToken = default)
+    internal Task<RuntimeHandshakeResponse> ProbeHandshakeAsync(CancellationToken cancellationToken = default,
+        RuntimeConnectionInfo? expected = null)
     {
         var connection = _getConnection()
             ?? throw new InvalidOperationException("Authenticated Runtime connection information is not available.");
+        if (expected is not null && connection != expected)
+            throw new InvalidOperationException("The Runtime connection changed before the handshake.");
         return RequestHandshakeAsync(connection, requireCompatibility: false, cancellationToken);
     }
 

@@ -21,10 +21,12 @@ internal sealed class ShellPackageLifecyclePresenter(
     public ShellPackageLifecyclePresentation PrepareLifecycleChanges(
         IReadOnlyList<ActivePackageDescriptor> activePackages,
         IReadOnlyList<ActivePackageDescriptor>? runtimeActivePackages = null,
-        IReadOnlyList<SessionPackageDescriptor>? sessionPackages = null)
+        IReadOnlyList<SessionPackageDescriptor>? sessionPackages = null,
+        Func<ShellState, RuntimeShellNavigation?>? prepareNavigation = null)
     {
         var projectedState = ShellStateSnapshotFactory.Clone(shellState);
         foreach (var view in viewsById.Values) projectedState.ViewPackageIds[view.ViewId] = view.PackageId;
+        var navigation = prepareNavigation?.Invoke(projectedState);
         var shellSnapshot = shellCompositionService.Compose(
             IncludeQuarantinedPackages(activePackages, runtimeActivePackages),
             projectedState,
@@ -34,6 +36,8 @@ internal sealed class ShellPackageLifecyclePresenter(
             ShellNormalizationPolicy.AuthoritativeRuntimeSnapshot,
             runtimeActivePackages is null ? null : ShellCompositionService.GetUnavailablePackageIds(
                 activePackages, runtimeActivePackages, sessionPackages));
+        if (navigation is not null)
+            shellSnapshot = ShellNavigationProjection.Apply(shellSnapshot, navigation);
         var stabilizableViewIds = activePackages
             .SelectMany(package => package.Views)
             .Select(view => view.ViewId)
@@ -92,7 +96,7 @@ internal sealed class ShellPackageLifecyclePresenter(
         IReadOnlySet<string> stabilizedViewIds,
         IReadOnlySet<string>? retainedPackageIds = null)
     {
-        ApplyProjectionState(presentation.Snapshot.State, shellState);
+        ShellStateSnapshotFactory.ApplyPackageLayout(presentation.Snapshot.State, shellState);
         removeRetainedPackageViews?.Invoke(viewsById.Values.Select(view => view.PackageId)
             .Where(id => retainedPackageIds?.Contains(id) != true).ToHashSet(StringComparer.OrdinalIgnoreCase));
         viewsById.Clear();
@@ -146,20 +150,6 @@ internal sealed class ShellPackageLifecyclePresenter(
             .Where(viewId => !string.IsNullOrWhiteSpace(viewId) && activeViewIds.Contains(viewId))
             .Select(viewId => viewId!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static void ApplyProjectionState(ShellState projection, ShellState target)
-    {
-        target.ViewPlacements = projection.ViewPlacements;
-        target.ViewPackageIds = projection.ViewPackageIds;
-        target.ViewOrder = projection.ViewOrder;
-        target.HiddenHotbarViewIds = projection.HiddenHotbarViewIds;
-        target.SelectedLeftTopViewId = projection.SelectedLeftTopViewId;
-        target.SelectedMiddleViewId = projection.SelectedMiddleViewId;
-        target.ClosedMiddleViewId = projection.ClosedMiddleViewId;
-        target.SelectedRightTopViewId = projection.SelectedRightTopViewId;
-        target.SelectedLeftBottomViewId = projection.SelectedLeftBottomViewId;
-        target.SelectedRightBottomViewId = projection.SelectedRightBottomViewId;
     }
 
 }
