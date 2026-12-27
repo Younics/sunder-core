@@ -6,7 +6,7 @@ This is the canonical documentation for implemented current-user Host behavior. 
 
 Opening Sunder starts its managed current-user Host when needed. Closing a desktop window or choosing **Quit Sunder** leaves it running. A manually stopped Runtime stays stopped when the App reopens or starts at login. Starting automatically at login is opt-in under **Settings → General**.
 
-The Host remains bound to `http://127.0.0.1:5275/`; remote TLS and pairing are separate work. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
+The Host remains bound to `http://127.0.0.1:5275/`. Optional remote access uses an outbound connection and leaves this listener on loopback. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
 
 No App distribution requires administrator privileges, a dedicated operating-system account, or a companion MSI, DEB, or PKG. Runtime packages execute with the current desktop user's permissions.
 

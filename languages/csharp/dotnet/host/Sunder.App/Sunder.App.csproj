@@ -39,6 +39,7 @@
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="LiveMarkdown.Avalonia" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="QRCoder" />
     <PackageReference Include="Velopack" />
   </ItemGroup>
 

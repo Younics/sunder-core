@@ -115,6 +115,29 @@ public sealed class RuntimeStatusViewModelTests
     }
 
     [Fact]
+    public void CompanionOwnerIsAvailableOnlyForTheObservedOnlineLocalHostEvenWithRuntimeStopped()
+    {
+        var first = AppStartupOptions.DefaultRuntimeUrl;
+        var state = new RuntimeConnectionState(first, url => new(url, "test-owner"));
+        using var manager = new RuntimeAvailabilityManager(new(), state);
+        var status = new RuntimeStatusViewModel(state, new FakeRuntimeApiClientFactory(), manager, "", null, [], _ => { });
+        Assert.False(status.ShowRemoteAccessButton);
+        status.IsHostOnline = true;
+        Assert.True(status.ShowRemoteAccessButton);
+        var bound = Assert.IsType<RuntimeConnectionState.LocalHostOperation>(status.BindCompanionOwner());
+        status.IsRuntimeBusy = true;
+        Assert.Null(status.BindCompanionOwner());
+        status.IsRuntimeBusy = false;
+        state.RuntimeUrl = new Uri("https://remote.example/office/");
+        Assert.False(status.ShowRemoteAccessButton);
+        Assert.Null(status.BindCompanionOwner());
+        state.RuntimeUrl = first;
+        Assert.False(status.ShowRemoteAccessButton);
+        Assert.Null(status.BindCompanionOwner());
+        Assert.Throws<InvalidOperationException>(bound.EnsureCurrent);
+    }
+
+    [Fact]
     public async Task SwitchingAwayAndBackDiscardsBothThePendingStartAndQueuedCommands()
     {
         var first = AppStartupOptions.DefaultRuntimeUrl;

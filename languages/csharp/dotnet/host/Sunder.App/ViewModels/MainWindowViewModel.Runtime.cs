@@ -28,6 +28,10 @@ public partial class MainWindowViewModel
     public string HostStatusText => _runtimeStatus.HostStatusText;
     public bool ShowStartHostButton => _runtimeStatus.ShowStartHostButton;
     public bool ShowRestartRuntimeButton => _runtimeStatus.ShowRestartRuntimeButton;
+    public bool ShowRemoteAccessButton => _runtimeStatus.ShowRemoteAccessButton;
+
+    internal CompanionAccessViewModel? CreateCompanionAccess()
+        => !_disposed && _runtimeStatus.BindCompanionOwner() is { } owner ? new(owner) : null;
 
     public string RuntimeLastError => _runtimeStatus.RuntimeLastError;
 

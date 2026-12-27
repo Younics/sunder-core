@@ -63,6 +63,17 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     public bool ShowStopRuntimeButton => CanManageLocalHost && IsHostOnline && IsRuntimeRunning;
     public bool ShowStartHostButton => CanManageLocalHost && !IsHostOnline && !IsRuntimeRunning;
     public bool ShowRestartRuntimeButton => CanManageLocalHost && IsHostOnline && IsRuntimeRunning;
+    public bool ShowRemoteAccessButton => IsHostOnline && _observedSession == _runtimeConnectionState.CurrentSession
+        && _observedSession.RuntimeUrl is { IsLoopback: true, Scheme: "http", AbsolutePath: "/", UserInfo.Length: 0,
+            Query.Length: 0, Fragment.Length: 0 };
+
+    internal RuntimeConnectionState.LocalHostOperation? BindCompanionOwner()
+    {
+        if (!ShowRemoteAccessButton || IsRuntimeBusy) return null;
+        var selected = _observedSession;
+        var operation = _runtimeConnectionState.BindLocalOperation(selected.RuntimeUrl);
+        return selected == _runtimeConnectionState.CurrentSession ? operation : null;
+    }
 
     [ObservableProperty]
     private bool _isHostOnline;
@@ -119,6 +130,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowStopRuntimeButton));
         OnPropertyChanged(nameof(ShowStartHostButton));
         OnPropertyChanged(nameof(ShowRestartRuntimeButton));
+        OnPropertyChanged(nameof(ShowRemoteAccessButton));
     }
 
     partial void OnRuntimeLastErrorChanged(string value) => OnPropertyChanged(nameof(ShowRuntimeError));
