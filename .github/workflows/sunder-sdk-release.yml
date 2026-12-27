@@ -737,7 +737,11 @@ jobs:
   publish-native:
     name: Publish ${{ matrix.name }}
     needs: [select, validation, prepare-native, package-native, package-app]
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.native_count > 0 && (needs.validation.result == 'success' || (needs.select.outputs.work == 'false' && needs.validation.result == 'skipped')) && (needs.select.outputs.native_build_count == '0' || (needs.prepare-native.result == 'success' && (needs.package-native.result == 'success' || (needs.select.outputs.binary_packages == 'false' && needs.package-native.result == 'skipped')) && (needs.package-app.result == 'success' || (needs.select.outputs.app_packages == 'false' && needs.package-app.result == 'skipped')))) }}
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.native_count > 0
+      && (needs.validation.result == 'success' || (needs.select.outputs.work == 'false' && needs.validation.result == 'skipped'))
+      && (needs.select.outputs.native_build_count == '0' || (needs.prepare-native.result == 'success'
+        && (needs.package-native.result == 'success' || (needs.select.outputs.binary_packages == 'false' && needs.package-native.result == 'skipped'))
+        && (needs.package-app.result == 'success' || (needs.select.outputs.app_packages == 'false' && needs.package-app.result == 'skipped')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: sunder-github-release-promotion
@@ -810,8 +814,13 @@ jobs:
 
   stage:
     name: Retain tested packages
-    needs: [select, validation]
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.selected_count > 0 && (needs.validation.result == 'success' || (needs.validation.result == 'skipped' && needs.select.outputs.work == 'false' && needs.select.outputs.recover == 'true')) }}
+    # Leave no SDK approval pending when a selected native build needs a retry.
+    needs: [select, validation, prepare-native, package-native, package-app]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.selected_count > 0
+      && (needs.validation.result == 'success' || (needs.validation.result == 'skipped' && needs.select.outputs.work == 'false' && needs.select.outputs.recover == 'true'))
+      && (needs.select.outputs.native_build_count == '0' || (needs.prepare-native.result == 'success'
+        && (needs.package-native.result == 'success' || (needs.select.outputs.binary_packages == 'false' && needs.package-native.result == 'skipped'))
+        && (needs.package-app.result == 'success' || (needs.select.outputs.app_packages == 'false' && needs.package-app.result == 'skipped')))) }}
     runs-on: ubuntu-24.04
     environment: sunder-core-release
     permissions:
