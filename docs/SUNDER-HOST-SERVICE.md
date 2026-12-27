@@ -200,6 +200,32 @@ Resolve both IDs against the current authenticated package registrations
 before displaying anything. A missing presentation on one client must not
 erase another client's selection.
 
+#### Desktop behavior
+
+Desktop reads the selection for the authenticated Runtime before attaching
+the first package views. With no committed selection it uses the device's
+initial layout. Opening the shell, resizing a panel or receiving another
+device's selection never publishes a change. Safe mode and sessions with
+development package folders use local selections. Older Runtimes that lack
+`shell-navigation.v1` continue to work locally.
+
+After reveal, Desktop refreshes the selection on connection, reconnect,
+snapshot and navigation events. Only affected panels change. For example,
+closing a view on one device cancels a pending switch in that panel on
+another device. When a user opens a view, Desktop marks it as primary for
+compact clients. Edits to other panels preserve selections that this device
+cannot display. The Host stores view identities only; navigation parameters
+and package-specific data such as the active conversation have separate
+lifetimes.
+
+Desktop serializes writes against the last confirmed revision. A conflict or
+an uncertain reply forces a fresh read, even if the first read fails. Desktop
+discards queued changes from that attempt. The user can select again after
+the refresh. Changing Hosts or replacing the Runtime retires the previous
+selection session. A new session uses the replacement catalog only after it
+has been published successfully. While displaying a nonlocal catalog,
+Desktop preserves the local Host's saved package layout on disk.
+
 ## Package Session Startup
 
 The Runtime worker validates the complete package dependency graph before activation. It prepares independent packages concurrently, partitions valid packages into stable dependency waves, and starts Workers concurrently only within the current wave. A dependent wave cannot start until every Worker in the preceding wave is candidate-ready. Publication remains sequential, and Runtime commits the candidate generation only after the complete graph is ready. A candidate failure cancels pending starts, strictly stops started candidate Workers in reverse plan order, and leaves the previous generation recoverable.

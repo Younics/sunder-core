@@ -201,6 +201,7 @@ public sealed class ShellStartupCoordinator
         var runtimeUrl = ResolveRuntimeUrl(startupOptions, shellState, warnings);
         var runtimeConnectionState = _runtimeConnectionState;
         runtimeConnectionState.RuntimeUrl = runtimeUrl;
+        var selectedHost = runtimeConnectionState.CurrentSession;
         var runtimeApiClientFactory = _runtimeApiClientFactory;
         var runtimeAvailabilityManager = _runtimeAvailabilityManager;
         var notificationCenter = _notificationCenter;
@@ -254,8 +255,9 @@ public sealed class ShellStartupCoordinator
                         .ConfigureAwait(false);
 
                     var ready = await runtimeAvailabilityManager
-                        .ConnectForStartupAsync(runtimeConnectionState.RuntimeUrl, cancellationToken)
+                        .ConnectForStartupAsync(selectedHost.RuntimeUrl, cancellationToken)
                         .ConfigureAwait(false);
+                    runtimeConnectionState.EnsureCurrent(selectedHost);
                     LogStartupPhase(StartupPhase.RuntimeHost, phaseStopwatch);
                     connectingHost = false;
                     if (ready) await LoadConnectedPackagesAsync().ConfigureAwait(false);
@@ -351,6 +353,7 @@ public sealed class ShellStartupCoordinator
                 PackageViewHostService? candidatePackageViewHostService = null;
                 try
                 {
+                    runtimeConnectionState.EnsureCurrent(selectedHost);
                     candidatePackageViewHostService = await _packageViewHostServiceFactory
                         .CreateForPackagesAsync(activePackages, packageSources, cancellationToken)
                         .ConfigureAwait(false);
@@ -461,10 +464,22 @@ public sealed class ShellStartupCoordinator
 
         ShellStartupResult? result = null;
         RuntimeEventSubscriptionService? runtimeEventSubscription = null;
+        ShellNavigationSession? navigation = null;
         try
         {
             startupAttempt.EnterPhase(StartupPhase.ShellComposition);
             cancellationToken.ThrowIfCancellationRequested();
+            var shareSelection = !openCoreShell && startupOptions.DevPackageFolders.Count == 0;
+            runtimeConnectionState.EnsureCurrent(selectedHost);
+            if (shareSelection && runtimePackageSnapshot is not null)
+            {
+                navigation = new(runtimeConnectionState, selectedHost, runtimePackageSnapshot.RuntimeInstanceId,
+                    runtimeApiClientFactory, _uiDispatcher);
+                await navigation.ReadInitialAsync(cancellationToken).ConfigureAwait(false);
+                runtimeConnectionState.EnsureCurrent(selectedHost);
+            }
+            if (!selectedHost.CanManageLocalHost)
+                ShellStateSnapshotFactory.ApplyPackageLayout(new() { IsRemoteProjection = true }, shellState);
             var shellSnapshot = _shellCompositionService.Compose(
                 activePackages,
                 shellState,
@@ -477,6 +492,8 @@ public sealed class ShellStartupCoordinator
                 runtimePackageSnapshot is null ? null : ShellCompositionService.GetUnavailablePackageIds(
                     activePackages, runtimePackageSnapshot.ActivePackages, runtimePackageSnapshot.SessionPackages)
             );
+            if (navigation?.Selection is { } selection)
+                shellSnapshot = ShellNavigationProjection.Apply(shellSnapshot, selection);
             cancellationToken.ThrowIfCancellationRequested();
             if (runtimePackageSnapshot is not null)
             {
@@ -521,6 +538,12 @@ public sealed class ShellStartupCoordinator
                                 systemStatus,
                                 deferInitialHostedViews: true
                             );
+                            if (shareSelection && runtimeEventSubscription is not null)
+                            {
+                                runtimeConnectionState.EnsureCurrent(selectedHost);
+                                mainWindowViewModel.ConnectNavigation(runtimeEventSubscription, navigation);
+                                navigation = null;
+                            }
                             cancellationToken.ThrowIfCancellationRequested();
 
                             return new ShellStartupResult(
@@ -588,6 +611,7 @@ public sealed class ShellStartupCoordinator
         }
         catch
         {
+            navigation?.Dispose();
             if (result is not null)
             {
                 await result.DisposeAsync().ConfigureAwait(false);

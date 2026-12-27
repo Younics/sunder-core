@@ -103,6 +103,9 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
                 limits.EnsureRpcValue(rpcValue, "Runtime RPC request value");
             }
             await PreflightJsonContentAsync(request, limits, deadline.Token).ConfigureAwait(false);
+            // A device can switch Hosts during protocol negotiation or preflight.
+            if (expected is not null && expected() != connection)
+                throw new InvalidOperationException("The Runtime connection changed before the request was sent.");
             var response = await base.SendAsync(request, deadline.Token).ConfigureAwait(false);
             EnsureResponseOrigin(connection, request, response);
             // The timeout bounds connection/setup. An established RPC observation

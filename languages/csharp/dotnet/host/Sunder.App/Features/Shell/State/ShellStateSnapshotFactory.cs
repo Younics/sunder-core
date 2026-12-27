@@ -10,6 +10,7 @@ internal static class ShellStateSnapshotFactory
             Revision = state.Revision,
             LayoutVersion = state.LayoutVersion,
             HasInitializedLayout = state.HasInitializedLayout,
+            IsRemoteProjection = state.IsRemoteProjection,
             ViewPlacements = new Dictionary<string, RailPlacement>(state.ViewPlacements, StringComparer.OrdinalIgnoreCase),
             ViewPackageIds = new Dictionary<string, string>(state.ViewPackageIds, StringComparer.OrdinalIgnoreCase),
             ViewOrder = new Dictionary<string, int>(state.ViewOrder, StringComparer.OrdinalIgnoreCase),
@@ -39,6 +40,21 @@ internal static class ShellStateSnapshotFactory
             PreferredRuntimeUrl = state.PreferredRuntimeUrl,
             PackageUiRecovery = state.PackageUiRecovery,
         };
+
+    public static void ApplyPackageLayout(ShellState projection, ShellState target)
+    {
+        target.IsRemoteProjection = projection.IsRemoteProjection;
+        target.ViewPlacements = projection.ViewPlacements;
+        target.ViewPackageIds = projection.ViewPackageIds;
+        target.ViewOrder = projection.ViewOrder;
+        target.HiddenHotbarViewIds = projection.HiddenHotbarViewIds;
+        target.SelectedLeftTopViewId = projection.SelectedLeftTopViewId;
+        target.SelectedMiddleViewId = projection.SelectedMiddleViewId;
+        target.ClosedMiddleViewId = projection.ClosedMiddleViewId;
+        target.SelectedRightTopViewId = projection.SelectedRightTopViewId;
+        target.SelectedLeftBottomViewId = projection.SelectedLeftBottomViewId;
+        target.SelectedRightBottomViewId = projection.SelectedRightBottomViewId;
+    }
 
     private static ShellWindowPlacement? ClonePlacement(ShellWindowPlacement? placement)
         => placement is null

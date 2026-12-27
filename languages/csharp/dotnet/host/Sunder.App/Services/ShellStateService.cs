@@ -80,6 +80,7 @@ public sealed class ShellStateService : IDisposable
             // closed. The session queue/flush is explicitly ordered and may carry
             // an old disk revision without carrying old UI preferences.
             if (!allowStale && state.Revision < persisted.Revision) return persisted.Revision;
+            if (state.IsRemoteProjection) ShellStateSnapshotFactory.ApplyPackageLayout(persisted, state);
             state.Revision = Math.Max(state.Revision, persisted.Revision) + 1;
             WriteCore(state);
             return state.Revision;

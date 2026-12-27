@@ -71,6 +71,24 @@ public sealed class RuntimeClientTransportTests
     }
 
     [Fact]
+    public async Task SwitchingHostsDuringNegotiationPreventsDispatchOfThePendingSelection()
+    {
+        var original = new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret");
+        var selected = original;
+        var handshake = CreateHandshake();
+        var handler = new RecordingHandler(_ =>
+        {
+            selected = new RuntimeConnectionInfo(new Uri("http://other.test/"), "other");
+            return Json(handshake with { SupportedFeatures = [.. handshake.SupportedFeatures, RuntimeProtocolFeatures.ShellNavigationV1] });
+        });
+        using var client = new RuntimeManagementClient(() => original, handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.UpdateShellNavigationAsync(
+            new(handshake.RuntimeInstanceId, 0, Guid.NewGuid(), new(Middle: new("example.agent", "chat"))),
+            expectedConnection: () => selected));
+        Assert.Equal(["/api/handshake"], handler.Paths);
+    }
+
+    [Fact]
     public async Task OlderHostReceivesNoShellSelectionsWithoutNegotiatedNavigation()
     {
         var handshake = CreateHandshake();

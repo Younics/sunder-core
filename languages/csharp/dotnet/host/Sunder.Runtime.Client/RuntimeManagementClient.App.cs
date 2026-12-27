@@ -107,14 +107,15 @@ public sealed partial class RuntimeManagementClient
         await _responses.EnsureSuccessAsync(response, token).ConfigureAwait(false);
     }
 
-    public Task<RuntimeShellNavigationSnapshot> GetShellNavigationAsync(CancellationToken token = default)
+    public Task<RuntimeShellNavigationSnapshot> GetShellNavigationAsync(
+        CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
         => GetRequiredAsync<RuntimeShellNavigationSnapshot>(
-            "shell/navigation", RuntimeProtocolFeatures.ShellNavigationV1, token);
+            "shell/navigation", RuntimeProtocolFeatures.ShellNavigationV1, token, expectedConnection);
 
     public Task<RuntimeShellNavigationCommit> UpdateShellNavigationAsync(
-        RuntimeShellNavigationUpdate update, CancellationToken token = default)
+        RuntimeShellNavigationUpdate update, CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
         => PostAsync<RuntimeShellNavigationUpdate, RuntimeShellNavigationCommit>(
-            "shell/navigation", update, RuntimeProtocolFeatures.ShellNavigationV1, token);
+            "shell/navigation", update, RuntimeProtocolFeatures.ShellNavigationV1, token, expectedConnection);
 
     public Task<RuntimeEventSnapshot> GetRuntimeEventSnapshotAsync(
         long afterSequenceId = 0,

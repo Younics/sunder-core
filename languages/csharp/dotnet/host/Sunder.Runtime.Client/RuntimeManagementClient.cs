@@ -14,9 +14,12 @@ public sealed partial class RuntimeManagementClient : IDisposable
         return await _responses.ReadRequiredJsonAsync<T>(response, token).ConfigureAwait(false);
     }
 
-    private async Task<T> GetRequiredAsync<T>(string path, string requiredFeature, CancellationToken token)
+    private async Task<T> GetRequiredAsync<T>(string path, string requiredFeature, CancellationToken token,
+        Func<RuntimeConnectionInfo>? expectedConnection = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, CreateUri(path));
+        if (expectedConnection is not null)
+            request.Options.Set(RuntimeAuthenticatedHttpMessageHandler.ExpectedConnectionKey, expectedConnection);
         request.Options.Set(
             RuntimeAuthenticatedHttpMessageHandler.RequiredFeaturesKey,
             new[] { requiredFeature });
@@ -34,12 +37,15 @@ public sealed partial class RuntimeManagementClient : IDisposable
         string path,
         TRequest request,
         string requiredFeature,
-        CancellationToken token)
+        CancellationToken token,
+        Func<RuntimeConnectionInfo>? expectedConnection = null)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, CreateUri(path))
         {
             Content = JsonContent.Create(request),
         };
+        if (expectedConnection is not null)
+            message.Options.Set(RuntimeAuthenticatedHttpMessageHandler.ExpectedConnectionKey, expectedConnection);
         message.Options.Set(
             RuntimeAuthenticatedHttpMessageHandler.RequiredFeaturesKey,
             new[] { requiredFeature });
