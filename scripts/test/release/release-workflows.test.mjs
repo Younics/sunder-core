@@ -18,7 +18,7 @@ function dependencies(name) {
 }
 
 function mayRun(name, needs) {
-  const expression = /^    if: (.*)$/mu.exec(jobs[name])?.[1];
+  const expression = /^    if: (.+(?:\n      .+)*)$/mu.exec(jobs[name])?.[1];
   const success = dependencies(name).every(name => needs[name]?.result === "success");
   if (expression === undefined) return success;
   if (!/\b(?:always|cancelled|success|failure)\(/u.test(expression) && !success) return false;
@@ -141,22 +141,33 @@ test("selected checks cross the skipped entry job and stop at failed prerequisit
   }
 });
 
-test("App Host and CLI publication work with skipped SDK jobs and reject missing required packaging", () => {
-  for (const app of [true, false]) {
-    const needs = state({ work: "true", native_count: "1", native_build_count: "1", app_packages: String(app), binary_packages: String(!app) });
-    for (const name of ["preflight", "validation", "prepare-native"]) needs[name].result = "success";
-    if (!app) needs["package-native"].result = "success";
-    assert.equal(mayRun(app ? "package-app" : "package-native", needs), true);
-    needs[app ? "package-app" : "package-native"].result = "success";
+test("native promotion and SDK staging both wait for every selected native build", () => {
+  for (const [app, binary] of [[true, false], [false, true], [true, true]]) {
+    const count = String(Number(app) + Number(binary));
+    const needs = state({ work: "true", native_count: count, native_build_count: count,
+      app_packages: String(app), binary_packages: String(binary) });
+    needs.validation.result = "success";
+    const builds = ["prepare-native"];
+    if (binary) builds.push("package-native");
+    if (app) builds.push("package-app");
+    for (const name of builds) {
+      assert.equal(mayRun(name, needs), true, name);
+      needs[name].result = "success";
+    }
     assert.equal(mayRun("publish-native", needs), true);
     assert.equal(mayRun("stage", needs), false);
-    for (const missing of ["failure", "cancelled", "skipped"]) {
-      const broken = structuredClone(needs);
-      broken[app ? "package-app" : "package-native"].result = missing;
-      assert.equal(mayRun("publish-native", broken), false, missing);
+    Object.assign(needs.select.outputs, { selected_count: "2", npm_count: "1", nuget_count: "1" });
+    for (const gate of ["stage", "publish-native"]) {
+      assert.equal(mayRun(gate, needs), true, gate);
+      for (const job of ["validation", ...builds]) {
+        for (const result of ["failure", "cancelled", "skipped", "abandoned"]) {
+          const broken = structuredClone(needs);
+          broken[job].result = result;
+          assert.equal(mayRun(gate, broken), false, `${gate} after ${job}: ${result}`);
+        }
+        assert.ok(dependencies(gate).includes(job), `${gate} must wait for ${job}`);
+      }
     }
-    needs.validation.result = "failure";
-    assert.equal(mayRun("publish-native", needs), false);
   }
 });
 
