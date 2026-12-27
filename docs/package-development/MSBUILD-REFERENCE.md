@@ -525,6 +525,7 @@ Common MSBuild properties used by the package targets:
 | `SunderPackagePrimaryProject` | Opts the canonical Worker/package csproj into current-RID build composition and universal pack fan-out |
 | `SunderPackageAppProject` | Optional build-only App csproj path; pair it with the documented non-building, non-compiling restore edge, and tooling explicitly builds it once |
 | `SunderPackageComposeRuntimeIdentifiers` | RID leaves selected for primary aggregation; defaults to all configured RIDs and may be set to one RID for prebuilt fan-in |
+| `SunderPackageBrowser` | Opts a single-project Avalonia package into an [experimental Browser presentation](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental). Defaults to `false`. |
 | `SunderPackageUsePrebuiltLeaves` | Uses retained leaves without Worker/App builds; canonical generated-role projects require qualified evidence and `BuildProjectReferences=false` |
 | `SunderPackagePrebuiltRoleInputsFile` | Compact exact-RID/path/SHA-256 selection file for canonical generated-role prebuilt Pack |
 | `SunderPackageRoleInputSourceRoot` | Reviewed source root retained with the same relative layout on native producers and fan-in |

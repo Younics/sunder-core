@@ -56,8 +56,10 @@
     <ItemGroup>
       <_SunderRoleLeaf Include="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/sunder-dev"
                        DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/" />
+      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
     </ItemGroup>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderRoleLeaf)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                BrowserRolePlans="@(_SunderBrowserPlan)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                 ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(SunderDevOutputDiscoveryRoot)" ExpectedPackageVersion="$(Version)" />
     <ManageSunderPackageRoleInputsTask Action="Export" ProjectDirectory="$(MSBuildProjectDirectory)" CapturedInputs="@(_SunderQualifiedRoleInputFrame)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"

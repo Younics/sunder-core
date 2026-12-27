@@ -313,6 +313,44 @@ module and host-supplied dependencies; it does not
 manually construct a substitute view model. Additional resource/generator cases
 are qualified when a supported package actually uses them.
 
+### Browser presentations (experimental)
+
+For a package with generated Avalonia views, add this property to the authored
+project and install the `wasm-tools` workload for the selected .NET 11 SDK:
+
+```xml
+<PropertyGroup>
+  <SunderPackageBrowser>true</SunderPackageBrowser>
+</PropertyGroup>
+```
+
+Run the usual Build or `PackSunderPackage` target. Build includes the presentation
+in `sunder-dev`. Pack produces one [Manifest V2 archive](../SUNDER-PACKAGE-STANDARD.md#browser-presentation-draft)
+with all selected native roles and a single `app/browser-wasm` target. The property
+defaults to false. Native-only packages keep Manifest V1 and require no WASM workload.
+
+The first selected native RID supplies its compiled App assembly, including the
+generated constructors, compiled XAML and embedded Avalonia resources. This App
+uses portable IL without debug symbols. Keep its dependencies portable: platform
+binaries, P/Invoke, Worker assemblies and loose files under `lib/` are rejected.
+Put icons under `Assets/` and use `assets/` paths in view declarations. Only
+referenced view icons are copied into the presentation.
+
+Use stable lowercase view IDs below the package ID. A settings control reserves
+`<package-id>.settings` and stays out of the hotbar. Declare 1–32 views including
+settings. Each frame starts one view in the selected Graphite theme. The current
+adapter supports view lifetime and navigation with empty parameters. Host RPC,
+settings persistence, file access and native services are unavailable in this
+preview. A successful build alone cannot establish compatibility with those services.
+
+The producer generates a temporary `net11.0-browser` application, restores
+Browser, Fluent and Inter packages at the App's exact Avalonia version and
+publishes in Release. This additional restore can require network access even
+when the authored project was already restored. Managed trimming is disabled
+to preserve runtime serialization. The final uncompressed Browser files must
+fit the 64 MiB format limit. An invalid presentation or publish failure stops
+the build. For signed native inputs follow [prebuilt Pack](PREBUILT-ROLE-INPUTS.md#browser-inputs).
+
 ### Live editor integration
 
 Sunder is IDE-independent. The shared implementation uses a portable `netstandard2.0`

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net11.0-browser</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Sunder.Presentation</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <!-- The managed App bridge uses reflection for package-local JSON types. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <WasmEnableHotReload>false</WasmEnableHotReload>
+    <CompressionEnabled>false</CompressionEnabled>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Browser" Version="[$(PresentationAvaloniaVersion)]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[$(PresentationAvaloniaVersion)]" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="[$(PresentationAvaloniaVersion)]" />
+    <Reference Include="inputs/*.dll" Private="true" />
+  </ItemGroup>
+  <Import Project="BrowserPublish.targets" />
+</Project>

@@ -235,9 +235,12 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         var validation = SunderPackageArchiveInspector.ValidateExtractedPackageAsync(leaf, _cancellation.Token).GetAwaiter().GetResult();
         if (!validation.Success) throw Invalid("Canonical native leaf validation failed: " + string.Join(" | ", validation.Errors));
         var manifest = validation.Manifest!;
+        var browser = frame.Properties.GetValueOrDefault("SunderPackageBrowser") == "true";
+        var native = manifest.Targets!.Where(target => target!.Rid != SunderPackageFormat.BrowserRid).ToArray();
         if (manifest.Id != frame.PackageId || manifest.Version != frame.PackageVersion
-            || manifest.Targets!.Any(target => target!.Rid != frame.RuntimeIdentifier || target.TargetFramework != frame.TargetFramework)
-            || !manifest.Targets!.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
+            || browser != (manifest.ManifestVersion == SunderPackageFormat.BrowserManifestVersion)
+            || native.Any(target => target!.Rid != frame.RuntimeIdentifier || target.TargetFramework != frame.TargetFramework)
+            || !native.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
             throw Invalid("The native package/version/framework/RID/role closure differs from its source frame.");
         var baselinePath = Child(input.GetMetadata("SourceRoot"), frame.OwnedBaseline);
         var baseline = GeneratedOutputPathSafety.PathExists(baselinePath) ? SunderRpcAuthoringDocuments.ReadOwnedPackageBaseline(baselinePath)

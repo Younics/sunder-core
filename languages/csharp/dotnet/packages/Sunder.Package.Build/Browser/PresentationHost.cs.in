@@ -1,0 +1,37 @@
+using System.Text.Json;
+using Avalonia.Controls;
+using Sunder.App.Bridge;
+
+namespace Sunder.Presentation;
+
+// This adapter lives inside the untrusted presentation. It has no Host credentials,
+// native service channel or ambient storage authority.
+internal sealed class PresentationHost : IAppPackageHostV1, IAppContributionSinkV1
+{
+    internal Dictionary<string, Func<Control>> Views { get; } = new(StringComparer.Ordinal);
+    public string PackageId => Identity.PackageId;
+    public string PackageVersion => Identity.Version;
+    public string ContentRootPath => throw Unavailable();
+
+    public void RegisterView(AppViewRegistrationV1 registration, Func<Control> factory)
+        => Views.Add(registration.Id, factory);
+    public void RegisterSettingsView(Func<Control> factory) => Views.Add(Identity.SettingsViewId, factory);
+
+    public JsonElement Get(string operation, JsonElement arguments) => operation switch
+    {
+        "views.owned-lifetime.v1" => JsonElement.Parse("true"),
+        "logging.enabled" => JsonElement.Parse("false"),
+        _ => throw Unavailable(),
+    };
+
+    private static NotSupportedException Unavailable() => new("This service is unavailable in the Browser presentation.");
+    public Task RunStateUpdateAsync(string key, Func<CancellationToken, CancellationToken, Task> update, CancellationToken token) => throw Unavailable();
+    public JsonElement QueueBackgroundTask(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute) => throw Unavailable();
+    public IDisposable SubscribeBackgroundTasks(Action<JsonElement> changed) => throw Unavailable();
+    public ValueTask<JsonElement> InvokeAsync(string operation, JsonElement arguments, CancellationToken token) => throw Unavailable();
+    public IAsyncEnumerable<JsonElement> WatchAsync(string operation, JsonElement arguments, CancellationToken token) => throw Unavailable();
+    public ValueTask<IAppServiceChannelV1> OpenAsync(string operation, JsonElement arguments, CancellationToken token) => throw Unavailable();
+    public ValueTask<Stream?> OpenReadAsync(string operation, JsonElement arguments, CancellationToken token) => throw Unavailable();
+    public ValueTask<JsonElement> WriteAsync(string operation, JsonElement arguments, Stream content, CancellationToken token) => throw Unavailable();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}

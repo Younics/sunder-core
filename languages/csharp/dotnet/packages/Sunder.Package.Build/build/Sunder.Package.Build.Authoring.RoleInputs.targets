@@ -10,8 +10,11 @@
   <!-- Capture the evaluated authored set before compiler/resource generation adds
        intermediate Compile items or inferred resource metadata. No restore runs. -->
   <Target Name="_CaptureSunderQualifiedRoleInputs" DependsOnTargets="_PrepareSunderPackageBuildTasks;ResolveLockFileAnalyzers;AddImplicitDefineConstants;_CaptureSunderPackageResourceItems">
+    <Error Condition="'$(SunderPackageBrowser)' != '' and '$(SunderPackageBrowser)' != 'true' and '$(SunderPackageBrowser)' != 'false'"
+           Text="package-authoring.browser-invalid: SunderPackageBrowser must be true or false." />
     <ItemGroup>
       <_SunderQualificationProperty Remove="@(_SunderQualificationProperty)" />
+      <_SunderQualificationProperty Include="SunderPackageBrowser" Value="true" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
       <_SunderQualificationProperty Include="RootNamespace" Value="$(RootNamespace)" />
       <_SunderQualificationProperty Include="DefineConstants" Value="$(DefineConstants)" />
       <_SunderQualificationProperty Include="Nullable" Value="$(Nullable)" />
@@ -75,12 +78,16 @@
       <_SunderPrebuiltUnsupportedRid Include="@(_SunderPrebuiltDeclaredRid)" Exclude="win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64" />
       <_SunderPrebuiltUnknownRid Include="@(_SunderPrebuiltRid)" Exclude="@(_SunderPrebuiltDeclaredRid)" />
     </ItemGroup>
+    <PropertyGroup>
+      <_SunderPrebuiltRids>@(_SunderPrebuiltRid)</_SunderPrebuiltRids>
+      <_SunderBrowserProducerRid>$(_SunderPrebuiltRids.Split(';').GetValue(0))</_SunderBrowserProducerRid>
+    </PropertyGroup>
     <Error Condition="'@(_SunderPrebuiltUnsupportedRid)' != '' or '@(_SunderPrebuiltUnknownRid)' != '' or '@(_SunderPrebuiltRid)' == ''"
            Text="package-authoring.prebuilt-input-invalid: Prebuilt Pack must select supported declared RIDs." />
     <Error Condition="'@(_SunderPrebuiltRid->Count())' != '@(_SunderPrebuiltRid->Distinct()->Count())'"
            Text="package-authoring.prebuilt-input-invalid: Prebuilt Pack RID selection contains duplicates." />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_ValidateSunderPrebuiltRoleInput" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPrebuiltRid.Identity);SunderPackageRidBuild=true;SunderPackagePrebuiltRoleInputsFile=$(SunderPackagePrebuiltRoleInputsFile)"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPrebuiltRid.Identity);SunderPackageRidBuild=true;SunderPackagePrebuiltRoleInputsFile=$(SunderPackagePrebuiltRoleInputsFile);_SunderBrowserProducerRid=$(_SunderBrowserProducerRid);SunderPackageBrowser=$(SunderPackageBrowser)"
              RemoveProperties="SunderPackageCompilationRole;SunderPackageReferenceRole;OutDir">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPrebuiltValidatedInput" />
     </MSBuild>

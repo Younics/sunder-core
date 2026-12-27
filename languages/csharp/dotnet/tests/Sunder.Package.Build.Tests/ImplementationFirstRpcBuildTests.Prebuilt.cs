@@ -137,6 +137,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(assetsPath, assets.ToJsonString()); await Reject(); await File.WriteAllBytesAsync(assetsPath, assetsBytes);
         var originalSelection = await File.ReadAllBytesAsync(selection);
         foreach (var property in new[] { "-p:RuntimeIdentifier=linux-musl-x64", "-p:BuildProjectReferences=true", "-p:SunderPackageBuildTaskSourceIsImmutable=false",
+                     "-p:SunderPackageBrowser=true",
                      "-p:SunderPackageComposeRuntimeIdentifiers=\"" + first + ";" + first + "\"" }) await Reject(property);
         var missing = JsonNode.Parse(originalSelection)!; missing["inputs"]!.AsArray().RemoveAt(1);
         await File.WriteAllTextAsync(selection, missing.ToJsonString()); await Reject(); await File.WriteAllBytesAsync(selection, originalSelection);

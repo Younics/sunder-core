@@ -4,6 +4,13 @@
 
 Avalonia UI belongs to the App role. Headless packages should not reference `Sunder.Sdk.Avalonia` or Avalonia.
 
+For the experimental Manifest V2 [Browser presentation](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental),
+the same generated view runs in an isolated frame. It receives the initial theme,
+warms up and prepares or navigates with empty parameters before attachment. The
+presentation calls `OnNavigationPresentedAsync` after attachment and disposes the
+view before its activation on close. Design for a single resizable panel. The
+Desktop shell services, view cache and recovery behavior below are Desktop-specific.
+
 ## Add An App View
 
 The template option is the shortest path:

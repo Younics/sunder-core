@@ -1,0 +1,16 @@
+<Project>
+  <!-- The native linker can include absolute runtime pack paths in JS comments
+       and C source locations, even when managed symbols are disabled. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+    <WasmNativeDebugSymbols>false</WasmNativeDebugSymbols>
+  </PropertyGroup>
+  <Target Name="_SunderMapBrowserRuntimePaths" AfterTargets="_InitializeCommonProperties"
+          Condition="'$(Configuration)' == 'Release' and '$(MicrosoftNetCoreAppRuntimePackDir)' != ''">
+    <PropertyGroup>
+      <EmccExtraCFlags>$(EmccExtraCFlags);&quot;-ffile-prefix-map=$(MicrosoftNetCoreAppRuntimePackDir)=/runtime-pack&quot;</EmccExtraCFlags>
+    </PropertyGroup>
+  </Target>
+</Project>

@@ -1,6 +1,6 @@
 # Sunder Package Standard
 
-This document describes archive format V1 and package manifest V1. It also specifies the draft manifest V2 extension for Browser presentations. Build and publication support for this extension is still in development.
+This document describes archive format V1 and package manifest V1. It also specifies the draft manifest V2 extension for Browser presentations. [Single-project Avalonia authoring](package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental) supports experimental V2 builds. Publication and companion activation require compatible services.
 
 Source authoring and reviewed imports generate the manifest and contract evidence.
 Format validation establishes structural integrity; Registry/Host admission separately

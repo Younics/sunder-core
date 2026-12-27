@@ -15,6 +15,65 @@ namespace Sunder.Package.Build.Tests;
 public sealed class PackageAggregationTests
 {
     [Fact]
+    public async Task AggregateTask_PreservesOneBrowserPresentationWithoutFactoringItIntoNativeLayers()
+    {
+        var root = CreateTempDirectory();
+        var first = CreateCanonicalLeaf(root, "app", "win-x64", "windows");
+        var second = CreateCanonicalLeaf(root, "app", "linux-x64", "linux");
+        var manifestPath = Path.Combine(first, SunderPackageFormat.ManifestPath);
+        var document = JsonNode.Parse(await File.ReadAllTextAsync(manifestPath))!;
+        document["manifestVersion"] = 2;
+        var id = document["id"]!.GetValue<string>();
+        document["targets"]!.AsArray().Add(JsonNode.Parse($$"""
+            { "role":"app", "kind":"browser", "rid":"browser-wasm", "entryPoint":"index.html",
+              "sdkVersion":"1.3.0", "requiredHostCapabilities":["browser-bridge.v1"],
+              "views":[{"viewId":"{{id}}.home","displayName":"Home","route":"/home","defaultPlacement":"middle","showInHotbar":true}] }
+            """));
+        await File.WriteAllTextAsync(manifestPath, document.ToJsonString());
+        foreach (var (leaf, rid) in new[] { (first, "browser-wasm"), (first, "win-x64"), (second, "linux-x64") })
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(leaf, "payload", "app", rid)).FullName;
+            await File.WriteAllTextAsync(Path.Combine(dir, "index.html"), "identical");
+            if (rid == "browser-wasm") await File.WriteAllTextAsync(Path.Combine(dir, "start.js"), "only in browser");
+        }
+        PackageContentIndexer.Write(first);
+        PackageContentIndexer.Write(second);
+        var target = Path.Combine(root, "project", "bin", "Release", "net11.0");
+        var output = Path.Combine(target, "sunder-dev");
+        var engine = new TestBuildEngine();
+        var task = new AggregateSunderPackageTask
+        {
+            BuildEngine = engine, TargetLeaves = [TargetLeafItem(second), TargetLeafItem(first)],
+            OutputPath = output, OutputDiscoveryRoot = target, ProjectDirectory = Path.Combine(root, "project"),
+            TargetDirectory = target, ExpectedPackageVersion = "1.2.3",
+        };
+        Assert.True(task.Execute(), string.Join(Environment.NewLine, engine.Errors));
+        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(output);
+        Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
+        Assert.Equal(2, validation.Manifest!.ManifestVersion);
+        Assert.Equal(3, validation.Manifest.Targets!.Count);
+        Assert.True(File.Exists(Path.Combine(output, "payload/shared/index.html")));
+        Assert.True(File.Exists(Path.Combine(output, "payload/app/browser-wasm/index.html")));
+        Assert.False(File.Exists(Path.Combine(output, "payload/shared/start.js")));
+        var index = await File.ReadAllBytesAsync(Path.Combine(output, SunderPackageFormat.ContentIndexPath));
+        task.TargetLeaves = [TargetLeafItem(first), TargetLeafItem(second)];
+        Assert.True(task.Execute(), string.Join(Environment.NewLine, engine.Errors));
+        Assert.Equal(index, await File.ReadAllBytesAsync(Path.Combine(output, SunderPackageFormat.ContentIndexPath)));
+
+        var duplicate = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(second, SunderPackageFormat.ManifestPath)))!;
+        duplicate["manifestVersion"] = 2;
+        duplicate["targets"]!.AsArray().Add(document["targets"]!.AsArray().Last()!.DeepClone());
+        await File.WriteAllTextAsync(Path.Combine(second, SunderPackageFormat.ManifestPath), duplicate.ToJsonString());
+        var browser = Directory.CreateDirectory(Path.Combine(second, "payload/app/browser-wasm"));
+        await File.WriteAllTextAsync(Path.Combine(browser.FullName, "index.html"), "another presentation");
+        PackageContentIndexer.Write(second);
+        Assert.False(task.Execute());
+        Assert.Contains(engine.Errors, error => error.Contains("browser-wasm", StringComparison.Ordinal)
+            && error.Contains("more than once", StringComparison.Ordinal));
+        Assert.Equal(index, await File.ReadAllBytesAsync(Path.Combine(output, SunderPackageFormat.ContentIndexPath)));
+    }
+
+    [Fact]
     public async Task AggregateTask_FactorsIdenticalFilesAndProducesDeterministicUniversalTree()
     {
         var root = CreateTempDirectory();
