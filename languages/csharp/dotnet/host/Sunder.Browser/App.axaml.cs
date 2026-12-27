@@ -13,8 +13,15 @@ public sealed partial class BrowserApp : Application
 {
     private static RemoteHostsViewModel? _hosts;
 
-    private static Task Main() => AppBuilder.Configure<BrowserApp>().WithInterFont()
-        .StartBrowserAppAsync("sunder", new BrowserPlatformOptions { RegisterAvaloniaServiceWorker = false });
+    private static Task Main()
+    {
+        if (CompanionOrigin.Current != Origin()) throw new InvalidDataException("Invalid companion origin.");
+        return AppBuilder.Configure<BrowserApp>().WithInterFont()
+            .StartBrowserAppAsync("sunder", new BrowserPlatformOptions { RegisterAvaloniaServiceWorker = false });
+    }
+
+    [JSImport("origin", "launch")]
+    private static partial string Origin();
 
     [JSImport("takeInvitation", "launch")]
     private static partial string TakeInvitation();

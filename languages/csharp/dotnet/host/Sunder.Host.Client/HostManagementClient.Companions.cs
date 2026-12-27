@@ -52,6 +52,7 @@ public sealed partial class HostManagementClient
                 || !reply.Status.Devices.Any(d => d.Name == claim.DeviceName && d.Fingerprint == claim.DeviceFingerprint)))
             throw new InvalidDataException("Unexpected companion command response.");
         if (reply.InvitationLink is { } link && (reply.Status.InvitationExpiresAt is null
+            || reply.Status.RelayOrigin != CompanionOrigin.Current
             || CompanionHost.ParseLink(link, out _) != expected))
             throw new InvalidDataException("The invitation does not identify this Host.");
         return reply;
@@ -76,6 +77,7 @@ public sealed partial class HostManagementClient
             || status.SupervisorInstanceId != host.SupervisorInstanceId || status.OwnerRevision == Guid.Empty
             || status.Devices.Count > 32)
             throw new InvalidDataException("The local companion management session changed.");
+        if (status.RelayOrigin is { } origin) CompanionOrigin.Require(origin);
         if (status.Identity is not { } identity)
         {
             if (status.RelayReady || status.InvitationExpiresAt is not null || status.Pending is not null || status.Devices.Count != 0)

@@ -25,6 +25,9 @@ public sealed class RuntimeHostStartInfoFactoryTests
         Assert.True(identityOption >= 0);
         Assert.Equal(identity, startInfo.ArgumentList[identityOption + 1]);
         Assert.False(startInfo.Environment.ContainsKey("SUNDER_HOST_RUNTIME_PATH"));
+        Assert.Equal(Environment.GetEnvironmentVariable("SUNDER_COMPANION_ORIGIN") is { } origin
+                && origin != "https://companion.invalid" ? origin : null,
+            startInfo.Environment.TryGetValue("SUNDER_COMPANION_ORIGIN", out var value) ? value : null);
         Assert.Equal(
             Path.GetFullPath(policyPath),
             startInfo.Environment[RuntimeResourcePolicyEnvironment.PolicyFilePathVariable]);
@@ -89,6 +92,7 @@ public sealed class RuntimeHostStartInfoFactoryTests
                 : "/tmp/sunder/runtime-resource-policy.json");
 
         Assert.False(startInfo.Environment.ContainsKey(RuntimeResourcePolicyEnvironment.PolicyFilePathVariable));
+        Assert.False(startInfo.Environment.ContainsKey("SUNDER_COMPANION_ORIGIN"));
         Assert.False(startInfo.Environment.ContainsKey(RuntimeResourcePolicyEnvironment.LaunchPayloadVariable));
     }
 

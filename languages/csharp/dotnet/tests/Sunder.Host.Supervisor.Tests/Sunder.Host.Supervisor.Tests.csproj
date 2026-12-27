@@ -8,4 +8,15 @@
     <ProjectReference Include="..\..\host\Sunder.Runtime.Host\Sunder.Runtime.Host.csproj" />
   </ItemGroup>
 
+  <!-- Explicit interoperability check with a separately built Sunder Tunnel. -->
+  <PropertyGroup Condition="'$(SunderTunnelAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);SUNDER_TUNNEL_INTEROP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SunderTunnelAssembly)' != ''">
+    <Reference Include="Sunder.Tunnel" HintPath="$(SunderTunnelAssembly)" />
+  </ItemGroup>
+  <Target Name="RequireSunderTunnelAssembly" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(SunderTunnelAssembly)' != '' and !Exists('$(SunderTunnelAssembly)')">
+    <Error Text="SunderTunnelAssembly must point to a built Sunder.Tunnel.dll." />
+  </Target>
 </Project>

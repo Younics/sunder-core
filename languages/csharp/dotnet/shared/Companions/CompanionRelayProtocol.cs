@@ -6,7 +6,7 @@ namespace Sunder.Companions;
 // for its route. It has no role in TLS, enrollment or application authorization.
 internal static class CompanionRelayProtocol
 {
-    internal const string BrowserOrigin = "https://companion.invalid";
+    internal static string BrowserOrigin => CompanionOrigin.Current;
     internal const string Protocol = "sunder-relay-v1";
     internal const string Listen = "listen";
     internal const string Connect = "connect";
@@ -29,6 +29,6 @@ internal static class CompanionRelayProtocol
     internal static Uri Endpoint(string route, string role)
     {
         if (!ValidRoute(route) || role is not (Listen or Connect)) throw new InvalidDataException("Invalid relay address.");
-        return new Uri($"wss://companion.invalid/{route}/{role}");
+        return new Uri($"wss://{BrowserOrigin["https://".Length..]}/{route}/{role}");
     }
 }

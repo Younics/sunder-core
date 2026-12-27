@@ -62,6 +62,23 @@ public sealed class CompanionIdentityTests : IDisposable
             invite.Dispose();
         }
 
+        // A process configured for a different relay cannot publish an old
+        // registration, expose remembered routes or forget another enrollment.
+        const string other = "https://other.invalid";
+        var original = File.ReadAllText(Identity);
+        var entries = Path.Combine(AppRoot, "companions", "profiles.v1");
+        var remembered = File.ReadAllText(entries);
+        Assert.Contains(CompanionOrigin.Current, original);
+        Assert.Contains(CompanionOrigin.Current, remembered);
+        File.WriteAllText(Identity, original.Replace(CompanionOrigin.Current, other));
+        File.WriteAllText(entries, remembered.Replace(CompanionOrigin.Current, other));
+        Assert.Throws<InvalidDataException>(() => store.Open());
+        Assert.Empty(profiles.List());
+        Assert.Throws<InvalidDataException>(() => profiles.Forget(saved));
+        Assert.NotEqual(CompanionKeyVault.Account(host, null, host.Fingerprint),
+            CompanionKeyVault.Account(host, null, host.Fingerprint, other));
+        File.WriteAllText(Identity, original);
+        File.WriteAllText(entries, remembered);
         await using var reopened = new CompanionIdentityStore(_root, _id, _vault).Open();
         profiles = new NativeCompanionProfiles(AppRoot, _vault);
         Assert.Equal(saved, Assert.Single(profiles.List()));

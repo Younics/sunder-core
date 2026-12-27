@@ -55,7 +55,8 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
             // key first. A crash between files then blocks both old and new
             // access until the local owner repeats recovery.
             CompanionKeyVault.Commit(vault, file, account, seed, key.Fingerprint,
-                envelope => JsonSerializer.SerializeToUtf8Bytes(new Identity(2, host, envelope), CompanionStateFile.Options),
+                envelope => JsonSerializer.SerializeToUtf8Bytes(new Identity(3, host, envelope, CompanionOrigin.Current),
+                    CompanionStateFile.Options),
                 token, recovery is null ? devices.VerifyCurrent : () => PairedDeviceStore.Reset(devices, host));
             if (previous is not null && previous != account)
             {
@@ -73,8 +74,8 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
     {
         try
         {
-            if (file.Read<Identity>() is { Version: 1 or 2, Host: { } old } && old.Id == hostId)
-                return CompanionKeyVault.Account(old, null, old.Fingerprint);
+            if (file.Read<Identity>() is { Host: { } old } identity && old.Id == hostId)
+                return CompanionKeyVault.Account(old, null, old.Fingerprint, identity.BoundOrigin());
         }
         catch (InvalidDataException) { } // Never guess which vault account to remove.
         return null;
@@ -84,7 +85,8 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
     {
         using var file = new CompanionStateFile(hostRoot, "identity");
         var identity = file.Read<Identity>() ?? throw CompanionKeyVault.Invalid();
-        if (identity.Version is not (1 or 2) || identity.Host.Id != hostId) throw CompanionKeyVault.Invalid();
+        if (identity.Host.Id != hostId || identity.BoundOrigin() != CompanionOrigin.Current)
+            throw CompanionKeyVault.Invalid();
         var host = identity.Host;
         var account = CompanionKeyVault.Account(host, null, host.Fingerprint);
         var bytes = vault.Load(account, identity.Envelope);
@@ -102,5 +104,13 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    private sealed record Identity(int Version, CompanionHost Host, byte[] Envelope);
+    private sealed record Identity(int Version, CompanionHost Host, byte[] Envelope, string? RelayOrigin = null)
+    {
+        internal string BoundOrigin() => Version switch
+        {
+            1 or 2 when RelayOrigin is null => CompanionOrigin.Reserved,
+            3 when RelayOrigin is not null => CompanionOrigin.Require(RelayOrigin),
+            _ => throw CompanionKeyVault.Invalid(),
+        };
+    }
 }

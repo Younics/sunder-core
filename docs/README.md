@@ -17,6 +17,7 @@ This folder contains current Sunder documentation for the implementation in this
 - [CLI reference](SUNDER-CLI.md)
 - [Desktop app and development arguments](SUNDER-APP.md)
 - [Canonical current-user Host behavior](SUNDER-HOST-SERVICE.md)
+- [Self-hosting the companion relay (preview)](COMPANION-RELAY.md)
 - [Package Runtimes settings](PACKAGE-RUNTIMES.md)
 - [Official runtime management and API](OFFICIAL-RUNTIME-HANDOFF.md)
 - [Core release workflow and signing status](SUNDER-CORE-RELEASES.md)

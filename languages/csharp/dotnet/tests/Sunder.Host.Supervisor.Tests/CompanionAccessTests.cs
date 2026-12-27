@@ -23,7 +23,7 @@ public sealed partial class CompanionAccessTests : IDisposable
         var (invite, pending) = owner.Invite();
         var link = invite.CreateLink();
         Assert.Equal(invite.Host.Address, link.Split('#')[0]);
-        Assert.Equal($"https://companion.invalid/{invite.Host.Route}", invite.Host.Address);
+        Assert.Equal($"{CompanionOrigin.Current}/{invite.Host.Route}", invite.Host.Address);
         Assert.DoesNotContain(_hostId.ToString("N"), invite.Host.Address, StringComparison.Ordinal);
         Assert.DoesNotContain(_host.Fingerprint, invite.Host.Address, StringComparison.Ordinal);
         Assert.DoesNotContain(link.Split('.')[^1], invite.ToString()!, StringComparison.Ordinal);

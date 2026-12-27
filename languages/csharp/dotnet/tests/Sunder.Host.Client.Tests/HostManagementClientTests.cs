@@ -17,9 +17,10 @@ public sealed class HostManagementClientTests
             [HostProtocolFeatures.CompanionManagementV1], new("Supervisor", "1", "1"));
         var local = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "local-owner");
         var selected = local;
+        var origin = Environment.GetEnvironmentVariable("SUNDER_COMPANION_ORIGIN") ?? "https://companion.invalid";
         var initial = new HostCompanionStatus(host.HostId, host.SupervisorInstanceId, Guid.NewGuid(),
-            new(new string('a', 64), new string('b', 32)), [], null, null) { RelayReady = true };
-        var link = $"https://companion.invalid/{initial.Identity!.Route}#pair-v1.{host.HostId:N}.{initial.Identity.Fingerprint}.{new string('c', 64)}";
+            new(new string('a', 64), new string('b', 32)), [], null, null) { RelayReady = true, RelayOrigin = origin };
+        var link = $"{origin}/{initial.Identity!.Route}#pair-v1.{host.HostId:N}.{initial.Identity.Fingerprint}.{new string('c', 64)}";
         var issued = new HostCompanionReply(initial with
         {
             OwnerRevision = Guid.NewGuid(),
@@ -65,6 +66,8 @@ public sealed class HostManagementClientTests
                  {
                      issued with { Status = issued.Status with { SupervisorInstanceId = Guid.NewGuid() } },
                      issued with { Status = issued.Status with { OwnerRevision = initial.OwnerRevision } },
+                     issued with { Status = issued.Status with { RelayOrigin = null } },
+                     issued with { Status = issued.Status with { RelayOrigin = origin.Insert("https://".Length, "other.") } },
                      issued with { InvitationLink = link.Insert("https://".Length, "other.") },
                      issued with { InvitationLink = link.Replace(host.HostId.ToString("N"), Guid.NewGuid().ToString("N")) },
                      issued with { InvitationLink = link.Replace(initial.Identity.Fingerprint, new string('d', 64)) },
@@ -78,7 +81,7 @@ public sealed class HostManagementClientTests
         switchDuringRequest = true;
         reply = issued;
         await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
-        Assert.Equal(10, calls);
+        Assert.Equal(12, calls);
     }
 
     [Fact]
