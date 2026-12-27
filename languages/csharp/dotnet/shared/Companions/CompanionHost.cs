@@ -2,7 +2,7 @@ namespace Sunder.Companions;
 
 internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
 {
-    internal const string Origin = "https://companion.invalid/";
+    internal static string Origin => CompanionOrigin.Current + "/";
     private const string Marker = "#pair-v1.";
     internal string Address => Origin + Route;
     internal string InvitationPrefix => $"{Address}{Marker}{Id:N}.{Fingerprint}.";

@@ -141,6 +141,7 @@ internal static class RuntimeLauncherProcess
         StringComparer.OrdinalIgnoreCase)
     {
         "SUNDER_RUNTIME_CONNECTION_FILE",
+        Sunder.Companions.CompanionOrigin.Variable,
         "SUNDER_HOST_RUNTIME_PATH",
         "SUNDER_HOST_STATE_ROOT",
         "SUNDER_RUNTIME_STATE_ROOT",

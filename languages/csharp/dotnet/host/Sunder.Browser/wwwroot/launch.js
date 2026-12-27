@@ -1,12 +1,13 @@
 import { dotnet } from "/_framework/dotnet.js";
 import * as profiles from "/profiles.js";
 
-export async function start(takeInvitation) {
+export async function start(origin, takeInvitation) {
     if (!isSecureContext || !crypto.subtle || !indexedDB || !window.BroadcastChannel) throw new Error();
-    const runtime = await dotnet.create();
+    const runtime = await dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin).create();
     runtime.setModuleImports("profiles", profiles);
     runtime.setModuleImports("launch", {
         takeInvitation,
+        origin: () => origin,
         ready() {
             document.getElementById("status").remove();
             navigator.serviceWorker?.register("/worker.js", { scope: "/", updateViaCache: "none" })

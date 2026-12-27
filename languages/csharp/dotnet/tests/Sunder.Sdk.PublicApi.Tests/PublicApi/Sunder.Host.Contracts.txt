@@ -102,6 +102,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionStatus : System.IEqu
   property System.Guid OwnerRevision { public get; public init; }
   property System.Guid SupervisorInstanceId { public get; public init; }
   property System.DateTimeOffset? InvitationExpiresAt { public get; public init; }
+  property System.String? RelayOrigin { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionStatus <Clone>$()
   method public System.Void Deconstruct(out System.Guid HostId, out System.Guid SupervisorInstanceId, out System.Guid OwnerRevision, out Sunder.Host.Contracts.HostCompanionIdentity? Identity, out System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices, out System.DateTimeOffset? InvitationExpiresAt, out Sunder.Host.Contracts.HostCompanionClaim? Pending)
   method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionStatus? other)

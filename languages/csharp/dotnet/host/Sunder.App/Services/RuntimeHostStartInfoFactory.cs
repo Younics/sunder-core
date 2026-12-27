@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sunder.Companions;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 
@@ -35,9 +36,18 @@ internal static class RuntimeHostStartInfoFactory
             WorkingDirectory = Path.GetDirectoryName(runtimeHostPath)!,
         };
         startInfo.Environment.Remove("SUNDER_EXECUTION_RUNTIME_DEVELOPMENT_STATE_ROOT");
+        startInfo.Environment.Remove(CompanionOrigin.Variable);
         if (managedSupervisor)
         {
             SanitizeManagedSupervisorEnvironment(startInfo.Environment);
+            // Launchers persist explicit settings. Never forward an arbitrary
+            // string (e.g. a pasted invitation); local use must still work.
+            try
+            {
+                if (CompanionOrigin.Current != CompanionOrigin.Reserved)
+                    startInfo.Environment[CompanionOrigin.Variable] = CompanionOrigin.Current;
+            }
+            catch (InvalidDataException) { /* Remote setup will report the invalid setting. */ }
             if (deploymentIdentity is not null)
             {
                 startInfo.Environment.Remove("SUNDER_HOST_RUNTIME_PATH");

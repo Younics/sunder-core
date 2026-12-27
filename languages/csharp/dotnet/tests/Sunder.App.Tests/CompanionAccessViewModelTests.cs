@@ -6,6 +6,7 @@ using Sunder.App.Services;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
+using Sunder.Companions;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.LocalState;
 using Xunit;
@@ -27,7 +28,16 @@ public sealed class CompanionAccessViewModelTests
             try
             {
                 await model.RefreshAsync();
-                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () => Assert.True(model.ShowSetup), "off");
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    Assert.True(model.ShowSetup);
+                    Assert.True(model.RelayMatches);
+                    Assert.False(Button("Open access").IsEffectivelyEnabled);
+                    Assert.False(Button("Set up remote access").IsEffectivelyEnabled);
+                }, "off");
+                await model.ApplyAsync(Provision);
+                Assert.Empty(host.Commands);
+                model.Confirmed = true;
                 await model.ApplyAsync(Provision);
                 await model.ApplyAsync(Invite);
                 Assert.Equal(Provision, Assert.Single(host.Commands).Action);
@@ -100,6 +110,7 @@ public sealed class CompanionAccessViewModelTests
             var host = new Host();
             await using var model = host.Connect();
             await model.RefreshAsync();
+            model.Confirmed = true;
             await model.ApplyAsync(Open);
             await model.ApplyAsync(Invite);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -132,6 +143,7 @@ public sealed class CompanionAccessViewModelTests
                 await using (var model = host.Connect())
                 {
                     await model.RefreshAsync();
+                    model.Confirmed = true;
                     await model.ApplyAsync(Open);
                     await model.ApplyAsync(Invite);
                     Assert.True(model.HasCode);
@@ -146,6 +158,31 @@ public sealed class CompanionAccessViewModelTests
                 Assert.Equal(replaced ? Invite : Cancel, host.Commands.Last().Action);
             }
         });
+
+    [Fact]
+    public async Task ChangingRelayDiscardsConsentAndBlocksOpeningTheWrongHost()
+    {
+        var host = new Host();
+        await using var model = host.Connect();
+        await model.RefreshAsync();
+        model.Confirmed = true;
+        host.Status = host.Status with { RelayOrigin = "https://other.invalid" };
+        await model.TickAsync();
+        Assert.False(model.RelayMatches);
+        Assert.True(model.RelayMismatch);
+        Assert.False(model.Confirmed);
+        model.Confirmed = true;
+        await model.ApplyAsync(Open);
+        await model.ApplyAsync(Provision);
+        await model.ApplyAsync(PrepareRecovery);
+        Assert.Empty(host.Commands);
+        host.Status = host.Status with { Identity = new(new string('a', 64), new string('b', 32)), RelayReady = true };
+        await model.RefreshAsync();
+        Assert.True(model.IsOpen);
+        Assert.False(model.CanInvite);
+        await model.ApplyAsync(Close);
+        Assert.Equal(Close, Assert.Single(host.Commands).Action);
+    }
 
     [Fact]
     public async Task Recovery_RequiresUnexpiredConfirmationAndTheOriginalSession()
@@ -189,6 +226,7 @@ public sealed class CompanionAccessViewModelTests
         host.HoldRead = release.Task;
         var late = model.TickAsync();
         Assert.False(late.IsCompleted);
+        model.Confirmed = true;
         await model.ApplyAsync(Open);
         release.SetResult();
         await late;
@@ -227,10 +265,11 @@ public sealed class CompanionAccessViewModelTests
         internal Task? HoldRead;
         internal bool LoseReply;
         internal Guid ChallengeId;
-        internal string Link => $"https://companion.invalid/{Identity.Route}#pair-v1.{_host.HostId:N}.{Identity.Fingerprint}.{new string('c', 64)}";
+        internal string Link => $"{CompanionOrigin.Current}/{Identity.Route}#pair-v1.{_host.HostId:N}.{Identity.Fingerprint}.{new string('c', 64)}";
 
         internal Host() => Status = ClosedStatus();
-        private HostCompanionStatus ClosedStatus() => new(_host.HostId, _host.SupervisorInstanceId, Guid.NewGuid(), null, [], null, null);
+        private HostCompanionStatus ClosedStatus() => new(_host.HostId, _host.SupervisorInstanceId, Guid.NewGuid(), null, [], null, null)
+            { RelayOrigin = CompanionOrigin.Current };
         internal CompanionAccessViewModel Connect() => new(State.BindLocalOperation(State.RuntimeUrl)!, this, Clock);
         internal void Claim() => Status = Status with
         {

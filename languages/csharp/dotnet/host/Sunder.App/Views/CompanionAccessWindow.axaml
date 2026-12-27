@@ -16,6 +16,10 @@
         <StackPanel Spacing="6">
           <TextBlock Classes="section-label" Text="THIS HOST" />
           <TextBlock Classes="page-title" Text="{Binding Heading}" TextWrapping="Wrap" />
+          <TextBlock IsVisible="{Binding RelayMismatch}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}"
+                     Text="Desktop and Host need the same relay address. Check both settings and restart the Host." />
+          <TextBlock Text="{Binding RelayAddress}" TextWrapping="Wrap"
+                     IsVisible="{Binding RelayAddress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <TextBlock Text="Local access still works while this Host connects to the relay."
                      IsVisible="{Binding WaitingForRelay}" TextWrapping="Wrap" />
           <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}"
@@ -23,21 +27,25 @@
         </StackPanel>
 
         <StackPanel Spacing="18" IsVisible="{Binding ShowSetup}">
-          <TextBlock TextWrapping="Wrap" Classes="detail-intro"
-                     Text="Connect your other devices through an encrypted relay. Only devices you approve can use this Host." />
           <StackPanel Spacing="6">
+            <TextBlock TextWrapping="Wrap" Text="This makes the Host reachable over the internet. Only devices you approve can access your data. The relay sees connection details. Your data stays encrypted between devices." />
+            <CheckBox IsEnabled="{Binding RelayMatches}" IsChecked="{Binding Confirmed, Mode=TwoWay}">
+              <TextBlock Text="Allow remote connections through this relay" TextWrapping="Wrap" />
+            </CheckBox>
+          </StackPanel>
+          <StackPanel Spacing="6" IsEnabled="{Binding Confirmed}">
             <TextBlock Classes="section-title" Text="Already set up?" />
             <TextBlock TextWrapping="Wrap" Text="Open access with your existing Host key and paired devices." />
             <Button Classes="primary-action" Content="Open access" Command="{Binding ApplyCommand}"
                     CommandParameter="{x:Static host:HostCompanionActions.Open}" />
           </StackPanel>
-          <StackPanel Spacing="6">
+          <StackPanel Spacing="6" IsEnabled="{Binding Confirmed}">
             <TextBlock Classes="section-title" Text="First time on this Host?" />
             <TextBlock TextWrapping="Wrap" Text="Create a key in your system key store and connect to the relay. Existing keys are preserved." />
             <Button Classes="secondary-action" Content="Set up remote access" Command="{Binding ApplyCommand}"
                     CommandParameter="{x:Static host:HostCompanionActions.Provision}" />
           </StackPanel>
-          <Expander Header="Lost or compromised Host key">
+          <Expander Header="Replace keys or change relay" IsEnabled="{Binding RelayMatches}">
             <StackPanel Spacing="8" Margin="0,6">
               <TextBlock TextWrapping="Wrap" Text="Check that your key store is unlocked first. Replacing the keys removes every paired device." />
               <Button Classes="secondary-action" Content="Review key replacement" Command="{Binding ApplyCommand}"
@@ -48,7 +56,7 @@
         <Border Classes="review-warning" IsVisible="{Binding ShowRecovery}">
           <StackPanel Spacing="10">
             <TextBlock Classes="section-title" Text="Replace both Host keys?" TextWrapping="Wrap" />
-            <TextBlock TextWrapping="Wrap" Text="This changes the relay address and revokes every device. Your packages, conversations and Host ID stay intact. Remote access stays off." />
+            <TextBlock TextWrapping="Wrap" Text="This creates a new route on the displayed relay and revokes every device. Your packages, conversations and Host ID stay intact. Remote access stays off." />
             <CheckBox IsChecked="{Binding Confirmed, Mode=TwoWay}">
               <TextBlock Text="I understand that every device must pair again." TextWrapping="Wrap" />
             </CheckBox>

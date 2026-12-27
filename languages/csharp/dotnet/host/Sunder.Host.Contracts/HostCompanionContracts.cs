@@ -33,6 +33,7 @@ public sealed record HostCompanionStatus(
 {
     private IReadOnlyList<HostCompanionDevice> _devices = Array.AsReadOnly(Devices.ToArray());
     public bool RelayReady { get; init; }
+    public string? RelayOrigin { get; init; }
 
     public IReadOnlyList<HostCompanionDevice> Devices
     {

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using QRCoder;
 using Sunder.App.Services;
+using Sunder.Companions;
 using Sunder.Host.Client;
 using Sunder.Host.Contracts;
 using static Sunder.Host.Contracts.HostCompanionActions;
@@ -49,6 +50,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     public string Heading => _status switch
     {
         null => _reading ? "Checking this Host…" : "Host unavailable",
+        _ when !RelayMatches => "Check the relay address",
         _ when HasClaim => "Verify this device",
         _ when HasInvitation => "Pair a device",
         _ when ShowRecovery => "Key replacement",
@@ -58,13 +60,16 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     };
 
     public bool ShowSetup => _status is { Identity: null } && _recovery is null;
+    public string RelayAddress => _status?.RelayOrigin ?? "";
+    public bool RelayMatches => _status is not null && RelayAddress == CompanionOrigin.Current;
+    public bool RelayMismatch => _status is not null && !RelayMatches;
     public bool ShowRecovery => _recovery is not null;
     public bool IsOpen => _status?.Identity is not null;
     public bool WaitingForRelay => _status is { Identity: not null, RelayReady: false } && !HasInvitation;
-    public bool CanInvite => _status is { Identity: not null, RelayReady: true, InvitationExpiresAt: null }
+    public bool CanInvite => RelayMatches && _status is { Identity: not null, RelayReady: true, InvitationExpiresAt: null }
         && Devices.Count < 32 && Removing is null;
     public bool HasInvitation => _status?.InvitationExpiresAt > _clock.GetUtcNow();
-    public bool HasClaim => HasInvitation && _status?.Pending is not null;
+    public bool HasClaim => RelayMatches && HasInvitation && _status?.Pending is not null;
     public bool HasCode => HasInvitation && Code is not null && !HasClaim;
     public bool InvitationElsewhere => HasInvitation && !HasCode && !HasClaim;
     public string HostKey => Fingerprint(_status?.Identity?.Fingerprint);
@@ -109,8 +114,13 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
             var status = await _client.GetCompanionStatusAsync(_host, token);
             if (_disposed || generation != _generation) return;
             _owner.EnsureCurrent();
+            _ = CompanionOrigin.Current;
             if (_status is null || _status.OwnerRevision != status.OwnerRevision) Notice = "";
             Present(status);
+        }
+        catch (InvalidDataException) when (!_disposed && generation == _generation)
+        {
+            Invalidate("Check the companion origin and the local Host configuration, then reopen Remote access.");
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
@@ -169,7 +179,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
                 HttpRequestException { StatusCode: HttpStatusCode.Conflict } =>
                     "The Host changed or is busy. Refresh before making another change.",
                 HttpRequestException { StatusCode: HttpStatusCode.ServiceUnavailable } =>
-                    "Check the local key store and Host identity, then refresh. Use Set up only for a new Host.",
+                    "Check the local key store, Host identity and relay address, then refresh. Use Set up only for a new Host.",
                 _ => "Could not confirm the result. Refresh to check the Host before trying again.",
             });
         }
@@ -178,12 +188,13 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
 
     private bool Allowed(string action) => action switch
     {
-        Provision or Open or PrepareRecovery => ShowSetup,
-        Recover => ShowRecovery && Confirmed,
+        Provision or Open => ShowSetup && RelayMatches && Confirmed,
+        PrepareRecovery => ShowSetup && RelayMatches,
+        Recover => ShowRecovery && RelayMatches && Confirmed,
         Close => IsOpen,
         Invite => CanInvite,
         Cancel => HasInvitation,
-        Approve => HasClaim && Confirmed,
+        Approve => RelayMatches && HasClaim && Confirmed,
         Revoke => Removing is { } row && _status!.Devices.Contains(row.Device),
         _ => false,
     };
@@ -232,7 +243,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
 
     private void Present(HostCompanionStatus status, HostCompanionReply? reply = null)
     {
-        if (_status?.OwnerRevision != status.OwnerRevision)
+        if (_status?.OwnerRevision != status.OwnerRevision || _status.RelayOrigin != status.RelayOrigin)
         {
             ClearCode();
             _invitationRevision = null;
@@ -307,6 +318,9 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     {
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(ShowSetup));
+        OnPropertyChanged(nameof(RelayAddress));
+        OnPropertyChanged(nameof(RelayMatches));
+        OnPropertyChanged(nameof(RelayMismatch));
         OnPropertyChanged(nameof(ShowRecovery));
         OnPropertyChanged(nameof(IsOpen));
         OnPropertyChanged(nameof(WaitingForRelay));

@@ -4,6 +4,7 @@
     <Compile Include="..\..\host\Sunder.App\Services\Companions\NativeCompanionProfiles.cs" Link="Companions\NativeCompanionProfiles.cs" />
     <Compile Include="..\..\shared\Companions\Client\CompanionConnections.cs" Link="Companions\CompanionConnections.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\host\Sunder.Companion.Relay\Sunder.Companion.Relay.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Host.Supervisor\Sunder.Host.Supervisor.csproj" />
     <ProjectReference Include="..\..\host\Sunder.Runtime.Host\Sunder.Runtime.Host.csproj" />
   </ItemGroup>

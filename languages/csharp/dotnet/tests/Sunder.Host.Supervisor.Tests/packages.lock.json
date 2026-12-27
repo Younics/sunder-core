@@ -87,6 +87,9 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "sunder.companion.relay": {
+        "type": "Project"
+      },
       "sunder.core.testsupport": {
         "type": "Project"
       },

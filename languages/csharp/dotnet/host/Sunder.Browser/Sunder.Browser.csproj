@@ -9,6 +9,8 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="$(SunderCompanionOriginFile)" Link="wwwroot/companion-origin.txt" Condition="'$(SunderCompanionOriginFile)' != ''" />
+    <Content Remove="wwwroot/companion-origin.txt" Condition="'$(SunderCompanionOriginFile)' != ''" />
     <PackageReference Include="Avalonia.Browser" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

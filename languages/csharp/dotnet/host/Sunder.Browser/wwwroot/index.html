@@ -9,7 +9,8 @@
   <title>Sunder</title>
   <script>
   (() => {
-      const valid = location.origin === "https://companion.invalid" && top === window && !location.search &&
+      const valid = location.protocol === "https:" && top === window && !location.search &&
+          !location.username && !location.password &&
           (location.pathname === "/" || /^\/[0-9a-f]{32}$/.test(location.pathname));
       let link = location.hash ? (location.href.length < 320 ? location.href : "invalid") : "";
       const strip = () => history.replaceState(null, "", "/");
@@ -21,8 +22,14 @@
       addEventListener("DOMContentLoaded", async () => {
           try {
               if (!valid) throw new Error();
+              const response = await fetch("/companion-origin.txt", {
+                  cache: "no-store", credentials: "omit", mode: "same-origin", redirect: "error"
+              });
+              if (!response.ok) throw new Error();
+              const origin = (await response.text()).replace(/\r?\n$/, "");
+              if (origin !== location.origin || origin.length > 115) throw new Error();
               const { start } = await import("/launch.js");
-              await start(() => {
+              await start(origin, () => {
                   const value = link;
                   clear();
                   clearTimeout(expiry);

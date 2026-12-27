@@ -37,8 +37,8 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         finally { _gate.Release(); }
     }
 
-    private HostCompanionStatus Snapshot() => _access?.Describe(instanceId, _revision)
-        ?? new(hostId, instanceId, _revision, null, [], null, null);
+    private HostCompanionStatus Snapshot() => (_access?.Describe(instanceId, _revision)
+        ?? new(hostId, instanceId, _revision, null, [], null, null)) with { RelayOrigin = CompanionOrigin.Current };
 
     // Never queue an owner action behind vault UI, revocation or shutdown.
     // A competing caller must get fresh status before making a new decision.

@@ -16,7 +16,7 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
     internal RememberedHost[] List()
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
-        return Read(file).Select(e => e.Selection).ToArray();
+        return Read(file).Where(e => e.RelayOrigin == CompanionOrigin.Current).Select(e => e.Selection).ToArray();
     }
 
     internal Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
@@ -64,10 +64,12 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
         var entries = Read(file);
-        CheckNew(entries.Select(e => e.Selection).ToArray(), selected.Profile.Host.Id);
+        if (entries.Length >= Capacity) throw new InvalidOperationException("Remembered Host limit reached.");
+        CheckNew(entries.Where(e => e.RelayOrigin == CompanionOrigin.Current).Select(e => e.Selection).ToArray(),
+            selected.Profile.Host.Id);
         CompanionKeyVault.Commit(vault, file, Account(selected), seed, selected.DeviceFingerprint,
             envelope => Serialize([.. entries, new Entry(selected.Name, selected.Profile.Host, selected.Profile.DeviceId,
-                selected.DeviceFingerprint, envelope)]), token);
+                selected.DeviceFingerprint, envelope, CompanionOrigin.Current)]), token);
     }
 
     public async Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token)
@@ -136,7 +138,8 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
         => CompanionKeyVault.Account(selected.Profile.Host, selected.Profile.DeviceId, selected.DeviceFingerprint);
 
     private static Entry Find(Entry[] entries, RememberedHost selected)
-        => entries.SingleOrDefault(e => e.Selection == selected) ?? throw CompanionKeyVault.Invalid();
+        => entries.SingleOrDefault(e => e.RelayOrigin == CompanionOrigin.Current && e.Selection == selected)
+            ?? throw CompanionKeyVault.Invalid();
 
     private static byte[] Serialize(Entry[] entries)
         => JsonSerializer.SerializeToUtf8Bytes(new Profiles(1, entries), CompanionStateFile.Options);
@@ -146,19 +149,20 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
         var profiles = file.Read<Profiles>();
         if (profiles is null) return [];
         if (profiles.Version != 1 || profiles.Entries.Length > Capacity) throw CompanionKeyVault.Invalid();
-        var hosts = new HashSet<Guid>();
+        var hosts = new HashSet<(string Origin, Guid Id)>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in profiles.Entries)
         {
             if (entry is null || !CompanionPairing.ValidName(entry.Name)
-                || !hosts.Add(entry.Host.Id) || !keys.Add(entry.DeviceFingerprint))
+                || !hosts.Add((CompanionOrigin.Require(entry.RelayOrigin), entry.Host.Id)) || !keys.Add(entry.DeviceFingerprint))
                 throw CompanionKeyVault.Invalid();
-            Account(entry.Selection);
+            CompanionKeyVault.Account(entry.Host, entry.DeviceId, entry.DeviceFingerprint, entry.RelayOrigin);
         }
         return profiles.Entries;
     }
 
-    private sealed record Entry(string Name, CompanionHost Host, Guid DeviceId, string DeviceFingerprint, byte[] Envelope)
+    private sealed record Entry(string Name, CompanionHost Host, Guid DeviceId, string DeviceFingerprint, byte[] Envelope,
+        string RelayOrigin = CompanionOrigin.Reserved)
     {
         internal RememberedHost Selection => new(Name, new CompanionProfile(Host, DeviceId), DeviceFingerprint);
     }
