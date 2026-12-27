@@ -152,7 +152,13 @@ CI packs selected projects once and consumes those archives in its artifact test
 Release documentation is bound to the same committed source before packing, then
 source inputs are restored. Publication never rebuilds, repacks or edits an archive.
 
-After validation, staging creates immutable project tags and numeric GitHub drafts.
+When a release also builds App, Host or CLI, SDK staging waits for every selected
+native package, including App signing. A failed or unassigned packaging job can
+then be retried without an SDK approval pending. SDK-only releases and recovery
+from retained archives skip native builds unless the release plan selects one.
+Native promotion and SDK publication keep separate approvals.
+
+After these checks, staging creates immutable project tags and numeric GitHub drafts.
 Each draft retains its tested archive, plan, checksums, provenance, SBOM and toolchain
 record. `Sunder.Sdk.Stacks` also retains the source-exported
 `sunder-platform-contracts.v1.json`. Catalog retention neither imports it into a

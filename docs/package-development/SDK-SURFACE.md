@@ -10,9 +10,25 @@ follow the [compatibility policy](../SUNDER-SDK-COMPATIBILITY.md).
 | Layer | .NET | Node / browser |
 | --- | --- | --- |
 | Normal authoring | Template, ordinary service classes/models, generated `I<Service>`, content/references, settings/logging/storage and App services | Template, `defineService`, ordinary TS or checked JS, generated `Self` / `Services`, content/references, managed browser/React contexts |
-| Advanced integration | Low-level RPC, manual modules, Worker bootstrap, compatibility metadata | Descriptor utilities, `runWorker`, low-level RPC and explicit transport integration |
+| Advanced integration | Low-level RPC, manual App modules and contribution registration, Worker bootstrap, compatibility metadata | Descriptor utilities, `runWorker`, low-level RPC and explicit transport integration |
 | Generated runtime support | Public marshalling, exact-binding, resource lifetime and call helpers in `Sunder.Sdk` | Explicit browser-safe `@younics/sunder-sdk/generated`; referenced by emitted code, not a normal authoring recipe |
 | Build tooling | `Sunder.Package.Build`, internal `Rpc/Generation`, editor generator, templates | `@younics/sunder-package-tool` source analysis/emission and `sunder-rpc-gen`; `@younics/create-sunder-package` starters |
+
+### Choose by task
+
+- **Implement or consume a service.** Start with [ordinary service definitions](IMPLEMENTATION-FIRST-RPC.md),
+  `SunderContent` and generated clients. In Node use `defineService`, `ServiceContext`
+  and `WorkerContext`. The [browser and React entry points](NODE-SDK-REFERENCE.md#use-generated-apis)
+  provide `createBrowserContext`, `ApiProvider` and `useApi`.
+- **Wire an App module by hand.** `ISunderAppPackageModule`, the contribution
+  registries and `PackageViewRegistration` are for manual composition. For ordinary
+  views, use `SunderPackageView` or `SunderPackageSettingsView`.
+- **Integrate a transport or describe raw calls.** The root Node `ApiProvider`
+  describes a provider for `ApiTransport`; the React export with that name is a
+  component. `RpcInvocationContext`, `RpcCallScope`, descriptors and provider
+  handlers belong to the low-level API. Use `SunderRpcDynamicUse` / `SunderRpcConsumerView`
+  or `declareRpcUse` / `declareRpcView` for raw requirements. These declarations
+  confer no permissions.
 
 Generated runtime support remains shipped and supported even when hidden from
 IntelliSense or marked `@internal` in source. Those markers are documentation,
@@ -36,7 +52,9 @@ node scripts/compatibility/inspect-sdk-surface.mjs > sdk-surface-review.json
 
 This read-only report enumerates every type/member in the current developer-assembly
 API snapshots and every semantic export of the SDK's five explicit npm entry points,
-plus the package-tool API, with source input hashes and a usage category. API snapshot tests independently
+plus the package-tool API, with source input hashes and a usage category. The report
+classifies npm exports by public name and entry point, so aliases can have different
+uses even when they share an implementation. API snapshot tests independently
 compare those expectations to compiled assemblies. The report is a source review
 aid, not a binary or supported-release receipt; internal tooling is listed separately.
 Protected release snapshots and the supported-release ledger are never regenerated
