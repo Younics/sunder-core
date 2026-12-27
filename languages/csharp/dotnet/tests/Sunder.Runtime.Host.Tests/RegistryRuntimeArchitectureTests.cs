@@ -1838,19 +1838,24 @@ public sealed partial class RegistryRuntimeArchitectureTests
             const string origin = "https://registry.example/";
             const string packageId = "test.install.policy";
             var paths = new RuntimePackagePaths(root);
-             var artifact = await CreateRegistryArtifactAsync(
-                 root,
-                 "explicit-install",
-                 origin,
-                 packageId,
-                 currentVersion: null,
-                 version: "1.0.0-beta.1",
-                 runtimeIdentifiers: SunderPackageFormat.SupportedRuntimeIdentifiers);
-            var handler = new DelegateHandler(request =>
+            var artifact = await CreateRegistryArtifactAsync(
+                root,
+                "explicit-install",
+                origin,
+                packageId,
+                currentVersion: null,
+                version: "1.0.0-beta.1",
+                runtimeIdentifiers: SunderPackageFormat.SupportedRuntimeIdentifiers);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var interrupt = true;
+            var handler = new AsyncDelegateHandler(async (request, token) =>
             {
                 if (request.Method != HttpMethod.Get) return PlanResponse(artifact.PlanItem);
-                var events = provider!.GetRequiredService<RuntimeEventStreamService>();
-                Assert.Equal(RuntimeOperationPhase.PackageOperation, events.GetSnapshot().OperationPhase);
+                if (interrupt)
+                {
+                    started.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
                 return artifact.CreateResponse(request.RequestUri!);
             });
             var services = new ServiceCollection();
@@ -1860,16 +1865,25 @@ public sealed partial class RegistryRuntimeArchitectureTests
 
             provider = services.BuildServiceProvider();
             await provider.GetRequiredService<InstalledPackageLifecycleService>().InitializeAsync();
-            var result = await provider.GetRequiredService<RegistryPackageChangeOrchestrator>().InstallAsync(
-                new RuntimeRegistryPackageRequest(
-                    origin,
-                    packageId,
-                    Tag: "beta",
-                    IncludePrerelease: true),
-                CancellationToken.None);
+            var changes = provider.GetRequiredService<RegistryPackageChangeOrchestrator>();
+            var request = new RuntimeRegistryPackageRequest(origin, packageId, Tag: "beta", IncludePrerelease: true);
+            var events = provider.GetRequiredService<RuntimeEventStreamService>();
+            using var stop = new CancellationTokenSource();
+            var interrupted = changes.InstallAsync(request, stop.Token);
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(RuntimeOperationPhase.PackageOperation, events.GetSnapshot().OperationPhase);
+            }
+            finally { stop.Cancel(); }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => interrupted);
+            Assert.Equal(RuntimeOperationPhase.Idle, events.GetSnapshot().OperationPhase);
+            Assert.Empty(await new InstalledPackageStore(paths).ListAsync());
 
+            interrupt = false;
+            var result = await changes.InstallAsync(request, CancellationToken.None);
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
-            Assert.Equal(RuntimeOperationPhase.Idle, provider.GetRequiredService<RuntimeEventStreamService>().GetSnapshot().OperationPhase);
+            Assert.Equal(RuntimeOperationPhase.Idle, events.GetSnapshot().OperationPhase);
             var installed = Assert.Single(await new InstalledPackageStore(paths).ListAsync());
             Assert.Equal(InstalledPackageVersionPolicy.FollowTag, installed.Provenance?.VersionPolicy);
             Assert.Equal("beta", installed.Provenance?.RequestedTag);
