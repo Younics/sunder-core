@@ -94,6 +94,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionReply : System.IEqua
   method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionReply? left, Sunder.Host.Contracts.HostCompanionReply? right)
 type public sealed class Sunder.Host.Contracts.HostCompanionStatus : System.IEquatable<Sunder.Host.Contracts.HostCompanionStatus>
   method public .ctor(System.Guid HostId, System.Guid SupervisorInstanceId, System.Guid OwnerRevision, Sunder.Host.Contracts.HostCompanionIdentity? Identity, System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices, System.DateTimeOffset? InvitationExpiresAt, Sunder.Host.Contracts.HostCompanionClaim? Pending)
+  property System.Boolean RelayReady { public get; public init; }
   property Sunder.Host.Contracts.HostCompanionClaim? Pending { public get; public init; }
   property Sunder.Host.Contracts.HostCompanionIdentity? Identity { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Host.Contracts.HostCompanionDevice> Devices { public get; public init; }

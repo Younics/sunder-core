@@ -30,8 +30,10 @@ internal sealed class MacCompanionKeychain : ICompanionKeyVault
         if (data == 0) throw CompanionKeyVault.Invalid();
         try
         {
-            if (CFGetTypeID(data) != CFDataGetTypeID() || CFDataGetLength(data) != 32) throw CompanionKeyVault.Invalid();
-            var seed = new byte[32];
+            if (CFGetTypeID(data) != CFDataGetTypeID()) throw CompanionKeyVault.Invalid();
+            var length = CFDataGetLength(data);
+            if (length is not (32 or 64)) throw CompanionKeyVault.Invalid();
+            var seed = new byte[(int)length];
             Marshal.Copy(CFDataGetBytePtr(data), seed, 0, seed.Length);
             return seed;
         }

@@ -18,6 +18,9 @@ internal sealed class CompanionAccess : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly HashSet<CompanionSession> _sessions = [];
     private readonly CancellationTokenSource _stopping = new();
+    private readonly byte[] _registration;
+    private Task? _tunnel;
+    private volatile bool _relayReady;
     private PairedDevice[] _devices;
     private Window? _invitation;
     private int _connecting;
@@ -26,7 +29,8 @@ internal sealed class CompanionAccess : IAsyncDisposable
     internal CompanionListener Listener { get; }
     internal bool Closed { get { lock (_gate) return _closed; } }
 
-    internal CompanionAccess(string hostRoot, Guid hostId, CompanionKey key, string route, TimeProvider? clock = null)
+    internal CompanionAccess(string hostRoot, Guid hostId, CompanionKey key, string route, TimeProvider? clock = null,
+        ReadOnlySpan<byte> registration = default)
     {
         _clock = clock ?? TimeProvider.System;
         _key = key;
@@ -38,6 +42,18 @@ internal sealed class CompanionAccess : IAsyncDisposable
         {
             _store.Dispose();
             throw;
+        }
+        _registration = registration.ToArray();
+    }
+
+    internal void Start(CompanionTunnel tunnel)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_tunnel is not null) throw new InvalidOperationException("Companion tunnel is already running.");
+            if (_registration.Length == 0) return; // A pre-relay identity can only be managed locally.
+            _tunnel = Task.Run(() => tunnel.RunAsync(Listener, _registration, ready => _relayReady = ready));
         }
     }
 
@@ -64,7 +80,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
             var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
             return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
                 _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt)).ToArray(),
-                _invitation?.Expires, pending);
+                _invitation?.Expires, pending) { RelayReady = _relayReady };
         }
     }
 
@@ -162,7 +178,8 @@ internal sealed class CompanionAccess : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_closed || _connecting >= 8 || _sessions.Count >= 64)
+            if (_closed || _connecting >= CompanionRelayProtocol.MaxAdmissions
+                || _sessions.Count >= CompanionRelayProtocol.MaxSessions)
             {
                 socket.Dispose();
                 throw Denied();
@@ -220,7 +237,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
             {
                 deadline.Token.ThrowIfCancellationRequested();
                 var device = _devices.SingleOrDefault(d => d.Id == id && d.Fingerprint == channel.PeerFingerprint);
-                if (_closed || device is null || _sessions.Count >= 64) throw Denied();
+                if (_closed || device is null || _sessions.Count >= CompanionRelayProtocol.MaxSessions) throw Denied();
                 session = new CompanionSession(this, device, channel);
                 _sessions.Add(session);
             }
@@ -329,7 +346,12 @@ internal sealed class CompanionAccess : IAsyncDisposable
             _sessions.Clear();
             _store.Dispose();
         }
-        await Task.WhenAll(_stopping.CancelAsync(), RetireAsync(retired)).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(_stopping.CancelAsync(), RetireAsync(retired), _tunnel ?? Task.CompletedTask)
+                .ConfigureAwait(false);
+        }
+        finally { CryptographicOperations.ZeroMemory(_registration); }
     }
 }
 

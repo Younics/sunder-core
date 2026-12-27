@@ -56,13 +56,22 @@ internal static class CompanionKeyVault
         Action? beforeCommit = null)
     {
         token.ThrowIfCancellationRequested();
+        if (seed.Length is not (32 or 64) || new CompanionKey(seed.AsSpan(0, 32)).Fingerprint != fingerprint)
+            throw Invalid();
         file.VerifyCurrent();
         var prior = file.Contents;
         var envelope = vault.Store(account, seed);
         try
         {
             token.ThrowIfCancellationRequested();
-            Open(vault, account, envelope, fingerprint);
+            // Check the entire entry, including an independent Host routing
+            // credential when present. A key-only readback would lose it.
+            var stored = vault.Load(account, envelope);
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(stored, seed)) throw Invalid();
+            }
+            finally { CryptographicOperations.ZeroMemory(stored); }
             var data = serialize(envelope);
             token.ThrowIfCancellationRequested();
             file.VerifyCurrent();
@@ -106,8 +115,9 @@ internal sealed class LinuxCompanionVault(
     {
         if (envelope.Length != 0) throw CompanionKeyVault.Invalid();
         var text = Execute(["lookup", Attribute, account], null).TrimEnd('\r', '\n');
-        var bytes = new byte[32];
-        if (text.Length == 44 && Convert.TryFromBase64String(text, bytes, out var size) && size == bytes.Length) return bytes;
+        if (text.Length is not (44 or 88)) throw CompanionKeyVault.Invalid();
+        var bytes = new byte[text.Length == 44 ? 32 : 64];
+        if (Convert.TryFromBase64String(text, bytes, out var size) && size == bytes.Length) return bytes;
         CryptographicOperations.ZeroMemory(bytes);
         throw CompanionKeyVault.Invalid();
     }

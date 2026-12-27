@@ -42,18 +42,20 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
             throw new InvalidOperationException("Companion state changed during recovery.");
         var previous = recovery is null ? null : PreviousAccount(file);
 
-        var seed = RandomNumberGenerator.GetBytes(32);
+        // Store two independent random values under one protected account.
+        // Only the second value can ever be sent to the routing service.
+        var seed = RandomNumberGenerator.GetBytes(32 + CompanionRelayProtocol.CredentialBytes);
         try
         {
-            var key = new CompanionKey(seed);
-            var host = new CompanionHost(hostId, key.Fingerprint, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
+            var key = new CompanionKey(seed.AsSpan(0, 32));
+            var host = new CompanionHost(hostId, key.Fingerprint, CompanionRelayProtocol.Route(seed.AsSpan(32)));
             var account = CompanionKeyVault.Account(host, null, key.Fingerprint);
             // A vault error or cancellation before this point leaves both files
             // intact. Once replacement starts, bind the empty list to the new
             // key first. A crash between files then blocks both old and new
             // access until the local owner repeats recovery.
             CompanionKeyVault.Commit(vault, file, account, seed, key.Fingerprint,
-                envelope => JsonSerializer.SerializeToUtf8Bytes(new Identity(1, host, envelope), CompanionStateFile.Options),
+                envelope => JsonSerializer.SerializeToUtf8Bytes(new Identity(2, host, envelope), CompanionStateFile.Options),
                 token, recovery is null ? devices.VerifyCurrent : () => PairedDeviceStore.Reset(devices, host));
             if (previous is not null && previous != account)
             {
@@ -71,7 +73,7 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
     {
         try
         {
-            if (file.Read<Identity>() is { Version: 1, Host: { } old } && old.Id == hostId)
+            if (file.Read<Identity>() is { Version: 1 or 2, Host: { } old } && old.Id == hostId)
                 return CompanionKeyVault.Account(old, null, old.Fingerprint);
         }
         catch (InvalidDataException) { } // Never guess which vault account to remove.
@@ -82,12 +84,22 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
     {
         using var file = new CompanionStateFile(hostRoot, "identity");
         var identity = file.Read<Identity>() ?? throw CompanionKeyVault.Invalid();
-        if (identity.Version != 1 || identity.Host.Id != hostId) throw CompanionKeyVault.Invalid();
+        if (identity.Version is not (1 or 2) || identity.Host.Id != hostId) throw CompanionKeyVault.Invalid();
         var host = identity.Host;
         var account = CompanionKeyVault.Account(host, null, host.Fingerprint);
-        var key = CompanionKeyVault.Open(vault, account, identity.Envelope, host.Fingerprint);
-        file.VerifyCurrent();
-        return new CompanionAccess(hostRoot, hostId, key, host.Route);
+        var bytes = vault.Load(account, identity.Envelope);
+        try
+        {
+            if (bytes.Length != (identity.Version == 1 ? 32 : 64)) throw CompanionKeyVault.Invalid();
+            var key = new CompanionKey(bytes.AsSpan(0, 32));
+            var registration = bytes.AsSpan(32);
+            if (key.Fingerprint != host.Fingerprint
+                || !registration.IsEmpty && CompanionRelayProtocol.Route(registration) != host.Route)
+                throw CompanionKeyVault.Invalid();
+            file.VerifyCurrent();
+            return new CompanionAccess(hostRoot, hostId, key, host.Route, registration: registration);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private sealed record Identity(int Version, CompanionHost Host, byte[] Envelope);

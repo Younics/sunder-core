@@ -52,6 +52,12 @@ public sealed class CompanionIdentityTests : IDisposable
             {
                 Assert.DoesNotContain(Convert.ToBase64String(seed), documents);
                 Assert.DoesNotContain(Convert.ToHexStringLower(seed), documents);
+                foreach (var part in seed.Chunk(32))
+                {
+                    Assert.DoesNotContain(Convert.ToBase64String(part), documents);
+                    Assert.DoesNotContain(Convert.ToHexStringLower(part), documents);
+                    Assert.DoesNotContain(Convert.ToHexStringLower(part), invite.CreateLink());
+                }
             }
             invite.Dispose();
         }
@@ -90,6 +96,14 @@ public sealed class CompanionIdentityTests : IDisposable
         _vault.Values.Clear();
         Assert.Throws<InvalidDataException>(() => store.Open());
         _vault.Values[account] = RandomNumberGenerator.GetBytes(32);
+        Assert.Throws<InvalidDataException>(() => store.Open());
+        Assert.Equal(64, seed.Length);
+        Assert.Equal(host.Route, CompanionRelayProtocol.Route(seed.AsSpan(32)));
+        _vault.Values[account] = seed.ToArray();
+        _vault.Values[account][^1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => store.Open());
+        _vault.Values[account] = seed.ToArray();
+        _vault.Values[account][0] ^= 1;
         Assert.Throws<InvalidDataException>(() => store.Open());
         Assert.Equal(original, File.ReadAllBytes(Identity));
         _vault.Values[account] = seed;
@@ -266,10 +280,12 @@ public sealed class CompanionIdentityTests : IDisposable
         Assert.Throws<InvalidDataException>(() => _vault.Load(wrong, envelope));
     }
 
-    [Fact]
-    public void SecretService_ReceivesTheKeyOnlyOnStdinAndRedactsErrors()
+    [Theory]
+    [InlineData(32)]
+    [InlineData(64)]
+    public void SecretService_ReceivesTheKeyOnlyOnStdinAndRedactsErrors(int size)
     {
-        var seed = RandomNumberGenerator.GetBytes(32);
+        var seed = RandomNumberGenerator.GetBytes(size);
         const string canary = "credential-diagnostic-canary";
         string? value = null;
         var vault = new LinuxCompanionVault((tool, arguments, input, deadline) =>

@@ -68,8 +68,15 @@ if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindow
     hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
 builder.Services.AddSingleton(new HostBearerTokenValidator(externalToken));
-builder.Services.AddSingleton(_ => new CompanionOwner(hostId, supervisorInstanceId,
-    () => new CompanionIdentityStore(hostStateRoot, hostId)));
+builder.Services.AddSingleton(provider =>
+{
+    var worker = provider.GetRequiredService<RuntimeWorkerCoordinator>();
+    var log = provider.GetRequiredService<ILogger<CompanionTunnel>>();
+    var tunnel = new CompanionTunnel(() => worker.GetWorkerConnection() is not null,
+        reportFailure: kind => log.LogWarning("A companion session ended unexpectedly ({FailureKind}).", kind));
+    return new CompanionOwner(hostId, supervisorInstanceId, () => new CompanionIdentityStore(hostStateRoot, hostId),
+        tunnel: tunnel);
+});
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
 builder.Services.AddSingleton(provider => new RuntimeWorkerCoordinator(
     options.RuntimeHostPath,

@@ -32,6 +32,7 @@ public sealed record HostCompanionStatus(
     HostCompanionClaim? Pending)
 {
     private IReadOnlyList<HostCompanionDevice> _devices = Array.AsReadOnly(Devices.ToArray());
+    public bool RelayReady { get; init; }
 
     public IReadOnlyList<HostCompanionDevice> Devices
     {

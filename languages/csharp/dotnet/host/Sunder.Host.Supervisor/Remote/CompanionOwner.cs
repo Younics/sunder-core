@@ -12,7 +12,7 @@ internal sealed record CompanionListener(
 internal sealed class CompanionControlConflictException : Exception;
 
 internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<CompanionIdentityStore> identity,
-    TimeProvider? clock = null) : IAsyncDisposable
+    TimeProvider? clock = null, CompanionTunnel? tunnel = null) : IAsyncDisposable
 {
     private sealed record Recovery(HostCompanionRecovery Challenge, long Started, CompanionIdentityStore.RecoveryState State);
     private static readonly TimeSpan RecoveryLifetime = TimeSpan.FromSeconds(30);
@@ -108,6 +108,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                         throw CompanionKeyVault.Invalid();
                     }
                     _access = access;
+                    if (tunnel is not null) access.Start(tunnel);
                     break;
                 case HostCompanionActions.Close when _access is not null:
                     await CloseAsync().ConfigureAwait(false);

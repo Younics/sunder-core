@@ -18,7 +18,7 @@ public sealed class HostManagementClientTests
         var local = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "local-owner");
         var selected = local;
         var initial = new HostCompanionStatus(host.HostId, host.SupervisorInstanceId, Guid.NewGuid(),
-            new(new string('a', 64), new string('b', 32)), [], null, null);
+            new(new string('a', 64), new string('b', 32)), [], null, null) { RelayReady = true };
         var link = $"https://companion.invalid/{initial.Identity!.Route}#pair-v1.{host.HostId:N}.{initial.Identity.Fingerprint}.{new string('c', 64)}";
         var issued = new HostCompanionReply(initial with
         {
@@ -53,7 +53,13 @@ public sealed class HostManagementClientTests
         await Assert.ThrowsAsync<ArgumentException>(() =>
             client.SubmitCompanionCommandAsync(host, command with { HostId = Guid.NewGuid() }));
         Assert.Equal(0, calls);
-        Assert.Equal(initial.OwnerRevision, (await client.GetCompanionStatusAsync(host)).OwnerRevision);
+        var status = await client.GetCompanionStatusAsync(host);
+        Assert.Equal(initial.OwnerRevision, status.OwnerRevision);
+        Assert.True(status.RelayReady);
+        var open = initial;
+        initial = open with { Identity = null };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.GetCompanionStatusAsync(host));
+        initial = open;
         Assert.Equal(link, (await client.SubmitCompanionCommandAsync(host, command)).InvitationLink);
         foreach (var changed in new[]
                  {
@@ -71,7 +77,7 @@ public sealed class HostManagementClientTests
         switchDuringRequest = true;
         reply = issued;
         await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
-        Assert.Equal(9, calls);
+        Assert.Equal(10, calls);
     }
 
     [Fact]

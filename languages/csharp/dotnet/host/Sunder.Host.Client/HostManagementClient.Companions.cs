@@ -78,7 +78,7 @@ public sealed partial class HostManagementClient
             throw new InvalidDataException("The local companion management session changed.");
         if (status.Identity is not { } identity)
         {
-            if (status.InvitationExpiresAt is not null || status.Pending is not null || status.Devices.Count != 0)
+            if (status.RelayReady || status.InvitationExpiresAt is not null || status.Pending is not null || status.Devices.Count != 0)
                 throw new InvalidDataException("Inconsistent closed companion state.");
             return null;
         }

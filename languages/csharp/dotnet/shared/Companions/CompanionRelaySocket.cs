@@ -1,0 +1,86 @@
+using System.Net.WebSockets;
+using System.Runtime.Versioning;
+
+namespace Sunder.Companions;
+
+internal static class CompanionRelaySocket
+{
+    internal static async Task<WebSocket> ConnectAsync(CompanionHost host, CancellationToken token,
+        Func<Uri, CancellationToken, Task<WebSocket>>? open = null)
+    {
+        host.Validate();
+        var endpoint = CompanionRelayProtocol.Endpoint(host.Route, CompanionRelayProtocol.Connect);
+        open ??= OpenAsync;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        // Simultaneous dials can arrive while the Host replaces its waiting
+        // socket. Retry only the upgrade, before any pairing or application data.
+        for (var attempt = 0; ; attempt++)
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            try { return await open(endpoint, deadline.Token).ConfigureAwait(false); }
+            catch (WebSocketException) when (attempt < 3)
+            {
+                await Task.Delay(Random.Shared.Next(150, 301) << attempt, deadline.Token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static Task<WebSocket> OpenAsync(Uri address, CancellationToken token)
+        => OpenAsync(address, null, token);
+
+    internal static async Task<WebSocket> OpenAsync(Uri address, HttpMessageInvoker? transport, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var socket = new ClientWebSocket();
+        try
+        {
+            socket.Options.AddSubProtocol(CompanionRelayProtocol.Protocol);
+            if (OperatingSystem.IsBrowser())
+            {
+                await socket.ConnectAsync(address, timeout.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+                await socket.ConnectAsync(address, transport ?? Native.Transport, timeout.Token).ConfigureAwait(false);
+            }
+            if (socket.SubProtocol != CompanionRelayProtocol.Protocol)
+                throw new InvalidDataException("Unsupported relay protocol.");
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    [UnsupportedOSPlatform("browser")]
+    private static class Native
+    {
+        internal static readonly HttpMessageInvoker Transport = new(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+        });
+    }
+}
+
+internal static class CompanionPresence
+{
+    internal const byte Probe = 0x10;
+
+    internal static async Task<bool> RuntimeReadyAsync(CompanionChannel channel, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        await channel.WriteAsync(new byte[] { Probe }, timeout.Token).ConfigureAwait(false);
+        var reply = await channel.ReadAsync(timeout.Token, 2).ConfigureAwait(false);
+        if (reply is [Probe, 0 or 1]) return reply[1] == 1;
+        channel.Dispose();
+        throw new InvalidDataException("Invalid companion presence response.");
+    }
+}
