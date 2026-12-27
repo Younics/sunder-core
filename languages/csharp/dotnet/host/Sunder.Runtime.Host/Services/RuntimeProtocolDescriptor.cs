@@ -29,6 +29,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.QueuedPackageApprovalsV1,
         RuntimeProtocolFeatures.BulkPackageUpdateDiscoveryV1,
         RuntimeProtocolFeatures.AppSessionReconnectV1,
+        RuntimeProtocolFeatures.ShellNavigationV1,
     });
 
     public RuntimeProtocolDescriptor(RuntimeResourcePolicy? resourcePolicy = null)

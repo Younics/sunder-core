@@ -169,6 +169,37 @@ App bridge reports `Unavailable` (`rpc.app.stopping`) for ordinary package
 calls blocked by shutdown. Caller cancellation stays distinct. The retiring
 package can still complete authorized cleanup within its deadline.
 
+### Shared shell selection
+
+The optional Runtime feature `shell-navigation.v1` lets authenticated clients
+share selected package views. Each of the five panels holds a package ID and
+view ID, or is empty. The middle panel can remember an explicitly closed
+view. The primary view, when supplied, identifies one of the open views for
+compact displays. Window dimensions, scroll positions, credentials and the
+selected Host stay on the device.
+
+1. Read `GET /api/v1/shell/navigation`. Revision zero means the Host has no
+   saved selection. Subscribe to Runtime events from the returned `sequenceId`.
+   Read again on `ShellNavigationChanged`, a replay gap, or a new Runtime
+   instance. Other Runtime events advance the cursor independently of the
+   selection revision.
+2. To replace the selection, `POST` a JSON object to the same route with
+   `runtimeInstanceId`, `expectedRevision`, a fresh `mutationId` and the full
+   `navigation`. The request limit is 32 KiB. A successful response includes
+   `acceptedRevision` and the current snapshot. Within the last 64 commits
+   on this Runtime, an exact retry returns the original accepted revision.
+   A reused ID with different input or a stale revision returns HTTP 409 and
+   the current snapshot in `details`.
+3. After a lost response, read back the selection and `lastMutationId` before
+   deciding whether to make another change. A Runtime replacement rejects
+   requests for the old instance, even when the revision still matches.
+
+The Runtime stores the committed selection in `catalog/shell-navigation.json`
+and preserves it across data-safe resets. A remembered view grants no access.
+Resolve both IDs against the current authenticated package registrations
+before displaying anything. A missing presentation on one client must not
+erase another client's selection.
+
 ## Package Session Startup
 
 The Runtime worker validates the complete package dependency graph before activation. It prepares independent packages concurrently, partitions valid packages into stable dependency waves, and starts Workers concurrently only within the current wave. A dependent wave cannot start until every Worker in the preceding wave is candidate-ready. Publication remains sequential, and Runtime commits the candidate generation only after the complete graph is ready. A candidate failure cancels pending starts, strictly stops started candidate Workers in reverse plan order, and leaves the previous generation recoverable.

@@ -101,6 +101,7 @@ try
     app.MapRuntimeHandshakeEndpoint();
     var api = app.MapGroup("/api/v1");
     api.MapSystemEndpoints(startedAtUtc)
+        .MapShellNavigationEndpoints()
         .MapPackageSessionEndpoints()
         .MapContentTransferEndpoints()
         .MapPackageDataEndpoints()

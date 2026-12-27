@@ -71,6 +71,19 @@ public sealed class RuntimeClientTransportTests
     }
 
     [Fact]
+    public async Task OlderHostReceivesNoShellSelectionsWithoutNegotiatedNavigation()
+    {
+        var handshake = CreateHandshake();
+        var handler = new RecordingHandler(_ => Json(handshake));
+        using var client = new RuntimeManagementClient(
+            () => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret"), handler);
+        await Assert.ThrowsAsync<RuntimeProtocolException>(() => client.GetShellNavigationAsync());
+        await Assert.ThrowsAsync<RuntimeProtocolException>(() => client.UpdateShellNavigationAsync(
+            new(handshake.RuntimeInstanceId, 0, Guid.NewGuid(), new(Middle: new("example.agent", "chat")))));
+        Assert.Equal(["/api/handshake"], handler.Paths);
+    }
+
+    [Fact]
     public async Task OlderHostCannotReceiveAReleaseStageThatRequiresAppCyclePreflight()
     {
         var handshake = CreateHandshake();

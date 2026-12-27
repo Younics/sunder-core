@@ -15,6 +15,7 @@ public static class RuntimeStateDescriptor
     public const string CatalogDirectory = "catalog";
     public const string InstalledPackageCatalogFile = "catalog/installed-packages.json";
     public const string RpcPermissionFile = "catalog/rpc-permissions.json";
+    public const string ShellNavigationFile = "catalog/shell-navigation.json";
     public const string PackagePolicyDirectory = "catalog/package-policy";
     public const string AppPolicySessionsDirectory = "catalog/app-policy-sessions";
     public const string InstalledDirectory = "installed";
