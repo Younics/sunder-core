@@ -226,7 +226,9 @@ for (const extension of ["ts", "js"]) test(`Accept recompiles ${extension} conte
     await assert.rejects(stat(resolve(root, ".sunder/generated/rpc")), { code: "ENOENT" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
-test("actual CLI arbitrary-digit version boundary automatically selects a fitting higher bump", { timeout: 90_000 }, async () => {
+// Six separate CLI processes compile the fixture, including a second Accept
+// to verify the new baseline is stable on a fresh invocation.
+test("actual CLI arbitrary-digit version boundary automatically selects a fitting higher bump", { timeout: 180_000 }, async () => {
   const root = await project();
   try {
     await run(root, "contracts", "accept"); await run(root, "contracts", "freeze");
