@@ -399,9 +399,12 @@ replacement the same logical `Link`.
 The extra compilation has its own `sunder-roles/browser/<rid>` output and
 contributes only to WebAssembly. Desktop keeps its native assembly and symbols.
 The Worker is compiled once per native RID. Both Apps must agree on package
-identity, views, capabilities, contracts and consumer permissions. Neither
-compile option grants Host access. With `SunderPackageBrowser=false` the
-extra compilation is inactive.
+identity, views, contracts, consumer permissions, RPC and settings requirements.
+Removing Desktop code can drop inferred requirements for services such as
+package development, storage and notifications from the second compilation.
+It cannot introduce new requirements. The native target keeps its complete
+requirements. Neither compile option grants Host access.
+With `SunderPackageBrowser=false` the extra compilation is inactive.
 
 #### View lifetime and services
 

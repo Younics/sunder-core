@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Build.Framework;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Format;
@@ -25,10 +26,32 @@ public sealed partial class AggregateSunderPackageTask
 
     internal static void RequireMatchingAppManifests(SunderPackageManifest native, SunderPackageManifest portable)
     {
-        if (native.Targets is not [{ Role: SunderPackageFormat.AppHostRole, Kind: SunderPackageFormat.AvaloniaTargetKind }]
-            || !JsonSerializer.SerializeToUtf8Bytes(native, JsonOptions).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(portable, JsonOptions)))
+        if (native.Targets is not [{ Role: SunderPackageFormat.AppHostRole, Kind: SunderPackageFormat.AvaloniaTargetKind,
+                RequiredHostCapabilities: { } requirements }]
+            || portable.Targets is not [{ RequiredHostCapabilities: { } retained }])
+            throw BrowserError("Separate compilation requires two generated Avalonia App leaves.");
+
+        // Both leaves were independently validated. Removing Desktop code can drop
+        // inferred service requirements. Project only those omissions for comparison;
+        // the original native leaf still supplies the published targets and RPC policy.
+        var expected = JsonSerializer.SerializeToNode(native, JsonOptions)!;
+        expected["targets"]![0]!["requiredHostCapabilities"] = JsonSerializer.SerializeToNode(
+            requirements.Where(value => !IsDesktopService(value) || retained.Contains(value, StringComparer.Ordinal)), JsonOptions);
+        if (!JsonNode.DeepEquals(expected, JsonSerializer.SerializeToNode(portable, JsonOptions)))
             throw BrowserError("The Browser App must retain the native App identity, requirements and contract declarations.");
     }
+
+    private static bool IsDesktopService(string? capability) => capability is
+        SunderSdkCapabilities.AppActivationServicesV1 or SunderSdkCapabilities.AppStateUpdatesV1
+        or SunderSdkCapabilities.BackgroundProcessesV1 or SunderSdkCapabilities.LoggingV1
+        or SunderSdkCapabilities.NotificationsV1 or SunderSdkCapabilities.PackageDevelopmentV1
+        or SunderSdkCapabilities.PackageDevelopmentFeedbackV1 or SunderSdkCapabilities.PackageDevelopmentLogQueriesV1
+        or SunderSdkCapabilities.PackageDevelopmentLogsV1 or SunderSdkCapabilities.PackageDevelopmentReloadV1
+        or SunderSdkCapabilities.PackageDevelopmentRevisionsV1 or SunderSdkCapabilities.PackageDevelopmentViewsV1
+        or SunderSdkCapabilities.PackageLogNavigationV1 or SunderSdkCapabilities.RoleLocalWorkspaceV1
+        or SunderSdkCapabilities.SettingsNavigationV1 or SunderSdkCapabilities.ShellViewV1
+        or SunderSdkCapabilities.StorageV1 or SunderSdkCapabilities.ViewNavigationPreparationV1
+        or SunderSdkCapabilities.WorkerExecutionObservationsV1;
 
     internal static void RequireMatchingAppPlans(JsonElement native, JsonElement portable)
     {

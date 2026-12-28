@@ -65,6 +65,34 @@ public sealed class BrowserPresentationBuildTests
     }
 
     [Fact]
+    public void AlternateAppMayOmitDesktopServicesWithoutChangingNativeRequirements()
+    {
+        static SunderPackageManifest App(string[] capabilities, string rid = "linux-x64") => new()
+        {
+            Id = "example.ui",
+            Targets = [new() { Role = "app", Kind = "avalonia", Rid = rid, RequiredHostCapabilities = capabilities }],
+        };
+        string[] common = ["app-bridge.v1", "core.v1", "rpc.consumer-requirements.v1", "rpc.v1", "settings.v1", "views.v1"];
+        string[] desktop = ["app-state-updates.v1", "package-development.v1", "storage.v1", "worker-execution-observations.v1"];
+        var native = App([.. common, .. desktop]);
+        var portable = App(common);
+        AggregateSunderPackageTask.RequireMatchingAppManifests(native, portable);
+        AggregateSunderPackageTask.RequireMatchingAppManifests(native, App([.. common, "storage.v1"]));
+        Assert.Equal(common.Concat(desktop), native.Targets!.Single()!.RequiredHostCapabilities!);
+        Assert.Equal(common, portable.Targets!.Single()!.RequiredHostCapabilities!);
+
+        foreach (var other in new[] { native, App([.. common, "notifications.v1"]), App([.. common, "rpc.call-ownership.v1"]),
+                     App([.. common, "unknown.v1"]), App([.. common, "views.v1"]), App(common, "win-x64") })
+            Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.RequireMatchingAppManifests(portable, other));
+        foreach (var required in common.Append("unknown.v1"))
+        {
+            var without = App(common.Where(item => item != required).ToArray());
+            var withRequirement = required == "unknown.v1" ? App([.. common, required]) : native;
+            Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.RequireMatchingAppManifests(withRequirement, without));
+        }
+    }
+
+    [Fact]
     public void PrebuiltAlternateAppKeepsTheSourceTreeRestoreAndAccessPolicy()
     {
         static SunderPrebuiltFile File(string path, char hash = 'a') => new(path, 20, new string(hash, 64));
