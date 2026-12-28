@@ -20,16 +20,20 @@ internal sealed class RuntimePackagePaths
         TombstoneRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TombstonesDirectory);
         TransferRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TransfersDirectory);
         CacheRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.CacheDirectory);
-        ExecutionRuntimeStoreRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimesDirectory);
-        ExecutionRuntimeArtifactRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeArtifactSha256Directory);
-        ExecutionRuntimeRootsPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeRootSha256Directory);
-        ExecutionRuntimeReceiptRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory);
-        ExecutionRuntimeHealthRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory);
-        ExecutionRuntimeStagingRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeStagingDirectory);
-        ExecutionRuntimeTransactionRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeTransactionsDirectory);
-        ExecutionRuntimeQuarantineRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeQuarantineDirectory);
-        ExecutionRuntimeLeaseRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory);
-        ExecutionRuntimeTombstoneRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory);
+        // Only the execution runtime store needs the physical prefix reported
+        // by macOS after exec. Package catalogs and transaction journals persist
+        // absolute paths under the originally configured root.
+        var executionRoot = RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(RootPath);
+        ExecutionRuntimeStoreRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimesDirectory);
+        ExecutionRuntimeArtifactRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeArtifactSha256Directory);
+        ExecutionRuntimeRootsPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeRootSha256Directory);
+        ExecutionRuntimeReceiptRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory);
+        ExecutionRuntimeHealthRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeHealthDirectory);
+        ExecutionRuntimeStagingRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeStagingDirectory);
+        ExecutionRuntimeTransactionRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeTransactionsDirectory);
+        ExecutionRuntimeQuarantineRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeQuarantineDirectory);
+        ExecutionRuntimeLeaseRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeLeasesDirectory);
+        ExecutionRuntimeTombstoneRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeTombstonesDirectory);
         PackageDataRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.PackageDataDirectory);
         RegistryCredentialRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.RegistryCredentialsDirectory);
         RegistryCredentialFilePath = Path.Combine(RegistryCredentialRootPath, RuntimeStateDescriptor.RegistryCredentialFile);
