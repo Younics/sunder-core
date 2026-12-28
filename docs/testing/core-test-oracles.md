@@ -256,19 +256,23 @@ do not acquire a new canonical-byte gate. Existing byte/hash assertions remain.
 
 ### Browser companion checks
 
-Use a local Chromium executable for these opt-in checks. Both start a fresh
-profile and serve only the selected test files on loopback. The storage check
-needs Node and Chromium. The presentation check additionally needs the .NET
+Use a local Chromium executable for these opt-in checks. Each starts a fresh
+profile and serves only the selected test files on loopback. The storage and
+scanner checks need Node and Chromium. The presentation check also needs the .NET
 SDK, `wasm-tools`, the Release task binaries and access to the fixture's NuGet
 dependencies. From the repository root:
 
 ```sh
 node scripts/test/browser/check-profiles.mjs "$CHROMIUM"
+node scripts/test/browser/check-scanner.mjs "$CHROMIUM"
 dotnet build languages/csharp/dotnet/packages/Sunder.Package.Build -c Release
 node scripts/test/browser/check-presentation.mjs "$CHROMIUM"
 ```
 
-The second check builds a disposable [single-project package](../package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental)
+The scanner check substitutes a synthetic video stream for the camera and
+tests permission denial, late grants, cancellation and track cleanup.
+
+The presentation check builds a disposable [single-project package](../package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental)
 for two RIDs, compares source and prebuilt archives, checks the indexed
 Browser files and launches each declared view in an opaque sandbox. The picker
 view uses the companion loader with in-memory files, dismisses one selection

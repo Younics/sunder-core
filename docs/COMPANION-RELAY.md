@@ -82,6 +82,9 @@ application and the exact hash of its inline bootstrap, allow WebAssembly,
 limit connections to the same origin and its WSS endpoint, and forbid embedding
 the shell (`frame-ancestors 'none'`). Allow only the exact presentation frame
 as a child, for example `frame-src https://companion.invalid/presentation.html`.
+For in-app QR scanning, permit the shell to request video from this device
+with `Permissions-Policy: camera=(self), microphone=()`. Keep camera and
+microphone disabled in package frames.
 For [optional Hub access](#sign-in-with-hub), include the exact exchange path
 in the **shell** policy. For example:
 
@@ -117,9 +120,12 @@ loading the application. A link cannot change the configured destination.
    remote access** once, then **Open access** on subsequent starts.
 2. When the Host is ready, choose **Pair a device**. Scan the QR code or
    privately share the link. Each invitation works once for up to two minutes.
-3. Open the link on the companion and choose **Pair device**. You can also
-   paste the link under **Use pairing link**. Device names are optional.
-   This flow needs no account or authenticator.
+3. In the Browser chooser or **Devices → Add device**, select **Scan QR code**
+   and allow camera access. Center the entire code in the preview. Scanning
+   happens on this device and stops when you leave the page. You can also
+   open the private link or paste it under **Use pairing link**. Choose
+   **Pair device** to send the request. Device names are optional. This flow
+   needs no account or authenticator.
 4. On the Host, choose **Approve device** only for the request you just made.
    If you are unsure who opened the link, compare both fingerprints under
    **Connection details** on the two screens or cancel the invitation. Approval

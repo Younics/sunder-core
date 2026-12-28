@@ -10,6 +10,9 @@ internal sealed partial class RemoteHostsViewModel
 {
     public bool HasLocalDevice => SwitchToLocal is not null;
     public string LocalDeviceName => HasLocalDevice ? Environment.MachineName : "";
+    internal Func<CancellationToken, Task<(CompanionInvitation? Invitation, bool Paste)>>? ScanInvitation { get; init; }
+    public bool CanScan => ScanInvitation is not null;
+    private CancellationTokenSource? _scan;
     [ObservableProperty] private string _profileName = "";
     [ObservableProperty] private string _nameDraft = "";
     [ObservableProperty] private string _initials = "";
@@ -136,7 +139,11 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    partial void OnSheetChanged(string value) => RefreshAvailability();
+    partial void OnSheetChanged(string value)
+    {
+        if (_selection is not null) _scan?.Cancel();
+        RefreshAvailability();
+    }
 
     private void RefreshAvailability()
     {
@@ -232,6 +239,47 @@ internal sealed partial class RemoteHostsViewModel
     }
 
     [RelayCommand]
+    internal async Task ScanAsync()
+    {
+        if (_disposed || Busy || StorageUnavailable || SigningIn || ScanInvitation is null || _scan is not null
+            || !(Choosing || CompactConnected && AddingDevice || WideConnected && Picker?.Adding == true)) return;
+        var session = _selection;
+        using var stop = _scan = new CancellationTokenSource();
+        CompanionInvitation? invitation = null;
+        try
+        {
+            bool paste;
+            (invitation, paste) = await ScanInvitation(stop.Token);
+            if (stop.IsCancellationRequested || session != _selection || Busy || SigningIn || _disposed
+                || invitation is null && !paste) return;
+
+            // Cancel and camera errors leave the current workspace open. Only a
+            // valid invitation or an explicit switch to the link editor leaves it.
+            // Keep the scan cancellable by suspension and cross-tab removal
+            // while the previous connection drains and the chooser refreshes.
+            if (session is not null) await LeaveAsync("", completingScan: stop);
+            if (stop.IsCancellationRequested || _disposed || !Choosing || Busy || StorageUnavailable) return;
+            _scan = null;
+            if (invitation is null) Add();
+            else
+            {
+                ReviewInvitation(invitation);
+                invitation = null;
+            }
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (!stop.IsCancellationRequested && !_disposed && session == _selection)
+                Notice = "Camera unavailable. Use a private pairing link instead.";
+        }
+        finally
+        {
+            if (_scan == stop) _scan = null;
+            invitation?.Dispose();
+        }
+    }
+
+    [RelayCommand]
     internal async Task DeviceActionAsync(string action)
     {
         if (!CompactConnected || !ShowingSheet || Busy) return;
@@ -240,6 +288,9 @@ internal sealed partial class RemoteHostsViewModel
             case "local" when ShowingDevices && SwitchToLocal is not null:
                 DrawerOpen = false;
                 await SwitchToLocal();
+                break;
+            case "qr" when AddingDevice && CanScan:
+                await ScanAsync();
                 break;
             case "add" or "disconnect" when ShowingDevices:
             case "qr" when AddingDevice:

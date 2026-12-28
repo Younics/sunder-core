@@ -167,7 +167,11 @@
             <StackPanel Spacing="10">
               <TextBlock Classes="section-title" Text="Pair a device" />
               <TextBlock Classes="detail-intro" Text="Scan the QR code with your camera or use a pairing link from the other computer." />
-              <Button Classes="primary-action" Command="{Binding AddCommand}" Content="Use pairing link" IsEnabled="{Binding !StorageUnavailable}" />
+              <WrapPanel ItemSpacing="8" LineSpacing="6" IsEnabled="{Binding !StorageUnavailable}">
+                <Button Classes="primary-action" Command="{Binding ScanCommand}" Content="Scan QR code" IsVisible="{Binding CanScan}" />
+                <Button Classes.primary-action="{Binding !CanScan}" Classes.secondary-action="{Binding CanScan}"
+                        Command="{Binding AddCommand}" Content="Use pairing link" />
+              </WrapPanel>
             </StackPanel>
           </Border>
           <Border Classes="detail-row" IsVisible="{Binding HubAvailable}">

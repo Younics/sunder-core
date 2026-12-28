@@ -73,17 +73,19 @@ internal sealed partial class RemoteHostsViewModel
 
     partial void OnPopupChanged(string value)
     {
+        if (_selection is not null) _scan?.Cancel();
         if (Picker is { } prior) _checkingDevices = prior.Stop();
         Picker = null;
         if (value != "devices" || _selection?.Connection is not { } session) return;
         var picker = Picker = new DevicePickerViewModel(companions, session.Host,
-            SwitchToLocal is null ? null : Environment.MachineName, PickAsync, _preferences.ThisDevice);
+            SwitchToLocal is null ? null : Environment.MachineName, PickAsync, _preferences.ThisDevice) { CanScan = CanScan };
         _checkingDevices = picker.StartAsync(_checkingDevices);
     }
 
     private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
     {
         if (!WideConnected || Picker != source || Busy) return;
+        if (action == "qr") { await ScanAsync(); return; }
         if (action == "label")
         {
             SaveLayout(_preferences with { ThisDevice = !_preferences.ThisDevice });

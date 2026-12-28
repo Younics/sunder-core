@@ -16,6 +16,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="BouncyCastle.Cryptography" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="ZXing.Net" />
     <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
     <ProjectReference Include="..\..\packages\Sunder.Sdk.Avalonia\Sunder.Sdk.Avalonia.csproj" />
   </ItemGroup>

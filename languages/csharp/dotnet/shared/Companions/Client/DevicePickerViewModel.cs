@@ -33,6 +33,7 @@ internal sealed partial class DevicePickerViewModel(
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title), nameof(LocalDetails), nameof(Details),
         nameof(CanLabel), nameof(CanSwitch), nameof(CanForget))] private Device? _detail;
     [ObservableProperty] private bool _remoteAccess;
+    internal bool CanScan { get; init; }
     private CancellationTokenSource? _stop;
     private Task _checking = Task.CompletedTask;
     private bool _stopped;
@@ -148,6 +149,7 @@ internal sealed partial class DevicePickerViewModel(
         {
             case "back": Detail = null; Page = Scanning ? "add" : ""; break;
             case "add" when Listing: Page = "add"; break;
+            case "qr" when Adding && CanScan: await choose(this, action, null); break;
             case "qr" when Adding: Page = "qr"; break;
             case "confirm" when Paired: Detail = null; Page = "confirm"; break;
             case "switch" when CanSwitch: await SelectAsync(Detail!); break;

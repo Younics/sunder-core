@@ -97,6 +97,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             Notice = "Invalid pairing link. Request a new link from the Host.";
             return;
         }
+        ReviewInvitation(invitation);
+    }
+
+    private void ReviewInvitation(CompanionInvitation invitation)
+    {
         if (Profiles.Any(p => p.Host.Profile.Host.Id == invitation.Host.Id))
         {
             invitation.Dispose();
@@ -430,6 +435,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     internal Task SuspendAsync()
     {
+        _scan?.Cancel();
         Link = "";
         if (Busy) _signIn?.Cancel();
         if (_disposed || Busy || Choosing) return Task.CompletedTask;
@@ -438,6 +444,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     internal Task ProfileRemovedAsync(string enrollment)
     {
+        _scan?.Cancel();
         _downloads = new();
         if (Guid.TryParseExact(enrollment, "D", out var removed)) ForgetLayout(removed);
         if (_disposed) return Task.CompletedTask;
@@ -457,8 +464,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             : "Another tab forgot this Host. Pair again to reconnect.");
     }
 
-    private async Task LeaveAsync(string message)
+    private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null)
     {
+        if (_scan != completingScan) _scan?.Cancel();
         ClearSignIn();
         var previous = _selection;
         if (PackagesMarket?.Applying == true)
@@ -507,6 +515,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     private void Changed()
     {
+        if (!Choosing && !Connected) _scan?.Cancel();
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Choosing));
         OnPropertyChanged(nameof(Verifying));

@@ -534,6 +534,7 @@ public sealed partial class RemoteHostsViewModelTests
         public CancellationToken ConnectionClosed { get; init; }
         internal bool IgnoreCancellation;
         internal bool Disposed;
+        internal Func<Task>? OnDispose;
         internal int Reads;
         private int _waits;
         internal readonly List<RuntimeShellNavigationUpdate> Updates = [];
@@ -586,7 +587,7 @@ public sealed partial class RemoteHostsViewModelTests
         public ValueTask DisposeAsync()
         {
             Disposed = true;
-            return ValueTask.CompletedTask;
+            return OnDispose is null ? ValueTask.CompletedTask : new(OnDispose());
         }
     }
 }

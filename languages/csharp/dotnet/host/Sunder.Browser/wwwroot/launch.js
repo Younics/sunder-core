@@ -1,6 +1,7 @@
 import { dotnet } from "/_framework/dotnet.js";
 import * as profiles from "/profiles.js";
 import * as surface from "/surface.js";
+import { scan, stopScan } from "/scanner.js";
 
 export async function start(origin, takeInvitation) {
     if (!isSecureContext || !crypto.subtle || !indexedDB || !window.BroadcastChannel) throw new Error();
@@ -10,6 +11,8 @@ export async function start(origin, takeInvitation) {
     let pending;
     runtime.setModuleImports("launch", {
         takeInvitation,
+        scan: () => scan(bytes => shell.ReadFrame(bytes)),
+        stopScan,
         origin: () => origin,
         openHub(url) {
             if (!/^https:\/\/hub\.sunderapp\.io\/remote(?:\?purpose=device&challenge=[a-f0-9]{64})?$/.test(url))

@@ -34,3 +34,40 @@ canvas { display: block; }
     text-align: center;
 }
 #status p { max-width: 32ch; padding: 0 22px; line-height: 1.5; }
+.scanner {
+    box-sizing: border-box;
+    width: min(404px, 92vw);
+    max-height: 90dvh;
+    background: #222226;
+    color: #f0f0f1;
+    border: 1px solid #414145;
+    border-radius: 18px;
+    padding: 20px;
+    overscroll-behavior: contain;
+}
+.scanner::backdrop { background: rgb(0 0 0 / 62%); }
+.scanner h2 { margin: 0; font-size: 19px; }
+.scanner p { color: #cccbd0; font-size: 14px; line-height: 1.45; margin: 12px 0; }
+.scanner video:not([hidden]) {
+    display: block;
+    width: min(100%, 46dvh);
+    aspect-ratio: 1;
+    object-fit: cover;
+    background: #121214;
+    border-radius: 12px;
+    margin: auto;
+}
+.scanner footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.scanner button {
+    min-height: 44px;
+    border-radius: 9px;
+    border: 1px solid #48484c;
+    background: #2d2d31;
+    color: inherit;
+    font: 500 14px system-ui, sans-serif;
+    padding: 0 12px;
+    cursor: pointer;
+}
+.scanner button:last-child { color: #f9b354; }
+.scanner button:is(:hover, :focus-visible) { background: #39393e; }
+.scanner button:focus-visible { outline: 2px solid #f9b354; outline-offset: 2px; }

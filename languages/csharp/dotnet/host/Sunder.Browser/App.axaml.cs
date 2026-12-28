@@ -88,6 +88,7 @@ public sealed partial class BrowserApp : Application
         {
             LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
             Authenticate = SignInAsync,
+            ScanInvitation = ScanInvitationAsync,
         };
         _hosts = hosts;
         var shell = new BrowserShell { DataContext = hosts };
