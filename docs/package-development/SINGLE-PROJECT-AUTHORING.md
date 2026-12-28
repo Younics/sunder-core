@@ -329,6 +329,24 @@ in `sunder-dev`. Pack produces one [Manifest V2 archive](../SUNDER-PACKAGE-STAND
 with all selected native roles and a single `app/browser-wasm` target. The property
 defaults to false. Native-only packages keep Manifest V1 and require no WASM workload.
 
+Select the exact Worker methods and non-secret settings that the paired UI needs:
+
+```xml
+<ItemGroup>
+  <SunderBrowserRpcMethod Include="example.notes.search:notes:list" />
+  <SunderBrowserRpcMethod Include="example.notes.search:notes:watch" />
+  <SunderBrowserSetting Include="display.mode" />
+</ItemGroup>
+```
+
+Use the IDs from the App's contract descriptor, in `contract:service:method`
+order. The build sorts the items and rejects duplicates. An empty selection
+leaves that service unavailable. Keep native callbacks, executable paths and
+local file access out of these operations. For example, expose a method that
+changes just a timeout when the native settings form can also change a program
+path. Every Browser view in the package can call the selected RPC methods;
+only the package's settings view can use the selected settings keys.
+
 The first selected native RID supplies its compiled App assembly, including the
 generated constructors, compiled XAML and embedded Avalonia resources. This App
 uses portable IL without debug symbols. Keep its dependencies portable: platform

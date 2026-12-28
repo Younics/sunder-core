@@ -52,8 +52,10 @@ other native Build with `-p:SunderPackageBrowser=false`. For example, with
 `payload/app/browser-wasm/` and a native-only Windows bundle.
 
 Use `SunderPackageBrowser=true` at fan-in. Select the same native RIDs in
-the same order. The producer's qualification records the option and binds the
-complete presentation by path, size and hash. There is no additional Browser
+the same order. The producer's qualification records the option, the evaluated
+`SunderBrowserRpcMethod` and `SunderBrowserSetting` items, and the complete
+presentation by path, size and hash. Changing the selected methods or keys
+requires a fresh producer build. There is no additional Browser
 selection entry. Missing, extra or misplaced presentations fail validation.
 Fan-in needs neither the WASM workload nor a second publication step.
 

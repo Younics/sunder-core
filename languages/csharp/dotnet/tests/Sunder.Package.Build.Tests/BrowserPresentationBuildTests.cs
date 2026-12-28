@@ -12,6 +12,35 @@ namespace Sunder.Package.Build.Tests;
 public sealed class BrowserPresentationBuildTests
 {
     [Fact]
+    public void PrebuiltPresentationRequiresTheEvaluatedMethodAndSettingSelections()
+    {
+        var properties = new Dictionary<string, string>
+        {
+            ["SunderBrowserRpcMethod"] = "example.api:users:watch;example.api:users:list",
+            ["SunderBrowserSetting"] = "theme;locale",
+        };
+        var leaf = new SunderPackageTargetManifest
+        {
+            BrowserAccess = new(["example.api:users:list", "example.api:users:watch"], ["locale", "theme"]),
+        };
+        void Verify() => ManageSunderPackageRoleInputsTask.RequireBrowserAccess(properties, leaf);
+        Verify();
+        foreach (var key in properties.Keys.ToArray())
+        {
+            var original = properties[key];
+            properties[key] = original.Split(';')[0];
+            Assert.Throws<InvalidDataException>(Verify);
+            properties[key] = "";
+            Assert.Throws<InvalidDataException>(Verify);
+            properties.Remove(key);
+            Assert.Throws<InvalidDataException>(Verify);
+            properties[key] = original;
+        }
+        Verify();
+        Assert.Throws<InvalidDataException>(() => ManageSunderPackageRoleInputsTask.RequireBrowserAccess(properties, new()));
+    }
+
+    [Fact]
     public void DerivesViewsAndPortableRequirementsFromTheAppPlan()
     {
         var app = new SunderPackageTargetManifest
@@ -24,7 +53,17 @@ public sealed class BrowserPresentationBuildTests
         SunderPackageRoleView home = new("Home", "Model", false, "example.ui.home", "Home",
             "Assets/home.svg", (int)PackageViewPlacement.RightBottom);
         SunderPackageRoleView settings = new("Settings", null, true, null, null, null, 0);
-        var target = AggregateSunderPackageTask.BrowserManifest("example.ui", app, [settings, home]);
+        var target = AggregateSunderPackageTask.BrowserManifest("example.ui", app, [settings, home],
+            "example.directory:users:watch;example.directory:users:list", "theme;locale");
+        Assert.Equal(["example.directory:users:list", "example.directory:users:watch"], target.BrowserAccess!.RpcMethods);
+        Assert.Equal(["locale", "theme"], target.BrowserAccess.Settings);
+        var visual = AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home]);
+        Assert.Empty(visual.BrowserAccess!.RpcMethods);
+        Assert.Empty(visual.BrowserAccess.Settings);
+        Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home],
+            "example.directory:users:*"));
+        Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserManifest("example.ui", app, [settings],
+            settings: "theme;theme"));
         Assert.Equal(("app", "browser", "browser-wasm", "index.html", app.SdkVersion),
             (target.Role, target.Kind, target.Rid, target.EntryPoint, target.SdkVersion));
         Assert.Null(target.AvaloniaVersion);

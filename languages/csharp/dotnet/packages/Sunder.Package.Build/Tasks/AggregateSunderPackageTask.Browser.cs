@@ -33,7 +33,7 @@ public sealed partial class AggregateSunderPackageTask
             throw BrowserError("A matching generated Avalonia App role is required.");
 
         var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
-        var manifest = BrowserManifest(package.Id!, app.Manifest, views);
+        var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"));
         var icons = new Dictionary<string, LeafFile>(StringComparer.Ordinal);
         foreach (var icon in manifest.Views!.Select(view => view!.Icon).OfType<string>().Distinct(StringComparer.Ordinal))
         {
@@ -78,8 +78,14 @@ public sealed partial class AggregateSunderPackageTask
         return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
     }
 
+    internal static SunderPackageBrowserAccessManifest BrowserAccess(string methods, string settings)
+    {
+        static string[] Names(string value) => value.Length == 0 ? [] : value.Split(';').Order(StringComparer.Ordinal).ToArray();
+        return new(Names(methods), Names(settings));
+    }
+
     internal static SunderPackageTargetManifest BrowserManifest(string packageId, SunderPackageTargetManifest app,
-        IReadOnlyList<SunderPackageRoleView> views)
+        IReadOnlyList<SunderPackageRoleView> views, string rpcMethods = "", string settings = "")
     {
         var hasSettings = views.Any(view => view.IsSettings);
         var capabilities = (app.RequiredHostCapabilities ?? []).Where(value => hasSettings && value == SunderSdkCapabilities.SettingsV1
@@ -90,6 +96,7 @@ public sealed partial class AggregateSunderPackageTask
         {
             Role = SunderPackageFormat.AppHostRole, Rid = SunderPackageFormat.BrowserRid, Kind = SunderPackageFormat.BrowserTargetKind,
             EntryPoint = SunderPackageFormat.BrowserEntryPoint, SdkVersion = app.SdkVersion,
+            BrowserAccess = BrowserAccess(rpcMethods, settings),
             RequiredHostCapabilities = capabilities.Concat([SunderPackageFormat.BrowserBridgeV1Capability, "core.v1", "views.v1"])
                 .Order(StringComparer.Ordinal).ToArray(),
             Views = views.Select(view =>
@@ -107,6 +114,7 @@ public sealed partial class AggregateSunderPackageTask
             }).OrderBy(view => view.ViewId, StringComparer.Ordinal).ToArray(),
         };
         var errors = new List<string>();
+        errors.AddRange(SunderPackageManifestValidator.ValidateTargetMetadata(target));
         PackageWebViewValidator.ValidateDeclarations(new()
         {
             Id = packageId, ManifestVersion = SunderPackageFormat.BrowserManifestVersion, Targets = [target],

@@ -198,8 +198,27 @@ are `core.v1`, `views.v1`, `settings.v1`, `rpc.v1`, `rpc.consumer-requirements.v
 `executionRuntime`, `targetFramework` or `avaloniaVersion`. A declaration
 grants no permissions. The native Host's compatibility profiles can read
 both manifest versions and continue to select exact native RIDs only.
-The [settings channel](COMPANION-RELAY.md#package-services) is restricted
-to declared non-secret fields in the package's own settings view.
+Only the Browser target may include `browserAccess`. Omission selects no RPC
+methods or settings. When present, the object requires both arrays, sorted
+in ordinal order without duplicates, wildcards or nulls. For example:
+
+```json
+"browserAccess": {
+  "rpcMethods": ["example.notes.search:notes:list", "example.notes.search:notes:watch"],
+  "settings": ["display.mode"]
+}
+```
+
+`rpcMethods` selects up to 512 exact `contractId:serviceId:methodId` entries.
+Nonempty selections require `rpc.v1`, a corresponding App contract use with
+`invoke` for unary or `subscribe` for streams, and membership in any consumer
+requirements. Validation uses the bundled descriptor. The Host checks the
+selection again for every call, including calls to owner-only providers.
+
+`settings` selects up to 256 exact storage keys. Nonempty selections require
+`settings.v1` and the hidden `<package-id>.settings` view. The
+[settings channel](COMPANION-RELAY.md#package-services) also requires a
+matching non-secret field in the active Worker's schema.
 
 The Browser projection gets its entire payload from `payload/app/browser-wasm/`.
 Keep the entry point, view icons and all dependencies there. Shared layers are

@@ -233,6 +233,7 @@ internal static class PackageTargetValidator
             }
         }
 
+        PackageBrowserAccessValidator.ValidateTarget(target, seen, errors);
         if (seen.Any(static capability => capability.StartsWith("sdk-baseline-", StringComparison.Ordinal)))
             errors.Add($"{prefix} target '{DisplayKey(target)}' cannot declare removed SDK baseline capabilities.");
         if (target.Kind == SunderPackageFormat.AvaloniaTargetKind && !seen.Contains("app-bridge.v1"))

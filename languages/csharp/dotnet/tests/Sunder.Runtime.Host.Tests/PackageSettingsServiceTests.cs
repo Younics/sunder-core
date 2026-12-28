@@ -35,6 +35,7 @@ public sealed class PackageSettingsServiceTests
         {
             Role = "app", Rid = "browser-wasm", Kind = "browser",
             RequiredHostCapabilities = ["browser-bridge.v1", "settings.v1"],
+            BrowserAccess = new([], ["apiKey", "endpoint", "model"]),
             Views = [new() { ViewId = view, ShowInHotbar = false }, new() { ViewId = id + ".main", ShowInHotbar = true }],
         };
         var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
@@ -51,6 +52,10 @@ public sealed class PackageSettingsServiceTests
             AcquiredTargets = [new("app", rid)],
         };
         Assert.True(CompanionPackageSettings.CanOpen(source, browser, view));
+        Assert.False(CompanionPackageSettings.CanOpen(source, new()
+        {
+            Views = browser.Views, RequiredHostCapabilities = browser.RequiredHostCapabilities,
+        }, view));
         Assert.False(CompanionPackageSettings.CanOpen(source, browser, id + ".main"));
         Assert.False(CompanionPackageSettings.CanOpen(source with { AcquiredTargets = [] }, browser, view));
         Assert.False(CompanionPackageSettings.CanOpen(source with { AcquiredTargets = null }, browser, view));
@@ -58,12 +63,13 @@ public sealed class PackageSettingsServiceTests
         Assert.False(CompanionPackageSettings.CanOpen(source, new()
         {
             RequiredHostCapabilities = browser.RequiredHostCapabilities,
+            BrowserAccess = browser.BrowserAccess,
             Views = [new() { ViewId = view, ShowInHotbar = true }],
         }, view));
         var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), fixture.Owner.Generation, id, caller.Descriptor.Version, identity);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var surface = new CompanionServiceSurface(Guid.NewGuid(), key, null, fixture.Broker, stop.Token,
-            new(fixture.Owner.State, key));
+            new(fixture.Owner.State, key, browser.BrowserAccess.Settings));
         var number = 0;
         async Task<string?> Call(string operation, object? arguments, bool denied = false, string? scope = null)
         {
@@ -84,6 +90,11 @@ public sealed class PackageSettingsServiceTests
             await settings.SetValueAsync("endpoint", "native");
             Assert.Equal("\"native\"", await Call("settings.stored", endpoint));
             await Call("settings.set", new { key = "model", value = "invalid" }, true);
+            await settings.SetValueAsync("enabled", "true");
+            foreach (var operation in new[] { "settings.get", "settings.stored", "settings.delete" })
+                await Call(operation, new { key = "enabled" }, true);
+            await Call("settings.set", new { key = "enabled", value = "false" }, true);
+            Assert.Equal("true", await settings.GetStoredValueAsync("enabled"));
             await Call("settings.get", new { key = "operational" }, true);
             await Call("settings.delete", new { key = "endpoint", packageId = "other" }, true);
             await Call("settings.delete", endpoint, true, "other");

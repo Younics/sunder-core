@@ -1088,6 +1088,11 @@ internal sealed partial class RuntimeRpcBroker
                           ?? throw NotFound("rpc.service.not-found", "The RPC service was not found in the bundled contract.");
             var method = service.FindMethod(methodId)
                          ?? throw NotFound("rpc.method.not-found", "The RPC method was not found in the bundled contract.");
+            // The endpoint resolves the contract. Check the exact method for
+            // scoped and direct calls, including the package's own providers.
+            if (caller is RuntimeRpcAppCallerSession { BrowserMethods: { } allowed }
+                && !allowed.Contains($"{providerSnapshot.ContractId}:{serviceId}:{methodId}"))
+                throw PermissionDenied(providerSnapshot.ContractId, action);
             var selectors = FindUse(caller, providerSnapshot.ContractId, action)?.ConsumerRequirements;
             var requirements = selectors is { } selected ? SunderRpcConsumerRequirements.Parse(selected, callerContract) : null;
             if (requirements is not null && !requirements.Methods.Contains(new(serviceId, methodId)))

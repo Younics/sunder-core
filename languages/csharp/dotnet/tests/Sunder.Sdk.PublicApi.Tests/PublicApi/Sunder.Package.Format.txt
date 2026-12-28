@@ -82,6 +82,18 @@ type public sealed class Sunder.Package.Format.SunderPackageAuthorityConstraintM
   property System.String? AuthorityKind { public get; public init; }
   property System.String? SelectedAuthorityContentIdentity { public get; public init; }
   property System.String? SelectedAuthorityRelease { public get; public init; }
+type public sealed class Sunder.Package.Format.SunderPackageBrowserAccessManifest : System.IEquatable<Sunder.Package.Format.SunderPackageBrowserAccessManifest>
+  method public .ctor(System.Collections.Generic.IReadOnlyList<System.String> RpcMethods, System.Collections.Generic.IReadOnlyList<System.String> Settings)
+  property System.Collections.Generic.IReadOnlyList<System.String> RpcMethods { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<System.String> Settings { public get; public init; }
+  method public Sunder.Package.Format.SunderPackageBrowserAccessManifest <Clone>$()
+  method public System.Void Deconstruct(out System.Collections.Generic.IReadOnlyList<System.String> RpcMethods, out System.Collections.Generic.IReadOnlyList<System.String> Settings)
+  method public final virtual System.Boolean Equals(Sunder.Package.Format.SunderPackageBrowserAccessManifest? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Package.Format.SunderPackageBrowserAccessManifest? left, Sunder.Package.Format.SunderPackageBrowserAccessManifest? right)
+  method public static System.Boolean op_Inequality(Sunder.Package.Format.SunderPackageBrowserAccessManifest? left, Sunder.Package.Format.SunderPackageBrowserAccessManifest? right)
 type public sealed class Sunder.Package.Format.SunderPackageContentIndex : System.IEquatable<Sunder.Package.Format.SunderPackageContentIndex>
   method public .ctor(System.Int32 SchemaVersion, System.Collections.Generic.IReadOnlyList<Sunder.Package.Format.SunderPackageContentIndexEntry>? Files)
   property System.Int32 SchemaVersion { public get; public init; }
@@ -506,6 +518,7 @@ type public struct Sunder.Package.Format.SunderPackageTargetKey : System.IEquata
   method public static System.Boolean op_Inequality(Sunder.Package.Format.SunderPackageTargetKey left, Sunder.Package.Format.SunderPackageTargetKey right)
 type public sealed class Sunder.Package.Format.SunderPackageTargetManifest
   method public .ctor()
+  property Sunder.Package.Format.SunderPackageBrowserAccessManifest? BrowserAccess { public get; public init; }
   property Sunder.Package.Format.SunderPackageExecutionRuntimeManifest? ExecutionRuntime { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Package.Format.SunderPackageWebViewManifest?>? Views { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<System.String?>? RequiredHostCapabilities { public get; public init; }

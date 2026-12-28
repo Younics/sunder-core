@@ -279,15 +279,19 @@ the package archive or a Registry token.
 The first service request opens a channel for the selected view. The Host
 checks the authenticated connection, installation, generation, projection,
 view declaration and capabilities. For `rpc.v1`, the installed package's
-App contract uses and grants determine what that caller can discover,
-invoke and subscribe to. The frame receives no enrollment keys, local paths or
+App contract uses and grants still apply. Both Browser and paired Desktop can
+discover only contracts with selected methods. The Host checks each invocation
+or subscription against the installed [Browser selection](SUNDER-PACKAGE-STANDARD.md#browser-presentation-draft),
+including the package's own services. Omitting the selection allows no methods
+or settings. The frame receives no enrollment keys, local paths or
 management credentials. Standalone previews have no service connection.
 
 The package's `<package-id>.settings` view can read effective and stored
 values, set a value or delete a stored value through `IPackageSettings`.
 Both the acquired Avalonia App with a settings view and the Browser target
 must declare `settings.v1`. The Host selects the package, checks the current
-generation and enforces its schema. Secret fields, arbitrary state and other
+generation and requires each key in both `browserAccess.settings` and the
+Worker schema. Secret fields, arbitrary state and other
 packages' settings are inaccessible. Keep credentials and validation that
 requires privileged access in the Worker. A settings-only channel has no
 RPC caller.

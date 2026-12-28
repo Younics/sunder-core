@@ -38,6 +38,7 @@ internal sealed class CompanionServiceSurface
     internal CompanionServiceSurface(Guid id, RuntimeBrowserPresentationKey key, RuntimeRpcAppCallerSession? caller,
         RuntimeRpcBroker broker, CancellationToken generation, CompanionPackageSettings? settings = null)
     {
+        if (caller is { BrowserMethods: null }) throw Invalid();
         Id = id;
         Key = key;
         _caller = caller;

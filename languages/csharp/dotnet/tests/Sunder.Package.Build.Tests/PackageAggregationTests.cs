@@ -26,8 +26,9 @@ public sealed class PackageAggregationTests
         var id = document["id"]!.GetValue<string>();
         document["targets"]!.AsArray().Add(JsonNode.Parse($$"""
             { "role":"app", "kind":"browser", "rid":"browser-wasm", "entryPoint":"index.html",
-              "sdkVersion":"1.3.0", "requiredHostCapabilities":["browser-bridge.v1"],
-              "views":[{"viewId":"{{id}}.home","displayName":"Home","route":"/home","defaultPlacement":"middle","showInHotbar":true}] }
+              "sdkVersion":"1.3.0", "requiredHostCapabilities":["browser-bridge.v1","settings.v1"],
+              "browserAccess":{"rpcMethods":[],"settings":["display.mode"]},
+              "views":[{"viewId":"{{id}}.settings","displayName":"Settings","route":"/settings","defaultPlacement":"middle","showInHotbar":false}] }
             """));
         await File.WriteAllTextAsync(manifestPath, document.ToJsonString());
         foreach (var (leaf, rid) in new[] { (first, "browser-wasm"), (first, "win-x64"), (second, "linux-x64") })
@@ -52,6 +53,9 @@ public sealed class PackageAggregationTests
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         Assert.Equal(2, validation.Manifest!.ManifestVersion);
         Assert.Equal(3, validation.Manifest.Targets!.Count);
+        var browserTarget = Assert.Single(validation.Manifest.Targets, target => target!.Kind == "browser");
+        Assert.Equal(["display.mode"], browserTarget!.BrowserAccess!.Settings);
+        Assert.Empty(browserTarget.BrowserAccess.RpcMethods);
         Assert.True(File.Exists(Path.Combine(output, "payload/shared/index.html")));
         Assert.True(File.Exists(Path.Combine(output, "payload/app/browser-wasm/index.html")));
         Assert.False(File.Exists(Path.Combine(output, "payload/shared/start.js")));

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Sunder.Package.Format;
+using Sunder.Sdk.Rpc;
 using Xunit;
 
 namespace Sunder.Package.Format.Tests;
@@ -32,6 +33,63 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 Icon = "assets/icon.png", DefaultPlacement = "middle", ShowInHotbar = true }],
         });
         return CreatePackageAsync(CreateManifest(targets, manifestVersion: 2), files);
+    }
+
+    [Fact]
+    public async Task BrowserAccess_SurvivesProjectionAndRequiresTheExactSelectedAppMethod()
+    {
+        const string id = "example.projection.rpc";
+        const string name = id + ":service:call";
+        var descriptor = CreateContractDescriptor(id, "1.0.0");
+        var parsed = SunderRpcContractDescriptor.Parse(descriptor);
+        var fixture = await CreatePackageAsync(CreateManifest(
+            [
+                CreateTarget("app", "win-x64", "avalonia", "bin/app.dll"),
+                new()
+                {
+                    Role = "app", Rid = "browser-wasm", Kind = "browser", EntryPoint = "index.html",
+                    SdkVersion = "1.0.0", RequiredHostCapabilities = ["browser-bridge.v1", "rpc.v1", "settings.v1"],
+                    Views = [new() { ViewId = "test.projection.settings", DisplayName = "Settings", Route = "/",
+                        DefaultPlacement = "middle", ShowInHotbar = false }],
+                    BrowserAccess = new([name], ["display.mode"]),
+                },
+            ],
+            [CreateContractBundle(descriptor, "contracts/rpc.json")],
+            [new() { Role = "app", ContractId = id, ContractVersion = parsed.Version, AbiSha256 = parsed.AbiSha256,
+                Required = true, Actions = ["discover", "invoke"] }], manifestVersion: 2),
+            new Dictionary<string, byte[]>
+            {
+                ["payload/shared/contracts/rpc.json"] = descriptor,
+                ["payload/app/win-x64/bin/app.dll"] = [1],
+                ["payload/app/browser-wasm/index.html"] = [2],
+            });
+        try
+        {
+            foreach (var key in new[] { SunderPackageProjectionKey.App("browser-wasm"), SunderPackageProjectionKey.Shared })
+            {
+                var path = await WriteProjectionAsync(fixture, key, key.Kind);
+                AssertSuccess(await InspectAsync(fixture.Root, path, key.Kind + "-inspected"));
+            }
+            var root = fixture.ExtractedPath;
+            foreach (var change in new[] { "missing", "wrong-service", "wrong-contract", "discovery" })
+            {
+                MutateJson(root, SunderPackageFormat.ManifestPath, manifest =>
+                {
+                    manifest["targets"]![1]!["browserAccess"]!["rpcMethods"] = new JsonArray(change switch
+                    {
+                        "missing" => id + ":service:other",
+                        "wrong-service" => id + ":other:call",
+                        "wrong-contract" => "other.contract:service:call",
+                        _ => name,
+                    });
+                    if (change == "discovery") manifest["usesContracts"]![0]!["actions"] = new JsonArray("discover");
+                });
+                RewriteInstalledIndex(root);
+                var result = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
+                Assert.Contains(result.Errors, error => error.StartsWith("Browser method", StringComparison.Ordinal));
+            }
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
     }
 
     [Fact]
@@ -102,6 +160,19 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("views", "must declare at least one view")]
     [InlineData("outside", "does not resolve")]
     [InlineData("missing-desktop", "requires a native App target")]
+    [InlineData("native-access", "Only a Browser target")]
+    [InlineData("fields", "require settings.v1")]
+    [InlineData("no-settings-view", "own settings view")]
+    [InlineData("unordered", "ordered list")]
+    [InlineData("duplicate", "distinct")]
+    [InlineData("wildcard", "contract:service:method")]
+    [InlineData("no-rpc", "require rpc.v1")]
+    [InlineData("null-access", "browserAccess cannot be null")]
+    [InlineData("null-method", "ordered list")]
+    [InlineData("null-settings", "ordered list")]
+    [InlineData("missing-array", "ordered list")]
+    [InlineData("too-many", "up to 512")]
+    [InlineData("too-many-settings", "up to 256")]
     public async Task BrowserProjection_RejectsInvalidDeclarationsEvenWhenResourcesAreShared(string change, string expected)
     {
         var fixture = await CreateBrowserPackageAsync();
@@ -112,8 +183,28 @@ public sealed partial class SunderPackageProjectionArchiveTests
             {
                 var targets = manifest["targets"]!.AsArray();
                 var browser = targets[^1]!;
+                JsonObject Access(JsonArray methods, JsonArray settings) => new() { ["rpcMethods"] = methods, ["settings"] = settings };
                 switch (change)
                 {
+                    case "native-access": targets[0]!["browserAccess"] = Access([], []); break;
+                    case "fields": browser["browserAccess"] = Access([], new("mode")); break;
+                    case "no-settings-view":
+                        browser["requiredHostCapabilities"]!.AsArray().Add("settings.v1");
+                        browser["browserAccess"] = Access([], new("mode")); break;
+                    case "unordered": browser["browserAccess"] = Access([], new("theme", "mode")); break;
+                    case "duplicate": browser["browserAccess"] = Access(new("a:b:c", "a:b:c"), []); break;
+                    case "wildcard": browser["browserAccess"] = Access(new("a:b:*"), []); break;
+                    case "no-rpc": browser["browserAccess"] = Access(new("example.api:b:c"), []); break;
+                    case "null-access": browser["browserAccess"] = null; break;
+                    case "null-method": browser["browserAccess"] = Access([null], []); break;
+                    case "null-settings": browser["browserAccess"] = new JsonObject { ["rpcMethods"] = new JsonArray(), ["settings"] = null }; break;
+                    case "missing-array": browser["browserAccess"] = new JsonObject { ["settings"] = new JsonArray() }; break;
+                    case "too-many":
+                        browser["browserAccess"] = Access(new(Enumerable.Range(0, 513).Select(i => JsonValue.Create($"a:b:c{i:D3}")).ToArray()), []);
+                        break;
+                    case "too-many-settings":
+                        browser["browserAccess"] = Access([], new(Enumerable.Range(0, 257).Select(i => JsonValue.Create($"k{i:D3}")).ToArray()));
+                        break;
                     case "downgrade": manifest["manifestVersion"] = 1; break;
                     case "native-rid": browser["rid"] = "win-x64"; break;
                     case "web": browser["kind"] = "web"; break;

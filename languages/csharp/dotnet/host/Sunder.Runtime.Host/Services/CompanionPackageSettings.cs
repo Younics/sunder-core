@@ -10,11 +10,15 @@ namespace Sunder.Runtime.Host.Services;
 
 // The surface selects the package once. A request supplies only a field key
 // and, for Set, a value. Secret fields remain behind the package's Worker.
-internal sealed class CompanionPackageSettings(PackageSessionState sessions, RuntimeBrowserPresentationKey key)
+internal sealed class CompanionPackageSettings(PackageSessionState sessions, RuntimeBrowserPresentationKey key,
+    IReadOnlyList<string> settingsKeys)
 {
+    private readonly HashSet<string> _allowed = settingsKeys.ToHashSet(StringComparer.Ordinal);
+
     internal static bool CanOpen(RuntimePackageSource source, SunderPackageTargetManifest browser, string viewId)
     {
         if (viewId != source.PackageId + ".settings"
+            || browser.BrowserAccess?.Settings is not { Count: > 0 }
             || browser.Views?.Any(view => view is { ShowInHotbar: false } && view.ViewId == viewId) != true
             || browser.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.SettingsV1, StringComparer.Ordinal) != true)
             return false;
@@ -40,13 +44,13 @@ internal sealed class CompanionPackageSettings(PackageSessionState sessions, Run
         return await ApplyAsync(package, request, linked.Token);
     }
 
-    private static async Task<JsonElement> ApplyAsync(ActiveLoadedPackage package, JsonElement request, CancellationToken token)
+    private async Task<JsonElement> ApplyAsync(ActiveLoadedPackage package, JsonElement request, CancellationToken token)
     {
         var operation = request.GetProperty("operation").GetString();
         var args = request.GetProperty("arguments");
         if (request.GetProperty("scope").ValueKind != JsonValueKind.Null || request.EnumerateObject().Count() != 3
             || args.EnumerateObject().Count() != (operation == "settings.set" ? 2 : 1)
-            || args.GetProperty("key").GetString() is not { } name || !PackageStorageValidation.IsValidKey(name)
+            || args.GetProperty("key").GetString() is not { } name || !_allowed.Contains(name) || !PackageStorageValidation.IsValidKey(name)
             || package.CanonicalSettingsSchema?.Sections.SelectMany(section => section.Fields)
                 .SingleOrDefault(field => field.Key == name) is not { Kind: FieldKind.Text or FieldKind.Boolean or FieldKind.Select })
             throw Invalid();

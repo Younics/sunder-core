@@ -140,7 +140,7 @@ internal sealed class CompanionBrowserServices(
             throw Unavailable();
 
         var settings = CompanionPackageSettings.CanOpen(source, target, frame.ViewId!)
-            ? new CompanionPackageSettings(sessions, key) : null;
+            ? new CompanionPackageSettings(sessions, key, target.BrowserAccess!.Settings) : null;
         var rpc = capabilities.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal);
         if (!rpc && settings is null) throw Unavailable();
 
@@ -154,10 +154,10 @@ internal sealed class CompanionBrowserServices(
             caller = new RuntimeRpcAppCallerSession(source, key.PackageId, key.Version,
                 RuntimeRpcPackageMetadata.GetManifestSha256(index),
                 (manifest.UsesContracts ?? []).Where(use => use?.Role == SunderPackageFormat.AppHostRole)
-                    .Select(use => use!).ToArray(), contracts, key.SessionGeneration, Guid.NewGuid())
+                    .Select(use => use!).ToArray(), contracts, key.SessionGeneration, Guid.NewGuid(),
+                browserMethods: target.BrowserAccess?.RpcMethods ?? [])
             {
                 SessionId = "companion_" + Guid.NewGuid().ToString("N"),
-                PinGeneration = true,
             };
             caller.BindSession(lease.Session);
         }

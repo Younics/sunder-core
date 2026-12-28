@@ -220,6 +220,14 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         }
     }
 
+    internal static void RequireBrowserAccess(IReadOnlyDictionary<string, string> properties, SunderPackageTargetManifest target)
+    {
+        if (!properties.TryGetValue("SunderBrowserRpcMethod", out var methods)
+            || !properties.TryGetValue("SunderBrowserSetting", out var settings))
+            throw Invalid("The source frame lacks the Browser method or settings selection.");
+        Equal(AggregateSunderPackageTask.BrowserAccess(methods, settings), target.BrowserAccess, "Browser method and settings selections");
+    }
+
     private SunderPackageManifest ValidateEvidence(SunderPrebuiltEvidence evidence, ITaskItem input, string leaf, bool requireFrozen)
     {
         if (evidence.SchemaVersion != 1 || evidence.Leaf != "sunder-dev" || evidence.RolePlan is null || evidence.Inputs is null
@@ -243,6 +251,8 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             || native.Any(target => target!.Rid != frame.RuntimeIdentifier || target.TargetFramework != frame.TargetFramework)
             || !native.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
             throw Invalid("The native package/version/framework/RID/role closure differs from its source frame.");
+        if (browser)
+            RequireBrowserAccess(frame.Properties, manifest.Targets!.Single(target => target!.Rid == SunderPackageFormat.BrowserRid)!);
         var baselinePath = Child(input.GetMetadata("SourceRoot"), frame.OwnedBaseline);
         var baseline = GeneratedOutputPathSafety.PathExists(baselinePath) ? SunderRpcAuthoringDocuments.ReadOwnedPackageBaseline(baselinePath)
             : new SunderRpcOwnedPackageBaseline(frame.PackageId, new Dictionary<string, SunderRpcOwnedContractBaseline>(), [], Hash([]));

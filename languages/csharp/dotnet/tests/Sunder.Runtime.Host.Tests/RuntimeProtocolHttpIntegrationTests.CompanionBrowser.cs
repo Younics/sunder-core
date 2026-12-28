@@ -29,6 +29,87 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
     public Task CompanionBrowser_VisualOnlyTargetCanReadItsViewButCannotOpenACaller()
         => CheckInstalledPresentationAsync(usesRpc: false);
 
+    private static RuntimeRpcAppCallerSession PresentationCaller(RuntimeRpcBrokerFixture.RpcFixture fixture,
+        string session, params string[] methods)
+    {
+        var native = fixture.AppSessions.GetRequired(session);
+        var caller = new RuntimeRpcAppCallerSession(native.Source, native.PackageId, native.PackageVersion,
+            native.ManifestSha256, native.RpcContractUses, native.RpcContracts, fixture.Owner.Generation, Guid.NewGuid(), methods)
+        {
+            SessionId = "companion_" + Guid.NewGuid().ToString("N"),
+        };
+        caller.BindSession(fixture.Owner.State.ActiveSession);
+        return caller;
+    }
+
+    [Theory]
+    [InlineData("rpc.invoke", "send", "example.rpc:messages:watch")]
+    [InlineData("rpc.subscribe", "watch", "example.rpc:messages:send")]
+    [InlineData("rpc.invoke", "send", "other.rpc:messages:send")]
+    [InlineData("rpc.invoke", "send", "example.rpc:other:send")]
+    [InlineData("rpc.invoke", "send", null)]
+    [InlineData("rpc.invoke", "send", "example.rpc:messages:watch", true)]
+    [InlineData("rpc.subscribe", "watch", "example.rpc:messages:send", true)]
+    public async Task CompanionBrowser_MethodSelectionNarrowsExistingGrantsBeforeDispatch(
+        string operation, string methodId, string? selection, bool owner = false)
+    {
+        await using var fixture = new RuntimeRpcBrokerFixture.RpcFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var calls = 0;
+        await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler
+        {
+            Unary = (_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return ValueTask.FromResult(JsonSerializer.SerializeToElement(new { accepted = true }));
+            },
+            Stream = (_, _) => { Interlocked.Increment(ref calls); throw new InvalidOperationException(); },
+        }, webCaller: !owner,
+            providerAudience: owner ? SunderPackageFormat.OwnerProviderAudience : SunderPackageFormat.PublicProviderAudience,
+            transform: package => owner && package.Source.PackageId == "provider.package"
+                ? RuntimeRpcTestPackages.AddWebTarget(package, RuntimeRpcTestPackages.Contract(), true) : package);
+        var packageId = owner ? "provider.package" : "caller.package";
+        var (session, manifest, _) = await fixture.OpenAppCallerAsync(packageId);
+        if (!owner)
+            foreach (var action in new[] { "discover", "invoke", "subscribe" })
+                await fixture.GrantAsync(packageId, manifest, action, SunderPackageFormat.AppHostRole);
+        var native = fixture.AppSessions.GetRequired(session.SessionId);
+        var endpoint = Assert.Single((await fixture.Broker.DiscoverAppAsync(session.SessionId, "example.rpc", token)).Providers).Endpoint;
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), fixture.Owner.Generation,
+            native.PackageId, native.PackageVersion, new('a', 64));
+        Assert.Throws<RuntimeValidationException>(() =>
+            new CompanionServiceSurface(Guid.NewGuid(), key, native, fixture.Broker, token));
+        var caller = PresentationCaller(fixture, session.SessionId, selection is null ? [] : [selection]);
+        var surface = new CompanionServiceSurface(Guid.NewGuid(), key, caller, fixture.Broker, token);
+        var request = new { message = "native only" };
+        async Task<RuntimeBrowserServiceFrame> Send(int n, string op, object arguments, string? scope = null)
+        {
+            surface.Accept(new(surface.Id, "submit", n,
+                JsonSerializer.SerializeToUtf8Bytes(new { operation = op, scope, arguments }, JsonSerializerOptions.Web)));
+            return await surface.TakeAsync(token);
+        }
+        try
+        {
+            var catalog = await Send(1, "rpc.discover", new { contractId = "example.rpc" });
+            Assert.Equal(caller.RpcContractUses.Count == 0 ? "error" : "value", catalog.Kind);
+            var open = await Send(2, "rpc.scope", new { options = (object?)null, receiverOwned = true });
+            var scope = JsonElement.Parse(open.Data.Span).GetProperty("id").GetString();
+            var args = new { endpoint, serviceId = "messages", methodId, request, options = (object?)null,
+                contractId = "other.rpc", role = "app", native = true };
+            foreach (var denial in new[] { await Send(3, operation, args), await Send(4, operation, args, scope) })
+            {
+                Assert.Equal("error", denial.Kind);
+                Assert.Equal("rpc.permission.denied", JsonElement.Parse(denial.Data.Span).GetProperty("error").GetProperty("code").GetString());
+            }
+            Assert.Equal(0, calls);
+            await fixture.Broker.InvokeAppAsync(session.SessionId, endpoint, "messages", "send",
+                JsonSerializer.SerializeToElement(request), null, token);
+            Assert.Equal(1, calls);
+        }
+        finally { surface.Retire(); }
+    }
+
     [Fact]
     public async Task CompanionBrowser_ContentUsesTheGrantedEndpointAndExactScopeInBothDirections()
     {
@@ -54,7 +135,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             },
         }, webCaller: true);
         var (session, manifest, _) = await fixture.OpenAppCallerAsync();
-        var caller = fixture.AppSessions.GetRequired(session.SessionId);
+        var caller = PresentationCaller(fixture, session.SessionId, "example.rpc:messages:send");
         var id = Guid.NewGuid();
         var surface = new CompanionServiceSurface(id,
             new(Guid.NewGuid(), fixture.Owner.Generation, caller.PackageId, caller.PackageVersion, new('a', 64)),
@@ -94,6 +175,9 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
 
             await Receive(Submit("rpc.content.write", Upload(null)), "failed");
             await Receive(Submit("rpc.content.write", Upload(null), scope), "error");
+            var denied = await Receive(Submit("rpc.invoke", new { endpoint, serviceId = "messages", methodId = "send",
+                request = new { message = "selected but ungranted" }, options = (object?)null }, scope), "error");
+            Assert.Equal("rpc.permission.denied", denied.GetProperty("error").GetProperty("code").GetString());
             await fixture.GrantAsync("caller.package", manifest, "invoke", SunderPackageFormat.AppHostRole);
             await Receive(Submit("rpc.content.write", new { endpoint, options = new { fileName = "test",
                 mediaType = "text/plain", repeatability = 99 } }, scope), "failed");
@@ -191,7 +275,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var (session, manifest, _) = await fixture.OpenAppCallerAsync();
         foreach (var action in new[] { "discover", "invoke", "subscribe" })
             await fixture.GrantAsync("caller.package", manifest, action, SunderPackageFormat.AppHostRole);
-        var caller = fixture.AppSessions.GetRequired(session.SessionId);
+        var caller = PresentationCaller(fixture, session.SessionId, "example.rpc:messages:send", "example.rpc:messages:watch");
         var catalog = await fixture.Broker.DiscoverAppAsync(session.SessionId, "example.rpc", token);
         var endpoint = Assert.Single(catalog.Providers).Endpoint;
         var id = Guid.NewGuid();

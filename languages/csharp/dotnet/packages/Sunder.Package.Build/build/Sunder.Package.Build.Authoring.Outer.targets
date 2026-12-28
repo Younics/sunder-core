@@ -56,7 +56,8 @@
     <ItemGroup>
       <_SunderRoleLeaf Include="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/sunder-dev"
                        DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/" />
-      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'"
+                          RpcMethods="@(SunderBrowserRpcMethod)" Settings="@(SunderBrowserSetting)" />
     </ItemGroup>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderRoleLeaf)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
                                 BrowserRolePlans="@(_SunderBrowserPlan)"
