@@ -73,6 +73,7 @@ internal static class RuntimeWorkerLaunchProbe
         startInfo.Environment["SUNDER_RUNTIME_CONNECTION_FILE"] = connectionInfoPath;
         startInfo.Environment["SUNDER_RUNTIME_BEARER_TOKEN"] = workerToken;
         startInfo.Environment["SUNDER_RUNTIME_SUPERVISOR_PIPE"] = supervisorLifetimePipeHandle;
+        startInfo.Environment["SUNDER_RUNTIME_SUPERVISOR_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         startInfo.Environment[StartupDiagnosticPipeEnvironmentVariable] = startupDiagnosticPipeHandle;
         startInfo.Environment[RuntimeLocalState.StateRootEnvironmentVariable] = runtimeStateRoot;
         startInfo.Environment[RuntimeIpcEndpoint.EnvironmentVariable] = endpoint.ToEnvironmentValue();

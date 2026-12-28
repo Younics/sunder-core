@@ -43,6 +43,15 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface
         return Task.CompletedTask;
     }
 
+    public Task<string> NextAsync(CancellationToken token) => Wait(_surface).WaitAsync(token);
+
+    public Task ReplyAsync(int call, string kind, string body, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Reply(_surface, call, kind, body);
+        return Task.CompletedTask;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (!_disposed)
@@ -64,6 +73,10 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface
     private static partial Task Show(JSObject surface, string view, string theme);
     [JSImport("reveal", "surface")]
     private static partial void Reveal(JSObject surface);
+    [JSImport("wait", "surface")]
+    private static partial Task<string> Wait(JSObject surface);
+    [JSImport("reply", "surface")]
+    private static partial void Reply(JSObject surface, int call, string kind, string body);
     [JSImport("close", "surface")]
     private static partial Task Close(JSObject surface);
 }

@@ -56,7 +56,8 @@ internal sealed partial class PresentationApp : Application
         {
             if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime)
                 throw new InvalidOperationException("A Browser presentation requires a single view.");
-            var host = new PresentationHost();
+            var host = await PresentationHost.ConnectAsync(token);
+            token.ThrowIfCancellationRequested();
             _activation = await new AppModule().CreateAsync(host, host);
             token.ThrowIfCancellationRequested();
             if (!host.Views.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(Identity.ViewIds))
@@ -64,6 +65,9 @@ internal sealed partial class PresentationApp : Application
             _activation.Start(token);
             var view = host.Views[_viewId]();
             _callbacks = AppViewCallbacksV1.Get(view);
+            // Preparation may wait for layout (for example, initial scroll
+            // placement). Attach while the outer frame is still hidden.
+            lifetime.MainView = view;
             if (_callbacks is { } callbacks)
             {
                 await callbacks.WarmupAsync(token);
@@ -75,12 +79,12 @@ internal sealed partial class PresentationApp : Application
                 else await callbacks.NavigateAsync(_viewId, Parameters, token);
             }
             token.ThrowIfCancellationRequested();
-            lifetime.MainView = view;
             if (_callbacks is not null) await _callbacks.PresentedAsync(_viewId, Parameters, token);
             if (!token.IsCancellationRequested) Report("ready");
         }
         catch (Exception)
         {
+            if (ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
             if (!token.IsCancellationRequested) Report("unavailable");
         }
     }

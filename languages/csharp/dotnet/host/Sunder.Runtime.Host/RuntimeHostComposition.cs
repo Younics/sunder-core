@@ -197,6 +197,8 @@ internal static class RuntimeHostComposition
         services.AddSingleton<BrowserPresentationSource>();
         services.AddSingleton<CompanionBrowserAccess>();
         services.AddSingleton<CompanionBrowserDelivery>();
+        services.AddSingleton<CompanionBrowserServices>();
+        services.AddSingleton(new CompanionServicePeer(0));
         services.AddSingleton<RegistryPackagePlanResolver>();
         services.AddSingleton<RegistryPackageChangeOrchestrator>();
         services.AddSingleton<RegistryAuthenticatedOperations>();

@@ -8,6 +8,11 @@ async function start(event) {
     let close;
     globalThis.sunderPresentationAvalonia = () =>
         new URL("./_content/Avalonia.Browser/avalonia.js", import.meta.url).href;
+    // Standalone previews have no verified Host service channel. Satisfy
+    // the managed imports without forwarding service bodies to the parent.
+    globalThis.sunderPresentationHasServices = () => false;
+    globalThis.sunderPresentationRequest = globalThis.sunderPresentationAdvance = async () => "failed:";
+    globalThis.sunderPresentationCancel = () => {};
     globalThis.sunderPresentationStatus = status => {
         if (!closed) port.postMessage({ status });
     };

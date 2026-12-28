@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,94 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class RuntimeProtocolHttpIntegrationTests
 {
     [Fact]
-    public async Task CompanionBrowser_RechecksLiveAuthorityAndGenerationForCachedRanges()
+    public Task CompanionBrowser_RechecksLiveAuthorityAndGenerationForCachedRanges()
+        => CheckInstalledPresentationAsync(usesRpc: true);
+
+    [Fact]
+    public Task CompanionBrowser_VisualOnlyTargetCanReadItsViewButCannotOpenACaller()
+        => CheckInstalledPresentationAsync(usesRpc: false);
+
+    [Fact]
+    public async Task CompanionBrowser_PausedItemReleasesProviderOnScopeClosureWithoutBlockingOtherCalls()
+    {
+        await using var fixture = new RuntimeRpcBrokerFixture.RpcFixture();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = stop.Token;
+        var invoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<JsonElement> Messages(JsonElement request)
+        {
+            try
+            {
+                yield return JsonSerializer.SerializeToElement(new { accepted = true });
+                await Task.Yield();
+            }
+            finally
+            {
+                if (request.GetProperty("message").GetString() == "paused") disposed.TrySetResult();
+            }
+        }
+        await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler
+        {
+            Stream = (request, _) => Messages(request),
+            Unary = async (_, cancellation) =>
+            {
+                invoked.SetResult();
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellation); }
+                finally { if (cancellation.IsCancellationRequested) cancelled.SetResult(); }
+                throw new InvalidOperationException();
+            },
+        }, webCaller: true);
+        var (session, manifest, _) = await fixture.OpenAppCallerAsync();
+        foreach (var action in new[] { "discover", "invoke", "subscribe" })
+            await fixture.GrantAsync("caller.package", manifest, action, SunderPackageFormat.AppHostRole);
+        var caller = fixture.AppSessions.GetRequired(session.SessionId);
+        var catalog = await fixture.Broker.DiscoverAppAsync(session.SessionId, "example.rpc", token);
+        var endpoint = Assert.Single(catalog.Providers).Endpoint;
+        var id = Guid.NewGuid();
+        var surface = new CompanionServiceSurface(id,
+            new(Guid.NewGuid(), fixture.Owner.Generation, caller.PackageId, caller.PackageVersion, new('a', 64)),
+            caller, fixture.Broker, token);
+        void Submit(int call, string operation, object? arguments, string? scope = null)
+            => surface.Accept(new(id, "submit", call, JsonSerializer.SerializeToUtf8Bytes(
+                new { operation, scope, arguments }, JsonSerializerOptions.Web)));
+        object Message(string methodId, string message)
+            => new { endpoint, serviceId = "messages", methodId, request = new { message }, options = (object?)null };
+        async Task<JsonElement> Receive(int number, string kind)
+        {
+            var reply = await surface.TakeAsync(token);
+            Assert.Equal((number, kind), (reply.Call, reply.Kind));
+            return reply.Data.IsEmpty ? default : JsonElement.Parse(reply.Data.Span);
+        }
+        try
+        {
+            Submit(1, "rpc.scope", new { options = (object?)null, receiverOwned = true });
+            var scope = (await Receive(1, "value")).GetProperty("id").GetString();
+            Submit(2, "rpc.subscribe", Message("watch", "paused"), scope);
+            await Receive(2, "item");
+            Submit(3, "rpc.invoke", Message("send", "cancel"));
+            await invoked.Task.WaitAsync(token);
+            Submit(4, "rpc.subscribe", Message("watch", "other"));
+            await Receive(4, "item");
+            surface.Accept(new(id, "cancel", 3, default));
+            await cancelled.Task.WaitAsync(token);
+            surface.Accept(new(id, "advance", 4, default));
+            await Receive(4, "end");
+            Assert.False(disposed.Task.IsCompleted);
+
+            Submit(5, "rpc.close", null, scope);
+            await Receive(5, "value");
+            // The frame may never advance again. Release the provider now;
+            // send the terminal reply only when the consumer asks for it.
+            await disposed.Task.WaitAsync(token);
+            surface.Accept(new(id, "advance", 2, default));
+            await Receive(2, "failed");
+        }
+        finally { surface.Retire(); }
+    }
+
+    private static async Task CheckInstalledPresentationAsync(bool usesRpc)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-companion-browser");
         using var policy = new ActivePolicyTestContext();
@@ -32,6 +120,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var path = Path.Combine(source, SunderPackageFormat.ManifestPath);
         var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         CanonicalPackageTestBuilder.AddBrowserPresentation(source, manifest);
+        if (usesRpc) manifest["targets"]!.AsArray().Last()!["requiredHostCapabilities"]!.AsArray().Add("rpc.v1");
         File.WriteAllText(path, manifest.ToJsonString());
         var payload = Path.Combine(source, "payload", "app", "browser-wasm");
         var bytes = Enumerable.Range(0, RuntimeBrowserChunk.MaxBytes + 7).Select(i => (byte)(i % 251)).ToArray();
@@ -76,6 +165,14 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             Assert.Null(record.Policy);
             var local = await client.ReadBrowserPageAsync(request);
             Assert.Equal(id + ".main", Assert.Single(local.Views).ViewId);
+            var services = server.Services.GetRequiredService<CompanionBrowserServices>();
+            var service = new RuntimeBrowserServiceRequest(Guid.NewGuid(), new(Guid.NewGuid(), "open", 0, default,
+                new(key, local.ProjectionIdentity, 0), id + ".main"));
+            if (!usesRpc)
+            {
+                await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(service, default));
+                return;
+            }
             await store.WriteAsync([record with { Policy = policy.Cache.CaptureInstalled(record) }]);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserPageAsync(request))).StatusCode);
@@ -107,11 +204,20 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 client.ReadBrowserChunkAsync(range with { Offset = bytes.Length }))).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(range with { ProjectionIdentity = new string('0', 64) }))).StatusCode);
+            await CheckOpeningRetirementAsync(services, policy.Clock, service);
+            await CheckPresentationCallerAsync(http, services, service);
+            var take = service with { Frame = new(service.Frame.SurfaceId, "take", 0, default) };
+            await services.ExchangeAsync(service, default);
             policy.Clock.Advance(TimeSpan.FromHours(25));
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(resume))).StatusCode);
             await policy.RefreshAsync([subject]);
             Assert.Equal(bytes[resume.Offset..], (await client.ReadBrowserChunkAsync(resume)).Data.ToArray());
+            // Renewing policy must not resurrect a caller. A new caller also
+            // expires with its exact generation even if the version survives.
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
+            await services.ExchangeAsync(service, default);
             // Rebind the same manifest to a Registry installation in a new
             // generation. A range miss must never renew distribution approval.
             const string origin = ActivePolicyTestContext.Origin + "/";
@@ -127,6 +233,8 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             await owner.PublishAsync(new ActivePackageSession(null, new Dictionary<string, ActiveLoadedPackage>(),
                 prior.GetSessionPackages().ToDictionary(p => p.PackageId), readySources: [active]),
                 owner.Sources.Snapshot(), [], [], owner.Generation);
+            await Assert.ThrowsAnyAsync<RuntimeException>(() => services.ExchangeAsync(take, default));
+            await Assert.ThrowsAsync<RuntimeStaleGenerationException>(() => services.ExchangeAsync(service, default));
             Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(resume))).StatusCode);
             var current = key with { SessionGeneration = owner.Generation };
@@ -153,5 +261,126 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             Assert.Equal(1, refreshes);
         }
         finally { await owner.State.ClearActiveSessionAsync(); }
+    }
+
+    private static async Task CheckOpeningRetirementAsync(CompanionBrowserServices services,
+        MutablePolicyClock clock, RuntimeBrowserServiceRequest open)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = stop.Token;
+        var close = open with { Frame = new(open.Frame.SurfaceId, "close", 0, default) };
+        foreach (var closing in new[] { close, open with { Frame = new(Guid.Empty, "retire", 0, default) } })
+        {
+            // Pause an authenticated, bound read after the opening is reserved.
+            // Neither competing opens nor teardown should wait on policy I/O.
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            clock.ReadOverride = () =>
+            {
+                if (entered.TrySetResult()) release.Wait(token);
+                return clock.Value;
+            };
+            var opening = Task.Run(() => services.ExchangeAsync(open, token), token);
+            Task<RuntimeBrowserServiceFrame> replacement;
+            try
+            {
+                await entered.Task.WaitAsync(token);
+                await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(open, token));
+                Assert.Equal("ack", (await services.ExchangeAsync(closing, token)).Kind);
+                // Reuse the same ID before the first attempt finishes. The
+                // original attempt must not release the new reservation.
+                Assert.Equal(0, services.OpeningCount);
+                replacement = Task.Run(() => services.ExchangeAsync(open, token), token);
+                await Eventually.ObserveAsync(_ => ValueTask.FromResult(services.OpeningCount),
+                    count => count == 1, TimeSpan.FromSeconds(5), cancellationToken: token);
+            }
+            finally
+            {
+                clock.ReadOverride = null;
+                release.Set();
+            }
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => opening);
+            Assert.Equal("ack", (await replacement).Kind);
+            Assert.Equal(0, services.OpeningCount);
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(open, token));
+            await services.ExchangeAsync(close, token);
+        }
+    }
+
+    private static async Task CheckPresentationCallerAsync(HttpClient http, CompanionBrowserServices services,
+        RuntimeBrowserServiceRequest open)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = stop.Token;
+        const string endpoint = "api/v1/packages/companion/browser/service";
+        // Even an authenticated management client over HTTP is not a supervised IPC peer.
+        using var denied = await http.PostAsJsonAsync(endpoint, open, token);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.True(denied.Headers.CacheControl!.NoStore);
+        var id = open.Frame.SurfaceId;
+        var page = open.Frame.Presentation!;
+        await Assert.ThrowsAsync<RuntimeValidationException>(() =>
+            services.ExchangeAsync(open with { Frame = open.Frame with { ViewId = page.Key.PackageId + ".missing" } }, token));
+        await Assert.ThrowsAsync<RuntimeStaleGenerationException>(() => services.ExchangeAsync(open with
+        {
+            Frame = open.Frame with { Presentation = page with { ProjectionIdentity = new('0', 64) } },
+        }, token));
+        var other = open with { ConnectionId = Guid.NewGuid() };
+        var take = new RuntimeBrowserServiceFrame(id, "take", 0, default);
+        Task<RuntimeBrowserServiceFrame> Send(RuntimeBrowserServiceFrame frame)
+            => services.ExchangeAsync(open with { Frame = frame }, token);
+        await Send(open.Frame);
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(open.Frame));
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(other with { Frame = take }, token));
+        await services.ExchangeAsync(other, token);
+        RuntimeBrowserServiceFrame Call(int n, string operation, object? arguments, string? scope = null)
+            => new(id, "submit", n, JsonSerializer.SerializeToUtf8Bytes(new { operation, scope, arguments }));
+        var begin = Call(1, "rpc.scope", new { options = (object?)null, receiverOwned = true });
+        await Send(begin);
+        var result = await Send(take);
+        Assert.Equal("value", result.Kind);
+        var scope = JsonElement.Parse(result.Data.Span).GetProperty("id").GetString();
+        var close = Call(1, "rpc.close", null, scope);
+        await services.ExchangeAsync(other with { Frame = close }, token);
+        Assert.Equal("error", (await services.ExchangeAsync(other with { Frame = take }, token)).Kind);
+        await Send(close with { Call = 2 });
+        Assert.Equal("value", (await Send(take)).Kind);
+        await Send(Call(3, "rpc.discover", new { contractId = "example.undeclared" }));
+        var error = await Send(take);
+        Assert.Equal("error", error.Kind);
+        Assert.DoesNotContain("example.undeclared", JsonElement.Parse(error.Data.Span).ToString());
+        await Send(Call(4, "rpc.content-file", new { filePath = "file.txt" }));
+        Assert.Equal("failed", (await Send(take)).Kind);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(40);
+        await Send(Call(5, "rpc.scope", new { options = new { deadlineUtc = deadline }, receiverOwned = true }));
+        var bounded = await Send(take);
+        Assert.Equal("value", bounded.Kind);
+        Assert.Equal(deadline, JsonElement.Parse(bounded.Data.Span).GetProperty("deadlineUtc").GetDateTimeOffset());
+        await Send(Call(6, "state.get", new { key = "unrelated-record" }));
+        Assert.Equal("failed", (await Send(take)).Kind);
+        await Send(Call(7, "rpc.profile", null));
+        var report = await Send(take);
+        Assert.Equal("value", report.Kind);
+        var profile = JsonSerializer.Deserialize<Sunder.Sdk.Rpc.SunderRpcResourceProfile>(report.Data.Span, JsonSerializerOptions.Web)!;
+        Assert.Equal(RuntimeBrowserServiceFrame.MaxMessageBytes - 16 * 1024, profile.MaximumRpcValueBytes);
+        Assert.Equal(0, profile.MaximumContentReferenceBytes);
+        Assert.Equal(RuntimeRpcBroker.PresentationProfile(new()), profile);
+        var custom = RuntimeRpcBroker.PresentationProfile(RuntimeRpcPolicyOptions.FromResourcePolicy(RuntimeResourcePolicies.CustomMinimums));
+        Assert.Equal(RuntimeResourcePolicies.CustomMinimums.MaximumValueDepth, custom.MaximumValueDepth);
+        Assert.Equal(RuntimeResourcePolicies.CustomMinimums.MaximumInlineDecodedBytes, custom.MaximumInlineDecodedBytes);
+        Assert.NotEqual(profile.EffectiveProfileHash, custom.EffectiveProfileHash);
+        // Reusing a call number is ambiguous and retires only that surface.
+        await Assert.ThrowsAsync<RuntimeValidationException>(() => Send(begin));
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take));
+        await Send(open.Frame);
+        var part = new RuntimeBrowserServiceFrame(id, "part", 1, new byte[RuntimeBrowserServiceFrame.MaxFragmentBytes]);
+        for (var n = 0; n < RuntimeBrowserServiceFrame.MaxMessageBytes / part.Data.Length; n++)
+            await Send(part);
+        await Assert.ThrowsAsync<RuntimeValidationException>(() => Send(part with { Kind = "submit" }));
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take));
+        await services.ExchangeAsync(other with { Frame = begin with { Call = 2 } }, token);
+        Assert.Equal("value", (await services.ExchangeAsync(other with { Frame = take }, token)).Kind);
+        await services.ExchangeAsync(other with { Frame = new(Guid.Empty, "retire", 0, default) }, token);
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(other with { Frame = take }, token));
     }
 }

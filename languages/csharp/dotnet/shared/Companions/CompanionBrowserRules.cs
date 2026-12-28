@@ -26,6 +26,38 @@ internal static class CompanionBrowserRules
         => request is not null && ValidKey(request.Key) && Hash(request.ProjectionIdentity)
            && Hash(request.FileSha256) && request.Offset is >= 0 and < MaxFileBytes;
 
+    internal static bool Valid(RuntimeBrowserServiceFrame? frame)
+    {
+        if (frame is null || frame.SurfaceId == Guid.Empty) return false;
+        if (frame.Kind == "open")
+            return frame.Call == 0 && frame.Data.IsEmpty && frame.Presentation is { Page: 0, ProjectionIdentity: not null } page
+                && Valid(page) && Token(frame.ViewId, MaxIdLength)
+                && frame.ViewId!.StartsWith(page.Key.PackageId + ".", StringComparison.Ordinal);
+        if (frame.Presentation is not null || frame.ViewId is not null) return false;
+        return frame.Kind switch
+        {
+            "take" or "close" => frame.Call == 0 && frame.Data.IsEmpty,
+            "cancel" or "advance" => frame.Call > 0 && frame.Data.IsEmpty,
+            "part" => frame.Call > 0 && frame.Data.Length == RuntimeBrowserServiceFrame.MaxFragmentBytes,
+            "submit" => frame.Call > 0 && frame.Data.Length is > 0 and <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
+            _ => false,
+        };
+    }
+
+    internal static bool Matches(RuntimeBrowserServiceFrame request, RuntimeBrowserServiceFrame result)
+    {
+        if (result.SurfaceId != request.SurfaceId || result.ViewId is not null || result.Presentation is not null) return false;
+        if (request.Kind != "take") return result.Kind == "ack" && result.Call == request.Call && result.Data.IsEmpty;
+        return result.Kind switch
+        {
+            "idle" => result.Call == 0 && result.Data.IsEmpty,
+            "end" or "failed" => result.Call > 0 && result.Data.IsEmpty,
+            "part" => result.Call > 0 && result.Data.Length == RuntimeBrowserServiceFrame.MaxFragmentBytes,
+            "value" or "item" or "error" => result.Call > 0 && result.Data.Length is > 0 and <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
+            _ => false,
+        };
+    }
+
     internal static bool Matches(RuntimeBrowserChunkRequest request, RuntimeBrowserChunk chunk)
         => chunk.Request == request && chunk.FileSize is > 0 and <= MaxFileBytes && request.Offset < chunk.FileSize
            && chunk.Data.Length == Math.Min(RuntimeBrowserChunk.MaxBytes, chunk.FileSize - request.Offset);

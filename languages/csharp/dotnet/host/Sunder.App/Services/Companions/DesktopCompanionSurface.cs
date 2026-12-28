@@ -83,6 +83,36 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface
 
     public Task RevealAsync(CancellationToken token) => RequireAsync("companion.reveal()", token);
 
+    public async Task<string> NextAsync(CancellationToken token)
+    {
+        await _loaded.Task.WaitAsync(token);
+        var address = JsonSerializer.Serialize(_shell.SnapshotEntry.AbsoluteUri);
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var result = await _browser.EvaluateJsonAsync(
+                $"location.href === {address} ? (globalThis.companion?.next() ?? null) : ''").WaitAsync(token);
+            if (result is not null and not "null") return JsonSerializer.Deserialize<string>(result) ?? throw Unavailable();
+            await Task.Delay(50, token);
+        }
+    }
+
+    public async Task ReplyAsync(int call, string kind, string body, CancellationToken token)
+    {
+        // JSON encoded service payloads can span several native script calls.
+        const int block = 24 * 1024;
+        for (var start = 0; start < Math.Max(body.Length, 1);)
+        {
+            var end = Math.Min(body.Length, start + block);
+            if (end < body.Length && char.IsHighSurrogate(body[end - 1])) end--;
+            var text = JsonSerializer.Serialize(body[start..end]);
+            var last = end == body.Length ? "true" : "false";
+            await RequireAsync($"companion.reply({call},{JsonSerializer.Serialize(kind)},{text},{last})", token);
+            if (end == body.Length) break;
+            start = end;
+        }
+    }
+
     private async Task RequireAsync(string expression, CancellationToken token)
     {
         var address = JsonSerializer.Serialize(_shell.SnapshotEntry.AbsoluteUri);

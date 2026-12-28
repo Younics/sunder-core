@@ -58,6 +58,7 @@ public sealed partial class AggregateSunderPackageTask
                 internal const string PackageId = {{JsonSerializer.Serialize(package.Id)}};
                 internal const string Version = {{JsonSerializer.Serialize(package.Version)}};
                 internal const string SettingsViewId = PackageId + ".settings";
+                internal static readonly bool UsesRpc = {{JsonSerializer.Serialize(manifest.RequiredHostCapabilities!.Contains(SunderPackageFormat.RpcV1Capability))}};
                 internal static readonly string[] ViewIds = {{JsonSerializer.Serialize(manifest.Views!.Select(view => view!.ViewId))}};
             }
             """);

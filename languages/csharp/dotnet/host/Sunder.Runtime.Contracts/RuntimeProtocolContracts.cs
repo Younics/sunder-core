@@ -36,6 +36,7 @@ public static class RuntimeProtocolFeatures
     public const string ShellNavigationV1 = "shell-navigation.v1";
     public const string CompanionPackagesV1 = "companion-packages.v1";
     public const string CompanionBrowserV1 = "companion-browser.v1";
+    public const string CompanionServicesV1 = "companion-services.v1";
 }
 
 public sealed record RuntimeProductVersionDiagnostics(

@@ -38,6 +38,7 @@ internal interface IRemoteSession : IAsyncDisposable
     Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token);
     Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token);
     Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token);
+    Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token);
 }
 
 internal sealed class RemoteRuntimeOfflineException : IOException;
@@ -93,21 +94,34 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 
     private sealed class Session(RememberedHost host, CompanionApplicationClient client) : IRemoteSession
     {
+        // Navigation, catalog and service observation each hold one slot.
+        // Serialize the remaining short requests, including authority checks.
+        private readonly SemaphoreSlim _short = new(1, 1);
+        private async Task<T> SendAsync<T>(Func<Task<T>> send, CancellationToken token)
+        {
+            await _short.WaitAsync(token);
+            try { return await send(); }
+            finally { _short.Release(); }
+        }
+
         public RememberedHost Host => host;
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
-            => client.ReadNavigationAsync(token);
+            => SendAsync(() => client.ReadNavigationAsync(token), token);
         public Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token)
             => client.WaitNavigationAsync(after, token);
         public Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token)
-            => client.UpdateNavigationAsync(update, token);
+            => SendAsync(() => client.UpdateNavigationAsync(update, token), token);
         public Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token)
-            => client.ReadPackagesAsync(instance, page, token);
+            => SendAsync(() => client.ReadPackagesAsync(instance, page, token), token);
         public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
             => client.WaitPackagesAsync(after, token);
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
-            => client.ReadBrowserPageAsync(request, token);
+            => SendAsync(() => client.ReadBrowserPageAsync(request, token), token);
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
-            => client.ReadBrowserChunkAsync(request, token);
+            => SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
+        public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
+            => request.Kind == "take" ? client.ExchangeAsync(request, token)
+                : SendAsync(() => client.ExchangeAsync(request, token), token);
         public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }

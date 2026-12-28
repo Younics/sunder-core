@@ -14,6 +14,8 @@ internal interface ICompanionSurface : IAsyncDisposable
     Control Content { get; }
     Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token);
     Task RevealAsync(CancellationToken token);
+    Task<string> NextAsync(CancellationToken token);
+    Task ReplyAsync(int call, string kind, string body, CancellationToken token);
 }
 
 internal sealed partial class RemoteHostsViewModel
@@ -31,6 +33,7 @@ internal sealed partial class RemoteHostsViewModel
         internal CancellationTokenSource Stop => stop;
         internal CompanionPresentation.Inventory? Inventory;
         internal ICompanionSurface? Surface;
+        internal Task Services = Task.CompletedTask;
         internal RuntimeBrowserView? View;
     }
 
@@ -91,6 +94,8 @@ internal sealed partial class RemoteHostsViewModel
             PresentationStatus = "Opening view…";
             var surface = opening.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
             PresentationContent = surface.Content;
+            opening.Services = new CompanionServiceClient(session, surface).RunAsync(inventory.First, row.View, token);
+            _ = ObserveServicesAsync(opening, token);
             await surface.ShowAsync(row.View, files, token);
             if (_opening != opening) return;
             await CompanionPresentation.RevalidateAsync(session, inventory, token);
@@ -124,8 +129,18 @@ internal sealed partial class RemoteHostsViewModel
         {
             if (_opening != opening) return;
             PresentationStatus = "Couldn’t open this view. Return to Packages to try again.";
+            opening.Stop.Cancel();
             await ReleaseSurfaceAsync(opening);
         }
+    }
+
+    private async Task ObserveServicesAsync(Opening opening, CancellationToken token)
+    {
+        try { await opening.Services; }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+        if (_opening != opening || token.IsCancellationRequested) return;
+        Notice = "The package connection closed. Check the Host before reopening the view.";
+        await CloseViewAsync();
     }
 
     private async Task WatchAccessAsync(Opening opening, IRemoteSession session, CompanionPresentation.Inventory inventory,

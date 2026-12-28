@@ -32,6 +32,14 @@ internal static class PackageSessionEndpoints
             return Results.Ok(await delivery.ChunkAsync(request, token));
         });
 
+        group.MapPost("companion/browser/service", async (RuntimeBrowserServiceRequest request, HttpContext context,
+            CompanionServicePeer peer, CompanionBrowserServices services, CancellationToken token) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!peer.IsSupervisor(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Ok(await services.ExchangeAsync(request, token));
+        });
+
         group.MapGet(
             "stages/{stageId}",
             (string stageId, RuntimeSnapshotService snapshots) => Results.Ok(

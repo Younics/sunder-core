@@ -373,6 +373,9 @@ public sealed partial class RemoteHostsViewModelTests
             => WaitPage?.Invoke(after, token) ?? new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
         internal Func<RuntimeBrowserPageRequest, RuntimeBrowserPage>? Metadata;
         internal Func<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>? Range;
+        internal Func<RuntimeBrowserServiceFrame, CancellationToken, Task<RuntimeBrowserServiceFrame>>? Service { get; set; }
+        public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
+            => Service?.Invoke(request, token) ?? throw new InvalidOperationException("Unexpected service request.");
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
             => Task.FromResult(Metadata?.Invoke(request) ?? throw new InvalidOperationException("Unexpected presentation."));
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)

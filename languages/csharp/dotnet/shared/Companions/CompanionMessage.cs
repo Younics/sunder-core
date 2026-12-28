@@ -16,6 +16,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
     internal const byte WaitPackages = 0x24;
     internal const byte ReadBrowserPage = 0x25;
     internal const byte ReadBrowserChunk = 0x26;
+    internal const byte BrowserService = 0x27;
     internal const byte Cancel = 0x2f;
 
     internal const byte Ok = 0x40;
@@ -48,6 +49,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
             ReadPackages => size == 20, // Runtime instance + page
             WaitPackages => size == 28, // Runtime instance + cursor + page
             ReadBrowserPage or ReadBrowserChunk => size is > 0 and <= 4096,
+            BrowserService => size > 0,
             _ => false,
         } : code == Ok ? size > 0 : code is >= Invalid and <= Cancelled && size == 0;
         if (!valid) throw InvalidMessage();
@@ -101,6 +103,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
 [JsonSerializable(typeof(RuntimeBrowserPage))]
 [JsonSerializable(typeof(RuntimeBrowserChunkRequest))]
 [JsonSerializable(typeof(RuntimeBrowserChunk))]
+[JsonSerializable(typeof(RuntimeBrowserServiceFrame))]
 internal sealed partial class CompanionJson : JsonSerializerContext
 {
     internal static readonly CompanionJson Strict = new(new JsonSerializerOptions

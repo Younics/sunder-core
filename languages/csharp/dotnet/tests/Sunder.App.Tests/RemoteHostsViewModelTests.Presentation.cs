@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Channels;
 using Avalonia.Controls;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
@@ -94,6 +96,89 @@ public sealed partial class RemoteHostsViewModelTests
     }
 
     [Fact]
+    public Task ServiceCallsBindTheInstalledViewAndPreserveUtf8AndStreamCancellationAcrossFragments()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var token = deadline.Token;
+            var session = new Session(new Directory().First);
+            var key = new RuntimeBrowserPresentationKey(session.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
+            var page = Page(new(key, null, 0));
+            var requests = new List<RuntimeBrowserServiceFrame>();
+            var responses = Channel.CreateUnbounded<RuntimeBrowserServiceFrame>();
+            var input = Channel.CreateUnbounded<string>();
+            var surface = new Surface { Input = input.Reader };
+            var text = new string('x', RuntimeBrowserServiceFrame.MaxFragmentBytes - 1) + "中:🙂";
+            var bytes = Encoding.UTF8.GetBytes(text);
+            var submitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Service = async (frame, ct) =>
+            {
+                if (frame.Kind == "take") return await responses.Reader.ReadAsync(ct);
+                requests.Add(frame);
+                if (frame.Kind == "submit") submitted.SetResult();
+                return new(frame.SurfaceId, "ack", frame.Call, default);
+            };
+            var service = new CompanionServiceClient(session, surface).RunAsync(page, Settings, token);
+            Assert.Empty(requests);
+            await input.Writer.WriteAsync("1:submit:" + text, token);
+            await submitted.Task.WaitAsync(token);
+            var open = requests[0];
+            Assert.Equal(new(key, page.ProjectionIdentity, 0), open.Presentation);
+            Assert.Equal(Settings.ViewId, open.ViewId);
+            Assert.Equal(bytes, requests.Skip(1).SelectMany(f => f.Data.ToArray()).ToArray());
+            var id = open.SurfaceId;
+            await responses.Writer.WriteAsync(new(id, "part", 1, requests[1].Data), token);
+            await responses.Writer.WriteAsync(new(id, "item", 1, requests[2].Data), token);
+            Assert.Equal((1, "item", text), await surface.Output.Reader.ReadAsync(token));
+            await input.Writer.WriteAsync("1:advance:", token);
+            await input.Writer.WriteAsync("1:cancel:", token);
+            await input.Writer.WriteAsync("1:submit:replay", token);
+            await Assert.ThrowsAsync<InvalidDataException>(() => service);
+            Assert.Equal(["open", "part", "submit", "advance", "cancel", "close"], requests.Select(frame => frame.Kind));
+            Assert.NotEqual(Guid.Empty, id);
+            Assert.All(requests, frame => Assert.Equal(id, frame.SurfaceId));
+        });
+
+    [Fact]
+    public Task ServiceRepliesCannotCombineDifferentCallsOrDeliverInvalidUtf8()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var token = deadline.Token;
+            var session = new Session(new Directory().First);
+            var key = new RuntimeBrowserPresentationKey(session.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
+            var page = Page(new(key, null, 0));
+            foreach (var interleaved in new[] { true, false })
+            {
+                var input = Channel.CreateUnbounded<string>();
+                var surface = new Surface { Input = input.Reader };
+                var responses = Channel.CreateUnbounded<RuntimeBrowserServiceFrame>();
+                var closes = 0;
+                session.Service = async (frame, ct) =>
+                {
+                    if (frame.Kind == "take") return await responses.Reader.ReadAsync(ct);
+                    if (frame.Kind == "close") closes++;
+                    if (frame is { Kind: "submit", Call: 2 })
+                    {
+                        var part = new byte[RuntimeBrowserServiceFrame.MaxFragmentBytes];
+                        await responses.Writer.WriteAsync(new(frame.SurfaceId, "part", 1, part), ct);
+                        await responses.Writer.WriteAsync(interleaved
+                            ? new(frame.SurfaceId, "value", 2, "true"u8.ToArray())
+                            : new(frame.SurfaceId, "item", 1, new byte[] { 0xff }), ct);
+                    }
+                    return new(frame.SurfaceId, "ack", frame.Call, default);
+                };
+                await input.Writer.WriteAsync("1:submit:{}", token);
+                await input.Writer.WriteAsync("2:submit:{}", token);
+                var service = new CompanionServiceClient(session, surface).RunAsync(page, Settings, token);
+                if (interleaved) await Assert.ThrowsAsync<InvalidDataException>(() => service);
+                else await Assert.ThrowsAsync<DecoderFallbackException>(() => service);
+                Assert.Equal(1, closes);
+                Assert.False(surface.Output.Reader.TryRead(out _));
+            }
+        });
+
+    [Fact]
     public Task OnlyTheCurrentAuthorizedViewCanBeRevealedAndSettingsRemainPrivate()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
@@ -169,6 +254,11 @@ public sealed partial class RemoteHostsViewModelTests
         internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Revealed;
         internal int Disposals;
+        internal ChannelReader<string> Input { get; init; } = Channel.CreateUnbounded<string>().Reader;
+        internal Channel<(int, string, string)> Output { get; } = Channel.CreateUnbounded<(int, string, string)>();
+        public Task<string> NextAsync(CancellationToken token) => Input.ReadAsync(token).AsTask();
+        public Task ReplyAsync(int call, string kind, string body, CancellationToken token)
+            => Output.Writer.WriteAsync((call, kind, body), token).AsTask();
         public Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
             => Startup?.Task ?? Task.CompletedTask;
         public Task RevealAsync(CancellationToken token)

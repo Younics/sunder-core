@@ -14,6 +14,13 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
     private sealed record Payload(RuntimeBrowserPresentationKey Key, InstalledPackageRecord Installed, string Identity,
         RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files, Dictionary<string, byte[]> Bytes);
 
+    internal async Task RequireViewAsync(RuntimeBrowserPageRequest request, string viewId, CancellationToken token)
+    {
+        if (request.ProjectionIdentity is null || request.Page != 0 || !CompanionBrowserRules.Valid(request)) throw Invalid();
+        var payload = await GetAsync(request.Key, request.ProjectionIdentity, token);
+        if (!payload.Views.Any(view => view.ViewId == viewId)) throw Invalid();
+    }
+
     internal async Task<RuntimeBrowserPage> PageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
     {
         if (!CompanionBrowserRules.Valid(request)) throw Invalid();

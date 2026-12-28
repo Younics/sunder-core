@@ -25,6 +25,11 @@ public sealed partial class RuntimeManagementClient
         => PostAsync<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>(
             "packages/companion/browser/chunk", request, RuntimeProtocolFeatures.CompanionBrowserV1, token, expectedConnection);
 
+    public Task<RuntimeBrowserServiceFrame> ExchangeBrowserServiceAsync(RuntimeBrowserServiceRequest request,
+        CancellationToken token, Func<RuntimeConnectionInfo> expectedConnection)
+        => PostAsync<RuntimeBrowserServiceRequest, RuntimeBrowserServiceFrame>(
+            "packages/companion/browser/service", request, RuntimeProtocolFeatures.CompanionServicesV1, token, expectedConnection);
+
     public Task<RuntimePackageStageStatus> GetPackageStageStatusAsync(
         string stageId,
         CancellationToken token = default)

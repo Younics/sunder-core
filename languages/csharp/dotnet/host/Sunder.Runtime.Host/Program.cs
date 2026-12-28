@@ -20,6 +20,8 @@ Environment.SetEnvironmentVariable(PackageSessionStartupTraceWriter.OutputPathEn
 var supervisorEndpoint = RuntimeSupervisedTransport.ReadFromEnvironment();
 var supervisorLifetimeHandle = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_SUPERVISOR_PIPE");
 Environment.SetEnvironmentVariable("SUNDER_RUNTIME_SUPERVISOR_PIPE", null);
+var supervisorPid = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_SUPERVISOR_PID");
+Environment.SetEnvironmentVariable("SUNDER_RUNTIME_SUPERVISOR_PID", null);
 if (startupOptions.WaitForDebugger)
 {
     while (!Debugger.IsAttached)
@@ -84,6 +86,9 @@ try
             MaximumPreparationConcurrency = startupOptions.PackagePreparationConcurrency,
             MaximumWorkerStartupConcurrency = startupOptions.PackageWorkerStartupConcurrency,
         });
+    if (supervisorEndpoint is not null && !string.IsNullOrWhiteSpace(supervisorLifetimeHandle)
+        && int.TryParse(supervisorPid, out var peerPid) && peerPid > 0)
+        builder.Services.AddSingleton(new CompanionServicePeer(peerPid));
     LogStartupPhase("service registration", ref startupPhaseStarted);
 
     await using var app = builder.Build();

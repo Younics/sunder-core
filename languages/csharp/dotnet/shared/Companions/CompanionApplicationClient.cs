@@ -82,6 +82,14 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
             CompanionJson.Strict.RuntimeBrowserChunk, result => CompanionBrowserRules.Matches(request, result), token);
     }
 
+    internal Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame frame, CancellationToken token)
+    {
+        if (!CompanionBrowserRules.Valid(frame)) throw InvalidMessage();
+        var type = CompanionJson.Strict.RuntimeBrowserServiceFrame;
+        return CallAsync(BrowserService, JsonSerializer.SerializeToUtf8Bytes(frame, type), type,
+            result => CompanionBrowserRules.Matches(frame, result), token);
+    }
+
     private Task<RuntimeCompanionPackagePage> PackagesAsync(Guid instance, int page,
         RuntimeCompanionPackagePage? after, CancellationToken token)
     {

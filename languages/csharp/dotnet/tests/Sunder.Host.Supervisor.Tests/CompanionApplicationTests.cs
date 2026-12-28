@@ -225,6 +225,86 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_ServiceOwnershipIsPrivateToOneConnectionAndRetiredOnRevocation()
+    {
+        var worker = new Worker();
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 4, "studio", "1.0.0", new('a', 64));
+        var surface = Guid.NewGuid();
+        var open = new RuntimeBrowserServiceFrame(surface, "open", 0, default, new(key, new('b', 64), 0), "studio.main");
+        var data = Enumerable.Range(0, RuntimeBrowserServiceFrame.MaxFragmentBytes).Select(i => (byte)(i % 251)).ToArray();
+        var connections = new List<Guid>();
+        var retired = new List<Guid>();
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true));
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal("/api/v1/packages/companion/browser/service", request.RequestUri!.PathAndQuery);
+            var envelope = await request.Content!.ReadFromJsonAsync<RuntimeBrowserServiceRequest>(token);
+            Assert.NotNull(envelope);
+            var (owner, frame) = envelope;
+            Assert.NotEqual(Guid.Empty, owner);
+            Assert.NotEqual(surface, owner);
+            if (frame.Kind == "retire")
+            {
+                Assert.Equal(Guid.Empty, frame.SurfaceId);
+                retired.Add(owner);
+            }
+            else
+            {
+                Assert.Equal(surface, frame.SurfaceId);
+                if (frame.Kind == "open")
+                {
+                    Assert.Equal(open.Presentation, frame.Presentation);
+                    connections.Add(owner);
+                }
+                Assert.Equal(connections[^1], owner);
+                if (frame.Kind == "submit") Assert.Equal(data, frame.Data.ToArray());
+                if (frame.Kind == "take")
+                    return Json(new RuntimeBrowserServiceFrame(surface, "value", 1, data));
+            }
+            return Json(new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default));
+        };
+        for (var i = 0; i < 2; i++)
+            await WithApplicationAsync(worker, async (client, revoke) =>
+            {
+                Assert.Equal("ack", (await client.ExchangeAsync(open, Token)).Kind);
+                await client.ExchangeAsync(new(surface, "submit", 1, data), Token);
+                var result = await client.ExchangeAsync(new(surface, "take", 0, default), Token);
+                Assert.Equal(data, result.Data.ToArray());
+                await revoke();
+            });
+        Assert.Equal(2, connections.Distinct().Count());
+        Assert.Equal(connections, retired);
+
+        var dispatched = 0;
+        worker.Handle = async (request, token) =>
+        {
+            var envelope = await request.Content!.ReadFromJsonAsync<RuntimeBrowserServiceRequest>(token);
+            Assert.NotNull(envelope);
+            var frame = envelope.Frame;
+            var ack = new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default);
+            switch (++dispatched)
+            {
+                case 1: return Json(ack with { Call = 1 });
+                case 2: return Json(ack with { SurfaceId = Guid.NewGuid() });
+                case 3: worker.ChangeEpoch(); break;
+            }
+            return Json(ack);
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var stale = open with { Presentation = open.Presentation! with { Key = key with { RuntimeInstanceId = Guid.NewGuid() } } };
+            Assert.Equal(CompanionMessage.Stale, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ExchangeAsync(stale, Token))).Code);
+            Assert.Equal(0, dispatched);
+            foreach (var expected in new[] { CompanionMessage.Unavailable, CompanionMessage.Unavailable, CompanionMessage.Stale })
+                Assert.Equal(expected, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                    client.ExchangeAsync(open with { SurfaceId = Guid.NewGuid() }, Token))).Code);
+        });
+        // Teardown must never retire a service on a replacement worker.
+        Assert.Equal(3, dispatched);
+    }
+
+    [Fact]
     public async Task Application_RequiresNegotiationAndSuppressesLocalProblemDetails()
     {
         var worker = new Worker();
@@ -251,6 +331,8 @@ public sealed partial class CompanionAccessTests
                 "studio.last", "1.0.0", new string('c', 64)), null, 0);
             Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
                 client.ReadBrowserPageAsync(page, Token))).Code);
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ExchangeAsync(new(Guid.NewGuid(), "take", 0, default), Token))).Code);
             var error = await Assert.ThrowsAsync<CompanionRequestException>(() => client.UpdateNavigationAsync(worker.Update, Token));
             Assert.Equal(CompanionMessage.Conflict, error.Code);
             foreach (var secret in new[] { "private diagnostic", "private-credential", "/private/home" })
@@ -274,6 +356,8 @@ public sealed partial class CompanionAccessTests
         uint id = 0;
         var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 1, "studio.last", "1.0.0", new string('c', 64));
         var malformed = JsonSerializer.Serialize(new RuntimeBrowserPageRequest(key, null, 1), CompanionJson.Strict.RuntimeBrowserPageRequest);
+        var take = JsonSerializer.Serialize(new RuntimeBrowserServiceFrame(Guid.NewGuid(), "take", 0, default),
+            CompanionJson.Strict.RuntimeBrowserServiceFrame);
         foreach (var (code, json) in new[]
         {
             (CompanionMessage.UpdateNavigation, "null"),
@@ -284,6 +368,9 @@ public sealed partial class CompanionAccessTests
             (CompanionMessage.ReadBrowserPage, "{\"page\":0," + malformed[1..]),
             (CompanionMessage.ReadBrowserChunk, JsonSerializer.Serialize(new RuntimeBrowserChunkRequest(
                 key, new string('b', 64), "../index.html", 0), CompanionJson.Strict.RuntimeBrowserChunkRequest)),
+            (CompanionMessage.BrowserService, "{\"connectionId\":\"" + Guid.NewGuid() + "\"," + take[1..]),
+            (CompanionMessage.BrowserService, take.Replace("\"take\"", "\"retire\"")),
+            (CompanionMessage.BrowserService, take.Replace("\"take\"", "\"submit\"")),
         })
         {
             var request = new CompanionMessage(code, ++id, System.Text.Encoding.UTF8.GetBytes(json));
@@ -359,10 +446,11 @@ public sealed partial class CompanionAccessTests
         internal Func<CancellationToken, Task<HttpResponseMessage>>? Negotiate;
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
-        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false)
+        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false, bool services = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
+                    services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));
         public RuntimeWorkerConnection GetWorkerConnection() => Volatile.Read(ref _connection);

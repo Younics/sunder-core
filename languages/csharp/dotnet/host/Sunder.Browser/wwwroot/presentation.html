@@ -22,10 +22,38 @@
       const [port] = event.ports;
       const { rows, viewId, theme } = event.data;
       let close, retired = false;
+      const pending = new Map();
+      const wait = (call, action, body = "") => new Promise(resolve => {
+          if (retired) return resolve("failed:");
+          pending.set(call, resolve);
+          port.postMessage({ call, action, body });
+      });
+      globalThis.sunderPresentationHasServices = () => !retired;
+      globalThis.sunderPresentationRequest = (call, body) => wait(call, "submit", body);
+      globalThis.sunderPresentationAdvance = call => wait(call, "advance");
+      globalThis.sunderPresentationCancel = call => {
+          if (!pending.has(call)) return;
+          pending.get(call)?.("failed:");
+          pending.delete(call);
+          if (!retired) port.postMessage({ call, action: "cancel", body: "" });
+      };
       port.onmessage = async ({ data }) => {
-          if (data !== "close" || retired) return;
+          if (retired) return;
+          if (data !== "close") {
+              const { call, kind, body } = data;
+              const resolve = pending.get(call);
+              if (resolve) {
+                  if (kind === "item") pending.set(call, null);
+                  else pending.delete(call);
+                  resolve(kind + ":" + body);
+              }
+              return;
+          }
           retired = true;
+          for (const resolve of pending.values()) resolve?.("failed:");
+          pending.clear();
           try { await close?.(); }
+          catch { /* Never export package diagnostics. */ }
           finally { port.postMessage("closed"); port.close(); }
       };
       const status = value => { if (!retired) port.postMessage(value); };

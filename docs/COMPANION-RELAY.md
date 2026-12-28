@@ -7,8 +7,8 @@ an outbound connection only when the local owner opens remote access. Leave
 access off to use Desktop locally, including offline.
 
 This preview supports pairing, shared navigation, the installed package
-catalog and isolated Browser presentations on both companions. Package
-services and remote package management are still in development.
+catalog and isolated Browser presentations on both companions. Compatible
+views can call package services on the Host. Package management remains local.
 
 ## Try the complete connection locally
 
@@ -135,6 +135,31 @@ each digest and revalidates the selection before revealing the view. Files can
 be reused in memory on the same enrollment. A change of package generation,
 loss of access or a disconnect retires the running view. The relay never needs
 the package archive or a Registry token.
+
+## Package services
+
+The first service request opens a caller for the selected view. The Host
+checks the authenticated connection, installation, generation, projection,
+view declaration and `rpc.v1` capability. The installed package's App
+contract uses and grants determine what that caller can discover, invoke
+and subscribe to. The frame receives no enrollment keys, local paths or
+management credentials. Standalone previews have no service connection.
+
+`companion-services.v1` carries up to 32 calls per view, with a 1 MiB limit
+per message and 20 KiB fragments. The next item in a stream waits until
+the consumer advances. Closing the view, revoking the device or changing
+the package generation retires its calls and scopes. A Worker may continue
+work it already accepted. Read back the current state after a disconnect
+before deciding whether to submit another change.
+
+Use typed Worker methods for shared state. Before activating a view that
+declares `rpc.v1`, the generated presentation reads the Host's effective
+RPC limits. `ISunderRpcClient.ResourceProfile` reports at most 1,032,192
+bytes per value, reserving 16 KiB for framing. Content-reference capacity
+is zero. Size pages and stream items for each caller independently: a local
+Desktop can be using a different limit at the same time. Raw package
+storage, local files, native background tasks and development operations
+are unavailable through this bridge.
 
 ## What crosses the relay
 

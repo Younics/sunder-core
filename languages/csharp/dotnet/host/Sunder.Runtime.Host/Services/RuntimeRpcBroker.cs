@@ -458,7 +458,8 @@ internal sealed partial class RuntimeRpcBroker
         long afterRevision,
         long afterSequence,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        RuntimeRpcCallerScopeState? scope = null)
+        RuntimeRpcCallerScopeState? scope = null,
+        Action<CancellationToken>? observeLifetime = null)
     {
         if (afterRevision < 0 || afterSequence < 0)
         {
@@ -540,6 +541,7 @@ internal sealed partial class RuntimeRpcBroker
             if (scope is not null) cancellationTokens.Add(scope.RevocationToken);
             cancellationTokens.AddRange(permissionLeases.Select(static lease => lease.RevocationToken));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationTokens.ToArray());
+            observeLifetime?.Invoke(linked.Token);
             await using var events = _catalog.WatchAsync(afterRevision, afterSequence, linked.Token).GetAsyncEnumerator();
             while (true)
             {
@@ -847,7 +849,8 @@ internal sealed partial class RuntimeRpcBroker
         JsonElement request,
         SunderRpcCallOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        RuntimeRpcCallerScopeState? scope = null)
+        RuntimeRpcCallerScopeState? scope = null,
+        Action<CancellationToken>? observeLifetime = null)
     {
         RuntimeRpcCallLease call;
         try
@@ -871,6 +874,7 @@ internal sealed partial class RuntimeRpcBroker
         }
         using (call)
         {
+            observeLifetime?.Invoke(call.CancellationToken);
             var previous = CurrentCall.Value;
             CurrentCall.Value = call.Frame;
             var eventCount = 0;

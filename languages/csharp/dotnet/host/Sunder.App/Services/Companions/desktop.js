@@ -1,4 +1,4 @@
-import { create, add, place, show, reveal, close } from "./surface.js";
+import { create, add, place, show, reveal, close, next, reply } from "./surface.js";
 
 const surface = create();
 const arrange = () => place(surface, 0, 0, innerWidth, innerHeight);
@@ -8,7 +8,7 @@ arrange();
 
 // Only the native shell writes into this document. The generated application
 // runs in the opaque child and has no native messaging or script bindings.
-let pending, offset = 0, status = 0;
+let pending, offset = 0, status = 0, buffer = "";
 globalThis.companion = Object.freeze({
     append(name, size, encoded) {
         if (status !== 0) return false;
@@ -30,6 +30,16 @@ globalThis.companion = Object.freeze({
         return true;
     },
     get status() { return surface.closed ? -1 : status; },
+    next() { return next(surface); },
+    reply(call, kind, text, last) {
+        if (surface.closed || buffer.length + text.length > 1048576) return false;
+        buffer += text;
+        if (last) {
+            reply(surface, call, kind, buffer);
+            buffer = "";
+        }
+        return true;
+    },
     shutdown() {
         void close(surface);
         return !surface.frame.isConnected;

@@ -323,6 +323,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     public string SessionId { get; set; } = string.Empty;
     internal RuntimePackageSource Source => _source;
     internal Action? EnsureProcessPolicy { get; init; }
+    internal bool PinGeneration { get; init; }
     internal AppPolicyActivationAuthority? Authority { get; private set; }
     internal bool IsRetired { get { lock (_gate) return _retired; } }
 
@@ -362,7 +363,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     public bool IsCurrent(PackageSessionLease sessionLease)
     {
         EnsureProcessPolicy?.Invoke();
-        return MatchesSession(sessionLease.Session);
+        return (!PinGeneration || sessionLease.Generation == SessionGeneration) && MatchesSession(sessionLease.Session);
     }
 
     public bool TryAcquireCaller(int maximumCalls, out RuntimeRpcActivationLease? lease, bool observation = false)

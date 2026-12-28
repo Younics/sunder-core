@@ -19,6 +19,8 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     // coordinator owns the connection and can supply current IPC credentials.
     private readonly long? _epoch = workers.GetWorkerConnection()?.WorkerEpoch;
     private RuntimeClientTransport? _transport;
+    private readonly Guid _connectionId = Guid.NewGuid();
+    private bool _usedServices;
 
     private sealed class Call(CancellationToken token) : IDisposable
     {
@@ -80,7 +82,28 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 foreach (var call in calls.Values) call.Dispose();
                 _transport?.Dispose();
                 _writer.Dispose();
+                if (_usedServices) await RetireServicesAsync().ConfigureAwait(false);
             }
+        }
+    }
+
+    // The normal dispatch guard quite deliberately rejects calls after
+    // revocation. Teardown may only retire this channel on its original worker.
+    private async Task RetireServicesAsync()
+    {
+        if (workers.GetWorkerConnection() is not { } worker || worker.WorkerEpoch != _epoch) return;
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var client = new RuntimeManagementClient(() => worker.ConnectionInfo,
+                (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(worker.Endpoint));
+            await client.ExchangeBrowserServiceAsync(new(_connectionId, new(Guid.Empty, "retire", 0, default)),
+                deadline.Token, () => worker.ConnectionInfo).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is RuntimeClientException or RuntimeProtocolException or OperationCanceledException
+            or IOException or HttpRequestException or InvalidDataException or ObjectDisposedException or TimeoutException)
+        {
+            // The Runtime also expires an abandoned channel independently.
         }
     }
 
@@ -114,6 +137,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
         RuntimeShellNavigationUpdate? update = null;
         RuntimeBrowserPageRequest? browserPage = null;
         RuntimeBrowserChunkRequest? browserChunk = null;
+        RuntimeBrowserServiceFrame? service = null;
         try
         {
             switch (request.Code)
@@ -131,6 +155,10 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 case ReadBrowserChunk:
                     browserChunk = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserChunkRequest);
                     if (!CompanionBrowserRules.Valid(browserChunk)) return new(Invalid, request.Id, []);
+                    break;
+                case BrowserService:
+                    service = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserServiceFrame);
+                    if (!CompanionBrowserRules.Valid(service)) return new(Invalid, request.Id, []);
                     break;
             }
         }
@@ -151,6 +179,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             var feature = request.Code switch
             {
                 ReadBrowserPage or ReadBrowserChunk => RuntimeProtocolFeatures.CompanionBrowserV1,
+                BrowserService => RuntimeProtocolFeatures.CompanionServicesV1,
                 ReadPackages or WaitPackages => RuntimeProtocolFeatures.CompanionPackagesV1,
                 _ => RuntimeProtocolFeatures.ShellNavigationV1,
             };
@@ -159,7 +188,16 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             var instance = handshake.RuntimeInstanceId;
             using var client = new RuntimeManagementClient(_transport);
             byte[] body;
-            if (browserPage is not null)
+            if (service is not null)
+            {
+                if (service.Presentation is { } page && page.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                _usedServices = true;
+                var result = await client.ExchangeBrowserServiceAsync(new(_connectionId, service), token, RequireWorker)
+                    .ConfigureAwait(false);
+                if (!CompanionBrowserRules.Matches(service, result)) return new(Unavailable, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeBrowserServiceFrame);
+            }
+            else if (browserPage is not null)
             {
                 if (browserPage.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
                 var result = await client.ReadBrowserPageAsync(browserPage, token, RequireWorker).ConfigureAwait(false);
