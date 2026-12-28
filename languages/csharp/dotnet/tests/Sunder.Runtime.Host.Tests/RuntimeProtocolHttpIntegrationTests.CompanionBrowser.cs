@@ -386,7 +386,13 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             Assert.Equal(package, contribution.Package);
             Assert.Equal(id + ".main", contribution.View?.ViewId);
             Assert.Equal(artwork.Length, contribution.IconBytes);
+            var grouped = menu with { IncludeSettingsGroups = true };
+            var groupedPage = await client.ReadCompanionMenuAsync(grouped);
+            Assert.Equal(grouped, groupedPage.Request);
+            Assert.Equal(contribution, Assert.Single(groupedPage.Items));
             var icon = menu with { IconSha256 = contribution.IconSha256 };
+            Assert.Equal(HttpStatusCode.BadRequest, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadCompanionMenuAsync(icon with { IncludeSettingsGroups = true }))).StatusCode);
             Assert.Equal(artwork, (await client.ReadCompanionMenuAsync(icon)).Icon.ToArray());
             Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadCompanionMenuAsync(icon with { IconSha256 = new string('d', 64) }))).StatusCode);

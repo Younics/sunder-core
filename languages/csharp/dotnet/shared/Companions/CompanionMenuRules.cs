@@ -8,7 +8,11 @@ internal static class CompanionMenuRules
     internal static bool Valid(RuntimeCompanionMenuRequest? request)
         => request is { RuntimeInstanceId: var id, SessionGeneration: >= 0, Page: >= 0 and < int.MaxValue / PageSize }
            && id != Guid.Empty && (request.IconSha256 is null ? request.Offset == 0
-               : CompanionBrowserRules.Hash(request.IconSha256) && request.Offset is >= 0 and < MaxIconBytes);
+               : !request.IncludeSettingsGroups && CompanionBrowserRules.Hash(request.IconSha256)
+                 && request.Offset is >= 0 and < MaxIconBytes);
+
+    internal static bool IsSettings(RuntimeCompanionMenuItem item)
+        => item.View is { ShowInHotbar: false } view && view.ViewId == item.Package.PackageId + ".settings";
 
     internal static bool Matches(RuntimeCompanionMenuRequest request, RuntimeCompanionMenuPage page)
     {
@@ -26,6 +30,9 @@ internal static class CompanionMenuRules
                 || item.View is { } view && (!item.Package.HasBrowserPresentation
                     || item.Package.Readiness != PackageReadinessState.Ready
                     || !CompanionBrowserRules.ValidView(item.Package.PackageId, view))
+                || item.SettingsParentId is { } parent && (!request.IncludeSettingsGroups || !IsSettings(item)
+                    || !CompanionPackageRules.Token(parent, RuntimeCompanionPackagePage.MaxIdLength)
+                    || parent.Equals(item.Package.PackageId, StringComparison.OrdinalIgnoreCase))
                 || (item.IconSha256 is null ? item.IconBytes != 0
                     : item.View?.ShowInHotbar != true || !CompanionBrowserRules.Hash(item.IconSha256)
                       || item.IconBytes is <= 0 or > MaxIconBytes)) return false;

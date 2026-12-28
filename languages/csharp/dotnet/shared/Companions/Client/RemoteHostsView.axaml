@@ -90,6 +90,19 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="BoxShadow" Value="0 12 36 0 #67000000" />
     </Style>
+    <Style Selector="Border.modal.settings">
+      <Setter Property="MaxWidth" Value="980" />
+      <Setter Property="MaxHeight" Value="800" />
+    </Style>
+    <Style Selector="views|CompanionSettingsMenu, Panel#Details">
+      <Setter Property="Grid.ColumnSpan" Value="3" />
+    </Style>
+    <Style Selector="Grid.split > views|CompanionSettingsMenu, Grid.split > Panel#Details">
+      <Setter Property="Grid.ColumnSpan" Value="1" />
+    </Style>
+    <Style Selector="Grid.split > Panel#Details">
+      <Setter Property="Grid.Column" Value="2" />
+    </Style>
   </UserControl.Styles>
   <views:CompanionPushPanel x:Name="Push" ClipToBounds="True">
     <views:CompanionDrawer x:Name="Drawer" IsVisible="{Binding CompactConnected}" KeyboardNavigation.TabNavigation="Cycle" />
@@ -237,34 +250,63 @@
       </StackPanel>
     </ScrollViewer>
     <Border Background="#78000000" IsVisible="{Binding ModalOpen}" PointerPressed="DismissModal" />
-    <Border x:Name="Modal" Classes.modal="{Binding ModalOpen}" ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
+    <Border x:Name="Modal" Classes.modal="{Binding ModalOpen}" Classes.settings="{Binding WideSettings}"
+            ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
             IsVisible="{Binding ShowContent}">
-      <Grid>
-      <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHome}" />
-    <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,Auto,*">
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="16,10" IsVisible="{Binding ShowPresentationHeader}">
-        <Button Classes="secondary-action compact-action" Content="‹ Back" Command="{Binding CloseViewCommand}" />
-        <TextBlock Grid.Column="1" Classes="section-title" VerticalAlignment="Center" Text="{Binding PresentationTitle}"
-                   TextTrimming="CharacterEllipsis" />
-      </Grid>
-      <TextBlock Grid.Row="1" Margin="18,14,18,14" Classes="detail-intro" Text="{Binding PresentationStatus}" TextWrapping="Wrap"
-                 IsVisible="{Binding PresentationStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-      <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !Presenting}">
-        <ItemsControl ItemsSource="{Binding PresentationViews}" Margin="16,0,16,18" MaxWidth="680">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:RemoteHostsViewModel+PresentationRow">
-              <Button Classes="secondary-action" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                      Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).OpenViewCommand}"
-                      CommandParameter="{Binding}">
-                <TextBlock TextWrapping="Wrap" Text="{Binding Name}" />
-              </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </ScrollViewer>
-      <ContentControl Grid.Row="2" Content="{Binding PresentationContent}" IsVisible="{Binding Presenting}"
-                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-    </Grid>
+      <Grid RowDefinitions="Auto,Auto,*">
+        <Border IsVisible="{Binding ShowSettingsMenu}" Background="{DynamicResource Sunder.Brush.Surface.Base}"
+                BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" Padding="16,4,8,4">
+          <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="10" MinHeight="44">
+            <Image Source="/Assets/Images/logo.png" Width="26" Height="26" />
+            <TextBlock Grid.Column="1" Text="Settings" FontWeight="SemiBold" FontSize="18" VerticalAlignment="Center" />
+            <Path Grid.Column="2" Classes="line" Width="6" Height="10" Data="M9 6L15 12L9 18"
+                  Stroke="{DynamicResource Sunder.Brush.Foreground.Muted}" IsVisible="{Binding WideSettings}" />
+            <TextBlock Grid.Column="3" Text="{Binding DetailTitle}" IsVisible="{Binding WideSettings}"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="4" x:Name="CloseSettings" Classes="compact square" IsVisible="{Binding CanCloseHome}"
+                    AutomationProperties.Name="Close settings" Command="{Binding ShowViewsCommand}">
+              <Path Classes="line" Width="14" Height="14" Data="M5 5L19 19M5 19L19 5" />
+            </Button>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="12,6" IsVisible="{Binding ShowPresentationHeader}">
+          <Button x:Name="DetailBack" Classes="secondary-action compact-action" Content="‹ Back" Command="{Binding CloseDetailCommand}" />
+          <TextBlock Grid.Column="1" Classes="section-title" VerticalAlignment="Center" Text="{Binding DetailTitle}"
+                     TextTrimming="CharacterEllipsis" />
+        </Grid>
+        <Grid Grid.Row="2" Classes.split="{Binding WideSettings}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="0.35*" MinWidth="180" MaxWidth="360" />
+            <ColumnDefinition Width="4" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <views:CompanionSettingsMenu x:Name="SettingsMenu" IsVisible="{Binding ShowSettingsMenu}" />
+          <GridSplitter Grid.Column="1" Width="4" IsVisible="{Binding WideSettings}" ResizeDirection="Columns"
+                        Focusable="True" AutomationProperties.Name="Resize settings menu"
+                        ResizeBehavior="PreviousAndNext" Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
+          <Panel x:Name="Details">
+            <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHomeContent}" />
+            <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,*">
+              <TextBlock Margin="18,14" Classes="detail-intro" Text="{Binding PresentationStatus}" TextWrapping="Wrap"
+                         IsVisible="{Binding PresentationStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !Presenting}">
+                <ItemsControl ItemsSource="{Binding PresentationViews}" Margin="16,0,16,18" MaxWidth="680">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:RemoteHostsViewModel+PresentationRow">
+                      <Button Classes="secondary-action" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                              Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).OpenViewCommand}"
+                              CommandParameter="{Binding}">
+                        <TextBlock TextWrapping="Wrap" Text="{Binding Name}" />
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <ContentControl Grid.Row="1" Content="{Binding PresentationContent}" IsVisible="{Binding Presenting}"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            </Grid>
+          </Panel>
+        </Grid>
       </Grid>
     </Border>
       </Grid>

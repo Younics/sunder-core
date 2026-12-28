@@ -26,6 +26,7 @@
     <Compile Include="..\Sunder.App\Services\AppPackageUiFaultRouter.cs" Link="AppPackageUiFaultRouter.cs" />
     <Compile Include="..\Sunder.App\Services\RemoteImageDecoder.cs" Link="RemoteImageDecoder.cs" />
     <Compile Include="..\..\shared\Themes\*.cs" Link="Themes\%(Filename)%(Extension)" />
+    <Compile Include="..\..\shared\PackageSettingsNavigation.cs" Link="Presentation\PackageSettingsNavigation.cs" />
     <AvaloniaResource Include="..\..\shared\Companions\Client\*.axaml" Link="Companions\Client\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\Sunder.App\Styles\ManagementWindowStyles.axaml" Link="ManagementWindowStyles.axaml" />
     <AvaloniaResource Include="..\Sunder.App\Styles\IconResources.axaml" Link="IconResources.axaml" />

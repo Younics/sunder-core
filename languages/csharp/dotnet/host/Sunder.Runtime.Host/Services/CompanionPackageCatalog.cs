@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Sunder.Companions;
 using Sunder.Package.Format;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Stacks;
 using static Sunder.Companions.CompanionPackageRules;
@@ -83,6 +84,7 @@ internal static class CompanionPackageCatalog
         const int size = RuntimeCompanionMenuPage.PageSize;
         var first = request.Page * size;
         var items = new List<RuntimeCompanionMenuItem>(size);
+        List<string>? settings = request.IncludeSettingsGroups ? [] : null;
         var total = 0;
         foreach (var entry in packages)
         {
@@ -96,6 +98,10 @@ internal static class CompanionPackageCatalog
             {
                 foreach (var declaration in views)
                 {
+                    // The parent may be on a different page. Only an actual
+                    // editor in the same installed menu can own this group.
+                    if (settings is not null && declaration is { ShowInHotbar: false }
+                        && declaration.ViewId == package.PackageId + ".settings") settings.Add(package.PackageId);
                     if (total++ < first || items.Count == size) continue;
                     var view = new RuntimeBrowserView(declaration!.ViewId!,
                         ValidLabel(declaration.DisplayName) ? declaration.DisplayName! : "",
@@ -118,6 +124,15 @@ internal static class CompanionPackageCatalog
             else if (stack && total++ >= first && items.Count < size) items.Add(new(package, null, true));
         }
         if (request.IconSha256 is not null || first >= Math.Max(1, total)) throw CompanionBrowserAccess.Stale();
+        if (settings is { Count: > 1 } && items.Any(CompanionMenuRules.IsSettings))
+        {
+            var installed = packages.Select(p => p.Package.PackageId).ToHashSet(StringComparer.Ordinal);
+            var parents = PackageSettingsNavigation.Parents(settings,
+                snapshot.SessionPackages.Where(p => installed.Contains(p.PackageId)));
+            for (var i = 0; i < items.Count; i++)
+                if (CompanionMenuRules.IsSettings(items[i]) && parents.TryGetValue(items[i].Package.PackageId, out var parent))
+                    items[i] = items[i] with { SettingsParentId = parent };
+        }
         return new(request, total, items, default);
     }
 

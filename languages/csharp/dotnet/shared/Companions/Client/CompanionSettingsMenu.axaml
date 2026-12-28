@@ -1,0 +1,120 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels"
+             x:Class="Sunder.App.Views.CompanionSettingsMenu" x:DataType="vm:RemoteHostsViewModel"
+             Background="{DynamicResource Sunder.Brush.Surface.Base}">
+  <UserControl.Styles>
+    <Style Selector="Button.compact.section">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="Padding" Value="8,7" />
+      <Setter Property="BorderThickness" Value="2,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Margin" Value="0,2" />
+    </Style>
+    <Style Selector="Button.compact.section.active">
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Primary}" />
+    </Style>
+    <Style Selector="Border.dependent">
+      <Setter Property="Margin" Value="14,0,0,0" />
+      <Setter Property="Padding" Value="8,0,0,0" />
+      <Setter Property="BorderThickness" Value="1,0,0,0" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+    </Style>
+    <Style Selector="Path.next">
+      <Setter Property="Data" Value="M9 6L15 12L9 18" />
+      <Setter Property="Height" Value="11" />
+      <Setter Property="Width" Value="7" />
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer x:Name="MenuScroll" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="12,16" Spacing="8">
+      <StackPanel IsVisible="{Binding CompactConnected}">
+        <TextBlock Margin="4,0" Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                   IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Margin="4,0" Text="{Binding Catalog.Activity}" TextWrapping="Wrap"
+                   IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+      <TextBlock Classes="section-label" Margin="4,0" Text="Categories" />
+      <StackPanel>
+        <Button x:Name="Appearance" Classes="compact section" Classes.active="{Binding ShowAppearance}"
+                Command="{Binding OpenAppearanceCommand}" AutomationProperties.Name="Appearance">
+          <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="10">
+            <Path Classes="line" Width="18" Height="18" Data="M21 13A9 9 0 1 1 11 3A7 7 0 0 0 21 13Z" />
+            <TextBlock Grid.Column="1" Text="Appearance" VerticalAlignment="Center" />
+            <Path Grid.Column="2" Classes="line next" IsVisible="{Binding CompactConnected}" />
+          </Grid>
+        </Button>
+        <Button Classes="compact section" IsVisible="{Binding CompactConnected}" Command="{Binding EditPinsCommand}">
+          <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="10">
+            <Path Classes="line" Width="18" Height="18" Data="M8 3H16L15 9L19 13V15H5V13L9 9ZM12 15V21" />
+            <TextBlock Grid.Column="1" Text="Edit pins" VerticalAlignment="Center" />
+            <Path Grid.Column="2" Classes="line next" />
+          </Grid>
+        </Button>
+        <Button Classes="compact section" IsVisible="{Binding CompactConnected}" Command="{Binding ShowDevicesCommand}">
+          <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="10">
+            <Path Classes="line" Width="18" Height="18" Data="M3 4H21V16H3ZM12 16V20M8 20H16" />
+            <TextBlock Grid.Column="1" Text="Devices" VerticalAlignment="Center" />
+            <Path Grid.Column="2" Classes="line next" />
+          </Grid>
+        </Button>
+      </StackPanel>
+      <Border Height="1" Background="{DynamicResource Sunder.Brush.Border.Subtle}" Margin="4,0,4,6" />
+      <TextBlock Classes="section-label" Margin="4,0" Text="Packages" />
+      <TextBlock Classes="secondary" Margin="4,0" Text="No package settings available." TextWrapping="Wrap"
+                 IsVisible="{Binding !PackageSettings.Count}" />
+      <StackPanel Spacing="10" IsVisible="{Binding SearchableSettings}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBox Text="{Binding SettingsSearch, Mode=TwoWay}" PlaceholderText="Find package settings" MaxLength="128"
+                   AutomationProperties.Name="Find package settings" />
+          <Button Grid.Column="1" Classes="compact square" Width="36" Command="{Binding ClearSettingsSearchCommand}"
+                  IsVisible="{Binding SettingsSearch, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                  AutomationProperties.Name="Clear search" ToolTip.Tip="Clear search">
+            <Path Classes="line" Width="12" Height="12" Data="M5 5L19 19M5 19L19 5" />
+          </Button>
+        </Grid>
+        <TextBlock Classes="secondary" Margin="4,0" Text="No matching packages." IsVisible="{Binding !FilteredSettings.Count}" />
+      </StackPanel>
+      <ItemsControl ItemsSource="{Binding SettingsEntries}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:RemoteHostsViewModel+SettingsEntry">
+            <Border Classes.dependent="{Binding IsChild}" IsVisible="{Binding Visible}">
+              <Grid ColumnDefinitions="*,Auto">
+                <Button Classes="compact section" Classes.active="{Binding Row.Current}" CommandParameter="{Binding Row}"
+                        AutomationProperties.Name="{Binding Row.PackageName}" ToolTip.Tip="{Binding Row.PackageName}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
+                  <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="10">
+                    <Grid Height="26">
+                      <Border Classes="glyph" IsVisible="{Binding Row.Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Row.Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Row.Artwork.Image}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Panel Grid.Column="2" IsVisible="{Binding !CanToggle}">
+                      <Path Classes="line next"
+                            IsVisible="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).CompactConnected}" />
+                    </Panel>
+                  </Grid>
+                </Button>
+                <Button Grid.Column="1" Classes="compact square" IsVisible="{Binding CanToggle}"
+                        ToolTip.Tip="{Binding ToggleDescription}" AutomationProperties.Name="{Binding ToggleDescription}"
+                        CommandParameter="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).ToggleSettingsGroupCommand}">
+                  <Path Classes="line next" RenderTransformOrigin="50%,50%">
+                    <Path.RenderTransform>
+                      <RotateTransform Angle="{Binding ChevronAngle}" />
+                    </Path.RenderTransform>
+                  </Path>
+                </Button>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

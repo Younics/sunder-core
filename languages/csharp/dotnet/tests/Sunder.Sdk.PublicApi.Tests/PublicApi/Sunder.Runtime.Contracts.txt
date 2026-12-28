@@ -1626,6 +1626,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuItem : Sys
   property Sunder.Runtime.Contracts.RuntimeBrowserView? View { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeCompanionPackage Package { public get; public init; }
   property System.String? IconSha256 { public get; public init; }
+  property System.String? SettingsParentId { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimeCompanionMenuItem <Clone>$()
   method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, out Sunder.Runtime.Contracts.RuntimeBrowserView? View, out System.Boolean StackContributor, out System.String? IconSha256, out System.Int32 IconBytes)
   method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? other)
@@ -1652,6 +1653,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuPage : Sys
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest>
   method public .ctor(System.Guid RuntimeInstanceId, System.Int64 SessionGeneration, System.Int32 Page, System.String? IconSha256 = null, System.Int32 Offset = 0)
+  property System.Boolean IncludeSettingsGroups { public get; public init; }
   property System.Int32 Offset { public get; public init; }
   property System.Int32 Page { public get; public init; }
   property System.Int64 SessionGeneration { public get; public init; }
@@ -2832,6 +2834,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String CompanionMenuV1 = "companion-menu.v1"
   field public const System.String CompanionPackagesV1 = "companion-packages.v1"
   field public const System.String CompanionServicesV1 = "companion-services.v1"
+  field public const System.String CompanionSettingsGroupsV1 = "companion-settings-groups.v1"
   field public const System.String CompanionStacksV1 = "companion-stacks.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
   field public const System.String DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1"

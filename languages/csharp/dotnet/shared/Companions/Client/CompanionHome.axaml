@@ -32,7 +32,7 @@
   </UserControl.Styles>
   <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="16,18" Spacing="14" MaxWidth="840">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,0,0,6" IsVisible="{Binding !OnSettings}">
         <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
         <TextBlock Grid.Column="1" Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
         <Button Grid.Column="2" Classes="compact square" Width="32" Height="32" IsVisible="{Binding CanCloseHome}"
@@ -103,8 +103,7 @@
         <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Library to create a Stack or apply setup on this Host." />
       </StackPanel>
       </StackPanel>
-      <StackPanel Spacing="14" IsVisible="{Binding OnSettings}">
-        <TextBlock Classes="section-label" Text="APPEARANCE" />
+      <StackPanel Spacing="14" IsVisible="{Binding ShowAppearance}">
         <Border Classes="rows" Padding="14,12">
           <StackPanel Spacing="10">
             <Grid ColumnDefinitions="*,Auto" MinHeight="44">
@@ -141,50 +140,6 @@
             <TextBlock Classes="secondary" TextWrapping="Wrap"
                        Text="Appearance is saved on this device for this Host. Older views may need to be reopened." />
           </StackPanel>
-        </Border>
-        <Border Classes="rows" IsVisible="{Binding CompactConnected}">
-          <StackPanel>
-            <Button Classes="compact entry" Command="{Binding EditPinsCommand}">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4"><TextBlock Text="Navigation" /><TextBlock Classes="secondary" Text="Pinned package views" /></StackPanel>
-                <Path Grid.Column="1" Classes="line arrow" />
-              </Grid>
-            </Button>
-            <Button Classes="compact entry" Command="{Binding ShowDevicesCommand}">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4"><TextBlock Text="Devices" /><TextBlock Classes="secondary" Text="Switch or add a device" /></StackPanel>
-                <Path Grid.Column="1" Classes="line arrow" />
-              </Grid>
-            </Button>
-          </StackPanel>
-        </Border>
-        <TextBlock Classes="section-label" Text="PACKAGE SETTINGS" IsVisible="{Binding !!PackageSettings.Count}" />
-        <TextBlock Text="No package settings available." TextWrapping="Wrap" IsVisible="{Binding !PackageSettings.Count}" />
-        <StackPanel Spacing="10" IsVisible="{Binding SearchableSettings}">
-          <TextBox Text="{Binding SettingsSearch, Mode=TwoWay}" PlaceholderText="Find package settings" MaxLength="128"
-                   AutomationProperties.Name="Find package settings" />
-          <TextBlock Classes="secondary" Text="No matching packages." IsVisible="{Binding !FilteredSettings.Count}" />
-        </StackPanel>
-        <Border Classes="rows" IsVisible="{Binding !!FilteredSettings.Count}">
-          <ItemsControl ItemsSource="{Binding FilteredSettings}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
-                <Button Classes="compact entry" CommandParameter="{Binding}"
-                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
-                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                    <Grid Width="32" Height="32">
-                      <Border Classes="glyph" IsVisible="{Binding Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
-                        <TextBlock Text="{Binding Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                      </Border>
-                      <Image Source="{Binding Artwork.Image}" />
-                    </Grid>
-                    <TextBlock Grid.Column="1" Text="{Binding PackageName}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <Path Grid.Column="2" Classes="line arrow" />
-                  </Grid>
-                </Button>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
         </Border>
       </StackPanel>
       <StackPanel IsVisible="{Binding OnProfile}" Spacing="12">

@@ -274,6 +274,8 @@ public sealed partial class CompanionAccessTests
         {
             Assert.Equal(CompanionMessage.Stale, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
                 client.ReadMenuAsync(menu with { RuntimeInstanceId = Guid.NewGuid() }, Token))).Code);
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadMenuAsync(menu with { IncludeSettingsGroups = true }, Token))).Code);
             Assert.Equal(row, Assert.Single((await client.ReadMenuAsync(menu, Token)).Items));
             var icon = menu with { IconSha256 = row.IconSha256 };
             Assert.Equal(bytes, (await client.ReadMenuAsync(icon, Token)).Icon.ToArray());
@@ -281,6 +283,60 @@ public sealed partial class CompanionAccessTests
             Assert.Equal(CompanionMessage.Unavailable, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
                 client.ReadMenuAsync(icon, Token))).Code);
         });
+    }
+
+    [Fact]
+    public async Task Application_SettingsGroupsRequireAnExplicitRequestAndAPrivateEditor()
+    {
+        var worker = new Worker();
+        var request = new RuntimeCompanionMenuRequest(worker.Snapshot.RuntimeInstanceId, 1, 0);
+        var grouped = request with { IncludeSettingsGroups = true };
+        var package = Assert.Single(worker.Packages.Packages) with { HasBrowserPresentation = true };
+        var row = new RuntimeCompanionMenuItem(package,
+            new(package.PackageId + ".settings", "Settings", ShowInHotbar: false), false);
+        var child = row with { SettingsParentId = "example.parent" };
+        var original = new RuntimeCompanionMenuPage(request, 1, [row], default);
+        var json = JsonSerializer.Serialize(original, CompanionJson.Strict.RuntimeCompanionMenuPage);
+        Assert.DoesNotContain("includeSettingsGroups", json);
+        Assert.DoesNotContain("settingsParentId", json);
+        Assert.False(CompanionMenuRules.Valid(grouped with { IconSha256 = new('a', 64) }));
+        Assert.False(CompanionMenuRules.Matches(request, new(request, 1, [child], default)));
+        Assert.False(CompanionMenuRules.Matches(grouped, new(grouped, 1, [child with { SettingsParentId = "../parent" }], default)));
+        Assert.False(CompanionMenuRules.Matches(grouped, new(grouped, 1, [child with { SettingsParentId = package.PackageId }], default)));
+        Assert.False(CompanionMenuRules.Matches(grouped, new(grouped, 1, [child with { View = new(package.PackageId + ".home", "Home") }], default)));
+
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(menu: true, groups: true));
+        worker.Handle = async (http, token) =>
+        {
+            var menu = await http.Content!.ReadFromJsonAsync<RuntimeCompanionMenuRequest>(token);
+            Assert.NotNull(menu);
+            return Json(new RuntimeCompanionMenuPage(menu, 1, [child], default));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            Assert.Equal(child, Assert.Single((await client.ReadMenuAsync(grouped, Token)).Items));
+            Assert.Equal(CompanionMessage.Unavailable, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadMenuAsync(request, Token))).Code);
+        });
+    }
+
+    [Fact]
+    public void Application_FullSettingsPageFitsTheExistingMessageLimit()
+    {
+        var request = new RuntimeCompanionMenuRequest(Guid.NewGuid(), long.MaxValue, 0) { IncludeSettingsGroups = true };
+        var name = new string('漢', RuntimeCompanionPackagePage.MaxNameLength);
+        var id = new string('a', RuntimeCompanionPackagePage.MaxIdLength - ".settings".Length);
+        var rows = Enumerable.Range(0, RuntimeCompanionMenuPage.PageSize).Select(i =>
+        {
+            var package = new RuntimeCompanionPackage(id[..^1] + i, name, new('v', RuntimeCompanionPackagePage.MaxVersionLength),
+                new('a', 64), PackageReadinessState.Ready, true, true);
+            return new RuntimeCompanionMenuItem(package, new(package.PackageId + ".settings", name, "rightBottom", false), false)
+                { SettingsParentId = new('p', RuntimeCompanionPackagePage.MaxIdLength) };
+        }).ToArray();
+        var page = new RuntimeCompanionMenuPage(request, 4096, rows, default);
+        Assert.True(CompanionMenuRules.Matches(request, page));
+        Assert.InRange(JsonSerializer.SerializeToUtf8Bytes(page, CompanionJson.Strict.RuntimeCompanionMenuPage).Length,
+            1, CompanionMessage.MaxBytes);
     }
 
     [Fact]
@@ -620,11 +676,12 @@ public sealed partial class CompanionAccessTests
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
-            bool services = false, bool menu = false, bool management = false, bool stacks = false)
+            bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
                     menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
+                    groups ? RuntimeProtocolFeatures.CompanionSettingsGroupsV1 : "no-groups",
                     management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",
                     stacks ? RuntimeProtocolFeatures.CompanionStacksV1 : "no-stacks",
                     services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",

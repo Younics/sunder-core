@@ -35,7 +35,7 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private IReadOnlyList<MenuRow> _menuViews = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPins))] private IReadOnlyList<MenuRow> _pins = [];
     [ObservableProperty] private IReadOnlyList<MenuRow> _stackPackages = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilteredSettings), nameof(SearchableSettings))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(SearchableSettings))]
     private IReadOnlyList<MenuRow> _packageSettings = [];
     [ObservableProperty] private string _menuNotice = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EditLabel))] private bool _editingPins;
@@ -62,7 +62,15 @@ internal sealed partial class RemoteHostsViewModel
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected)) OnPropertyChanged(nameof(ShowContent));
-        if (e.PropertyName == nameof(WideConnected)) OnPropertyChanged(nameof(ShowPresentationHeader));
+        if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(WideSettings));
+        if (e.PropertyName is nameof(WideSettings) or nameof(ShowHome) or nameof(AppearanceRequested))
+        {
+            OnPropertyChanged(nameof(ShowSettingsMenu));
+            OnPropertyChanged(nameof(ShowAppearance));
+            OnPropertyChanged(nameof(ShowHomeContent));
+            OnPropertyChanged(nameof(ShowPresentationHeader));
+        }
+        if (e.PropertyName is nameof(ShowAppearance) or nameof(PresentationTitle)) OnPropertyChanged(nameof(DetailTitle));
         if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(CanCloseHome));
     }
     public bool ShowStandard => !Connected;
@@ -158,11 +166,23 @@ internal sealed partial class RemoteHostsViewModel
         {
             var rows = new List<MenuRow>();
             var ids = new HashSet<RuntimeShellView>();
+            var groups = true;
             int? total = null;
             for (var i = 0; ; i++)
             {
-                var request = new RuntimeCompanionMenuRequest(catalog.RuntimeInstanceId, catalog.SessionGeneration, i);
-                var page = await session.ReadMenuAsync(request, token);
+                var request = new RuntimeCompanionMenuRequest(catalog.RuntimeInstanceId, catalog.SessionGeneration, i)
+                    { IncludeSettingsGroups = groups };
+                RuntimeCompanionMenuPage page;
+                try { page = await session.ReadMenuAsync(request, token); }
+                catch (CompanionRequestException e) when (i == 0 && e.Code is CompanionMessage.Invalid or CompanionMessage.Unsupported)
+                {
+                    // Strict older peers reject the extra field. Negotiate only
+                    // on the first page, never mixing two menu formats.
+                    token.ThrowIfCancellationRequested();
+                    groups = false;
+                    request = request with { IncludeSettingsGroups = false };
+                    page = await session.ReadMenuAsync(request, token);
+                }
                 token.ThrowIfCancellationRequested();
                 if (!CompanionMenuRules.Matches(request, page) || (total ??= page.TotalItems) != page.TotalItems
                     || total > (long)catalog.TotalPackages * CompanionBrowserRules.MaxViews || total > 4096)
@@ -175,6 +195,12 @@ internal sealed partial class RemoteHostsViewModel
                 }
                 if (rows.Count == total) break;
             }
+            // Parent rows may appear on later pages. Accept only direct links
+            // to independent editors in this same authenticated menu.
+            var roots = rows.Where(r => CompanionMenuRules.IsSettings(r.Item) && r.Item.SettingsParentId is null)
+                .Select(r => r.Key.PackageId).ToHashSet(StringComparer.Ordinal);
+            if (rows.Any(r => r.Item.SettingsParentId is { } parent && !roots.Contains(parent)))
+                throw new InvalidDataException();
             SetMenu(rows);
             MenuNotice = MenuViews.Count == 0 ? "No package views available." : "";
             // Load artwork independently of view availability. A malformed or
@@ -246,8 +272,7 @@ internal sealed partial class RemoteHostsViewModel
         _menu = rows;
         MenuViews = rows.Where(r => r.Item.View?.ShowInHotbar == true).ToArray();
         StackPackages = rows.Where(r => r.Item.StackContributor).DistinctBy(r => r.Item.Package.PackageId).ToArray();
-        PackageSettings = rows.Where(r => r.Item.View is { ShowInHotbar: false } v
-                && v.ViewId == r.Item.Package.PackageId + ".settings")
+        PackageSettings = rows.Where(r => CompanionMenuRules.IsSettings(r.Item))
             .OrderBy(r => r.PackageName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.Key.PackageId, StringComparer.Ordinal).ToArray();
         UpdatePins();
@@ -267,7 +292,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private void UpdateCurrentView()
     {
-        foreach (var row in MenuViews) row.Current = _opening is { View: { } view } current
+        foreach (var row in MenuViews.Concat(PackageSettings)) row.Current = _opening is { View: { } view } current
             && row.Item.Package == current.Row.Package && row.Item.View == view;
         OnPropertyChanged(nameof(PackagesSelected));
     }
@@ -317,19 +342,16 @@ internal sealed partial class RemoteHostsViewModel
         var ticket = ++_selectionTicket;
         await CloseViewAsync();
         if (ticket != _selectionTicket || !_menu.Contains(row)) return;
-        if (CompactConnected)
+        AppearanceRequested = false;
+        if (CompactConnected && _follow)
         {
-            if (_follow)
+            if (PrimaryPane() is { } primary && primary.Row.Package == row.Item.Package && primary.View == row.Item.View)
             {
-                if (PrimaryPane() is { } primary && primary.Row.Package == row.Item.Package && primary.View == row.Item.View)
-                {
-                    ShowViews();
-                    return;
-                }
-                Destination = "packages";
-                ShowingPackages = false;
+                ShowViews();
+                return;
             }
-            else if (!OnStacks && PackageSettings.Contains(row)) Destination = "settings";
+            Destination = "packages";
+            ShowingPackages = false;
         }
         await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
     }
@@ -368,6 +390,7 @@ internal sealed partial class RemoteHostsViewModel
         if (ticket != _selectionTicket) return;
         Notice = "";
         ClosePopup();
+        AppearanceRequested = false;
         Destination = destination;
         WideDialog = WideConnected;
         OnPropertyChanged(nameof(PackagesSelected));
@@ -381,7 +404,9 @@ internal sealed partial class RemoteHostsViewModel
         if (value != "stacks") StacksMarket?.ClearInputs();
         if (value != "settings")
         {
+            AppearanceRequested = false;
             SettingsSearch = "";
+            CollapseSettings();
             if (CompactConnected && _panes.Count != 0) _ = ClearWorkspaceAsync();
         }
     }

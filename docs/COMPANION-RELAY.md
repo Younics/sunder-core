@@ -254,9 +254,15 @@ existing pairing and grants no access to local services.
 
 ### Settings on this device
 
-Open **Settings** from the toolbar or the compact menu. Choose **Dark** or
-**Light** for the Graphite theme. **Reduce drawer motion** skips the slide
-when the menu opens or closes. Browser also respects your device’s reduced
+Open **Settings** from the toolbar or the compact menu. On wide screens,
+the menu stays on the left. Select another package there to switch editors,
+or drag the divider to resize the menu. On narrow screens, Settings opens to
+the menu first. Choose **Appearance** or a package to see the full-width
+editor. **Back** restores your position, expanded groups and search.
+
+In **Appearance**, choose **Dark** or **Light** for the Graphite theme.
+**Reduce drawer motion** skips the slide when the menu opens or closes.
+Browser also respects your device’s reduced
 motion setting. **Reset** restores the chooser’s theme and motion defaults
 and keeps your profile, pins and pane sizes.
 
@@ -266,9 +272,14 @@ the Host removes them. If storage is unavailable, changes last for the
 current session. Changing themes keeps open views running. Views built with
 older tooling pick up the new theme the next time they open.
 
-Under **Package settings**, select a package to open its settings on this
-device. With more than six packages, search by name or package ID. **Back**
-returns to the list. Close Settings to return to the workspace. On a phone,
+Under **Packages**, select a package name to open its settings. Select
+the arrow beside it to show dependent packages. For example, expand
+**AI Agent** to find **LM Studio**. Sunder follows required dependencies
+just as it does on local Desktop. Independent packages and packages with
+no single settings parent stay at the top level. Older Hosts show a flat
+list. With more than six packages, search by name or package ID to reveal
+matches inside collapsed groups.
+Close Settings to return to the workspace. On a phone,
 Sunder keeps the primary view open behind Settings while it remains selected
 and available. Opening a settings panel leaves the Host’s shared selection
 alone. Changes you save inside it can affect the package on every device.
@@ -336,8 +347,8 @@ Select **Packages → Open views** on an enabled, ready package with a compatibl
 `app/browser-wasm` target. **Local Desktop UI** means that the installed version
 has only a native UI. **Host service** packages run without a view. Selecting a
 hotbar view updates the shared selection. A settings panel stays on the device
-that opened it. Select **‹ Back** in a wide window, or open the menu on a
-narrow screen, to return to another view.
+that opened it. Switch editors in the [Settings menu](#settings-on-this-device).
+On a narrow screen, select **‹ Back** to return to that menu.
 
 On connection and after a package change, Browser and paired Desktop prepare
 the selected workspace first, then pins, other views and package Settings.

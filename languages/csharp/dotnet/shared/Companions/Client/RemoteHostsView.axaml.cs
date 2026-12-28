@@ -24,6 +24,7 @@ public partial class RemoteHostsView : UserControl
     private IPointer? _pointer;
     private Point _start;
     private bool _dragging;
+    private bool _compactDetail;
     private int _animation;
 
     public RemoteHostsView()
@@ -51,7 +52,7 @@ public partial class RemoteHostsView : UserControl
             if (e.Key != Key.Escape || _model is not { } model) return;
             if (model.DrawerOpen) model.Dismiss();
             else if (model.PopupOpen) model.ClosePopup();
-            else if (model.ModalOpen || model.PrivateView || model.ShowHome && model.CanCloseHome) CloseModal(model);
+            else if (model.ModalOpen || model.ShowPresentationHeader || model.ShowHome && model.CanCloseHome) CloseModal(model);
             else return;
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
@@ -68,7 +69,7 @@ public partial class RemoteHostsView : UserControl
 
     private static void CloseModal(RemoteHostsViewModel model)
     {
-        if (model.ShowingPresentation) _ = model.CloseViewAsync();
+        if (model.ShowPresentationHeader) model.CloseDetail();
         else model.ShowViews();
     }
 
@@ -91,6 +92,7 @@ public partial class RemoteHostsView : UserControl
             _model.Parking = null;
         }
         _model = model;
+        _compactDetail = false;
         if (model is null) return;
         model.PropertyChanged += Changed;
         model.Parking = this.FindControl<Panel>("PreparedViews");
@@ -104,8 +106,10 @@ public partial class RemoteHostsView : UserControl
     private void ScrollHome() => this.FindControl<CompanionHome>("Home")!.ScrollToTop();
 
     private static void UpdateIcons(RemoteHostsViewModel model)
-        => model.PackagesMarket?.ShowIcons(model.ShowHome && model.OnPackages ? model.Catalog : null,
-            model.ShowHome && model.OnSettings ? model.FilteredSettings : null);
+    {
+        model.PackagesMarket?.ShowIcons(model.ShowHome && model.OnPackages ? model.Catalog : null,
+            model.SettingsArtwork);
+    }
 
     private void Resize()
     {
@@ -154,9 +158,23 @@ public partial class RemoteHostsView : UserControl
             case nameof(model.PresentationContent):
                 Move(_push.Progress);
                 break;
+            case nameof(model.ShowPresentationHeader):
+                var detail = model.OnSettings && model.CompactConnected && model.ShowPresentationHeader;
+                if (_compactDetail == detail) break;
+                _compactDetail = detail;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_model != model || _compactDetail != detail || !model.CompactConnected
+                        || !model.OnSettings || model.DrawerOpen) return;
+                    if (detail) this.FindControl<Button>("DetailBack")!.Focus();
+                    else this.FindControl<CompanionSettingsMenu>("SettingsMenu")!.RestoreFocus();
+                }, DispatcherPriority.Background);
+                break;
             case nameof(model.Destination):
             case nameof(model.ShowHome):
                 UpdateIcons(model);
+                if (e.PropertyName == nameof(model.Destination))
+                    this.FindControl<CompanionSettingsMenu>("SettingsMenu")!.Reset();
                 if (e.PropertyName == nameof(model.Destination) || !model.OnSettings) ScrollHome();
                 break;
             case nameof(model.Catalog):
@@ -164,7 +182,7 @@ public partial class RemoteHostsView : UserControl
                 if (model.OnPackages && model.PackagesMarket?.Active == true) ScrollHome();
                 break;
             case nameof(model.FilteredSettings):
-                if (model.OnSettings) UpdateIcons(model);
+                UpdateIcons(model);
                 break;
         }
     }

@@ -7,6 +7,24 @@ namespace Sunder.App.Tests;
 public sealed class SettingsPackageNavigationTests
 {
     [Fact]
+    public void ASharedRootIsCountedOnceAndAnyUnresolvedBranchKeepsTheEditorIndependent()
+    {
+        var sections = new[] { "root", "bridge", "diamond", "incomplete", "missing", "cyclic", "old" }
+            .Select(id => new SettingsSectionItemViewModel(id, id, "", true, id)).ToArray();
+        var groups = SettingsPackageNavigationProjector.Project(sections,
+        [
+            Package("root"), Package("bridge", "root"), Package("hidden", "root"),
+            Package("diamond", "hidden", "bridge"), Package("incomplete", "root", "old"),
+            Package("missing", "root", "unknown"), Package("cyclic", "root", "cyclic"),
+            Package("old") with { RequiredPackageIds = null },
+        ]);
+        var root = Assert.Single(groups, g => g.HasChildren);
+        Assert.Equal("root", root.Root.PackageId);
+        Assert.Equal(["bridge", "diamond"], root.Children.Select(c => c.PackageId));
+        Assert.Equal(["cyclic", "incomplete", "missing", "old", "root"], groups.Select(g => g.Root.PackageId));
+    }
+
+    [Fact]
     public void RequiredDependentsGroupUnderClickableRootButOptionalIndependentSharedAndUnknownPackagesStayVisible()
     {
         var sections = new[] { "agent", "provider", "nested", "maker", "other", "shared", "unknown", "cycle-a", "cycle-b" }

@@ -78,8 +78,10 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     public bool Paginated => HasPrevious || HasNext;
     public string PageNumber => $"Page {(Page?.Request.Page ?? 0) + 1}";
 
-    // Only the displayed list needs artwork. Load one at a time so changing
-    // pages or opening a package never queues behind a page of thumbnails.
+    internal const int MaxSettingsIcons = 64;
+
+    // Prioritize the visible package list over Settings artwork. Load one
+    // at a time so an edit never queues behind a page of thumbnails.
     internal void ShowIcons(RemoteHostsViewModel.PackagePage? visible,
         IReadOnlyList<RemoteHostsViewModel.MenuRow>? settings = null)
     {
@@ -87,11 +89,11 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
         _settings = settings;
         // Losing a surface can briefly reveal the package list before the
         // navigation observer processes the same channel closure.
+        IEnumerable<CompanionPackageIcon> page = visible is null ? []
+            : Active ? visible.Rows.Select(row => row.Artwork)
+            : Rows.Select(row => row.Artwork).OfType<CompanionPackageIcon>();
         CompanionPackageIcon[] next = lifetime.IsCancellationRequested || session.ConnectionClosed.IsCancellationRequested ? []
-            : settings is not null ? settings.Take(64).Select(row => row.Artwork).ToArray()
-            : visible is null ? []
-            : Active ? visible.Rows.Select(row => row.Artwork).ToArray()
-            : Rows.Select(row => row.Artwork).OfType<CompanionPackageIcon>().ToArray();
+            : [.. page, .. (settings ?? []).Take(MaxSettingsIcons).Select(row => row.Artwork)];
         if (_icons.SequenceEqual(next)) return;
         _loadingIcons?.Cancel();
         foreach (var icon in _icons.Except(next)) icon.Clear();

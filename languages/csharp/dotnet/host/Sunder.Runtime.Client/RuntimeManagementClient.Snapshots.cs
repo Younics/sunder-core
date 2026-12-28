@@ -18,7 +18,9 @@ public sealed partial class RuntimeManagementClient
     public Task<RuntimeCompanionMenuPage> ReadCompanionMenuAsync(RuntimeCompanionMenuRequest request,
         CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
         => PostAsync<RuntimeCompanionMenuRequest, RuntimeCompanionMenuPage>(
-            "packages/companion/menu", request, RuntimeProtocolFeatures.CompanionMenuV1, token, expectedConnection);
+            "packages/companion/menu", request, request.IncludeSettingsGroups
+                ? RuntimeProtocolFeatures.CompanionSettingsGroupsV1 : RuntimeProtocolFeatures.CompanionMenuV1,
+            token, expectedConnection);
 
     public Task<RuntimeCompanionManagementResult> ManageCompanionAsync(RuntimeCompanionManagementCall request,
         CancellationToken token, Func<RuntimeConnectionInfo> expectedConnection)

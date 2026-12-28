@@ -34,6 +34,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.CompanionBrowserV1,
         RuntimeProtocolFeatures.CompanionServicesV1,
         RuntimeProtocolFeatures.CompanionMenuV1,
+        RuntimeProtocolFeatures.CompanionSettingsGroupsV1,
         RuntimeProtocolFeatures.CompanionManagementV1,
         RuntimeProtocolFeatures.CompanionStacksV1,
         RuntimeProtocolFeatures.StackLibraryV1,

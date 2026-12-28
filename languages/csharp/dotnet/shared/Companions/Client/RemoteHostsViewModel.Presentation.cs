@@ -130,6 +130,13 @@ internal sealed partial class RemoteHostsViewModel
         var token = opening.Stop.Token;
         opening.View = row.View;
         PrivateView = !row.View.ShowInHotbar;
+        if (PrivateView && !OnStacks && !OnSettings
+            && PackageSettings.Any(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View))
+        {
+            Destination = "settings";
+            WideDialog = WideConnected;
+            ShowingPackages = false;
+        }
         if (WideConnected && row.View.ShowInHotbar &&
             MenuViews.FirstOrDefault(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View) is { } menu)
         {
@@ -139,6 +146,7 @@ internal sealed partial class RemoteHostsViewModel
         }
         _follow = row.View.ShowInHotbar;
         UpdateCurrentView();
+        if (OnSettings) RevealSettingsParent();
         PresentationViews = [];
         PresentationTitle = PrivateView ? opening.Row.Name : row.Name;
         PresentationStatus = "";
@@ -171,7 +179,9 @@ internal sealed partial class RemoteHostsViewModel
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
             if (_opening != opening) return;
-            PresentationStatus = "Couldn’t open this view. Return to Packages to try again.";
+            PresentationStatus = OnSettings
+                ? "Couldn’t open these settings. Select the package again to retry."
+                : "Couldn’t open this view. Return to Packages to try again.";
             opening.Stop.Cancel();
             await ReleaseSurfaceAsync(opening, failed: true);
         }
