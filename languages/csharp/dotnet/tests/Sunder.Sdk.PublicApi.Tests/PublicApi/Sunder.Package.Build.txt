@@ -4,6 +4,7 @@ type public sealed class Sunder.Package.Build.Tasks.AggregateSunderPackageTask :
   method public .ctor()
   field public const System.String MarkerFileSuffix = ".sunder-aggregate-generated-output"
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserAppLeaves { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BrowserRolePlans { public get; public set; }
   attribute Microsoft.Build.Framework.RequiredAttribute
   property Microsoft.Build.Framework.ITaskItem[] TargetLeaves { public get; public set; }
@@ -260,6 +261,8 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageOperation
 type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ICancelableTask, Microsoft.Build.Framework.ITask
   method public .ctor()
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property System.Boolean BrowserApp { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] PackageReferences { public get; public set; }
