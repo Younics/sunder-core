@@ -51,8 +51,14 @@ public sealed class RuntimeResetAcceptanceTests
             {
                 var child = Guid.NewGuid().ToString("N");
                 Environment.SetEnvironmentVariable(RuntimeLocalState.StateRootEnvironmentVariable, $"/var/tmp/{child}");
+                var configuredPaths = new RuntimePackagePaths();
+                // Earlier versions stored absolute paths with the configured
+                // spelling in catalogs and in-flight package transactions.
+                Assert.Equal($"/var/tmp/{child}", configuredPaths.RootPath);
+                Assert.True(configuredPaths.IsCanonicalInstalledPath(PackageId, PackageVersion,
+                    $"/var/tmp/{child}/installed/{PackageId}/{PackageVersion}"));
                 Assert.Equal(new RuntimePackagePaths($"/private/var/tmp/{child}").ExecutionRuntimeRootsPath,
-                    new RuntimePackagePaths().ExecutionRuntimeRootsPath);
+                    configuredPaths.ExecutionRuntimeRootsPath);
             }
             var configured = OperatingSystem.IsMacOS() && runtimeRoot.StartsWith("/private/var/", StringComparison.Ordinal)
                 ? runtimeRoot["/private".Length..] : runtimeRoot;
