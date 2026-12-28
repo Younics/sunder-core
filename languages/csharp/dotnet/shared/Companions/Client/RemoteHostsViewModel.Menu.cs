@@ -130,8 +130,9 @@ internal sealed partial class RemoteHostsViewModel
     {
         attempt.MenuStop?.Cancel();
         SetMenu([]);
-        if (attempt.Packages is not { BootstrapState: RuntimeBootstrapState.Ready } page) return;
-        var stop = attempt.MenuStop = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token);
+        if (attempt.Packages is not { BootstrapState: RuntimeBootstrapState.Ready } page
+            || attempt.Connection is not { } session || session.ConnectionClosed.IsCancellationRequested) return;
+        var stop = attempt.MenuStop = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token, session.ConnectionClosed);
         _ = LoadMenuAsync(attempt, stop, page);
     }
 

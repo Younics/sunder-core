@@ -76,7 +76,9 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     internal void ShowIcons(RemoteHostsViewModel.PackagePage? visible)
     {
         _visible = visible;
-        CompanionPackageIcon[] next = visible is null || lifetime.IsCancellationRequested ? []
+        // Losing a surface can briefly reveal the package list before the
+        // navigation observer processes the same channel closure.
+        CompanionPackageIcon[] next = visible is null || lifetime.IsCancellationRequested || session.ConnectionClosed.IsCancellationRequested ? []
             : Active ? visible.Rows.Select(row => row.Artwork).ToArray()
             : Rows.Select(row => row.Artwork).OfType<CompanionPackageIcon>().ToArray();
         if (_icons.SequenceEqual(next)) return;
@@ -84,7 +86,7 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
         foreach (var icon in _icons) icon.Clear();
         _icons = next;
         if (next.Length != 0)
-            _ = LoadIconsAsync(next, _loadingIcons = CancellationTokenSource.CreateLinkedTokenSource(lifetime));
+            _ = LoadIconsAsync(next, _loadingIcons = CancellationTokenSource.CreateLinkedTokenSource(lifetime, session.ConnectionClosed));
     }
 
     partial void OnRowsChanged(IReadOnlyList<Row> value) => ShowIcons(_visible);

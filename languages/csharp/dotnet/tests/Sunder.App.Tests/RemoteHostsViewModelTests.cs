@@ -531,6 +531,7 @@ public sealed partial class RemoteHostsViewModelTests
     private sealed class Session(RememberedHost host) : IRemoteSession
     {
         public RememberedHost Host => host;
+        public CancellationToken ConnectionClosed { get; init; }
         internal bool IgnoreCancellation;
         internal bool Disposed;
         internal int Reads;

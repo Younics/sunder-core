@@ -36,6 +36,7 @@ internal interface ICompanionConnections
 internal interface IRemoteSession : IAsyncDisposable
 {
     RememberedHost Host { get; }
+    CancellationToken ConnectionClosed { get; }
     Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token);
     Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token);
     Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token);
@@ -131,6 +132,7 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         }
 
         public RememberedHost Host => host;
+        public CancellationToken ConnectionClosed => client.Lifetime;
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
             => SendAsync(() => client.ReadNavigationAsync(token), token);
         public Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token)

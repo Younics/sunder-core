@@ -206,16 +206,62 @@ public sealed partial class RemoteHostsViewModelTests
             return Task.CompletedTask;
         });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ArtworkStopsWithTheTransportBeforeNavigationReportsDisconnection(bool menu)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var closed = new CancellationTokenSource();
+            var store = new Directory();
+            store.Saved.Add(store.First);
+            var session = store.Next = new Session(store.First) { ConnectionClosed = closed.Token };
+            var layout = new Layout();
+            var requests = 0;
+            var items = Enumerable.Range(0, 4).Select(i => new RuntimeCompanionPackage($"pkg.{i}", $"Package {i}",
+                "1.0.0", new('a', 64), PackageReadinessState.Ready, true, true)).ToArray();
+            session.ReadPage = _ => Task.FromResult(new RuntimeCompanionPackagePage(session.Snapshot.RuntimeInstanceId,
+                1, 1, RuntimeBootstrapState.Ready, false, 0, items.Length, items));
+            Exception Fail()
+            {
+                if (++requests == 1) return new InvalidDataException();
+                closed.Cancel();
+                return new IOException("Transport closed.");
+            }
+            session.Menu = request => request.IconSha256 is not null ? throw Fail()
+                : Task.FromResult(new RuntimeCompanionMenuPage(request, items.Length, items.Select(p =>
+                    new RuntimeCompanionMenuItem(p, new(p.PackageId + ".main", "Main"), false,
+                        menu ? new('b', 64) : null, menu ? 10 : 0)).ToArray(), default));
+            session.Management = _ => throw Fail();
+            await using var model = new RemoteHostsViewModel(store, layout: layout) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var market = model.PackagesMarket!;
+            market.ShowIcons(model.Catalog);
+            market.ShowIcons(null);
+            market.ShowIcons(model.Catalog);
+            model.ReloadMenuCommand.Execute(null);
+            await WaitForUiAsync();
+
+            // A bad image is a real diagnostic. Closing the channel stops both
+            // artwork loaders, even if a view closes before the shell observer runs.
+            Assert.True(model.Connected);
+            Assert.True(closed.IsCancellationRequested);
+            Assert.Equal(2, requests);
+            Assert.Equal(1, layout.IconFailures);
+        });
+
     private sealed class Layout : ICompanionLayout
     {
         internal readonly Dictionary<Guid, string> Saved = [];
+        internal int IconFailures;
         public string? Read(Guid device) => Saved.GetValueOrDefault(device);
         public void Write(Guid device, string? text)
         {
             if (text is null) Saved.Remove(device);
             else Saved[device] = text;
         }
-        public void IconFailed() => throw new InvalidOperationException();
+        public void IconFailed() => IconFailures++;
     }
 
     private static Session MenuSession(RememberedHost host)
