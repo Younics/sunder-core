@@ -177,8 +177,9 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         var leafPaths = ValidatedInputs.Select(input => Path.Combine(Path.GetDirectoryName(Full(input.ItemSpec))!, "sunder-dev")).ToArray();
         var keys = leafPaths.Select(leaf => GeneratedOutputLock.TargetLeafDiscoveryKey(Path.GetDirectoryName(leaf)!, leaf));
         var authoredPaths = ValidatedInputs.SelectMany(input => new[] { Child(input.GetMetadata("SourceRoot"), Frame(input).OwnedBaseline), Child(input.GetMetadata("SourceRoot"), Frame(input).ContractLock) });
-        BeforeInputLeaseAcquisition?.Invoke();
-        using var leases = GeneratedOutputLock.Acquire(keys, leafPaths.Concat(ValidatedInputs.Select(input => input.ItemSpec)).Concat(authoredPaths).Append(selectionPath), cancellationToken: _cancellation.Token);
+        using var leases = GeneratedOutputLock.Acquire(keys,
+            leafPaths.Concat(ValidatedInputs.Select(input => input.ItemSpec)).Concat(authoredPaths).Append(selectionPath),
+            cancellationToken: _cancellation.Token, waitingForOutput: WaitingForInputLease);
         var manifests = VerifyAll();
         var stage = Path.Combine(Path.GetTempPath(), "sunder-prebuilt-pack-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(stage);
         try
