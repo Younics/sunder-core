@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Sunder.Package.Build.Authoring;
@@ -64,17 +65,92 @@ public sealed class BrowserPresentationBuildTests
         using var arm = Compile("public class Portable {}", Platform.Arm64);
         Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.RequireBrowserAssembly(native, "Example.App", true));
         Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.RequireBrowserAssembly(arm, "Example.App", true));
+    }
 
-        static MemoryStream Compile(string source, Platform platform)
+    [Fact]
+    public void SatelliteMustBelongToTheExactSelectedAppDependency()
+    {
+        var parent = Path.GetFullPath("lib/Editor.dll");
+        var selected = Path.GetFullPath("lib/zh-Hans/Editor.resources.dll");
+        var other = Path.GetFullPath("other/zh-Hans/Editor.resources.dll");
+        var plan = JsonSerializer.SerializeToElement(new
         {
-            var compilation = CSharpCompilation.Create("Example.App", [CSharpSyntaxTree.ParseText(source)],
-                [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, platform: platform));
-            var output = new MemoryStream();
-            var result = compilation.Emit(output);
-            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-            output.Position = 0;
-            return output;
+            appDependencies = new
+            {
+                runtimePaths = new[] { parent, selected },
+                inputs = new[]
+                {
+                    new { path = parent, sha256 = "parent" },
+                    new { path = selected, sha256 = "selected" },
+                    new { path = other, sha256 = "other" },
+                },
+            },
+        });
+        var inputs = AggregateSunderPackageTask.BrowserRuntimeInputs(plan);
+        Assert.DoesNotContain(other, inputs.Keys);
+        Dictionary<string, JsonElement> references = new()
+        {
+            ["Editor"] = JsonSerializer.SerializeToElement(new { path = parent, sha256 = "parent" }),
+        };
+        const string resource = "zh-Hans/Editor.resources.dll";
+        (string, string) Verify(string path, string hash = "selected")
+            => AggregateSunderPackageTask.RequireSatelliteInput(path, hash, references, inputs);
+        Assert.Equal(("Editor", "zh-Hans"), Verify(resource));
+        Assert.Throws<InvalidDataException>(() => Verify(resource, "other"));
+        Assert.Throws<InvalidDataException>(() => Verify("zh-Hans/Editor.dll"));
+        Assert.Throws<InvalidDataException>(() => Verify("../Editor.resources.dll"));
+        Assert.Throws<InvalidDataException>(() => Verify("zh-Hans/extra/Editor.resources.dll"));
+        Assert.Throws<InvalidDataException>(() => Verify("fr/Editor.resources.dll"));
+        Assert.Throws<InvalidDataException>(() => Verify("zh-Hans/Unrelated.resources.dll"));
+        inputs.Add(Path.GetFullPath("lib/zh-hans/Editor.resources.dll"), "selected");
+        Assert.Throws<InvalidDataException>(() => Verify("zh-hans/Editor.resources.dll"));
+        inputs.Remove(selected);
+        Assert.Throws<InvalidDataException>(() => Verify(resource));
+        inputs.Add(selected, "selected");
+        inputs[parent] = "replaced";
+        Assert.Throws<InvalidDataException>(() => Verify(resource));
+    }
+
+    [Fact]
+    public void SatelliteMustEmbedResourcesForItsDeclaredCultureWithoutExecutableCode()
+    {
+        const string name = "Editor.resources";
+        const string source = """[assembly: System.Reflection.AssemblyCulture("zh-Hans")]""";
+        static void Verify(string text, string culture, bool embed = true)
+        {
+            using var stream = Compile(text, Platform.AnyCpu, name, embed);
+            AggregateSunderPackageTask.RequireBrowserAssembly(stream, name, false, culture);
         }
+        Verify(source, "zh-Hans");
+        Assert.Throws<InvalidDataException>(() => Verify(source, "fr"));
+        Assert.Throws<InvalidDataException>(() => Verify(source, "zh-Hans", embed: false));
+        Assert.Throws<InvalidDataException>(() => Verify(source + " public class Code { }", "zh-Hans"));
+    }
+
+    [Fact]
+    public void PublishedSatellitesMustCoverEveryCultureWithoutAmbiguousMatches()
+    {
+        const string zh = "_framework/zh-Hans/Editor.resources.123xyz.wasm";
+        const string fr = "_framework/fr/Editor.resources.wasm";
+        static void Verify(params string[] assets) => AggregateSunderPackageTask.RequirePublishedSatellites(
+            ["zh-Hans/Editor.resources.dll", "fr/Editor.resources.dll"], assets);
+        Verify(zh, fr);
+        Assert.Throws<InvalidDataException>(() => Verify(zh));
+        Assert.Throws<InvalidDataException>(() => Verify(zh, "_framework/Editor.resources.wasm"));
+        Assert.Throws<InvalidDataException>(() => Verify(zh, "_framework/fr/Editor.resources.More.resources.x.wasm"));
+        Assert.Throws<InvalidDataException>(() => Verify(zh, fr, "_framework/fr/Editor.resources.abcdef.wasm"));
+    }
+
+    private static MemoryStream Compile(string source, Platform platform, string name = "Example.App", bool embed = false)
+    {
+        var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source)],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, platform: platform));
+        var output = new MemoryStream();
+        var result = compilation.Emit(output, manifestResources: embed
+            ? [new ResourceDescription("Text.zh-Hans.resources", () => new MemoryStream([1, 2, 3]), true)] : []);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        output.Position = 0;
+        return output;
     }
 }

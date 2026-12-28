@@ -333,6 +333,11 @@ The first selected native RID supplies its compiled App assembly, including the
 generated constructors, compiled XAML and embedded Avalonia resources. This App
 uses portable IL without debug symbols. Keep its dependencies portable: platform
 binaries, P/Invoke, Worker assemblies and loose files under `lib/` are rejected.
+Localized dependencies can include resource-only satellites under
+`lib/<culture>/<dependency>.resources.dll`. Each satellite must come from the
+same selected App runtime assets as its parent and match the recorded hashes,
+assembly version, public key and culture. The frame loads these resources from
+the verified presentation, including when two cultures use the same filename.
 Put icons under `Assets/` and use `assets/` paths in view declarations. Only
 referenced view icons are copied into the presentation.
 

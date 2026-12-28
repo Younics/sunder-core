@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
@@ -41,7 +42,7 @@ public sealed partial class AggregateSunderPackageTask
             icons.Add(icon, file);
         }
 
-        CopyBrowserAssemblies(root, app, plan);
+        var satellites = CopyBrowserAssemblies(root, app, plan);
         foreach (var name in new[] { "Presentation.csproj", "BrowserPublish.targets", "Presentation.cs", "PresentationHost.cs",
                      "PresentationContent.cs", "PresentationTasks.cs", "Presentation.axaml",
                      "SunderThemeResources.cs", "SunderThemeDefinition.cs", "wwwroot/index.html", "wwwroot/presentation.js" })
@@ -72,6 +73,7 @@ public sealed partial class AggregateSunderPackageTask
         if (!files.ContainsKey("index.html") || !files.ContainsKey("presentation.js") || !files.ContainsKey("_framework/dotnet.js")
             || !files.Keys.Any(file => file.StartsWith("_framework/", StringComparison.Ordinal) && file.EndsWith(".wasm", StringComparison.Ordinal)))
             throw BrowserError("Incomplete WebAssembly publish output.");
+        RequirePublishedSatellites(satellites, files.Where(pair => pair.Value.Size > 0).Select(pair => pair.Key));
         foreach (var (name, file) in icons) files.Add(name, file);
         return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
     }
@@ -113,26 +115,43 @@ public sealed partial class AggregateSunderPackageTask
         return target;
     }
 
-    private void CopyBrowserAssemblies(string root, TargetLeaf app, JsonElement plan)
+    private IReadOnlyCollection<string> CopyBrowserAssemblies(string root, TargetLeaf app, JsonElement plan)
     {
         // Use the App's compiled XAML, resources and generated composition. Never
         // copy a whole output directory or resolve references from the Worker.
         var references = plan.GetProperty("appRuntimeReferences").EnumerateArray()
             .ToDictionary(item => item.GetProperty("name").GetString()!, StringComparer.Ordinal);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var assemblies = new Dictionary<string, (Version Version, string Key)>(StringComparer.Ordinal);
+        var satellites = new Dictionary<string, LeafFile>(StringComparer.Ordinal);
         foreach (var (name, file) in app.Files)
         {
             if (!name.StartsWith("lib/", StringComparison.Ordinal)) continue;
             if (name.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)
                 || name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
                 || name.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name[4..].Contains('/'))
+            if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                 throw BrowserError($"Unsupported App dependency '{name}'. Browser inputs must be portable managed assemblies.");
+            if (name[4..].Contains('/'))
+            {
+                satellites.Add(name[4..], file);
+                continue;
+            }
             var identity = Path.GetFileNameWithoutExtension(name);
             if (name != app.Manifest.EntryPoint && (!references.TryGetValue(identity, out var reference)
                 || reference.GetProperty("sha256").GetString() != file.Sha256))
                 throw BrowserError($"App assembly '{name}' does not match the role plan.");
-            Add(identity, file);
+            assemblies.Add(identity, Add(identity, file));
+        }
+        if (satellites.Count != 0)
+        {
+            var inputs = BrowserRuntimeInputs(plan);
+            foreach (var (relative, file) in satellites)
+            {
+                var (parent, culture) = RequireSatelliteInput(relative, file.Sha256, references, inputs);
+                if (!assemblies.TryGetValue(parent, out var expected) || Add(parent + ".resources", file, culture) != expected)
+                    throw BrowserError($"Resource '{relative}' requires its matching App dependency.");
+            }
         }
         // The native shell supplies its shared bridge. The frame needs its own
         // copy of precisely the managed contract used to compile the App role.
@@ -141,17 +160,67 @@ public sealed partial class AggregateSunderPackageTask
         var path = binding.GetProperty("path").GetString()!;
         GeneratedOutputPathSafety.EnsureRegularFile(path, "App bridge reference");
         Add(bridge, new(path, binding.GetProperty("sha256").GetString()!, new FileInfo(path).Length));
+        return satellites.Keys;
 
-        void Add(string name, LeafFile file)
+        (Version Version, string Key) Add(string name, LeafFile file, string? culture = null)
         {
-            var relative = "inputs/" + name + ".dll";
+            var relative = "inputs/" + (culture is null ? "" : culture + "/") + name + ".dll";
             Copy(file, relative, root, paths);
             using var stream = File.OpenRead(Path.Combine(root, relative));
-            RequireBrowserAssembly(stream, name, name == Path.GetFileNameWithoutExtension(app.Manifest.EntryPoint));
+            return RequireBrowserAssembly(stream, name, name == Path.GetFileNameWithoutExtension(app.Manifest.EntryPoint), culture);
         }
     }
 
-    internal static void RequireBrowserAssembly(Stream stream, string name, bool entryPoint)
+    internal static void RequirePublishedSatellites(IReadOnlyCollection<string> satellites, IEnumerable<string> files)
+    {
+        if (satellites.Count == 0) return;
+        // The SDK can insert a fingerprint before .wasm. Require exactly one
+        // output for each culture and assembly, even when names share a prefix.
+        var assets = files.Where(path => path.EndsWith(".wasm", StringComparison.Ordinal)).ToArray();
+        foreach (var satellite in satellites)
+        {
+            var prefix = "_framework/" + satellite[..^"dll".Length];
+            if (assets.Count(path => path.StartsWith(prefix, StringComparison.Ordinal)
+                && (path == prefix + "wasm" || path.Length > prefix.Length + ".wasm".Length
+                    && path[prefix.Length..^".wasm".Length].All(char.IsAsciiLetterOrDigit))) != 1)
+                throw BrowserError($"WebAssembly publish requires one App resource for '{satellite}'.");
+        }
+    }
+
+    // Satellite resources do not appear in the parent's AssemblyRefs. Bind them
+    // to the selected App runtime assets and the exact hashes captured at restore.
+    internal static Dictionary<string, string> BrowserRuntimeInputs(JsonElement plan)
+    {
+        if (!plan.TryGetProperty("appDependencies", out var dependencies) || dependencies.ValueKind != JsonValueKind.Object)
+            throw BrowserError("Satellite resources require an App dependency plan.");
+        var runtime = dependencies.GetProperty("runtimePaths").EnumerateArray()
+            .Select(item => item.GetString()).ToHashSet(StringComparer.Ordinal);
+        return dependencies.GetProperty("inputs").EnumerateArray()
+            .Where(item => runtime.Contains(item.GetProperty("path").GetString()))
+            .ToDictionary(item => item.GetProperty("path").GetString()!, item => item.GetProperty("sha256").GetString()!, StringComparer.Ordinal);
+    }
+
+    internal static (string Parent, string Culture) RequireSatelliteInput(string relative, string sha256,
+        IReadOnlyDictionary<string, JsonElement> references, IReadOnlyDictionary<string, string> inputs)
+    {
+        const string suffix = ".resources.dll";
+        if (relative.Split('/') is not [var culture, var file] || !file.EndsWith(suffix, StringComparison.Ordinal)
+            || culture.Length == 0 || culture.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
+            throw BrowserError($"Unsupported App dependency 'lib/{relative}'.");
+        var parent = file[..^suffix.Length];
+        try
+        {
+            if (CultureInfo.GetCultureInfo(culture).Name == culture && references.TryGetValue(parent, out var reference)
+                && reference.GetProperty("path").GetString() is { } path && Path.GetFileName(path) == parent + ".dll"
+                && inputs.TryGetValue(path, out var digest) && digest == reference.GetProperty("sha256").GetString()
+                && inputs.TryGetValue(Path.Combine(Path.GetDirectoryName(path)!, culture, file), out var selected) && selected == sha256)
+                return (parent, culture);
+        }
+        catch (CultureNotFoundException) { /* Fail closed below. */ }
+        throw BrowserError($"Resource '{relative}' does not match the App dependency plan.");
+    }
+
+    internal static (Version Version, string Key) RequireBrowserAssembly(Stream stream, string name, bool entryPoint, string? culture = null)
     {
         using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
         if (!pe.HasMetadata || pe.PEHeaders.CoffHeader.Machine != Machine.I386
@@ -166,6 +235,13 @@ public sealed partial class AggregateSunderPackageTask
             throw BrowserError($"'{name}' requires unsupported native or Worker behavior.");
         if (entryPoint && pe.ReadDebugDirectory().Any(entry => entry.Type is DebugDirectoryEntryType.CodeView or DebugDirectoryEntryType.EmbeddedPortablePdb))
             throw BrowserError("The generated Browser App must be built without debug symbols.");
+        var assembly = metadata.GetAssemblyDefinition();
+        if (metadata.GetString(assembly.Culture) != (culture ?? string.Empty)
+            || culture is not null && (metadata.MethodDefinitions.Count != 0 || metadata.TypeDefinitions.Count != 1
+                || metadata.AssemblyFiles.Count != 0 || metadata.ExportedTypes.Count != 0 || metadata.ManifestResources.Count == 0
+                || metadata.ManifestResources.Any(handle => !metadata.GetManifestResource(handle).Implementation.IsNil)))
+            throw BrowserError($"'{name}' has an unexpected culture or is not a resource-only satellite.");
+        return (assembly.Version, Convert.ToHexStringLower(metadata.GetBlobBytes(assembly.PublicKey)));
     }
 
     private void PublishWebAssembly(string root, Version avalonia)

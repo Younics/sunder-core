@@ -28,7 +28,8 @@ async function start(event) {
             throw new Error("Invalid presentation request.");
         const { dotnet } = await import("./_framework/dotnet.js");
         if (closed) return;
-        const runtime = await dotnet.withApplicationArguments(viewId, theme).create();
+        const runtime = await dotnet.withApplicationArguments(viewId, theme)
+            .withConfig({ loadAllSatelliteResources: true }).create();
         if (closed) return;
         const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
         close = exports.Sunder.Presentation.PresentationApp.Close;

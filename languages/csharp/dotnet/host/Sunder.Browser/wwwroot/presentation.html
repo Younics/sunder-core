@@ -87,8 +87,19 @@
           if (retired) return;
           globalThis.sunderPresentationStatus = status;
           const runtime = await dotnet.withApplicationArguments(viewId, theme)
-              .withResourceLoader((kind, name) => {
-                  const key = "_framework/" + name;
+              .withConfig({ loadAllSatelliteResources: true })
+              .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
+                  let key = "_framework/" + name;
+                  // Satellite filenames can repeat across cultures. Read only
+                  // the exact culture path from this frame's verified files.
+                  if (behavior === "resource") {
+                      const url = new URL(defaultUri);
+                      const [, root, culture, file, ...extra] = url.pathname.split("/");
+                      if (url.origin !== "https://assets.invalid" || root !== "_framework" ||
+                          !culture || !/^[A-Za-z0-9-]+$/.test(culture) || file !== name ||
+                          extra.length || url.search || url.hash) throw new Error();
+                      key = "_framework/" + culture + "/" + file;
+                  }
                   if (name.endsWith(".js")) return moduleUrl(key);
                   return Promise.resolve(new Response(resource(key), {headers:{
                       "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
