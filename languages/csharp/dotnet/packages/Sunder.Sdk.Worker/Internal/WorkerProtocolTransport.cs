@@ -44,7 +44,7 @@ internal sealed class WorkerProtocolOutput
         _stopping = stopping;
     }
 
-    public ValueTask WriteAsync(byte[] body)
+    public ValueTask WriteAsync(byte[] body, Action? onPublishing = null)
     {
         if (body.Length == 0 || body.Length > _limits.MaximumFrameBytes)
         {
@@ -62,10 +62,10 @@ internal sealed class WorkerProtocolOutput
             _queuedWrites++;
             _queuedBytes += body.Length;
         }
-        return WriteReservedAsync(body);
+        return WriteReservedAsync(body, onPublishing);
     }
 
-    private async ValueTask WriteReservedAsync(byte[] body)
+    private async ValueTask WriteReservedAsync(byte[] body, Action? onPublishing)
     {
         var dequeued = false;
         try
@@ -77,6 +77,9 @@ internal sealed class WorkerProtocolOutput
             {
                 var header = Encoding.ASCII.GetBytes(
                     $"Content-Length: {body.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
+                // Only the current writer can expose a frame. A queued write
+                // or a failed queue reservation cannot release inbound capacity.
+                onPublishing?.Invoke();
                 await _stream.WriteAsync(header, _stopping).ConfigureAwait(false);
                 await _stream.WriteAsync(body, _stopping).ConfigureAwait(false);
                 await _stream.FlushAsync(_stopping).ConfigureAwait(false);
