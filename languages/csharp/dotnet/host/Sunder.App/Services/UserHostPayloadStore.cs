@@ -270,6 +270,10 @@ internal sealed class UserHostPayloadStore
         {
             return Path.GetFullPath(configured);
         }
+        if (HostServiceScope.Current is { } scope)
+        {
+            return Path.Combine(scope.Root, "payloads");
+        }
 
         var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(localApplicationData))

@@ -57,6 +57,13 @@ internal static class RuntimeHostStartInfoFactory
             {
                 startInfo.Environment.Remove("SUNDER_HOST_RUNTIME_PATH");
             }
+            // The service starts in the payload directory. Resolve development
+            // roots in the same working directory as the launcher's identity.
+            foreach (var variable in new[] { "SUNDER_HOST_STATE_ROOT", "SUNDER_RUNTIME_STATE_ROOT" })
+            {
+                if (startInfo.Environment.TryGetValue(variable, out var root) && !string.IsNullOrWhiteSpace(root))
+                    startInfo.Environment[variable] = Path.GetFullPath(root);
+            }
         }
         startInfo.Environment["SUNDER_RUNTIME_CONNECTION_FILE"] = connectionInfoPath;
         if (managedSupervisor && !string.IsNullOrWhiteSpace(runtimeResourcePolicyFilePath))

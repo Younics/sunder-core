@@ -1,19 +1,46 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Sunder.App.Services;
 
+// A second state directory can be active in the same login session. The
+// service manager must never reconcile its launcher against the user's Host.
+internal sealed class HostServiceScope
+{
+    private HostServiceScope(string root)
+    {
+        Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        Id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Root)))[..32];
+    }
+
+    public string Root { get; }
+    public string Id { get; }
+    public string LaunchLabel => $"dev.sunder.host.{Id}";
+    public string LaunchAgentPath => Path.Combine(Root, "launchd", $"{LaunchLabel}.plist");
+    public string DetachedName => $"sunder-host-{Id}";
+    public string Unit => $"{DetachedName}.service";
+    public string MarkerPath => Path.Combine(Root, "launcher", "detached.json");
+
+    internal static HostServiceScope? Current => FromOverride(Environment.GetEnvironmentVariable("SUNDER_HOST_STATE_ROOT"));
+    internal static HostServiceScope? FromOverride(string? root)
+        => string.IsNullOrWhiteSpace(root) ? null : new HostServiceScope(root);
+}
+
 internal static class RuntimePersistentLauncher
 {
-    public static IHostServiceManager Create()
+    public static IHostServiceManager Create() => Create(HostServiceScope.Current);
+
+    internal static IHostServiceManager Create(HostServiceScope? scope)
     {
         if (OperatingSystem.IsMacOS())
         {
-            return new MacOsSessionRuntimeLauncher();
+            return new MacOsSessionRuntimeLauncher(launchAgentPath: scope?.LaunchAgentPath, label: scope?.LaunchLabel);
         }
         if (OperatingSystem.IsLinux())
         {
-            return new LinuxSystemdRuntimeLauncher();
+            return new LinuxSystemdRuntimeLauncher(scope: scope);
         }
         if (OperatingSystem.IsWindows())
         {
