@@ -292,6 +292,9 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 id, version, package.SourceContentIdentity);
             var request = new RuntimeBrowserPageRequest(key, null, 0);
             var menu = new RuntimeCompanionMenuRequest(key.RuntimeInstanceId, key.SessionGeneration, 0);
+            var attempted = new RuntimeCompanionManagementCall(Guid.NewGuid(), true, new(key.RuntimeInstanceId, "installed"));
+            Assert.Equal(HttpStatusCode.Forbidden, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ManageCompanionAsync(attempted, CancellationToken.None, () => new(server.BaseUri, RuntimeHttpServer.Token)))).StatusCode);
             using var privateMenu = await http.PostAsJsonAsync("api/v1/packages/companion/menu", menu);
             Assert.Equal(HttpStatusCode.Unauthorized, privateMenu.StatusCode);
             var menuPage = await client.ReadCompanionMenuAsync(menu);

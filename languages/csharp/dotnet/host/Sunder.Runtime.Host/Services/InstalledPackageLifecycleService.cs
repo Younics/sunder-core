@@ -458,12 +458,13 @@ internal sealed partial class InstalledPackageLifecycleService
         }
     }
 
-    public async Task<PackageOperationResult> SetEnabledAsync(string packageId, bool enabled, CancellationToken cancellationToken = default)
+    public async Task<PackageOperationResult> SetEnabledAsync(string packageId, bool enabled, CancellationToken cancellationToken = default,
+        string? reviewedCatalog = null)
     {
         if (enabled && _runtimeActivationUpdates is not null) await _runtimeActivationUpdates.BeforeActivationAsync(cancellationToken);
         return await ExecutePreparedMutationsAsync(
             [new PackageStoreMutation(enabled ? PackageStoreMutationKind.Enable : PackageStoreMutationKind.Disable, packageId)],
-            cancellationToken);
+            cancellationToken, reviewedCatalog);
     }
 
     public Task<PackageOperationResult> UninstallAsync(
@@ -1283,13 +1284,16 @@ internal sealed partial class InstalledPackageLifecycleService
 
     internal async Task<PackageOperationResult> ExecutePreparedMutationsAsync(
         IReadOnlyList<PackageStoreMutation> mutations,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? reviewedCatalog = null)
     {
         ArgumentNullException.ThrowIfNull(mutations);
         string retirementStageId;
         await using (var operation = await _gate.EnterAsync(cancellationToken))
         {
             var operationToken = operation.CancellationToken;
+            if (reviewedCatalog is not null && PackageStorePolicy.ReviewFingerprint(
+                    await _installedPackages.ListAsync(operationToken)) != reviewedCatalog)
+                throw new RuntimeStaleGenerationException("The reviewed package catalog changed.");
             var baseSessionGeneration = _sessions.Generation;
             var currentPackages = _sessions.State.GetActivePackages();
             var sources = _sessions.Sources.Snapshot();

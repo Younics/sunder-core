@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="using:Sunder.App.ViewModels" x:Class="Sunder.App.Views.CompanionHome" x:DataType="vm:RemoteHostsViewModel"
+             xmlns:vm="using:Sunder.App.ViewModels" xmlns:views="using:Sunder.App.Views"
+             x:Class="Sunder.App.Views.CompanionHome" x:DataType="vm:RemoteHostsViewModel"
              Background="{DynamicResource Sunder.Brush.Surface.Raised}">
   <UserControl.Styles>
     <Style Selector="Border.rows">
@@ -26,7 +27,16 @@
     </Style>
   </UserControl.Styles>
   <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Margin="16,18" Spacing="14">
+    <StackPanel Margin="16,18" Spacing="14" MaxWidth="840">
+      <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8" IsVisible="{Binding !CompactConnected}">
+        <Button Classes="compact" HorizontalContentAlignment="Center" Content="Views" Command="{Binding ShowViewsCommand}" />
+        <Button Grid.Column="1" Classes="compact" Classes.active="{Binding OnPackages}" HorizontalContentAlignment="Center"
+                Content="Packages" Command="{Binding ShowPackagesCommand}" />
+        <Button Grid.Column="2" Classes="compact" Classes.active="{Binding OnStacks}" HorizontalContentAlignment="Center"
+                Content="Stacks" Command="{Binding NavigateCommand}" CommandParameter="stacks" />
+        <Button Grid.Column="3" Classes="compact" Classes.active="{Binding OnSettings}" HorizontalContentAlignment="Center"
+                Content="Settings" Command="{Binding NavigateCommand}" CommandParameter="settings" />
+      </Grid>
       <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
         <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
         <TextBlock Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
@@ -35,7 +45,9 @@
                  IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <TextBlock Text="{Binding Catalog.Activity}" TextWrapping="Wrap"
                  IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-      <StackPanel IsVisible="{Binding OnPackages}" Spacing="12">
+      <views:CompanionMarket DataContext="{Binding Market}" IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <StackPanel IsVisible="{Binding OnPackages}">
+      <StackPanel IsVisible="{Binding PackagesMarket.Active}" Spacing="12">
         <TextBlock Text="{Binding Catalog.Range}" IsVisible="{Binding !Catalog.Rows.Count}" />
         <Border Classes="rows">
           <ItemsControl ItemsSource="{Binding Catalog.Rows}">
@@ -43,12 +55,18 @@
               <DataTemplate x:DataType="vm:RemoteHostsViewModel+PackageRow">
                 <Button Classes="compact entry" CommandParameter="{Binding}" IsEnabled="{Binding CanOpen}"
                         Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).InspectPackageCommand}">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Grid Width="36" Height="36" Margin="0,0,12,0">
+                      <Border Classes="glyph" IsVisible="{Binding Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Artwork.Image}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="4">
                       <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
                       <TextBlock Classes="secondary" FontSize="13" Text="{Binding Summary}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Path Grid.Column="1" Classes="line arrow" IsVisible="{Binding CanOpen}" />
+                    <Path Grid.Column="2" Classes="line arrow" IsVisible="{Binding CanOpen}" />
                   </Grid>
                 </Button>
               </DataTemplate>
@@ -63,7 +81,9 @@
                   Command="{Binding NextPageCommand}" CommandParameter="{Binding Catalog}" />
         </Grid>
       </StackPanel>
-      <StackPanel Spacing="10" IsVisible="{Binding OnStacks}">
+      </StackPanel>
+      <StackPanel IsVisible="{Binding OnStacks}">
+      <StackPanel Spacing="10" IsVisible="{Binding StacksMarket.Active}">
         <TextBlock Classes="section-label" Text="STACK CONTRIBUTORS" />
         <TextBlock Text="No packages on this Host contribute to Stacks." TextWrapping="Wrap" IsVisible="{Binding !StackPackages.Count}" />
         <Border Classes="rows">
@@ -83,8 +103,9 @@
         </Border>
         <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Stacks on the Host to import or export a Stack." />
       </StackPanel>
+      </StackPanel>
       <StackPanel Spacing="14" IsVisible="{Binding OnSettings}">
-        <Border Classes="rows">
+        <Border Classes="rows" IsVisible="{Binding CompactConnected}">
           <StackPanel>
             <Button Classes="compact entry" Command="{Binding EditPinsCommand}">
               <Grid ColumnDefinitions="*,Auto">
@@ -101,6 +122,7 @@
           </StackPanel>
         </Border>
         <TextBlock Classes="section-label" Text="PACKAGE SETTINGS" IsVisible="{Binding !!PackageSettings.Count}" />
+        <TextBlock Text="No package settings available." TextWrapping="Wrap" IsVisible="{Binding !PackageSettings.Count}" />
         <Border Classes="rows" IsVisible="{Binding !!PackageSettings.Count}">
           <ItemsControl ItemsSource="{Binding PackageSettings}">
             <ItemsControl.ItemTemplate>

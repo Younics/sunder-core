@@ -26,7 +26,8 @@ type public sealed class Sunder.Host.Contracts.HostCompanionClaim : System.IEqua
   method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionClaim? left, Sunder.Host.Contracts.HostCompanionClaim? right)
   method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionClaim? left, Sunder.Host.Contracts.HostCompanionClaim? right)
 type public sealed class Sunder.Host.Contracts.HostCompanionCommand : System.IEquatable<Sunder.Host.Contracts.HostCompanionCommand>
-  method public .ctor(System.Guid HostId, System.Guid ExpectedOwnerRevision, System.String Action, Sunder.Host.Contracts.HostCompanionClaim? Approval = null, System.Guid? DeviceId = null, System.Guid? RecoveryChallengeId = null)
+  method public .ctor(System.Guid HostId, System.Guid ExpectedOwnerRevision, System.String Action, Sunder.Host.Contracts.HostCompanionClaim? Approval = null, System.Guid? DeviceId = null, System.Guid? RecoveryChallengeId = null, System.Boolean ManagePackages = false)
+  property System.Boolean ManagePackages { public get; public init; }
   property Sunder.Host.Contracts.HostCompanionClaim? Approval { public get; public init; }
   property System.Guid ExpectedOwnerRevision { public get; public init; }
   property System.Guid HostId { public get; public init; }
@@ -34,7 +35,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionCommand : System.IEq
   property System.Guid? RecoveryChallengeId { public get; public init; }
   property System.String Action { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionCommand <Clone>$()
-  method public System.Void Deconstruct(out System.Guid HostId, out System.Guid ExpectedOwnerRevision, out System.String Action, out Sunder.Host.Contracts.HostCompanionClaim? Approval, out System.Guid? DeviceId, out System.Guid? RecoveryChallengeId)
+  method public System.Void Deconstruct(out System.Guid HostId, out System.Guid ExpectedOwnerRevision, out System.String Action, out Sunder.Host.Contracts.HostCompanionClaim? Approval, out System.Guid? DeviceId, out System.Guid? RecoveryChallengeId, out System.Boolean ManagePackages)
   method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionCommand? other)
   method public override System.Boolean Equals(System.Object? obj)
   method public override System.Int32 GetHashCode()
@@ -42,13 +43,14 @@ type public sealed class Sunder.Host.Contracts.HostCompanionCommand : System.IEq
   method public static System.Boolean op_Equality(Sunder.Host.Contracts.HostCompanionCommand? left, Sunder.Host.Contracts.HostCompanionCommand? right)
   method public static System.Boolean op_Inequality(Sunder.Host.Contracts.HostCompanionCommand? left, Sunder.Host.Contracts.HostCompanionCommand? right)
 type public sealed class Sunder.Host.Contracts.HostCompanionDevice : System.IEquatable<Sunder.Host.Contracts.HostCompanionDevice>
-  method public .ctor(System.Guid DeviceId, System.String Name, System.String Fingerprint, System.DateTimeOffset PairedAt)
+  method public .ctor(System.Guid DeviceId, System.String Name, System.String Fingerprint, System.DateTimeOffset PairedAt, System.Boolean ManagePackages = false)
+  property System.Boolean ManagePackages { public get; public init; }
   property System.DateTimeOffset PairedAt { public get; public init; }
   property System.Guid DeviceId { public get; public init; }
   property System.String Fingerprint { public get; public init; }
   property System.String Name { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionDevice <Clone>$()
-  method public System.Void Deconstruct(out System.Guid DeviceId, out System.String Name, out System.String Fingerprint, out System.DateTimeOffset PairedAt)
+  method public System.Void Deconstruct(out System.Guid DeviceId, out System.String Name, out System.String Fingerprint, out System.DateTimeOffset PairedAt, out System.Boolean ManagePackages)
   method public final virtual System.Boolean Equals(Sunder.Host.Contracts.HostCompanionDevice? other)
   method public override System.Boolean Equals(System.Object? obj)
   method public override System.Int32 GetHashCode()

@@ -40,6 +40,11 @@ internal static class RuntimeHostStartInfoFactory
         if (managedSupervisor)
         {
             SanitizeManagedSupervisorEnvironment(startInfo.Environment);
+            try
+            {
+                startInfo.Environment[Sunder.Package.Hosting.RegistryBrowse.OriginVariable] = RegistryUrlHelper.DefaultRegistryUrl.AbsoluteUri;
+            }
+            catch (TypeInitializationException) { /* A missing marketplace must not prevent offline startup. */ }
             // Launchers persist explicit settings. Never forward an arbitrary
             // string (e.g. a pasted invitation); local use must still work.
             try

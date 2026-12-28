@@ -278,6 +278,12 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             var packages = await connection.ReadPackagesAsync(initial.RuntimeInstanceId, 0, token);
             if (_selection != attempt) return;
             Selected = new(connection.Host);
+            void Scroll(bool stacks)
+            {
+                if (_selection == attempt && ShowHome && (stacks ? OnStacks : OnPackages)) HomeScrollRequested?.Invoke();
+            }
+            PackagesMarket = new(connection, initial.RuntimeInstanceId, false, token, () => Scroll(false), layout);
+            StacksMarket = new(connection, initial.RuntimeInstanceId, true, token, () => Scroll(true));
             Apply(attempt, initial);
             ApplyPackages(attempt, packages, 0);
             Connecting = false;
@@ -315,7 +321,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     internal async Task FocusAsync(ViewRow view)
     {
         if (_selection is not { Current: { } current, Connection: { } connection } attempt
-            || ShowingPackages || Editing || !Views.Contains(view) || view.Primary) return;
+            || ShowHome || Editing || !Views.Contains(view) || view.Primary) return;
         await CommitNavigationAsync(attempt, connection, current, current.Navigation with { PrimaryViewId = view.Name });
     }
 
@@ -422,7 +428,12 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private async Task LeaveAsync(string message)
     {
         var previous = _selection;
+        if (PackagesMarket?.Applying == true)
+            message = "A package change may have been applied. Check Installed when you reconnect.";
         _selection = null;
+        var cancelling = previous?.Stop.CancelAsync();
+        PackagesMarket?.ShowIcons(null);
+        PackagesMarket = StacksMarket = null;
         Busy = true;
         ResetCompact(previous);
         await CloseViewAsync();
@@ -441,7 +452,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         {
             try
             {
-                await previous.Stop.CancelAsync();
+                await cancelling!;
                 if (previous.Connection is { } connection) await connection.DisposeAsync();
             }
             catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))

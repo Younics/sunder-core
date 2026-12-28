@@ -41,6 +41,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
 
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _confirmed;
+    [ObservableProperty] private bool _managePackages;
     [ObservableProperty] private string _notice = "";
     [ObservableProperty] private string _countdown = "";
     [ObservableProperty] private Bitmap? _code;
@@ -88,7 +89,8 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     {
         public string Name => Device.Name;
         public string Key => Fingerprint(Device.Fingerprint);
-        public string Paired => $"Paired {Device.PairedAt.ToLocalTime():g}";
+        public string Paired => $"Paired {Device.PairedAt.ToLocalTime():g}" +
+            (Device.ManagePackages ? " · Can manage packages" : " · Package management off");
     }
 
     private static string Fingerprint(string? key) => RemoteHostsViewModel.Fingerprint(key);
@@ -149,7 +151,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         if (!Allowed(action)) return;
         var command = new HostCompanionCommand(status.HostId, status.OwnerRevision, action,
             action == Approve ? status.Pending : null, action == Revoke ? Removing?.Device.DeviceId : null,
-            action == Recover ? _recovery?.ChallengeId : null);
+            action == Recover ? _recovery?.ChallengeId : null, ManagePackages: action == Approve && ManagePackages);
         // An older status read can still be in transit. Never let it replace
         // this decision, even when the command's final reply is lost.
         _generation++;
@@ -254,6 +256,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         if (_status?.Pending != status.Pending || _status?.InvitationExpiresAt != status.InvitationExpiresAt)
         {
             Confirmed = false;
+            ManagePackages = false;
             Notice = "";
         }
         _status = status;

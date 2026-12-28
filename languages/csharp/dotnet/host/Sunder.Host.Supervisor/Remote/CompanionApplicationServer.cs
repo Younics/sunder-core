@@ -21,6 +21,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     private RuntimeClientTransport? _transport;
     private readonly Guid _connectionId = Guid.NewGuid();
     private bool _usedServices;
+    private bool _usedManagement;
 
     private sealed class Call(CancellationToken token) : IDisposable
     {
@@ -82,14 +83,16 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 foreach (var call in calls.Values) call.Dispose();
                 _transport?.Dispose();
                 _writer.Dispose();
-                if (_usedServices) await RetireServicesAsync().ConfigureAwait(false);
+                await Task.WhenAll(
+                    _usedManagement ? RetireServicesAsync(true) : Task.CompletedTask,
+                    _usedServices ? RetireServicesAsync(false) : Task.CompletedTask).ConfigureAwait(false);
             }
         }
     }
 
     // The normal dispatch guard quite deliberately rejects calls after
     // revocation. Teardown may only retire this channel on its original worker.
-    private async Task RetireServicesAsync()
+    private async Task RetireServicesAsync(bool management)
     {
         if (workers.GetWorkerConnection() is not { } worker || worker.WorkerEpoch != _epoch) return;
         try
@@ -97,8 +100,12 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             using var client = new RuntimeManagementClient(() => worker.ConnectionInfo,
                 (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(worker.Endpoint));
-            await client.ExchangeBrowserServiceAsync(new(_connectionId, new(Guid.Empty, "retire", 0, default)),
-                deadline.Token, () => worker.ConnectionInfo).ConfigureAwait(false);
+            if (management)
+                await client.ManageCompanionAsync(new(_connectionId, false, null),
+                    deadline.Token, () => worker.ConnectionInfo).ConfigureAwait(false);
+            else
+                await client.ExchangeBrowserServiceAsync(new(_connectionId, new(Guid.Empty, "retire", 0, default)),
+                    deadline.Token, () => worker.ConnectionInfo).ConfigureAwait(false);
         }
         catch (Exception error) when (error is RuntimeClientException or RuntimeProtocolException or OperationCanceledException
             or IOException or HttpRequestException or InvalidDataException or ObjectDisposedException or TimeoutException)
@@ -136,6 +143,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     {
         RuntimeShellNavigationUpdate? update = null;
         RuntimeCompanionMenuRequest? menu = null;
+        RuntimeCompanionManagementRequest? management = null;
         RuntimeBrowserPageRequest? browserPage = null;
         RuntimeBrowserChunkRequest? browserChunk = null;
         RuntimeBrowserServiceFrame? service = null;
@@ -148,6 +156,12 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     if (update is null || update.RuntimeInstanceId == Guid.Empty || update.MutationId == Guid.Empty
                         || update.ExpectedRevision < 0 || update.Navigation is null)
                         return new(Invalid, request.Id, []);
+                    break;
+                case Manage:
+                    management = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeCompanionManagementRequest);
+                    if (!CompanionManagementRules.Valid(management)) return new(Invalid, request.Id, []);
+                    if (!session.Device.ManagePackages && !CompanionManagementRules.Browse(management!.Operation))
+                        return new(Unsupported, request.Id, []);
                     break;
                 case ReadMenu:
                     menu = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeCompanionMenuRequest);
@@ -187,6 +201,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 BrowserService => RuntimeProtocolFeatures.CompanionServicesV1,
                 ReadPackages or WaitPackages => RuntimeProtocolFeatures.CompanionPackagesV1,
                 ReadMenu => RuntimeProtocolFeatures.CompanionMenuV1,
+                Manage => RuntimeProtocolFeatures.CompanionManagementV1,
                 _ => RuntimeProtocolFeatures.ShellNavigationV1,
             };
             if (!handshake.SupportedFeatures.Contains(feature, StringComparer.Ordinal))
@@ -194,7 +209,17 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             var instance = handshake.RuntimeInstanceId;
             using var client = new RuntimeManagementClient(_transport);
             byte[] body;
-            if (service is not null)
+            if (management is not null)
+            {
+                if (management.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                if (!CompanionManagementRules.Browse(management.Operation)) _usedManagement = true;
+                var result = await client.ManageCompanionAsync(new(_connectionId, session.Device.ManagePackages, management),
+                    token, RequireWorker).ConfigureAwait(false);
+                if (result.ManagePackages != session.Device.ManagePackages || !CompanionManagementRules.Matches(management, result))
+                    return new(Unavailable, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeCompanionManagementResult);
+            }
+            else if (service is not null)
             {
                 if (service.Presentation is { } page && page.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
                 _usedServices = true;

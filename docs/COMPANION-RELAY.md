@@ -8,7 +8,8 @@ access off to use Desktop locally, including offline.
 
 This preview supports pairing, shared navigation, the installed package
 catalog and isolated Browser presentations on both companions. Compatible
-views can call package services on the Host. Package management remains local.
+views can call package services on the Host. The owner can also approve
+package management separately for each device.
 
 ## Try the complete connection locally
 
@@ -108,7 +109,8 @@ loading the application. A link cannot change the configured destination.
    privately share the link. Each invitation works once for up to two minutes.
 3. On the companion, name the Host and device. Compare both full fingerprints
    on the two screens before approving locally. Approval grants owner-level
-   access to application data. Keep OS and service management local.
+   access to application data. Leave package management unchecked unless you
+   trust this device to install and run code on the Host.
 4. Reconnect through **Remote Hosts…** or the Browser chooser. **Forget** removes
    a saved profile on one device. **Revoke** on the Host disconnects all
    sessions for that enrollment. **Turn off remote access** closes every
@@ -137,6 +139,26 @@ Select the connected device in the footer to check other pairings, switch
 Hosts, disconnect or **Add device**. Reachability checks authenticate the
 saved device without opening any of its packages. Pairing and reconnecting
 work without a Registry account.
+
+## Manage packages
+
+**Packages** shows enabled packages, the installed catalog and the Host's
+Marketplace. **Stacks** lists contributors and lets you browse the catalog
+and inspect requirements. Browsing uses the Registry configured on the Host.
+The companion cannot choose a Registry origin or supply a download URL.
+
+Package management is off for existing pairings and by default for new ones.
+To change the grant, revoke the device and pair it again. This permission
+controls installation and package lifecycle changes. Paired devices can still
+use package views, including their supported settings.
+
+With approval you can install a compatible release, follow a tag or pin
+a version, adopt a source, enable, disable, update or remove packages.
+Check the version, dependencies, permissions and impact on other packages
+before confirming. The Host keeps the plan, checks it again and accepts
+each confirmation once on the original connection. If the connection
+drops during a change, reconnect and check **Installed** before trying again.
+Runtime and remote access administration stay on the local Desktop.
 
 ## Open a package
 

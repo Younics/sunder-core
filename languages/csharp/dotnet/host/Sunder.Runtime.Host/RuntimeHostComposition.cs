@@ -172,6 +172,13 @@ internal static class RuntimeHostComposition
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Sunder-Runtime/1.0");
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<RegistryHttpClient>();
+        services.AddHttpClient("companion-marketplace").ConfigurePrimaryHttpMessageHandler(
+            () => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddSingleton(_ => new CompanionMarketplaceOrigin(
+            Environment.GetEnvironmentVariable(Sunder.Package.Hosting.RegistryBrowse.OriginVariable)));
+        services.AddSingleton<CompanionMarketplace>();
+        services.AddSingleton<CompanionPackageChanges>();
+        services.AddSingleton<CompanionManagement>();
         services.AddSingleton<RegistryCredentialStore>();
         services.AddSingleton<RegistryAuthCoordinator>();
         services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<RegistryAuthCoordinator>());

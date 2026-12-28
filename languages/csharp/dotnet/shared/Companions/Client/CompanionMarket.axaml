@@ -1,0 +1,112 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" x:DataType="vm:CompanionMarketViewModel"
+             x:Class="Sunder.App.Views.CompanionMarket">
+  <UserControl.Styles>
+    <Style Selector="Button.compact.tab">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Padding" Value="6,0" />
+    </Style>
+    <Style Selector="Button.compact.entry:disabled">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="Cursor" Value="Arrow" />
+    </Style>
+    <Style Selector="TextBlock.remove">
+      <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Danger}" />
+    </Style>
+  </UserControl.Styles>
+  <StackPanel Spacing="12">
+    <StackPanel Spacing="12" IsEnabled="{Binding !Busy}" IsVisible="{Binding Decision, Converter={x:Static ObjectConverters.IsNull}}">
+      <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" CornerRadius="10" Padding="3">
+        <Grid ColumnDefinitions="*,Auto,*">
+          <Button Classes="compact tab" Classes.active="{Binding Active}" Content="{Binding ActiveLabel}"
+                  Command="{Binding SwitchCommand}" CommandParameter="active" />
+          <Button Grid.Column="1" Classes="compact tab" Classes.active="{Binding Installed}" Content="Installed"
+                  IsVisible="{Binding Packages}" Command="{Binding SwitchCommand}" CommandParameter="installed" />
+          <Button Grid.Column="2" Classes="compact tab" Classes.active="{Binding Marketplace}" Content="Marketplace"
+                  Command="{Binding SwitchCommand}" CommandParameter="marketplace" />
+        </Grid>
+      </Border>
+      <StackPanel Spacing="10" IsVisible="{Binding !Active}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding !Details}">
+          <TextBox Text="{Binding Query, Mode=TwoWay}" AutomationProperties.Name="Search" PlaceholderText="Search"
+                   MaxLength="128" KeyDown="SearchKeyDown" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="compact gold" Content="Search" Command="{Binding SearchCommand}" Padding="6,0" />
+        </Grid>
+        <StackPanel IsVisible="{Binding !Details}">
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4" IsVisible="{Binding Marketplace}">
+            <Button Classes="compact tab" Classes.active="{Binding Downloads}" Content="Downloads"
+                    Command="{Binding OrderByCommand}" CommandParameter="downloads" />
+            <Button Grid.Column="1" Classes="compact tab" Classes.active="{Binding Recent}" Content="Updated"
+                    Command="{Binding OrderByCommand}" CommandParameter="updated" />
+            <Button Grid.Column="2" Classes="compact tab" Classes.active="{Binding Stars}" Content="Stars"
+                    Command="{Binding OrderByCommand}" CommandParameter="stars" />
+          </Grid>
+        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <Button Classes="compact gold" Content="‹ Back to results" Command="{Binding BackToListCommand}" IsVisible="{Binding Details}" />
+          <Button Classes="compact gold" Content="Update all" Command="{Binding UpdateAllCommand}" IsVisible="{Binding CanUpdate}" />
+          <Button Grid.Column="1" Classes="compact square" Command="{Binding RefreshCommand}" AutomationProperties.Name="Refresh">
+            <Path Classes="line" Data="M20 10A8 8 0 1 0 19 16M20 4V10H14" />
+          </Button>
+        </Grid>
+        <TextBlock Classes="section-title" Text="{Binding Page.Title}" TextWrapping="Wrap" IsVisible="{Binding Details}" />
+        <TextBlock Classes="detail-intro" Text="{Binding Page.Description}" TextWrapping="Wrap"
+                   IsVisible="{Binding Page.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding ReadOnly}"
+                   Text="View only. To manage packages, pair this device again and approve package management on the Host." />
+        <TextBlock TextWrapping="Wrap" Text="No results." IsVisible="{Binding Empty}" />
+        <Border Classes="rows" IsVisible="{Binding !!Rows.Count}">
+          <ItemsControl ItemsSource="{Binding Rows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:CompanionMarketViewModel+Row">
+                <StackPanel>
+                <Button Classes="compact entry" CommandParameter="{Binding}" IsEnabled="{Binding CanChoose}"
+                        Command="{Binding $parent[UserControl].((vm:CompanionMarketViewModel)DataContext).ChooseCommand}">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Grid Width="36" Height="36" Margin="0,0,12,0"
+                          IsVisible="{Binding Artwork, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <Border Classes="glyph" IsVisible="{Binding Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Artwork.Image}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <TextBlock Text="{Binding Name}" Classes.remove="{Binding Destructive}" TextWrapping="Wrap" />
+                      <TextBlock Classes="secondary" Text="{Binding Id}" TextWrapping="Wrap"
+                                 IsVisible="{Binding Id, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                      <TextBlock Classes="secondary" FontSize="13" Text="{Binding Description}" TextWrapping="Wrap"
+                                 IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                    <Path Grid.Column="2" Classes="line arrow" IsVisible="{Binding CanChoose}" />
+                  </Grid>
+                </Button>
+                <Button Classes="compact gold" IsVisible="{Binding CanPin}" Content="Pin this version instead"
+                        CommandParameter="{Binding}" Command="{Binding $parent[UserControl].((vm:CompanionMarketViewModel)DataContext).PinCommand}" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+        <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding Paginated}">
+          <Button Classes="compact gold" Content="Previous" Command="{Binding MoveCommand}" CommandParameter="previous" IsEnabled="{Binding HasPrevious}" />
+          <TextBlock Grid.Column="1" Classes="secondary" VerticalAlignment="Center" HorizontalAlignment="Center" Text="{Binding PageNumber}" />
+          <Button Grid.Column="2" Classes="compact gold" Content="Next" Command="{Binding MoveCommand}" CommandParameter="next" IsEnabled="{Binding HasNext}" />
+        </Grid>
+      </StackPanel>
+    </StackPanel>
+    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+               IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <StackPanel Spacing="14" IsVisible="{Binding Decision, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="section-title" TextWrapping="Wrap" Text="{Binding Decision.Title}" />
+      <Border Classes="rows" Padding="14">
+        <TextBlock TextWrapping="Wrap" Text="{Binding Decision.Description}" />
+      </Border>
+      <WrapPanel ItemSpacing="12" LineSpacing="8" IsVisible="{Binding HasReview}" IsEnabled="{Binding !Busy}">
+        <Button Classes="secondary-action" Content="Cancel" Command="{Binding DiscardCommand}" CommandParameter="{Binding Decision}" />
+        <Button Classes="primary-action" Content="Confirm changes" Command="{Binding ConfirmCommand}" CommandParameter="{Binding Decision}" />
+      </WrapPanel>
+      <Button Classes="primary-action" Content="View installed packages" Command="{Binding ReturnCommand}" IsVisible="{Binding HasOutcome}" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

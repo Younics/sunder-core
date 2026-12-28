@@ -1536,6 +1536,85 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserView : System.IE
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeBrowserView? left, Sunder.Runtime.Contracts.RuntimeBrowserView? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserView? left, Sunder.Runtime.Contracts.RuntimeBrowserView? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionIcon : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionIcon>
+  method public .ctor(System.String Sha256, System.Int32 Size, System.ReadOnlyMemory<System.Byte> Bytes)
+  property System.Int32 Size { public get; public init; }
+  property System.ReadOnlyMemory<System.Byte> Bytes { public get; public init; }
+  property System.String Sha256 { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionIcon <Clone>$()
+  method public System.Void Deconstruct(out System.String Sha256, out System.Int32 Size, out System.ReadOnlyMemory<System.Byte> Bytes)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionIcon? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionIcon? left, Sunder.Runtime.Contracts.RuntimeCompanionIcon? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionIcon? left, Sunder.Runtime.Contracts.RuntimeCompanionIcon? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementCall : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionManagementCall>
+  method public .ctor(System.Guid ConnectionId, System.Boolean ManagePackages, Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? Request)
+  property System.Boolean ManagePackages { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? Request { public get; public init; }
+  property System.Guid ConnectionId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionManagementCall <Clone>$()
+  method public System.Void Deconstruct(out System.Guid ConnectionId, out System.Boolean ManagePackages, out Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? Request)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementItem : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionManagementItem>
+  method public .ctor(System.String Kind, System.String Id, System.String Name, System.String Description, System.String? Version = null)
+  property System.String Description { public get; public init; }
+  property System.String Id { public get; public init; }
+  property System.String Kind { public get; public init; }
+  property System.String Name { public get; public init; }
+  property System.String? Version { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionManagementItem <Clone>$()
+  method public System.Void Deconstruct(out System.String Kind, out System.String Id, out System.String Name, out System.String Description, out System.String? Version)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionManagementItem? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionManagementItem? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementItem? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionManagementItem? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementItem? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest>
+  method public .ctor(System.Guid RuntimeInstanceId, System.String Operation, System.String? Id = null, System.String? Version = null, System.String? Query = null, System.Int32 Page = 0, System.String? Sort = null, System.Guid? Ticket = null)
+  property System.Int32 Page { public get; public init; }
+  property System.Guid RuntimeInstanceId { public get; public init; }
+  property System.Guid? Ticket { public get; public init; }
+  property System.String? Id { public get; public init; }
+  property System.String Operation { public get; public init; }
+  property System.String? Query { public get; public init; }
+  property System.String? Sort { public get; public init; }
+  property System.String? Version { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RuntimeInstanceId, out System.String Operation, out System.String? Id, out System.String? Version, out System.String? Query, out System.Int32 Page, out System.String? Sort, out System.Guid? Ticket)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementResult : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionManagementResult>
+  method public .ctor(Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest Request, System.String State, System.String Title, System.String Description, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionManagementItem> Items, System.Boolean HasNext = false, System.Guid? Ticket = null, System.Boolean ManagePackages = false, Sunder.Runtime.Contracts.RuntimeCompanionIcon? Icon = null)
+  field public const System.Int32 PageSize = 6
+  property System.Boolean HasNext { public get; public init; }
+  property System.Boolean ManagePackages { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionIcon? Icon { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest Request { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionManagementItem> Items { public get; }
+  property System.Guid? Ticket { public get; public init; }
+  property System.String Description { public get; public init; }
+  property System.String State { public get; public init; }
+  property System.String Title { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionManagementResult <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest Request, out System.String State, out System.String Title, out System.String Description, out System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionManagementItem> Items, out System.Boolean HasNext, out System.Guid? Ticket, out System.Boolean ManagePackages, out Sunder.Runtime.Contracts.RuntimeCompanionIcon? Icon)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionManagementResult? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionManagementResult? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementResult? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionManagementResult? left, Sunder.Runtime.Contracts.RuntimeCompanionManagementResult? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuItem : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionMenuItem>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, Sunder.Runtime.Contracts.RuntimeBrowserView? View, System.Boolean StackContributor, System.String? IconSha256 = null, System.Int32 IconBytes = 0)
   property System.Boolean StackContributor { public get; public init; }
@@ -2707,6 +2786,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
   field public const System.String CompanionBrowserV1 = "companion-browser.v1"
+  field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String CompanionMenuV1 = "companion-menu.v1"
   field public const System.String CompanionPackagesV1 = "companion-packages.v1"
   field public const System.String CompanionServicesV1 = "companion-services.v1"

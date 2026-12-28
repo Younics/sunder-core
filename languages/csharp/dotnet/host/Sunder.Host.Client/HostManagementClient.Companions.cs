@@ -49,7 +49,8 @@ public sealed partial class HostManagementClient
             || command.Action == HostCompanionActions.Revoke && reply.Status.Devices.Any(d => d.DeviceId == command.DeviceId)
             || command.Action == HostCompanionActions.Approve && (command.Approval is not { } claim
                 || claim.HostFingerprint != expected?.Fingerprint || reply.Status.InvitationExpiresAt is not null
-                || !reply.Status.Devices.Any(d => d.Name == claim.DeviceName && d.Fingerprint == claim.DeviceFingerprint)))
+                || !reply.Status.Devices.Any(d => d.Name == claim.DeviceName && d.Fingerprint == claim.DeviceFingerprint
+                    && d.ManagePackages == command.ManagePackages)))
             throw new InvalidDataException("Unexpected companion command response.");
         if (reply.InvitationLink is { } link && (reply.Status.InvitationExpiresAt is null
             || reply.Status.RelayOrigin != CompanionOrigin.Current

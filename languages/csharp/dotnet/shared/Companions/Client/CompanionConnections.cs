@@ -38,6 +38,7 @@ internal interface IRemoteSession : IAsyncDisposable
     Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token);
     Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token);
     Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token);
+    Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token);
     Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token);
     Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token);
     Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token);
@@ -138,6 +139,8 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
             => client.WaitPackagesAsync(after, token);
         public Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
             => SendAsync(() => client.ReadMenuAsync(request, token), token);
+        public Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
+            => SendAsync(() => client.ManageAsync(request, token), token);
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
             => SendAsync(() => client.ReadBrowserPageAsync(request, token), token);
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)

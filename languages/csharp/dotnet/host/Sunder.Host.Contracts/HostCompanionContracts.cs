@@ -17,7 +17,8 @@ public static class HostCompanionActions
 
 public sealed record HostCompanionIdentity(string Fingerprint, string Route);
 
-public sealed record HostCompanionDevice(Guid DeviceId, string Name, string Fingerprint, DateTimeOffset PairedAt);
+public sealed record HostCompanionDevice(Guid DeviceId, string Name, string Fingerprint, DateTimeOffset PairedAt,
+    bool ManagePackages = false);
 
 public sealed record HostCompanionClaim(
     Guid RequestId, Guid HostId, string HostFingerprint, string DeviceName, string DeviceFingerprint);
@@ -49,7 +50,7 @@ public sealed record HostCompanionRecovery(Guid ChallengeId, DateTimeOffset Expi
 
 public sealed record HostCompanionCommand(
     Guid HostId, Guid ExpectedOwnerRevision, string Action, HostCompanionClaim? Approval = null,
-    Guid? DeviceId = null, Guid? RecoveryChallengeId = null)
+    Guid? DeviceId = null, Guid? RecoveryChallengeId = null, bool ManagePackages = false)
 {
     public override string ToString() => $"Host companion command (revision {ExpectedOwnerRevision})";
 }

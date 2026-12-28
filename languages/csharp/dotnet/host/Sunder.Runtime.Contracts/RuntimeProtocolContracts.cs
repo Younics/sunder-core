@@ -38,6 +38,7 @@ public static class RuntimeProtocolFeatures
     public const string CompanionBrowserV1 = "companion-browser.v1";
     public const string CompanionServicesV1 = "companion-services.v1";
     public const string CompanionMenuV1 = "companion-menu.v1";
+    public const string CompanionManagementV1 = "companion-management.v1";
 }
 
 public sealed record RuntimeProductVersionDiagnostics(

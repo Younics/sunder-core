@@ -20,6 +20,11 @@ public sealed partial class RuntimeManagementClient
         => PostAsync<RuntimeCompanionMenuRequest, RuntimeCompanionMenuPage>(
             "packages/companion/menu", request, RuntimeProtocolFeatures.CompanionMenuV1, token, expectedConnection);
 
+    public Task<RuntimeCompanionManagementResult> ManageCompanionAsync(RuntimeCompanionManagementCall request,
+        CancellationToken token, Func<RuntimeConnectionInfo> expectedConnection)
+        => PostAsync<RuntimeCompanionManagementCall, RuntimeCompanionManagementResult>(
+            "packages/companion/manage", request, RuntimeProtocolFeatures.CompanionManagementV1, token, expectedConnection);
+
     public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request,
         CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
         => PostAsync<RuntimeBrowserPageRequest, RuntimeBrowserPage>(

@@ -52,6 +52,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
 
     internal static bool Valid(HostCompanionCommand command)
         => command.HostId != Guid.Empty && command.ExpectedOwnerRevision != Guid.Empty
+            && (!command.ManagePackages || command.Action == HostCompanionActions.Approve)
             && (command.Action == HostCompanionActions.Recover) == (command.RecoveryChallengeId is not null)
             && command.Action switch
             {
@@ -121,7 +122,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     _access.CancelInvitation();
                     break;
                 case HostCompanionActions.Approve when _access is not null:
-                    await _access.ApproveAsync(command.Approval!).ConfigureAwait(false);
+                    await _access.ApproveAsync(command.Approval!, command.ManagePackages).ConfigureAwait(false);
                     break;
                 case HostCompanionActions.Revoke when _access is not null:
                     if (!await _access.RevokeAsync(command.DeviceId!.Value).ConfigureAwait(false))

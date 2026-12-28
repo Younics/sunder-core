@@ -69,9 +69,11 @@ public sealed class CompanionAccessViewModelTests
                 await model.CopyAsync(_ => throw new InvalidOperationException());
                 Assert.True(model.HasClaim);
                 model.Confirmed = true;
+                model.ManagePackages = true;
                 host.Claim();
                 await model.TickAsync();
                 Assert.False(model.Confirmed);
+                Assert.False(model.ManagePackages);
                 await model.ApplyAsync(Approve);
                 Assert.Equal(2, host.Commands.Count);
                 var request = host.Status.Pending;
@@ -81,12 +83,16 @@ public sealed class CompanionAccessViewModelTests
                     Assert.Equal(request!.DeviceFingerprint, model.DeviceKey.Replace(" ", ""));
                     Assert.Equal(request.HostFingerprint, model.HostKey.Replace(" ", ""));
                 }, "verify");
-                var check = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.IsEffectivelyVisible);
+                var checks = dialog.GetVisualDescendants().OfType<CheckBox>().Where(c => c.IsEffectivelyVisible).ToArray();
+                var check = checks.Single(c => c.Content is string);
+                checks.Single(c => c != check).IsChecked = true;
+                Assert.True(model.ManagePackages);
                 check.IsChecked = true;
                 Assert.True(model.Confirmed);
                 await model.ApplyAsync(Approve);
                 Assert.Equal(request, host.Commands.Last().Approval);
                 var paired = Assert.Single(model.Devices);
+                Assert.True(paired.Device.ManagePackages);
                 await ManagementWindowAssert.CheckLayoutsAsync(dialog, () => Assert.True(Button("Revoke…").IsEffectivelyEnabled), "paired");
                 ManagementWindowAssert.Click(dialog, Button("Revoke…"));
                 Assert.Equal(paired, model.Removing);
@@ -306,7 +312,7 @@ public sealed class CompanionAccessViewModelTests
                     break;
                 case Approve:
                     var claim = Status.Pending!;
-                    var paired = new HostCompanionDevice(Guid.NewGuid(), claim.DeviceName, claim.DeviceFingerprint, Clock.Now);
+                    var paired = new HostCompanionDevice(Guid.NewGuid(), claim.DeviceName, claim.DeviceFingerprint, Clock.Now, command.ManagePackages);
                     Status = Status with { InvitationExpiresAt = null, Pending = null, Devices = [paired] };
                     break;
                 case Revoke:

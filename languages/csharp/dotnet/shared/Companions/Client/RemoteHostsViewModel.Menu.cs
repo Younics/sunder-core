@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -39,7 +38,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private bool _drawerOpen;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected))] private bool _compact;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OnPackages), nameof(OnStacks), nameof(OnSettings),
-        nameof(OnProfile), nameof(HomeTitle), nameof(PackagesSelected))] private string _destination = "packages";
+        nameof(OnProfile), nameof(HomeTitle), nameof(PackagesSelected), nameof(Market), nameof(ShowHome),
+        nameof(ShowStandard))] private string _destination = "packages";
     public string EditLabel => EditingPins ? "Done" : "Edit pins";
     public bool HasPins => Pins.Count != 0;
     public string HomeTitle => Destination switch
@@ -51,8 +51,8 @@ internal sealed partial class RemoteHostsViewModel
     public bool OnStacks => Destination == "stacks";
     public bool OnSettings => Destination == "settings";
     public bool OnProfile => Destination == "profile";
-    public bool ShowHome => CompactConnected && !ShowingPresentation;
-    public bool ShowStandard => !CompactConnected && !ShowingPresentation;
+    public bool ShowHome => Connected && (Compact || ShowingPackages || OnStacks || OnSettings) && !ShowingPresentation;
+    public bool ShowStandard => !ShowHome && !ShowingPresentation;
     public bool PackagesSelected => OnPackages && _opening?.View?.ShowInHotbar != true;
 
     partial void OnCompactChanged(bool value)
@@ -74,7 +74,7 @@ internal sealed partial class RemoteHostsViewModel
         try { _preferences = CompanionLayout.Parse(layout?.Read(connection.Host.Profile.DeviceId)); }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { _preferences = CompanionLayout.Empty; }
         UpdateProfile();
-        _follow = !ShowingPresentation || _opening?.View?.ShowInHotbar == true;
+        _follow = _opening?.View?.ShowInHotbar == true || !ShowingPresentation && OnPackages && !ShowingPackages;
         RefreshMenu(attempt);
     }
 
@@ -84,10 +84,12 @@ internal sealed partial class RemoteHostsViewModel
         _follow = _pendingFollow = false;
         previous?.MenuStop?.Cancel();
         DrawerOpen = EditingPins = false;
-        Destination = "packages";
+        if (_selection is null || OnProfile) Destination = "packages";
+        else if (OnPackages && PackagesMarket?.Active == false) ShowingPackages = true;
         _preferences = CompanionLayout.Empty;
         UpdateProfile();
         SetMenu([]);
+        if (_selection is { } current && (OnStacks || OnSettings)) RefreshMenu(current);
         MenuNotice = "";
         RefreshVisibility();
     }
@@ -170,10 +172,7 @@ internal sealed partial class RemoteHostsViewModel
             result.Icon.Span.CopyTo(data.AsSpan(offset));
             offset += result.Icon.Length;
         }
-        if (Convert.ToHexStringLower(SHA256.HashData(data)) != row.Item.IconSha256
-            || !RemoteImageDecoder.TryReadRasterMetadata(data, out var metadata)
-            || metadata.Width > 8192 || metadata.Height > 8192) throw new InvalidDataException();
-        row.Icon = RemoteImageDecoder.Decode(data, metadata, new(112, 112));
+        row.Icon = CompanionPackageIcon.Decode(data, row.Item.IconSha256);
     }
 
     private void SetMenu(IReadOnlyList<MenuRow> rows)
@@ -192,7 +191,7 @@ internal sealed partial class RemoteHostsViewModel
     private void UpdatePins()
     {
         var byKey = MenuViews.ToDictionary(r => r.Key);
-        Pins = _preferences.Pins is { } pins
+        Pins = !CompactConnected ? [] : _preferences.Pins is { } pins
             ? pins.Select(key => byKey.GetValueOrDefault(key)).OfType<MenuRow>().ToArray()
             : MenuViews.Take(5).ToArray();
         foreach (var row in MenuViews) row.Pinned = Pins.Contains(row);
@@ -236,7 +235,7 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     internal async Task SelectViewAsync(MenuRow row)
     {
-        if (!CompactConnected || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
+        if (!Connected || !(Compact || OnSettings || OnStacks) || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
         if (EditingPins) { TogglePin(row); return; }
         _pendingFollow = false;
         _follow = row.Item.View!.ShowInHotbar;
@@ -245,7 +244,7 @@ internal sealed partial class RemoteHostsViewModel
         var ticket = ++_selectionTicket;
         await CloseViewAsync();
         if (ticket != _selectionTicket || !_menu.Contains(row)) return;
-        Destination = "packages";
+        if (CompactConnected) Destination = "packages";
         await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
     }
 
@@ -273,7 +272,8 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal async Task NavigateAsync(string destination)
     {
-        if (!CompactConnected || destination is not ("packages" or "stacks" or "settings" or "profile")) return;
+        if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")
+            || !Compact && destination == "profile") return;
         var ticket = ++_selectionTicket;
         DrawerOpen = _follow = _pendingFollow = false;
         await CloseViewAsync();
@@ -282,6 +282,7 @@ internal sealed partial class RemoteHostsViewModel
         Destination = destination;
         OnPropertyChanged(nameof(PackagesSelected));
         ShowingPackages = OnPackages;
+        if (!Compact && (OnSettings || OnStacks) && _selection is { } attempt) RefreshMenu(attempt);
         if (OnProfile) UpdateProfile();
     }
 }

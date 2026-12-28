@@ -285,13 +285,13 @@ public sealed partial class CompanionAccessTests : IDisposable
     private static byte[] Resume(CompanionProfile profile)
         => [CompanionPairing.Resume, .. profile.DeviceId.ToByteArray(bigEndian: true)];
 
-    private async Task<CompanionProfile> EnrollAsync(CompanionAccess owner, CompanionKey key, string name)
+    private async Task<CompanionProfile> EnrollAsync(CompanionAccess owner, CompanionKey key, string name, bool manage = false)
     {
         using var wire = await CompanionTestLink.OpenAsync(Token);
         var (invite, pending) = owner.Invite();
         var accepting = owner.AcceptAsync(wire.Relay, Token);
         var pairing = CompanionPairing.PairAsync(wire.End, key, invite, name, StageAsync, Token);
-        var approved = await owner.ApproveAsync(await pending.WaitAsync(Token));
+        var approved = await owner.ApproveAsync(await pending.WaitAsync(Token), manage);
         await using var session = await accepting;
         var (profile, channel) = await pairing;
         channel.Dispose();

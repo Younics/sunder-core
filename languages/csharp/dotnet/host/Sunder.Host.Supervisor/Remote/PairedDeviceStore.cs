@@ -4,7 +4,8 @@ using Sunder.Companions;
 
 namespace Sunder.Host.Supervisor;
 
-internal sealed record PairedDevice(Guid Id, string Name, string Fingerprint, DateTimeOffset PairedAt);
+internal sealed record PairedDevice(Guid Id, string Name, string Fingerprint, DateTimeOffset PairedAt,
+    bool ManagePackages = false);
 
 // Only the active allowlist is durable. Removing a device retires its random
 // enrollment ID; pairing the same key again cannot restore an old session.

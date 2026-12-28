@@ -1,0 +1,288 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Companions;
+using Item = Sunder.Runtime.Contracts.RuntimeCompanionManagementItem;
+using Request = Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest;
+using Result = Sunder.Runtime.Contracts.RuntimeCompanionManagementResult;
+
+namespace Sunder.App.ViewModels;
+
+// One instance per section and connection. Never point an old command, ticket
+// or pending completion at the next selected Host (even on a reconnect).
+internal sealed partial class CompanionMarketViewModel(IRemoteSession session, Guid instance, bool stacks,
+    CancellationToken lifetime, Action scrollToTop, ICompanionLayout? layout = null) : ObservableObject
+{
+    public sealed class Row(Item item, bool allowed)
+    {
+        internal Item Item => item;
+        public string Name => item.Name;
+        public string Description => item.Description;
+        public string Id => item.Kind is "enabled" or "disabled" or "package" or "stack" or "requirement" ? item.Id : "";
+        public bool CanChoose => item.Kind switch
+        {
+            "enabled" or "disabled" or "package" or "stack" or "versions" => true,
+            "incompatible" or "requirement" => false,
+            _ => allowed,
+        };
+        public bool Destructive => item.Kind == "uninstall";
+        public bool CanPin => allowed && item.Kind == "track";
+        public CompanionPackageIcon? Artwork { get; } = item.Kind is "enabled" or "disabled" or "package"
+            ? new(item.Name, item.Id, item.Version, item.Kind == "package") : null;
+    }
+
+    private Request? _list;
+    private Request? _current;
+    private bool _refreshPending;
+    private RemoteHostsViewModel.PackagePage? _visible;
+    private CancellationTokenSource? _loadingIcons;
+    private CompanionPackageIcon[] _icons = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Active), nameof(Installed), nameof(Marketplace))]
+    private string _tab = "active";
+    [ObservableProperty] private string _query = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Downloads), nameof(Recent), nameof(Stars))]
+    private string _sort = "downloads";
+    [ObservableProperty] private bool _busy;
+    [ObservableProperty] private string _message = "";
+    [ObservableProperty] private IReadOnlyList<Row> _rows = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasReview), nameof(HasOutcome))]
+    private Result? _decision;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPrevious), nameof(HasNext), nameof(Paginated),
+        nameof(PageNumber), nameof(CanUpdate), nameof(ReadOnly), nameof(Empty))]
+    private Result? _page;
+    [ObservableProperty] private bool _details;
+
+    public bool Packages => !stacks;
+    internal bool Applying { get; private set; }
+    public bool Active => Tab == "active";
+    public bool Installed => Tab == "installed";
+    public bool Marketplace => Tab is "packages" or "stacks";
+    public string ActiveLabel => stacks ? "Contributors" : "Enabled";
+    public bool Downloads => Sort == "downloads";
+    public bool Recent => Sort == "updated";
+    public bool Stars => Sort == "stars";
+    public bool HasReview => Decision?.State == "review";
+    public bool HasOutcome => Decision?.State is "done" or "error";
+    public bool CanUpdate => Page is { ManagePackages: true, Request.Operation: "installed" };
+    public bool ReadOnly => Packages && Page is { ManagePackages: false };
+    public bool Empty => Page is { Items.Count: 0 };
+    public bool HasPrevious => Page?.Request.Page > 0;
+    public bool HasNext => Page is { HasNext: true, Request.Page: < 10000 };
+    public bool Paginated => HasPrevious || HasNext;
+    public string PageNumber => $"Page {(Page?.Request.Page ?? 0) + 1}";
+
+    // Only the displayed list needs artwork. Load one at a time so changing
+    // pages or opening a package never queues behind a page of thumbnails.
+    internal void ShowIcons(RemoteHostsViewModel.PackagePage? visible)
+    {
+        _visible = visible;
+        CompanionPackageIcon[] next = visible is null || lifetime.IsCancellationRequested ? []
+            : Active ? visible.Rows.Select(row => row.Artwork).ToArray()
+            : Rows.Select(row => row.Artwork).OfType<CompanionPackageIcon>().ToArray();
+        if (_icons.SequenceEqual(next)) return;
+        _loadingIcons?.Cancel();
+        foreach (var icon in _icons) icon.Clear();
+        _icons = next;
+        if (next.Length != 0)
+            _ = LoadIconsAsync(next, _loadingIcons = CancellationTokenSource.CreateLinkedTokenSource(lifetime));
+    }
+
+    partial void OnRowsChanged(IReadOnlyList<Row> value) => ShowIcons(_visible);
+    partial void OnTabChanged(string value) => ShowIcons(_visible);
+
+    private async Task LoadIconsAsync(CompanionPackageIcon[] icons, CancellationTokenSource stop)
+    {
+        try
+        {
+            foreach (var icon in icons)
+            {
+                if (stop.IsCancellationRequested) return;
+                try { await icon.LoadAsync(session, instance, stop.Token); }
+                catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+                {
+                    if (stop.IsCancellationRequested) return;
+                    layout?.IconFailed();
+                }
+            }
+        }
+        finally
+        {
+            if (_loadingIcons == stop) _loadingIcons = null;
+            stop.Dispose();
+        }
+    }
+
+    [RelayCommand]
+    internal Task SwitchAsync(string tab)
+    {
+        if (Busy || Decision is not null || lifetime.IsCancellationRequested
+            || tab is not ("active" or "installed" or "marketplace") || stacks && tab == "installed")
+            return Task.CompletedTask;
+        Tab = tab == "marketplace" ? stacks ? "stacks" : "packages" : tab;
+        _refreshPending = false;
+        Message = Query = "";
+        _current = _list = null;
+        Details = false;
+        Page = null;
+        Rows = [];
+        if (!Active) return SearchAsync();
+        scrollToTop();
+        return Task.CompletedTask;
+    }
+
+    [RelayCommand]
+    private Task OrderByAsync(string sort)
+    {
+        if (!Marketplace || Busy || sort is not ("downloads" or "updated" or "stars")) return Task.CompletedTask;
+        Sort = sort;
+        return SearchAsync();
+    }
+
+    [RelayCommand]
+    internal Task SearchAsync()
+    {
+        if (Active || Details) return Task.CompletedTask;
+        var query = Query?.Trim() ?? "";
+        return SendAsync(new(instance, Tab, Query: query.Length == 0 ? null : query,
+            Sort: Installed ? null : Sort));
+    }
+
+    [RelayCommand]
+    internal Task BackToListAsync() => _list is null ? Task.CompletedTask : SendAsync(_list);
+
+    [RelayCommand]
+    internal Task MoveAsync(string direction)
+    {
+        if (Page is not { Request: { } request } || direction is not ("next" or "previous")
+            || !(direction == "next" ? HasNext : HasPrevious))
+            return Task.CompletedTask;
+        return SendAsync(request with { Page = request.Page + (direction == "next" ? 1 : -1) });
+    }
+
+    [RelayCommand]
+    internal Task ChooseAsync(Row row)
+    {
+        if (!Rows.Contains(row) || !row.CanChoose) return Task.CompletedTask;
+        var item = row.Item;
+        var operation = item.Kind switch { "enabled" or "disabled" => "details", "versions" => "package", _ => item.Kind };
+        return SendAsync(new(instance, operation, item.Id, CompanionManagementRules.Browse(operation) ? null : item.Version));
+    }
+
+    [RelayCommand]
+    internal Task PinAsync(Row row) => Rows.Contains(row) && row.CanPin
+        ? SendAsync(new(instance, "install", row.Item.Id, row.Item.Version))
+        : Task.CompletedTask;
+
+    [RelayCommand]
+    internal Task UpdateAllAsync() => CanUpdate ? SendAsync(new(instance, "update-all")) : Task.CompletedTask;
+
+    [RelayCommand]
+    internal Task ConfirmAsync(Result review) => DecideAsync(review, "confirm");
+
+    [RelayCommand]
+    internal Task DiscardAsync(Result review) => DecideAsync(review, "discard");
+
+    private Task DecideAsync(Result review, string operation)
+    {
+        if (Busy || !HasReview || !ReferenceEquals(Decision, review) || lifetime.IsCancellationRequested)
+            return Task.CompletedTask;
+        Decision = null;
+        return SendAsync(new(instance, operation, Ticket: review.Ticket));
+    }
+
+    [RelayCommand]
+    internal Task ReturnAsync()
+    {
+        if (!HasOutcome || Busy || lifetime.IsCancellationRequested) return Task.CompletedTask;
+        Decision = null;
+        return SwitchAsync("installed");
+    }
+
+    internal void ChangedOnHost()
+    {
+        if (!Installed || lifetime.IsCancellationRequested) return;
+        if (Busy || Decision is not null) _refreshPending = true;
+        else if (_list is not null) _ = SendAsync(_list);
+    }
+
+    private async Task SendAsync(Request request)
+    {
+        if (lifetime.IsCancellationRequested || Busy || Decision is not null) return;
+        var browse = CompanionManagementRules.Browse(request.Operation);
+        var applying = request.Operation == "confirm";
+        Applying = applying;
+        Busy = true;
+        Message = browse ? "Loading…" : applying ? "Applying changes…" : "Contacting the Host…";
+        if (browse)
+        {
+            Details = request.Id is not null;
+            _current = request;
+            if (!Details)
+            {
+                // A fresh list already includes changes observed during the
+                // review. Only queue a refresh for events after this request.
+                _refreshPending = false;
+                _list = request;
+            }
+            Rows = [];
+            Page = null;
+        }
+        scrollToTop();
+        try
+        {
+            var next = request;
+            while (true)
+            {
+                var reply = await session.ManageAsync(next, lifetime);
+                lifetime.ThrowIfCancellationRequested();
+                if (!CompanionManagementRules.Matches(next, reply)) throw new InvalidDataException();
+                if (reply.State == "working")
+                {
+                    Message = reply.Title;
+                    await Task.Delay(250, lifetime);
+                    next = new(instance, "status", Ticket: reply.Ticket);
+                    continue;
+                }
+                Message = "";
+                if (reply.State == "page")
+                {
+                    Page = reply;
+                    Rows = reply.Items.Select(item => new Row(item, reply.ManagePackages)).ToArray();
+                }
+                else if (request.Operation != "discard") Decision = reply;
+                break;
+            }
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (lifetime.IsCancellationRequested) return;
+            if (applying)
+            {
+                Decision = new(request, "error", "Check Installed",
+                    "The Host did not confirm the result. Check Installed before making another change.", []);
+                Message = "";
+            }
+            else Message = error is CompanionRequestException { Code: CompanionMessage.Unsupported }
+                ? "Package management is unavailable for this device. Check the Host version and pairing permissions."
+                : browse ? "Couldn’t load this page. Check the Host connection and try again."
+                : "The review is unavailable. Refresh and review the current selection.";
+        }
+        finally
+        {
+            Applying = false;
+            Busy = false;
+            if (!lifetime.IsCancellationRequested)
+            {
+                scrollToTop();
+                if (_refreshPending && Decision is null)
+                {
+                    _refreshPending = false;
+                    ChangedOnHost();
+                }
+            }
+        }
+    }
+
+    [RelayCommand]
+    private Task RefreshAsync() => _current is null ? Task.CompletedTask : SendAsync(_current);
+}

@@ -68,16 +68,25 @@ public partial class RemoteHostsView : UserControl
         ++_animation;
         if (_model is not null)
         {
+            _model.PackagesMarket?.ShowIcons(null);
             _model.PropertyChanged -= Changed;
             _model.DragRequested -= DragDrawer;
+            _model.HomeScrollRequested -= ScrollHome;
         }
         _model = model;
         if (model is null) return;
         model.PropertyChanged += Changed;
         model.DragRequested += DragDrawer;
+        model.HomeScrollRequested += ScrollHome;
         Resize();
+        UpdateIcons(model);
         Move(model.DrawerOpen ? 1 : 0);
     }
+
+    private void ScrollHome() => this.FindControl<CompanionHome>("Home")!.ScrollToTop();
+
+    private static void UpdateIcons(RemoteHostsViewModel model)
+        => model.PackagesMarket?.ShowIcons(model.ShowHome && model.OnPackages ? model.Catalog : null);
 
     private void Resize()
     {
@@ -115,8 +124,13 @@ public partial class RemoteHostsView : UserControl
                 Move(_push.Progress);
                 break;
             case nameof(model.Destination):
+            case nameof(model.ShowHome):
+                UpdateIcons(model);
+                ScrollHome();
+                break;
             case nameof(model.Catalog):
-                this.FindControl<CompanionHome>("Home")!.ScrollToTop();
+                UpdateIcons(model);
+                if (model.OnPackages && model.PackagesMarket?.Active == true) ScrollHome();
                 break;
         }
     }

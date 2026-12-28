@@ -333,7 +333,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
 
     public async Task<RuntimeRegistryPackageChangeResult> AdoptSourceAsync(
         RuntimeRegistrySourceAdoptionRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool reviewDependents = false)
     {
         if (string.IsNullOrWhiteSpace(request.PackageId)
             || string.IsNullOrWhiteSpace(request.RegistryOrigin))
@@ -386,7 +386,10 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
             return Failed($"Package '{request.PackageId}' is not installed.", RuntimeRegistryErrorCode.NotFound);
         }
 
-        var batch = RegistrySourceAdoptionSelection.Create(request, package);
+        var batch = RegistrySourceAdoptionSelection.Create(request, package) with
+        {
+            ReviewDependents = reviewDependents, IncludeQueueReview = reviewDependents && request.DryRun,
+        };
         var adoptedPackageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             package.PackageId,

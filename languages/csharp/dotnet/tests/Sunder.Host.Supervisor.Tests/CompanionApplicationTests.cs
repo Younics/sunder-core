@@ -11,6 +11,47 @@ namespace Sunder.Host.Supervisor.Tests;
 
 public sealed partial class CompanionAccessTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Application_ManagementUsesOnlyLocalGrantAndRetiresItsChannel(bool granted)
+    {
+        var worker = new Worker();
+        var instance = worker.Snapshot.RuntimeInstanceId;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(management: true));
+        Guid? channel = null;
+        var retired = false;
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal("/api/v1/packages/companion/manage", request.RequestUri!.AbsolutePath);
+            var call = Assert.IsType<RuntimeCompanionManagementCall>(
+                await request.Content!.ReadFromJsonAsync<RuntimeCompanionManagementCall>(token));
+            Assert.NotEqual(Guid.Empty, call.ConnectionId);
+            Assert.Equal(channel ??= call.ConnectionId, call.ConnectionId);
+            if (call.Request is null)
+            {
+                retired = true;
+                return Json(new RuntimeCompanionManagementResult(new(instance, "retire"), "done", "", "", []));
+            }
+            Assert.Equal(granted, call.ManagePackages);
+            if (call.Request.Operation == "installed")
+                return Json(new RuntimeCompanionManagementResult(call.Request, "page", "Installed", "", [], ManagePackages: granted));
+            Assert.True(granted);
+            return Json(new RuntimeCompanionManagementResult(call.Request, "review", "Remove", "Remove example.agent", [], Ticket: Guid.NewGuid(), ManagePackages: true));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            Assert.Equal(granted, (await client.ManageAsync(new(instance, "installed"), Token)).ManagePackages);
+            var remove = new RuntimeCompanionManagementRequest(instance, "uninstall", "example.agent", "1.0.0");
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.ManageAsync(remove with { Id = "../" }, Token));
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.ManageAsync(new(instance, "retire"), Token));
+            if (granted) Assert.Equal("review", (await client.ManageAsync(remove, Token)).State);
+            else Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ManageAsync(remove, Token))).Code);
+        }, granted);
+        Assert.Equal(granted, retired);
+    }
+
     [Fact]
     public async Task Application_CancelsOneRequestAndRevocationDrainsAllRemainingCalls()
     {
@@ -439,11 +480,11 @@ public sealed partial class CompanionAccessTests
                 CompanionMessage.ReadAsync(header, true, _ => throw new InvalidOperationException(), Token));
     }
 
-    private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test)
+    private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test, bool manage = false)
     {
         await using var owner = Open();
         var key = Key();
-        var profile = await EnrollAsync(owner, key, "Phone");
+        var profile = await EnrollAsync(owner, key, "Phone", manage);
         using var wire = await CompanionTestLink.OpenAsync(Token);
         await using var connection = await ResumeAsync(owner, key, profile, wire);
         var server = ServeAsync(connection.Session, worker);
@@ -483,11 +524,12 @@ public sealed partial class CompanionAccessTests
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
-            bool services = false, bool menu = false)
+            bool services = false, bool menu = false, bool management = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
                     menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
+                    management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",
                     services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));

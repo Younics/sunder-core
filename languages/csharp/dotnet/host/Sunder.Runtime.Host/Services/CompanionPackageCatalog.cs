@@ -87,7 +87,7 @@ internal static class CompanionPackageCatalog
                         f.Path == "payload/shared/" + path && f.Size is > 0 and <= RuntimeCompanionMenuPage.MaxIconBytes);
                     if (file is not null && request.IconSha256 is not null && file.Sha256 == request.IconSha256)
                     {
-                        var bytes = await ReadIconAsync(source, path!, file, request.Offset, token);
+                        var bytes = await ReadIconAsync(source.SourceFolder, path!, file.Size, file.Sha256!, request.Offset, token);
                         if (sessions.Generation != request.SessionGeneration) throw CompanionBrowserAccess.Stale();
                         return new(request, 0, [], bytes);
                     }
@@ -100,18 +100,19 @@ internal static class CompanionPackageCatalog
         return new(request, total, items, default);
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReadIconAsync(RuntimePackageSource source, string icon,
-        SunderPackageContentIndexEntry file, int offset, CancellationToken token)
+    internal static async Task<ReadOnlyMemory<byte>> ReadIconAsync(string root, string icon, long size,
+        string sha256, int offset, CancellationToken token)
     {
-        var path = PackageAssetPathResolver.TryResolveInstalledAssetPath(source.SourceFolder, icon);
-        if (path is null || offset >= file.Size) throw CompanionBrowserAccess.Stale();
-        PackageStorePathGuard.EnsureSafe(path, source.SourceFolder);
+        var path = PackageAssetPathResolver.TryResolveInstalledAssetPath(root, icon);
+        if (path is null || size is <= 0 or > RuntimeCompanionMenuPage.MaxIconBytes || offset < 0 || offset >= size)
+            throw CompanionBrowserAccess.Stale();
+        PackageStorePathGuard.EnsureSafe(path, root);
         PackageStoreFileSystem.EnsureRegularFile(path);
         await using var stream = File.OpenRead(path);
-        if (stream.Length != file.Size) throw CompanionBrowserAccess.Stale();
-        var bytes = new byte[(int)file.Size];
+        if (stream.Length != size) throw CompanionBrowserAccess.Stale();
+        var bytes = new byte[(int)size];
         await stream.ReadExactlyAsync(bytes, token);
-        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != file.Sha256) throw CompanionBrowserAccess.Stale();
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != sha256) throw CompanionBrowserAccess.Stale();
         return bytes.AsMemory(offset, Math.Min(bytes.Length - offset, RuntimeBrowserChunk.MaxBytes));
     }
 }

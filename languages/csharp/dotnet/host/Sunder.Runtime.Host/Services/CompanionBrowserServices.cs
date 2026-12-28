@@ -10,7 +10,11 @@ internal sealed class CompanionServicePeer(int pid)
 {
     internal bool IsSupervisor(HttpContext context)
     {
-        try { return pid > 0 && AppPolicyPeerIdentity.Read(context).ProcessId == pid; }
+        try
+        {
+            return pid > 0 && !context.Request.Headers.ContainsKey("X-Sunder-Host-Forwarded")
+                && AppPolicyPeerIdentity.Read(context).ProcessId == pid;
+        }
         catch (PackagePolicyDeniedException) { return false; }
     }
 }

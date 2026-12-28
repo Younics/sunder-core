@@ -89,6 +89,9 @@
                 <SelectableTextBlock Classes="code-value" Text="{Binding DeviceKey}" />
                 <TextBlock TextWrapping="Wrap" Text="Compare the Host and device fingerprints with those on your other device. Approval gives it full access to this Host’s application data." />
                 <CheckBox IsChecked="{Binding Confirmed, Mode=TwoWay}" Content="Both fingerprints match" />
+                <CheckBox IsChecked="{Binding ManagePackages, Mode=TwoWay}">
+                  <TextBlock TextWrapping="Wrap" Text="Allow this device to manage packages, install required runtimes and run package code on this computer" />
+                </CheckBox>
                 <Button Classes="primary-action" Content="Approve device" Command="{Binding ApplyCommand}"
                         IsEnabled="{Binding Confirmed}" CommandParameter="{x:Static host:HostCompanionActions.Approve}" />
               </StackPanel>

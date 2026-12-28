@@ -39,7 +39,7 @@ public sealed class CompanionIdentityTests : IDisposable
             Assert.Equal(request.DeviceFingerprint, saved.DeviceFingerprint);
             Assert.NotEqual(host.Fingerprint, saved.DeviceFingerprint);
             Assert.Empty(access.Devices);
-            var device = await access.ApproveAsync(request);
+            var device = await access.ApproveAsync(request, true);
             Assert.Equal(saved.Profile.DeviceId, device.Id);
             await using var session = await accepting;
             var (profile, channel) = await pairing;
@@ -90,6 +90,7 @@ public sealed class CompanionIdentityTests : IDisposable
         using var client = await profiles.ReconnectAsync(second.End, updated, Token);
         await using var resumed = await reconnect;
         Assert.Equal(saved.Profile.DeviceId, resumed.Device.Id);
+        Assert.True(resumed.Device.ManagePackages);
         Assert.Equal(host.Fingerprint, client.PeerFingerprint);
         profiles.Forget(updated);
         Assert.Empty(profiles.List());

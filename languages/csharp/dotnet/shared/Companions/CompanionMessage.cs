@@ -18,6 +18,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
     internal const byte ReadBrowserChunk = 0x26;
     internal const byte BrowserService = 0x27;
     internal const byte ReadMenu = 0x28;
+    internal const byte Manage = 0x29;
     internal const byte Cancel = 0x2f;
 
     internal const byte Ok = 0x40;
@@ -49,7 +50,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
             WaitNavigation => size == 24,
             ReadPackages => size == 20, // Runtime instance + page
             WaitPackages => size == 28, // Runtime instance + cursor + page
-            ReadBrowserPage or ReadBrowserChunk or ReadMenu => size is > 0 and <= 4096,
+            ReadBrowserPage or ReadBrowserChunk or ReadMenu or Manage => size is > 0 and <= 4096,
             BrowserService => size > 0,
             _ => false,
         } : code == Ok ? size > 0 : code is >= Invalid and <= Cancelled && size == 0;
@@ -102,6 +103,8 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
 [JsonSerializable(typeof(RuntimeCompanionPackagePage))]
 [JsonSerializable(typeof(RuntimeCompanionMenuRequest))]
 [JsonSerializable(typeof(RuntimeCompanionMenuPage))]
+[JsonSerializable(typeof(RuntimeCompanionManagementRequest))]
+[JsonSerializable(typeof(RuntimeCompanionManagementResult))]
 [JsonSerializable(typeof(RuntimeBrowserPageRequest))]
 [JsonSerializable(typeof(RuntimeBrowserPage))]
 [JsonSerializable(typeof(RuntimeBrowserChunkRequest))]

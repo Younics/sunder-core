@@ -79,7 +79,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
             // identity until the companion has echoed the enrollment ID.
             var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
             return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
-                _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt)).ToArray(),
+                _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt, d.ManagePackages)).ToArray(),
                 _invitation?.Expires, pending) { RelayReady = _relayReady };
         }
     }
@@ -116,7 +116,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal async Task<PairedDevice> ApproveAsync(HostCompanionClaim request)
+    internal async Task<PairedDevice> ApproveAsync(HostCompanionClaim request, bool managePackages = false)
     {
         try
         {
@@ -124,7 +124,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
             {
                 var window = CurrentWindow();
                 if (!window.Request.Task.IsCompletedSuccessfully || window.Pending != request) throw Denied();
-                var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow());
+                var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow(), managePackages);
                 Save([.. _devices, device]);
                 window.Approved.SetResult(device.Id);
                 EndInvitation();

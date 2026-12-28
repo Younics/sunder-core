@@ -16,6 +16,9 @@ internal sealed partial class RemoteHostsViewModel
         public string Availability => !package.HasApp ? "Host service"
             : package.HasBrowserPresentation ? "Remote views" : "Local Desktop UI";
         public string Name => string.IsNullOrWhiteSpace(package.DisplayName) ? package.PackageId : package.DisplayName;
+        public CompanionPackageIcon Artwork { get; } = new(
+            string.IsNullOrWhiteSpace(package.DisplayName) ? package.PackageId : package.DisplayName,
+            package.PackageId, package.Version);
         public string Summary => $"{Availability} · {package.Version} · {Status}";
         public string Details => Name == package.PackageId ? package.Version : $"{package.PackageId} · {package.Version}";
         public string Status => package.Readiness switch
@@ -46,15 +49,28 @@ internal sealed partial class RemoteHostsViewModel
         };
     }
 
+    internal event Action? HomeScrollRequested;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Market))] private CompanionMarketViewModel? _packagesMarket;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Market))] private CompanionMarketViewModel? _stacksMarket;
+    public CompanionMarketViewModel? Market => OnPackages ? PackagesMarket : OnStacks ? StacksMarket : null;
     [ObservableProperty] private PackagePage? _catalog;
-    [ObservableProperty] private bool _showingPackages;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard))] private bool _showingPackages;
     [ObservableProperty] private bool _changingPage;
 
     [RelayCommand]
-    internal void ShowPackages() => ShowingPackages = Connected;
+    internal void ShowPackages()
+    {
+        if (!Connected) return;
+        Destination = "packages";
+        ShowingPackages = true;
+    }
 
     [RelayCommand]
-    internal void ShowViews() => ShowingPackages = false;
+    internal void ShowViews()
+    {
+        ShowingPackages = false;
+        Destination = "packages";
+    }
 
     [RelayCommand]
     internal Task PreviousPageAsync(PackagePage? page)
@@ -131,7 +147,9 @@ internal sealed partial class RemoteHostsViewModel
             Notice = "The package changed on the Host. Choose a view again.";
         }
         Catalog = new(result);
-        if (CompactConnected && (prior?.SessionGeneration != result.SessionGeneration
+        if (prior is not null && prior.SessionGeneration != result.SessionGeneration)
+            PackagesMarket?.ChangedOnHost();
+        if ((CompactConnected || OnSettings || OnStacks) && (prior?.SessionGeneration != result.SessionGeneration
             || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
             || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
             RefreshMenu(attempt);
