@@ -185,36 +185,29 @@ Optional metadata:
 
 ## Selected package services
 
-The current first-party Agent package line is `2.0.0`. Its 18 public
-`younics.ai.agent.*` contract families start at `1.0.0`; package-private contracts
-follow package version `2.0.0` (13 current private APIs). Package Maker is
-`younics.sunder.package.maker`. Agent's independently reviewed
-`compatibility/agent-current-inventory.json` defines the current 15 project/package
-pairs and 64 providers; the workspace-path migrator API is absent. Current byte
-expectations are separately reviewed in `compatibility/agent-current-contracts.json`,
-after qualification of fresh artifacts. Archived identity maps and predecessor
-descriptors do not define these expectations.
-
-Package API selection stores explicit `consumerRoles`. New Add defaults to both
-App and Runtime; Update and Restore preserve existing reviewed intent. Each role
-gets its complete selected public package API with independent required-wins policy.
-
-Generated names use the canonical package ID, independent of import aliases and
-authored namespaces. Uppercase the first character of each dot-separated segment,
-join the segments with `_`, and append the area suffix; a digit-leading stem gets
-a leading `_`. For `younics.ai.agent`:
+Start with the public inventory of the package version you intend to use.
+For example, to read a profile from an Agent Worker, select
+`younics.ai.agent.runtime.catalog` with `discover` and `invoke` for Runtime.
+Use the [selection preview](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses)
+to check the artifact, permissions and provider readiness before updating the lock.
+Copy the C# alias from the preview into the file that needs it:
 
 ```csharp
-using Sunder.Generated.Packages.Younics_Ai_Agent_Models;
-using Sunder.Generated.Packages.Younics_Ai_Agent_Services;
+using IRuntimeCatalogService = global::Sunder.Generated.Packages.Younics_Ai_Agent_Services.CYounics_Ai_Agent_Runtime_Catalog.IRuntimeCatalogService;
 ```
 
-The injectable selected-package root is `IPackageApi`. Imported service interfaces
-use contract-symbol subnamespaces: `CYounics_Ai_Agent_Chat_Provider.IChatProviderService`
-and `CYounics_Ai_Agent_Runtime_Catalog.IRuntimeCatalogService` under `_Services`.
-For example, an injected Agent `IPackageApi` exposes
+Inject `IServiceProviders<IRuntimeCatalogService>` when your package needs to
+choose among [authorized providers](#multiple-providers-and-typed-references).
+If you need the selected package itself, inject its `IPackageApi` from
+`Sunder.Generated.Packages.Younics_Ai_Agent_Services`. Its contract scopes are
+root properties. For example, an injected Agent `IPackageApi` exposes
 `agent.Younics_Ai_Agent_Runtime_Catalog.RuntimeCatalog.GetProfileAsync(profileId, token)`.
-Contract scopes are root properties; shared models remain flat under `_Models`.
+
+Scoped Add requires explicit `consumerRoles`. Full-package Add defaults to both
+App and Runtime. A targeted Update preserves omitted roles and services; Restore
+keeps the reviewed selection. The complete artifact inventory stays pinned
+even when a role uses one service. Each role has its own readiness policy:
+if any use of a contract requires a provider, that role requires one.
 
 Owned roles reuse authored business records. Importers receive one generated model
 per source identity in the authority package's flat `_Models` namespace, shared
@@ -245,8 +238,9 @@ A dispatched call is never replayed automatically. Type availability, injection 
 reference possession do not grant access: reviewed role/action uses and Host grants
 remain authoritative. Provider-only imports do not infer consumer uses.
 
-For a narrowly selected imported service, declare the Runtime actions the actual
-implementation needs, using its canonical generated type:
+A provider implementation that receives a typed service reference can declare
+the Runtime actions it needs on that imported type. For example, a provider
+that only checks availability can use:
 
 ```csharp
 [SunderRuntimeUse(typeof(IExecutionTargetService), Actions = ["discover"])]
@@ -255,8 +249,9 @@ implementation needs, using its canonical generated type:
 Place this on the consuming class/interface. The type must resolve in the validated
 import set; the attribute neither selects a package nor grants publication authority.
 Discovery-only use supports reference availability checks without requesting invocation.
-Request `invoke` or `subscribe` only when the implementation needs those actions.
-Readiness defaults to optional; type availability alone never supplies a use declaration.
+Include `invoke` for unary calls or `subscribe` for streams. A typed declaration
+cannot narrow an existing full-package selection. Use a targeted package API
+update to narrow the lock. Readiness defaults to optional.
 
 ## Multiple providers and typed references
 

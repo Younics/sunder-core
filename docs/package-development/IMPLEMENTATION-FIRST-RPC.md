@@ -523,9 +523,9 @@ export function greetFromWorker(context: WorkerContext, signal: AbortSignal) {
 ```
 
 `Self` service properties follow normalized source definition keys, even when
-different contracts preserve the same wire service ID. A single-contract package
-selection exposes its services directly. Multiple selected contracts use full-
-contract-ID camel-case scopes. For the retained two-contract fixture with
+different contracts preserve the same wire service ID. Each imported contract
+has its own scope, including a [single selected contract](NODE-SDK-REFERENCE.md#use-generated-apis).
+For the two-contract example with
 `example.dependency.first` and `example.dependency.second`, each declaring
 `messages.send` with an empty request object:
 
@@ -535,8 +535,8 @@ import { Dependency } from "#sunder/api";
 
 export async function readBoth(context: WorkerContext) {
   const dependency = context.api(Dependency);
-  const first = await dependency.exampleDependencyFirst.messages.send({});
-  const second = await dependency.exampleDependencySecond.messages.send({});
+  const first = await dependency.example_Dependency_First.messages.send({});
+  const second = await dependency.example_Dependency_Second.messages.send({});
   return [first.message, second.message];
 }
 ```
