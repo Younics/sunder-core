@@ -305,6 +305,15 @@ def feed(plan, candidate, directory):
             c.require(len(names) == 1, "Missing/bounded NuGet metadata required")
             nuspec = nuget_xml(archive, names[0])
             pins = packaged_template_pins(archive, known) if row["name"] == "Sunder.Package.Templates" else []
+            if row["name"] == "Sunder.Package.Build" and "Sdk/Sdk.props" in archive.namelist():
+                # A retained template can resolve an older project SDK whose
+                # implicit Worker differs from this release's candidate.
+                defaults = nuget_xml(archive, "Sdk/Sdk.props").findall(".//_SunderDefaultWorkerVersion")
+                if defaults:
+                    c.require(len(defaults) == 1 and defaults[0].text, "Ambiguous Worker pin in packaged Build SDK")
+                    version = defaults[0].text
+                    metadata.version_key(version, True)
+                    pins.append(("Sunder.Sdk.Worker", version))
             for dependency in nuspec.iter():
                 name, constraint = dependency.get("id", ""), dependency.get("version", "")
                 if dependency.tag.rsplit("}", 1)[-1] != "dependency" or name.casefold() not in known: continue

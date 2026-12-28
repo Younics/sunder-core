@@ -45,17 +45,21 @@
       <_SunderQualificationProperty Include="SunderPackageRuntimeIdentifiers" Value="$(SunderPackageRuntimeIdentifiers)" />
       <_SunderQualificationProperty Include="@(_SunderGeneratorProperty)" />
       <_SunderQualifiedAuthoredCompile Include="@(Compile)" Exclude="$(GeneratedGlobalUsingsFile);$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath);$(AssemblyAttributesPath)" />
-      <!-- MSBuildAllProjects can contain only the newest import. A fresh restore
-           may put a generated NuGet file there. Always bind the shipped targets
-           and props alongside the managed toolset in both evaluations. -->
-      <_SunderQualificationImports Include="$(MSBuildAllProjects);$(MSBuildThisFileDirectory)Sunder.Package.Build*.targets;$(MSBuildThisFileDirectory)Sunder*.props" />
+      <!-- MSBuildAllProjects can omit shipped imports after restore. Bind them
+           in both native and Browser evaluations, preserving the separate
+           identity of project SDK inputs when the SDK owns the imports. -->
+      <_SunderQualificationImports Include="$(MSBuildAllProjects)" />
+      <_SunderQualificationImports Include="$(MSBuildThisFileDirectory)Sunder.Package.Build*.targets;$(MSBuildThisFileDirectory)Sunder*.props"
+                                   Condition="'$(_SunderPackageBuildSdkDirectory)' == ''" />
+      <_SunderBuildSdkInput Include="$(MSBuildThisFileDirectory)Sunder.*.props;$(MSBuildThisFileDirectory)Sunder.*.targets"
+                            Condition="'$(_SunderPackageBuildSdkDirectory)' != ''" />
     </ItemGroup>
     <ManageSunderPackageRoleInputsTask Action="Capture" ProjectDirectory="$(MSBuildProjectDirectory)" ProjectFile="$(MSBuildProjectFullPath)" ProjectAssetsFile="$(ProjectAssetsFile)"
                                       SourceRoot="$(SunderPackageRoleInputSourceRoot)" SdkDirectory="$(MSBuildToolsPath)" ProjectIdentity="$(MSBuildProjectName)" PackageVersion="$(Version)"
                                       Configuration="$(Configuration)" TargetFramework="$(TargetFramework)" RuntimeIdentifier="$(RuntimeIdentifier)" AssemblyName="$(AssemblyName)" AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                       OwnedContractsPath="$(SunderOwnedContractsPath)" ContractLockPath="$(SunderContractLockPath)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                       SourceFiles="@(_SunderQualifiedAuthoredCompile)" ResourceItems="@(_SunderResourceInputs)" PackageReferences="@(PackageReference)"
-                                      ProjectReferences="@(ProjectReference)" References="@(Reference)" ProjectImports="@(_SunderQualificationImports)"
+                                      ProjectReferences="@(ProjectReference)" References="@(Reference)" ProjectImports="@(_SunderQualificationImports)" BuildSdkInputs="@(_SunderBuildSdkInput)"
                                       GeneratorAnalyzers="@(Analyzer)" Properties="@(_SunderQualificationProperty)" Usings="@(Using)" BrowserApp="$(SunderBrowserApp)">
       <Output TaskParameter="Result" ItemName="_SunderQualifiedRoleInputFrame" />
     </ManageSunderPackageRoleInputsTask>

@@ -89,6 +89,40 @@ public sealed class SunderPackageAuthoringCompilerTests
     }
 
     [Fact]
+    public void Analyze_ChecksSubscriptionsInEachConsumingRole()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Sunder.Sdk.Services;
+            using Sunder.Sdk.Packaging;
+            using Api = Sunder.Generated.Packages.Example_Notes_Services;
+            namespace Example;
+            [SunderService(SunderServiceExposure.Public, Key = "extension")]
+            [SunderAppUse(Actions = ["discover"])]
+            [SunderRuntimeUse(Actions = ["discover", "subscribe"])]
+            public interface IExtensionService { IAsyncEnumerable<string> WatchAsync(string text); }
+            [SunderPackageCodeRole(SunderPackageCodeRole.App)]
+            public sealed class View;
+            [SunderPackageCodeRole(SunderPackageCodeRole.Shared)]
+            public static class Client
+            {
+                public static IAsyncEnumerable<string> Start(Api.IExtensionService api) => api.WatchAsync("hello");
+            }
+            """;
+        var denied = Analyze(source);
+        Assert.True(denied.Compilation.Success, Errors(denied));
+        var error = Assert.Single(denied.RolePlan.Diagnostics);
+        Assert.Equal("package-authoring.missing-action", error.Id);
+        Assert.Contains("App", error.Message);
+        Assert.Contains("'subscribe'", error.Message);
+        var allowed = Analyze(source.Replace("SunderAppUse(Actions = [\"discover\"]", "SunderAppUse(Actions = [\"discover\", \"subscribe\"]", StringComparison.Ordinal));
+        Assert.True(allowed.Success, Errors(allowed));
+        var runtime = Analyze(source.Replace("SunderRuntimeUse(Actions = [\"discover\", \"subscribe\"]", "SunderRuntimeUse(Actions = [\"discover\"]", StringComparison.Ordinal));
+        Assert.Equal(2, runtime.RolePlan.Diagnostics.Count);
+        Assert.Contains(runtime.RolePlan.Diagnostics, diagnostic => diagnostic.Message.Contains("Runtime", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Analyze_GeneratedInterfaceOmitsHostContextAndPreservesTaskAndStreamShapes()
     {
         var source = Service.Replace("\r\n", "\n", StringComparison.Ordinal)

@@ -243,9 +243,11 @@ public sealed class PackageCapabilityInferenceTests
         task.RuntimeCopyLocalPaths = [new MSBuildTaskItem(dependencyPath)];
         task.AuthoredAssemblyPaths = [new MSBuildTaskItem(dependencyPath)];
 
-        Assert.True(task.Execute(), string.Join(Environment.NewLine, buildEngine.Errors));
-        using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
-        Assert.Contains(SunderSdkCapabilities.NotificationsV1, ReadCapabilities(document.RootElement));
+        Assert.False(task.Execute());
+        var error = Assert.Single(buildEngine.Errors);
+        Assert.Contains("package-authoring.unsupported-capability", error);
+        Assert.Contains(SunderSdkCapabilities.NotificationsV1, error);
+        Assert.False(File.Exists(manifestPath));
     }
 
     [Fact]

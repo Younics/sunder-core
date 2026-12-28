@@ -5,6 +5,22 @@ import { createBrowserContext, getSunder, waitForSunder, type SunderBrowserApi }
 import {liveWatch,provider} from "./service-binding-fixture";
 import { RpcError } from "../src/types";
 
+test("RPC hints distinguish App shutdown, replaced bindings and call-local failures without granting authority", () => {
+  const stopping = { kind: "unavailable", code: "rpc.app.stopping", message: "closed", retrySafety: "unsafe" } as const;
+  const stopped = new RpcError(stopping);
+  assert.ok(stopped.isAppStopping && !stopped.isBindingRetired && !stopped.isHostAuthenticated);
+  assert.equal(new RpcError({ ...stopping, retrySafety: "safe" }).isAppStopping, false);
+  assert.equal(new RpcError({ ...stopping, dispatchState: "possibly-dispatched" }).isAppStopping, false);
+  const replaced = new RpcError({ ...stopping, code: "rpc.app-session.retired" });
+  assert.ok(replaced.isBindingRetired && !replaced.isAppStopping);
+  assert.ok(new RpcError({ ...stopping, kind: "stale-endpoint" }).isBindingRetired);
+  const failed = { ...stopping, code: "rpc.provider.handler-fault", dispatchState: "possibly-dispatched" } as const;
+  const handler = new RpcError(failed, true);
+  assert.ok(handler.isHandlerFailure && !handler.isBindingRetired && !handler.isAppStopping);
+  assert.deepEqual(handler.error, failed);
+  assert.equal(new RpcError({ ...failed, kind: "provider-faulted" }).isHandlerFailure, false);
+});
+
 const identity: ApiIdentity = { packageId: "example.provider", contractId: "example.service", contractVersion: "1.0.0", descriptorSha256: "a".repeat(64), abiSha256: "b".repeat(64) };
 function transport() {
   const calls = { discover: 0, invoke: 0, subscribe: 0, open: 0, close: 0, iteratorClosed: 0 };

@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\packages\Sunder.Sdk\Sunder.Sdk.csproj" />
+    <Compile Include="..\..\packages\Sunder.Sdk\Packaging\PackageIdSyntax.cs" Link="PackageIdSyntax.cs" />
   </ItemGroup>
 
 </Project>

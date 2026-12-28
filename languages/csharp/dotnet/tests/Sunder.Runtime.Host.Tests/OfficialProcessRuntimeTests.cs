@@ -328,8 +328,8 @@ public sealed partial class OfficialProcessRuntimeTests(
             new RuntimeProcessPolicyOptions { StartupTimeout = TimeSpan.FromMilliseconds(150) });
         try
         {
-            await Assert.ThrowsAsync<TimeoutException>(async () =>
-                await activated.Worker.ComposeAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+            await Assert.ThrowsAsync<TimeoutException>(() => activated.Worker.ComposeAsync())
+                .WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally
         {

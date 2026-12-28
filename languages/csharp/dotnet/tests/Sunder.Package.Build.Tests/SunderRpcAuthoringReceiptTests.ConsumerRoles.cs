@@ -66,6 +66,30 @@ public sealed partial class SunderRpcAuthoringReceiptTests
     }
 
     [Fact]
+    public void ReexportOfSelectedServiceCannotBroadenActionsForTheSameRole()
+    {
+        var document = LockDocument();
+        AddReexport(document, consumer: true, provider: false);
+        var owner = document["packageImports"]!["example.dependency"]!;
+        var reexport = document["packageImports"]!["example.reexport"]!;
+        owner["requiredContracts"] = new JsonArray(ContractId);
+        reexport["requiredContracts"] = new JsonArray();
+        owner["selectedContracts"] = new JsonObject { [ContractId] = new JsonArray("discover") };
+        var conflicting = ReadLock(document);
+        Assert.Contains("package-api.actions-invalid", Assert.Throws<InvalidDataException>(() =>
+            Prepare(conflicting)).Message, StringComparison.Ordinal);
+
+        reexport["selectedContracts"] = owner["selectedContracts"]!.DeepClone();
+        var selection = ReadLock(document);
+        var imports = Prepare(selection);
+        var receipt = AssertReceipt(Write(selection, Compile(imports), imports));
+        var use = Assert.Single(receipt.GetProperty("uses").EnumerateArray());
+        Assert.True(use.GetProperty("required").GetBoolean());
+        Assert.Equal("discover", Assert.Single(use.GetProperty("actions").EnumerateArray()).GetString());
+        Assert.Equal(2, receipt.GetProperty("packageApiImports").GetArrayLength());
+    }
+
+    [Fact]
     public void RequiredWinsIsScopedToConsumerRoleAcrossOwnerAndReexport()
     {
         var document = LockDocument(); AddReexport(document, consumer: true, provider: false);

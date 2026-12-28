@@ -1878,22 +1878,26 @@ test("source optional references obey occurrence policy over framed Worker looku
 }
 
 test("negotiated Node operational outcomes preserve overload and genuine Host failures but reject forged authority",async t=>{
-  for(const scenario of ["local","host-resource-exhausted","host-unavailable","host-deadline-exceeded","forged","legacy"] as const)await t.test(scenario,async()=>{
+  for(const scenario of ["local","host-resource-exhausted","host-unavailable","host-handler-fault","host-deadline-exceeded","forged","legacy"] as const)await t.test(scenario,async()=>{
     const worker=startWorker(undefined,false,packageIdentity.packageVersion,scenario!=="legacy");
     try{
       await handshake(worker);
       send(worker,invocation("pressure-call","unary",scenario==="forged"?"forged-pressure":scenario.startsWith("host-")?"nested-pressure":"pressure"));
       const held:JsonValue[]=[];
       if(scenario.startsWith("host-")){
-        const nested=await worker.messages.next();assert.equal(nested.type,"worker.discover");
-        send(worker,{type:"host.error",id:nested.id!,error:{kind:scenario.slice(5),code:"rpc.test.operational",message:"Host-owned rejection",dispatchState:"not-dispatched",retrySafety:"safe"}});
+        const nested=await worker.messages.next();assert.equal(nested.type,"worker.invoke");
+        const error=scenario==="host-handler-fault"
+          ? {kind:"unavailable",code:"rpc.provider.handler-fault",dispatchState:"possibly-dispatched"}
+          : {kind:scenario.slice(5),code:"rpc.test.operational",dispatchState:"not-dispatched"};
+        send(worker,{type:"host.error",id:nested.id!,error:{...error,message:"Host-owned rejection",retrySafety:"safe"}});
       }else if(scenario!=="forged"){
         for(let index=0;index<32;index++){const nested=await worker.messages.next();assert.equal(nested.type,"worker.discover");held.push(nested.id!);}
       }
       let terminal=await worker.messages.next();
-      if(scenario==="forged"||scenario==="legacy"){
+      if(scenario==="forged"||scenario==="legacy"||scenario==="host-handler-fault"){
         assert.equal(terminal.type,"worker.provider-fault-diagnostic");send(worker,{type:"host.result",id:terminal.id!,value:null});terminal=await worker.messages.next();
-        assert.equal(object(terminal.error).code,"rpc.provider.handler-fault");
+        assert.equal(terminal.type,"worker.error");
+        assert.deepEqual(terminal.error,{kind:"provider-fault",code:"rpc.provider.handler-fault",message:"The process provider handler failed."});
       }else{
         assert.equal(terminal.type,"worker.error");
         assert.deepEqual(terminal.error,{kind:"operational",code:scenario==="local"?"resource-exhausted":scenario.slice(5),message:"The provider could not complete the RPC operation."});

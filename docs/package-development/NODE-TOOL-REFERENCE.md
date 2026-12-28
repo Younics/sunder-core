@@ -15,7 +15,6 @@ distribution. The Host launches it with `sunder.runtime.node`, range
   "id": "example.package",
   "name": "Example",
   "version": "1.0.0",
-  "workerCapabilities": [],
   "services": { "module": "src/services.ts" }
 }
 ```
@@ -297,7 +296,13 @@ canonical and pinned. A targeted update can bind a local selection to a Registry
 an existing origin cannot be overridden. `--include-prerelease`/`--exclude-prerelease`
 are explicit tri-state review inputs. `--local-name` selects the generated token alias.
 
-Add defaults to required package presence, optional provider readiness, and stored
+For a [scoped selection](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses),
+pass `--consumer-roles runtime --services 'example.weather.forecast:discover+invoke'`
+on Add. Use `--preview` to review the proposed permissions and provenance without
+writing the lock. Targeted Update keeps the selected services unless you supply
+`--services`; use `--services all` to select the complete API.
+
+Full-package Add defaults to required package presence, optional provider readiness, and stored
 `consumerRoles: ["app","runtime"]`. Only present package roles receive grants.
 Targeted Update preserves roles unless `--consumer-roles app|runtime|app,runtime`
 is supplied. Global updates reject per-selection overrides. Required readiness is
@@ -372,7 +377,7 @@ projection. Failure preserves previous archives and evidence.
 
 ## Capabilities, native assets and archive layout
 
-`workerCapabilities` is required even when empty. Optional APIs include settings,
+Omitting `workerCapabilities` selects no optional APIs. Optional APIs include settings,
 storage, key migrations, role-local workspace, secrets, logging, callbacks/auth and
 extended deadlines. The tool adds the fixed core/runtime/protocol/SDK capabilities;
 auth closes over callbacks and key migration closes over storage.

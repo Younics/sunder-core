@@ -2,7 +2,7 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Sunder.Package.Templates</PackageId>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <AssemblyVersion>$(SunderSdkAssemblyVersion)</AssemblyVersion>
     <Description>Create Sunder extensions with dotnet new: C# services, optional Avalonia desktop views, Stack support, and ready-to-use build and packaging configuration.</Description>
     <PackageTags>sunder;package;plugin;sdk;dotnet-new;template</PackageTags>

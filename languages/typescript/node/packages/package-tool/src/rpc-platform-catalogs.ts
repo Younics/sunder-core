@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalRpcDescriptorBytes, isPackageId, isPackageVersionRange, isSemanticVersion, isVersionInRange } from "@younics/sunder-sdk";
 import { verifyPlatformContractCatalog, type PlatformContractPins, type VerifiedPlatformContractCatalog } from "./platform-catalog";
@@ -10,6 +10,16 @@ import { withOutputLeases } from "./output";
 import { publishCatalogPair, readOwnedCatalogPair } from "./rpc-platform-cache";
 
 export const MAXIMUM_PLATFORM_CATALOG = 67_108_864;
+async function readLocalCatalog(input: string, identity?: string): Promise<Buffer> {
+  let path = await cachePath(input);
+  if (await files.exists(path) && (await lstat(path)).isDirectory()) {
+    const pinned = identity && join(path, `${identity}.json`);
+    path = pinned && await files.exists(pinned) ? pinned : join(path, "sunder-platform-contracts.v1.json");
+  }
+  if (!await files.exists(path)) contractError("contract-cache.entry-missing",
+    `Supply the sunder.core catalog ${identity ?? ""} at '${path}' with --platform-catalog. No Registry is inferred.`);
+  return files.read(path, MAXIMUM_PLATFORM_CATALOG);
+}
 const DIRECTORY = "platform-catalogs";
 export interface PlatformRequirement extends PlatformContractPins { readonly registryOrigin: string | undefined; readonly descriptorBytes: number }
 export function defaultPlatformKey(contractId: string): string {
@@ -24,7 +34,7 @@ export async function selectPlatformContract(contractId: string, origin: string 
   let catalog: VerifiedPlatformContractCatalog;
   if (localCatalog !== undefined) {
     signal?.throwIfAborted();
-    catalog = await verifyPlatformContractCatalog(await files.read(await cachePath(localCatalog), MAXIMUM_PLATFORM_CATALOG));
+    catalog = await verifyPlatformContractCatalog(await readLocalCatalog(localCatalog));
     if (!isVersionInRange(catalog.releaseVersion, range))
       contractError("platform-api.catalog-version-unsupported", "The local catalog is outside the requested release range.");
   } else {
@@ -73,11 +83,11 @@ export async function readPlatformCatalogs(lock: ContractLock, root: string): Pr
   const requirements = platformRequirements(lock); const result = new Map<string, VerifiedPlatformContractCatalog>();
   if (!requirements.length) return result;
   root = await cachePath(root);
-  if (!await files.exists(root)) missing();
+  if (!await files.exists(root)) missing(lock, requirements[0]);
   return withOutputLeases([root], async () => {
     await files.validateRoot(root, true);
     for (const hash of new Set(requirements.map(item => item.contentIdentity))) {
-      const path = catalogPath(root, hash); if (!await files.exists(path)) missing();
+      const path = catalogPath(root, hash); if (!await files.exists(path)) missing(lock, requirements.find(pin => pin.contentIdentity === hash));
       result.set(hash, await verifyPinnedPlatformCatalog(await readOwnedCatalogPair(join(root, DIRECTORY), hash), requirements.filter(item => item.contentIdentity === hash)));
     }
     return result;
@@ -94,8 +104,12 @@ export async function restorePlatformCatalogs(lock: ContractLock, root: string, 
     return catalogs;
   }
   if (options.platformCatalog !== undefined) {
-    const bytes = await files.read(await cachePath(options.platformCatalog), MAXIMUM_PLATFORM_CATALOG);
-    const catalog = await verifyPinnedPlatformCatalog(bytes, requirements); catalogs.set(catalog.contentIdentity, catalog); return catalogs;
+    for (const identity of new Set(requirements.map(pin => pin.contentIdentity))) {
+      options.signal?.throwIfAborted();
+      const bytes = await readLocalCatalog(options.platformCatalog, identity);
+      catalogs.set(identity, await verifyPinnedPlatformCatalog(bytes, requirements.filter(pin => pin.contentIdentity === identity)));
+    }
+    return catalogs;
   }
   if (options.candidate !== undefined) return readPlatformCatalogs(lock, root);
   const request = options.fetchImplementation ?? fetch;
@@ -158,7 +172,13 @@ export async function publishPlatformCatalogs(root: string, envelopes: ReadonlyM
   }, 30_000);
 }
 export function catalogPath(root: string, hash: string): string { return join(root, DIRECTORY, digest(hash) + ".json"); }
-function missing(): never { return contractError("contract-cache.entry-missing", "The exact selected platform catalog is absent. Supply --platform-catalog to contracts restore for local selections."); }
+function missing(lock?: ContractLock, pin?: PlatformRequirement): never {
+  const owners = [...lock?.packageArtifacts.values() ?? []].filter(item => [...item.contracts.values()].some(contract =>
+    contract.authorityKind === "platform" && contract.selectedAuthorityContentIdentity === pin?.contentIdentity))
+    .map(item => `${item.packageId} ${item.selectedPackageVersion}`).sort();
+  const detail = pin ? ` sunder.core ${pin.releaseVersion} (${pin.contentIdentity}) for ${pin.contractId}${owners.length ? " required by " + owners.join(", ") : ""}.` : "";
+  return contractError("contract-cache.entry-missing", `The exact selected platform catalog is absent.${detail} Supply --platform-catalog <file-or-directory> on this command or contracts restore. No Registry is inferred.`);
+}
 function invalid(message: string): never { return contractError("platform-api.catalog-invalid", message); }
 function record(value: unknown): Record<string, unknown> { if (value === null || typeof value !== "object" || Array.isArray(value)) return invalid("Expected catalog metadata object."); return value as Record<string, unknown>; }
 function sameRecord(left: Record<string, unknown>, right: Record<string, unknown>): boolean { return Object.keys(left).length === Object.keys(right).length && Object.keys(right).every(key => Object.hasOwn(left, key) && left[key] === right[key]); }

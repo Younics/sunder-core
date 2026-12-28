@@ -34,6 +34,23 @@ public sealed class WorkerExecutionObservationCapabilityTests
     }
 
     [Theory]
+    [InlineData("Services", "SunderContent", "ReadAllBytesAsync")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsAppStopping")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsBindingRetired")]
+    [InlineData("Rpc", "SunderRpcException", "get_IsHandlerFailure")]
+    public void OnlyNewManagedClientMembersRequireTheirHostImplementation(string area, string type, string member)
+    {
+        var diagnostics = new List<string>();
+        var catalog = SdkCapabilityCatalog.Create([typeof(IPackageContext).Assembly.Location], diagnostics);
+        var ns = "Sunder.Sdk." + area;
+        var result = catalog.ResolveMember("Sunder.Sdk", ns, type, member);
+        Assert.Empty(diagnostics);
+        Assert.True(result.IsResolved);
+        Assert.Contains(SunderSdkCapabilities.ManagedRpcClientV1, result.DeclaredCapabilities);
+        Assert.DoesNotContain(SunderSdkCapabilities.ManagedRpcClientV1, catalog.ResolveType("Sunder.Sdk", ns, type).DeclaredCapabilities);
+    }
+
+    [Theory]
     [InlineData(nameof(PackageDevelopmentStatus), "get_RuntimeRevision", SunderSdkCapabilities.PackageDevelopmentRevisionsV1)]
     [InlineData(nameof(PackageDevelopmentStatus), "get_AppliedRevision", SunderSdkCapabilities.PackageDevelopmentRevisionsV1)]
     [InlineData(nameof(IPackageDevelopmentSession), "ReloadAsync", SunderSdkCapabilities.PackageDevelopmentReloadV1)]
@@ -71,16 +88,20 @@ public sealed class WorkerExecutionObservationCapabilityTests
 
         var worker = SunderPackageCompositionPlannerTests.Analyze(Source.Replace("CounterService()",
             $"CounterService({parameter})", StringComparison.Ordinal));
+        // Even a defaulted parameter leaves a reference to the App-only type in
+        // Worker metadata. Verify composition independently of that earlier error.
+        Assert.False(worker.Success);
+        var diagnostic = Assert.Single(worker.RolePlan.Diagnostics);
+        Assert.Equal("package-authoring.unsupported-capability", diagnostic.Id);
+        Assert.Contains(SunderSdkCapabilities.WorkerExecutionObservationsV1, diagnostic.Message);
+        var plan = SunderPackageCompositionPlanner.Plan(worker);
         if (optional)
         {
-            // An App-only service never becomes a Worker grant just because its
-            // constructor parameter is nullable and has a local default.
-            Assert.True(worker.Success);
-            Assert.Empty(Assert.Single(worker.Composition!.Worker, entry => entry.Type.Name == "CounterService").Arguments);
-            Assert.DoesNotContain("dependencies.GetRequiredService<global::Sunder.Sdk.Abstractions.IPackageWorkerExecutionObservations>()",
-                SunderPackageCompositionEmitter.EmitWorker(worker).Text, StringComparison.Ordinal);
+            Assert.Empty(plan.Diagnostics);
+            Assert.Empty(Assert.Single(plan.Worker, entry => entry.Type.Name == "CounterService").Arguments);
+            Assert.Throws<InvalidOperationException>(() => SunderPackageCompositionEmitter.EmitWorker(worker with { Composition = plan }));
         }
-        else Assert.Contains(worker.RolePlan.Diagnostics, error => error.Id == "package-authoring.di-unresolved");
+        else Assert.Contains(plan.Diagnostics, error => error.Id == "package-authoring.di-unresolved");
     }
 
     private const string Source = """

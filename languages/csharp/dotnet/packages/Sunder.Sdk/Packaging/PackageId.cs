@@ -7,7 +7,7 @@ namespace Sunder.Sdk.Packaging;
 public readonly record struct PackageId
 {
     /// <summary>Maximum supported package identifier length.</summary>
-    public const int MaximumLength = 128;
+    public const int MaximumLength = PackageIdSyntax.MaximumLength;
 
     private readonly string? _value;
 
@@ -24,15 +24,7 @@ public readonly record struct PackageId
     public static bool TryParse(string? value, out PackageId packageId)
     {
         packageId = default;
-        if (string.IsNullOrEmpty(value) || value.Length > MaximumLength)
-        {
-            return false;
-        }
-
-        var segments = value.Split('.');
-        if (segments.Any(static segment => segment.Length == 0
-                                           || segment.Any(static character => character is not (>= 'a' and <= 'z')
-                                                                                           and not (>= '0' and <= '9'))))
+        if (value is null || !PackageIdSyntax.IsCanonical(value))
         {
             return false;
         }

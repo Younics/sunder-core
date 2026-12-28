@@ -185,36 +185,29 @@ Optional metadata:
 
 ## Selected package services
 
-The current first-party Agent package line is `2.0.0`. Its 18 public
-`younics.ai.agent.*` contract families start at `1.0.0`; package-private contracts
-follow package version `2.0.0` (13 current private APIs). Package Maker is
-`younics.sunder.package.maker`. Agent's independently reviewed
-`compatibility/agent-current-inventory.json` defines the current 15 project/package
-pairs and 64 providers; the workspace-path migrator API is absent. Current byte
-expectations are separately reviewed in `compatibility/agent-current-contracts.json`,
-after qualification of fresh artifacts. Archived identity maps and predecessor
-descriptors do not define these expectations.
-
-Package API selection stores explicit `consumerRoles`. New Add defaults to both
-App and Runtime; Update and Restore preserve existing reviewed intent. Each role
-gets its complete selected public package API with independent required-wins policy.
-
-Generated names use the canonical package ID, independent of import aliases and
-authored namespaces. Uppercase the first character of each dot-separated segment,
-join the segments with `_`, and append the area suffix; a digit-leading stem gets
-a leading `_`. For `younics.ai.agent`:
+Start with the public inventory of the package version you intend to use.
+For example, to read a profile from an Agent Worker, select
+`younics.ai.agent.runtime.catalog` with `discover` and `invoke` for Runtime.
+Use the [selection preview](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses)
+to check the artifact, permissions and provider readiness before updating the lock.
+Copy the C# alias from the preview into the file that needs it:
 
 ```csharp
-using Sunder.Generated.Packages.Younics_Ai_Agent_Models;
-using Sunder.Generated.Packages.Younics_Ai_Agent_Services;
+using IRuntimeCatalogService = global::Sunder.Generated.Packages.Younics_Ai_Agent_Services.CYounics_Ai_Agent_Runtime_Catalog.IRuntimeCatalogService;
 ```
 
-The injectable selected-package root is `IPackageApi`. Imported service interfaces
-use contract-symbol subnamespaces: `CYounics_Ai_Agent_Chat_Provider.IChatProviderService`
-and `CYounics_Ai_Agent_Runtime_Catalog.IRuntimeCatalogService` under `_Services`.
-For example, an injected Agent `IPackageApi` exposes
+Inject `IServiceProviders<IRuntimeCatalogService>` when your package needs to
+choose among [authorized providers](#multiple-providers-and-typed-references).
+If you need the selected package itself, inject its `IPackageApi` from
+`Sunder.Generated.Packages.Younics_Ai_Agent_Services`. Its contract scopes are
+root properties. For example, an injected Agent `IPackageApi` exposes
 `agent.Younics_Ai_Agent_Runtime_Catalog.RuntimeCatalog.GetProfileAsync(profileId, token)`.
-Contract scopes are root properties; shared models remain flat under `_Models`.
+
+Scoped Add requires explicit `consumerRoles`. Full-package Add defaults to both
+App and Runtime. A targeted Update preserves omitted roles and services; Restore
+keeps the reviewed selection. The complete artifact inventory stays pinned
+even when a role uses one service. Each role has its own readiness policy:
+if any use of a contract requires a provider, that role requires one.
 
 Owned roles reuse authored business records. Importers receive one generated model
 per source identity in the authority package's flat `_Models` namespace, shared
@@ -245,8 +238,9 @@ A dispatched call is never replayed automatically. Type availability, injection 
 reference possession do not grant access: reviewed role/action uses and Host grants
 remain authoritative. Provider-only imports do not infer consumer uses.
 
-For a narrowly selected imported service, declare the Runtime actions the actual
-implementation needs, using its canonical generated type:
+A provider implementation that receives a typed service reference can declare
+the Runtime actions it needs on that imported type. For example, a provider
+that only checks availability can use:
 
 ```csharp
 [SunderRuntimeUse(typeof(IExecutionTargetService), Actions = ["discover"])]
@@ -255,8 +249,9 @@ implementation needs, using its canonical generated type:
 Place this on the consuming class/interface. The type must resolve in the validated
 import set; the attribute neither selects a package nor grants publication authority.
 Discovery-only use supports reference availability checks without requesting invocation.
-Request `invoke` or `subscribe` only when the implementation needs those actions.
-Readiness defaults to optional; type availability alone never supplies a use declaration.
+Include `invoke` for unary calls or `subscribe` for streams. A typed declaration
+cannot narrow an existing full-package selection. Use a targeted package API
+update to narrow the lock. Readiness defaults to optional.
 
 ## Multiple providers and typed references
 
@@ -309,6 +304,26 @@ dependency. Caller/callee cancellation and required-reference participants still
 apply. Permission denial, malformed metadata and unsafe/possibly-dispatched failures
 are not converted to null; this is no retry or blanket exception-suppression policy.
 
+## A failed call
+
+Handle a declared domain error as part of the service's contract. For other
+failures, `SunderRpcException` provides three hints. The Node `RpcError` names
+use a lowercase initial (`isAppStopping`, `isBindingRetired`, `isHandlerFailure`).
+
+| Hint | How to respond |
+| --- | --- |
+| `IsAppStopping` | End App-owned work and drain it without reconnecting. |
+| `IsBindingRetired` | Discard the old binding. A resumable observer may select a current provider and restore its snapshot after checking identity and continuity. |
+| `IsHandlerFailure` | Report the failed operation once. Keep any accepted stream items. The failure alone says nothing about whether the provider can handle a later call. |
+
+None of these hints proves that a handler did or did not run. A remote side
+effect may already have happened. Keep the original operation's ticket or
+receipt and reconcile it before considering a new request. The transport never
+automatically repeats a submission, mutation or stream. The App-only
+`HasTrustedNoDispatchEvidence` check applies to the original unary call alone.
+The managed hints and bounded content read infer `managed-rpc-client.v1`
+on the role using them. Use a compatible Host and CLI for archive validation.
+
 ## Content and transient authority
 
 Use `SunderContent` in ordinary arguments, results and nested records. Create local
@@ -325,6 +340,19 @@ Sending does not dispose the author's content. `FromStream` owns its input unles
 call or stream iteration, within its cancellation, deadline, provider and DI lifetime.
 Borrowed provider request content remains bounded by the handler. Generated bindings
 own registration, forwarding and resource leases; authors create no RPC scopes.
+
+For a small result with a known length, set the largest size your operation
+accepts. For example, to require a digest and read at most 64 KiB:
+
+```csharp
+await using var result = await documents.DownloadAsync(id, token);
+var bytes = await result.ReadAllBytesAsync(64 * 1024, requireSha256: true, cancellationToken: token);
+```
+
+The read checks the length before opening, verifies exact end of stream and
+checks any advertised SHA-256 even when the digest is optional. It closes its
+read stream. The caller still disposes the content. For unknown lengths or
+large transfers, stream with `OpenReadAsync` and enforce your own byte limit.
 
 A replayable content-output watch may put
 `[SunderMethod(CompleteOnResponseContentRetirement = true)]` on its **provider

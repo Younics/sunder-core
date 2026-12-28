@@ -127,7 +127,7 @@ test("smoke builds the canonical dev package and delegates to the managed Sunder
   }
 });
 
-test("worker capabilities are explicit, closed, canonical, and stamped on every worker target", async () => {
+test("worker capabilities default to none, are closed, canonical, and stamped on every worker target", async () => {
   const root = await createFixture();
   try {
     const configPath = resolve(root, "sunder.package.json");
@@ -165,6 +165,8 @@ test("worker capabilities are explicit, closed, canonical, and stamped on every 
     const missing = { ...baseline };
     delete missing.workerCapabilities;
     await writeFile(configPath, `${JSON.stringify(missing, null, 2)}\n`, "utf8");
+    assert.deepEqual((await prepareProject(root)).config.workerCapabilities, []);
+    await writeFile(configPath, JSON.stringify({ ...missing, workerCapabilities: null }));
     await assert.rejects(() => prepareProject(root), /workerCapabilities must be an array/u);
     await writeFile(configPath, `${JSON.stringify({ ...baseline, workerCapabilities: ["storage.key-migration.v1"] }, null, 2)}\n`, "utf8");
     assert.deepEqual(
@@ -634,11 +636,11 @@ test("public package tooling contains no embedded Node or SEA production surface
   for (const template of ["template", "template-react-node"]) {
     const value = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "package.json"), "utf8")) as PackageJson;
     assert.equal(value.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
-    assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.1.0 <2.0.0");
+    assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.4.0 <2.0.0");
     const config = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "sunder.package.json"), "utf8")) as {
-      readonly workerCapabilities: readonly string[];
+      readonly workerCapabilities?: readonly string[];
     };
-    assert.deepEqual(config.workerCapabilities, []);
+    assert.equal(Object.hasOwn(config, "workerCapabilities"), false);
   }
   const moduleFixture = JSON.parse(await readFile(resolve(packageRoot, "..", "..", "fixtures", "runtime-backed-worker", "sunder.package.json"), "utf8")) as {
     readonly summary: string;

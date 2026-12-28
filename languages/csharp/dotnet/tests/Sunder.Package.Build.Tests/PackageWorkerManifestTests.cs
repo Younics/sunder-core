@@ -16,15 +16,7 @@ public sealed class PackageWorkerManifestTests
         var manifestPath = Path.Combine(CreateTempDirectory(), "sunder-package.json");
         var buildEngine = new TestBuildEngine();
         var task = CreateTask(manifestPath, buildEngine);
-        var target = new MSBuildTaskItem("runtime/linux-arm64");
-        target.SetMetadata("Kind", SunderPackageFormat.WorkerTargetKind);
-        task.PackageTargets = [target];
-        task.RuntimeIdentifier = "linux-arm64";
-        task.OutputType = "Exe";
-        task.SelfContained = false;
-        task.UseAppHost = false;
-        task.PublishSingleFile = false;
-        task.PublishTrimmed = false;
+        ConfigureWorkerTask(task, "linux-arm64");
         task.SdkCapabilities = [new MSBuildTaskItem("worker-protocol.v2")];
 
         Assert.True(task.Execute(), string.Join(Environment.NewLine, buildEngine.Errors));
@@ -34,6 +26,18 @@ public sealed class PackageWorkerManifestTests
         Assert.Equal(SunderPackageFormat.WorkerTargetKind, generated.GetProperty("kind").GetString());
         Assert.Equal("lib/ManifestPackage.dll", generated.GetProperty("entryPoint").GetString());
         Assert.Equal("ManifestPackage.dll", task.WorkerEntryPointRelativePath);
+    }
+
+    [Fact]
+    public void GenerateManifest_RejectsAppCapabilitiesInWorkerAssembly()
+    {
+        var engine = new TestBuildEngine();
+        var task = CreateTask(Path.Combine(CreateTempDirectory(), "sunder-package.json"), engine);
+        ConfigureWorkerTask(task, "linux-arm64");
+        task.TargetAssemblyPath = ManifestAssemblyPath;
+        Assert.False(task.Execute());
+        Assert.Contains(engine.Errors, error => error.Contains("package-authoring.unsupported-capability", StringComparison.Ordinal)
+            && error.Contains("runtime/linux-arm64", StringComparison.Ordinal) && error.Contains("'views.v1'", StringComparison.Ordinal));
     }
 
     [Fact]

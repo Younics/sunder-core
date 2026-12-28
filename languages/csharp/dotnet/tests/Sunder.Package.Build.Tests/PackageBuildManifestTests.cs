@@ -98,19 +98,9 @@ public sealed class PackageBuildManifestTests
         var assemblyPath = CopyAssemblyWithIncompatibleMachine(ManifestAssemblyPath);
         var manifestPath = Path.Combine(Path.GetDirectoryName(assemblyPath)!, "sunder-package.json");
         var buildEngine = new TestBuildEngine();
-        var task = CreateFixtureTask(assemblyPath, manifestPath, buildEngine);
-        task.SdkCapabilities =
-        [
-            new MSBuildTaskItem(SunderSdkCapabilities.CallbacksV1),
-            new MSBuildTaskItem("worker-protocol.v2"),
-        ];
-        task.ReferencePaths =
-        [
-            new MSBuildTaskItem(typeof(SunderPackageAttribute).Assembly.Location),
-            new MSBuildTaskItem(typeof(IAvaloniaPackageContributionRegistry).Assembly.Location),
-            new MSBuildTaskItem(typeof(IPackageStackExporter).Assembly.Location),
-            new MSBuildTaskItem(typeof(SunderWorkerProviderRegistration).Assembly.Location),
-        ];
+        var task = CreateTask(manifestPath, buildEngine);
+        task.TargetAssemblyPath = assemblyPath;
+        task.ProjectDirectory = Path.GetDirectoryName(assemblyPath)!;
 
         Assert.True(task.Execute(), string.Join(Environment.NewLine, buildEngine.Errors));
         using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));

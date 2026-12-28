@@ -186,8 +186,7 @@ internal static partial class SunderRpcContractCache
         foreach (var import in contractLock.PackageImports.Values)
         {
             var artifact = contractLock.PackageArtifacts[import.PackageId];
-            foreach (var contract in artifact.Contracts.Values.Where(static contract =>
-                         string.Equals(contract.AuthorityKind, "package", StringComparison.Ordinal)))
+            foreach (var contract in import.Selected(artifact))
             {
                 AddRequirement(requirements, From(contract));
             }
@@ -220,7 +219,7 @@ internal static partial class SunderRpcContractCache
         var requirements = new Dictionary<string, SunderRpcContractCacheRequirement>(GetRequirements(contractLock), StringComparer.Ordinal);
         var pending = new Queue<(string PackageId, string ContractId)>();
         foreach (var import in contractLock.PackageImports.Values)
-            foreach (var contract in contractLock.PackageArtifacts[import.PackageId].Contracts.Values.Where(contract => contract.AuthorityKind == "package"))
+            foreach (var contract in import.Selected(contractLock.PackageArtifacts[import.PackageId]))
                 pending.Enqueue((import.PackageId, contract.ContractId));
         foreach (var import in contractLock.ProviderImports.Values) pending.Enqueue((import.PackageId, import.ContractId));
         var visited = new HashSet<(string PackageId, string ContractId)>();

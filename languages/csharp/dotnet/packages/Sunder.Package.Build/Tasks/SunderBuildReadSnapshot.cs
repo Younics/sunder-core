@@ -38,7 +38,7 @@ internal sealed class SunderBuildReadSnapshot : IDisposable
         path = Path.GetFullPath(path);
         if (snapshot._files.TryGetValue(path, out var captured))
         {
-            if (captured.Length > maximumBytes) throw new InvalidDataException($"The {label} '{path}' exceeds the {maximumBytes}-byte limit.");
+            if (captured.Length > maximumBytes) throw new InvalidDataException($"The {label} '{path}' exceeds the {maximumBytes}-byte limit ({captured.Length} bytes).");
             return captured.ToArray();
         }
         var bytes = snapshot.ReadCurrent(path, maximumBytes, label);

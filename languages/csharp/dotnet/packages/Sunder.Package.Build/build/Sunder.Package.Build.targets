@@ -891,6 +891,7 @@
 
   <Target Name="AddSunderPackageApi" DependsOnTargets="_PrepareSunderContractCommand">
     <ManageSunderPackageApiTask Operation="Add" ProjectDirectory="$(MSBuildProjectDirectory)" ConsumerRoles="$(SunderPackageApiConsumerRoles)"
+        Services="$(SunderPackageApiServices)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -908,6 +909,7 @@
   </Target>
   <Target Name="UpdateSunderPackageApi" DependsOnTargets="_PrepareSunderContractCommand">
     <ManageSunderPackageApiTask Operation="Update" ProjectDirectory="$(MSBuildProjectDirectory)" ConsumerRoles="$(SunderPackageApiConsumerRoles)"
+        Services="$(SunderPackageApiServices)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -924,7 +926,7 @@
                                OutputType="$(OutputType)" AssemblyName="$(AssemblyName)" DefineConstants="$(DefineConstants)" NullableEnabled="$(_SunderRpcNullableEnabled)" />
   </Target>
   <Target Name="RemoveSunderPackageApi" DependsOnTargets="_ValidateSunderContractCommandProject;_PrepareSunderPackageBuildTasks">
-    <ManageSunderPackageApiTask Operation="Remove" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="Remove" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)"
                                PackageId="$(SunderPackageId)" ContractId="$(SunderContractId)" VersionRange="$(SunderPackageVersionRange)"
@@ -933,7 +935,7 @@
                                Candidate="$(SunderPackageCandidatePath)" />
   </Target>
   <Target Name="RequireSunderPackageApi" DependsOnTargets="_ValidateSunderContractCommandProject;_PrepareSunderPackageBuildTasks">
-    <ManageSunderPackageApiTask Operation="Require" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="Require" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)"
                                PackageId="$(SunderPackageId)" ContractId="$(SunderContractId)" VersionRange="$(SunderPackageVersionRange)"
@@ -942,7 +944,7 @@
                                Candidate="$(SunderPackageCandidatePath)" />
   </Target>
   <Target Name="UnrequireSunderPackageApi" DependsOnTargets="_ValidateSunderContractCommandProject;_PrepareSunderPackageBuildTasks">
-    <ManageSunderPackageApiTask Operation="Unrequire" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="Unrequire" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)"
                                PackageId="$(SunderPackageId)" ContractId="$(SunderContractId)" VersionRange="$(SunderPackageVersionRange)"
@@ -951,7 +953,7 @@
                                Candidate="$(SunderPackageCandidatePath)" />
   </Target>
   <Target Name="ImplementSunderPackageApi" DependsOnTargets="_PrepareSunderContractCommand">
-    <ManageSunderPackageApiTask Operation="Implement" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="Implement" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -968,7 +970,7 @@
                                OutputType="$(OutputType)" AssemblyName="$(AssemblyName)" DefineConstants="$(DefineConstants)" NullableEnabled="$(_SunderRpcNullableEnabled)" />
   </Target>
   <Target Name="UnimplementSunderPackageApi" DependsOnTargets="_PrepareSunderContractCommand">
-    <ManageSunderPackageApiTask Operation="Unimplement" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="Unimplement" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -994,7 +996,7 @@
   </Target>
 
   <Target Name="ImplementSunderPlatformApi" DependsOnTargets="_PrepareSunderContractCommand">
-    <ManageSunderPackageApiTask Operation="PlatformImplement" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="PlatformImplement" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -1010,7 +1012,7 @@
                                OutputType="$(OutputType)" AssemblyName="$(AssemblyName)" DefineConstants="$(DefineConstants)" NullableEnabled="$(_SunderRpcNullableEnabled)" />
   </Target>
   <Target Name="UpdateSunderPlatformApi" DependsOnTargets="_PrepareSunderContractCommand">
-    <ManageSunderPackageApiTask Operation="PlatformUpdate" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="PlatformUpdate" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"
@@ -1026,7 +1028,7 @@
                                OutputType="$(OutputType)" AssemblyName="$(AssemblyName)" DefineConstants="$(DefineConstants)" NullableEnabled="$(_SunderRpcNullableEnabled)" />
   </Target>
   <Target Name="UnimplementSunderPlatformApi" DependsOnTargets="_PrepareSunderContractCommand">
-    <ManageSunderPackageApiTask Operation="PlatformUnimplement" ProjectDirectory="$(MSBuildProjectDirectory)"
+    <ManageSunderPackageApiTask Operation="PlatformUnimplement" ProjectDirectory="$(MSBuildProjectDirectory)" Preview="$(SunderPackageApiPreview)"
                                ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                                GeneratePackageRoles="$(_SunderPackageSingleProject)" ResourceItems="@(_SunderResourceInputs)"
                                GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"

@@ -7,10 +7,6 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Sunder.Sdk.Worker")]
 [assembly: InternalsVisibleTo("Sunder.Sdk.PublicApi.Tests")]
 [assembly: InternalsVisibleTo("Sunder.Package.Build")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Integration.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Builder.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Mcp.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Execution.Local.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Memory.Semantic.Tests")]
-[assembly: InternalsVisibleTo("Sunder.Package.Agent.Presentation.Tests")]
+// Only the in-process fixture constructs invocation authorities. Individual
+// package test projects exercise the same public SDK as the package.
+[assembly: InternalsVisibleTo("Sunder.Package.Agent.TestSupport")]

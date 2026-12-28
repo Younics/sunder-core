@@ -91,7 +91,7 @@ internal static partial class SunderRpcSchemaProfile
         }
     }
 
-    private static bool IsDuration(string value)
+    internal static bool IsDuration(string value)
     {
         if (value.Length < 3 || value[0] != 'P') return false;
         var index = 1;

@@ -24,20 +24,22 @@ public sealed partial class GenerateSunderRpcBindingsTask
         var inputs = new SunderRpcInputSnapshot();
         if (baseline is not null) inputs.Record(path, baseline.ExactBytes);
         else inputs.ExpectAbsent(path);
-        if (baseline is null && !HasPriorAuthoringEvidence(projectDirectory, generatedDirectory, publicOnly: false))
+        // Updating an existing selection must check its providers and typed
+        // uses even on a clean checkout with no owned API or generated files.
+        if (operation is "Add" or "Implement" or "PlatformImplement"
+            && baseline is null && !HasPriorAuthoringEvidence(projectDirectory, generatedDirectory, publicOnly: false))
         {
             foreach (var evidence in BootstrapEvidencePaths(generatedDirectory))
                 if (File.Exists(evidence)) _ = inputs.Read(evidence, 67_108_864, "prior private authoring evidence"); else inputs.ExpectAbsent(evidence);
             ValidateSourceDocumentDimensions();
-            var sources = ReadSourceFiles(projectDirectory, inputs)
+            _ = ReadSourceFiles(projectDirectory, inputs)
                 ?? throw new InvalidDataException("rpc-authoring.evidence-mismatch: Initial dependency source inputs could not be captured.");
-            if (sources.Count > 512 || sources.Sum(source => (long)Utf8NoBom.GetByteCount(source.Text)) > 4_194_304)
-                throw new InvalidDataException("rpc-authoring.source-limit-exceeded: Initial dependency source inputs exceed the authoring budget.");
             var lockPath = ResolveProjectFile(projectDirectory, ContractLockPath, SunderRpcAuthoringDocuments.ContractLockFileName);
             var contractLock = SunderRpcAuthoringDocuments.ReadContractLock(lockPath, AllowDevelopmentRegistryOrigin);
             inputs.Record(lockPath, contractLock.ExactBytes);
-            _ = Sunder.Package.Build.Rpc.Authoring.CSharp.SunderRpcCSharpImportPrepass.Prepare(contractLock,
+            var imports = Sunder.Package.Build.Rpc.Authoring.CSharp.SunderRpcCSharpImportPrepass.Prepare(contractLock,
                 string.IsNullOrWhiteSpace(ContractCacheRoot) ? SunderRpcContractCache.DefaultRoot : Path.GetFullPath(ContractCacheRoot, projectDirectory));
+            SunderRpcAuthoringDocuments.ValidateInitialConsumerReferences(contractLock, imports);
             inputs.Verify();
             VerifyBootstrap();
             return;

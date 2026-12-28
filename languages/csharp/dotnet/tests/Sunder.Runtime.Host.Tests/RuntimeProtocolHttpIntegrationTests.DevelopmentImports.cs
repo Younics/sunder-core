@@ -87,10 +87,17 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
     [InlineData("corrupt-candidate")]
     [InlineData("missing-catalog")]
     [InlineData("malformed-catalog")]
+    [InlineData("wrong-pinned-catalog")]
     public async Task DevelopmentImportsEndpoint_InvalidLocalEvidenceReturns400WithoutNetworkOrReceiptMutation(string failure)
     {
         using var fixture = new DevelopmentImportAuthorityTests.Fixture(platform: true) { Offline = true };
         var request = await fixture.LocalInputs();
+        if (failure == "wrong-pinned-catalog")
+        {
+            var directory = fixture.Temp.CreateDirectory("catalogs");
+            File.Copy(request.PlatformCatalogPath!, Path.Combine(directory, "sunder-platform-contracts.v1.json"));
+            request = request with { PlatformCatalogPath = directory };
+        }
         await using var server = await StartDevelopmentImportsServerAsync(fixture);
         using var client = AuthenticatedDevelopmentImportsClient(server);
         using var prepared = await client.PostAsJsonAsync("api/v1/dev-packages/prepare-imports", request);
@@ -106,6 +113,12 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         {
             case "missing-candidate": request = request with { CandidateArchives = [] }; break;
             case "missing-catalog": request = request with { PlatformCatalogPath = null }; break;
+            case "wrong-pinned-catalog":
+                var catalog = SunderPlatformContractCatalog.Verify(await File.ReadAllBytesAsync(
+                    Path.Combine(request.PlatformCatalogPath!, "sunder-platform-contracts.v1.json")));
+                await File.WriteAllBytesAsync(Path.Combine(request.PlatformCatalogPath!, catalog.ContentIdentity + ".json"),
+                    SunderPlatformContractCatalog.Create("2.0.0", catalog.Contracts));
+                break;
             case "corrupt-candidate": await File.WriteAllTextAsync(request.CandidateArchives[0], sensitiveDiagnostic); break;
             default: await File.WriteAllTextAsync(request.PlatformCatalogPath!, "{\"" + sensitiveDiagnostic); break;
         }
@@ -119,6 +132,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         Assert.Equal(400, problem.RootElement.GetProperty("status").GetInt32());
         Assert.Contains("contract-authority.release-conflict", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains("exact local candidate archives", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains("--platform-catalog", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Equal(problem.RootElement.GetProperty("correlationId").GetString(),
             Assert.Single(response.Headers.GetValues(RuntimeProblemDetailsMiddleware.CorrelationHeader)));
         Assert.DoesNotContain(sensitiveDiagnostic, body, StringComparison.Ordinal);

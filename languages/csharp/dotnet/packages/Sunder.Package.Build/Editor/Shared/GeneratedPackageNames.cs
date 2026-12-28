@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Sunder.Package.Build.Rpc.Authoring.CSharp;
+using Sunder.Package.Format;
 
 namespace Sunder.Package.Build.Editor;
 
@@ -17,28 +18,16 @@ internal static class GeneratedPackageNames
     internal static string ContractSymbol(string contractId)
     {
         if (!IsCanonicalPackageId(contractId)) throw new ArgumentException("A contract symbol requires a canonical contract ID.", nameof(contractId));
-        return "C" + string.Join("_", contractId.Split('.').Select(segment => char.ToUpperInvariant(segment[0]) + segment.Substring(1)));
+        return "C" + SunderPackageNames.Stem(contractId);
     }
 
     internal static string Transport(string packageId, string contractId) => Internal(packageId) + "." + ContractSymbol(contractId);
 
     internal static string Namespace(string packageId, string area)
-    {
-        if (!IsCanonicalPackageId(packageId))
-            throw new ArgumentException("Generated package names require a canonical Sunder package ID.", nameof(packageId));
-        if (area != "Services" && area != "Models" && area != "Internal")
-            throw new ArgumentException("Unknown generated package namespace area.", nameof(area));
-        var stem = string.Join("_", packageId.Split('.').Select(segment => char.ToUpperInvariant(segment[0]) + segment.Substring(1)));
-        // An underscore cannot occur in a canonical ID, so the digit escape and
-        // segment separators are injective. The area suffix is always present.
-        if (stem[0] >= '0' && stem[0] <= '9') stem = "_" + stem;
-        return "Sunder.Generated.Packages." + stem + "_" + area;
-    }
+        => SunderPackageNames.GeneratedNamespace(packageId, area);
 
     internal static bool IsCanonicalPackageId(string? value)
-        => !string.IsNullOrEmpty(value) && value!.Length <= 128
-            && value.Split('.').All(segment => segment.Length != 0
-                && segment.All(character => character >= 'a' && character <= 'z' || character >= '0' && character <= '9'));
+        => SunderPackageNames.IsCanonicalId(value);
 
     internal static string ServiceInterfaceName(INamedTypeSymbol service)
     {

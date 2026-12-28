@@ -18,9 +18,14 @@ internal sealed record SunderRpcPackageApiRequest(
     string? ProviderKey = null,
     string? Candidate = null,
     string? PlatformCatalog = null,
-    string? ConsumerRoles = null);
+    string? ConsumerRoles = null,
+    string? Services = null,
+    bool Preview = false);
 
-internal sealed record SunderRpcPackageApiResult(bool Changed, SunderRpcContractLock ContractLock, bool CandidateAuthorityUnconfirmed);
+internal sealed record SunderRpcPackageApiResult(bool Changed, SunderRpcContractLock ContractLock, bool CandidateAuthorityUnconfirmed)
+{
+    internal IReadOnlyList<string> ServiceAliases { get; init; } = [];
+}
 
 // Selection is committed only by the final whole-lock rename. Generated source is never an output of a command.
 internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore restore)
@@ -36,6 +41,7 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
         lockPath = GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(lockPath);
         var before = ReadBefore();
         if (request.Operation is "List" or "PlatformList") return new(false, before, false);
+        var services = ParseServices(request.Services);
         var document = JsonNode.Parse(before.ExactBytes)!.AsObject();
         var artifacts = document["packageArtifacts"]!.AsObject();
         var consumers = document["packageImports"]!.AsObject();
@@ -117,12 +123,14 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
                     if (consumers[packageId!] is { } consumer)
                     {
                         if (consumer["localName"]!.GetValue<string>() != name || consumer["presence"]!.GetValue<string>() != presence
+                            || request.Services is not null && !JsonNode.DeepEquals(consumer["selectedContracts"], services)
                             || request.ConsumerRoles is not null && !before.PackageImports[packageId!].ConsumerRoles.SequenceEqual(SunderRpcAuthoringDocuments.ParseConsumerRolesOption(request.ConsumerRoles)))
-                            throw Error("package-api.local-name-collision", "An existing consumer intent differs; use targeted update for presence changes.");
+                            throw Error("package-api.local-name-collision", "An existing consumer intent differs; use targeted update to review changes.");
                         return new(false, before, request.Candidate is not null);
                     }
                     consumers[packageId!] = new JsonObject { ["localName"] = name, ["presence"] = presence, ["requiredContracts"] = new JsonArray(),
                         ["consumerRoles"] = new JsonArray(SunderRpcAuthoringDocuments.ParseConsumerRolesOption(request.ConsumerRoles ?? "app,runtime").Select(role => (JsonNode?)JsonValue.Create(role)).ToArray()) };
+                    if (services is not null) consumers[packageId!]!["selectedContracts"] = services;
                 }
                 else
                 {
@@ -156,7 +164,7 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
                     if (previous.RegistryOrigin is not null && request.RegistryOrigin is not null)
                         throw Error("package-api.registry-origin-invalid", "Update retains an existing Registry origin and rejects an override.");
                     if (request.Presence is not null && !consumers.ContainsKey(id)) throw Missing();
-                    if (request.ConsumerRoles is not null && !consumers.ContainsKey(id)) throw Missing();
+                    if ((request.ConsumerRoles is not null || request.Services is not null) && !consumers.ContainsKey(id)) throw Missing();
                     var next = await restore.SelectArtifactAsync(id, request.VersionRange ?? previous.RequestedVersionRange,
                         request.IncludePrerelease ?? previous.IncludePrerelease, previous.RegistryOrigin ?? request.RegistryOrigin, request.Candidate, token);
                     if (before.PackageImports.TryGetValue(id, out var consumer))
@@ -167,6 +175,11 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
                     artifacts[id] = next;
                     if (request.Presence is not null) consumers[id]!["presence"] = request.Presence;
                     if (request.ConsumerRoles is not null) consumers[id]!["consumerRoles"] = new JsonArray(SunderRpcAuthoringDocuments.ParseConsumerRolesOption(request.ConsumerRoles).Select(role => (JsonNode?)JsonValue.Create(role)).ToArray());
+                    if (request.Services is not null)
+                    {
+                        if (services is null) consumers[id]!.AsObject().Remove("selectedContracts");
+                        else consumers[id]!["selectedContracts"] = services;
+                    }
                 }
                 if (packageId is null)
                     foreach (var entry in before.PlatformImports.Values)
@@ -209,7 +222,7 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
                 .Select(pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value!.DeepClone())));
         var bytes = SunderRpcAuthoringDocuments.WriteDeterministicDocument(JsonSerializer.SerializeToElement(document));
         return await CommitProposalAsync(lockPath, cacheRoot, before, bytes, hydrate, request.Candidate, request.PlatformCatalog,
-            validateSource, ReadBefore, token);
+            validateSource, ReadBefore, request.Preview, token);
 
         SunderRpcContractLock ReadBefore() => SunderRpcAuthoringDocuments.ReadContractLock(lockPath, restore.AllowDevelopmentRegistryOrigin);
     }
@@ -218,7 +231,7 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
     private async Task<SunderRpcPackageApiResult> CommitProposalAsync(string lockPath, string cacheRoot,
         SunderRpcContractLock before, byte[] bytes, bool hydrate, string? candidate, string? platformCatalog,
         Action<SunderRpcContractLock, SunderRpcContractLock, string>? validateSource,
-        Func<SunderRpcContractLock> readBefore, CancellationToken token)
+        Func<SunderRpcContractLock> readBefore, bool preview, CancellationToken token)
     {
         var after = SunderRpcAuthoringDocuments.ParseContractLock(bytes, restore.AllowDevelopmentRegistryOrigin);
         ValidateReviewedAuthorities(after);
@@ -232,10 +245,13 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
         {
             using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             { stageCreated = true; stream.Write(bytes); stream.Flush(flushToDisk: true); }
+            IReadOnlyList<string> aliases = [];
             if (hydrate)
             {
                 await restore.RestoreAsync(stage, cacheRoot, candidate is null ? [] : [candidate], token, platformCatalog);
-                _ = SunderRpcCSharpImportPrepass.Prepare(after, cacheRoot);
+                var imports = SunderRpcCSharpImportPrepass.Prepare(after, cacheRoot);
+                if (validateSource is null) SunderRpcAuthoringDocuments.ValidateInitialConsumerReferences(after, imports);
+                aliases = SunderRpcSelectionReview.Aliases(imports);
             }
             token.ThrowIfCancellationRequested();
             using var lease = GeneratedOutputLock.Acquire([lockPath], TimeSpan.FromSeconds(30), token);
@@ -246,10 +262,10 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
                 throw Error("rpc-authoring.evidence-mismatch", "The contract lock changed during selection; retry against the current lock.");
             GeneratedOutputPathSafety.EnsureSafeAncestors(lockPath, includeLeaf: true, "contract lock selection");
             token.ThrowIfCancellationRequested();
-            if (!changed) return new(false, before, candidate is not null);
+            if (!changed) return new(false, before, candidate is not null) { ServiceAliases = aliases };
             lease.VerifyHeld();
-            File.Move(stage, lockPath, overwrite: true);
-            return new(true, after, candidate is not null);
+            if (!preview) File.Move(stage, lockPath, overwrite: true);
+            return new(true, after, candidate is not null) { ServiceAliases = aliases };
         }
         finally
         {
@@ -267,9 +283,8 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
 
     private static void ValidateReviewedAuthorities(SunderRpcContractLock value)
     {
-        var requirements = SunderRpcContractCache.GetRequirements(value);
         foreach (var artifact in value.PackageArtifacts.Values)
-            foreach (var contract in artifact.Contracts.Values.Where(contract => requirements.ContainsKey(contract.DescriptorSha256)))
+            foreach (var contract in artifact.Contracts.Values)
                 if (contract.AuthorityKind == "package" && !value.PackageArtifacts.ContainsKey(contract.AuthorityId))
                     throw Error("package-api.authority-release-conflict", "An ultimate package authority has no explicitly reviewed range selection; select it first.");
     }
@@ -292,8 +307,24 @@ internal sealed class SunderRpcPackageApiCommands(SunderRpcContractRestore resto
 
     private static string DefaultName(string identity) => identity.Split('.')[^1];
 
+    private static JsonObject? ParseServices(string? value)
+    {
+        if (value is null or "all") return null;
+        var selected = new SortedDictionary<string, JsonNode?>(StringComparer.Ordinal);
+        foreach (var entry in value.Split('|', 129))
+        {
+            if (entry.Split(':') is not [var id, var actions] || !PackageId.TryParse(id, out _) || selected.Count == 128
+                || !selected.TryAdd(id, new JsonArray(actions.Split('+', 4).Select(action => (JsonNode?)JsonValue.Create(action)).ToArray())))
+                throw Error("package-api.selection-invalid", "Select distinct services as contract.id:discover+invoke|other.id:discover or use all.");
+        }
+        return new JsonObject(selected);
+    }
+
     private static void ValidateRequest(SunderRpcPackageApiRequest request)
     {
+        if (request.Services is not null && (request.PackageId is null || request.Operation is not ("Add" or "Update")
+            || request.Operation == "Add" && request.Services != "all" && request.ConsumerRoles is null))
+            throw Error("package-api.selection-invalid", "Select services on a targeted Add with explicit consumer roles, or on a targeted Update.");
         if (request.ConsumerRoles is not null)
         {
             _ = SunderRpcAuthoringDocuments.ParseConsumerRolesOption(request.ConsumerRoles);

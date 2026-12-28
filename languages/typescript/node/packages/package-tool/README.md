@@ -132,7 +132,6 @@ The initializer creates a `sunder.package.json` with this basic shape:
   "id": "example.worker",
   "name": "Hello Worker",
   "version": "1.0.0",
-  "workerCapabilities": [],
   "services": { "module": "src/services.ts" }
 }
 ```

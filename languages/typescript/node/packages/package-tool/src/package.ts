@@ -942,6 +942,7 @@ function createManifest(
       presence: "required" as const,
     })), ...(imports ? importedDependenciesForRoles(imports, targetRoles) : [])].sort((a, b) => ordinal(a.packageId, b.packageId)),
     targets: targets.map(target => ({ ...target, requiredHostCapabilities: [...new Set([...target.requiredHostCapabilities,
+      ...(hasScopedImport(project, target.role) ? ["package-api.selection.v1"] : []),
       ...(selectedDeclarations.usesContracts.some(use => use.role === target.role && (target.role === "app"
         ? project.ownedRpc?.appConsumerRequirements : project.ownedRpc?.consumerRequirements)?.some(value => value.source.contractId === use.contractId))
         ? ["rpc.consumer-requirements.v1"] : [])])].sort(ordinal) })).sort(compareTargets),
@@ -1375,7 +1376,8 @@ async function readLeaf(root: string, config: SunderNodePackageConfig, project: 
   }
   if (index.files.length > MAXIMUM_ARCHIVE_ENTRIES) throw new Error(`Target leaf '${root}' contains too many indexed files.`);
   const target = manifest.targets[0]!;
-  validateTarget(target, manifest.id, root, config, project.sdk.sdkVersion, manifest.usesContracts.some(use => use.role === target.role && use.consumerRequirements !== undefined));
+  validateTarget(target, manifest.id, root, config, project.sdk.sdkVersion,
+    manifest.usesContracts.some(use => use.role === target.role && use.consumerRequirements !== undefined), hasScopedImport(project, target.role));
   validateManifestMetadata(manifest, new Set([target.role]), `Target leaf '${root}'`, project.ownedRpc ? createManifest(project, manifest.targets) : undefined);
   const bundledDescriptorPaths = new Set(manifest.contractBundles.map((bundle) => bundle.descriptorPath));
   const files = new Map<string, LeafFile>();
@@ -1677,6 +1679,9 @@ function isSha256(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 }
 
+function hasScopedImport(project: LoadedProject, role: PackageRole): boolean {
+  return [...(project.ownedRpc?.imports.lock.packageImports.values() ?? [])].some(value => value.selectedContracts && value.consumerRoles.includes(role));
+}
 function validateTarget(
   target: TargetManifest,
   packageId: string,
@@ -1684,6 +1689,7 @@ function validateTarget(
   config: SunderNodePackageConfig,
   sdkVersion: string,
   consumerCompatible = false,
+  scoped = false,
 ): void {
   const value = manifestRecord(target, `Target leaf '${root}' target`);
   const commonProperties = [
@@ -1707,7 +1713,8 @@ function validateTarget(
   const baselineCapabilities = target.role === "app"
     ? webTargetCapabilities(config)
     : workerTargetCapabilities(config);
-  const expectedCapabilities = [...baselineCapabilities, ...(consumerCompatible ? ["rpc.consumer-requirements.v1"] : [])].sort(ordinal);
+  const expectedCapabilities = [...baselineCapabilities, ...(consumerCompatible ? ["rpc.consumer-requirements.v1"] : []),
+    ...(scoped ? ["package-api.selection.v1"] : [])].sort(ordinal);
   const capabilitiesMatch = Array.isArray(target.requiredHostCapabilities)
     && target.requiredHostCapabilities.length === expectedCapabilities.length
     && target.requiredHostCapabilities.every((capability, index) => capability === expectedCapabilities[index]);

@@ -155,7 +155,8 @@ internal sealed class AppPackageActivator(
         lifetime.Host = new AppPackageBridgeHost(serviceProvider, packageContext, rpcClient);
         lifetime.Activation = await module.CreateAsync(lifetime.Host, new AppPackageContributionRegistry(viewRegistry, package.PackageId));
         serviceProviderFactory.Publication.CompleteComposition();
-        serviceProviderFactory.Publication.Buffer(() => lifetime.Activation.Start(serviceProviderFactory.Publication.RevocationToken));
+        var quit = (packagePolicy as AppProcessPolicySupervisor)?.QuitToken ?? default;
+        serviceProviderFactory.Publication.Buffer(() => lifetime.Start(serviceProviderFactory.Publication.RevocationToken, quit));
     }
 
     private async Task<ISunderRpcClient> CreateManagedRpcClientAsync(

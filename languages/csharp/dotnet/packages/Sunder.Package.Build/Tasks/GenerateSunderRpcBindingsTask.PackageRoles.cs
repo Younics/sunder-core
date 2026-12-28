@@ -18,7 +18,7 @@ public sealed partial class GenerateSunderRpcBindingsTask
     private const string RolePlanPath = "package-role-plan.v1.json";
 
     private bool AddPackageRoleSources(List<SourceGeneratedFile> files, string directory, string projectDirectory,
-        SunderRpcCSharpCompilationResult compilation, IReadOnlyList<SunderRpcCSharpSourceFile> sources,
+        SunderRpcCSharpCompilationResult compilation, SunderPackageRolePlan plan, IReadOnlyList<string> markupAssemblies, IReadOnlyList<SunderRpcCSharpSourceFile> sources,
         IReadOnlyList<SunderRpcCSharpSourceFile> generated, string inputFingerprint,
         IReadOnlyList<SunderPackageResourceInput> resourceInputs, IReadOnlyList<SunderRpcCSharpSourceFile> frameworkSources,
         IReadOnlyList<SunderPackageFileEvidence> frameworkInputs, IReadOnlyList<SunderFrameworkSourceGenerator> roleGenerators,
@@ -26,10 +26,6 @@ public sealed partial class GenerateSunderRpcBindingsTask
     {
         var paths = sources.Select(source => source.Path).ToHashSet(StringComparer.Ordinal);
         var sourceCompilation = compilation.SourceCompilation!;
-        var markup = SunderPackageResourcePlanner.Markup(sourceCompilation, resourceInputs);
-        var plan = SunderPackageRolePlanner.Plan(sourceCompilation, sourceCompilation.SyntaxTrees.Where(tree => paths.Contains(tree.FilePath)).ToArray(),
-            compilation.Contracts.SelectMany(contract => contract.SourceTypes).Select(value => value.SourceType), markup.Types, compilation.TrustedImportedModelTypes);
-        if (!plan.Success) { LogCompilerDiagnostics(plan.Diagnostics); return false; }
         var analysis = SunderPackageAuthoringCompiler.Complete(new(compilation, plan, generated) { OrdinarySourcePaths = paths });
         if (!analysis.Success) { LogCompilerDiagnostics(analysis.RolePlan.Diagnostics); return false; }
         var resources = SunderPackageResourcePlanner.Plan(analysis, resourceInputs, RootNamespace.Length == 0 ? AssemblyName : RootNamespace);
@@ -110,7 +106,7 @@ public sealed partial class GenerateSunderRpcBindingsTask
                 PackageReferences, ProjectReferences, ProjectImports, ReferencePaths, RuntimeReferencePaths);
             foreach (var (role, bodyAssemblies) in semanticAssemblies)
                 planner.UseAssemblies(role, bodyAssemblies.Concat(runtimeReferences[role].Select(reference => reference.Name))
-                    .Concat(role == SunderPackageRoleMembership.App ? markup.Assemblies : []), ReferencePaths.Concat(RuntimeReferencePaths).ToArray());
+                    .Concat(role == SunderPackageRoleMembership.App ? markupAssemblies : []), ReferencePaths.Concat(RuntimeReferencePaths).ToArray());
             planner.Complete();
             foreach (var role in semanticAssemblies.Keys)
             {

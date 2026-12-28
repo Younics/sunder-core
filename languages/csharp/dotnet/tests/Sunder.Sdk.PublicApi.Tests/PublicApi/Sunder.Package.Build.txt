@@ -212,6 +212,7 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageApiTask :
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
   property System.Boolean GeneratePackageRoles { public get; public set; }
   property System.Boolean NullableEnabled { public get; public set; }
+  property System.Boolean Preview { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorProperties { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] ProjectImports { public get; public set; }
@@ -243,6 +244,7 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageApiTask :
   property System.String ProjectIdentity { public get; public set; }
   property System.String RegistryOrigin { public get; public set; }
   property System.String RootNamespace { public get; public set; }
+  property System.String Services { public get; public set; }
   property System.String TargetFramework { public get; public set; }
   property System.String VersionRange { public get; public set; }
   method public final virtual System.Void Cancel()
@@ -263,6 +265,7 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageRoleInput
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
   property System.Boolean BrowserApp { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BrowserInputs { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BuildSdkInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] PackageReferences { public get; public set; }

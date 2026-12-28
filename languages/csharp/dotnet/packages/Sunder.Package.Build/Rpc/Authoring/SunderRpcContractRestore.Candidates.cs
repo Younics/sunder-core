@@ -25,13 +25,14 @@ internal sealed partial class SunderRpcContractRestore
     {
         var key = (origin.AbsoluteUri, packageId, version);
         if (_canonicalCandidates.TryGetValue(key, out var cached)) return cached;
-        var bytes = await ReadAsync(new(origin, $"api/v1/packages/{Segment(packageId)}/versions/{Segment(version)}/canonical"),
-            null, checked((int)SunderPackageFormat.MaxArchiveBytes), token, "application/octet-stream");
         var directory = Directory.CreateTempSubdirectory("sunder-authoring-canonical-").FullName;
         try
         {
             var path = Path.Combine(directory, "candidate.sunderpkg");
-            await File.WriteAllBytesAsync(path, bytes, token);
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
+                await DownloadAsync(new(origin, $"api/v1/packages/{Segment(packageId)}/versions/{Segment(version)}/canonical"),
+                    output, checked((int)SunderPackageFormat.MaxArchiveBytes), "application/octet-stream", token);
+            token.ThrowIfCancellationRequested();
             var snapshot = await ReadCandidateAsync(path, token);
             var identity = snapshot.Inventory.Payload;
             if (identity.GetProperty("packageId").GetString() != packageId || identity.GetProperty("packageVersion").GetString() != version)
