@@ -65,8 +65,36 @@ export function add(surface, name, bytes) {
     surface.rows.push([name, bytes]);
 }
 
-export function place({frame}, x, y, width, height) {
+export function place(surface, x, y, width, height) {
+    const {frame} = surface;
     Object.assign(frame.style, { left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px` });
+    surface.bounds = {x, y, width, height};
+    if (surface.cover) clip(surface);
+}
+
+// An iframe is above the canvas even when the corresponding control is
+// behind a modal. Cut out the exact overlay without resizing the document.
+export function cover(surface, x, y, width, height, dim, blocked) {
+    if (surface.closed) return;
+    surface.cover = {x, y, width, height};
+    surface.frame.style.borderRadius = "16px";
+    drawer(surface, false, dim ? .86 : 0, blocked);
+    clip(surface);
+}
+
+function clip({frame, cover:box, bounds}) {
+    if (!bounds || box.width <= 0 || box.height <= 0) {
+        frame.style.clipPath = "";
+        return;
+    }
+    const x = box.x - bounds.x, y = box.y - bounds.y;
+    const right = x + box.width, bottom = y + box.height;
+    const r = Math.min(18, box.width / 2, box.height / 2);
+    const outer = `M0 0H${bounds.width}V${bounds.height}H0Z`;
+    const hole = `M${x+r} ${y}H${right-r}Q${right} ${y} ${right} ${y+r}V${bottom-r}` +
+        `Q${right} ${bottom} ${right-r} ${bottom}H${x+r}Q${x} ${bottom} ${x} ${bottom-r}` +
+        `V${y+r}Q${x} ${y} ${x+r} ${y}Z`;
+    frame.style.clipPath = `path(evenodd, "${outer}${hole}")`;
 }
 
 // The sandbox cannot receive or synthesize shell gestures. The same trusted
@@ -106,6 +134,11 @@ export function installDrawerEdge(drag) {
 export function drawer(surface, compact, progress, blocked) {
     if (surface.closed) return;
     const frame = surface.frame;
+    if (compact) {
+        surface.cover = null;
+        frame.style.clipPath = "";
+        frame.style.borderRadius = "";
+    }
     frame.inert = blocked;
     frame.style.pointerEvents = blocked ? "none" : "";
     frame.style.filter = progress > 0 ? `brightness(${1 - .55 * progress})` : "";

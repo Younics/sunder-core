@@ -7,7 +7,7 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
 
-internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDrawerSurface
+internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDrawerSurface, ICompanionWorkspaceSurface
 {
     private readonly AppBrowserManager _manager = new(AvaloniaUiDispatcher.Instance);
     private readonly AppWebContentServer _shell;
@@ -17,6 +17,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     private bool _blocked;
     private bool _compact;
     private bool _started;
+    private bool _covered;
     private Action? _dismiss;
     private Action<double, bool>? _drag;
 
@@ -50,6 +51,15 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     public Control Content => _browser.Control;
 
+    // Native controls can sit above the window's compositor. Hide them
+    // during overlays and pointer capture without unloading their documents.
+    public void Cover(Rect? overlay, bool dim, bool dragging)
+    {
+        if (_disposed) return;
+        _covered = overlay.HasValue || dim || dragging;
+        Content.IsVisible = !_covered;
+    }
+
     public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
     {
         _dismiss = dismiss;
@@ -66,11 +76,11 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         {
             await RequireAsync($"companion.drawer({(_compact ? "true" : "false")},{(_blocked ? "true" : "false")})",
                 CancellationToken.None);
-            if (!_disposed) Content.IsVisible = true;
+            if (!_disposed) Content.IsVisible = !_covered;
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (!_disposed) Content.IsVisible = !_blocked;
+            if (!_disposed) Content.IsVisible = !_blocked && !_covered;
         }
     }
 

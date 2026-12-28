@@ -35,6 +35,7 @@ public partial class RemoteHostsView : UserControl
         _drawer = this.FindControl<CompanionDrawer>("Drawer")!;
         _shade = this.FindControl<Border>("Shade")!;
         _strip = this.FindControl<ScrollViewer>("PinStrip")!;
+        this.FindControl<CompanionWorkspace>("Wide")!.Modal = this.FindControl<Border>("Modal")!;
         DataContextChanged += (_, _) => Attach(DataContext as RemoteHostsViewModel);
         AttachedToVisualTree += (_, _) => Attach(DataContext as RemoteHostsViewModel);
         DetachedFromVisualTree += (_, _) => Attach(null);
@@ -48,13 +49,29 @@ public partial class RemoteHostsView : UserControl
         };
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Key.Escape || _model is not { DrawerOpen: true }) return;
-            _model.Dismiss();
+            if (e.Key != Key.Escape || _model is not { } model) return;
+            if (model.DrawerOpen) model.Dismiss();
+            else if (model.PopupOpen) model.ClosePopup();
+            else if (model.ModalOpen) CloseModal(model);
+            else return;
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
     }
 
     internal void SetWindowButtons(Control buttons) => this.FindControl<ContentControl>("WindowButtons")!.Content = buttons;
+    internal void SetWideButtons(Control buttons) => this.FindControl<CompanionWorkspace>("Wide")!.SetWindowButtons(buttons);
+
+    private void DismissModal(object? sender, PointerPressedEventArgs e)
+    {
+        if (_model is { ModalOpen: true } model) CloseModal(model);
+        e.Handled = true;
+    }
+
+    private static void CloseModal(RemoteHostsViewModel model)
+    {
+        if (model.ShowingPresentation) _ = model.CloseViewAsync();
+        else model.ShowViews();
+    }
 
     private void BarPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -102,6 +119,14 @@ public partial class RemoteHostsView : UserControl
         if (_model is not { } model) return;
         switch (e.PropertyName)
         {
+            case nameof(model.ModalOpen):
+            case nameof(model.PopupOpen):
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_model == model && (model.ModalOpen || model.PopupOpen))
+                        this.FindControl<CompanionWorkspace>("Wide")!.FocusOverlay(model.PopupOpen);
+                }, DispatcherPriority.Background);
+                break;
             case nameof(model.CompactConnected):
                 ++_animation;
                 _pointer = null;

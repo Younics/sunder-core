@@ -6,7 +6,7 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.Browser;
 
-internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface
+internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface, ICompanionWorkspaceSurface
 {
     private readonly JSObject _surface = Create();
     private Rect? _bounds;
@@ -17,6 +17,13 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
     {
         if (!_disposed) SetDrawer(_surface, compact, progress, blocked);
+    }
+
+    public void Cover(Rect? overlay, bool dim, bool dragging)
+    {
+        if (_disposed) return;
+        var box = overlay.GetValueOrDefault();
+        SetCover(_surface, box.X, box.Y, box.Width, box.Height, dim, dragging || overlay.HasValue);
     }
 
     public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
@@ -76,6 +83,8 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     private static partial void Place(JSObject surface, double x, double y, double width, double height);
     [JSImport("drawer", "surface")]
     private static partial void SetDrawer(JSObject surface, bool compact, double progress, bool blocked);
+    [JSImport("cover", "surface")]
+    private static partial void SetCover(JSObject surface, double x, double y, double width, double height, bool dim, bool blocked);
     [JSImport("show", "surface")]
     private static partial Task Show(JSObject surface, string view, string theme);
     [JSImport("reveal", "surface")]

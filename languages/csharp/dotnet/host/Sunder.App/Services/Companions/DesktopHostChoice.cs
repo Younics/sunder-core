@@ -1,5 +1,7 @@
 using Sunder.App.Models;
 using Sunder.Companions;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Sunder.App.Services;
 
@@ -30,11 +32,34 @@ internal static class DesktopHostChoice
         }
     }
 
-    internal static void Save(string root, bool remote)
+    internal static void Save(string root, bool remote) => Save(root, remote, null, false);
+
+    // The opaque restart nonce is useful only to the immediately restarted
+    // Desktop. An ordinary --remote launch still opens the chooser.
+    internal static Guid? Save(string root, bool remote, RememberedHost? target, bool add)
     {
+        if (!remote && (target is not null || add) || add && target is not null) throw new ArgumentException();
+        var pending = target is null && !add ? null : new Pending(Guid.NewGuid(),
+            DateTimeOffset.UtcNow.AddMinutes(2), target is null ? null : Identity(target));
         using var file = new CompanionStateFile(root, "desktop");
-        file.Commit(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new Choice(1, remote), CompanionStateFile.Options));
+        file.Commit(JsonSerializer.SerializeToUtf8Bytes(new Choice(1, remote, pending), CompanionStateFile.Options));
+        return pending?.Ticket;
     }
 
-    private sealed record Choice(int Version, bool RemoteHosts);
+    internal static (RememberedHost? Host, bool Add) Consume(string root, Guid ticket, IEnumerable<RememberedHost> saved)
+    {
+        using var file = new CompanionStateFile(root, "desktop");
+        if (ticket == Guid.Empty || file.Read<Choice>() is not { Version: 1, RemoteHosts: true, Pending: { } pending }
+            || ticket != pending.Ticket) return default;
+        file.Commit(JsonSerializer.SerializeToUtf8Bytes(new Choice(1, true), CompanionStateFile.Options));
+        if (pending.Expires <= DateTimeOffset.UtcNow) return default;
+        if (pending.Identity is null) return (null, true);
+        return (saved.SingleOrDefault(h => Identity(h) == pending.Identity), false);
+    }
+
+    private static string Identity(RememberedHost host) => Convert.ToHexStringLower(SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(new { Origin = CompanionOrigin.Current, Host = host })));
+
+    private sealed record Pending(Guid Ticket, DateTimeOffset Expires, string? Identity);
+    private sealed record Choice(int Version, bool RemoteHosts, Pending? Pending = null);
 }

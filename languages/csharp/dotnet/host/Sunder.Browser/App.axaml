@@ -3,6 +3,7 @@
   <Application.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Sunder.Browser/IconResources.axaml" />
         <ResourceInclude Source="avares://Sunder.App.Bridge/Themes/SunderThemeResources.axaml" />
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>

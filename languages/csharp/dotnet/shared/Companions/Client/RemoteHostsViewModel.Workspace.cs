@@ -1,0 +1,348 @@
+using Avalonia;
+using Avalonia.Controls;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Companions;
+using Sunder.Runtime.Contracts;
+
+namespace Sunder.App.ViewModels;
+
+internal sealed partial class RemoteHostsViewModel
+{
+    public sealed partial class WorkspacePane(string region) : ObservableObject
+    {
+        internal string Region => region;
+        [ObservableProperty] private IReadOnlyList<MenuRow> _items = [];
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(Empty))] private MenuRow? _selected;
+        [ObservableProperty] private Control? _content;
+        [ObservableProperty] private string _status = "";
+        [ObservableProperty] private bool _failed;
+        public bool Empty => Selected is null;
+    }
+
+    private readonly Dictionary<WorkspacePane, Opening> _panes = [];
+    private readonly WorkspacePane[] _regions =
+        [new("middle"), new("leftTop"), new("rightTop"), new("leftBottom"), new("rightBottom")];
+    public WorkspacePane Middle => _regions[0];
+    public WorkspacePane Left => _regions[1];
+    public WorkspacePane Right => _regions[2];
+    public WorkspacePane LowerLeft => _regions[3];
+    public WorkspacePane LowerRight => _regions[4];
+    public bool HasBottom => !LowerLeft.Empty || !LowerRight.Empty;
+    public bool SplitBottom => !LowerLeft.Empty && !LowerRight.Empty;
+    public bool WideConnected => Connected && !Compact;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ModalOpen))] private bool _wideDialog;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DevicesOpen), nameof(ViewsOpen), nameof(ActivityOpen),
+        nameof(PopupOpen))] private string _popup = "";
+    public bool DevicesOpen => Popup == "devices";
+    public bool ViewsOpen => Popup == "views";
+    public bool ActivityOpen => Popup == "activity";
+    public bool PopupOpen => Popup.Length != 0;
+    public string DeviceNameLabel => Selected?.Name ?? "";
+    public MenuRow? Suggested => Middle.Items.FirstOrDefault();
+    public string SuggestedLabel => Suggested is { } item ? $"Open {item.Name}" : "Packages";
+    [ObservableProperty] private DevicePickerViewModel? _picker;
+    internal Func<Task>? SwitchToLocal { get; set; }
+    internal CompanionDimensions Dimensions => _preferences.Dimensions ?? new();
+    internal void ResizePanes(CompanionDimensions next) => SaveLayout(_preferences with { Dimensions = next });
+
+    private Rect? _cover;
+    private bool _dim, _dragging;
+    internal void CoverPanes(Rect? rect, bool dim, bool dragging)
+    {
+        if (_cover == rect && _dim == dim && _dragging == dragging) return;
+        (_cover, _dim, _dragging) = (rect, dim, dragging);
+        foreach (var opening in _panes.Values) ApplyCover(opening);
+    }
+
+    private void ApplyCover(Opening opening)
+    {
+        if (opening.Surface is ICompanionWorkspaceSurface surface) surface.Cover(_cover, _dim, _dragging);
+    }
+
+    [RelayCommand]
+    internal void ClosePopup() => Popup = "";
+
+    [RelayCommand]
+    internal void TogglePopup(string kind)
+    {
+        if (WideConnected && kind is "views" or "activity" or "devices")
+            Popup = Popup == kind ? "" : kind;
+    }
+
+    partial void OnPopupChanged(string value)
+    {
+        if (Picker is { } prior) _checkingDevices = prior.Stop();
+        Picker = null;
+        if (value != "devices" || _selection?.Connection is not { } session) return;
+        var picker = Picker = new DevicePickerViewModel(companions, session.Host,
+            SwitchToLocal is null ? null : Environment.MachineName, PickAsync, _preferences.ThisDevice);
+        _checkingDevices = picker.StartAsync(_checkingDevices);
+    }
+
+    private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
+    {
+        if (!WideConnected || Picker != source || Busy) return;
+        if (action == "label")
+        {
+            SaveLayout(_preferences with { ThisDevice = !_preferences.ThisDevice });
+            return;
+        }
+        ClosePopup();
+        switch (action)
+        {
+            case "local" when SwitchToLocal is not null: await SwitchToLocal(); break;
+            case "disconnect": await BackAsync(); break;
+            case "link": await LeaveAsync(""); Add(); break;
+            case "switch" when host is not null: await SwitchSavedAsync(host); break;
+            case "forget" when host is not null:
+                await LeaveAsync("");
+                if (Profiles.FirstOrDefault(p => p.Host == host) is { } profile) ReviewForget(profile);
+                break;
+        }
+    }
+
+    [RelayCommand]
+    private Task OpenSuggestedAsync() => Suggested is { } item ? SelectViewAsync(item) : NavigateAsync("packages");
+
+    private static RuntimeShellView? Get(RuntimeShellNavigation nav, string region) => region switch
+    {
+        "middle" => nav.Middle, "leftTop" => nav.LeftTop, "rightTop" => nav.RightTop,
+        "leftBottom" => nav.LeftBottom, "rightBottom" => nav.RightBottom, _ => null,
+    };
+
+    private static RuntimeShellNavigation Set(RuntimeShellNavigation nav, string region, RuntimeShellView? key) => region switch
+    {
+        "middle" => nav with { Middle = key, ClosedMiddle = key is null ? nav.Middle : null },
+        "leftTop" => nav with { LeftTop = key }, "rightTop" => nav with { RightTop = key },
+        "leftBottom" => nav with { LeftBottom = key }, "rightBottom" => nav with { RightBottom = key },
+        _ => throw new InvalidDataException(),
+    };
+
+    private string RegionOf(MenuRow row)
+        => _regions.FirstOrDefault(r => r.Items.Contains(row))?.Region ?? row.Item.View!.Placement;
+
+    private void UpdateRails()
+    {
+        var positions = _preferences.Positions ?? [];
+        var nav = _selection?.Current?.Navigation ?? new();
+        var available = WideConnected ? MenuViews.ToDictionary(row => row.Key) : [];
+        var order = positions.Select(p => p.Key).Concat(available.Keys).Distinct();
+        var grouped = _regions.ToDictionary(p => p.Region, _ => new List<MenuRow>());
+        var changed = false;
+        var next = new List<CompanionPlacement>();
+        foreach (var key in order)
+        {
+            if (!available.TryGetValue(key, out var row)) continue;
+            var selected = _regions.FirstOrDefault(r => Get(nav, r.Region) == key);
+            row.Open = selected is not null;
+            var saved = positions.FirstOrDefault(p => p.Key == key);
+            var prior = saved?.Region ?? row.Item.View!.Placement;
+            var region = selected?.Region ?? (nav.ClosedMiddle == key ? "middle" : prior);
+            // A remote selection can move a view to a different rail. Leave
+            // the button there when that pane is subsequently collapsed.
+            if (prior != region) changed = true;
+            if (saved is not null || prior != region) next.Add(new(key, region));
+            grouped[region].Add(row);
+        }
+        if (changed) SaveLayout(_preferences with { Positions = next.Take(CompanionLayout.MaxPins).ToArray() });
+        foreach (var pane in _regions)
+            if (!pane.Items.SequenceEqual(grouped[pane.Region])) pane.Items = grouped[pane.Region];
+        OnPropertyChanged(nameof(SuggestedLabel));
+    }
+
+    [RelayCommand]
+    internal Task TogglePaneAsync(MenuRow row) => SelectPaneAsync(row, RegionOf(row), toggle: true);
+
+    internal async Task MoveViewAsync(MenuRow row, WorkspacePane destination, MenuRow? before)
+    {
+        if (!WideConnected || !MenuViews.Contains(row) || !_regions.Contains(destination) || row == before
+            || before is not null && !destination.Items.Contains(before) || Editing) return;
+        var ordered = new List<CompanionPlacement>();
+        foreach (var pane in _regions)
+        {
+            foreach (var item in pane.Items)
+            {
+                if (item == before) ordered.Add(new(row.Key, destination.Region));
+                if (item != row) ordered.Add(new(item.Key, pane.Region));
+            }
+            if (pane == destination && before is null) ordered.Add(new(row.Key, destination.Region));
+        }
+        await SelectPaneAsync(row, destination.Region, toggle: false);
+        if (!WideConnected || !MenuViews.Contains(row) || destination.Selected != row) return;
+        SaveLayout(_preferences with { Positions = ordered.Take(CompanionLayout.MaxPins).ToArray() });
+        UpdateRails();
+    }
+
+    private async Task SelectPaneAsync(MenuRow row, string region, bool toggle)
+    {
+        if (!WideConnected || Busy || Editing || !MenuViews.Contains(row)
+            || _selection is not { Connection: { } session, Current: { } current } attempt) return;
+        ClosePopup();
+        ShowViews();
+        var nav = current.Navigation;
+        var key = row.Key;
+        var existing = _regions.FirstOrDefault(r => Get(nav, r.Region) == key);
+        var closing = toggle && existing?.Region == region;
+        if (existing is not null) nav = Set(nav, existing.Region, null);
+        if (!closing)
+        {
+            if (nav.ClosedMiddle == key) nav = nav with { ClosedMiddle = null };
+            nav = Set(nav, region, key);
+        }
+        var open = _regions.Select(r => Get(nav, r.Region)?.ViewId).OfType<string>().ToArray();
+        nav = nav with { PrimaryViewId = !closing ? key.ViewId : open.Contains(nav.PrimaryViewId)
+            ? nav.PrimaryViewId : open.FirstOrDefault() };
+        if (nav != current.Navigation) await CommitNavigationAsync(attempt, session, current, nav);
+    }
+
+    [RelayCommand]
+    internal void RetryPane(WorkspacePane pane)
+    {
+        if (!pane.Failed || !_panes.ContainsKey(pane)) return;
+        _ = RetirePaneAsync(pane);
+        SyncWorkspace();
+    }
+
+    // Only a fully admitted document can move between presenters. Its service
+    // session and policy watcher continue to belong to the same opening.
+    private void MoveToCompact()
+    {
+        if (!_follow || _opening is not null || _selection?.Current is not { } current) return;
+        var match = _panes.Values.FirstOrDefault(o => o.Ready && IsLive(o) && IsFocused(o, current.Navigation));
+        if (match is null) return;
+        DetachPane(match.Pane!);
+        match.Pane = null;
+        _opening = match;
+        if (match.Surface is ICompanionWorkspaceSurface surface) surface.Cover(null, false, false);
+        PresentationTitle = match.View!.DisplayName;
+        ShowingPresentation = true;
+        PresentationContent = match.Surface!.Content;
+        UpdateCurrentView();
+    }
+
+    private void MoveToWide()
+    {
+        if (_opening is not { View.ShowInHotbar: true } opening) return;
+        var pane = opening.Ready && IsLive(opening) && _selection?.Current is { } current
+            ? _regions.FirstOrDefault(r => Get(current.Navigation, r.Region) == new RuntimeShellView(
+                opening.Row.Package.PackageId, opening.View.ViewId))
+            : null;
+        var row = MenuViews.FirstOrDefault(r => r.Item.Package == opening.Row.Package && r.Item.View == opening.View);
+        if (pane is null || row is null)
+        {
+            _ = CloseViewAsync();
+            return;
+        }
+        MoveSurface(0, false);
+        _opening = null;
+        PresentationContent = null;
+        PresentationTitle = "";
+        ShowingPresentation = false;
+        UpdateCurrentView();
+        AttachPane(pane, opening, row);
+    }
+
+    private void AttachPane(WorkspacePane pane, Opening opening, MenuRow row)
+    {
+        opening.Pane = pane;
+        _panes.Add(pane, opening);
+        pane.Selected = row;
+        pane.Content = opening.Surface!.Content;
+        ApplyCover(opening);
+    }
+
+    // The shared snapshot is only a selection. Every visible pane must also
+    // match the current Host menu, generation and verified view declaration.
+    private void SyncWorkspace()
+    {
+        if (!WideConnected || _selection is not { Connection: { } session, Current: { } current,
+            Packages: { BootstrapState: RuntimeBootstrapState.Ready } catalog } attempt) return;
+        UpdateRails();
+        var moving = new Dictionary<MenuRow, Opening>();
+        foreach (var pane in _regions)
+        {
+            if (pane.Selected is not { } previous || previous.Key == Get(current.Navigation, pane.Region)
+                && pane.Items.Contains(previous)) continue;
+            if (_panes.TryGetValue(pane, out var existing) && existing.Ready && IsLive(existing)
+                && _regions.Any(r => Get(current.Navigation, r.Region) == previous.Key && r.Items.Contains(previous)))
+            {
+                DetachPane(pane);
+                moving.Add(previous, existing);
+            }
+            else _ = RetirePaneAsync(pane);
+        }
+        foreach (var pane in _regions.Where(p => p.Empty))
+        {
+            var key = Get(current.Navigation, pane.Region);
+            var selected = pane.Items.FirstOrDefault(r => r.Key == key && r.Item.Package.Readiness == PackageReadinessState.Ready);
+            if (selected is null) continue;
+            if (moving.TryGetValue(selected, out var moved))
+            {
+                AttachPane(pane, moved, selected);
+                continue;
+            }
+            var opening = new Opening(attempt, new(selected.Item.Package),
+                CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token))
+                { Pane = pane, View = selected.Item.View };
+            _panes.Add(pane, opening);
+            pane.Selected = selected;
+            pane.Status = "Checking view…";
+            _ = OpenPaneAsync(opening, session, catalog);
+        }
+        OnPropertyChanged(nameof(HasBottom));
+        OnPropertyChanged(nameof(SplitBottom));
+    }
+
+    private async Task OpenPaneAsync(Opening opening, IRemoteSession session, RuntimeCompanionPackagePage catalog)
+    {
+        var token = opening.Stop.Token;
+        var p = opening.Row.Package;
+        var key = new RuntimeBrowserPresentationKey(catalog.RuntimeInstanceId, catalog.SessionGeneration,
+            p.PackageId, p.Version, p.SourceContentIdentity);
+        try
+        {
+            var inventory = await CompanionPresentation.InspectAsync(session, key, token);
+            if (!IsLive(opening)) return;
+            if (!inventory.Views.Contains(opening.View!)) throw new InvalidDataException();
+            await StartSurfaceAsync(opening, session, inventory, opening.View!, token);
+            if (!IsLive(opening)) return;
+            await opening.Surface!.RevealAsync(token);
+            if (!IsLive(opening)) return;
+            opening.Ready = true;
+            opening.Pane!.Status = "";
+            _ = WatchAccessAsync(opening, session, inventory, token);
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (IsLive(opening)) await FailViewAsync(opening, "Couldn’t open this view. Check the package on the Host.");
+        }
+    }
+
+    private Task ClearWorkspaceAsync()
+    {
+        var closing = Task.WhenAll(_regions.Select(RetirePaneAsync));
+        OnPropertyChanged(nameof(HasBottom));
+        OnPropertyChanged(nameof(SplitBottom));
+        return closing;
+    }
+
+    private void DetachPane(WorkspacePane pane)
+    {
+        _panes.Remove(pane);
+        pane.Content = null;
+        pane.Selected = null;
+        pane.Failed = false;
+        pane.Status = "";
+    }
+
+    private async Task RetirePaneAsync(WorkspacePane pane)
+    {
+        if (!_panes.TryGetValue(pane, out var opening)) return;
+        DetachPane(pane);
+        opening.Stop.Cancel();
+        opening.Stop.Dispose();
+        await ReleaseSurfaceAsync(opening);
+    }
+}

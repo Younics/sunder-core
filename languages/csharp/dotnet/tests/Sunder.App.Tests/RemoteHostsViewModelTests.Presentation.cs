@@ -255,8 +255,10 @@ public sealed partial class RemoteHostsViewModelTests
             finally { dialog.Close(); }
         });
 
-    private sealed class Surface : ICompanionSurface
+    private sealed class Surface : ICompanionSurface, ICompanionWorkspaceSurface
     {
+        internal bool Covered;
+        public void Cover(Avalonia.Rect? overlay, bool dim, bool dragging) => Covered = overlay.HasValue || dim || dragging;
         public Control Content { get; } = new Border();
         internal TaskCompletionSource? Startup;
         internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

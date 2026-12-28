@@ -104,17 +104,27 @@ internal sealed class CompanionServiceSurface
         _ = RunAsync(number, call, bytes);
     }
 
-    internal async Task<RuntimeBrowserServiceFrame> TakeAsync(CancellationToken token)
+    internal async Task<RuntimeBrowserServiceFrame> TakeAsync(CancellationToken token,
+        CompanionServiceSurface[]? siblings = null, Task? changed = null)
     {
         if (Interlocked.Exchange(ref _reading, 1) != 0) throw Invalid();
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
-            deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            try { return await _output.Reader.ReadAsync(deadline.Token); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && !Lifetime.IsCancellationRequested)
-            { return new(Id, "idle", 0, default); }
-            catch (ChannelClosedException) { throw Unavailable(); }
+            if (!_output.Reader.TryPeek(out _))
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
+                // Keep a full rotation within the original observation budget.
+                deadline.CancelAfter(TimeSpan.FromSeconds(15d / (1 + (siblings?.Length ?? 0))));
+                var waits = new List<Task> { _output.Reader.WaitToReadAsync(deadline.Token).AsTask() };
+                if (changed is not null) waits.Add(changed);
+                foreach (var sibling in siblings ?? [])
+                    waits.Add(sibling._output.Reader.WaitToReadAsync(deadline.Token).AsTask());
+                await Task.WhenAny(waits);
+                await deadline.CancelAsync();
+            }
+            token.ThrowIfCancellationRequested();
+            Lifetime.ThrowIfCancellationRequested();
+            return _output.Reader.TryRead(out var frame) ? frame : new(Id, "idle", 0, default);
         }
         finally { Volatile.Write(ref _reading, 0); }
     }

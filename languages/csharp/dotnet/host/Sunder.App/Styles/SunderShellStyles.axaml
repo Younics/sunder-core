@@ -178,6 +178,18 @@
     <Setter Property="ClipToBounds" Value="True" />
   </Style>
 
+  <Style Selector="FlyoutPresenter.device-picker">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="18" />
+    <Setter Property="MaxWidth" Value="370" />
+  </Style>
+  <Style Selector="Button.toolbar-icon.server-status-button.open">
+    <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Hover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
+  </Style>
+
   <Style Selector="FlyoutPresenter.runtime-flyout-surface">
     <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />

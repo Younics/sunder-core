@@ -518,6 +518,23 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var profile = JsonSerializer.Deserialize<Sunder.Sdk.Rpc.SunderRpcResourceProfile>(report.Data.Span, JsonSerializerOptions.Web)!;
         Assert.Equal(RuntimeBrowserServiceFrame.MaxMessageBytes - 16 * 1024, profile.MaximumRpcValueBytes);
         Assert.Equal(0, profile.MaximumContentReferenceBytes);
+        // An idle pane must yield the shared read slot when a sibling opens
+        // or receives a reply. Only the addressed pane may drain the reply.
+        var second = open.Frame with { SurfaceId = Guid.NewGuid() };
+        var waiting = Send(take);
+        await Eventually.ObserveAsync(_ => ValueTask.FromResult(services.ReaderCount),
+            count => count == 1, TimeSpan.FromSeconds(5), cancellationToken: token);
+        await Send(second);
+        Assert.Equal("idle", (await waiting).Kind);
+        waiting = Send(take);
+        await Send(Call(1, "rpc.profile", null) with { SurfaceId = second.SurfaceId });
+        Assert.Equal("idle", (await waiting).Kind);
+        var sibling = await Send(take with { SurfaceId = second.SurfaceId });
+        Assert.Equal(second.SurfaceId, sibling.SurfaceId);
+        Assert.Equal("value", sibling.Kind);
+        Assert.Equal(1, sibling.Call);
+        await Send(new(second.SurfaceId, "close", 0, default));
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take with { SurfaceId = second.SurfaceId }));
         Assert.Equal(RuntimeRpcBroker.PresentationProfile(new()), profile);
         var custom = RuntimeRpcBroker.PresentationProfile(RuntimeRpcPolicyOptions.FromResourcePolicy(RuntimeResourcePolicies.CustomMinimums));
         Assert.Equal(RuntimeResourcePolicies.CustomMinimums.MaximumValueDepth, custom.MaximumValueDepth);
@@ -534,7 +551,14 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take));
         await services.ExchangeAsync(other with { Frame = begin with { Call = 2 } }, token);
         Assert.Equal("value", (await services.ExchangeAsync(other with { Frame = take }, token)).Kind);
+        var siblings = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+        foreach (var key in siblings)
+            await services.ExchangeAsync(other with { Frame = second with { SurfaceId = key } }, token);
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(other with { Frame = second }, token));
         await services.ExchangeAsync(other with { Frame = new(Guid.Empty, "retire", 0, default) }, token);
+        foreach (var key in siblings)
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() =>
+                services.ExchangeAsync(other with { Frame = take with { SurfaceId = key } }, token));
         await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(other with { Frame = take }, token));
     }
 }

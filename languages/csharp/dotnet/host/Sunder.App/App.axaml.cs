@@ -141,7 +141,7 @@ public partial class App : Application
         ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)
             hosts.Notice = "Start with --remote alone. Paste pairing links only in Remote Hosts.";
-        var window = new RemoteHostsWindow(hosts);
+        var window = new RemoteHostsWindow(hosts, Program.InitialSelection);
         _shutdownWindow = desktop.MainWindow = window;
         window.Closing += OnDesktopMainWindowClosing;
         Program.SingleInstanceCoordinator?.SetLaunchRequestHandler((request, token) =>

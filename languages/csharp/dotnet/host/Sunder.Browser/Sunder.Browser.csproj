@@ -27,6 +27,7 @@
     <Compile Include="..\..\shared\Themes\*.cs" Link="Themes\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\..\shared\Companions\Client\*.axaml" Link="Companions\Client\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\Sunder.App\Styles\ManagementWindowStyles.axaml" Link="ManagementWindowStyles.axaml" />
+    <AvaloniaResource Include="..\Sunder.App\Styles\IconResources.axaml" Link="IconResources.axaml" />
     <AvaloniaResource Include="wwwroot\icons\192.png" Link="Assets\logo.png" />
     <AvaloniaResource Include="..\Sunder.App\Assets\Images\logo.png" Link="Assets\Images\logo.png" />
   </ItemGroup>

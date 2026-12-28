@@ -80,6 +80,16 @@
     <Style Selector="Grid.tablet Button.hot">
       <Setter Property="Margin" Value="0,0,7,0" />
     </Style>
+    <Style Selector="Border.modal">
+      <Setter Property="MaxWidth" Value="740" />
+      <Setter Property="MaxHeight" Value="580" />
+      <Setter Property="Margin" Value="24" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Raised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BoxShadow" Value="0 12 36 0 #67000000" />
+    </Style>
   </UserControl.Styles>
   <views:CompanionPushPanel x:Name="Push" ClipToBounds="True">
     <views:CompanionDrawer x:Name="Drawer" IsVisible="{Binding CompactConnected}" KeyboardNavigation.TabNavigation="Cycle" />
@@ -121,11 +131,10 @@
         </Grid>
       </Border>
       <Grid Grid.Row="1">
-      <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHome}" />
+      <views:CompanionWorkspace x:Name="Wide" IsVisible="{Binding WideConnected}" IsEnabled="{Binding !ModalOpen}" />
       <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding ShowStandard}">
       <StackPanel Spacing="16" MaxWidth="680" Margin="22,16,22,24" IsEnabled="{Binding !Busy}">
         <StackPanel Spacing="6">
-          <TextBlock Classes="section-label" Text="ENCRYPTED CONNECTION" IsVisible="{Binding Connected}" />
           <TextBlock Classes="page-title" Text="{Binding Title}" TextWrapping="Wrap" />
           <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}"
                      IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -158,7 +167,7 @@
           </StackPanel>
         </StackPanel>
         <StackPanel Spacing="12" IsVisible="{Binding Pairing}">
-          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="On the other computer, open Sunder Server → Remote access → Pair a device. Copy the private link and paste it here." />
+          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="On the other computer, open Devices → Remote access → Pair a device. Copy the private link and paste it here." />
           <StackPanel Spacing="4" IsVisible="{Binding HasInvitation}">
             <TextBlock Classes="detail-intro" Text="Check the Host fingerprint on the other computer before requesting pairing." />
             <SelectableTextBlock Classes="code-value" Text="{Binding InvitationKey}" />
@@ -202,44 +211,13 @@
             <Button Classes="secondary-action danger-action" Content="Forget Host" Command="{Binding ForgetCommand}" />
           </StackPanel>
         </Border>
-        <StackPanel Spacing="12" IsVisible="{Binding Connected}">
-          <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
-            <Button Classes.primary-action="{Binding !ShowingPackages}" Classes.secondary-action="{Binding ShowingPackages}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Views" Command="{Binding ShowViewsCommand}" />
-            <Button Grid.Column="1" Classes.primary-action="{Binding ShowingPackages}" Classes.secondary-action="{Binding !ShowingPackages}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Packages" Command="{Binding ShowPackagesCommand}" />
-            <Button Grid.Column="2" Classes="secondary-action" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    Content="Stacks" Command="{Binding NavigateCommand}" CommandParameter="stacks" />
-            <Button Grid.Column="3" Classes="secondary-action" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    Content="Settings" Command="{Binding NavigateCommand}" CommandParameter="settings" />
-          </Grid>
-          <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}" Text="{Binding Catalog.Activity}"
-                     IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          <StackPanel Spacing="12" IsVisible="{Binding !ShowingPackages}">
-            <TextBlock Classes="section-label" Text="Shared selection" />
-            <TextBlock Text="No views selected on this Host." IsVisible="{Binding NoViews}" TextWrapping="Wrap" />
-            <ItemsControl ItemsSource="{Binding Views}" IsEnabled="{Binding !Editing}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:RemoteHostsViewModel+ViewRow">
-                  <Border Classes="detail-row" Margin="0,0,0,8">
-                    <StackPanel Spacing="5">
-                      <TextBlock Classes="section-label" Text="{Binding Panel}" />
-                      <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
-                      <TextBlock Classes="caption" Text="{Binding Package}" TextWrapping="Wrap" />
-                      <TextBlock Foreground="{DynamicResource Sunder.Brush.Accent}" Text="Primary view" IsVisible="{Binding Primary}" />
-                      <Button Classes="secondary-action compact-action" Content="Make primary" IsVisible="{Binding !Primary}"
-                              Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).FocusCommand}"
-                              CommandParameter="{Binding}" />
-                    </StackPanel>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Classes="caption" TextWrapping="Wrap" Text="Changing the primary view updates all connected devices. Open available views from Packages." />
-          </StackPanel>
-        </StackPanel>
       </StackPanel>
     </ScrollViewer>
+    <Border Background="#78000000" IsVisible="{Binding ModalOpen}" PointerPressed="DismissModal" />
+    <Border x:Name="Modal" Classes.modal="{Binding ModalOpen}" ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
+            IsVisible="{Binding ShowContent}">
+      <Grid>
+      <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHome}" />
     <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,Auto,*">
       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="16,10" IsVisible="{Binding !CompactConnected}">
         <Button Classes="secondary-action compact-action" Content="‹ Back" Command="{Binding CloseViewCommand}" />
@@ -264,6 +242,8 @@
       <ContentControl Grid.Row="2" Content="{Binding PresentationContent}" IsVisible="{Binding Presenting}"
                       HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     </Grid>
+      </Grid>
+    </Border>
       </Grid>
     </Grid>
     <Border x:Name="Shade" Background="#070808" IsVisible="False" />

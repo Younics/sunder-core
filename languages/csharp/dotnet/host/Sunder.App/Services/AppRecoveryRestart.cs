@@ -7,6 +7,14 @@ namespace Sunder.App.Services;
 internal static class AppRecoveryRestart
 {
     private const string PreviousProcess = "SUNDER_APP_RESTART_PARENT";
+    private const string HostTicket = "SUNDER_APP_RESTART_SELECTION";
+
+    internal static Guid? ReadHostTicket()
+    {
+        var raw = Environment.GetEnvironmentVariable(HostTicket);
+        Environment.SetEnvironmentVariable(HostTicket, null);
+        return Guid.TryParseExact(raw, "N", out var ticket) ? ticket : null;
+    }
 
     // The old process may still own its single-instance mutex after the desktop lifetime returns.
     internal static bool WaitForPreviousProcess()
@@ -36,8 +44,12 @@ internal static class AppRecoveryRestart
             if (options.WatchDevPackages) start.ArgumentList.Add("--watch");
         });
 
-    internal static void SwitchHost(bool remote)
-        => Start(start => start.ArgumentList.Add(remote ? DesktopHostChoice.Remote : DesktopHostChoice.Local));
+    internal static void SwitchHost(bool remote, Guid? ticket)
+        => Start(start =>
+        {
+            start.ArgumentList.Add(remote ? DesktopHostChoice.Remote : DesktopHostChoice.Local);
+            if (remote && ticket is { } id) start.Environment[HostTicket] = id.ToString("N");
+        });
 
     private static void Start(Action<ProcessStartInfo> configure)
     {

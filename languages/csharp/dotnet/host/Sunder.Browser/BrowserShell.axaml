@@ -3,7 +3,7 @@
              x:Class="Sunder.Browser.BrowserShell" x:DataType="vm:RemoteHostsViewModel"
              Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}">
   <Grid RowDefinitions="Auto,*" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
-    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8" IsVisible="{Binding !CompactConnected}"
+    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8" IsVisible="{Binding !Connected}"
             BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -13,7 +13,6 @@
         <StackPanel Grid.Column="2" IsEnabled="{Binding !Busy}">
           <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Content="Refresh" Command="{Binding RefreshCommand}" />
           <Button Classes="secondary-action" IsVisible="{Binding CanCancel}" Content="Cancel" Command="{Binding BackCommand}" />
-          <Button Classes="secondary-action" IsVisible="{Binding Connected}" Content="Disconnect" Command="{Binding BackCommand}" />
         </StackPanel>
       </Grid>
     </Border>

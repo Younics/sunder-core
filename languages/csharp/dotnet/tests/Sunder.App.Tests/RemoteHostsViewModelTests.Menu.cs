@@ -98,11 +98,13 @@ public sealed partial class RemoteHostsViewModelTests
             model.SaveProfileCommand.Execute(null);
             Assert.Equal("ML", model.Initials);
             model.Compact = false;
-            Assert.True(model.ShowStandard);
+            Assert.True(model.WideConnected && model.ShowHome && model.OnProfile);
+            Assert.False(model.ShowStandard);
             Assert.Empty(model.Pins);
             model.Compact = true;
             Assert.Equal(6, model.Pins.Count);
             Assert.Equal("Morgan Lee", model.ProfileName);
+            model.ReloadMenuCommand.Execute(null);
             var priorCount = inspected;
             await model.SelectViewAsync(home);
             model.TogglePin(home);

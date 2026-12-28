@@ -8,6 +8,8 @@ namespace Sunder.App.ViewModels;
 
 internal sealed partial class RemoteHostsViewModel
 {
+    public bool HasLocalDevice => SwitchToLocal is not null;
+    public string LocalDeviceName => HasLocalDevice ? Environment.MachineName : "";
     [ObservableProperty] private string _profileName = "";
     [ObservableProperty] private string _nameDraft = "";
     [ObservableProperty] private string _initials = "";
@@ -47,7 +49,7 @@ internal sealed partial class RemoteHostsViewModel
 
     internal async Task ChoosePhotoAsync(Func<Task<byte[]?>> pick)
     {
-        if (!CompactConnected || !OnProfile || _selection is not { } attempt) return;
+        if (!Connected || !OnProfile || _selection is not { } attempt) return;
         var ticket = _selectionTicket;
         try
         {
@@ -75,7 +77,7 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     private void RemovePhoto()
     {
-        if (CompactConnected && OnProfile) ChangePhoto(null);
+        if (Connected && OnProfile) ChangePhoto(null);
     }
 
     private void ChangePhoto(byte[]? data)
@@ -90,7 +92,7 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     private void SaveProfile()
     {
-        if (!CompactConnected || !OnProfile) return;
+        if (!Connected || !OnProfile) return;
         var name = NameDraft.Trim();
         if (name.Length > 0 && !CompanionHost.ValidName(name))
         {
@@ -215,11 +217,16 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task SwitchDeviceAsync(ProfileRow row)
     {
         if (!ShowingDevices || !CompactConnected || Busy || !OtherDevices.Contains(row)) return;
+        await SwitchSavedAsync(row.Host);
+    }
+
+    private async Task SwitchSavedAsync(RememberedHost expected)
+    {
         // Close and drain the original peer first, then check the exact saved
         // enrollment again. Never retarget a click to a replacement by name.
         await LeaveAsync("");
         if (!Choosing || _disposed || Busy || StorageUnavailable) return;
-        var target = Profiles.FirstOrDefault(p => p.Host == row.Host);
+        var target = Profiles.FirstOrDefault(p => p.Host == expected);
         if (target is null) Notice = "That device is no longer saved.";
         else await ConnectAsync(target);
     }
@@ -230,6 +237,10 @@ internal sealed partial class RemoteHostsViewModel
         if (!CompactConnected || !ShowingSheet || Busy) return;
         switch (action)
         {
+            case "local" when ShowingDevices && SwitchToLocal is not null:
+                DrawerOpen = false;
+                await SwitchToLocal();
+                break;
             case "add" or "disconnect" when ShowingDevices:
             case "qr" when AddingDevice:
                 Sheet = action;

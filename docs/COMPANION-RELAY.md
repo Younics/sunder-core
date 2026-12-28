@@ -102,7 +102,7 @@ loading the application. A link cannot change the configured destination.
 
 ## Pair and disconnect
 
-1. On the local Desktop, open **Sunder Server → Remote access…**. Check the
+1. On the local Desktop, open **Devices → Remote access**. Check the
    relay address and confirm you want to allow connections. Choose **Set up
    remote access** once, then **Open access** on subsequent starts.
 2. When the Host is ready, choose **Pair a device**. Scan the QR code or
@@ -111,7 +111,7 @@ loading the application. A link cannot change the configured destination.
    on the two screens before approving locally. Approval grants owner-level
    access to application data. Leave package management unchecked unless you
    trust this device to install and run code on the Host.
-4. Reconnect through **Remote Hosts…** or the Browser chooser. **Forget** removes
+4. Reconnect through **Devices** or the Browser chooser. **Forget** removes
    a saved profile on one device. **Revoke** on the Host disconnects all
    sessions for that enrollment. **Turn off remote access** closes every
    session and preserves pairings.
@@ -140,6 +140,28 @@ Hosts, disconnect or **Add device**. Reachability checks authenticate the
 saved device without opening any of its packages. Pairing and reconnecting
 work without a Registry account.
 
+### Wide workspace
+
+Above 900 units, Browser and paired Desktop show the Host’s workspace. The
+top toolbar has Stacks, Packages, Settings, a view list, middle shortcuts,
+Devices, activity and profile. Each side rail has a top and a bottom group.
+Choose a shortcut to open or collapse its pane. Drag it to another group
+to move the view. Use a splitter or focus it and press the arrow keys to
+resize. Double-click a splitter to restore its default.
+
+The Host shares the selection in each of the five regions. Sizes, shortcut
+order and closed views’ last positions stay on this device. When the window
+narrows, the primary view can stay open. Returning to the wide layout
+restores the other selected views from the Host. Opening Settings doesn't
+change the shared selection. Press Escape or use the close button to return.
+
+The device name beside the bell opens **Devices**. Desktop always offers
+**This device**. Returning to it or leaving it requires a confirmed Desktop
+restart. A switch to a saved pairing is valid once, for two minutes. If the
+pairing has changed or the switch expires, choose the Host again. Browser
+lists only paired Hosts. **Label as this device** adds a local label to an
+existing pairing and grants no access to local services.
+
 ## Manage packages
 
 **Packages** shows enabled packages, the installed catalog and the Host's
@@ -166,7 +188,8 @@ Select **Packages → Open views** on an enabled, ready package with a compatibl
 `app/browser-wasm` target. **Local Desktop UI** means that the installed version
 has only a native UI. **Host service** packages run without a view. Selecting a
 hotbar view updates the shared selection. A settings panel stays on the device
-that opened it. Selecting **‹ Packages** closes that device's view.
+that opened it. Select **‹ Back** in a wide window, or open the menu on a
+narrow screen, to return to another view.
 
 The Host checks the installed version and generation, reads the retained local
 projection or obtains the exact Registry projection, and returns a bounded
@@ -194,7 +217,13 @@ packages' settings are inaccessible. Keep credentials and validation that
 requires privileged access in the Worker. A settings-only channel has no
 RPC caller.
 
-`companion-services.v1` carries up to 32 calls per view, with a 1 MiB limit
+`companion-services.v1` isolates up to six views per connection (five workspace
+panes and a private settings view), subject to the Runtime's overall caller
+limit and a maximum of 32 companion views. An idle pane yields when a sibling
+has a reply. A pane can close independently. Disconnecting retires every
+caller on that connection, including views still opening.
+
+Each view carries up to 32 calls, with a 1 MiB limit
 per message and 20 KiB fragments. The next item in a stream waits until
 the consumer advances. Closing the view, revoking the device or changing
 the package generation retires its calls and scopes. A Worker may continue

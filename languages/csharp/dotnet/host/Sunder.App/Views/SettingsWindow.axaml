@@ -217,7 +217,7 @@
                       </CheckBox>
                     </StackPanel>
                     <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="Sunder can run packages in the background without opening a window. Quitting the app leaves them running. To pause them, choose Stop Runtime in Sunder Server." />
+                               Text="Sunder can run packages in the background without opening a window. Quitting the app leaves them running. To pause them, open Devices, select this device and choose Stop Runtime." />
                   </StackPanel>
                 </Border>
                 <Border IsVisible="{Binding IsPackageRuntimesSelection}">

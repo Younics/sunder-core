@@ -33,6 +33,8 @@ internal sealed partial class RemoteHostsViewModel
 
     public sealed class PackagePage(RuntimeCompanionPackagePage page)
     {
+        public string CountLabel => page.TotalPackages == 1 ? "1 package active" : $"{page.TotalPackages} packages active";
+        public string RuntimeLabel => page.BootstrapState == RuntimeBootstrapState.Ready ? "Runtime ready" : Activity;
         public IReadOnlyList<PackageRow> Rows { get; } = page.Packages.Select(p => new PackageRow(p)).ToArray();
         public bool HasPrevious => page.Page > 0;
         public bool HasNext => page.Page < (page.TotalPackages - 1) / PageSize;
@@ -54,7 +56,7 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Market))] private CompanionMarketViewModel? _stacksMarket;
     public CompanionMarketViewModel? Market => OnPackages ? PackagesMarket : OnStacks ? StacksMarket : null;
     [ObservableProperty] private PackagePage? _catalog;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard))] private bool _showingPackages;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen))] private bool _showingPackages;
     [ObservableProperty] private bool _changingPage;
 
     [RelayCommand]
@@ -70,6 +72,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         ShowingPackages = false;
         Destination = "packages";
+        WideDialog = false;
     }
 
     [RelayCommand]
@@ -149,9 +152,12 @@ internal sealed partial class RemoteHostsViewModel
         Catalog = new(result);
         if (prior is not null && prior.SessionGeneration != result.SessionGeneration)
             PackagesMarket?.ChangedOnHost();
-        if ((CompactConnected || OnSettings || OnStacks) && (prior?.SessionGeneration != result.SessionGeneration
+        if (Connected && (prior?.SessionGeneration != result.SessionGeneration
             || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
             || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
+        {
+            _ = ClearWorkspaceAsync();
             RefreshMenu(attempt);
+        }
     }
 }

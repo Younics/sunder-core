@@ -28,19 +28,14 @@
   </UserControl.Styles>
   <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="16,18" Spacing="14" MaxWidth="840">
-      <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8" IsVisible="{Binding !CompactConnected}">
-        <Button Classes="compact" HorizontalContentAlignment="Center" Content="Views" Command="{Binding ShowViewsCommand}" />
-        <Button Grid.Column="1" Classes="compact" Classes.active="{Binding OnPackages}" HorizontalContentAlignment="Center"
-                Content="Packages" Command="{Binding ShowPackagesCommand}" />
-        <Button Grid.Column="2" Classes="compact" Classes.active="{Binding OnStacks}" HorizontalContentAlignment="Center"
-                Content="Stacks" Command="{Binding NavigateCommand}" CommandParameter="stacks" />
-        <Button Grid.Column="3" Classes="compact" Classes.active="{Binding OnSettings}" HorizontalContentAlignment="Center"
-                Content="Settings" Command="{Binding NavigateCommand}" CommandParameter="settings" />
-      </Grid>
-      <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,0,0,6">
         <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
-        <TextBlock Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
-      </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="compact square" Width="32" Height="32" IsVisible="{Binding WideConnected}"
+                AutomationProperties.Name="Close" Command="{Binding ShowViewsCommand}">
+          <Path Classes="line" Width="14" Height="14" Data="M5 5L19 19M5 19L19 5" />
+        </Button>
+      </Grid>
       <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
                  IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <TextBlock Text="{Binding Catalog.Activity}" TextWrapping="Wrap"

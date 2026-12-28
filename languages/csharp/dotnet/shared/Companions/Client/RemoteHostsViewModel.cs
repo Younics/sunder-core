@@ -53,14 +53,14 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty] private string _link = "";
     [ObservableProperty] private string _notice = "";
     [ObservableProperty] private IReadOnlyList<ProfileRow> _profiles = [];
-    [ObservableProperty] private ProfileRow? _selected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel))] private ProfileRow? _selected;
     [ObservableProperty] private ProfileRow? _forgetting;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _storageUnavailable;
     [ObservableProperty] private bool _editing;
     [ObservableProperty] private bool _pairing;
     [ObservableProperty] private bool _connecting;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(ShowHome), nameof(ShowStandard))] private bool _connected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected), nameof(ShowHome), nameof(ShowStandard))] private bool _connected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoViews))] private IReadOnlyList<ViewRow> _views = [];
 
     public bool Choosing => !Pairing && !Connecting && !Connected && Forgetting is null;
@@ -289,7 +289,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             Connecting = false;
             Connected = true;
             Changed();
-            EnterCompact();
+            EnterLayout();
             attempt.PageObservation = ObservePackagesAsync(attempt, connection);
             _ = ObserveAsync(attempt, connection, token);
         }
@@ -389,6 +389,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         AddView("Lower left", nav.LeftBottom);
         AddView("Lower right", nav.RightBottom);
         Views = rows;
+        if (WideConnected) SyncWorkspace();
         var nextPrimary = rows.FirstOrDefault(row => row.Primary);
         if (CompactConnected && (previousPrimary?.Name != nextPrimary?.Name || previousPrimary?.Package != nextPrimary?.Package))
             FollowPrimary();
@@ -435,8 +436,10 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         PackagesMarket?.ShowIcons(null);
         PackagesMarket = StacksMarket = null;
         Busy = true;
-        ResetCompact(previous);
+        var panes = ClearWorkspaceAsync();
+        ResetLayout(previous);
         await CloseViewAsync();
+        await panes;
         TakeInvitation()?.Dispose();
         Link = "";
         HostName = "";

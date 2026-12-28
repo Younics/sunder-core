@@ -204,7 +204,14 @@ internal static class StartupHook
             flyout.ShowAt(trigger);
             try
             {
-                var button = ((Control)flyout.Content!).GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
+                var picker = (DevicePicker)flyout.Content!;
+                await UntilAsync(() => picker.DataContext is DevicePickerViewModel { Listing: true, Rows.Count: > 0 }, token);
+                var devices = (DevicePickerViewModel)picker.DataContext!;
+                var local = devices.Rows.Single(d => d.Local && d.Selected);
+                await devices.SelectCommand.ExecuteAsync(local).WaitAsync(token);
+                Require(devices.LocalDetails, "Local device details did not open.");
+                picker.UpdateLayout();
+                var button = picker.GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
                 await UntilAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Command is IAsyncRelayCommand, token);
                 await ((IAsyncRelayCommand)button.Command!).ExecuteAsync(button.CommandParameter).WaitAsync(token);
                 Require(string.IsNullOrEmpty(model.RuntimeLastError), $"{caption}: {model.RuntimeLastError}");

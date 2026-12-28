@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sunder.App.Services;
@@ -21,6 +22,11 @@ internal interface ICompanionSurface : IAsyncDisposable
 internal interface ICompanionDrawerSurface
 {
     void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag);
+}
+
+internal interface ICompanionWorkspaceSurface
+{
+    void Cover(Rect? overlay, bool dim, bool dragging);
 }
 
 internal sealed partial class RemoteHostsViewModel
@@ -50,11 +56,13 @@ internal sealed partial class RemoteHostsViewModel
         internal ICompanionSurface? Surface;
         internal Task Services = Task.CompletedTask;
         internal RuntimeBrowserView? View;
+        internal WorkspacePane? Pane;
+        internal bool Ready;
     }
 
     private CompanionPresentation _downloads = new();
     private Opening? _opening;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard))] private bool _showingPresentation;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen))] private bool _showingPresentation;
     [ObservableProperty] private string _presentationTitle = "";
     [ObservableProperty] private string _presentationStatus = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Presenting))] private Control? _presentationContent;
@@ -119,6 +127,13 @@ internal sealed partial class RemoteHostsViewModel
             return;
         var token = opening.Stop.Token;
         opening.View = row.View;
+        if (WideConnected && row.View.ShowInHotbar &&
+            MenuViews.FirstOrDefault(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View) is { } menu)
+        {
+            await CloseViewAsync();
+            await SelectPaneAsync(menu, RegionOf(menu), toggle: false);
+            return;
+        }
         _follow = row.View.ShowInHotbar;
         UpdateCurrentView();
         PresentationViews = [];
@@ -126,20 +141,8 @@ internal sealed partial class RemoteHostsViewModel
         PresentationStatus = "Verifying package…";
         try
         {
-            var files = await _downloads.DownloadAsync(session, inventory, value =>
-            {
-                if (_opening == opening) PresentationStatus = $"Loading view… {value}%";
-            }, token);
-            if (_opening != opening) return;
-            PresentationStatus = "Opening view…";
-            var surface = opening.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
-            PresentationContent = surface.Content;
-            opening.Services = new CompanionServiceClient(session, surface).RunAsync(inventory.First, row.View, token);
-            _ = ObserveServicesAsync(opening, token);
-            await surface.ShowAsync(row.View, files, token);
-            if (_opening != opening) return;
-            await CompanionPresentation.RevalidateAsync(session, inventory, token);
-            if (_opening != opening) return;
+            await StartSurfaceAsync(opening, session, inventory, row.View, token);
+            if (!IsLive(opening)) return;
             // Settings and other private panels have no shared hotbar slot.
             if (row.View.ShowInHotbar)
             {
@@ -161,8 +164,9 @@ internal sealed partial class RemoteHostsViewModel
                 }
             }
             PresentationStatus = "";
-            await surface.RevealAsync(token);
+            await opening.Surface!.RevealAsync(token);
             if (_opening != opening) return;
+            opening.Ready = true;
             _ = WatchAccessAsync(opening, session, inventory, token);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
@@ -174,13 +178,41 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
+    private bool IsLive(Opening opening) => _selection == opening.Selection && !opening.Stop.IsCancellationRequested
+        && (opening.Pane is { } pane ? _panes.GetValueOrDefault(pane) == opening : _opening == opening);
+
+    private async Task StartSurfaceAsync(Opening opening, IRemoteSession session, CompanionPresentation.Inventory inventory,
+        RuntimeBrowserView view, CancellationToken token)
+    {
+        void Status(string value)
+        {
+            if (!IsLive(opening)) return;
+            if (opening.Pane is { } pane) pane.Status = value;
+            else PresentationStatus = value;
+        }
+        var files = await _downloads.DownloadAsync(session, inventory,
+            value => Status($"Loading view… {value}%"), token);
+        if (!IsLive(opening)) return;
+        Status("Opening view…");
+        var surface = opening.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
+        if (opening.Pane is { } pane)
+        {
+            pane.Content = surface.Content;
+            ApplyCover(opening);
+        }
+        else PresentationContent = surface.Content;
+        opening.Services = new CompanionServiceClient(session, surface).RunAsync(inventory.First, view, token);
+        _ = ObserveServicesAsync(opening, token);
+        if (!IsLive(opening)) return;
+        await surface.ShowAsync(view, files, token);
+        if (IsLive(opening)) await CompanionPresentation.RevalidateAsync(session, inventory, token);
+    }
+
     private async Task ObserveServicesAsync(Opening opening, CancellationToken token)
     {
         try { await opening.Services; }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
-        if (_opening != opening || token.IsCancellationRequested) return;
-        Notice = "The package connection closed. Check the Host before reopening the view.";
-        await CloseViewAsync();
+        if (IsLive(opening)) await FailViewAsync(opening, "The package connection closed. Check the Host before reopening the view.");
     }
 
     private async Task WatchAccessAsync(Opening opening, IRemoteSession session, CompanionPresentation.Inventory inventory,
@@ -188,7 +220,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         try
         {
-            while (_opening == opening)
+            while (IsLive(opening))
             {
                 // Policy expiry need not change the package generation.
                 await Task.Delay(TimeSpan.FromSeconds(10), token);
@@ -197,10 +229,22 @@ internal sealed partial class RemoteHostsViewModel
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_opening != opening) return;
-            Notice = "The Host can no longer confirm access to this view.";
-            await CloseViewAsync();
+            if (IsLive(opening)) await FailViewAsync(opening, "The Host can no longer confirm access to this view.");
         }
+    }
+
+    private async Task FailViewAsync(Opening opening, string reason)
+    {
+        if (opening.Pane is { } pane)
+        {
+            pane.Status = reason;
+            pane.Failed = true;
+            opening.Stop.Cancel();
+            await ReleaseSurfaceAsync(opening);
+            return;
+        }
+        Notice = reason;
+        await CloseViewAsync();
     }
 
     private static bool IsFocused(Opening opening, RuntimeShellNavigation nav)
@@ -246,7 +290,8 @@ internal sealed partial class RemoteHostsViewModel
 
     private async Task ReleaseSurfaceAsync(Opening opening)
     {
-        PresentationContent = null;
+        if (opening.Pane is { } pane) pane.Content = null;
+        else PresentationContent = null;
         if (opening.Surface is not { } surface) return;
         opening.Surface = null;
         try { await surface.DisposeAsync(); }

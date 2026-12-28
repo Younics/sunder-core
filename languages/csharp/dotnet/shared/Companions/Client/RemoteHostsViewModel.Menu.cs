@@ -21,6 +21,7 @@ internal sealed partial class RemoteHostsViewModel
         public string PinLabel => (Pinned ? "Unpin " : "Pin ") + Name;
         [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] private bool _pinned;
         [ObservableProperty] private bool _current;
+        [ObservableProperty] private bool _open;
         [ObservableProperty] private IImage? _icon;
     }
 
@@ -36,7 +37,7 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private string _menuNotice = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EditLabel))] private bool _editingPins;
     [ObservableProperty] private bool _drawerOpen;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected))] private bool _compact;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected))] private bool _compact;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OnPackages), nameof(OnStacks), nameof(OnSettings),
         nameof(OnProfile), nameof(HomeTitle), nameof(PackagesSelected), nameof(Market), nameof(ShowHome),
         nameof(ShowStandard))] private string _destination = "packages";
@@ -51,45 +52,76 @@ internal sealed partial class RemoteHostsViewModel
     public bool OnStacks => Destination == "stacks";
     public bool OnSettings => Destination == "settings";
     public bool OnProfile => Destination == "profile";
-    public bool ShowHome => Connected && (Compact || ShowingPackages || OnStacks || OnSettings) && !ShowingPresentation;
-    public bool ShowStandard => !ShowHome && !ShowingPresentation;
+    public bool ShowHome => Connected && (Compact || ShowingPackages || WideDialog) && !ShowingPresentation;
+    public bool ModalOpen => WideConnected && (ShowHome || ShowingPresentation);
+    public bool ShowContent => CompactConnected || ModalOpen;
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected)) OnPropertyChanged(nameof(ShowContent));
+    }
+    public bool ShowStandard => !Connected;
     public bool PackagesSelected => OnPackages && _opening?.View?.ShowInHotbar != true;
 
     partial void OnCompactChanged(bool value)
     {
-        if (value) EnterCompact();
-        else ResetCompact(_selection);
+        if (!Connected || _selection is null) return;
+        ++_selectionTicket;
+        _pendingFollow = false;
+        DrawerOpen = EditingPins = false;
+        ClosePopup();
+        CoverPanes(null, false, false);
+        UpdatePins();
+        if (value)
+        {
+            _follow = !WideDialog && !ShowingPackages && !ShowingPresentation;
+            MoveToCompact();
+            _ = ClearWorkspaceAsync();
+            UpdateRails();
+            WideDialog = false;
+            FollowPrimary();
+        }
+        else
+        {
+            _follow = false;
+            WideDialog = _opening?.View?.ShowInHotbar != true && (ShowingPackages || !OnPackages || PackagesMarket?.Active == false);
+            MoveToWide();
+            SyncWorkspace();
+        }
+        RefreshVisibility();
     }
 
     private void RefreshVisibility()
     {
+        OnPropertyChanged(nameof(ModalOpen));
         OnPropertyChanged(nameof(ShowHome));
         OnPropertyChanged(nameof(ShowStandard));
     }
 
-    private void EnterCompact()
+    private void EnterLayout()
     {
         RefreshVisibility();
-        if (!CompactConnected || _selection is not { Connection: { } connection } attempt) return;
+        if (_selection is not { Connection: { } connection } attempt) return;
         try { _preferences = CompanionLayout.Parse(layout?.Read(connection.Host.Profile.DeviceId)); }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { _preferences = CompanionLayout.Empty; }
         UpdateProfile();
-        _follow = _opening?.View?.ShowInHotbar == true || !ShowingPresentation && OnPackages && !ShowingPackages;
+        _follow = CompactConnected && OnPackages && !ShowingPackages;
         RefreshMenu(attempt);
     }
 
-    private void ResetCompact(Selection? previous)
+    private void ResetLayout(Selection? previous)
     {
         ++_selectionTicket;
         _follow = _pendingFollow = false;
         previous?.MenuStop?.Cancel();
         DrawerOpen = EditingPins = false;
-        if (_selection is null || OnProfile) Destination = "packages";
-        else if (OnPackages && PackagesMarket?.Active == false) ShowingPackages = true;
+        ClosePopup();
+        CoverPanes(null, false, false);
+        WideDialog = false;
+        Destination = "packages";
         _preferences = CompanionLayout.Empty;
         UpdateProfile();
         SetMenu([]);
-        if (_selection is { } current && (OnStacks || OnSettings)) RefreshMenu(current);
         MenuNotice = "";
         RefreshVisibility();
     }
@@ -133,7 +165,8 @@ internal sealed partial class RemoteHostsViewModel
             MenuNotice = MenuViews.Count == 0 ? "No package views available." : "";
             // Load artwork independently of view availability. A malformed or
             // missing image leaves the glyph, never a package activation error.
-            if (_follow) FollowPrimary();
+            if (WideConnected) SyncWorkspace();
+            else if (_follow) FollowPrimary();
             foreach (var row in MenuViews.OrderByDescending(r => r.Pinned))
             {
                 token.ThrowIfCancellationRequested();
@@ -185,6 +218,7 @@ internal sealed partial class RemoteHostsViewModel
             && v.ViewId == r.Item.Package.PackageId + ".settings").ToArray();
         UpdatePins();
         UpdateCurrentView();
+        UpdateRails();
         foreach (var row in old) (row.Icon as IDisposable)?.Dispose();
     }
 
@@ -221,7 +255,7 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     private void ReloadMenu()
     {
-        if (CompactConnected && _selection is { } attempt) RefreshMenu(attempt);
+        if (Connected && _selection is { } attempt) RefreshMenu(attempt);
     }
 
     [RelayCommand]
@@ -235,7 +269,12 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     internal async Task SelectViewAsync(MenuRow row)
     {
-        if (!Connected || !(Compact || OnSettings || OnStacks) || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
+        if (!Connected || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
+        if (WideConnected && row.Item.View!.ShowInHotbar)
+        {
+            await SelectPaneAsync(row, RegionOf(row), toggle: false);
+            return;
+        }
         if (EditingPins) { TogglePin(row); return; }
         _pendingFollow = false;
         _follow = row.Item.View!.ShowInHotbar;
@@ -244,7 +283,11 @@ internal sealed partial class RemoteHostsViewModel
         var ticket = ++_selectionTicket;
         await CloseViewAsync();
         if (ticket != _selectionTicket || !_menu.Contains(row)) return;
-        if (CompactConnected) Destination = "packages";
+        if (CompactConnected)
+        {
+            Destination = "packages";
+            if (_follow) ShowingPackages = false;
+        }
         await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
     }
 
@@ -272,17 +315,17 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal async Task NavigateAsync(string destination)
     {
-        if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")
-            || !Compact && destination == "profile") return;
+        if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")) return;
         var ticket = ++_selectionTicket;
         DrawerOpen = _follow = _pendingFollow = false;
         await CloseViewAsync();
         if (ticket != _selectionTicket) return;
         Notice = "";
+        ClosePopup();
         Destination = destination;
+        WideDialog = WideConnected;
         OnPropertyChanged(nameof(PackagesSelected));
         ShowingPackages = OnPackages;
-        if (!Compact && (OnSettings || OnStacks) && _selection is { } attempt) RefreshMenu(attempt);
         if (OnProfile) UpdateProfile();
     }
 }

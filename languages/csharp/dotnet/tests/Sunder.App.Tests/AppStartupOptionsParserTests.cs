@@ -7,6 +7,26 @@ namespace Sunder.App.Tests;
 public sealed class AppStartupOptionsParserTests
 {
     [Fact]
+    public void RestartSelectionRequiresTheExactSavedPairingAndIsConsumedOnlyOnce()
+    {
+        using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-desktop-restart");
+        var root = temp.RootPath;
+        AppLocalState.EnsureInitialized(root);
+        var host = new Sunder.Companions.RememberedHost("Studio",
+            new(new(Guid.NewGuid(), new('c', 64), new('a', 32)), Guid.NewGuid()), new('b', 64));
+        var ticket = DesktopHostChoice.Save(root, true, host, false)!.Value;
+        Assert.Null(DesktopHostChoice.Consume(root, Guid.NewGuid(), [host]).Host);
+        Assert.Equal(host, DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        ticket = DesktopHostChoice.Save(root, true, host, false)!.Value;
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host with { DeviceFingerprint = new('d', 64) }]).Host);
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        ticket = DesktopHostChoice.Save(root, true, null, true)!.Value;
+        Assert.True(DesktopHostChoice.Consume(root, ticket, []).Add);
+        Assert.False(DesktopHostChoice.Consume(root, ticket, []).Add);
+    }
+
+    [Fact]
     public void RemoteChoiceDoesNotPassAConnectionOrPairingSecretToLocalStartup()
     {
         using var environment = PreserveRuntimeEnvironment();

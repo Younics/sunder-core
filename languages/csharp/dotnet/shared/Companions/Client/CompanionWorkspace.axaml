@@ -1,0 +1,308 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" xmlns:views="using:Sunder.App.Views"
+             x:Class="Sunder.App.Views.CompanionWorkspace" x:DataType="vm:RemoteHostsViewModel"
+             Background="{DynamicResource Sunder.Brush.Surface.Popover}"
+             Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}">
+  <UserControl.Resources>
+    <DataTemplate x:Key="ViewIcon" x:DataType="vm:RemoteHostsViewModel+MenuRow">
+      <Button Classes="compact package" Classes.open="{Binding Open}" ToolTip.Tip="{Binding Name}"
+              AutomationProperties.Name="{Binding Name}" CommandParameter="{Binding}"
+              Command="{Binding $parent[views:CompanionWorkspace].((vm:RemoteHostsViewModel)DataContext).TogglePaneCommand}">
+        <Grid>
+          <Border Classes="glyph" IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNull}}">
+            <TextBlock Text="{Binding Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <Image Classes="art" Source="{Binding Icon}" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Grid>
+      </Button>
+    </DataTemplate>
+    <DataTemplate x:Key="PaneContents" x:DataType="vm:RemoteHostsViewModel+WorkspacePane">
+      <Grid>
+        <StackPanel IsVisible="{Binding Empty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+          <Image Source="/Assets/Images/logo.png" Width="52" Height="52" />
+          <TextBlock Text="Sunder" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Classes="secondary" HorizontalAlignment="Center" Text="Open a package view from the toolbar." />
+          <Button Classes="secondary-action" HorizontalAlignment="Center"
+                  Content="{Binding $parent[views:CompanionWorkspace].((vm:RemoteHostsViewModel)DataContext).SuggestedLabel}"
+                  Command="{Binding $parent[views:CompanionWorkspace].((vm:RemoteHostsViewModel)DataContext).OpenSuggestedCommand}" />
+        </StackPanel>
+        <StackPanel Margin="12" Spacing="10" VerticalAlignment="Center"
+                    IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+          <TextBlock Text="{Binding Selected.Name}" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="secondary" Text="{Binding Status}" TextAlignment="Center" TextWrapping="Wrap" />
+          <Button Classes="secondary-action" HorizontalAlignment="Center" Content="Retry" CommandParameter="{Binding}"
+                  IsVisible="{Binding Failed}"
+                  Command="{Binding $parent[views:CompanionWorkspace].((vm:RemoteHostsViewModel)DataContext).RetryPaneCommand}" />
+        </StackPanel>
+        <ContentControl Content="{Binding Content}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+      </Grid>
+    </DataTemplate>
+    <ItemsPanelTemplate x:Key="VerticalLane"><StackPanel Spacing="14" /></ItemsPanelTemplate>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Button.compact.tool">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Path.line.tool">
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+      <Setter Property="Width" Value="14" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="StrokeThickness" Value="1.4" />
+    </Style>
+    <Style Selector="Button.compact.package">
+      <Setter Property="Width" Value="38" />
+      <Setter Property="Height" Value="38" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.compact.package.open">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Selected}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Accent}" />
+    </Style>
+    <Style Selector="Border.lane.drop">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Selected}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Accent}" />
+    </Style>
+    <Style Selector="Button.compact.package Image.art">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+    </Style>
+    <Style Selector="Border.lane">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.center Button.compact.package">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+    </Style>
+    <Style Selector="Border.center Image.art">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+    </Style>
+    <Style Selector="Border.divider">
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
+    </Style>
+    <Style Selector="ContentControl.pane">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border CornerRadius="18" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1" Padding="1" ClipToBounds="True">
+            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                              VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Setter Property="ContentTemplate" Value="{StaticResource PaneContents}" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Raised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Shell.Glass.Border}" />
+    </Style>
+    <Style Selector="Border.split">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Cursor" Value="SizeWestEast" />
+      <Setter Property="Focusable" Value="True" />
+    </Style>
+    <Style Selector="Border.split:pointerover, Border.split.resizing, Border.split:focus-visible">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Accent}" />
+    </Style>
+    <Style Selector="Grid.status TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.compact.trigger.expanded">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Hover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
+    </Style>
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Strong}" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Padding" Value="14" />
+      <Setter Property="Width" Value="320" />
+    </Style>
+  </UserControl.Styles>
+  <Grid>
+    <Grid RowDefinitions="52,*,22" x:Name="Workspace" IsEnabled="{Binding !PopupOpen}">
+      <Grid x:Name="Toolbar" Margin="16,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12"
+            Background="Transparent" PointerPressed="DragWindow">
+        <StackPanel x:Name="Tools" Orientation="Horizontal" VerticalAlignment="Center" Spacing="14">
+          <Grid>
+            <Image x:Name="Brand" Source="/Assets/Images/logo.png" Width="26" Height="26" Margin="2,0,0,0"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <ContentControl x:Name="MacButtons" VerticalAlignment="Center" />
+          </Grid>
+          <Border Classes="divider" />
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="stacks"
+                  AutomationProperties.Name="Stacks" ToolTip.Tip="Stacks">
+            <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Stacks}" />
+          </Button>
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="packages"
+                  AutomationProperties.Name="Packages" ToolTip.Tip="Packages">
+            <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Packages}" />
+          </Button>
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="settings"
+                  AutomationProperties.Name="Settings" ToolTip.Tip="Settings">
+            <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Settings}" />
+          </Button>
+          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="views"
+                  AutomationProperties.Name="More" ToolTip.Tip="View and package actions">
+            <StackPanel Orientation="Horizontal" Spacing="3">
+              <Ellipse Width="3" Height="3" Fill="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+              <Ellipse Width="3" Height="3" Fill="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+              <Ellipse Width="3" Height="3" Fill="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+        <Border Grid.Column="1" Classes="lane center" x:Name="CenterBar" Margin="0,4">
+          <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+            <ItemsControl ItemsSource="{Binding Middle.Items}" ItemTemplate="{StaticResource ViewIcon}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="14" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+            </ItemsControl>
+          </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Column="2" x:Name="Account" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+          <Button Classes="compact trigger" Classes.expanded="{Binding DevicesOpen}" Height="34" BorderThickness="1" Padding="9,0"
+                  AutomationProperties.Name="Devices" ToolTip.Tip="Devices" Command="{Binding TogglePopupCommand}" CommandParameter="devices">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Grid Width="18" Height="18">
+                <Path Classes="line tool" Data="M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3ZM12 17V21M8 21H16" Width="16" />
+                <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                         Fill="{DynamicResource Sunder.Brush.Success}" Stroke="{DynamicResource Sunder.Brush.Surface.Popover}" />
+              </Grid>
+              <TextBlock Text="{Binding DeviceNameLabel}" MaxWidth="144" TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" />
+              <Grid Width="14">
+                <Path Classes="line tool" Width="10" Height="6" Data="M5 9L12 16L19 9" IsVisible="{Binding !DevicesOpen}" />
+                <Path Classes="line tool" Width="10" Height="6" Data="M5 16L12 9L19 16" IsVisible="{Binding DevicesOpen}" />
+              </Grid>
+            </StackPanel>
+          </Button>
+          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="activity"
+                  AutomationProperties.Name="Notifications" ToolTip.Tip="Notifications">
+            <Grid Width="18" Height="18">
+              <Path Classes="line tool" Data="M3 17Q6 15 6 9A6 6 0 0 1 18 9Q18 15 21 17ZM10 20Q12 23 14 20" />
+              <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{DynamicResource Sunder.Brush.Accent}"
+                       IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </Grid>
+          </Button>
+          <Border Classes="divider" Margin="4,0" />
+          <Button Classes="compact tool" Width="36" Height="36" Command="{Binding NavigateCommand}" CommandParameter="profile"
+                  AutomationProperties.Name="Profile" ToolTip.Tip="{Binding ProfileName}">
+            <Border CornerRadius="11" Width="22" Height="22" ClipToBounds="True" Background="{DynamicResource Sunder.Brush.Focus}">
+              <Grid>
+                <TextBlock Text="{Binding Initials}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Center"
+                           Foreground="{DynamicResource Sunder.Brush.Surface.Base}" FontWeight="SemiBold" />
+                <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+              </Grid>
+            </Border>
+          </Button>
+          <ContentControl x:Name="WindowButtons" VerticalAlignment="Center" IsVisible="False" />
+        </StackPanel>
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="58,*,58" Margin="0,4">
+        <Grid Margin="8,11,4,11" RowDefinitions="*,14,*">
+          <Border x:Name="LeftBar" Classes="lane">
+            <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Top">
+              <ItemsControl ItemsSource="{Binding Left.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />
+            </ScrollViewer>
+          </Border>
+          <Border x:Name="LowerLeftBar" Grid.Row="2" Classes="lane">
+            <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Bottom">
+              <ItemsControl ItemsSource="{Binding LowerLeft.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />
+            </ScrollViewer>
+          </Border>
+        </Grid>
+        <views:CompanionPanePanel Grid.Column="1" x:Name="Panes" ClipToBounds="True">
+          <ContentControl Classes="pane" Content="{Binding Left}" IsVisible="{Binding !Left.Empty}" />
+          <ContentControl Classes="pane" Content="{Binding Middle}" Background="{DynamicResource Sunder.Brush.Surface.Workspace}"
+                          BorderBrush="{DynamicResource Sunder.Brush.Shell.Glass.Border.Strong}" />
+          <ContentControl Classes="pane" Content="{Binding Right}" IsVisible="{Binding !Right.Empty}" />
+          <ContentControl Classes="pane" Content="{Binding LowerLeft}" IsVisible="{Binding !LowerLeft.Empty}" />
+          <ContentControl Classes="pane" Content="{Binding LowerRight}" IsVisible="{Binding !LowerRight.Empty}" />
+          <Border Classes="split" AutomationProperties.Name="Resize left pane" IsVisible="{Binding !Left.Empty}" />
+          <Border Classes="split" AutomationProperties.Name="Resize right pane" IsVisible="{Binding !Right.Empty}" />
+          <Border Classes="split" Cursor="SizeNorthSouth" AutomationProperties.Name="Resize bottom panes" IsVisible="{Binding HasBottom}" />
+          <Border Classes="split" AutomationProperties.Name="Adjust bottom split" IsVisible="{Binding SplitBottom}" />
+        </views:CompanionPanePanel>
+        <Grid Grid.Column="2" Margin="4,11,8,11" RowDefinitions="*,14,*">
+          <Border x:Name="RightBar" Classes="lane">
+            <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Top">
+              <ItemsControl ItemsSource="{Binding Right.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />
+            </ScrollViewer>
+          </Border>
+          <Border x:Name="LowerRightBar" Grid.Row="2" Classes="lane">
+            <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Bottom">
+              <ItemsControl ItemsSource="{Binding LowerRight.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />
+            </ScrollViewer>
+          </Border>
+        </Grid>
+      </Grid>
+      <Grid Grid.Row="2" Classes="status" Margin="18,0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Ellipse Width="8" Height="8" Fill="{DynamicResource Sunder.Brush.Success}" />
+          <TextBlock Text="{Binding Catalog.RuntimeLabel}" />
+        </StackPanel>
+        <Border Grid.Column="1" Classes="divider" Height="12" />
+        <Button Grid.Column="2" Classes="compact" Height="22" Command="{Binding NavigateCommand}" CommandParameter="packages">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="line tool" Width="10" Height="10" StrokeThickness="1" Data="{StaticResource Sunder.Icon.Refresh}" />
+            <TextBlock Text="{Binding Catalog.CountLabel}" />
+          </StackPanel>
+        </Button>
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" ClipToBounds="True">
+          <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource Sunder.Brush.Focus}" />
+          <TextBlock Text="{Binding MenuNotice}" />
+          <TextBlock Text="{Binding Catalog.Activity}" />
+        </StackPanel>
+        <TextBlock Grid.Column="4" Text="Default" />
+      </Grid>
+    </Grid>
+    <Border Background="Transparent" IsVisible="{Binding PopupOpen}" PointerPressed="DismissPopup" />
+    <Border x:Name="Popover" IsVisible="{Binding PopupOpen}" HorizontalAlignment="Right" VerticalAlignment="Top"
+            Margin="12,46,12,12" CornerRadius="18" BoxShadow="0 12 32 0 #66000000" KeyboardNavigation.TabNavigation="Cycle">
+      <Grid>
+        <views:DevicePicker DataContext="{Binding Picker}" IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Border Classes="panel" IsVisible="{Binding ViewsOpen}">
+          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+            <TextBlock Text="Package views" FontSize="15" FontWeight="SemiBold" />
+            <ScrollViewer Grid.Row="1" MaxHeight="460" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding MenuViews}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
+                    <Button Classes="compact" Classes.active="{Binding Open}" CommandParameter="{Binding}" Padding="10,0"
+                            Command="{Binding $parent[views:CompanionWorkspace].((vm:RemoteHostsViewModel)DataContext).TogglePaneCommand}">
+                      <Grid ColumnDefinitions="28,*" ColumnSpacing="8">
+                        <Image Width="24" Height="24" Source="{Binding Icon}" />
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+            <Button Grid.Row="2" Classes="compact gold" Command="{Binding ReloadMenuCommand}" Content="Refresh views" />
+          </Grid>
+        </Border>
+        <Border Classes="panel" IsVisible="{Binding ActivityOpen}">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Notifications" FontSize="15" FontWeight="SemiBold" />
+            <TextBlock Classes="secondary" Text="{Binding Catalog.Activity}" TextWrapping="Wrap" />
+            <TextBlock Classes="secondary" Text="No new notifications."
+                       IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+            <Button Classes="compact gold" Command="{Binding ClosePopupCommand}" Content="Close" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

@@ -241,6 +241,16 @@
               </Button>
             </Grid>
             <StackPanel IsVisible="{Binding ShowingDevices}">
+              <Button Classes="compact choice" Command="{Binding DeviceActionCommand}" CommandParameter="local"
+                      IsVisible="{Binding HasLocalDevice}">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="13">
+                  <Path Classes="line" Data="{StaticResource Screen}" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock FontSize="14" Text="{Binding LocalDeviceName}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="secondary" Text="This device" />
+                  </StackPanel>
+                </Grid>
+              </Button>
               <Button Classes="compact choice" Command="{Binding ShowDevicesCommand}">
                 <Grid ColumnDefinitions="22,*,18" ColumnSpacing="13">
                   <Path Classes="line" Data="{StaticResource Screen}" />

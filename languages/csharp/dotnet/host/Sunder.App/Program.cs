@@ -15,6 +15,8 @@ sealed class Program
     internal static AppSingleInstanceCoordinator? SingleInstanceCoordinator { get; private set; }
     internal static Uri? RecoveryRestartUrl { get; set; }
     internal static bool? RestartRemoteHosts { get; set; }
+    internal static Guid? RestartSelection { get; set; }
+    internal static Guid? InitialSelection { get; private set; }
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
@@ -26,6 +28,8 @@ sealed class Program
     public static void Main(string[] args)
     {
         StartupTimestamp = Stopwatch.GetTimestamp();
+        var selection = AppRecoveryRestart.ReadHostTicket();
+        if (args is [DesktopHostChoice.Remote]) InitialSelection = selection;
         if (!AppRecoveryRestart.WaitForPreviousProcess()) return;
         var velopackApp = VelopackApp
             .Build()
@@ -78,7 +82,7 @@ sealed class Program
 
         var exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         if (exitCode == 0 && RestartRemoteHosts is { } remote)
-            AppRecoveryRestart.SwitchHost(remote);
+            AppRecoveryRestart.SwitchHost(remote, RestartSelection);
         else if (exitCode == 0 && RecoveryRestartUrl is { } url)
             AppRecoveryRestart.Start(StartupOptions, url);
     }

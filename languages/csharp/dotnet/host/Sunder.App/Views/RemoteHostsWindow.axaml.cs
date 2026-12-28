@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
+using Sunder.Companions;
 
 namespace Sunder.App.Views;
 
@@ -12,12 +13,30 @@ public partial class RemoteHostsWindow : Window
     {
         InitializeComponent();
         HostsView.SetWindowButtons(new Controls.WindowChromeControls { Margin = new Thickness(8, 0, 12, 0) });
+        HostsView.SetWideButtons(new Controls.WindowChromeControls());
     }
 
-    internal RemoteHostsWindow(RemoteHostsViewModel hosts) : this()
+    internal RemoteHostsWindow(RemoteHostsViewModel hosts, Guid? ticket = null) : this()
     {
+        hosts.SwitchToLocal = () => ChangeModeAsync(this, remote: false);
         DataContext = hosts;
-        Opened += async (_, _) => await hosts.RefreshAsync();
+        Opened += async (_, _) =>
+        {
+            await hosts.RefreshAsync();
+            if (ticket is not { } id || !IsVisible || !hosts.Choosing || hosts.StorageUnavailable) return;
+            ticket = null;
+            try
+            {
+                var (target, add) = DesktopHostChoice.Consume(AppLocalState.RootPath, id, hosts.Profiles.Select(p => p.Host));
+                if (add) hosts.Add();
+                else if (target is not null) await hosts.ConnectAsync(hosts.Profiles.Single(p => p.Host == target));
+                else hosts.Notice = "The saved pairing changed or the switch expired. Choose a device.";
+            }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+            {
+                hosts.Notice = "Couldn’t restore your selection. Check saved devices and try again.";
+            }
+        };
     }
 
     private async void Local_OnClick(object? sender, RoutedEventArgs args)
@@ -26,19 +45,20 @@ public partial class RemoteHostsWindow : Window
             await ChangeModeAsync(this, remote: false);
     }
 
-    internal static async Task ChangeModeAsync(Window owner, bool remote)
+    internal static async Task ChangeModeAsync(Window owner, bool remote, RememberedHost? target = null, bool add = false)
     {
         if (Application.Current is not App app) return;
         var confirmation = new RuntimeConfirmationViewModel(
-            remote ? "Switch to Remote Hosts?" : "Use the local Host?",
+            target is not null ? $"Switch to {target.Name}?" : remote ? "Switch to Remote Hosts?" : "Use the local Host?",
             "Sunder will restart Desktop and remember this choice for the next launch.",
             "Restart Desktop",
-            remote ? ["Close local package views.", "Open the saved Hosts list. No Host connects automatically."]
+            remote ? ["Close local package views.", target is not null ? $"Connect to the saved pairing for {target.Name}."
+                : add ? "Open the pairing form." : "Open the saved Hosts list."]
                 : ["Open the local Desktop.", "Start or reconnect to this computer’s Host."],
             "Local and remote modes use separate Desktop processes so package permissions stay with their original Host.",
             Impact: remote ? "Save any unfinished edits first. Your local Host will keep running." : null);
         if (!await new RuntimeConfirmationWindow(confirmation).ShowDialog<bool>(owner) || !owner.IsVisible) return;
-        try { DesktopHostChoice.Save(AppLocalState.RootPath, remote); }
+        try { Program.RestartSelection = DesktopHostChoice.Save(AppLocalState.RootPath, remote, target, add); }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
             await new RuntimeConfirmationWindow(new RuntimeConfirmationViewModel(

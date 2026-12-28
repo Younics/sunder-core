@@ -24,16 +24,19 @@ internal sealed class CompanionBrowserServices(
     RuntimeRpcBroker broker, RuntimeRpcPolicyOptions limits) : IDisposable
 {
     private readonly object _gate = new();
-    private readonly Dictionary<Guid, CompanionServiceSurface> _active = [];
-    private readonly Dictionary<Guid, Opening> _opening = [];
+    // Five workspace regions and one private settings view. Connection IDs
+    // come from the Supervisor; a device can choose only its surface IDs.
+    private const int MaxSurfacesPerConnection = 6;
+    private readonly record struct Slot(Guid Connection, Guid Surface);
+    private readonly Dictionary<Slot, CompanionServiceSurface> _active = [];
+    private readonly Dictionary<Slot, Opening> _opening = [];
+    private readonly Dictionary<Guid, TaskCompletionSource> _readers = [];
     private bool _disposed;
 
     internal int OpeningCount { get { lock (_gate) return _opening.Count; } }
+    internal int ReaderCount { get { lock (_gate) return _readers.Count; } }
 
-    private sealed class Opening(Guid id)
-    {
-        internal Guid Id => id;
-    }
+    private sealed class Opening;
 
     internal async Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceRequest request, CancellationToken token)
     {
@@ -44,42 +47,44 @@ internal sealed class CompanionBrowserServices(
         var retire = frame.Kind == "retire" && frame.SurfaceId == Guid.Empty && frame.Call == 0
             && frame.Data.IsEmpty && frame.Presentation is null && frame.ViewId is null;
         if (!retire && !CompanionBrowserRules.Valid(frame)) throw Invalid();
+        var slot = new Slot(connection, frame.SurfaceId);
         var ack = new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default);
         if (retire || frame.Kind == "close")
         {
-            CompanionServiceSurface? closing;
+            bool Matches(Slot key) => retire ? key.Connection == connection : key == slot;
+            List<CompanionServiceSurface> closing = [];
             lock (_gate)
             {
-                if (_opening.TryGetValue(connection, out var pending) && (retire || pending.Id == frame.SurfaceId))
-                    _opening.Remove(connection);
-                if (!_active.TryGetValue(connection, out closing) || !retire && closing.Id != frame.SurfaceId) return ack;
-                _active.Remove(connection);
+                foreach (var key in _opening.Keys.Where(Matches).ToArray()) _opening.Remove(key);
+                foreach (var key in _active.Keys.Where(Matches).ToArray())
+                    if (_active.Remove(key, out var value)) closing.Add(value);
             }
-            closing.Retire();
+            foreach (var value in closing) value.Retire();
             return ack;
         }
         if (frame.Kind == "open")
         {
             // Reserve before the first await. Closing an opening view must
             // invalidate that attempt even when the same ID is reused later.
-            var pending = new Opening(frame.SurfaceId);
+            var pending = new Opening();
             lock (_gate)
             {
                 if (_disposed || _active.Count + _opening.Count >= Math.Min(32, limits.MaxAppCallerSessions)
-                    || _active.ContainsKey(connection) || !_opening.TryAdd(connection, pending)) throw Unavailable();
+                    || _active.Keys.Concat(_opening.Keys).Count(k => k.Connection == connection) >= MaxSurfacesPerConnection
+                    || _active.ContainsKey(slot) || !_opening.TryAdd(slot, pending)) throw Unavailable();
             }
-            try { await OpenAsync(connection, frame, pending, token); }
+            try { await OpenAsync(slot, frame, pending, token); }
             finally
             {
                 lock (_gate)
-                    if (_opening.GetValueOrDefault(connection) == pending) _opening.Remove(connection);
+                    if (_opening.GetValueOrDefault(slot) == pending) _opening.Remove(slot);
             }
             return ack;
         }
 
         CompanionServiceSurface surface;
         lock (_gate)
-            if (!_active.TryGetValue(connection, out surface!) || surface.Id != frame.SurfaceId) throw Unavailable();
+            if (!_active.TryGetValue(slot, out surface!)) throw Unavailable();
         try
         {
             await access.RequireAsync(surface.Key, token);
@@ -89,7 +94,7 @@ internal sealed class CompanionBrowserServices(
                 surface.Accept(frame);
                 return ack;
             }
-            var reply = await surface.TakeAsync(token);
+            var reply = await TakeAsync(connection, surface, token);
             await access.RequireAsync(surface.Key, token);
             surface.Lifetime.ThrowIfCancellationRequested();
             return reply;
@@ -98,12 +103,29 @@ internal sealed class CompanionBrowserServices(
         {
             // A lost acknowledgement leaves the result uncertain. Retire the
             // surface instead of replaying the last operation on another one.
-            Remove(connection, surface);
+            Remove(slot, surface);
             throw;
         }
     }
 
-    private async Task OpenAsync(Guid connection, RuntimeBrowserServiceFrame frame, Opening pending, CancellationToken token)
+    // One service observation slot per connection. Yield an idle turn when
+    // another pane becomes readable, without consuming that pane's reply.
+    private async Task<RuntimeBrowserServiceFrame> TakeAsync(Guid connection, CompanionServiceSurface surface,
+        CancellationToken token)
+    {
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CompanionServiceSurface[] siblings;
+        lock (_gate)
+        {
+            if (!_readers.TryAdd(connection, changed)) throw Unavailable();
+            siblings = _active.Where(p => p.Key.Connection == connection && p.Value != surface)
+                .Select(p => p.Value).ToArray();
+        }
+        try { return await surface.TakeAsync(token, siblings, changed.Task); }
+        finally { lock (_gate) _readers.Remove(connection); }
+    }
+
+    private async Task OpenAsync(Slot slot, RuntimeBrowserServiceFrame frame, Opening pending, CancellationToken token)
     {
         var presentation = frame.Presentation!;
         var key = presentation.Key;
@@ -147,25 +169,26 @@ internal sealed class CompanionBrowserServices(
                     lock (_gate)
                     {
                         token.ThrowIfCancellationRequested();
-                        if (_opening.GetValueOrDefault(connection) != pending) throw Unavailable();
-                        _opening.Remove(connection);
-                        _active.Add(connection, surface);
+                        if (_opening.GetValueOrDefault(slot) != pending) throw Unavailable();
+                        _opening.Remove(slot);
+                        _active.Add(slot, surface);
+                        _readers.GetValueOrDefault(slot.Connection)?.TrySetResult();
                     }
                     return true;
                 })) throw CompanionBrowserAccess.Stale();
-            surface.Arm(() => Remove(connection, surface));
+            surface.Arm(() => Remove(slot, surface));
         }
         catch
         {
-            Remove(connection, surface);
+            Remove(slot, surface);
             throw;
         }
     }
 
-    private void Remove(Guid connection, CompanionServiceSurface surface)
+    private void Remove(Slot slot, CompanionServiceSurface surface)
     {
         lock (_gate)
-            if (_active.GetValueOrDefault(connection) == surface) _active.Remove(connection);
+            if (_active.GetValueOrDefault(slot) == surface) _active.Remove(slot);
         surface.Retire();
     }
 
