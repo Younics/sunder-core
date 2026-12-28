@@ -1,4 +1,8 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
@@ -46,6 +50,96 @@ public sealed partial class RemoteHostsViewModelTests
             : new(request.Key, new('c', 64), 0, 1, 1, [new(request.Key.PackageId + ".main", "Main")], [Entry]);
         return session;
     }
+
+    [Fact]
+    public Task RestoredSideViewLeadsItsRailUntilTheUserReordersIt()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var layout = new Layout();
+            var package = new RuntimeCompanionPackage("studio", "Studio", "1.0.0", new('a', 64),
+                PackageReadinessState.Ready, true, true);
+            RuntimeBrowserView[] views = [new("studio.history", "History", "leftTop"), new("studio.work", "Work", "leftTop")];
+            session.Menu = request => Task.FromResult(new RuntimeCompanionMenuPage(request, 2,
+                views.Select(v => new RuntimeCompanionMenuItem(package, v, false)).ToArray(), default));
+            session.Metadata = request => new(request.Key, new('c', 64), 0, 1, 1, views, [Entry]);
+            session.Snapshot = session.Snapshot with
+            {
+                Navigation = new(LeftTop: new("studio", "studio.work"), PrimaryViewId: "studio.work")
+            };
+            await using var model = new RemoteHostsViewModel(store, () => new Surface(), layout);
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(["Work", "History"], model.Left.Items.Select(row => row.Name));
+            session.Change.SetResult(session.Snapshot with
+            {
+                Revision = 2,
+                Navigation = new(LeftTop: new("studio", "studio.history"), PrimaryViewId: "studio.history")
+            });
+            await session.ObservedAgain.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("History", model.Left.Selected?.Name);
+            Assert.Equal(["Work", "History"], model.Left.Items.Select(row => row.Name));
+            await model.MoveViewAsync(model.Left.Items[1], model.Left, model.Left.Items[0]).WaitAsync(TimeSpan.FromSeconds(5));
+            model.Compact = true;
+            model.Compact = false;
+            Assert.Equal(["History", "Work"], model.Left.Items.Select(row => row.Name));
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
+    public Task WideToolbarReturnsFocusAfterEscapeAndSplittersResizeFromKeyboard()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            await using var model = new RemoteHostsViewModel(store, () => new Surface(), new Layout());
+            var view = new RemoteHostsView { DataContext = model };
+            var window = new Window { Width = 1194, Height = 880, Content = view };
+            void Press(Key key, PhysicalKey physical)
+            {
+                window.KeyPress(key, RawInputModifiers.None, physical, "");
+                window.KeyRelease(key, RawInputModifiers.None, physical, "");
+                window.UpdateLayout();
+            }
+            try
+            {
+                window.Show();
+                await model.RefreshAsync();
+                await model.ConnectAsync(Assert.Single(model.Profiles));
+                window.UpdateLayout();
+                await WaitForUiAsync();
+                var wide = view.FindControl<CompanionWorkspace>("Wide")!;
+                var toolbar = wide.FindControl<Grid>("Toolbar")!;
+                foreach (var name in new[] { "devices", "views", "activity", "packages", "settings", "stacks", "profile" })
+                {
+                    var button = toolbar.GetVisualDescendants().OfType<Button>().Single(b => Equals(name, b.CommandParameter));
+                    Assert.True(button.Focus(NavigationMethod.Tab));
+                    Press(Key.Enter, PhysicalKey.Enter);
+                    await WaitForUiAsync();
+                    var overlay = model.PopupOpen ? wide.FindControl<Border>("Popover") : view.FindControl<Border>("Modal");
+                    Assert.True(overlay!.IsKeyboardFocusWithin, name);
+                    Press(Key.Escape, PhysicalKey.Escape);
+                    await WaitForUiAsync();
+                    Assert.False(model.ModalOpen || model.PopupOpen);
+                    Assert.True(button.IsFocused, name);
+                }
+                var panes = wide.FindControl<CompanionPanePanel>("Panes")!;
+                var dividers = panes.Children.Where(c => c.Classes.Contains("split")).ToArray();
+                Assert.Equal(4, dividers.Length);
+                foreach (var divider in dividers)
+                {
+                    var vertical = divider.Bounds.Height > divider.Bounds.Width;
+                    var initial = divider.Bounds.Position;
+                    Assert.True(divider.Focus(NavigationMethod.Tab));
+                    if (vertical) Press(Key.Right, PhysicalKey.ArrowRight);
+                    else Press(Key.Up, PhysicalKey.ArrowUp);
+                    Assert.Equal(initial + (vertical ? new Vector(12, 0) : new Vector(0, -12)), divider.Bounds.Position);
+                }
+                Assert.Empty(session.Updates);
+            }
+            finally { window.Close(); }
+        });
 
     [Fact]
     public Task FivePanesKeepThePrimaryDocumentAcrossRotationAndIsolatePrivateSettings()

@@ -82,6 +82,7 @@ public sealed class CompanionPanePanel : Panel
         base.OnPointerPressed(e);
         if (_pointer is not null || e.Source is not Control target || Children.IndexOf(target) is not (>= 5 and <= 8)
             || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        target.Focus();
         _split = Children.IndexOf(target);
         if (e.ClickCount == 2 && Model is { } model)
         {

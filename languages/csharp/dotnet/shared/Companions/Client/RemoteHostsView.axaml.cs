@@ -121,10 +121,11 @@ public partial class RemoteHostsView : UserControl
         {
             case nameof(model.ModalOpen):
             case nameof(model.PopupOpen):
+            case nameof(model.WideConnected):
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (_model == model && (model.ModalOpen || model.PopupOpen))
-                        this.FindControl<CompanionWorkspace>("Wide")!.FocusOverlay(model.PopupOpen);
+                    if (_model == model)
+                        this.FindControl<CompanionWorkspace>("Wide")!.UpdateOverlayFocus();
                 }, DispatcherPriority.Background);
                 break;
             case nameof(model.CompactConnected):

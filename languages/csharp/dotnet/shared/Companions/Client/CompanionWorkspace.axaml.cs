@@ -14,6 +14,7 @@ public partial class CompanionWorkspace : UserControl
 {
     private readonly Border _popover;
     private readonly Border[] _bars;
+    private Button? _opener;
     private IPointer? _pointer;
     private Row? _item;
     private Point _origin;
@@ -27,6 +28,16 @@ public partial class CompanionWorkspace : UserControl
         _popover = this.FindControl<Border>("Popover")!;
         _bars = new[] { "CenterBar", "LeftBar", "RightBar", "LowerLeftBar", "LowerRightBar" }
             .Select(name => this.FindControl<Border>(name)!).ToArray();
+        // Only remember launchers on the workspace. A button inside a flyout
+        // or a nested settings view must not replace the original launcher.
+        this.FindControl<Grid>("Workspace")!.AddHandler(Button.ClickEvent, (_, e) =>
+        {
+            if (e.Source is Button { CommandParameter: string } button
+                && Model is { } model && (button.Command == model.NavigateCommand || button.Command == model.TogglePopupCommand))
+                _opener = button;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        DataContextChanged += (_, _) => _opener = null;
+        DetachedFromVisualTree += (_, _) => _opener = null;
         this.FindControl<CompanionPanePanel>("Panes")!.Resizing += active =>
         {
             _resizing = active;
@@ -58,9 +69,22 @@ public partial class CompanionWorkspace : UserControl
     }
 
     internal Border? Modal { get; set; }
-    internal void FocusOverlay(bool popup)
+    internal void UpdateOverlayFocus()
     {
-        var overlay = popup ? _popover : Modal;
+        if (Model is not { WideConnected: true } model)
+        {
+            _opener = null;
+            return;
+        }
+        if (!model.PopupOpen && !model.ModalOpen)
+        {
+            var button = _opener;
+            _opener = null;
+            if (button is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && !IsKeyboardFocusWithin)
+                button.Focus();
+            return;
+        }
+        var overlay = model.PopupOpen ? _popover : Modal;
         if (overlay?.IsEffectivelyVisible == true && !overlay.IsKeyboardFocusWithin)
             overlay.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled)?.Focus();
     }

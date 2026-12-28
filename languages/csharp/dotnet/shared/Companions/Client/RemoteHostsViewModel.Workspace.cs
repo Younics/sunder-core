@@ -146,9 +146,24 @@ internal sealed partial class RemoteHostsViewModel
             if (saved is not null || prior != region) next.Add(new(key, region));
             grouped[region].Add(row);
         }
-        if (changed) SaveLayout(_preferences with { Positions = next.Take(CompanionLayout.MaxPins).ToArray() });
         foreach (var pane in _regions)
-            if (!pane.Items.SequenceEqual(grouped[pane.Region])) pane.Items = grouped[pane.Region];
+        {
+            var rows = grouped[pane.Region];
+            // Seed a new side rail from the Host's visible pane. Keep the
+            // order stable on subsequent selections, including the first
+            // time the user opens a closed pane by clicking its icon.
+            if (pane != Middle && rows.Count > 1 && !next.Any(p => p.Region == pane.Region)
+                && rows.FirstOrDefault(row => row.Open) is { } active && next.Count < CompanionLayout.MaxPins)
+            {
+                var first = Editing ? rows[0] : active;
+                rows.Remove(first);
+                rows.Insert(0, first);
+                next.Add(new(first.Key, pane.Region));
+                changed = true;
+            }
+            if (!pane.Items.SequenceEqual(rows)) pane.Items = rows;
+        }
+        if (changed) SaveLayout(_preferences with { Positions = next.Take(CompanionLayout.MaxPins).ToArray() });
         OnPropertyChanged(nameof(SuggestedLabel));
     }
 
