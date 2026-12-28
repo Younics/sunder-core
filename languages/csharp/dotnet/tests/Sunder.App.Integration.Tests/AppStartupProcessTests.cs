@@ -88,10 +88,21 @@ public sealed partial class AppStartupProcessTests
         start.Environment["SUNDER_RUNTIME_HOST_PATH"] = root.GetPath("inherited-host");
         start.Environment["SUNDER_RUNTIME_URL"] = "http://127.0.0.1:1/";
         start.Environment["HOME"] = root.CreateDirectory("home");
+        if (OperatingSystem.IsLinux())
+        {
+            start.Environment["XDG_CONFIG_HOME"] = root.GetPath("home", "config");
+            start.Environment["XDG_DATA_HOME"] = root.GetPath("home", "data");
+        }
         start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
         start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "remote";
         await using var primary = CapturedProcess.Start(start);
         await primary.WaitForOutputAsync(output => output.Contains("startup: remote chooser ready"), TimeSpan.FromSeconds(45));
+        if (OperatingSystem.IsLinux())
+        {
+            // The secondary must still find the same primary after first use.
+            root.CreateDirectory("home", "config");
+            root.CreateDirectory("home", "data");
+        }
         start.Environment.Remove("DOTNET_STARTUP_HOOKS");
         start.Environment.Remove("SUNDER_TEST_STARTUP_WEBVIEW");
         start.ArgumentList.Add("sunder://packages/test.remote.install/install");

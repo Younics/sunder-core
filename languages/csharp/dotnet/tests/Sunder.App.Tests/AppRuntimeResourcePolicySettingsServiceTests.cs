@@ -11,7 +11,9 @@ public sealed class AppRuntimeResourcePolicySettingsServiceTests
     [Fact]
     public void DefaultPathRemainsInAppV1State()
     {
-        var defaultRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sunder", "app", "v1");
+        var defaultRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            OperatingSystem.IsLinux() ? Environment.SpecialFolderOption.DoNotVerify : Environment.SpecialFolderOption.None),
+            "Sunder", "app", "v1");
         Assert.Equal(defaultRoot, AppLocalState.ResolveRootPath(null));
         var configured = Environment.GetEnvironmentVariable(AppLocalState.StateRootEnvironmentVariable);
         var expectedRoot = string.IsNullOrWhiteSpace(configured) ? defaultRoot : Path.GetFullPath(configured);

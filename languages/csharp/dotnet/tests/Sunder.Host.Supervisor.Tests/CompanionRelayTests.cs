@@ -43,9 +43,10 @@ public sealed class CompanionRelayTests
         => WithRelayAsync(async (relay, token) =>
         {
             var hostRoot = Path.Combine(relay.Root, "host");
+            using var lifecycle = new HostLifecycleStore(hostRoot);
             await using var worker = new RuntimeWorkerCoordinator(typeof(RuntimeHostStartupOptions).Assembly.Location,
                 Path.Combine(hostRoot, "connection", "worker.json"), TimeSpan.FromSeconds(30),
-                new HostLifecycleStore(hostRoot), runtimeStateRoot: Path.Combine(relay.Root, "runtime"));
+                lifecycle, runtimeStateRoot: Path.Combine(relay.Root, "runtime"));
             await worker.ReconcileStartupAsync(token);
             var active = Assert.IsType<RuntimeWorkerConnection>(worker.GetWorkerConnection());
             using var local = new RuntimeManagementClient(() => active.ConnectionInfo,

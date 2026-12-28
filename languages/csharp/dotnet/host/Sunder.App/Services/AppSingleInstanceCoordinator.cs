@@ -299,7 +299,9 @@ internal sealed class AppSingleInstanceCoordinator : IDisposable
             '\n',
             Environment.UserName,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+            // Creating the configuration directory after startup must not
+            // change which process owns the profile's launch requests.
+            AppLocalState.ProfileDirectory(Environment.SpecialFolder.ApplicationData));
         if (string.IsNullOrWhiteSpace(configuredStateRoot)) return scope;
 
         // An explicitly isolated App profile must never forward into the user's

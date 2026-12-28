@@ -24,7 +24,9 @@ internal static class AppLocalState
             return Path.GetFullPath(configuredRoot);
         }
 
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        // A fresh Linux account may have neither XDG directory yet. Resolving
+        // the default for comparison with an explicit profile must be read-only.
+        var localApplicationData = ProfileDirectory(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(localApplicationData))
         {
             throw new InvalidOperationException("The current user's local application data directory is unavailable.");
@@ -32,6 +34,11 @@ internal static class AppLocalState
 
         return Path.Combine(localApplicationData, "Sunder", "app", "v1");
     }
+
+    internal static string ProfileDirectory(Environment.SpecialFolder folder)
+        => Environment.GetFolderPath(folder, OperatingSystem.IsLinux()
+            ? Environment.SpecialFolderOption.DoNotVerify
+            : Environment.SpecialFolderOption.None);
 
     internal static string GetPath(params string[] segments)
         => Path.Combine([RootPath, .. segments]);
