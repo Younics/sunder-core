@@ -9,6 +9,14 @@ internal static class StackEndpoints
     {
         var group = endpoints.MapGroup("/stacks");
 
+        group.MapGet("library", (StackLibraryOperations library, CancellationToken token) => library.ListAsync(token));
+        group.MapPost("library/save", (RuntimeStackLibrarySave request, StackLibraryOperations library,
+            CancellationToken token) => library.SaveAsync(request, token));
+        group.MapPost("library/open", (RuntimeStackLibrarySelection request, StackLibraryOperations library,
+            CancellationToken token) => library.OpenAsync(request, token));
+        group.MapPost("library/remove", (RuntimeStackLibrarySelection request, StackLibraryOperations library,
+            CancellationToken token) => library.RemoveAsync(request, token));
+
         group.MapGet(
             "export/items",
             async (RuntimeStackExportService stackExport, CancellationToken cancellationToken) =>

@@ -199,13 +199,15 @@ are `core.v1`, `views.v1`, `settings.v1`, `rpc.v1`, `rpc.consumer-requirements.v
 grants no permissions. The native Host's compatibility profiles can read
 both manifest versions and continue to select exact native RIDs only.
 Only the Browser target may include `browserAccess`. Omission selects no RPC
-methods or settings. When present, the object requires both arrays, sorted
+methods, settings or Stack contributors. When present, the object requires
+`rpcMethods` and `settings`. `stackProviders` is optional. Sort each array
 in ordinal order without duplicates, wildcards or nulls. For example:
 
 ```json
 "browserAccess": {
   "rpcMethods": ["example.notes.search:notes:list", "example.notes.search:notes:watch"],
-  "settings": ["display.mode"]
+  "settings": ["display.mode"],
+  "stackProviders": ["notes.stack"]
 }
 ```
 
@@ -219,6 +221,14 @@ selection again for every call, including calls to owner-only providers.
 `settings.v1` and the hidden `<package-id>.settings` view. The
 [settings channel](COMPANION-RELAY.md#package-services) also requires a
 matching non-secret field in the active Worker's schema.
+
+`stackProviders` selects up to 128 exact provider IDs declared by this
+package's Runtime role for `sunder.stack.contributor`. Omission or an empty
+array keeps all contributors local. The Host checks both the installed
+package ID and provider ID before asking for contributor metadata, exporting
+items or previewing setup. The [Stack management permission](COMPANION-RELAY.md#manage-stacks)
+controls which paired devices can use these providers through the shell.
+The selection grants no direct RPC access to a package view.
 
 The Browser projection gets its entire payload from `payload/app/browser-wasm/`.
 Keep the entry point, view icons and all dependencies there. Shared layers are

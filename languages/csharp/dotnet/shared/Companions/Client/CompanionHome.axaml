@@ -96,7 +96,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </Border>
-        <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Stacks on the Host to import or export a Stack." />
+        <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Library to create a Stack or apply setup on this Host." />
       </StackPanel>
       </StackPanel>
       <StackPanel Spacing="14" IsVisible="{Binding OnSettings}">

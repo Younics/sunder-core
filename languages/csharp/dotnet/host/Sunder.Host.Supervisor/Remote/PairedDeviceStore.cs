@@ -5,7 +5,11 @@ using Sunder.Companions;
 namespace Sunder.Host.Supervisor;
 
 internal sealed record PairedDevice(Guid Id, string Name, string Fingerprint, DateTimeOffset PairedAt,
-    bool ManagePackages = false, bool Synced = false);
+    bool ManagePackages = false, bool Synced = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ManageStacks { get; init; }
+}
 
 internal sealed record HubRegistration(Guid LinkId, string Name, string Account, byte[] Envelope, Guid[] Revoked)
 {

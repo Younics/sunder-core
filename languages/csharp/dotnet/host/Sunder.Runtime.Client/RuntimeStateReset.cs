@@ -250,6 +250,7 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.CredentialsDirectory,
         RuntimeStateDescriptor.RpcPermissionFile,
         RuntimeStateDescriptor.ShellNavigationFile,
+        RuntimeStateDescriptor.StackLibraryDirectory,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
         RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
@@ -505,6 +506,12 @@ public static class RuntimeStateReset
         {
             ValidateNotReparsePoint(root, entry);
             var name = Path.GetFileName(entry);
+            if (name == Path.GetFileName(RuntimeStateDescriptor.StackLibraryDirectory))
+            {
+                // Saved Stacks are user data, independent of installed packages.
+                ValidateDirectory(root, entry);
+                continue;
+            }
             if (name == Path.GetFileName(RuntimeStateDescriptor.AppPolicySessionsDirectory))
             {
                 // Preserve loaded-process evidence across a data-safe reset.

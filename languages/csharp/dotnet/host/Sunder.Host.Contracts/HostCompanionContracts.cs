@@ -12,6 +12,7 @@ public static class HostCompanionActions
     public const string Approve = "approve";
     public const string Revoke = "revoke";
     public const string SetPackageManagement = "set-package-management";
+    public const string SetStackManagement = "set-stack-management";
     public const string PrepareRecovery = "prepare-recovery";
     public const string Recover = "recover";
     public const string LinkHub = "link-hub";
@@ -24,6 +25,8 @@ public sealed record HostCompanionDevice(Guid DeviceId, string Name, string Fing
     bool ManagePackages = false)
 {
     public bool Synced { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ManageStacks { get; init; }
 }
 
 public sealed record HostCompanionClaim(
@@ -67,6 +70,8 @@ public sealed record HostCompanionCommand(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HostCompanionLink? HubLink { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ManageStacks { get; init; }
 
     public override string ToString() => $"Host companion command (revision {ExpectedOwnerRevision})";
 }

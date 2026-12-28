@@ -95,6 +95,9 @@
                 <CheckBox IsChecked="{Binding ManagePackages, Mode=TwoWay}">
                   <TextBlock TextWrapping="Wrap" Text="Allow this device to manage packages, install required runtimes and run package code on this computer" />
                 </CheckBox>
+                <CheckBox IsVisible="{Binding SupportsStacks}" IsChecked="{Binding ManageStacks, Mode=TwoWay}">
+                  <TextBlock TextWrapping="Wrap" Text="Allow this device to manage saved Stacks, export package data and apply setup changes on this computer" />
+                </CheckBox>
                 <Button Classes="primary-action" Content="Approve device" Command="{Binding ApproveDeviceCommand}"
                         CommandParameter="{Binding PendingClaim}" />
               </StackPanel>
@@ -137,10 +140,16 @@
                               Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewRemovalCommand}"
                               CommandParameter="{Binding}" />
                       <SelectableTextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="code-value" Text="{Binding Key}" />
-                      <Button Grid.Row="3" Grid.ColumnSpan="2" Classes="secondary-action compact-action" Content="Package permissions…"
-                              IsVisible="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).SupportsSync}"
-                              Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewAccessCommand}"
-                              CommandParameter="{Binding}" />
+                      <WrapPanel Grid.Row="3" Grid.ColumnSpan="2" ItemSpacing="8" LineSpacing="6">
+                        <Button Classes="secondary-action compact-action" Content="Package permissions…"
+                                IsVisible="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).SupportsSync}"
+                                Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewAccessCommand}"
+                                CommandParameter="{Binding}" />
+                        <Button Classes="secondary-action compact-action" Content="Stack permissions…"
+                                IsVisible="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).SupportsStacks}"
+                                Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewStackAccessCommand}"
+                                CommandParameter="{Binding}" />
+                      </WrapPanel>
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -181,15 +190,19 @@
           </Border>
           <Border Classes="review-warning" IsVisible="{Binding EditingAccess, Converter={x:Static ObjectConverters.IsNotNull}}">
             <StackPanel Spacing="8">
-              <TextBlock Classes="section-title" Text="{Binding EditingAccess.PermissionTitle}" TextWrapping="Wrap" />
+              <TextBlock Classes="section-title" Text="{Binding EditingAccess.PermissionTitle}" TextWrapping="Wrap" IsVisible="{Binding !EditingStacks}" />
+              <TextBlock Classes="section-title" Text="{Binding EditingAccess.StackTitle}" TextWrapping="Wrap" IsVisible="{Binding EditingStacks}" />
               <TextBlock Text="{Binding EditingAccess.Name}" TextWrapping="Wrap" />
               <SelectableTextBlock Classes="code-value" Text="{Binding EditingAccess.Key}" />
-              <TextBlock Text="Package management lets this device install, update and remove packages, download required runtimes and run package code on this computer." TextWrapping="Wrap" />
+              <TextBlock IsVisible="{Binding !EditingStacks}" Text="Package management lets this device install, update and remove packages, download required runtimes and run package code on this computer." TextWrapping="Wrap" />
+              <TextBlock IsVisible="{Binding EditingStacks}" Text="This device can view, save and remove Stacks, export package data and apply setup changes on this computer. Installing packages requires separate permission." TextWrapping="Wrap" />
               <TextBlock Text="Changing this permission disconnects this device. It can reconnect with its saved key." TextWrapping="Wrap" />
               <WrapPanel ItemSpacing="8" LineSpacing="6">
                 <Button Classes="secondary-action" Content="Cancel" Command="{Binding BackCommand}" />
-                <Button Classes="primary-action" Content="{Binding EditingAccess.PermissionAction}" Command="{Binding ApplyCommand}"
+                <Button Classes="primary-action" IsVisible="{Binding !EditingStacks}" Content="{Binding EditingAccess.PermissionAction}" Command="{Binding ApplyCommand}"
                         CommandParameter="{x:Static host:HostCompanionActions.SetPackageManagement}" />
+                <Button Classes="primary-action" IsVisible="{Binding EditingStacks}" Content="{Binding EditingAccess.StackAction}" Command="{Binding ApplyCommand}"
+                        CommandParameter="{x:Static host:HostCompanionActions.SetStackManagement}" />
               </WrapPanel>
             </StackPanel>
           </Border>

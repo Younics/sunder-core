@@ -47,6 +47,8 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _confirmed;
     [ObservableProperty] private bool _managePackages;
+    [ObservableProperty] private bool _manageStacks;
+    [ObservableProperty] private bool _editingStacks;
     [ObservableProperty] private string _notice = "";
     [ObservableProperty] private string _countdown = "";
     [ObservableProperty] private Bitmap? _code;
@@ -96,6 +98,8 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     public bool ShowRevoke => Removing is not null;
     public bool SupportsSync => _host is not null && RelayMatches && IsOpen
         && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionSyncV1) is null;
+    public bool SupportsStacks => _host is not null && RelayMatches && IsOpen
+        && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionStacksV1) is null;
     public bool CanLink => ShowDevices && SupportsSync && _status!.HubName is null;
     public bool Linked => ShowDevices && SupportsSync && _status!.HubName is not null;
     public bool Linking => _hub is not null;
@@ -110,11 +114,14 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         public string Key => Fingerprint(Device.Fingerprint);
         public string PermissionTitle => Device.ManagePackages ? "Turn off package management?" : "Allow package management?";
         public string PermissionAction => Device.ManagePackages ? "Turn off" : "Allow";
+        public string StackTitle => Device.ManageStacks ? "Turn off Stack management?" : "Allow Stack management?";
+        public string StackAction => Device.ManageStacks ? "Turn off" : "Allow";
         public string Revocation => Device.Synced
             ? "This Host will refuse this device’s saved key. To end access to all linked Hosts, also revoke the device in Hub."
             : "All sessions for this device will close. Pair it again to restore access.";
         public string Paired => (Device.Synced ? "Hub · " : "Guest · ") + $"{Device.PairedAt.ToLocalTime():g}" +
-            (Device.ManagePackages ? " · Can manage packages" : " · Package management off");
+            (Device.ManagePackages ? " · Can manage packages" : " · Package management off") +
+            (Device.ManageStacks ? " · Can manage Stacks" : "");
     }
 
     private static string Fingerprint(string? key) => RemoteHostsViewModel.Fingerprint(key);
@@ -247,9 +254,12 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         if (action == Approve ? claim is null || claim != PendingClaim : !Allowed(action)) return;
         var command = new HostCompanionCommand(status.HostId, status.OwnerRevision, action,
             claim,
-            action == Revoke ? Removing?.Device.DeviceId : action == SetPackageManagement ? EditingAccess!.Device.DeviceId : null,
+            action == Revoke ? Removing?.Device.DeviceId : action is SetPackageManagement or SetStackManagement ? EditingAccess!.Device.DeviceId : null,
             action == Recover ? _recovery?.ChallengeId : null,
-            ManagePackages: action == SetPackageManagement ? !EditingAccess!.Device.ManagePackages : action == Approve && ManagePackages);
+            ManagePackages: action == SetPackageManagement ? !EditingAccess!.Device.ManagePackages : action == Approve && ManagePackages)
+        {
+            ManageStacks = action == SetStackManagement ? !EditingAccess!.Device.ManageStacks : action == Approve && SupportsStacks && ManageStacks,
+        };
         if (action == LinkHub && !CompanionHost.ValidName(HubName.Trim()))
         {
             Notice = "Enter a Host name using letters, numbers, spaces or simple punctuation.";
@@ -282,6 +292,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
                 Cancel => "Invitation cancelled.",
                 Revoke => "Access revoked on this Host.",
                 SetPackageManagement => "Package permissions changed. Reconnect on that device.",
+                SetStackManagement => "Stack permissions changed. Reconnect on that device.",
                 Recover => "Host keys replaced. Remote access is off and all devices must pair again.",
                 LinkHub => "Host linked. Sign in with Hub on your other devices.",
                 UnlinkHub => "Hub access stopped here. Remove this Host from your Hub account as well.",
@@ -313,15 +324,22 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         UnlinkHub => SupportsSync && Unlinking && Confirmed && _status!.HubName is not null && !HasInvitation,
         Invite => CanInvite,
         Cancel => HasInvitation,
-        SetPackageManagement => SupportsSync && EditingAccess is { } edit && _status!.Devices.Contains(edit.Device),
+        SetPackageManagement => !EditingStacks && SupportsSync && EditingAccess is { } edit && _status!.Devices.Contains(edit.Device),
+        SetStackManagement => EditingStacks && SupportsStacks && EditingAccess is { } stack && _status!.Devices.Contains(stack.Device),
         Revoke => Removing is { } row && _status!.Devices.Contains(row.Device),
         _ => false,
     };
 
     [RelayCommand]
-    internal void ReviewAccess(DeviceRow row)
+    internal void ReviewAccess(DeviceRow row) => ReviewManagement(row, stacks: false);
+
+    [RelayCommand]
+    internal void ReviewStackAccess(DeviceRow row) => ReviewManagement(row, stacks: true);
+
+    private void ReviewManagement(DeviceRow row, bool stacks)
     {
-        if (_disposed || Busy || !SupportsSync || !ShowDevices || !Devices.Contains(row)) return;
+        if (_disposed || Busy || !(stacks ? SupportsStacks : SupportsSync) || !ShowDevices || !Devices.Contains(row)) return;
+        EditingStacks = stacks;
         EditingAccess = row;
         Notice = "";
         Changed();
@@ -383,12 +401,13 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
             Removing = null;
             EditingAccess = null;
             Confirmed = false;
+            ManageStacks = ManagePackages = false;
         }
         if (_status?.Pending != status.Pending || _status?.InvitationExpiresAt != status.InvitationExpiresAt)
         {
             ClearHub();
             Confirmed = false;
-            ManagePackages = false;
+            ManageStacks = ManagePackages = false;
             Notice = "";
         }
         _status = status;
@@ -483,6 +502,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         OnPropertyChanged(nameof(ShowDevices));
         OnPropertyChanged(nameof(ShowRevoke));
         OnPropertyChanged(nameof(SupportsSync));
+        OnPropertyChanged(nameof(SupportsStacks));
         OnPropertyChanged(nameof(CanLink));
         OnPropertyChanged(nameof(Linked));
         OnPropertyChanged(nameof(Linking));

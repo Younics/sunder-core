@@ -14,12 +14,57 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
     RegistryPackageChangeOrchestrator registry, ExecutionRuntimeInstallationService runtimes,
     CompanionMarketplace marketplace, CompanionMarketplaceOrigin origin)
 {
-    internal async Task<CompanionDecision> PreviewAsync(Request request, CancellationToken token)
+    internal Task<CompanionDecision> PreviewAsync(Request request, CancellationToken token)
+        => GuardReviewAsync((catalog, fingerprint, ct) => PrepareAsync(request, catalog, fingerprint, ct), token);
+
+    internal Task<CompanionDecision> StackAsync(SavedStack stack, RuntimeStackLibrary library, CancellationToken token)
+        => GuardReviewAsync(async (catalog, _, ct) =>
+        {
+            var manifest = await library.InspectAsync(stack, lifecycle.Stamp.SessionGeneration, ct);
+            if (manifest.Packages is not { Count: > 0 } requirements)
+                return new("No packages required", "Review setup to apply the Stack.");
+            var address = origin.Address.AbsoluteUri;
+            if (catalog.Any(p => requirements.Any(r => r.PackageId == p.PackageId)
+                && (p.Provenance.SourceKind != InstalledPackageSourceKind.Registry || p.Provenance.RegistryOrigin != address)))
+                return Error("A package has another source. Review it in Installed or use the active packages for setup.");
+            var batch = new RuntimeRegistryPackageBatchRequest(address, requirements.Select(r =>
+                new RuntimeRegistryPackageChangeRequest(r.PackageId!, null, [], r.InstallTag,
+                    string.IsNullOrWhiteSpace(r.MinimumVersion) ? ">=0.0.0-0" : $">={r.MinimumVersion}", r.Required != false)).ToArray())
+                { ReviewDependents = true, IncludeQueueReview = true };
+            var preview = await registry.ResolveAsync(batch, ct);
+            if (!preview.Success || preview.Conflicts.Count != 0 || preview.CompatibilityConflicts.Count != 0
+                || preview.Errors.Count != 0 || !IsHash(preview.ResolutionFingerprint) || preview.QueueReview is null
+                || requirements.Any(r => r.Required != false && !preview.Items.Any(i => i.PackageId == r.PackageId)))
+                return Error("The Host couldn’t resolve the Stack’s package requirements.");
+            var review = Review("Review Stack packages", [new(address, false, preview.ResolutionFingerprint)], preview.Items,
+                preview.RequiredCapabilityConsents, preview.QueueReview, preview.RuntimePrerequisites,
+                (expectation, cancellation) => registry.ExecuteAsync(batch with
+                {
+                    ProgressId = Guid.NewGuid(),
+                    ExpectedResolutionFingerprint = preview.ResolutionFingerprint,
+                    CapabilityConsents = preview.RequiredCapabilityConsents,
+                    RuntimePrerequisiteExpectation = expectation,
+                }, cancellation));
+            if (review.Apply is not { } apply) return review;
+            return review with
+            {
+                Description = $"{stack.Id}\nPackages stay installed if you skip setup or setup fails.\n\n{review.Description}",
+                Apply = async cancellation =>
+                {
+                    if (await library.FindAsync(stack.Id, cancellation) != stack) return Changed();
+                    return await apply(cancellation);
+                },
+            };
+        }, token);
+
+    private async Task<CompanionDecision> GuardReviewAsync(
+        Func<IReadOnlyList<InstalledPackageRecord>, string, CancellationToken, Task<CompanionDecision>> prepare,
+        CancellationToken token)
     {
         var catalog = await installed.ListAsync(token);
         var stamp = lifecycle.Stamp;
         var fingerprint = PackageStorePolicy.ReviewFingerprint(catalog);
-        var decision = await PrepareAsync(request, catalog, fingerprint, token);
+        var decision = await prepare(catalog, fingerprint, token);
         if (decision.Apply is not { } apply) return decision;
         return decision with
         {
@@ -31,7 +76,7 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
                 // package selection before starting one, as well as at commit.
                 if (decision.DownloadReview is not null)
                 {
-                    var refreshed = await PrepareAsync(request, catalog, fingerprint, cancellation);
+                    var refreshed = await prepare(catalog, fingerprint, cancellation);
                     if (refreshed.DownloadReview != decision.DownloadReview || refreshed.Description != decision.Description
                         || refreshed.Apply is null || stamp != lifecycle.Stamp) return Changed();
                     return await refreshed.Apply(cancellation);

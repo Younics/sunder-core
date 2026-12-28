@@ -245,9 +245,11 @@ public sealed partial class ManageSunderPackageRoleInputsTask
     internal static void RequireBrowserAccess(IReadOnlyDictionary<string, string> properties, SunderPackageTargetManifest target)
     {
         if (!properties.TryGetValue("SunderBrowserRpcMethod", out var methods)
-            || !properties.TryGetValue("SunderBrowserSetting", out var settings))
-            throw Invalid("The source frame lacks the Browser method or settings selection.");
-        Equal(AggregateSunderPackageTask.BrowserAccess(methods, settings), target.BrowserAccess, "Browser method and settings selections");
+            || !properties.TryGetValue("SunderBrowserSetting", out var settings)
+            || !properties.TryGetValue("SunderBrowserStackProvider", out var stackProviders))
+            throw Invalid("The source frame lacks the Browser method, settings or Stack provider selection.");
+        Equal(AggregateSunderPackageTask.BrowserAccess(methods, settings, stackProviders), target.BrowserAccess,
+            "Browser method, settings and Stack provider selections");
     }
 
     private SunderPackageManifest ValidateEvidence(SunderPrebuiltEvidence evidence, ITaskItem input, string leaf, bool requireFrozen)

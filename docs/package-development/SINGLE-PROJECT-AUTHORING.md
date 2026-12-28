@@ -347,6 +347,23 @@ changes just a timeout when the native settings form can also change a program
 path. Every Browser view in the package can call the selected RPC methods;
 only the package's settings view can use the selected settings keys.
 
+To make a [Stack contributor](STACKS.md) available on paired devices, select
+its Runtime **provider ID** in the same project:
+
+```xml
+<ItemGroup>
+  <SunderBrowserStackProvider Include="notes.stack" />
+</ItemGroup>
+```
+
+The Host uses this selection for both paired Desktop and Browser. Leave it
+out for local-only setup. Check everything the contributor can do, including
+its import and post-import handlers. Keep preview free of side effects,
+give selectable fields unique, stable IDs, and honor explicit deselections.
+Avoid putting private values in display names, labels, warnings or action IDs.
+Keep contributors that launch programs or configure credentials local until
+they have their own safe review flow.
+
 By default the first selected native RID supplies its compiled App assembly,
 including generated constructors, compiled XAML and embedded Avalonia resources.
 The assembly used for WebAssembly must contain portable IL without debug symbols.

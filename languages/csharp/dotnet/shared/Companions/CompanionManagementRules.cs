@@ -8,7 +8,14 @@ internal static class CompanionManagementRules
 {
     internal static bool Browse(string operation)
         => operation is "installed" or "packages" or "package" or "details" or "stacks" or "stack"
-            or "installed-icon" or "package-icon";
+            or "installed-icon" or "package-icon" or "stack-library" or "stack-entry";
+
+    internal static bool Stack(string operation) => operation.StartsWith("stack-", StringComparison.Ordinal);
+
+    internal static bool Allowed(string operation, bool packages, bool stacks)
+        => Stack(operation) ? stacks && (operation != "stack-packages" || packages) : packages || Browse(operation);
+
+    internal static bool StackId(string? id) => Identifier(id, stack: true);
 
     private static bool Identifier(string? id, bool stack = false)
     {
@@ -28,7 +35,8 @@ internal static class CompanionManagementRules
 
     internal static bool Valid(RuntimeCompanionManagementRequest? request)
     {
-        if (request is null || request.RuntimeInstanceId == Guid.Empty || request.Page is < 0 or > 10000) return false;
+        if (request is null || request.Operation is null || request.RuntimeInstanceId == Guid.Empty || request.Page is < 0 or > 10000
+            || request.Answers is not null && request.Operation != "stack-step") return false;
         var (instance, operation, id, version, query, page, sort, ticket) = request;
         var simple = new RuntimeCompanionManagementRequest(instance, operation);
         return operation switch
@@ -41,10 +49,17 @@ internal static class CompanionManagementRules
                 && page * RuntimeBrowserChunk.MaxBytes < RuntimeCompanionMenuPage.MaxIconBytes
                 && request == simple with { Id = id, Version = version, Page = page },
             "package" or "stack" => Identifier(id, operation == "stack") && request == simple with { Id = id, Page = page },
+            "stack-library" => (query is null || ValidLabel(query)) && request == simple with { Query = query, Page = page },
+            "stack-entry" => StackId(id) && request == simple with { Id = id, Page = page },
+            "stack-save" or "stack-remove" or "stack-packages" or "stack-import" => StackId(id) && request == simple with { Id = id },
+            "stack-export" => request == simple,
+            "stack-step" => ticket is not null && ticket != Guid.Empty && request.Answers is { Values.Count: > 0 } answers
+                && answers.Values.All(v => Description(v, 2048, multiline: false)) && answers.Values.Sum(v => v.Length) <= 3072
+                && request == simple with { Ticket = ticket, Answers = answers },
             "install" or "track" or "enable" or "disable" or "uninstall" or "update" or "adopt"
                 => Identifier(id) && Version(version) && request == simple with { Id = id, Version = version },
             "update-all" => request == simple,
-            "confirm" or "status" or "discard" => ticket is not null && ticket != Guid.Empty
+            "confirm" or "status" or "discard" or "stack-confirm" or "stack-status" or "stack-discard" => ticket is not null && ticket != Guid.Empty
                 && request == simple with { Ticket = ticket },
             _ => false,
         };
@@ -52,9 +67,10 @@ internal static class CompanionManagementRules
 
     internal static bool Matches(RuntimeCompanionManagementRequest request, RuntimeCompanionManagementResult reply)
     {
-        if (request != reply.Request || string.IsNullOrWhiteSpace(reply.Title) || !ValidLabel(reply.Title)
+        if (request with { Answers = null } != reply.Request || string.IsNullOrWhiteSpace(reply.Title) || !ValidLabel(reply.Title)
             || !Description(reply.Description, 20000, multiline: true)
-            || reply.Ticket == Guid.Empty) return false;
+            || !Allowed(request.Operation, reply.ManagePackages, reply.ManageStacks)
+            || reply.Form is not null && reply.State != "form" || reply.Ticket == Guid.Empty) return false;
         if (request.Operation is "installed-icon" or "package-icon")
         {
             if (reply.State != "icon" || reply.Ticket is not null || reply.HasNext || reply.Items.Count != 0
@@ -66,28 +82,31 @@ internal static class CompanionManagementRules
         }
         if (reply.Icon is not null) return false;
         if (reply.State != "page")
-            return !Browse(request.Operation) && reply.ManagePackages && !reply.HasNext && reply.Items.Count == 0 && reply.State switch
+            return !Browse(request.Operation) && !reply.HasNext && reply.Items.Count == 0 && reply.State switch
             {
-                "review" => request.Operation is not ("confirm" or "discard") && reply.Ticket.HasValue
+                "form" => request.Operation is "stack-export" or "stack-import" or "stack-step" or "stack-status"
+                    && reply.Ticket.HasValue && reply.Ticket != request.Ticket && ValidForm(reply.Form),
+                "review" => request.Operation is not ("confirm" or "discard" or "stack-confirm" or "stack-discard") && reply.Ticket.HasValue
                     && reply.Ticket != request.Ticket && !string.IsNullOrWhiteSpace(reply.Description),
-                "working" => request.Operation != "discard" && reply.Ticket.HasValue
-                    && (request.Operation == "status" ? reply.Ticket == request.Ticket : reply.Ticket != request.Ticket),
+                "working" => request.Operation is not ("discard" or "stack-discard") && reply.Ticket.HasValue
+                    && (request.Operation is "status" or "stack-status" ? reply.Ticket == request.Ticket : reply.Ticket != request.Ticket),
                 "done" or "error" => reply.Ticket is null,
                 _ => false,
             };
         return Browse(request.Operation) && reply.Ticket is null
             && (!reply.HasNext || request.Operation != "details" && reply.Items.Count == RuntimeCompanionManagementResult.PageSize)
-            && reply.Items.All(i => i is not null && Identifier(i.Id, request.Operation == "stacks")
+            && reply.Items.All(i => i is not null && Identifier(i.Id, request.Operation is "stacks" or "stack-library")
                 && !string.IsNullOrWhiteSpace(i.Name) && ValidLabel(i.Name)
                 && Description(i.Description, 512, multiline: false) && (i.Version is null || Version(i.Version))
                 && request.Operation switch
                 {
                     "packages" => i.Kind == "package",
                     "stacks" => i.Kind == "stack" && i.Version is null,
+                    "stack-library" => i.Kind == "stack-entry" && i.Version is null,
                     "installed" => i.Kind is "enabled" or "disabled" && i.Version is not null,
                     "package" => i.Id == request.Id && i.Version is not null && i.Kind is "track" or "install" or "incompatible",
                     "details" => i.Id == request.Id && i.Version is not null && i.Kind is "enable" or "disable" or "uninstall" or "update" or "adopt" or "versions",
-                    "stack" => i.Kind == "requirement" && i.Version is null,
+                    "stack" or "stack-entry" => i.Kind == "requirement" && i.Version is null,
                     _ => false,
                 })
             && reply.Items.DistinctBy(i => request.Operation switch
@@ -97,6 +116,17 @@ internal static class CompanionManagementRules
             && (request.Operation != "details" || reply.Items.Select(i => i.Version).Distinct().Count() == 1
                 && reply.Items.Count(i => i.Kind is "enable" or "disable") == 1);
     }
+
+    internal static bool ValidForm(RuntimeCompanionStackForm? form)
+        => form is { Fields.Count: > 0 } && form.Fields.All(field => ValidLabel(field.Label)
+            && !string.IsNullOrWhiteSpace(field.Label) && Description(field.Description, 512, multiline: false)
+            && field.Kind switch
+            {
+                "option" => !field.Required && field.Initial is "0" or "1",
+                "secret" => field.Initial == "",
+                "text" => Description(field.Initial, 2048, multiline: false),
+                _ => false,
+            });
 
     private static bool Description(string? text, int limit, bool multiline)
         => text is not null && text.Length <= limit && !text.Any(c => char.IsControl(c) && !(multiline && c == '\n')

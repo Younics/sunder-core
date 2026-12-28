@@ -173,6 +173,11 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("missing-array", "ordered list")]
     [InlineData("too-many", "up to 512")]
     [InlineData("too-many-settings", "up to 256")]
+    [InlineData("stack-unknown", "Runtime Stack provider")]
+    [InlineData("stack-null", "stackProviders cannot be null")]
+    [InlineData("stack-wildcard", "ordered list")]
+    [InlineData("stack-duplicate", "ordered list")]
+    [InlineData("stack-order", "ordered list")]
     public async Task BrowserProjection_RejectsInvalidDeclarationsEvenWhenResourcesAreShared(string change, string expected)
     {
         var fixture = await CreateBrowserPackageAsync();
@@ -186,6 +191,17 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 JsonObject Access(JsonArray methods, JsonArray settings) => new() { ["rpcMethods"] = methods, ["settings"] = settings };
                 switch (change)
                 {
+                    case "stack-unknown" or "stack-null" or "stack-wildcard" or "stack-duplicate" or "stack-order":
+                        browser["browserAccess"] = Access([], []);
+                        browser["browserAccess"]!["stackProviders"] = change switch
+                        {
+                            "stack-null" => null,
+                            "stack-wildcard" => new JsonArray("example.*"),
+                            "stack-duplicate" => new JsonArray("example.other", "example.other"),
+                            "stack-order" => new JsonArray("example.z", "example.a"),
+                            _ => new JsonArray("example.other"),
+                        };
+                        break;
                     case "native-access": targets[0]!["browserAccess"] = Access([], []); break;
                     case "fields": browser["browserAccess"] = Access([], new("mode")); break;
                     case "no-settings-view":

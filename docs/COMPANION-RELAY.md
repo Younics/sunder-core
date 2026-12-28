@@ -9,7 +9,7 @@ access off to use Desktop locally, including offline.
 This preview supports pairing, shared navigation, the installed package
 catalog and isolated Browser presentations on both companions. Compatible
 views can call package services on the Host. The owner can also approve
-package management separately for each device.
+package and Stack management independently for each device.
 
 ## Try the complete connection locally
 
@@ -131,7 +131,8 @@ loading the application. A link cannot change the configured destination.
    **Connection details** on the two screens or cancel the invitation. Approval
    grants access to packages, conversations and settings. Leave package
    management unchecked unless you trust this device to install and run code
-   on the Host.
+   on the Host. Leave Stack management unchecked unless you trust the device
+   to share package data and change setup.
 5. Reconnect through **Devices** or the Browser chooser. **Forget** removes
    a saved profile on one device. **Revoke** on the Host disconnects all
    sessions for that enrollment. **Turn off remote access** closes every
@@ -262,6 +263,41 @@ before confirming. The Host keeps the plan, checks it again and accepts
 each confirmation once on the original connection. If the connection
 drops during a change, reconnect and check **Installed** before trying again.
 Runtime and remote access administration stay on the local Desktop.
+
+## Manage Stacks
+
+Each Host has a shared library. On the local Desktop, open **Devices →
+Remote access → Stack permissions** for a paired device to grant or remove
+access. The permission starts off, including for devices linked through Hub.
+Changing it disconnects that device. Reconnect to use the new permissions.
+
+- **Stacks → Marketplace → Save to Host library** saves the reviewed
+  revision after the Host verifies the download. Saving leaves packages
+  and settings unchanged.
+- **Stacks → Library → Create a Stack** saves selected requirements and
+  setup items. Only active packages that opt in can contribute setup.
+  Review the selected fields before saving. Other devices with Stack
+  access can use the result. Creating a Stack does not publish it.
+- Open a saved Stack and choose **Review packages** to check installation.
+  This step also requires package management permission. Installed packages
+  stay installed if you skip setup or setup fails.
+- Choose **Preview setup** to select items and actions. The named packages
+  receive your inputs on the Host for preview before confirmation. Enter
+  sensitive values only for packages you trust. Review warnings and confirm
+  the changes. If interrupted, check the library and affected packages
+  before starting another review.
+- **Remove from library** removes that Host's copy for all devices. It
+  leaves installed packages and applied setup in place.
+
+On local Desktop, **Stacks → Host library** opens the same saved archives.
+Existing local Stacks stay private. Choose **Share with Host…** on a local
+Stack to copy the reviewed archive into the library. Local publication
+records and later edits stay on the original device.
+
+The Host supports 128 saved Stacks totaling up to 1 GiB. A review lasts
+two minutes and belongs to its connection. Use local Desktop for reviews
+that exceed the paired form limits (80 fields or a 4 KiB request), and for
+contributors that require local access.
 
 ## Open a package
 

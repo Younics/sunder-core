@@ -35,6 +35,8 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.CompanionServicesV1,
         RuntimeProtocolFeatures.CompanionMenuV1,
         RuntimeProtocolFeatures.CompanionManagementV1,
+        RuntimeProtocolFeatures.CompanionStacksV1,
+        RuntimeProtocolFeatures.StackLibraryV1,
     });
 
     public RuntimeProtocolDescriptor(RuntimeResourcePolicy? resourcePolicy = null)

@@ -26,6 +26,9 @@ internal static class PackageBrowserAccessValidator
             errors.Add("Browser settings must be an ordered list of up to 256 distinct settings keys.");
         else if (access.Settings.Count > 0 && !capabilities.Contains("settings.v1"))
             errors.Add("Browser settings require settings.v1.");
+        if (access.StackProviders is { } providers &&
+            !ValidList(providers, SunderPackageFormat.MaxProviders, id => PackageId.TryParse(id, out _)))
+            errors.Add("Browser stackProviders must be an ordered list of distinct provider IDs within the package limit.");
     }
 
     private static bool ValidList(IReadOnlyList<string>? entries, int maximum, Func<string, bool> valid)
@@ -60,6 +63,14 @@ internal static class PackageBrowserAccessValidator
         if (access.Settings is { Count: > 0 } && target.Views?.Take(32).Any(view =>
                 view is { ShowInHotbar: false } && view.ViewId == manifest.Id + ".settings") != true)
             errors.Add("Browser settings require the package's own settings view.");
+        if (access.StackProviders is { Count: > 0 and <= SunderPackageFormat.MaxProviders } selectedProviders)
+        {
+            var stack = (manifest.Provides ?? []).Take(SunderPackageFormat.MaxProviders)
+                .Where(p => p is { Role: SunderPackageFormat.RuntimeHostRole, ContractId: "sunder.stack.contributor" })
+                .Select(p => p!.ProviderId).ToHashSet(StringComparer.Ordinal);
+            if (selectedProviders.Any(id => !stack.Contains(id)))
+                errors.Add("Each Browser stackProviders entry must identify a Runtime Stack provider in this package.");
+        }
         if (access.RpcMethods is not { Count: > 0 and <= MaximumMethods }) return;
 
         var uses = (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses)

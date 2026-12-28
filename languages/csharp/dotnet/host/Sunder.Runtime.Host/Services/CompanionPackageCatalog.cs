@@ -22,6 +22,26 @@ internal static class CompanionPackageCatalog
 
     private sealed record Entry(RuntimeCompanionPackage Package, RuntimePackageSource Source);
 
+    internal static CompanionStackScope StackScope(RuntimeSessionOwner sessions)
+    {
+        var (snapshot, _, packages) = Capture(sessions);
+        var ready = packages.Where(p => p.Package.Readiness == PackageReadinessState.Ready).ToArray();
+        return new(snapshot.SessionGeneration, ready.Select(p => p.Package.PackageId).ToHashSet(StringComparer.Ordinal),
+            ready.SelectMany(StackProviders).ToHashSet());
+    }
+
+    private static IEnumerable<(string Package, string Provider)> StackProviders(Entry entry)
+    {
+        if (!entry.Package.HasBrowserPresentation || entry.Package.Readiness != PackageReadinessState.Ready
+            || (entry.Source.HostRoles & PackageHostRoles.Runtime) == 0 || entry.Source.Manifest is not { } manifest
+            || !SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
+            || target?.BrowserAccess?.StackProviders is not { Count: > 0 } selected) yield break;
+        foreach (var provider in manifest.Provides ?? [])
+            if (provider is { Role: SunderPackageFormat.RuntimeHostRole, ContractId: SunderStackContributorRpc.ContractId, ProviderId: { } id }
+                && selected.Contains(id, StringComparer.Ordinal))
+                yield return (entry.Package.PackageId, id);
+    }
+
     private static (RuntimePackageSnapshot, RuntimeOperationPhase, Entry[]) Capture(RuntimeSessionOwner sessions)
     {
         // Publication takes the state lock before the snapshot lock. Do not
@@ -64,11 +84,12 @@ internal static class CompanionPackageCatalog
         var first = request.Page * size;
         var items = new List<RuntimeCompanionMenuItem>(size);
         var total = 0;
-        foreach (var (package, source) in packages)
+        foreach (var entry in packages)
         {
             token.ThrowIfCancellationRequested();
+            var (package, source) = entry;
             var manifest = source.Manifest!;
-            var stack = manifest.Provides?.Any(p => p?.ContractId == SunderStackContributorRpc.ContractId) == true;
+            var stack = StackProviders(entry).Any();
             if (package.HasBrowserPresentation && package.Readiness == PackageReadinessState.Ready
                 && SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
                 && target?.Views is { Count: > 0 } views)

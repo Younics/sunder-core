@@ -58,6 +58,13 @@
             </Button>
           </Grid>
           <StackPanel Grid.Row="1" Spacing="8">
+            <Button Classes="secondary-action" Command="{Binding ShowHostCommand}" IsEnabled="{Binding !IsBusy}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Classes="icon-stroke" Width="15" Height="15" Stroke="{DynamicResource Sunder.Brush.Accent}" Data="{StaticResource Sunder.Icon.Stacks}" />
+                <TextBlock Text="Host library" FontWeight="SemiBold" />
+              </StackPanel>
+            </Button>
             <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsLocalMode}">
               <TextBox Text="{Binding Local.SearchText}" PlaceholderText="Search local Stacks" />
               <Button Grid.Column="1" Classes="secondary-action" Content="Clear" Command="{Binding ClearSearchCommand}" IsVisible="{Binding Local.HasSearchText}" />
@@ -77,6 +84,21 @@
             </StackPanel>
           </StackPanel>
           <Grid Grid.Row="2">
+            <ListBox Classes="package-list" ItemsSource="{Binding HostStacks}" SelectedItem="{Binding HostStack, Mode=TwoWay}"
+                     PointerReleased="StackList_OnPointerReleased" KeyUp="StackList_OnKeyUp" IsVisible="{Binding IsHostMode}">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:StacksWindowViewModel+HostStackRow">
+                  <Border Classes="package-list-row">
+                    <StackPanel Spacing="3">
+                      <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
+                      <TextBlock Classes="caption" Text="{Binding Summary}" TextWrapping="Wrap" />
+                      <TextBlock Classes="muted" Text="{Binding Item.Id}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Classes="caption" IsVisible="{Binding IsHostMode}" IsHitTestVisible="False" Text="{Binding HostMessage}" TextWrapping="Wrap" />
             <ListBox Classes="package-list" ItemsSource="{Binding Local.Stacks}" SelectedItem="{Binding Local.SelectedStack, Mode=TwoWay}"
                      PointerReleased="StackList_OnPointerReleased" KeyUp="StackList_OnKeyUp" IsVisible="{Binding IsLocalMode}">
               <ListBox.ItemTemplate>
@@ -118,6 +140,25 @@
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="18" Spacing="14">
             <Button x:Name="CompactStackBackButton" Classes="secondary-action compact-action" Content="‹ Stacks" IsVisible="False" />
+            <StackPanel Spacing="12" IsVisible="{Binding ShowHostDetails}" IsEnabled="{Binding !IsBusy}">
+              <TextBlock Classes="section-title" Text="Host library" />
+              <TextBlock Classes="page-title" Text="{Binding HostStack.Name}" TextWrapping="Wrap" />
+              <TextBlock Classes="caption" Text="{Binding HostStack.Item.Id}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding HostStack.Summary}" TextWrapping="Wrap" />
+              <TextBlock Classes="caption" Text="{Binding HostStack.Source}" TextWrapping="Wrap" />
+              <TextBlock TextWrapping="Wrap" Text="Devices with Stack access can use this copy. Review packages and setup before applying changes." />
+              <WrapPanel ItemSpacing="8" LineSpacing="6">
+                <Button Classes="primary-action" Content="Use Stack" Click="UseHostStackButton_OnClick" />
+                <Button Classes="secondary-action danger-action" Command="{Binding ReviewHostRemovalCommand}" Content="Remove from Host" />
+              </WrapPanel>
+              <StackPanel IsVisible="{Binding RemoveReview, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="10">
+                <TextBlock TextWrapping="Wrap" Text="Remove this copy for every device? Installed packages, applied setup and local copies stay in place." />
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
+                  <Button Classes="secondary-action" Command="{Binding CancelLibraryReviewCommand}" Content="Cancel" />
+                  <Button Classes="secondary-action danger-action" Command="{Binding RemoveHostStackCommand}" CommandParameter="{Binding RemoveReview}" Content="Confirm removal" />
+                </WrapPanel>
+              </StackPanel>
+            </StackPanel>
             <StackPanel Spacing="12" IsVisible="{Binding ShowSelectedDetails}">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <Path Classes="icon-stroke" Width="32" Height="32" Stroke="{DynamicResource Sunder.Brush.Accent}" Data="{StaticResource Sunder.Icon.Stacks}" />
@@ -137,11 +178,20 @@
               <WrapPanel ItemSpacing="8" LineSpacing="6">
                 <Button Classes="primary-action" Content="Use Stack" Click="UseLocalStackButton_OnClick" IsEnabled="{Binding CanUseSelectedStack}" />
                 <Button Classes="secondary-action" Content="Edit" Click="EditStackButton_OnClick" IsEnabled="{Binding CanEditSelectedStack}" />
+                <Button Classes="secondary-action" Content="Share with Host…" Command="{Binding ReviewShareCommand}" IsEnabled="{Binding !IsBusy}" />
                 <Button Classes="secondary-action" Content="Publish" Command="{Binding PublishSelectedStackCommand}"
                         IsEnabled="{Binding CanPublishSelectedStack}" IsVisible="{Binding ShowPublishSelectedStack}" />
                 <Button Classes="secondary-action danger-action" Content="Unpublish" Command="{Binding UnpublishSelectedStackCommand}"
                         IsEnabled="{Binding CanUnpublishSelectedStack}" IsVisible="{Binding ShowUnpublishSelectedStack}" />
               </WrapPanel>
+              <StackPanel IsVisible="{Binding ShareReview, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding !IsBusy}" Spacing="10">
+                <TextBlock TextWrapping="Wrap" Text="Save this archive in the connected Host library? Devices with Stack access can use its package data. The local copy stays private and independent." />
+                <TextBlock TextWrapping="Wrap" Classes="caption" Text="{Binding ShareReview.Id}" />
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
+                  <Button Classes="secondary-action" Command="{Binding CancelLibraryReviewCommand}" Content="Cancel" />
+                  <Button Classes="primary-action" Command="{Binding ShareCommand}" CommandParameter="{Binding ShareReview}" Content="Save to Host" />
+                </WrapPanel>
+              </StackPanel>
               <TabControl Classes="detail-tabs" ItemsPanel="{StaticResource TabHeaders}">
                 <TabItem Header="Overview">
                   <StackPanel Margin="0,12" Spacing="10">

@@ -158,6 +158,9 @@ public sealed class RuntimeResetAcceptanceTests
             File.WriteAllText(paths.RpcPermissionFilePath, rpcPermissionSentinel);
             var navigation = Path.Combine(runtimeRoot, RuntimeStateDescriptor.ShellNavigationFile);
             File.WriteAllText(navigation, "navigation-sentinel");
+            var stacks = Path.Combine(runtimeRoot, RuntimeStateDescriptor.StackLibraryDirectory);
+            Directory.CreateDirectory(stacks);
+            File.WriteAllText(Path.Combine(stacks, "index.json"), "saved-stacks");
             var uncommitted = navigation + $".tmp-{Guid.NewGuid():N}";
             File.WriteAllText(uncommitted, "interrupted-write");
             var userFile = Path.Combine(root, "user-file.txt");
@@ -188,6 +191,7 @@ public sealed class RuntimeResetAcceptanceTests
             Assert.Equal("credential-sentinel", File.ReadAllText(credentialsSentinel));
             Assert.Equal(rpcPermissionSentinel, File.ReadAllText(paths.RpcPermissionFilePath));
             Assert.Equal("navigation-sentinel", File.ReadAllText(navigation));
+            Assert.Equal("saved-stacks", File.ReadAllText(Path.Combine(stacks, "index.json")));
             Assert.False(File.Exists(uncommitted));
             Assert.Equal("user-file-sentinel", File.ReadAllText(userFile));
             Assert.False(string.IsNullOrWhiteSpace(reset.ReceiptRelativePath));

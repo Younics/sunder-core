@@ -136,6 +136,21 @@ public sealed class CompanionAccessViewModelTests
                 await model.ApplyAsync(SetPackageManagement);
                 Assert.Equal(device, Assert.Single(model.Devices).Device);
                 Assert.Equal(3, host.Commands.Count);
+                model.ReviewStackAccess(Assert.Single(model.Devices));
+                await model.ApplyAsync(SetPackageManagement);
+                Assert.Equal(3, host.Commands.Count);
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    Assert.True(model.EditingStacks);
+                    Assert.Equal("Allow", model.EditingAccess?.StackAction);
+                }, "stack-permissions");
+                await model.ApplyAsync(SetStackManagement);
+                Assert.Equal(device with { ManageStacks = true }, Assert.Single(model.Devices).Device);
+                model.ReviewAccess(Assert.Single(model.Devices));
+                await model.ApplyAsync(SetStackManagement);
+                Assert.Equal(4, host.Commands.Count);
+                await model.ApplyAsync(SetPackageManagement);
+                Assert.True(Assert.Single(model.Devices).Device.ManageStacks);
             }
             finally { dialog.Close(); }
         });
@@ -192,10 +207,11 @@ public sealed class CompanionAccessViewModelTests
                 await model.CopyAsync(_ => throw new InvalidOperationException());
                 Assert.True(model.HasClaim);
                 var replaced = model.PendingClaim;
-                model.ManagePackages = true;
+                model.ManageStacks = model.ManagePackages = true;
                 host.Claim();
                 await model.TickAsync();
                 Assert.False(model.ManagePackages);
+                Assert.False(model.ManageStacks);
                 Assert.NotNull(replaced);
                 await model.ApproveDeviceAsync(replaced);
                 await model.ApplyAsync(Approve);
@@ -209,13 +225,17 @@ public sealed class CompanionAccessViewModelTests
                     Assert.Equal(request!.DeviceFingerprint, model.DeviceKey.Replace(" ", ""));
                     Assert.Equal(request.HostFingerprint, model.HostKey.Replace(" ", ""));
                 }, "verify");
-                var permission = Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(), c => c.IsEffectivelyVisible);
-                permission.IsChecked = true;
+                var permissions = dialog.GetVisualDescendants().OfType<CheckBox>().Where(c => c.IsEffectivelyVisible).ToArray();
+                Assert.Equal(2, permissions.Length);
+                permissions[0].IsChecked = true;
                 Assert.True(model.ManagePackages);
+                Assert.False(model.ManageStacks);
+                permissions[1].IsChecked = true;
                 await model.ApproveDeviceAsync(request);
                 Assert.Equal(request, host.Commands.Last().Approval);
                 var paired = Assert.Single(model.Devices);
                 Assert.True(paired.Device.ManagePackages);
+                Assert.True(paired.Device.ManageStacks);
                 await ManagementWindowAssert.CheckLayoutsAsync(dialog, () => Assert.True(Button("Revoke…").IsEffectivelyEnabled), "paired");
                 ManagementWindowAssert.Click(dialog, Button("Revoke…"));
                 Assert.Equal(paired, model.Removing);
@@ -385,7 +405,8 @@ public sealed class CompanionAccessViewModelTests
         private static readonly HostCompanionIdentity Identity = new(new string('a', 64), new string('b', 32));
         private readonly HostHandshakeResponse _host = new(HostProtocol.Identity, 1, 1, 1,
             Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.NewGuid(),
-            [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.CompanionSyncV1], new("Supervisor", "1", "1"));
+            [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.CompanionSyncV1,
+                HostProtocolFeatures.CompanionStacksV1], new("Supervisor", "1", "1"));
         internal readonly Clock Clock = new();
         internal readonly List<HostCompanionCommand> Commands = [];
         internal readonly RuntimeConnectionState State = new(new Uri("http://127.0.0.1:5275/"),
@@ -438,7 +459,8 @@ public sealed class CompanionAccessViewModelTests
                     break;
                 case Approve:
                     var claim = Status.Pending!;
-                    var paired = new HostCompanionDevice(Guid.NewGuid(), claim.DeviceName, claim.DeviceFingerprint, Clock.Now, command.ManagePackages);
+                    var paired = new HostCompanionDevice(Guid.NewGuid(), claim.DeviceName, claim.DeviceFingerprint, Clock.Now, command.ManagePackages)
+                        { ManageStacks = command.ManageStacks };
                     Status = Status with { InvitationExpiresAt = null, Pending = null, Devices = [paired] };
                     break;
                 case Revoke:
@@ -447,6 +469,10 @@ public sealed class CompanionAccessViewModelTests
                 case SetPackageManagement:
                     Status = Status with { Devices = Status.Devices.Select(d => d.DeviceId == command.DeviceId
                         ? d with { ManagePackages = command.ManagePackages } : d).ToArray() };
+                    break;
+                case SetStackManagement:
+                    Status = Status with { Devices = Status.Devices.Select(d => d.DeviceId == command.DeviceId
+                        ? d with { ManageStacks = command.ManageStacks } : d).ToArray() };
                     break;
                 case PrepareRecovery:
                     ChallengeId = Guid.NewGuid();

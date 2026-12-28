@@ -26,7 +26,8 @@ public partial class StacksWindow : Window
     {
         InitializeComponent();
         _layout = new(StacksContentGrid, StacksListPane, StacksDetailPane, StacksSplitter,
-            CompactStackBackButton, () => ViewModel is { ShowSelectedDetails: true } or { ShowRegistrySelectedDetails: true });
+            CompactStackBackButton, () => ViewModel is { ShowSelectedDetails: true } or { ShowRegistrySelectedDetails: true }
+                or { ShowHostDetails: true });
         SunderWindowSizing.ApplySecondaryWindowSize(this);
         _closeCoordinator = new WindowCloseToHideCoordinator(
             this,
@@ -65,6 +66,18 @@ public partial class StacksWindow : Window
     internal void ShowDetails() => _layout.OpenDetails();
 
     internal async Task UseLinkedStackAsync(AppLaunchRequest request, CancellationToken cancellationToken)
+        => await OpenStackReviewAsync((owner, directory, token) => owner.PrepareLinkedStackUseAsync(request, directory, token), cancellationToken);
+
+    private void UseHostStackButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (ViewModel?.HostStack is not { } selected) return;
+        PrepareWizardDialogLaunch(sender, e);
+        _tasks.Observe(OpenStackReviewAsync((owner, directory, token) => owner.PrepareHostStackUseAsync(selected, directory, token),
+            _lifetime.Token), "opening a saved Host Stack");
+    }
+
+    private async Task OpenStackReviewAsync(Func<StacksWindowViewModel, string, CancellationToken, Task<UseStackWizardViewModel?>> prepare,
+        CancellationToken cancellationToken)
     {
         if (ViewModel is not { } owner) return;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
@@ -74,13 +87,13 @@ public partial class StacksWindow : Window
         {
             await _wizardDialogs.RunAsync(SuppressWizardOwnerInput, DeferWizardDialogLaunchAsync, CanShowWizardDialog,
                 () => ShowUseStackWizardAsync(owner, wizard!),
-                async token => (wizard = await owner.PrepareLinkedStackUseAsync(request, directory.FullName, token)) is not null,
+                async token => (wizard = await prepare(owner, directory.FullName, token)) is not null,
                 lifetime.Token);
         }
         finally
         {
-            if (wizard is not null) await wizard.DisposeAsync();
-            directory.Delete(recursive: true);
+            try { if (wizard is not null) await wizard.DisposeAsync(); }
+            finally { directory.Delete(recursive: true); }
         }
     }
 
@@ -111,7 +124,8 @@ public partial class StacksWindow : Window
 
     private void Selection_OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(StacksWindowViewModel.ShowSelectedDetails) or nameof(StacksWindowViewModel.ShowRegistrySelectedDetails))
+        if (e.PropertyName is nameof(StacksWindowViewModel.ShowSelectedDetails) or nameof(StacksWindowViewModel.ShowRegistrySelectedDetails)
+            or nameof(StacksWindowViewModel.ShowHostDetails))
             _layout.Refresh();
     }
 

@@ -75,11 +75,24 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
             CompanionJson.Strict.RuntimeCompanionMenuPage, result => CompanionMenuRules.Matches(request, result), token);
     }
 
-    internal Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
+    internal static bool FitsManagementRequest(RuntimeCompanionManagementRequest request)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(request, CompanionJson.Strict.RuntimeCompanionManagementRequest);
+        try { return bytes.Length <= 4096; }
+        finally { Array.Clear(bytes); }
+    }
+
+    internal async Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
     {
         if (!CompanionManagementRules.Valid(request)) throw InvalidMessage();
-        return CallAsync(Manage, JsonSerializer.SerializeToUtf8Bytes(request, CompanionJson.Strict.RuntimeCompanionManagementRequest),
-            CompanionJson.Strict.RuntimeCompanionManagementResult, result => CompanionManagementRules.Matches(request, result), token);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(request, CompanionJson.Strict.RuntimeCompanionManagementRequest);
+        try
+        {
+            if (bytes.Length > 4096) throw InvalidMessage();
+            return await CallAsync(Manage, bytes, CompanionJson.Strict.RuntimeCompanionManagementResult,
+                result => CompanionManagementRules.Matches(request, result), token).ConfigureAwait(false);
+        }
+        finally { if (request.Answers is not null) Array.Clear(bytes); }
     }
 
     internal Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)

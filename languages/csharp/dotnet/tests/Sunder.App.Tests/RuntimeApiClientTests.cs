@@ -10,6 +10,56 @@ namespace Sunder.App.Tests;
 
 public sealed class RuntimeApiClientTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StackReviewCannotSendInputsAfterHostReplacementOrReselection(bool returnToOriginal)
+    {
+        var original = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "first-host");
+        var state = new RuntimeConnectionState(original.RuntimeUrl, _ => null);
+        state.SetConnection(original);
+        var handshake = CreateHandshake();
+        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new RuntimeStackLibrarySnapshot(handshake.RuntimeInstanceId, [])),
+        })
+        {
+            Handshake = handshake with { SupportedFeatures = [.. handshake.SupportedFeatures, RuntimeProtocolFeatures.StackLibraryV1] },
+        };
+        var session = StackLibrarySession.Bind(state, () => handler);
+        using var review = session.Open();
+        await review.ListStackLibraryAsync(default);
+        Assert.Equal(2, handler.Requests.Count);
+        state.SetConnection(new RuntimeConnectionInfo(returnToOriginal ? new Uri("http://127.0.0.1:5276/") : original.RuntimeUrl, "second-host"));
+        if (returnToOriginal) state.SetConnection(original);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => review.PreviewStackImportAsync(
+            new("upload", [], new Dictionary<string, string> { ["test"] = "private" }, new Dictionary<string, string>())));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => review.DiscardStackImportPlanAsync("plan"));
+        using var confirmation = session.Open();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => confirmation.ShareStackAsync(
+            handshake.RuntimeInstanceId, "notes", new string('c', 64), "private.sunderstack", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => confirmation.RemoveStackAsync(
+            new(handshake.RuntimeInstanceId, "notes", Guid.NewGuid()), default));
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task StackReviewRechecksHostAfterNegotiationBeforeSendingThePreview()
+    {
+        var original = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "first-host");
+        var state = new RuntimeConnectionState(original.RuntimeUrl, _ => null);
+        state.SetConnection(original);
+        var handler = new RecordingHttpMessageHandler(_ => throw new InvalidDataException("Stale preview sent."))
+        {
+            OnHandshake = () => state.SetConnection(new RuntimeConnectionInfo(original.RuntimeUrl, "replacement")),
+        };
+        using var client = StackLibrarySession.Bind(state, () => handler).Open();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.PreviewStackImportAsync(
+            new("upload", [], new Dictionary<string, string> { ["test"] = "private" }, new Dictionary<string, string>())));
+        Assert.Equal("/api/handshake", Assert.Single(handler.Requests).RequestUri?.AbsolutePath);
+    }
+
     [Fact]
     public async Task GetSystemStatusAsync_UsesInjectedHttpClientAndRuntimeBaseUri()
     {
@@ -146,6 +196,7 @@ public sealed class RuntimeApiClientTests
         public IReadOnlyList<RecordedRequest> Requests => _requests.ToArray();
 
         public RuntimeHandshakeResponse Handshake { get; init; } = CreateHandshake();
+        public Action? OnHandshake { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -155,9 +206,9 @@ public sealed class RuntimeApiClientTests
                 request.Headers.Authorization?.Scheme,
                 !string.IsNullOrWhiteSpace(request.Headers.Authorization?.Parameter),
                 request.Headers.TryGetValues("Last-Event-ID", out var values) ? values.SingleOrDefault() : null));
-            return Task.FromResult(request.RequestUri?.AbsolutePath == "/api/handshake"
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Handshake) }
-                : send(request));
+            if (request.RequestUri?.AbsolutePath != "/api/handshake") return Task.FromResult(send(request));
+            OnHandshake?.Invoke();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Handshake) });
         }
     }
 

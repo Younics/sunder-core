@@ -138,7 +138,8 @@ internal sealed class StackImportPlanStore(
 internal sealed record StackContributorBinding(
     StackContributorRegistration Registration,
     IReadOnlyList<StackFragmentImport> Fragments,
-    IReadOnlyList<RuntimeStackImportActionDescriptor> Actions);
+    IReadOnlyList<RuntimeStackImportActionDescriptor> Actions,
+    StackImportPreview? CompanionPreview = null);
 
 internal sealed record StackImportPlan(
     string PlanId,

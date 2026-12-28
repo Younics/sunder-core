@@ -53,6 +53,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     internal static bool Valid(HostCompanionCommand command)
         => command.HostId != Guid.Empty && command.ExpectedOwnerRevision != Guid.Empty
             && (!command.ManagePackages || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetPackageManagement)
+            && (!command.ManageStacks || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetStackManagement)
             && (command.Action == HostCompanionActions.LinkHub) == (command.HubLink is not null)
             && (command.Action == HostCompanionActions.Recover) == (command.RecoveryChallengeId is not null)
             && command.Action switch
@@ -72,7 +73,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     && claim.RequestId != Guid.Empty && claim.HostId == command.HostId
                     && CompanionHost.IsHex(claim.HostFingerprint, 64) && CompanionHost.IsHex(claim.DeviceFingerprint, 64)
                     && CompanionPairing.ValidName(claim.DeviceName),
-                HostCompanionActions.Revoke or HostCompanionActions.SetPackageManagement
+                HostCompanionActions.Revoke or HostCompanionActions.SetPackageManagement or HostCompanionActions.SetStackManagement
                     => command.Approval is null && command.DeviceId is { } id && id != Guid.Empty,
                 _ => false,
             };
@@ -138,7 +139,11 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     _access.CancelInvitation();
                     break;
                 case HostCompanionActions.Approve when _access is not null:
-                    await _access.ApproveAsync(command.Approval!, command.ManagePackages).ConfigureAwait(false);
+                    await _access.ApproveAsync(command.Approval!, command.ManagePackages, command.ManageStacks).ConfigureAwait(false);
+                    break;
+                case HostCompanionActions.SetStackManagement when _access is not null:
+                    if (!await _access.SetStackManagementAsync(command.DeviceId!.Value, command.ManageStacks).ConfigureAwait(false))
+                        throw new CompanionControlConflictException();
                     break;
                 case HostCompanionActions.SetPackageManagement when _access is not null:
                     if (!await _access.SetPackageManagementAsync(command.DeviceId!.Value, command.ManagePackages).ConfigureAwait(false))

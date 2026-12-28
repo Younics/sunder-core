@@ -64,17 +64,26 @@ public sealed partial class RuntimeManagementClient
         string endpoint,
         string contentType,
         CancellationToken token,
-        string? requiredFeature = null)
+        string? requiredFeature = null,
+        Func<RuntimeConnectionInfo>? expectedConnection = null,
+        string? reviewedHash = null)
     {
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (reviewedHash is not null && stream.Length is <= 0 or > RuntimeStackLibrarySnapshot.MaximumArchiveBytes)
+            throw new InvalidDataException("The reviewed Stack size is invalid.");
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).ToLowerInvariant();
+        if (reviewedHash is not null && hash != reviewedHash)
+            throw new InvalidDataException("The reviewed Stack has changed.");
         stream.Position = 0;
         using var content = new StreamContent(stream);
         content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
         content.Headers.ContentLength = stream.Length;
-        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = Path.GetFileName(filePath) };
+        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
+            { FileNameStar = reviewedHash is null ? Path.GetFileName(filePath) : "shared.sunderstack" };
         content.Headers.Add("X-Content-SHA256", hash);
         using var request = new HttpRequestMessage(HttpMethod.Post, CreateUri(endpoint)) { Content = content };
+        if (expectedConnection is not null)
+            request.Options.Set(RuntimeAuthenticatedHttpMessageHandler.ExpectedConnectionKey, expectedConnection);
         if (requiredFeature is not null)
         {
             request.Options.Set(

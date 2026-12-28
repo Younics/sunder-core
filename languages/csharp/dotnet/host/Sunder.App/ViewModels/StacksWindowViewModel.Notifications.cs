@@ -36,6 +36,8 @@ public sealed partial class StacksWindowViewModel
     private void NotifyBrowserModeChanged()
     {
         OnPropertyChanged(nameof(IsLocalMode));
+        OnPropertyChanged(nameof(IsHostMode));
+        OnPropertyChanged(nameof(ShowHostDetails));
         OnPropertyChanged(nameof(IsMarketplaceMode));
         OnPropertyChanged(nameof(ShowNoStacks));
         OnPropertyChanged(nameof(ShowNoRegistryStacks));

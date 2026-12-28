@@ -53,6 +53,44 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_StackAuthorityIsSeparateAndAnswersNeverReturn()
+    {
+        var worker = new Worker();
+        var instance = worker.Snapshot.RuntimeInstanceId;
+        var calls = 0;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(management: true, stacks: true));
+        worker.Handle = async (request, token) =>
+        {
+            var call = Assert.IsType<RuntimeCompanionManagementCall>(
+                await request.Content!.ReadFromJsonAsync<RuntimeCompanionManagementCall>(token));
+            if (call.Request is null)
+                return Json(new RuntimeCompanionManagementResult(new(instance, "retire"), "done", "", "", []));
+            calls++;
+            Assert.True(call.ManageStacks);
+            Assert.False(call.ManagePackages);
+            Assert.Equal("private-marker", Assert.Single(call.Request.Answers!.Values));
+            return Json(new RuntimeCompanionManagementResult(call.Request with { Answers = null },
+                "review", "Import", "Review setup", [], Ticket: Guid.NewGuid()) { ManageStacks = true });
+        };
+        var step = new RuntimeCompanionManagementRequest(instance, "stack-step", Ticket: Guid.NewGuid())
+            { Answers = new(["private-marker"]) };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ManageAsync(step, Token))).Code);
+        }, manage: true);
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            foreach (var request in new RuntimeCompanionManagementRequest[]
+                     { new(instance, "stack-packages", "test.stack"), new(instance, "update-all") })
+                Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                    client.ManageAsync(request, Token))).Code);
+            Assert.Null((await client.ManageAsync(step, Token)).Request.Answers);
+        }, stacks: true);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task Application_CancelsOneRequestAndRevocationDrainsAllRemainingCalls()
     {
         var worker = new Worker();
@@ -480,11 +518,13 @@ public sealed partial class CompanionAccessTests
                 CompanionMessage.ReadAsync(header, true, _ => throw new InvalidOperationException(), Token));
     }
 
-    private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test, bool manage = false)
+    private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test,
+        bool manage = false, bool stacks = false)
     {
         await using var owner = Open();
         var key = Key();
         var profile = await EnrollAsync(owner, key, "Phone", manage);
+        if (stacks) Assert.True(await owner.SetStackManagementAsync(profile.DeviceId, true));
         using var wire = await CompanionTestLink.OpenAsync(Token);
         await using var connection = await ResumeAsync(owner, key, profile, wire);
         var server = ServeAsync(connection.Session, worker);
@@ -524,12 +564,13 @@ public sealed partial class CompanionAccessTests
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
-            bool services = false, bool menu = false, bool management = false)
+            bool services = false, bool menu = false, bool management = false, bool stacks = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
                     menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
                     management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",
+                    stacks ? RuntimeProtocolFeatures.CompanionStacksV1 : "no-stacks",
                     services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));

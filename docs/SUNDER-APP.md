@@ -30,7 +30,11 @@ Open **Devices** beside the bell and select **This device** to see the Host, Run
 **Devices → Add device** opens guest pairing after you confirm the switch to
 paired Desktop. Scan the QR code with your device camera or use a private
 link, then approve the request on the other computer. **Remote access**
-manages incoming connections and package permissions on this computer.
+manages incoming connections and per-device package and Stack permissions
+on this computer. **Stacks → Host library** shows the archives shared with
+this Host. Select **Share with Host…** to copy a private local Stack after
+review. [Manage Stacks](COMPANION-RELAY.md#manage-stacks) explains how
+paired devices use these archives.
 See [pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect).
 
 To use [Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub),
@@ -59,6 +63,10 @@ The Runtime and App own separate profiles under the current user's local applica
 - `Sunder/runtime/v2` owns the installed catalog and payloads, transactions/tombstones, package state/files/secrets/logs, uploads, persistent immutable package UI snapshot objects under `cache`, Registry credentials, Runtime lease, and Runtime connection document.
 - `Sunder/app/v1` owns shell/UI state, notifications and update settings, local Stack library data, package workspaces, validated package content under `package-content-cache`, image caches, and App logs.
 - Runtime and App package snapshot/session materialization uses explicitly named `V1` temporary roots.
+
+The shared Stack library lives under `Sunder/runtime/v2/catalog/stack-library`.
+Runtime reset preserves the library. To delete a shared archive, remove it
+from the Host library.
 
 Each profile's `schema.json` identifies the product `Sunder` and the owning API. The Runtime expects schema `2`; the App expects schema `1`. A fresh empty root is initialized with an atomic create. A non-empty root with missing, malformed, or incompatible metadata is rejected. Startup never imports a previous profile.
 

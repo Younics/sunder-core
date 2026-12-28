@@ -143,10 +143,12 @@ public sealed class BrowserPresentationBuildTests
         {
             ["SunderBrowserRpcMethod"] = "example.api:users:watch;example.api:users:list",
             ["SunderBrowserSetting"] = "theme;locale",
+            ["SunderBrowserStackProvider"] = "example.workspaces;example.profiles",
         };
         var leaf = new SunderPackageTargetManifest
         {
-            BrowserAccess = new(["example.api:users:list", "example.api:users:watch"], ["locale", "theme"]),
+            BrowserAccess = new(["example.api:users:list", "example.api:users:watch"], ["locale", "theme"])
+                { StackProviders = ["example.profiles", "example.workspaces"] },
         };
         void Verify() => ManageSunderPackageRoleInputsTask.RequireBrowserAccess(properties, leaf);
         Verify();
@@ -179,12 +181,16 @@ public sealed class BrowserPresentationBuildTests
             "Assets/home.svg", (int)PackageViewPlacement.RightBottom);
         SunderPackageRoleView settings = new("Settings", null, true, null, null, null, 0);
         var target = AggregateSunderPackageTask.BrowserManifest("example.ui", app, [settings, home],
-            "example.directory:users:watch;example.directory:users:list", "theme;locale");
+            "example.directory:users:watch;example.directory:users:list", "theme;locale", "example.workspaces;example.profiles");
         Assert.Equal(["example.directory:users:list", "example.directory:users:watch"], target.BrowserAccess!.RpcMethods);
         Assert.Equal(["locale", "theme"], target.BrowserAccess.Settings);
+        Assert.Equal(["example.profiles", "example.workspaces"], target.BrowserAccess.StackProviders);
         var visual = AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home]);
         Assert.Empty(visual.BrowserAccess!.RpcMethods);
         Assert.Empty(visual.BrowserAccess.Settings);
+        Assert.Null(visual.BrowserAccess.StackProviders);
+        Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home],
+            stackProviders: "example.profiles;example.profiles"));
         Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home],
             "example.directory:users:*"));
         Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserManifest("example.ui", app, [settings],

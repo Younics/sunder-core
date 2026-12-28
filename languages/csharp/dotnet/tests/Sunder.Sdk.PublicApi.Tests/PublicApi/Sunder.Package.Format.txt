@@ -86,6 +86,7 @@ type public sealed class Sunder.Package.Format.SunderPackageBrowserAccessManifes
   method public .ctor(System.Collections.Generic.IReadOnlyList<System.String> RpcMethods, System.Collections.Generic.IReadOnlyList<System.String> Settings)
   property System.Collections.Generic.IReadOnlyList<System.String> RpcMethods { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<System.String> Settings { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<System.String>? StackProviders { public get; public init; }
   method public Sunder.Package.Format.SunderPackageBrowserAccessManifest <Clone>$()
   method public System.Void Deconstruct(out System.Collections.Generic.IReadOnlyList<System.String> RpcMethods, out System.Collections.Generic.IReadOnlyList<System.String> Settings)
   method public final virtual System.Boolean Equals(Sunder.Package.Format.SunderPackageBrowserAccessManifest? other)

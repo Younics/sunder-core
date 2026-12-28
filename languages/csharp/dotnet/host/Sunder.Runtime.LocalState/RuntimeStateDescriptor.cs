@@ -17,6 +17,7 @@ public static class RuntimeStateDescriptor
     public const string LocalBrowserProjectionDirectory = "catalog/browser-projections";
     public const string RpcPermissionFile = "catalog/rpc-permissions.json";
     public const string ShellNavigationFile = "catalog/shell-navigation.json";
+    public const string StackLibraryDirectory = "catalog/stack-library";
     public const string PackagePolicyDirectory = "catalog/package-policy";
     public const string AppPolicySessionsDirectory = "catalog/app-policy-sessions";
     public const string InstalledDirectory = "installed";

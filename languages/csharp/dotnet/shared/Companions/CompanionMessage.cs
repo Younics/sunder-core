@@ -83,7 +83,8 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
         BinaryPrimitives.WriteInt32BigEndian(first.AsSpan(5), Body.Length);
         var offset = first.Length - Header;
         Body.AsSpan(0, offset).CopyTo(first.AsSpan(Header));
-        await write(first, token).ConfigureAwait(false);
+        try { await write(first, token).ConfigureAwait(false); }
+        finally { if (Code == Manage) Array.Clear(first); }
         while (offset < Body.Length)
         {
             var count = Math.Min(Frame, Body.Length - offset);

@@ -68,9 +68,7 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
         }
         if (request.Operation == "stack")
         {
-            var stack = await GetAsync<RegistryStackDetails>(
-                RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Stack(request.Id!)), token);
-            if (stack.StackId != request.Id) throw new InvalidDataException();
+            var stack = await StackAsync(request.Id!, token);
             return Page(request, Name(stack.Name, stack.StackId),
                 $"{Text(stack.Summary)}\n{stack.Fragments.Count} fragments · {stack.RequiredInputs.Count} inputs",
                 stack.Packages.Skip(skip).Take(PageSize + 1).Select(p => new Item("requirement", p.PackageId,
@@ -131,6 +129,29 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
         return package.PackageId == id ? package : throw new InvalidDataException();
     }
 
+    internal async Task<RegistryStackDetails> StackAsync(string id, CancellationToken token)
+    {
+        var stack = await GetAsync<RegistryStackDetails>(RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Stack(id)), token);
+        return stack.StackId == id ? stack : throw new InvalidDataException();
+    }
+
+    internal async Task<ContentUploadDescriptor> DownloadStackAsync(RegistryStackRevisionIdentity identity, long bytes,
+        RuntimeContentTransferStore transfers, long generation, CancellationToken token)
+    {
+        var route = RegistryApiRoutes.StackRevisionDownload(identity.StackId, identity.Revision);
+        var url = new Uri(origin.Address, RegistryApiRoutes.ToHttpClientRelativePath(route));
+        using var client = clients.CreateClient("companion-marketplace");
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        if (response.RequestMessage?.RequestUri != url || response.StatusCode != System.Net.HttpStatusCode.OK
+            || response.Content.Headers.ContentLength is { } length && length != bytes) throw new InvalidDataException();
+        await using var source = await response.Content.ReadAsStreamAsync(token);
+        var upload = await transfers.CreateUploadAsync(RuntimeUploadKind.Stack, source, bytes, identity.ArtifactSha256,
+            null, "application/vnd.sunder.stack", generation, token);
+        if (upload.Length == bytes) return upload;
+        transfers.DiscardUpload(upload.UploadId);
+        throw new InvalidDataException();
+    }
+
     internal static bool CanInstall(RegistryPackageDetails package, RegistryPackageVersionSummary version)
         => package.DeviceCompatibility is not null && !version.IsYanked && version.DeviceCompatibility?.IsCompatible == true;
 
@@ -173,16 +194,16 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
         _ => p.Provenance.SourceKind == InstalledPackageSourceKind.LocalArchive ? "Local archive" : "Unmanaged",
     };
 
-    private static Result Page(Request request, string title, string description, IEnumerable<Item> items)
+    internal static Result Page(Request request, string title, string description, IEnumerable<Item> items)
     {
         var rows = items.Take(PageSize + 1).ToArray();
         return new(request, "page", title, description, rows.Take(PageSize).ToArray(), rows.Length > PageSize);
     }
 
-    private static string Name(string? value, string id)
+    internal static string Name(string? value, string id)
         => !string.IsNullOrWhiteSpace(value) && CompanionPackageRules.ValidLabel(value) ? value : Text(id, 128);
 
-    private static string Text(string? value, int limit = 384)
+    internal static string Text(string? value, int limit = 384)
     {
         if (string.IsNullOrEmpty(value)) return "";
         var text = new string(value.Take(limit).Select(c => char.IsControl(c) || c is '\u061c' or '\u200e' or '\u200f'

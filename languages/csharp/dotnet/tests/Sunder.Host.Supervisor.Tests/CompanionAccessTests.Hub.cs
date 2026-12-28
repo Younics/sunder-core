@@ -98,6 +98,10 @@ public sealed partial class CompanionAccessTests
             Assert.True(CompanionOwner.Valid(update with { ManagePackages = false }));
             Assert.False(CompanionOwner.Valid(update with { DeviceId = null }));
             Assert.False(CompanionOwner.Valid(update with { HubLink = Approval() }));
+            Assert.False(CompanionOwner.Valid(update with { ManageStacks = true }));
+            Assert.False(CompanionOwner.Valid(update with { Action = HostCompanionActions.SetStackManagement }));
+            Assert.True(CompanionOwner.Valid(update with
+                { Action = HostCompanionActions.SetStackManagement, ManagePackages = false, ManageStacks = true }));
             Assert.False(await owner.SetPackageManagementAsync(profile.DeviceId, true));
             hub.Devices.Add(profile.DeviceId, _phone.Fingerprint);
             using var first = await CompanionTestLink.OpenAsync(Token);
@@ -110,17 +114,26 @@ public sealed partial class CompanionAccessTests
             Assert.False(await owner.SetPackageManagementAsync(profile.DeviceId, true));
             other.Session.EnsureActive();
             Assert.False(other.Session.Device.ManagePackages);
+            Assert.False(owner.Devices.Single(d => d.Id == profile.DeviceId).ManageStacks);
+            Assert.True(await owner.SetStackManagementAsync(profile.DeviceId, true));
+            Assert.False(await owner.SetStackManagementAsync(profile.DeviceId, true));
+            other.Session.EnsureActive();
+            Assert.False(other.Session.Device.ManageStacks);
         }
         await using var reopened = OpenSynced(hub);
         using var wire = await CompanionTestLink.OpenAsync(Token);
         await using var granted = await ResumeAsync(reopened, _phone, profile, wire);
         Assert.True(granted.Session.Device.ManagePackages);
+        Assert.True(granted.Session.Device.ManageStacks);
         Assert.True(await reopened.SetPackageManagementAsync(profile.DeviceId, false));
         Assert.Throws<UnauthorizedAccessException>(granted.Session.EnsureActive);
         using var retry = await CompanionTestLink.OpenAsync(Token);
         await using var limited = await ResumeAsync(reopened, _phone, profile, retry);
         Assert.False(limited.Session.Device.ManagePackages);
         Assert.True(limited.Session.Device.Synced);
+        Assert.True(limited.Session.Device.ManageStacks);
+        Assert.True(await reopened.SetStackManagementAsync(profile.DeviceId, false));
+        Assert.Throws<UnauthorizedAccessException>(limited.Session.EnsureActive);
     }
 
     [Fact]

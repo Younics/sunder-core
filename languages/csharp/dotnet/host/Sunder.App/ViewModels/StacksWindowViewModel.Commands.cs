@@ -14,6 +14,11 @@ public sealed partial class StacksWindowViewModel
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private async Task RefreshAsync()
     {
+        if (IsHostMode)
+        {
+            await RefreshHostLibraryAsync();
+            return;
+        }
         if (IsMarketplaceMode)
         {
             await SearchRegistryStacksAsync();

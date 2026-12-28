@@ -26,6 +26,7 @@
       <_SunderQualificationProperty Include="SunderPackageBrowserCompile" Value="true" Condition="'$(_SunderCompileBrowser)' == 'true'" />
       <_SunderQualificationProperty Include="SunderBrowserRpcMethod" Value="@(SunderBrowserRpcMethod)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
       <_SunderQualificationProperty Include="SunderBrowserSetting" Value="@(SunderBrowserSetting)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderBrowserStackProvider" Value="@(SunderBrowserStackProvider)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
       <_SunderQualificationProperty Include="RootNamespace" Value="$(RootNamespace)" />
       <_SunderQualificationProperty Include="DefineConstants" Value="$(DefineConstants)" />
       <_SunderQualificationProperty Include="Nullable" Value="$(Nullable)" />

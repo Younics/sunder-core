@@ -82,7 +82,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
             var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
             return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
                 _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt, d.ManagePackages)
-                    { Synced = d.Synced }).ToArray(),
+                    { Synced = d.Synced, ManageStacks = d.ManageStacks }).ToArray(),
                 _invitation?.Expires, pending)
                 { RelayReady = _relayReady, HubName = _store.Hub?.Name, HubAccount = _store.Hub?.Account };
         }
@@ -120,7 +120,8 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal async Task<PairedDevice> ApproveAsync(HostCompanionClaim request, bool managePackages = false)
+    internal async Task<PairedDevice> ApproveAsync(HostCompanionClaim request, bool managePackages = false,
+        bool manageStacks = false)
     {
         try
         {
@@ -128,7 +129,8 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
             {
                 var window = CurrentWindow();
                 if (!window.Request.Task.IsCompletedSuccessfully || window.Pending != request) throw Denied();
-                var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow(), managePackages);
+                var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow(), managePackages)
+                    { ManageStacks = manageStacks };
                 Save([.. _devices, device], _store.Hub);
                 window.Approved.SetResult(device.Id);
                 EndInvitation();
@@ -146,12 +148,15 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         => ChangeDeviceAsync(deviceId, null);
 
     internal Task<bool> SetPackageManagementAsync(Guid deviceId, bool enabled)
-        => ChangeDeviceAsync(deviceId, enabled);
+        => ChangeDeviceAsync(deviceId, device => device with { ManagePackages = enabled });
+
+    internal Task<bool> SetStackManagementAsync(Guid deviceId, bool enabled)
+        => ChangeDeviceAsync(deviceId, device => device with { ManageStacks = enabled });
 
     // Sessions capture an immutable grant at admission. Retire every session
     // for this enrollment under the same lock as the durable decision. A
     // reconnect must authenticate again before it can use the new grant.
-    private async Task<bool> ChangeDeviceAsync(Guid deviceId, bool? managePackages)
+    private async Task<bool> ChangeDeviceAsync(Guid deviceId, Func<PairedDevice, PairedDevice>? change)
     {
         CompanionSession[] retired;
         try
@@ -161,10 +166,11 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
                 ObjectDisposedException.ThrowIf(_closed, this);
                 if (_devices.SingleOrDefault(d => d.Id == deviceId) is not { } device) return false;
                 var hub = _store.Hub;
-                if (managePackages is { } enabled)
+                if (change is not null)
                 {
-                    if (device.ManagePackages == enabled) return false;
-                    Save(_devices.Select(d => d.Id == deviceId ? d with { ManagePackages = enabled } : d).ToArray(), hub);
+                    var updated = change(device);
+                    if (device == updated) return false;
+                    Save(_devices.Select(d => d.Id == deviceId ? updated : d).ToArray(), hub);
                 }
                 else
                 {

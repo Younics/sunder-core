@@ -92,7 +92,8 @@ public sealed partial class AggregateSunderPackageTask
 
         var avalonia = BrowserAvaloniaVersion(app.Manifest.AvaloniaVersion);
         var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
-        var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"));
+        var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"),
+            input.GetMetadata("StackProviders"));
         var icons = new Dictionary<string, LeafFile>(StringComparer.Ordinal);
         foreach (var icon in manifest.Views!.Select(view => view!.Icon).OfType<string>().Distinct(StringComparer.Ordinal))
         {
@@ -139,14 +140,15 @@ public sealed partial class AggregateSunderPackageTask
         return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
     }
 
-    internal static SunderPackageBrowserAccessManifest BrowserAccess(string methods, string settings)
+    internal static SunderPackageBrowserAccessManifest BrowserAccess(string methods, string settings, string stackProviders)
     {
         static string[] Names(string value) => value.Length == 0 ? [] : value.Split(';').Order(StringComparer.Ordinal).ToArray();
-        return new(Names(methods), Names(settings));
+        var access = new SunderPackageBrowserAccessManifest(Names(methods), Names(settings));
+        return stackProviders.Length == 0 ? access : access with { StackProviders = Names(stackProviders) };
     }
 
     internal static SunderPackageTargetManifest BrowserManifest(string packageId, SunderPackageTargetManifest app,
-        IReadOnlyList<SunderPackageRoleView> views, string rpcMethods = "", string settings = "")
+        IReadOnlyList<SunderPackageRoleView> views, string rpcMethods = "", string settings = "", string stackProviders = "")
     {
         var hasSettings = views.Any(view => view.IsSettings);
         var capabilities = (app.RequiredHostCapabilities ?? []).Where(value => hasSettings && value == SunderSdkCapabilities.SettingsV1
@@ -157,7 +159,7 @@ public sealed partial class AggregateSunderPackageTask
         {
             Role = SunderPackageFormat.AppHostRole, Rid = SunderPackageFormat.BrowserRid, Kind = SunderPackageFormat.BrowserTargetKind,
             EntryPoint = SunderPackageFormat.BrowserEntryPoint, SdkVersion = app.SdkVersion,
-            BrowserAccess = BrowserAccess(rpcMethods, settings),
+            BrowserAccess = BrowserAccess(rpcMethods, settings, stackProviders),
             RequiredHostCapabilities = capabilities.Concat([SunderPackageFormat.BrowserBridgeV1Capability, "core.v1", "views.v1"])
                 .Order(StringComparer.Ordinal).ToArray(),
             Views = views.Select(view =>

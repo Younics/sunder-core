@@ -178,6 +178,10 @@ internal static class RuntimeHostComposition
             Environment.GetEnvironmentVariable(Sunder.Package.Hosting.RegistryBrowse.OriginVariable)));
         services.AddSingleton<CompanionMarketplace>();
         services.AddSingleton<CompanionPackageChanges>();
+        services.AddSingleton<RuntimeStackLibrary>();
+        services.AddSingleton<StackLibraryOperations>();
+        services.AddSingleton<CompanionStackSetup>();
+        services.AddSingleton<CompanionStacks>();
         services.AddSingleton<CompanionManagement>();
         services.AddSingleton<RegistryCredentialStore>();
         services.AddSingleton<RegistryAuthCoordinator>();

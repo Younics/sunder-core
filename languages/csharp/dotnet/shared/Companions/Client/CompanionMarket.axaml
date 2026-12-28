@@ -21,8 +21,8 @@
         <Grid ColumnDefinitions="*,Auto,*">
           <Button Classes="compact tab" Classes.active="{Binding Active}" Content="{Binding ActiveLabel}"
                   Command="{Binding SwitchCommand}" CommandParameter="active" />
-          <Button Grid.Column="1" Classes="compact tab" Classes.active="{Binding Installed}" Content="Installed"
-                  IsVisible="{Binding Packages}" Command="{Binding SwitchCommand}" CommandParameter="installed" />
+          <Button Grid.Column="1" Classes="compact tab" Classes.active="{Binding Installed}" Content="{Binding InstalledLabel}"
+                  Command="{Binding SwitchCommand}" CommandParameter="installed" />
           <Button Grid.Column="2" Classes="compact tab" Classes.active="{Binding Marketplace}" Content="Marketplace"
                   Command="{Binding SwitchCommand}" CommandParameter="marketplace" />
         </Grid>
@@ -53,8 +53,19 @@
         <TextBlock Classes="section-title" Text="{Binding Page.Title}" TextWrapping="Wrap" IsVisible="{Binding Details}" />
         <TextBlock Classes="detail-intro" Text="{Binding Page.Description}" TextWrapping="Wrap"
                    IsVisible="{Binding Page.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding ReadOnly}"
-                   Text="View only. To manage packages, pair this device again and approve package management on the Host." />
+        <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding ReadOnly}" Text="{Binding PermissionHint}" />
+        <Button Classes="primary-action" IsVisible="{Binding CanExportStack}" Command="{Binding StackActionCommand}"
+                CommandParameter="stack-export" Content="Create a Stack" />
+        <Button Classes="primary-action" IsVisible="{Binding CanSaveStack}" Command="{Binding StackActionCommand}"
+                CommandParameter="stack-save" Content="Save to Host library" />
+        <StackPanel IsVisible="{Binding SavedStack}" Spacing="10">
+          <Button Classes="secondary-action" IsVisible="{Binding CanInstallRequirements}" Command="{Binding StackActionCommand}"
+                  CommandParameter="stack-packages" Content="Review packages" />
+          <Button Classes="primary-action" Command="{Binding StackActionCommand}" CommandParameter="stack-import" Content="Preview setup" />
+          <Button Classes="compact" Command="{Binding StackActionCommand}" CommandParameter="stack-remove">
+            <TextBlock Classes="remove" Text="Remove from library" />
+          </Button>
+        </StackPanel>
         <TextBlock TextWrapping="Wrap" Text="No results." IsVisible="{Binding Empty}" />
         <Border Classes="rows" IsVisible="{Binding !!Rows.Count}">
           <ItemsControl ItemsSource="{Binding Rows}">
@@ -102,11 +113,38 @@
       <Border Classes="rows" Padding="14">
         <TextBlock TextWrapping="Wrap" Text="{Binding Decision.Description}" />
       </Border>
+      <StackPanel Spacing="12" IsVisible="{Binding HasForm}" IsEnabled="{Binding !Busy}">
+        <ItemsControl ItemsSource="{Binding Fields}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:CompanionMarketViewModel+StackField">
+              <StackPanel Spacing="6" Margin="0,0,0,14">
+                <CheckBox IsVisible="{Binding Option}" IsChecked="{Binding Selected, Mode=TwoWay}"
+                          HorizontalContentAlignment="Stretch" MinHeight="42">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    <TextBlock Classes="secondary" FontSize="12" Text="{Binding Description}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </CheckBox>
+                <StackPanel IsVisible="{Binding !Option}" Spacing="6">
+                  <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                  <TextBlock Classes="secondary" FontSize="12" Text="{Binding Description}" TextWrapping="Wrap" />
+                  <TextBox PasswordChar="{Binding PasswordCharacter}" Text="{Binding Value, Mode=TwoWay}"
+                           IsUndoEnabled="False" MaxLength="2048" AutomationProperties.Name="{Binding Label}" />
+                </StackPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <WrapPanel ItemSpacing="12" LineSpacing="8">
+          <Button Classes="secondary-action" Content="Cancel" Command="{Binding DiscardCommand}" CommandParameter="{Binding Decision}" />
+          <Button Classes="primary-action" Content="Continue" Command="{Binding ContinueCommand}" CommandParameter="{Binding Decision}" />
+        </WrapPanel>
+      </StackPanel>
       <WrapPanel ItemSpacing="12" LineSpacing="8" IsVisible="{Binding HasReview}" IsEnabled="{Binding !Busy}">
         <Button Classes="secondary-action" Content="Cancel" Command="{Binding DiscardCommand}" CommandParameter="{Binding Decision}" />
         <Button Classes="primary-action" Content="Confirm changes" Command="{Binding ConfirmCommand}" CommandParameter="{Binding Decision}" />
       </WrapPanel>
-      <Button Classes="primary-action" Content="View installed packages" Command="{Binding ReturnCommand}" IsVisible="{Binding HasOutcome}" />
+      <Button Classes="primary-action" Content="{Binding ReturnLabel}" Command="{Binding ReturnCommand}" IsVisible="{Binding HasOutcome}" />
     </StackPanel>
   </StackPanel>
 </UserControl>
