@@ -360,9 +360,16 @@ the verified presentation, including when two cultures use the same filename.
 Put icons under `Assets/` and use `assets/` paths in view declarations. Only
 referenced view icons are copied into the presentation.
 
+For a user-selected file, open the Avalonia file picker from a user action
+and read `IStorageFile.OpenReadAsync()` with a byte limit and cancellation.
+Dispose the stream and the selected items. The file belongs to the client
+device. Its name is display metadata; it does not identify a path on the Host.
+Use a scoped content transfer when a Worker needs the bytes. The presentation
+loads the picker from its own verified assets and uses a browser file input.
+
 #### Keeping a native dependency on Desktop
 
-If a view uses a native renderer or file picker, set `SunderPackageBrowserCompile`
+If a view depends on a native renderer or platform-specific dialog, set `SunderPackageBrowserCompile`
 alongside `SunderPackageBrowser`. The first RID builds a second App assembly
 from the same project. Use `$(SunderBrowserApp)` to select files and references
 and `#if SUNDER_BROWSER` for small code differences. The build sets both during

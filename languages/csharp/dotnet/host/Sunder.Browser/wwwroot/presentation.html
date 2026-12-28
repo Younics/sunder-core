@@ -66,6 +66,7 @@
               return bytes;
           }
           const modules = new Map();
+          const assetBase = "https://assets.invalid/";
           function moduleUrl(name) {
               if (modules.has(name)) return modules.get(name);
               let source = resource(name);
@@ -73,7 +74,7 @@
               // before the resource hook runs. A blob URL has no directory.
               // Give those operations an inert base inside this sandbox only.
               if (name === "_framework/dotnet.js" || name === "_content/Avalonia.Browser/avalonia.js") {
-                  const base = JSON.stringify("https://assets.invalid/" + name);
+                  const base = JSON.stringify(assetBase + name);
                   source = new TextDecoder("utf-8", {fatal:true}).decode(source)
                       .replaceAll("import.meta.url", base)
                       .replaceAll(/=\s*import\.meta;/g, `={url:${base}};`);
@@ -81,6 +82,27 @@
               const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
               modules.set(name, url);
               return url;
+          }
+          // Avalonia imports its picker on first use, outside the .NET resource
+          // loader. Resolve only that exact module from this view's inventory.
+          const storage = "_content/Avalonia.Browser/storage.js";
+          const map = document.createElement("script");
+          map.type = "importmap";
+          map.textContent = JSON.stringify({ imports: {
+              [assetBase + storage]: files.has(storage) ? moduleUrl(storage) : null
+          } });
+          document.head.appendChild(map);
+          if (files.has(storage)) {
+              // The file dialog adapter appends a single-use input to body
+              // and awaits change. A dismissed picker emits only cancel.
+              function finishPicker({ target, type }) {
+                  if (!(target instanceof HTMLInputElement) || target.type !== "file" ||
+                      target.parentNode !== document.body || target.webkitdirectory) return;
+                  target.remove();
+                  if (type === "cancel" && !target.files.length) target.dispatchEvent(new Event("change"));
+              }
+              document.addEventListener("change", finishPicker, true);
+              document.addEventListener("cancel", finishPicker, true);
           }
           globalThis.sunderPresentationAvalonia = () => moduleUrl("_content/Avalonia.Browser/avalonia.js");
           const { dotnet } = await import(moduleUrl("_framework/dotnet.js"));

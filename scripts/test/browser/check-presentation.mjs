@@ -56,7 +56,8 @@ try {
     const browser = manifest.targets.find(t => t.role === "app" && t.rid === "browser-wasm");
     assert.equal(browser.kind, "browser");
     assert.deepEqual(browser.views.map(v => [v.viewId, v.showInHotbar]), [
-        ["example.presentation.home", true], ["example.presentation.other", true], ["example.presentation.settings", false],
+        ["example.presentation.home", true], ["example.presentation.other", true],
+        ["example.presentation.picker", true], ["example.presentation.settings", false],
     ]);
     const prefix = "payload/app/browser-wasm/";
     const files = new Map([["/checks.js", readFileSync(new URL("presentation.js", import.meta.url))]]);
@@ -74,8 +75,17 @@ try {
         files.set("/package/" + relative, bytes);
     }
     assert(files.has("/package/index.html"));
+    assert(files.has("/package/_content/Avalonia.Browser/storage.js"));
+    const paths = [...files.keys()].filter(path => path.startsWith("/package/"));
+    files.set("/paths.json", JSON.stringify(paths));
+    const frame = readFileSync(new URL("../../../languages/csharp/dotnet/host/Sunder.Browser/wwwroot/presentation.html",
+        import.meta.url), "utf8");
+    // Simulate the user's two decisions in the disposable frame. Keep the
+    // packaged modules, the real loader, the opaque origin and the CSP intact.
+    const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8");
+    files.set("/presentation.html", frame.replace("<body>", () => `<body><script>${picker}</script>`));
     await runBrowserCheck(chrome, files, 120000);
-    console.log("Browser presentation: source/prebuilt equality, isolation, startup, three views, rejection and shutdown passed.");
+    console.log("Browser presentation: source/prebuilt equality, isolation, startup, picker, rejection and shutdown passed.");
 } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }

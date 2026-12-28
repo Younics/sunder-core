@@ -270,8 +270,11 @@ node scripts/test/browser/check-presentation.mjs "$CHROMIUM"
 
 The second check builds a disposable [single-project package](../package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental)
 for two RIDs, compares source and prebuilt archives, checks the indexed
-Browser files and launches each declared view in an opaque sandbox. It also
-checks early shutdown and a rejected view ID. It needs no installed Host.
+Browser files and launches each declared view in an opaque sandbox. The picker
+view uses the companion loader with in-memory files, dismisses one selection
+and reads a synthetic file on the second attempt. The check verifies input
+cleanup after both decisions, rejection when the picker module is absent,
+early shutdown and a rejected view ID. It needs no installed Host.
 
 ### Owning-job CI evidence
 

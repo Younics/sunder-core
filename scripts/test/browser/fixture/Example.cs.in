@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Platform;
+using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Packaging;
 
 [assembly: SunderPackage(Id = "example.presentation", Name = "Presentation")]
@@ -28,6 +29,21 @@ public sealed class MainViewModel
 public sealed class Secondary : UserControl
 {
     public Secondary() => Content = new TextBlock { Text = "Second panel" };
+}
+
+[SunderPackageView("example.presentation.picker", "Picker")]
+public sealed class Picker : UserControl, IPackageViewNavigationTarget
+{
+    public async ValueTask OnNavigatedToAsync(PackageViewNavigationContext context, CancellationToken cancellationToken)
+    {
+        var storage = TopLevel.GetTopLevel(this)!.StorageProvider;
+        if ((await storage.OpenFilePickerAsync(new())).Count != 0) throw new InvalidDataException();
+        using var file = (await storage.OpenFilePickerAsync(new())).Single();
+        await using var stream = await file.OpenReadAsync();
+        using var reader = new StreamReader(stream);
+        if (file.Name != "selection.txt" || await reader.ReadToEndAsync(cancellationToken) != "From the browser")
+            throw new InvalidDataException();
+    }
 }
 
 [SunderPackageSettingsView]

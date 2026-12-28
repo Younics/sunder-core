@@ -32,6 +32,9 @@ internal sealed partial class PresentationApp : Application
             new BrowserPlatformOptions
             {
                 RegisterAvaloniaServiceWorker = false,
+                // Opaque frames can use a file input, but cannot request
+                // persistent file system handles from the browser.
+                PreferFileDialogPolyfill = true,
                 // A verified in-memory presentation has no relative module base.
                 FrameworkAssetPathResolver = file => file.EndsWith("avalonia.js", StringComparison.Ordinal)
                     ? AvaloniaModule() : throw new InvalidDataException("Unsupported presentation module."),
