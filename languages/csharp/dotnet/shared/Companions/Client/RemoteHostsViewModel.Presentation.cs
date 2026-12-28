@@ -13,6 +13,7 @@ namespace Sunder.App.ViewModels;
 internal interface ICompanionSurface : IAsyncDisposable
 {
     Control Content { get; }
+    void SetLightTheme(bool light);
     Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token);
     Task RevealAsync(CancellationToken token);
     Task<string> NextAsync(CancellationToken token);
@@ -26,7 +27,7 @@ internal interface ICompanionDrawerSurface
 
 internal interface ICompanionWorkspaceSurface
 {
-    void Cover(Rect? overlay, bool dim, bool dragging);
+    void Cover(Rect? overlay, bool dim, bool dragging, bool hidden = false);
 }
 
 internal sealed partial class RemoteHostsViewModel
@@ -63,6 +64,7 @@ internal sealed partial class RemoteHostsViewModel
     private CompanionPresentation _downloads = new();
     private Opening? _opening;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen))] private bool _showingPresentation;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPresentationHeader))] private bool _privateView;
     [ObservableProperty] private string _presentationTitle = "";
     [ObservableProperty] private string _presentationStatus = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Presenting))] private Control? _presentationContent;
@@ -84,6 +86,7 @@ internal sealed partial class RemoteHostsViewModel
             || _selection is not { Connection: { } session, Packages: { BootstrapState: RuntimeBootstrapState.Ready } page } attempt) return;
         Notice = "";
         var opening = _opening = new(attempt, row, CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token));
+        PrivateView = requested?.ShowInHotbar != true;
         ShowingPresentation = true;
         PresentationTitle = row.Name;
         PresentationStatus = "Checking available views…";
@@ -127,6 +130,7 @@ internal sealed partial class RemoteHostsViewModel
             return;
         var token = opening.Stop.Token;
         opening.View = row.View;
+        PrivateView = !row.View.ShowInHotbar;
         if (WideConnected && row.View.ShowInHotbar &&
             MenuViews.FirstOrDefault(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View) is { } menu)
         {
@@ -137,7 +141,7 @@ internal sealed partial class RemoteHostsViewModel
         _follow = row.View.ShowInHotbar;
         UpdateCurrentView();
         PresentationViews = [];
-        PresentationTitle = row.Name;
+        PresentationTitle = PrivateView ? opening.Row.Name : row.Name;
         PresentationStatus = "Verifying package…";
         try
         {
@@ -195,6 +199,7 @@ internal sealed partial class RemoteHostsViewModel
         if (!IsLive(opening)) return;
         Status("Opening view…");
         var surface = opening.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
+        surface.SetLightTheme(LightTheme);
         if (opening.Pane is { } pane)
         {
             pane.Content = surface.Content;
@@ -240,6 +245,11 @@ internal sealed partial class RemoteHostsViewModel
             pane.Status = reason;
             pane.Failed = true;
             opening.Stop.Cancel();
+            if (CompactConnected)
+            {
+                await RetirePaneAsync(pane);
+                return;
+            }
             await ReleaseSurfaceAsync(opening);
             return;
         }
@@ -281,6 +291,7 @@ internal sealed partial class RemoteHostsViewModel
         _opening = null;
         UpdateCurrentView();
         ShowingPresentation = false;
+        PrivateView = false;
         PresentationTitle = PresentationStatus = "";
         PresentationViews = [];
         opening.Stop.Cancel();

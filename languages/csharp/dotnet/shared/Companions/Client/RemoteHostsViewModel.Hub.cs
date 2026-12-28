@@ -114,12 +114,6 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    partial void OnDestinationChanged(string value)
-    {
-        if (value != "profile" && SigningIn && Connected) CancelSignIn();
-        if (value != "stacks") StacksMarket?.ClearInputs();
-    }
-
     private void ClearSignIn()
     {
         var stop = _signIn;

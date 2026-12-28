@@ -6,7 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
   <title>Package view</title>
-  <style>html,body,#out{height:100%;margin:0;overflow:hidden;background:#19191c}</style>
+  <style>
+    html,body,#out{height:100%;margin:0;overflow:hidden}
+    html{background:#19191c;color-scheme:dark}
+    html.light{background:#ededec;color-scheme:light}
+  </style>
 </head>
 <body>
   <div id="out"></div>
@@ -21,7 +25,8 @@
       removeEventListener("message", start);
       const [port] = event.ports;
       const { rows, viewId, theme } = event.data;
-      let close, retired = false;
+      document.documentElement.classList.toggle("light", theme === "light");
+      let close, changeTheme, retired = false;
       const pending = new Map();
       const wait = (call, action, body = "") => new Promise(resolve => {
           if (retired) return resolve("failed:");
@@ -40,6 +45,17 @@
       };
       port.onmessage = async ({ data }) => {
           if (retired) return;
+          if (data === "theme:light" || data === "theme:dark") {
+              // Earlier generated views only accept the startup argument.
+              if (changeTheme) {
+                  const light = data === "theme:light";
+                  try {
+                      changeTheme(light);
+                      document.documentElement.classList.toggle("light", light);
+                  } catch { /* A theme change must not close a running view. */ }
+              }
+              return;
+          }
           if (data !== "close") {
               const { call, kind, body } = data;
               const resolve = pending.get(call);
@@ -130,6 +146,7 @@
           if (retired) return;
           const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
           close = exports.Sunder.Presentation.PresentationApp.Close;
+          changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
           if (!retired) await runtime.runMain();
       } catch { status("unavailable"); }
   }

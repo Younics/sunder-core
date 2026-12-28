@@ -74,11 +74,12 @@ export function place(surface, x, y, width, height) {
 
 // An iframe is above the canvas even when the corresponding control is
 // behind a modal. Cut out the exact overlay without resizing the document.
-export function cover(surface, x, y, width, height, dim, blocked) {
+export function cover(surface, x, y, width, height, dim, blocked, hidden) {
     if (surface.closed) return;
     surface.cover = {x, y, width, height};
     surface.frame.style.borderRadius = "16px";
-    drawer(surface, false, dim ? .86 : 0, blocked);
+    surface.frame.style.display = hidden ? "none" : "block";
+    drawer(surface, false, dim ? .86 : 0, blocked || hidden);
     clip(surface);
 }
 
@@ -146,8 +147,18 @@ export function drawer(surface, compact, progress, blocked) {
     if (blocked && document.activeElement === frame) frame.blur();
 }
 
+export function changeTheme(surface, light) {
+    if (surface.closed) return;
+    surface.theme = light ? "light" : "dark";
+    if (surface.ready && surface.theme !== surface.sentTheme) {
+        surface.port.postMessage("theme:" + surface.theme);
+        surface.sentTheme = surface.theme;
+    }
+}
+
 export async function show(surface, viewId, theme) {
     if (surface.closed || surface.port) throw new Error();
+    surface.theme = theme;
     const {frame, rows} = surface;
     const {port1, port2} = new MessageChannel();
     surface.port = port1;
@@ -160,6 +171,8 @@ export async function show(surface, viewId, theme) {
             if (surface.closed) return;
             if (data === "ready" && !surface.ready) {
                 surface.ready = true;
+                // A preference can change while the package is starting.
+                changeTheme(surface, surface.theme === "light");
                 resolve();
             } else if (!enqueue(surface, data)) close(surface);
         };
@@ -173,7 +186,8 @@ export async function show(surface, viewId, theme) {
             surface.sent = true;
             try {
                 // A sandboxed, opaque origin has no targetOrigin string.
-                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme, rows}, "*",
+                surface.sentTheme = surface.theme;
+                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows}, "*",
                     [port2, ...rows.map(([,bytes]) => bytes.buffer)]);
             } catch { fail(); }
             finally { rows.length = 0; }

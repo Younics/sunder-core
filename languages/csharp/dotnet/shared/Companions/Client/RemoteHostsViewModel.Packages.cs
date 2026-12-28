@@ -70,6 +70,11 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal void ShowViews()
     {
+        if (CompactConnected && OnSettings && !ShowingPresentation)
+        {
+            _follow = true;
+            MoveToCompact();
+        }
         ShowingPackages = false;
         Destination = "packages";
         WideDialog = false;

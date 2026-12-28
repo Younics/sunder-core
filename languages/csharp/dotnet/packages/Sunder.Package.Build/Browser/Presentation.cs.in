@@ -101,6 +101,14 @@ internal sealed partial class PresentationApp : Application
     private static partial void Report(string status);
 
     [JSExport]
+    internal static void SetLightTheme(bool light)
+    {
+        if (Lifetime.IsCancellationRequested || Current is not PresentationApp app || _light == light) return;
+        new SunderThemeResources(app).Apply(light ? SunderThemeDefinition.GraphiteLight : SunderThemeDefinition.GraphiteDark);
+        _light = light;
+    }
+
+    [JSExport]
     internal static async Task Close()
     {
         if (Lifetime.IsCancellationRequested) return;

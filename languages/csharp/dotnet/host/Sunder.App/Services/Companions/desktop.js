@@ -1,4 +1,4 @@
-import { create, add, place, show, reveal, close, next, reply, drawer, installDrawerEdge } from "./surface.js";
+import { create, add, place, show, reveal, close, next, reply, drawer, installDrawerEdge, changeTheme } from "./surface.js";
 
 const surface = create();
 const arrange = () => place(surface, 0, 0, innerWidth, innerHeight);
@@ -43,6 +43,11 @@ globalThis.companion = Object.freeze({
         return true;
     },
     get status() { return surface.closed ? -1 : status; },
+    changeTheme(light) {
+        if (surface.closed) return false;
+        changeTheme(surface, light);
+        return true;
+    },
     next() {
         if (dismiss) { dismiss = false; return "dismiss"; }
         if (gesture) {

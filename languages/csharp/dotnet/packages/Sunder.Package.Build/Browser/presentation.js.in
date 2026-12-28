@@ -5,7 +5,7 @@ async function start(event) {
     const [port] = event.ports;
     const { viewId, theme } = event.data;
     let closed = false;
-    let close;
+    let close, changeTheme;
     globalThis.sunderPresentationAvalonia = () =>
         new URL("./_content/Avalonia.Browser/avalonia.js", import.meta.url).href;
     // Standalone previews have no verified Host service channel. Satisfy
@@ -17,7 +17,13 @@ async function start(event) {
         if (!closed) port.postMessage({ status });
     };
     port.onmessage = async ({ data }) => {
-        if (closed || data !== "close") return;
+        if (closed) return;
+        if (data === "theme:light" || data === "theme:dark") {
+            try { changeTheme?.(data === "theme:light"); }
+            catch { /* Keep the preview open if the package rejects a theme. */ }
+            return;
+        }
+        if (data !== "close") return;
         closed = true;
         try { await close?.(); }
         catch { /* No package exception or diagnostic crosses the frame boundary. */ }
@@ -33,6 +39,7 @@ async function start(event) {
         if (closed) return;
         const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
         close = exports.Sunder.Presentation.PresentationApp.Close;
+        changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
         if (!closed) await runtime.runMain();
     } catch {
         globalThis.sunderPresentationStatus("unavailable");

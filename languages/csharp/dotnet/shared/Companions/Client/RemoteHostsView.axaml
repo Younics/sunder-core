@@ -241,7 +241,7 @@
       <Grid>
       <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHome}" />
     <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,Auto,*">
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="16,10" IsVisible="{Binding !CompactConnected}">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="16,10" IsVisible="{Binding ShowPresentationHeader}">
         <Button Classes="secondary-action compact-action" Content="‹ Back" Command="{Binding CloseViewCommand}" />
         <TextBlock Grid.Column="1" Classes="section-title" VerticalAlignment="Center" Text="{Binding PresentationTitle}"
                    TextTrimming="CharacterEllipsis" />

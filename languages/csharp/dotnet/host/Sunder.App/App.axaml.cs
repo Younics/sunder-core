@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Sunder.App.Composition;
 using Sunder.App.Services;
+using Sunder.App.Themes;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.Companions;
@@ -132,12 +133,17 @@ public partial class App : Application
         // No local gateway, development lease, package loader or process-policy
         // session is created on this startup path. A failed dial stays here.
         using var state = new ShellStateService();
-        new ThemeManager(this, state.Load()).Initialize();
+        var themes = new ThemeManager(this, state.Load());
+        themes.Initialize();
         // The normal native menu routes to local package and settings windows.
         NativeMenu.SetMenu(this, new NativeMenu());
         var profiles = new NativeCompanionProfiles(AppLocalState.RootPath);
         var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles),
-            () => new DesktopCompanionSurface(), new DesktopCompanionLayout(), new CompanionAccount(profiles, new CompanionHub()));
+            () => new DesktopCompanionSurface(), new DesktopCompanionLayout(), new CompanionAccount(profiles, new CompanionHub()))
+        {
+            DefaultLightTheme = themes.ActiveTheme.Id == SunderThemeDefinition.GraphiteLightId,
+            ApplyTheme = light => themes.ApplyTheme(light ? SunderThemeDefinition.GraphiteLightId : SunderThemeDefinition.GraphiteDarkId),
+        };
         _remoteHosts = hosts;
         ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)

@@ -15,6 +15,8 @@ internal sealed partial class RemoteHostsViewModel
         internal int Page => page;
         internal RuntimeShellView Key => new(item.Package.PackageId, item.View!.ViewId);
         public string PackageName => string.IsNullOrWhiteSpace(item.Package.DisplayName) ? item.Package.PackageId : item.Package.DisplayName;
+        private CompanionPackageIcon? _artwork;
+        public CompanionPackageIcon Artwork => _artwork ??= new(PackageName, item.Package.PackageId, item.Package.Version);
         public string Name => string.IsNullOrWhiteSpace(item.View?.DisplayName) ? item.View?.ViewId ?? PackageName : item.View.DisplayName;
         public string Glyph => Name.EnumerateRunes().First().ToString().ToUpperInvariant();
         public bool CanOpen => item.View is not null;
@@ -33,7 +35,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private IReadOnlyList<MenuRow> _menuViews = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPins))] private IReadOnlyList<MenuRow> _pins = [];
     [ObservableProperty] private IReadOnlyList<MenuRow> _stackPackages = [];
-    [ObservableProperty] private IReadOnlyList<MenuRow> _packageSettings = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilteredSettings), nameof(SearchableSettings))]
+    private IReadOnlyList<MenuRow> _packageSettings = [];
     [ObservableProperty] private string _menuNotice = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EditLabel))] private bool _editingPins;
     [ObservableProperty] private bool _drawerOpen;
@@ -59,6 +62,8 @@ internal sealed partial class RemoteHostsViewModel
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected)) OnPropertyChanged(nameof(ShowContent));
+        if (e.PropertyName == nameof(WideConnected)) OnPropertyChanged(nameof(ShowPresentationHeader));
+        if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(CanCloseHome));
     }
     public bool ShowStandard => !Connected;
     public bool PackagesSelected => OnPackages && _opening?.View?.ShowInHotbar != true;
@@ -70,13 +75,13 @@ internal sealed partial class RemoteHostsViewModel
         _pendingFollow = false;
         DrawerOpen = EditingPins = false;
         ClosePopup();
-        CoverPanes(null, false, false);
+        CoverPanes(null, false, false, force: true);
         UpdatePins();
         if (value)
         {
             _follow = !WideDialog && !ShowingPackages && !ShowingPresentation;
             MoveToCompact();
-            _ = ClearWorkspaceAsync();
+            _ = ClearWorkspaceAsync(OnSettings ? PrimaryPane()?.Pane : null);
             UpdateRails();
             WideDialog = false;
             FollowPrimary();
@@ -84,7 +89,7 @@ internal sealed partial class RemoteHostsViewModel
         else
         {
             _follow = false;
-            WideDialog = _opening?.View?.ShowInHotbar != true && (ShowingPackages || !OnPackages || PackagesMarket?.Active == false);
+            WideDialog = _opening?.View?.ShowInHotbar != true && (ShowingPresentation || ShowingPackages || !OnPackages || PackagesMarket?.Active == false);
             MoveToWide();
             SyncWorkspace();
         }
@@ -102,8 +107,10 @@ internal sealed partial class RemoteHostsViewModel
     {
         RefreshVisibility();
         if (_selection is not { Connection: { } connection } attempt) return;
+        var previous = LightTheme;
         try { _preferences = CompanionLayout.Parse(layout?.Read(connection.Host.Profile.DeviceId)); }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { _preferences = CompanionLayout.Empty; }
+        RefreshAppearance(previous);
         UpdateProfile();
         _follow = CompactConnected && OnPackages && !ShowingPackages;
         RefreshMenu(attempt);
@@ -119,7 +126,10 @@ internal sealed partial class RemoteHostsViewModel
         CoverPanes(null, false, false);
         WideDialog = false;
         Destination = "packages";
+        SettingsSearch = "";
+        var light = LightTheme;
         _preferences = CompanionLayout.Empty;
+        RefreshAppearance(light);
         UpdateProfile();
         SetMenu([]);
         MenuNotice = "";
@@ -216,7 +226,9 @@ internal sealed partial class RemoteHostsViewModel
         MenuViews = rows.Where(r => r.Item.View?.ShowInHotbar == true).ToArray();
         StackPackages = rows.Where(r => r.Item.StackContributor).DistinctBy(r => r.Item.Package.PackageId).ToArray();
         PackageSettings = rows.Where(r => r.Item.View is { ShowInHotbar: false } v
-            && v.ViewId == r.Item.Package.PackageId + ".settings").ToArray();
+                && v.ViewId == r.Item.Package.PackageId + ".settings")
+            .OrderBy(r => r.PackageName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Key.PackageId, StringComparer.Ordinal).ToArray();
         UpdatePins();
         UpdateCurrentView();
         UpdateRails();
@@ -286,8 +298,17 @@ internal sealed partial class RemoteHostsViewModel
         if (ticket != _selectionTicket || !_menu.Contains(row)) return;
         if (CompactConnected)
         {
-            Destination = "packages";
-            if (_follow) ShowingPackages = false;
+            if (_follow)
+            {
+                if (PrimaryPane() is { } primary && primary.Row.Package == row.Item.Package && primary.View == row.Item.View)
+                {
+                    ShowViews();
+                    return;
+                }
+                Destination = "packages";
+                ShowingPackages = false;
+            }
+            else if (!OnStacks && PackageSettings.Contains(row)) Destination = "settings";
         }
         await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
     }
@@ -319,6 +340,9 @@ internal sealed partial class RemoteHostsViewModel
         if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")) return;
         var ticket = ++_selectionTicket;
         DrawerOpen = _follow = _pendingFollow = false;
+        // While compact Settings covers the workspace, keep the same admitted
+        // primary document in its pane. A private editor can open above it.
+        if (CompactConnected && destination == "settings" && _opening?.Ready == true) MoveToWide();
         await CloseViewAsync();
         if (ticket != _selectionTicket) return;
         Notice = "";
@@ -328,5 +352,16 @@ internal sealed partial class RemoteHostsViewModel
         OnPropertyChanged(nameof(PackagesSelected));
         ShowingPackages = OnPackages;
         if (OnProfile) UpdateProfile();
+    }
+
+    partial void OnDestinationChanged(string value)
+    {
+        if (value != "profile" && SigningIn && Connected) CancelSignIn();
+        if (value != "stacks") StacksMarket?.ClearInputs();
+        if (value != "settings")
+        {
+            SettingsSearch = "";
+            if (CompactConnected && _panes.Count != 0) _ = ClearWorkspaceAsync();
+        }
     }
 }

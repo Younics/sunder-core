@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Styling;
 using Sunder.App.ViewModels;
 using Sunder.Runtime.Contracts;
 
@@ -18,6 +17,9 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     private bool _compact;
     private bool _started;
     private bool _covered;
+    private bool _light;
+    private bool? _sentLight;
+    private bool _updatingTheme;
     private Action? _dismiss;
     private Action<double, bool>? _drag;
 
@@ -51,12 +53,39 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     public Control Content => _browser.Control;
 
+    public void SetLightTheme(bool light)
+    {
+        _light = light;
+        if (_sentLight.HasValue && !_updatingTheme) _ = UpdateThemeAsync();
+    }
+
+    private async Task UpdateThemeAsync()
+    {
+        _updatingTheme = true;
+        try
+        {
+            // The native bridge is asynchronous. Coalesce clicks while a
+            // script is outstanding so an older theme cannot arrive last.
+            while (!_disposed && _sentLight != _light)
+            {
+                var light = _light;
+                await RequireAsync($"companion.changeTheme({(light ? "true" : "false")})", CancellationToken.None);
+                _sentLight = light;
+            }
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            // The view may already be retiring. Never reload a live editor.
+        }
+        finally { _updatingTheme = false; }
+    }
+
     // Native controls can sit above the window's compositor. Hide them
     // during overlays and pointer capture without unloading their documents.
-    public void Cover(Rect? overlay, bool dim, bool dragging)
+    public void Cover(Rect? overlay, bool dim, bool dragging, bool hidden)
     {
         if (_disposed) return;
-        _covered = overlay.HasValue || dim || dragging;
+        _covered = hidden || overlay.HasValue || dim || dragging;
         Content.IsVisible = !_covered;
     }
 
@@ -109,8 +138,10 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                 await RequireAsync($"companion.append({key},{data.Length},'{encoded}')", token);
             }
         }
-        var theme = Application.Current?.ActualThemeVariant == ThemeVariant.Light ? "light" : "dark";
-        await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{theme}')", token);
+        var light = _light;
+        await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{(light ? "light" : "dark")}')", token);
+        _sentLight = light;
+        if (_light != light) _ = UpdateThemeAsync();
         while (true)
         {
             switch (await _browser.EvaluateJsonAsync("companion.status").WaitAsync(token))

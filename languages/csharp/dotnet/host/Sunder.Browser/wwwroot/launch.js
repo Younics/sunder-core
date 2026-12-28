@@ -13,6 +13,10 @@ export async function start(origin, takeInvitation) {
     runtime.setModuleImports("launch", {
         takeInvitation,
         chooserActive,
+        setLightTheme(light) {
+            document.documentElement.classList.toggle("light", light);
+            document.querySelector('meta[name="theme-color"]').content = light ? "#ededec" : "#19191c";
+        },
         scan: () => scan(bytes => shell.ReadFrame(bytes)),
         stopScan,
         origin: () => origin,

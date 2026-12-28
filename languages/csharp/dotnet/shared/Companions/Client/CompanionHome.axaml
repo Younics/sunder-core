@@ -25,13 +25,17 @@
       <Setter Property="Margin" Value="6,0" />
       <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
     </Style>
+    <Style Selector="Button.compact.theme">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
   </UserControl.Styles>
   <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="16,18" Spacing="14" MaxWidth="840">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,0,0,6">
         <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
         <TextBlock Grid.Column="1" Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
-        <Button Grid.Column="2" Classes="compact square" Width="32" Height="32" IsVisible="{Binding WideConnected}"
+        <Button Grid.Column="2" Classes="compact square" Width="32" Height="32" IsVisible="{Binding CanCloseHome}"
                 AutomationProperties.Name="Close" Command="{Binding ShowViewsCommand}">
           <Path Classes="line" Width="14" Height="14" Data="M5 5L19 19M5 19L19 5" />
         </Button>
@@ -100,6 +104,44 @@
       </StackPanel>
       </StackPanel>
       <StackPanel Spacing="14" IsVisible="{Binding OnSettings}">
+        <TextBlock Classes="section-label" Text="APPEARANCE" />
+        <Border Classes="rows" Padding="14,12">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto" MinHeight="44">
+              <TextBlock Text="Graphite theme" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="compact gold" Padding="8,0" Content="Reset"
+                      AutomationProperties.Name="Reset appearance" IsVisible="{Binding CustomAppearance}"
+                      Command="{Binding ResetAppearanceCommand}" />
+            </Grid>
+            <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" CornerRadius="10" Padding="3">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button Classes="compact theme" Classes.active="{Binding !LightTheme}"
+                        AutomationProperties.Name="Graphite Dark" Command="{Binding ChooseThemeCommand}" CommandParameter="dark">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="line" Width="16" Height="16" Data="M21 13A9 9 0 1 1 11 3A7 7 0 0 0 21 13Z" />
+                    <TextBlock Text="Dark" />
+                    <Path Classes="line" Width="12" Height="10" Data="M4 12L10 18L21 5" IsVisible="{Binding !LightTheme}" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Classes="compact theme" Classes.active="{Binding LightTheme}"
+                        AutomationProperties.Name="Graphite Light" Command="{Binding ChooseThemeCommand}" CommandParameter="light">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="line" Width="17" Height="17"
+                          Data="M12 7A5 5 0 1 0 12 17A5 5 0 1 0 12 7M12 1V3M12 21V23M1 12H3M21 12H23M4 4L5.5 5.5M18.5 18.5L20 20M4 20L5.5 18.5M18.5 5.5L20 4" />
+                    <TextBlock Text="Light" />
+                    <Path Classes="line" Width="12" Height="10" Data="M4 12L10 18L21 5" IsVisible="{Binding LightTheme}" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </Border>
+            <CheckBox MinHeight="44" Content="Reduce drawer motion" IsEnabled="{Binding !SystemReduceMotion}"
+                      IsChecked="{Binding ReduceMotion, Mode=TwoWay}" />
+            <TextBlock Classes="secondary" IsVisible="{Binding SystemReduceMotion}" TextWrapping="Wrap"
+                       Text="Reduced motion is on in your device settings." />
+            <TextBlock Classes="secondary" TextWrapping="Wrap"
+                       Text="Appearance is saved on this device for this Host. Older views may need to be reopened." />
+          </StackPanel>
+        </Border>
         <Border Classes="rows" IsVisible="{Binding CompactConnected}">
           <StackPanel>
             <Button Classes="compact entry" Command="{Binding EditPinsCommand}">
@@ -118,15 +160,26 @@
         </Border>
         <TextBlock Classes="section-label" Text="PACKAGE SETTINGS" IsVisible="{Binding !!PackageSettings.Count}" />
         <TextBlock Text="No package settings available." TextWrapping="Wrap" IsVisible="{Binding !PackageSettings.Count}" />
-        <Border Classes="rows" IsVisible="{Binding !!PackageSettings.Count}">
-          <ItemsControl ItemsSource="{Binding PackageSettings}">
+        <StackPanel Spacing="10" IsVisible="{Binding SearchableSettings}">
+          <TextBox Text="{Binding SettingsSearch, Mode=TwoWay}" PlaceholderText="Find package settings" MaxLength="128"
+                   AutomationProperties.Name="Find package settings" />
+          <TextBlock Classes="secondary" Text="No matching packages." IsVisible="{Binding !FilteredSettings.Count}" />
+        </StackPanel>
+        <Border Classes="rows" IsVisible="{Binding !!FilteredSettings.Count}">
+          <ItemsControl ItemsSource="{Binding FilteredSettings}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
                 <Button Classes="compact entry" CommandParameter="{Binding}"
                         Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="{Binding PackageName}" TextWrapping="Wrap" />
-                    <Path Grid.Column="1" Classes="line arrow" />
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <Grid Width="32" Height="32">
+                      <Border Classes="glyph" IsVisible="{Binding Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Artwork.Image}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{Binding PackageName}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Path Grid.Column="2" Classes="line arrow" />
                   </Grid>
                 </Button>
               </DataTemplate>

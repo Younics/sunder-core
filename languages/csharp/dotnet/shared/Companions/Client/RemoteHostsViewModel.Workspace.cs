@@ -49,16 +49,16 @@ internal sealed partial class RemoteHostsViewModel
 
     private Rect? _cover;
     private bool _dim, _dragging;
-    internal void CoverPanes(Rect? rect, bool dim, bool dragging)
+    internal void CoverPanes(Rect? rect, bool dim, bool dragging, bool force = false)
     {
-        if (_cover == rect && _dim == dim && _dragging == dragging) return;
+        if (!force && _cover == rect && _dim == dim && _dragging == dragging) return;
         (_cover, _dim, _dragging) = (rect, dim, dragging);
         foreach (var opening in _panes.Values) ApplyCover(opening);
     }
 
     private void ApplyCover(Opening opening)
     {
-        if (opening.Surface is ICompanionWorkspaceSurface surface) surface.Cover(_cover, _dim, _dragging);
+        if (opening.Surface is ICompanionWorkspaceSurface surface) surface.Cover(_cover, _dim, _dragging, CompactConnected);
     }
 
     [RelayCommand]
@@ -225,11 +225,13 @@ internal sealed partial class RemoteHostsViewModel
 
     // Only a fully admitted document can move between presenters. Its service
     // session and policy watcher continue to belong to the same opening.
+    private Opening? PrimaryPane() => _selection?.Current is { } current
+        ? _panes.Values.FirstOrDefault(o => o.Ready && IsLive(o) && IsFocused(o, current.Navigation))
+        : null;
+
     private void MoveToCompact()
     {
-        if (!_follow || _opening is not null || _selection?.Current is not { } current) return;
-        var match = _panes.Values.FirstOrDefault(o => o.Ready && IsLive(o) && IsFocused(o, current.Navigation));
-        if (match is null) return;
+        if (!_follow || _opening is not null || PrimaryPane() is not { } match) return;
         DetachPane(match.Pane!);
         match.Pane = null;
         _opening = match;
@@ -269,6 +271,7 @@ internal sealed partial class RemoteHostsViewModel
         pane.Selected = row;
         pane.Content = opening.Surface!.Content;
         ApplyCover(opening);
+        if (CompactConnected) OnPropertyChanged(nameof(CanCloseHome));
     }
 
     // The shared snapshot is only a selection. Every visible pane must also
@@ -338,9 +341,9 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    private Task ClearWorkspaceAsync()
+    private Task ClearWorkspaceAsync(WorkspacePane? keep = null)
     {
-        var closing = Task.WhenAll(_regions.Select(RetirePaneAsync));
+        var closing = Task.WhenAll(_regions.Where(p => p != keep).Select(RetirePaneAsync));
         OnPropertyChanged(nameof(HasBottom));
         OnPropertyChanged(nameof(SplitBottom));
         return closing;
@@ -353,6 +356,7 @@ internal sealed partial class RemoteHostsViewModel
         pane.Selected = null;
         pane.Failed = false;
         pane.Status = "";
+        if (CompactConnected) OnPropertyChanged(nameof(CanCloseHome));
     }
 
     private async Task RetirePaneAsync(WorkspacePane pane)

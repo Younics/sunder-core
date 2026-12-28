@@ -35,6 +35,7 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     private Request? _current;
     private bool _refreshPending;
     private RemoteHostsViewModel.PackagePage? _visible;
+    private IReadOnlyList<RemoteHostsViewModel.MenuRow>? _settings;
     private CancellationTokenSource? _loadingIcons;
     private CompanionPackageIcon[] _icons = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Active), nameof(Installed), nameof(Marketplace))]
@@ -79,24 +80,28 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
 
     // Only the displayed list needs artwork. Load one at a time so changing
     // pages or opening a package never queues behind a page of thumbnails.
-    internal void ShowIcons(RemoteHostsViewModel.PackagePage? visible)
+    internal void ShowIcons(RemoteHostsViewModel.PackagePage? visible,
+        IReadOnlyList<RemoteHostsViewModel.MenuRow>? settings = null)
     {
         _visible = visible;
+        _settings = settings;
         // Losing a surface can briefly reveal the package list before the
         // navigation observer processes the same channel closure.
-        CompanionPackageIcon[] next = visible is null || lifetime.IsCancellationRequested || session.ConnectionClosed.IsCancellationRequested ? []
+        CompanionPackageIcon[] next = lifetime.IsCancellationRequested || session.ConnectionClosed.IsCancellationRequested ? []
+            : settings is not null ? settings.Take(64).Select(row => row.Artwork).ToArray()
+            : visible is null ? []
             : Active ? visible.Rows.Select(row => row.Artwork).ToArray()
             : Rows.Select(row => row.Artwork).OfType<CompanionPackageIcon>().ToArray();
         if (_icons.SequenceEqual(next)) return;
         _loadingIcons?.Cancel();
-        foreach (var icon in _icons) icon.Clear();
+        foreach (var icon in _icons.Except(next)) icon.Clear();
         _icons = next;
         if (next.Length != 0)
             _ = LoadIconsAsync(next, _loadingIcons = CancellationTokenSource.CreateLinkedTokenSource(lifetime, session.ConnectionClosed));
     }
 
-    partial void OnRowsChanged(IReadOnlyList<Row> value) => ShowIcons(_visible);
-    partial void OnTabChanged(string value) => ShowIcons(_visible);
+    partial void OnRowsChanged(IReadOnlyList<Row> value) => ShowIcons(_visible, _settings);
+    partial void OnTabChanged(string value) => ShowIcons(_visible, _settings);
 
     private async Task LoadIconsAsync(CompanionPackageIcon[] icons, CancellationTokenSource stop)
     {
@@ -105,6 +110,7 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
             foreach (var icon in icons)
             {
                 if (stop.IsCancellationRequested) return;
+                if (icon.Image is not null) continue;
                 try { await icon.LoadAsync(session, instance, stop.Token); }
                 catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
                 {

@@ -22,8 +22,11 @@ public sealed partial class BrowserApp : Application
     [JSExport]
     internal static void ReduceMotion(bool reduced)
     {
-        if (_view is not null) _view.ReduceMotion = reduced;
+        if (_hosts is not null) _hosts.SystemReduceMotion = reduced;
     }
+
+    [JSImport("setLightTheme", "launch")]
+    private static partial void SetLightTheme(bool light);
 
     private static Task Main()
     {
@@ -95,6 +98,11 @@ public sealed partial class BrowserApp : Application
             LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
             Authenticate = SignInAsync,
             ScanInvitation = ScanInvitationAsync,
+            ApplyTheme = light =>
+            {
+                new SunderThemeResources(this).Apply(light ? SunderThemeDefinition.GraphiteLight : SunderThemeDefinition.GraphiteDark);
+                SetLightTheme(light);
+            },
         };
         _hosts = hosts;
         var shell = new BrowserShell { DataContext = hosts };

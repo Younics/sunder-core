@@ -252,6 +252,27 @@ pairing has changed or the switch expires, choose the Host again. Browser
 lists only paired Hosts. **Label as this device** adds a local label to an
 existing pairing and grants no access to local services.
 
+### Settings on this device
+
+Open **Settings** from the toolbar or the compact menu. Choose **Dark** or
+**Light** for the Graphite theme. **Reduce drawer motion** skips the slide
+when the menu opens or closes. Browser also respects your device’s reduced
+motion setting. **Reset** restores the chooser’s theme and motion defaults
+and keeps your profile, pins and pane sizes.
+
+These choices stay on this device for this pairing. Disconnecting restores
+the chooser’s appearance. Reconnecting restores your choices, and forgetting
+the Host removes them. If storage is unavailable, changes last for the
+current session. Changing themes keeps open views running. Views built with
+older tooling pick up the new theme the next time they open.
+
+Under **Package settings**, select a package to open its settings on this
+device. With more than six packages, search by name or package ID. **Back**
+returns to the list. Close Settings to return to the workspace. On a phone,
+Sunder keeps the primary view open behind Settings while it remains selected
+and available. Opening a settings panel leaves the Host’s shared selection
+alone. Changes you save inside it can affect the package on every device.
+
 ## Manage packages
 
 **Packages** shows enabled packages, the installed catalog and the Host's

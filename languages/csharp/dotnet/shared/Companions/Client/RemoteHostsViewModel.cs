@@ -423,6 +423,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         AddView("Lower right", nav.RightBottom);
         Views = rows;
         if (WideConnected) SyncWorkspace();
+        else if (_panes.Count != 0 && PrimaryPane() is null) _ = ClearWorkspaceAsync();
         var nextPrimary = rows.FirstOrDefault(row => row.Primary);
         if (CompactConnected && (previousPrimary?.Name != nextPrimary?.Name || previousPrimary?.Package != nextPrimary?.Package))
             FollowPrimary();

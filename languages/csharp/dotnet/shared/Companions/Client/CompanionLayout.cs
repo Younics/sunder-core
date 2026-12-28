@@ -16,7 +16,8 @@ internal interface ICompanionLayout
 internal sealed record CompanionPlacement(RuntimeShellView Key, string Region);
 internal sealed record CompanionDimensions(double? Left = null, double? Right = null, double Height = .28, double Lower = .5);
 internal sealed record CompanionLayout(string Name, RuntimeShellView[]? Pins, byte[]? Photo = null,
-    CompanionPlacement[]? Positions = null, CompanionDimensions? Dimensions = null, bool ThisDevice = false)
+    CompanionPlacement[]? Positions = null, CompanionDimensions? Dimensions = null, bool ThisDevice = false,
+    bool? LightTheme = null, bool ReduceMotion = false)
 {
     internal const int MaxPins = 64;
     internal static CompanionLayout Empty { get; } = new("", null);
