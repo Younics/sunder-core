@@ -13,6 +13,12 @@ public static class RegistryApiRoutes
     public const string CliAuthAuthorize = CliAuth + "/authorize";
     public const string CliAuthToken = CliAuth + "/token";
     public const string CurrentUser = Root + "/me";
+    public const string CurrentUserRemoteStatus = CurrentUser + "/remote/status";
+    public const string CurrentUserRemoteAuthorize = CurrentUser + "/remote/authorize";
+    public const string CurrentUserRemoteRevoke = CurrentUser + "/remote/revoke";
+    public const string RemoteLink = Root + "/remote/link";
+    public const string RemoteConnect = Root + "/remote/connect";
+    public const string RemoteCheck = Root + "/remote/check";
     public const string CurrentUserProfile = CurrentUser + "/profile";
     public const string CurrentUserPackages = CurrentUser + "/packages";
     public const string CurrentUserStacks = CurrentUser + "/stacks";
