@@ -181,20 +181,34 @@ public sealed partial class ImplementationFirstRpcBuildTests
         };
         foreach (var cancel in new[] { true, false })
         {
-            var operation = Prepared(); var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            operation.BeforeInputLeaseAcquisition = () => entered.SetResult();
-            Task<bool> attempt;
-            using (GeneratedOutputLock.Acquire([evidencePath]))
+            var operation = Prepared();
+            using var holder = GeneratedOutputLock.Acquire([evidencePath]);
+            using var contender = OutputLockContenderBarrier<bool>.Start(attempting =>
             {
-                attempt = System.Threading.Tasks.Task.Run(operation.Execute);
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                if (cancel)
+                operation.WaitingForInputLease = path =>
                 {
-                    operation.Cancel(); Assert.False(await attempt.WaitAsync(TimeSpan.FromSeconds(10)));
+                    if (path == evidencePath + GeneratedOutputLock.LockSuffix) attempting();
+                };
+                return operation.Execute();
+            }, () => $"Waiting for native evidence: {evidencePath}; cancel={cancel}");
+            try
+            {
+                await contender.WaitForAttemptAsync(TimeSpan.FromSeconds(30));
+                if (cancel) operation.Cancel();
+                else
+                {
+                    await File.AppendAllTextAsync(sourcePath, "\n// source changed while the native-input lease was held\n");
+                    holder.Dispose();
                 }
-                else await File.AppendAllTextAsync(sourcePath, "\n// source changed while the native-input lease was held\n");
+                Assert.False(await contender.Completion.WaitAsync(TimeSpan.FromSeconds(30)));
             }
-            Assert.False(await attempt.WaitAsync(TimeSpan.FromSeconds(10)));
+            finally
+            {
+                // A timeout must not leave the packer releasing locks while
+                // the temporary checkout is being deleted.
+                operation.Cancel();
+                await contender.Completion;
+            }
             Assert.Equal(prior, await File.ReadAllBytesAsync(archive));
             await File.WriteAllBytesAsync(sourcePath, sourceBytes);
         }

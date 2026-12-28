@@ -50,7 +50,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
     public ITaskItem[] ValidatedInputs { get; set; } = [];
     [Output] public ITaskItem[] Result { get; private set; } = [];
     internal System.Action? BeforeArchivePublication { get; set; }
-    internal System.Action? BeforeInputLeaseAcquisition { get; set; }
+    internal System.Action<string>? WaitingForInputLease { get; set; }
     public void Cancel() => _cancellation.Cancel();
 
     public override bool Execute()
