@@ -12,6 +12,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     private readonly AppWebContentServer _shell;
     private readonly IAppWebView _browser;
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _disposed;
     private bool _blocked;
     private bool _compact;
@@ -147,6 +148,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         }
         var light = _light;
         await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{(light ? "light" : "dark")}')", token);
+        _opened.TrySetResult();
         _sentLight = light;
         if (_light != light) _ = UpdateThemeAsync();
         while (true)
@@ -164,7 +166,8 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     public async Task<string> NextAsync(CancellationToken token)
     {
-        await _loaded.Task.WaitAsync(token);
+        // No package can make a request during the script/file transfer.
+        await _opened.Task.WaitAsync(token);
         var address = JsonSerializer.Serialize(_shell.SnapshotEntry.AbsoluteUri);
         while (true)
         {
@@ -185,7 +188,9 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                     _drag?.Invoke(dx, value[0] == 'r');
                 continue;
             }
-            await Task.Delay(_prepared && _covered ? 250 : 50, token);
+            // During startup one reply often triggers the next request.
+            // Back off once the document is ready, especially while parked.
+            await Task.Delay(!_prepared ? 10 : _covered ? 250 : 50, token);
         }
     }
 

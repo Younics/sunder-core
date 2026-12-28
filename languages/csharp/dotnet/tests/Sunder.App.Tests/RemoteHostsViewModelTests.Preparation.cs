@@ -273,7 +273,41 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
-    public Task SelectingTheNextPreparedViewSkipsABlockedBackgroundStartup()
+    public Task OneSlowBackgroundViewDoesNotDelayTheRemainingViewsOrSettings()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var all = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                all.Add(new() { Startup = all.Count switch { 5 => slow, 6 => second, _ => null } });
+                if (all.Count == 10) last.TrySetResult();
+                return all[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(7, all.Count);
+            second.SetResult();
+            await last.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(model.Preparation.IsCompleted);
+            Assert.Equal(Settings, all[^1].View);
+            Assert.All(all.Skip(5), surface => Assert.True(surface.Covered && !surface.Revealed));
+            await model.NavigateAsync("settings");
+            await model.SelectViewAsync(Assert.Single(model.PackageSettings)).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            slow.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            Assert.Equal(10, all.Count);
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
+    public Task SelectingTheNextPreparedViewSkipsBothBlockedBackgroundStartups()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -282,7 +316,7 @@ public sealed partial class RemoteHostsViewModelTests
             var all = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count == 8 ? pending : null });
+                all.Add(new() { Startup = all.Count is 7 or 8 ? pending : null });
                 return all[^1];
             });
             await model.RefreshAsync();
@@ -297,7 +331,7 @@ public sealed partial class RemoteHostsViewModelTests
             pending.SetResult();
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(10, all.Count);
-            Assert.True(all[^2].Covered && !all[^2].Revealed);
+            Assert.All(all.Skip(7).Take(2), view => Assert.True(view.Covered && !view.Revealed));
             Assert.Same(all[^1].Content, model.PresentationContent);
             Assert.Empty(session.Updates);
         });
@@ -434,14 +468,14 @@ public sealed partial class RemoteHostsViewModelTests
             session.Range = request => { chunks++; return Range(request); };
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count == 5 ? pending : null });
+                all.Add(new() { Startup = all.Count is 5 or 6 ? pending : null });
                 return all[^1];
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             var previous = all.ToArray();
             var generation = model.Preparation;
-            Assert.Equal(6, previous.Length);
+            Assert.Equal(7, previous.Length);
             Assert.False(generation.IsCompleted);
             var package = new RuntimeCompanionPackage("new", "New", "2.0.0", new('e', 64),
                 PackageReadinessState.Ready, true, true);
@@ -454,9 +488,9 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.All(previous, p => Assert.Equal(1, p.Disposals));
             pending.SetResult();
             await Task.WhenAll(generation, model.Preparation).WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.False(previous[^1].Revealed);
-            Assert.Equal(views, all.Skip(6).Select(p => p.View));
-            Assert.All(all.Skip(6), p => Assert.True(p.Covered && !p.Revealed));
+            Assert.All(previous.Skip(5), p => Assert.False(p.Revealed));
+            Assert.Equal(views, all.Skip(previous.Length).Select(p => p.View));
+            Assert.All(all.Skip(previous.Length), p => Assert.True(p.Covered && !p.Revealed));
             Assert.Null(model.Middle.Content);
             Assert.Equal(2, chunks);
             await model.NavigateAsync("settings");

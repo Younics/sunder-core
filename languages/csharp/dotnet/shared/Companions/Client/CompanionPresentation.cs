@@ -150,8 +150,24 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         }
     }
 
-    private static bool Verified(RuntimeBrowserFile file, Download item)
-        => Convert.ToHexStringLower(SHA256.HashData(item.Data)) == file.Sha256;
+    private static ValueTask<bool> VerifiedAsync(RuntimeBrowserFile file, Download item, CancellationToken token)
+    {
+#if BROWSER
+        // A projection can include tens of MiB of shared assemblies. Avoid
+        // blocking the shell dispatcher on a synchronous WASM hash per view.
+        if (file.Size >= 64 * 1024) return VerifyLargeFileAsync(file, item.Data, token);
+#endif
+        return ValueTask.FromResult(Convert.ToHexStringLower(SHA256.HashData(item.Data)) == file.Sha256);
+    }
+
+#if BROWSER
+    private static async ValueTask<bool> VerifyLargeFileAsync(RuntimeBrowserFile file, byte[] bytes, CancellationToken token)
+    {
+        var digest = await Browser.BrowserProfiles.HashAssetAsync(bytes);
+        token.ThrowIfCancellationRequested();
+        return file.Sha256 == digest;
+    }
+#endif
 
     private async Task TryReuseModuleAsync(IRemoteSession session, RuntimeBrowserPage first,
         RuntimeBrowserFile file, Download item, Action<int> report, Func<bool> shouldYield, CancellationToken token)
@@ -168,7 +184,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         await ReadRangesAsync(session, first, file, item, header, report, shouldYield, token);
         if (item.Offset < header) return;
         candidate.Data.AsSpan(header).CopyTo(item.Data.AsSpan(header));
-        if (Verified(file, item)) item.Offset = file.Size;
+        if (await VerifiedAsync(file, item, token)) item.Offset = file.Size;
     }
 
     private async Task<byte[]?> ReadFileAsync(IRemoteSession session, RuntimeBrowserPage first, Source source,
@@ -179,7 +195,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         var resumed = item.Offset > 0 && item.Offset < file.Size;
         if (item.Offset == file.Size)
         {
-            if (Verified(file, item)) return item.Data;
+            if (await VerifiedAsync(file, item, token)) return item.Data;
             if (file.Size == 0) throw Invalid();
             // A damaged complete entry gets one clean transfer.
             item.Offset = 0;
@@ -190,7 +206,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         {
             await ReadRangesAsync(session, first, file, item, file.Size, report, shouldYield, token);
             if (item.Offset < file.Size) return null;
-            if (Verified(file, item)) break;
+            if (await VerifiedAsync(file, item, token)) break;
             item.Offset = 0;
             // A resumed prefix can also be damaged. Retry only that case.
             if (!resumed) throw Invalid();

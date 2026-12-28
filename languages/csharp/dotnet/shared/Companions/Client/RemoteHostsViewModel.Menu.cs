@@ -351,7 +351,6 @@ internal sealed partial class RemoteHostsViewModel
                 return;
             }
             Destination = "packages";
-            ShowingPackages = false;
         }
         await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
     }

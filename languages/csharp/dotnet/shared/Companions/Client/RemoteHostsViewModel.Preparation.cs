@@ -48,22 +48,25 @@ internal sealed partial class RemoteHostsViewModel
     private async Task PrepareMenuAsync(Selection attempt, IRemoteSession session,
         RuntimeCompanionPackagePage catalog, IReadOnlyList<MenuRow> rows)
     {
-        // The selected panes start first. Fetch the next inventory and files
-        // while a background view starts, but start only one background UI
-        // at a time. A click can promote either one immediately.
+        // The selected panes start first. Allow a second UI to start while
+        // the first awaits services. Fetch at most one more projection ahead;
+        // a click can promote it without waiting for either UI to finish.
+        const int parallelStarts = 2;
+        var starting = new List<Task>(parallelStarts);
         var ordered = rows.Where(row => row.CanOpen)
             .OrderByDescending(row => row.Pinned).ThenByDescending(row => row.Item.View!.ShowInHotbar);
-        Task previous = Task.CompletedTask;
         foreach (var row in ordered)
         {
             if (_selection != attempt || _menu != rows || session.ConnectionClosed.IsCancellationRequested) return;
             if (_documents.ContainsKey(row.Key)) continue;
             if (_documents.Count >= MaxDocuments) break;
-            var document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, previous);
-            await previous;
-            previous = document.Startup;
+            starting.RemoveAll(task => task.IsCompleted);
+            var available = starting.Count < parallelStarts ? null : Task.WhenAny(starting);
+            var document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
+            if (available is not null) await available;
+            starting.Add(document.Startup);
         }
-        await previous;
+        await Task.WhenAll(starting);
     }
 
     private Document StartDocument(Selection attempt, IRemoteSession session, RuntimeCompanionPackagePage catalog,

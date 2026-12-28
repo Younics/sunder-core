@@ -145,6 +145,9 @@ internal sealed partial class RemoteHostsViewModel
             return;
         }
         _follow = row.View.ShowInHotbar;
+        // A compact package picker can go directly to its only view. Once a
+        // workspace view owns the screen, rotation must not reopen Packages.
+        if (CompactConnected && _follow) ShowingPackages = false;
         UpdateCurrentView();
         if (OnSettings) RevealSettingsParent();
         PresentationViews = [];

@@ -11,6 +11,9 @@ namespace Sunder.Browser;
 // The Host can accept an enrollment only after we reopen and check that commit.
 internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetStore
 {
+    [JSImport("hashAsset", "profiles")]
+    internal static partial Task<string> HashAssetAsync(byte[] bytes);
+
     [JSImport("readAsset", "profiles")]
     private static partial Task<JSObject> ReadAsset(string metadata, string digest, int size);
 

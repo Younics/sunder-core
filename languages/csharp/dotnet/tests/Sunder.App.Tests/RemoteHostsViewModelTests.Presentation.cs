@@ -187,6 +187,36 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task OpeningAWorkspaceViewFromCompactPackagesKeepsItVisibleWhenRotating()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new());
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            await model.Preparation;
+            var primary = Assert.Single(surfaces, surface => surface.Revealed);
+            await model.NavigateAsync("packages");
+            Assert.True(model.ShowHome && model.ShowingPackages);
+            await model.InspectPackageAsync(model.Catalog!.Rows[1]);
+            Assert.Same(primary.Content, model.PresentationContent);
+            model.Compact = false;
+            Assert.Same(primary.Content, model.Middle.Content);
+            Assert.False(model.ModalOpen);
+            model.Compact = true;
+            Assert.Same(primary.Content, model.PresentationContent);
+            Assert.False(model.ShowPresentationHeader || primary.Covered);
+            Assert.Equal(10, surfaces.Count);
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
     public Task OnlyTheCurrentAuthorizedViewCanBeRevealedAndSettingsRemainPrivate()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {

@@ -180,6 +180,11 @@ export async function open(metadata) {
 
 export function clear(result) { result.seed.fill(0); }
 
+export async function hashAsset(bytes) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 // Only immutable UI files belong here. Look up the exact enrollment in the
 // same transaction so a late download cannot recreate a forgotten library.
 const library = id => IDBKeyRange.bound([id], [id, []]);
