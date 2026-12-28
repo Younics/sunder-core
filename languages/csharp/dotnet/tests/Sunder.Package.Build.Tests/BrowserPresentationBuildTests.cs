@@ -17,7 +17,8 @@ public sealed class BrowserPresentationBuildTests
         {
             Role = "app", Kind = "avalonia", Rid = "linux-x64", SdkVersion = "1.3.0",
             AvaloniaVersion = "12.2.2", TargetFramework = "net11.0",
-            RequiredHostCapabilities = ["app-bridge.v1", "rpc.v1", "rpc.call-ownership.v1", "native-browser.v1"],
+            RequiredHostCapabilities = ["app-bridge.v1", "rpc.v1", "rpc.call-ownership.v1", "native-browser.v1",
+                "settings-views.v1", "settings.v1", "settings.schema.v1", "storage.v1"],
         };
         SunderPackageRoleView home = new("Home", "Model", false, "example.ui.home", "Home",
             "Assets/home.svg", (int)PackageViewPlacement.RightBottom);
@@ -28,7 +29,10 @@ public sealed class BrowserPresentationBuildTests
         Assert.Null(target.AvaloniaVersion);
         Assert.Null(target.TargetFramework);
         Assert.Null(target.ExecutionRuntime);
-        Assert.Equal(["browser-bridge.v1", "core.v1", "rpc.call-ownership.v1", "rpc.v1", "views.v1"], target.RequiredHostCapabilities!);
+        Assert.Equal(["browser-bridge.v1", "core.v1", "rpc.call-ownership.v1", "rpc.v1", "settings.v1", "views.v1"],
+            target.RequiredHostCapabilities!);
+        Assert.DoesNotContain("settings.v1", AggregateSunderPackageTask.BrowserManifest("example.ui", app, [home])
+            .RequiredHostCapabilities!);
         Assert.Collection(target.Views!,
             view =>
             {

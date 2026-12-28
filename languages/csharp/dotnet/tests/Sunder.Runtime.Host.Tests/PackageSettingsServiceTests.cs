@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Infrastructure.Storage;
 using Sunder.Runtime.Host.Services;
@@ -10,6 +12,96 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed class PackageSettingsServiceTests
 {
+    [Fact]
+    public async Task CompanionSettings_OnlyTheDeclaredSettingsViewCanUseItsOwnNonSecretFields()
+    {
+        await using var fixture = new RuntimeRpcBrokerFixture.RpcFixture();
+        var root = CreateTempDirectory();
+        var settings = new PackageSettings(new JsonPackageKeyValueStore(Path.Combine(root, "settings.json")))
+        {
+            Schema = CreateCanonicalSchema(),
+        };
+        const string id = "caller.package";
+        const string view = id + ".settings";
+        var identity = new string('b', 64);
+        var active = await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler(), transform: package =>
+            package.Descriptor.PackageId != id ? package : package with
+            {
+                Settings = settings, CanonicalSettingsSchema = CreateCanonicalSchema(),
+                Source = package.Source with { ContentIdentity = identity },
+            });
+        var caller = active.Session.LoadedPackageMap[id];
+        var browser = new SunderPackageTargetManifest
+        {
+            Role = "app", Rid = "browser-wasm", Kind = "browser",
+            RequiredHostCapabilities = ["browser-bridge.v1", "settings.v1"],
+            Views = [new() { ViewId = view, ShowInHotbar = false }, new() { ViewId = id + ".main", ShowInHotbar = true }],
+        };
+        var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+        var source = caller.Source with
+        {
+            Manifest = new()
+            {
+                Targets = [browser, new()
+                {
+                    Role = "app", Rid = rid, Kind = "avalonia",
+                    RequiredHostCapabilities = ["app-bridge.v1", "settings.v1", "settings-views.v1"],
+                }],
+            },
+            AcquiredTargets = [new("app", rid)],
+        };
+        Assert.True(CompanionPackageSettings.CanOpen(source, browser, view));
+        Assert.False(CompanionPackageSettings.CanOpen(source, browser, id + ".main"));
+        Assert.False(CompanionPackageSettings.CanOpen(source with { AcquiredTargets = [] }, browser, view));
+        Assert.False(CompanionPackageSettings.CanOpen(source with { AcquiredTargets = null }, browser, view));
+        Assert.False(CompanionPackageSettings.CanOpen(source, new() { Views = browser.Views }, view));
+        Assert.False(CompanionPackageSettings.CanOpen(source, new()
+        {
+            RequiredHostCapabilities = browser.RequiredHostCapabilities,
+            Views = [new() { ViewId = view, ShowInHotbar = true }],
+        }, view));
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), fixture.Owner.Generation, id, caller.Descriptor.Version, identity);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var surface = new CompanionServiceSurface(Guid.NewGuid(), key, null, fixture.Broker, stop.Token,
+            new(fixture.Owner.State, key));
+        var number = 0;
+        async Task<string?> Call(string operation, object? arguments, bool denied = false, string? scope = null)
+        {
+            surface.Accept(new(surface.Id, "submit", ++number, JsonSerializer.SerializeToUtf8Bytes(new { operation, scope, arguments })));
+            var result = await surface.TakeAsync(stop.Token);
+            Assert.Equal((number, denied ? "failed" : "value"), (result.Call, result.Kind));
+            if (denied) Assert.True(result.Data.IsEmpty);
+            return result.Data.IsEmpty ? null : JsonElement.Parse(result.Data.Span).GetRawText();
+        }
+
+        try
+        {
+            var endpoint = new { key = "endpoint" };
+            Assert.Equal("null", await Call("settings.stored", endpoint));
+            Assert.Equal("\"https://default.test\"", await Call("settings.get", endpoint));
+            await Call("settings.set", new { key = "endpoint", value = "updated" });
+            Assert.Equal("updated", await settings.GetStoredValueAsync("endpoint"));
+            await settings.SetValueAsync("endpoint", "native");
+            Assert.Equal("\"native\"", await Call("settings.stored", endpoint));
+            await Call("settings.set", new { key = "model", value = "invalid" }, true);
+            await Call("settings.get", new { key = "operational" }, true);
+            await Call("settings.delete", new { key = "endpoint", packageId = "other" }, true);
+            await Call("settings.delete", endpoint, true, "other");
+            await Call("rpc.profile", null, true);
+            await Call("state.get", endpoint, true);
+            await Call("settings.get", new { key = "apiKey" }, true);
+            await Call("settings.set", new { key = "apiKey", value = "unexpected" }, true);
+            await Call("settings.delete", new { key = "apiKey" }, true);
+            Assert.Equal("native", await settings.GetStoredValueAsync("endpoint"));
+            await Call("settings.delete", endpoint);
+            Assert.Null(await settings.GetStoredValueAsync("endpoint"));
+            await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler());
+            await Call("settings.set", new { key = "endpoint", value = "late" }, true);
+            Assert.Null(await settings.GetStoredValueAsync("endpoint"));
+        }
+        finally { surface.Retire(); }
+    }
+
     [Fact]
     public async Task GetValuesAsync_ReturnsOnlyStoredSchemaSettingsAndSecretPresence()
     {

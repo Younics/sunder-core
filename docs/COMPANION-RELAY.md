@@ -138,12 +138,21 @@ the package archive or a Registry token.
 
 ## Package services
 
-The first service request opens a caller for the selected view. The Host
+The first service request opens a channel for the selected view. The Host
 checks the authenticated connection, installation, generation, projection,
-view declaration and `rpc.v1` capability. The installed package's App
-contract uses and grants determine what that caller can discover, invoke
-and subscribe to. The frame receives no enrollment keys, local paths or
+view declaration and capabilities. For `rpc.v1`, the installed package's
+App contract uses and grants determine what that caller can discover,
+invoke and subscribe to. The frame receives no enrollment keys, local paths or
 management credentials. Standalone previews have no service connection.
+
+The package's `<package-id>.settings` view can read effective and stored
+values, set a value or delete a stored value through `IPackageSettings`.
+Both the acquired Avalonia App with a settings view and the Browser target
+must declare `settings.v1`. The Host selects the package, checks the current
+generation and enforces its schema. Secret fields, arbitrary state and other
+packages' settings are inaccessible. Keep credentials and validation that
+requires privileged access in the Worker. A settings-only channel has no
+RPC caller.
 
 `companion-services.v1` carries up to 32 calls per view, with a 1 MiB limit
 per message and 20 KiB fragments. The next item in a stream waits until

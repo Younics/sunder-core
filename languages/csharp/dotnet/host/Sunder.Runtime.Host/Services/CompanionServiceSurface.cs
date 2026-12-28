@@ -18,7 +18,8 @@ internal sealed class CompanionServiceSurface
         public void Dispose() => Stop.Dispose();
     }
 
-    private readonly RuntimeRpcAppCallerSession _caller;
+    private readonly RuntimeRpcAppCallerSession? _caller;
+    private readonly CompanionPackageSettings? _settings;
     private readonly RuntimeRpcBroker _broker;
     private readonly CancellationTokenSource _stop;
     private readonly Channel<RuntimeBrowserServiceFrame> _output = Channel.CreateBounded<RuntimeBrowserServiceFrame>(8);
@@ -33,12 +34,13 @@ internal sealed class CompanionServiceSurface
     internal RuntimeBrowserPresentationKey Key { get; }
     internal CancellationToken Lifetime { get; }
 
-    internal CompanionServiceSurface(Guid id, RuntimeBrowserPresentationKey key, RuntimeRpcAppCallerSession caller,
-        RuntimeRpcBroker broker, CancellationToken generation)
+    internal CompanionServiceSurface(Guid id, RuntimeBrowserPresentationKey key, RuntimeRpcAppCallerSession? caller,
+        RuntimeRpcBroker broker, CancellationToken generation, CompanionPackageSettings? settings = null)
     {
         Id = id;
         Key = key;
         _caller = caller;
+        _settings = settings;
         _broker = broker;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(generation);
         Lifetime = _stop.Token;
@@ -59,7 +61,7 @@ internal sealed class CompanionServiceSurface
     internal void Retire()
     {
         if (Interlocked.Exchange(ref _retired, 1) != 0) return;
-        _caller.Retire();
+        _caller?.Retire();
         _output.Writer.TryComplete();
         _ = StopAsync();
     }
@@ -132,7 +134,13 @@ internal sealed class CompanionServiceSurface
             try
             {
                 var message = JsonElement.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
-                var result = await _broker.DispatchPresentationAsync(_caller, message, Emit, token);
+                var result = message.GetProperty("operation").GetString() switch
+                {
+                    "settings.get" or "settings.stored" or "settings.set" or "settings.delete" when _settings is not null
+                        => await _settings.DispatchAsync(message, token),
+                    _ when _caller is not null => await _broker.DispatchPresentationAsync(_caller, message, Emit, token),
+                    _ => throw Invalid(),
+                };
                 if (result is { } value) await SendAsync(number, "value", JsonSerializer.SerializeToUtf8Bytes(value), token);
                 else await SendAsync(number, "end", default, token);
             }

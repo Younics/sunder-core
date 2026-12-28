@@ -54,6 +54,8 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     public ValueTask<JsonElement> InvokeAsync(string operation, JsonElement arguments, CancellationToken token)
         => operation switch
         {
+            "settings.get" or "settings.stored" or "settings.set" or "settings.delete"
+                when scope is null && HasServices() => CallAsync(operation, arguments, token),
             "rpc.discover" or "rpc.provider" or "rpc.invoke" => CallAsync(operation, arguments, token),
             "rpc.report" => ValueTask.FromResult(JsonElement.Parse("false")),
             _ => throw Unavailable(),

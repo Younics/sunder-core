@@ -193,11 +193,13 @@ across declarations follow the web view rules. The existing `web` kind remains
 a native App target.
 
 The Browser target requires `browser-bridge.v1`. Other permitted capabilities
-are `core.v1`, `views.v1`, `rpc.v1`, `rpc.consumer-requirements.v1`,
+are `core.v1`, `views.v1`, `settings.v1`, `rpc.v1`, `rpc.consumer-requirements.v1`,
 `rpc.call-ownership.v1` and `rpc.extended-deadline.v1`. It declares no
 `executionRuntime`, `targetFramework` or `avaloniaVersion`. A declaration
 grants no permissions. The native Host's compatibility profiles can read
 both manifest versions and continue to select exact native RIDs only.
+The [settings channel](COMPANION-RELAY.md#package-services) is restricted
+to declared non-secret fields in the package's own settings view.
 
 The Browser projection gets its entire payload from `payload/app/browser-wasm/`.
 Keep the entry point, view icons and all dependencies there. Shared layers are

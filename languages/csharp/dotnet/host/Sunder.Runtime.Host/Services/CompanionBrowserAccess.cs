@@ -1,6 +1,7 @@
 using Sunder.Package.Format;
 using Sunder.Package.Hosting;
 using Sunder.Runtime.Contracts;
+using Sunder.Sdk.Compatibility;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -17,7 +18,7 @@ internal sealed class CompanionBrowserAccess(
         {
             SunderPackageFormat.BrowserBridgeV1Capability, "core.v1", "views.v1", SunderPackageFormat.RpcV1Capability,
             SunderPackageFormat.RpcConsumerRequirementsV1Capability, SunderPackageFormat.RpcCallOwnershipV1Capability,
-            SunderPackageFormat.RpcExtendedDeadlineV1Capability,
+            SunderPackageFormat.RpcExtendedDeadlineV1Capability, SunderSdkCapabilities.SettingsV1,
         }, new HashSet<string>());
 
     internal Task<InstalledPackageRecord> RequireAsync(RuntimeBrowserPresentationKey key, CancellationToken token)

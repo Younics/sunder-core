@@ -339,9 +339,12 @@ referenced view icons are copied into the presentation.
 Use stable lowercase view IDs below the package ID. A settings control reserves
 `<package-id>.settings` and stays out of the hotbar. Declare 1–32 views including
 settings. Each frame starts one view in the selected Graphite theme. The current
-adapter supports view lifetime and navigation with empty parameters. Host RPC,
-settings persistence, file access and native services are unavailable in this
-preview. A successful build alone cannot establish compatibility with those services.
+adapter supports view lifetime and navigation with empty parameters. A paired
+view can use [granted RPC operations](../COMPANION-RELAY.md#package-services).
+In the settings view, use `IPackageSettings` for the package's declared
+non-secret fields. Use typed Worker operations for credentials and shared
+application state. Standalone previews have no Host connection. Local files,
+raw storage and native services are unavailable to the presentation.
 
 The producer generates a temporary `net11.0-browser` application, restores
 Browser, Fluent and Inter packages at the App's exact Avalonia version and

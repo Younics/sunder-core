@@ -6,6 +6,7 @@ using Microsoft.Build.Framework;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Format;
 using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Compatibility;
 
 namespace Sunder.Package.Build.Tasks;
 
@@ -77,7 +78,9 @@ public sealed partial class AggregateSunderPackageTask
     internal static SunderPackageTargetManifest BrowserManifest(string packageId, SunderPackageTargetManifest app,
         IReadOnlyList<SunderPackageRoleView> views)
     {
-        var capabilities = (app.RequiredHostCapabilities ?? []).Where(value => value is SunderPackageFormat.RpcV1Capability
+        var hasSettings = views.Any(view => view.IsSettings);
+        var capabilities = (app.RequiredHostCapabilities ?? []).Where(value => hasSettings && value == SunderSdkCapabilities.SettingsV1
+            || value is SunderPackageFormat.RpcV1Capability
             or SunderPackageFormat.RpcCallOwnershipV1Capability or SunderPackageFormat.RpcConsumerRequirementsV1Capability
             or SunderPackageFormat.RpcExtendedDeadlineV1Capability);
         var target = new SunderPackageTargetManifest

@@ -110,23 +110,32 @@ internal sealed class CompanionBrowserServices(
             || source is not { Kind: PackageSourceKind.Installed, ContentIndex: { } index, Manifest: { } manifest }
             || source.ContentIdentity != key.SourceContentIdentity || manifest.Version != key.Version
             || !SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
-            || target?.RequiredHostCapabilities?.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal) != true)
+            || target?.RequiredHostCapabilities is not { } capabilities)
             throw Unavailable();
 
-        var contracts = await RuntimeRpcPackageMetadata.LoadContractsAsync(source, token);
-        await access.RequireAsync(key, token);
+        var settings = CompanionPackageSettings.CanOpen(source, target, frame.ViewId!)
+            ? new CompanionPackageSettings(sessions, key) : null;
+        var rpc = capabilities.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal);
+        if (!rpc && settings is null) throw Unavailable();
+
         // This caller never enters the native App session table. Its identity,
         // activation and contract uses come exclusively from the active source.
-        var caller = new RuntimeRpcAppCallerSession(source, key.PackageId, key.Version,
-            RuntimeRpcPackageMetadata.GetManifestSha256(index),
-            (manifest.UsesContracts ?? []).Where(use => use?.Role == SunderPackageFormat.AppHostRole)
-                .Select(use => use!).ToArray(), contracts, key.SessionGeneration, Guid.NewGuid())
+        RuntimeRpcAppCallerSession? caller = null;
+        var contracts = rpc ? await RuntimeRpcPackageMetadata.LoadContractsAsync(source, token) : null;
+        await access.RequireAsync(key, token);
+        if (contracts is not null)
         {
-            SessionId = "companion_" + Guid.NewGuid().ToString("N"),
-            PinGeneration = true,
-        };
-        caller.BindSession(lease.Session);
-        var surface = new CompanionServiceSurface(frame.SurfaceId, key, caller, broker, lease.GenerationRetirementToken);
+            caller = new RuntimeRpcAppCallerSession(source, key.PackageId, key.Version,
+                RuntimeRpcPackageMetadata.GetManifestSha256(index),
+                (manifest.UsesContracts ?? []).Where(use => use?.Role == SunderPackageFormat.AppHostRole)
+                    .Select(use => use!).ToArray(), contracts, key.SessionGeneration, Guid.NewGuid())
+            {
+                SessionId = "companion_" + Guid.NewGuid().ToString("N"),
+                PinGeneration = true,
+            };
+            caller.BindSession(lease.Session);
+        }
+        var surface = new CompanionServiceSurface(frame.SurfaceId, key, caller, broker, lease.GenerationRetirementToken, settings);
         try
         {
             if (!sessions.ExecuteIfCurrent(lease, () =>

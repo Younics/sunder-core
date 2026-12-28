@@ -245,7 +245,7 @@ internal static class PackageTargetValidator
                 errors.Add($"{prefix} Browser target '{DisplayKey(target)}' must require '{SunderPackageFormat.BrowserBridgeV1Capability}'.");
             foreach (var capability in seen)
             {
-                if (capability is not (SunderPackageFormat.BrowserBridgeV1Capability or "core.v1" or "views.v1"
+                if (capability is not (SunderPackageFormat.BrowserBridgeV1Capability or "core.v1" or "views.v1" or "settings.v1"
                     or SunderPackageFormat.RpcV1Capability or SunderPackageFormat.RpcConsumerRequirementsV1Capability
                     or SunderPackageFormat.RpcCallOwnershipV1Capability or SunderPackageFormat.RpcExtendedDeadlineV1Capability))
                     errors.Add($"{prefix} Browser target '{DisplayKey(target)}' cannot require '{capability}'.");
