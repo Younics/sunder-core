@@ -68,7 +68,14 @@ public sealed class PackageInformationContractTests
         Assert.Throws<NotSupportedException>(() => ((IList<PackagePlatformTargetDescriptor>)value.DeclaredTargets!).Clear());
         Assert.Throws<ArgumentException>(() => value with
         { DeclaredTargets = Enumerable.Repeat(new PackagePlatformTargetDescriptor("app", "win-x64"), 13).ToArray() });
+        var native = new[] { "app", "runtime" }.SelectMany(role =>
+            new[] { "win-x64", "win-arm64", "osx-x64", "osx-arm64", "linux-x64", "linux-arm64" }
+                .Select(rid => new PackagePlatformTargetDescriptor(role, rid)));
+        var browser = value with { DeclaredTargets = [.. native, new("app", "browser-wasm")] };
+        Assert.Throws<ArgumentException>(() => value with { DeclaredTargets = [.. browser.DeclaredTargets!, new("runtime", "extra")] });
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.Equal(browser.DeclaredTargets,
+            JsonSerializer.Deserialize<PackageInformationDescriptor>(JsonSerializer.Serialize(browser, json), json)!.DeclaredTargets);
         var unknown = value with { DeclaredTargets = null };
         Assert.DoesNotContain("declaredTargets", JsonSerializer.Serialize(unknown, json), StringComparison.Ordinal);
         Assert.Null(JsonSerializer.Deserialize<PackageInformationDescriptor>(JsonSerializer.Serialize(unknown, json), json)!.DeclaredTargets);

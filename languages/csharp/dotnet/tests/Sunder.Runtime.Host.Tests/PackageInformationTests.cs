@@ -41,6 +41,25 @@ public sealed class PackageInformationTests
     }
 
     [Fact]
+    public void UniversalBrowserPackageReportsAllThirteenTargetsWithoutExpandingAcquisition()
+    {
+        var targets = new[] { "app", "runtime" }.SelectMany(role => SunderPackageFormat.SupportedRuntimeIdentifiers
+            .Select(rid => new SunderPackageTargetManifest { Role = role, Rid = rid, RequiredHostCapabilities = ["core.v1"] }));
+        var source = new RuntimePackageSource("example.package", PackageSourceKind.Installed, "unused", ContentIdentity: new('a', 64),
+            Manifest: new SunderPackageManifest
+            {
+                Id = "example.package", Version = "1.0.0", ManifestVersion = SunderPackageFormat.BrowserManifestVersion,
+                Targets = [.. targets, new() { Role = "app", Rid = "browser-wasm", RequiredHostCapabilities = ["browser-bridge.v1"] }],
+            })
+        { AcquiredTargets = [new("app", "osx-arm64"), new("runtime", "osx-arm64")] };
+        var info = Assert.IsType<PackageInformationDescriptor>(PackageInformationProjection.FromSource(source));
+        Assert.Equal(13, info.DeclaredTargets!.Count);
+        Assert.Contains(new PackagePlatformTargetDescriptor("app", "browser-wasm"), info.DeclaredTargets);
+        Assert.Equal(2, info.AcquiredTargets!.Count);
+        Assert.All(info.Features, feature => Assert.Equal("osx-arm64", feature.Rid));
+    }
+
+    [Fact]
     public void AcquiredRoleScopeIsPreservedAndUnknownSourceIsNotAnEmptyDeclaration()
     {
         var source = new RuntimePackageSource("example.package", PackageSourceKind.Installed, "unused", ContentIdentity: new('a', 64),

@@ -21,7 +21,14 @@ public sealed record PackageInformationDescriptor(
     public IReadOnlyList<PackagePlatformTargetDescriptor>? DeclaredTargets
     {
         get => _declaredTargets;
-        init => _declaredTargets = value is null ? null : RuntimeContractCollections.FreezeBounded(value, 12);
+        init
+        {
+            // Six native RIDs per role, plus the optional V2 Browser presentation.
+            var targets = value is null ? null : RuntimeContractCollections.FreezeBounded(value, 13);
+            if (targets is { Count: 13 } && targets.Count(t => t is { Role: "app", Rid: "browser-wasm" }) != 1)
+                throw new ArgumentException("A thirteenth target requires one Browser presentation.", nameof(value));
+            _declaredTargets = targets;
+        }
     }
     public IReadOnlyList<PackageFeatureDescriptor> Features { get; } = RuntimeContractCollections.FreezeBounded(Features, 4096);
     public IReadOnlyList<PackageRelationshipDescriptor> Dependencies { get; } = RuntimeContractCollections.FreezeBounded(Dependencies, 128);

@@ -1,3 +1,5 @@
+using Sunder.Package.Format;
+
 namespace Sunder.App.ViewModels;
 
 public sealed class PackagePlatformsViewModel
@@ -20,7 +22,16 @@ public sealed class PackagePlatformsViewModel
     internal static PackagePlatformsViewModel Create(IEnumerable<(string Role, string Rid)>? declaredTargets, string currentRid, string version)
     {
         if (declaredTargets is null) return Unavailable();
-        var groups = declaredTargets.Distinct().GroupBy(target => target.Role).OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+        var targets = declaredTargets.Distinct().ToArray();
+        var groups = targets.Where(target => target.Rid != SunderPackageFormat.BrowserRid)
+            .GroupBy(target => target.Role).OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+        if (targets.Length > 0 && groups.Length == 0) return Unavailable();
+        var roles = groups.Select(group => new PackagePlatformRoleViewModel(
+            group.Key == "app" ? "Desktop UI" : group.Key == "runtime" ? "Background worker" : group.Key,
+            string.Join(" · ", group.Select(target => target.Rid).Order(StringComparer.Ordinal)
+                .Select(rid => $"{PlatformName(rid)} ({rid})")))).ToList();
+        if (targets.Contains((SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid)))
+            roles.Add(new("Browser UI", $"Paired devices ({SunderPackageFormat.BrowserRid})"));
         var supported = groups.SelectMany(group => group.Select(target => target.Rid)).Distinct(StringComparer.Ordinal)
             .Where(rid => groups.All(group => group.Any(target => target.Rid == rid))).Order(StringComparer.Ordinal).ToArray();
         var supportsCurrent = groups.All(group => group.Any(target => target.Rid == currentRid));
@@ -39,10 +50,7 @@ public sealed class PackagePlatformsViewModel
             SupportLabel = supportsCurrent ? "Platform supported" : hasDeviceRole ? "Partial platform support" : "Unsupported platform",
             DeviceComponents = Components(groups.Where(group => group.Any(target => target.Rid == currentRid)).Select(group => group.Key), groups.Length),
             DeviceSummary = $"This Sunder installation: {PlatformName(currentRid)} — {deviceStatus}",
-            Roles = groups.Select(group => new PackagePlatformRoleViewModel(
-                group.Key == "app" ? "Desktop UI" : group.Key == "runtime" ? "Background worker" : group.Key,
-                string.Join(" · ", group.Select(target => target.Rid).Order(StringComparer.Ordinal)
-                    .Select(rid => $"{PlatformName(rid)} ({rid})")))).ToArray(),
+            Roles = roles,
         };
     }
 
