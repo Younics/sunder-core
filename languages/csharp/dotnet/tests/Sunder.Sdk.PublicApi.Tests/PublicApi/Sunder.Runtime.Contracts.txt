@@ -1536,6 +1536,52 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserView : System.IE
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeBrowserView? left, Sunder.Runtime.Contracts.RuntimeBrowserView? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserView? left, Sunder.Runtime.Contracts.RuntimeBrowserView? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuItem : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionMenuItem>
+  method public .ctor(Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, Sunder.Runtime.Contracts.RuntimeBrowserView? View, System.Boolean StackContributor, System.String? IconSha256 = null, System.Int32 IconBytes = 0)
+  property System.Boolean StackContributor { public get; public init; }
+  property System.Int32 IconBytes { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeBrowserView? View { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionPackage Package { public get; public init; }
+  property System.String? IconSha256 { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionMenuItem <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, out Sunder.Runtime.Contracts.RuntimeBrowserView? View, out System.Boolean StackContributor, out System.String? IconSha256, out System.Int32 IconBytes)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuItem? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuPage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionMenuPage>
+  method public .ctor(Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest Request, System.Int32 TotalItems, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionMenuItem> Items, System.ReadOnlyMemory<System.Byte> Icon)
+  field public const System.Int32 MaxIconBytes = 1048576
+  field public const System.Int32 PageSize = 8
+  property System.Int32 TotalItems { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest Request { public get; public init; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionMenuItem> Items { public get; }
+  property System.ReadOnlyMemory<System.Byte> Icon { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionMenuPage <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest Request, out System.Int32 TotalItems, out System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionMenuItem> Items, out System.ReadOnlyMemory<System.Byte> Icon)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuPage? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest>
+  method public .ctor(System.Guid RuntimeInstanceId, System.Int64 SessionGeneration, System.Int32 Page, System.String? IconSha256 = null, System.Int32 Offset = 0)
+  property System.Int32 Offset { public get; public init; }
+  property System.Int32 Page { public get; public init; }
+  property System.Int64 SessionGeneration { public get; public init; }
+  property System.Guid RuntimeInstanceId { public get; public init; }
+  property System.String? IconSha256 { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest <Clone>$()
+  method public System.Void Deconstruct(out System.Guid RuntimeInstanceId, out System.Int64 SessionGeneration, out System.Int32 Page, out System.String? IconSha256, out System.Int32 Offset)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest? left, Sunder.Runtime.Contracts.RuntimeCompanionMenuRequest? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionPackage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionPackage>
   method public .ctor(System.String PackageId, System.String DisplayName, System.String Version, System.String SourceContentIdentity, Sunder.Runtime.Contracts.PackageReadinessState Readiness, System.Boolean HasApp, System.Boolean HasBrowserPresentation = false)
   property System.Boolean HasApp { public get; public init; }
@@ -2661,6 +2707,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
   field public const System.String CompanionBrowserV1 = "companion-browser.v1"
+  field public const System.String CompanionMenuV1 = "companion-menu.v1"
   field public const System.String CompanionPackagesV1 = "companion-packages.v1"
   field public const System.String CompanionServicesV1 = "companion-services.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"

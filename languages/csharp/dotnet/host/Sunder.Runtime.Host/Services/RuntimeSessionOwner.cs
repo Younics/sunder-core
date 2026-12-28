@@ -1171,6 +1171,9 @@ internal sealed class RuntimeSnapshotService(RuntimeSessionOwner sessions)
     public RuntimeCompanionPackagePage GetCompanionPackages(int page)
         => CompanionPackageCatalog.Read(sessions, page);
 
+    public Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+        => CompanionPackageCatalog.ReadMenuAsync(sessions, request, token);
+
     public RuntimeStartupDiagnostic? GetStartupFailure() => sessions.GetStartupFailure();
 
     public RuntimePackageStageStatus? GetStageStatus(string stageId) => sessions.GetStageStatus(stageId);
