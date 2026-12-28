@@ -8,6 +8,10 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <WasmBuildNative>true</WasmBuildNative>
+    <!-- A per-App heap estimate changes the native module's memory section.
+         Start at 48 MiB so presentations built with the same runtime can
+         share its verified bytes. Each view still grows its own memory. -->
+    <WasmInitialHeapSize>50331648</WasmInitialHeapSize>
     <!-- The managed App bridge uses reflection for package-local JSON types. -->
     <PublishTrimmed>false</PublishTrimmed>
     <WasmEnableHotReload>false</WasmEnableHotReload>
