@@ -135,6 +135,41 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task MatchingPackageIconsShareVerifiedBytesOnlyAfterCheckingEachFirstChunk()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var session = new Session(new Directory().First);
+            var png = new byte[RuntimeBrowserChunk.MaxBytes + 1];
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+                .CopyTo(png, 0);
+            var digest = Convert.ToHexStringLower(SHA256.HashData(png));
+            var chunks = new List<(string?, int)>();
+            session.Management = request =>
+            {
+                chunks.Add((request.Id, request.Page));
+                var bytes = request.Page == 0 ? png[..^1] : png[^1..];
+                if (request.Id == "damaged") bytes[0] ^= 1;
+                return Task.FromResult(new Result(request, "icon", "Icon", "", [], Icon: new(digest, png.Length, bytes)));
+            };
+            var instance = session.Snapshot.RuntimeInstanceId;
+            var first = new CompanionPackageIcon("Studio", "studio", "1.2.3");
+            var second = new CompanionPackageIcon("Web", "web", "1.0.0");
+            var previous = await first.LoadAsync(session, instance, default);
+            Assert.NotNull(previous);
+            Assert.Same(previous, await second.LoadAsync(session, instance, default, previous));
+            Assert.Equal([("studio", 0), ("studio", 1), ("web", 0)], chunks);
+            Assert.NotSame(first.Image, second.Image);
+            first.Clear();
+            Assert.NotNull(second.Image);
+            second.Clear();
+            var damaged = new CompanionPackageIcon("Damaged", "damaged", "1.0.0");
+            await Assert.ThrowsAsync<InvalidDataException>(() => damaged.LoadAsync(session, instance, default, previous));
+            previous.Bytes[^1] ^= 1;
+            await Assert.ThrowsAsync<InvalidDataException>(() => second.LoadAsync(session, instance, default, previous));
+            Assert.Null(second.Image);
+        });
+
+    [Fact]
     public async Task PinningTheLatestVersionSendsAnExactInstallAndIgnoresStaleRows()
     {
         var session = new Session(new Directory().First);

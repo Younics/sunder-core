@@ -38,6 +38,8 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     private IReadOnlyList<RemoteHostsViewModel.MenuRow>? _settings;
     private CancellationTokenSource? _loadingIcons;
     private CompanionPackageIcon[] _icons = [];
+    // One compressed image per connection. Each row owns its decoded bitmap.
+    private CompanionPackageIcon.Artwork? _lastArtwork;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Active), nameof(Installed), nameof(Marketplace))]
     private string _tab = "active";
     [ObservableProperty] private string _query = "";
@@ -113,7 +115,11 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
             {
                 if (stop.IsCancellationRequested) return;
                 if (icon.Image is not null) continue;
-                try { await icon.LoadAsync(session, instance, stop.Token); }
+                try
+                {
+                    var artwork = await icon.LoadAsync(session, instance, stop.Token, _lastArtwork);
+                    if (!stop.IsCancellationRequested && artwork is not null) _lastArtwork = artwork;
+                }
                 catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
                 {
                     if (stop.IsCancellationRequested) return;

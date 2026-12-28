@@ -20,9 +20,12 @@ internal sealed partial class CompanionPackageIcon(string name, string id, strin
         (previous as IDisposable)?.Dispose();
     }
 
-    internal async Task LoadAsync(IRemoteSession session, Guid instance, CancellationToken token)
+    internal sealed record Artwork(string Digest, byte[] Bytes);
+
+    internal async Task<Artwork?> LoadAsync(IRemoteSession session, Guid instance, CancellationToken token,
+        Artwork? previous = null)
     {
-        if (version is null) return;
+        if (version is null) return null;
         byte[]? bytes = null;
         string? hash = null;
         for (var page = 0; ; page++)
@@ -32,7 +35,16 @@ internal sealed partial class CompanionPackageIcon(string name, string id, strin
             var result = await session.ManageAsync(request, token);
             token.ThrowIfCancellationRequested();
             if (!CompanionManagementRules.Matches(request, result)) throw new InvalidDataException();
-            if (result.Icon is not { } icon) return;
+            if (result.Icon is not { } icon) return null;
+            // Related packages often use the same artwork. Require the Host's
+            // first chunk for each package and verify the full image on reuse.
+            if (page == 0 && previous is not null && previous.Digest == icon.Sha256)
+            {
+                if (previous.Bytes.Length != icon.Size || !previous.Bytes.AsSpan().StartsWith(icon.Bytes.Span))
+                    throw new InvalidDataException();
+                Image = Decode(previous.Bytes, previous.Digest);
+                return previous;
+            }
             bytes ??= new byte[icon.Size];
             if (icon.Size != bytes.Length || (hash ??= icon.Sha256) != icon.Sha256) throw new InvalidDataException();
             var offset = page * RuntimeBrowserChunk.MaxBytes;
@@ -40,6 +52,7 @@ internal sealed partial class CompanionPackageIcon(string name, string id, strin
             if (offset + icon.Bytes.Length == bytes.Length) break;
         }
         Image = Decode(bytes, hash);
+        return new(hash, bytes);
     }
 
     internal static IImage? Decode(byte[] data, string? hash)
