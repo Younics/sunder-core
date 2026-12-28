@@ -232,12 +232,15 @@ public sealed class WorkerFramingTests
         var body = new byte[8];
         var first = output.WriteAsync(body).AsTask();
         await stream.Started.WaitAsync(TimeSpan.FromSeconds(5));
-        var second = output.WriteAsync(body).AsTask();
+        var published = 0;
+        var second = output.WriteAsync(body, () => published++).AsTask();
 
-        Assert.Throws<WorkerTransportResourceException>(() => output.WriteAsync(body));
+        Assert.Throws<WorkerTransportResourceException>(() => output.WriteAsync(body, () => published++));
+        Assert.Equal(0, published);
 
         stream.Release();
         await Task.WhenAll(first, second);
+        Assert.Equal(1, published);
         await output.WriteAsync(body);
 
         var events = new WorkerJsonEventQueue(maximumMessages: 1, maximumBytes: 8);

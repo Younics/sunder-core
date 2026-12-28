@@ -139,8 +139,8 @@ internal sealed partial class SunderWorkerRuntime
     private async Task DrainAndDisposeAsync(RuntimeStop stop)
     {
         var cancellation = CancelWorkAsync();
-        var inboundCancellation = stop.Invocations.Select(CancelInvocationAsync)
-            .Concat(stop.Contributions.Select(CancelContributionAsync)).ToArray();
+        var inboundCancellation = stop.Invocations.Select(CancelInboundAsync)
+            .Concat(stop.Contributions.Select(CancelInboundAsync)).ToArray();
         var clientDrain = _client.CancelAllForShutdownAsync();
         await Task.WhenAll(stop.Operations.Concat(stop.Invocations.Select(value => value.Operation))
             .Concat(stop.Contributions.Select(value => value.Operation))
@@ -269,8 +269,8 @@ internal sealed partial class SunderWorkerRuntime
         if (!abortNow) return;
         if (_failure is not null) _diagnostics.Write($"{WorkerProtocol.Name} worker failure", _failure);
         _ = CancelWorkAsync();
-        foreach (var invocation in stop.Invocations) _ = CancelInvocationAsync(invocation);
-        foreach (var contribution in stop.Contributions) _ = CancelContributionAsync(contribution);
+        foreach (var invocation in stop.Invocations) _ = CancelInboundAsync(invocation);
+        foreach (var contribution in stop.Contributions) _ = CancelInboundAsync(contribution);
         _ = SignalCancellationAsync(_protocolStop);
         // FailAll may release user cancellation registrations; do not run it on the reader.
         var clientAbort = stop.ClientAbort!;
@@ -309,19 +309,17 @@ internal sealed partial class SunderWorkerRuntime
         if (_failure is not null) throw _failure;
     }
 
-    private Task CancelInvocationAsync(InboundInvocation invocation)
+    private Task CancelInboundAsync(InboundCall call)
     {
-        lock (Gate) return invocation.CancellationSealed
-            ? invocation.CancellationOperation ?? Task.CompletedTask
-            : invocation.CancellationOperation ??= SignalCancellationAsync(invocation.Cancellation);
+        lock (Gate) return call.CancellationSealed
+            ? call.CancellationOperation ?? Task.CompletedTask
+            : call.CancellationOperation ??= SignalCancellationAsync(call.Cancellation);
     }
 
     private Task CancelWorkAsync()
     {
         lock (Gate) return _workCancellation ??= SignalCancellationAsync(_workStop);
     }
-
-    private void CancelInvocation(InboundInvocation invocation) => _ = CancelInvocationAsync(invocation);
 
     private async Task SignalCancellationAsync(CancellationTokenSource source)
     {

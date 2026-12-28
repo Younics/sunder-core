@@ -41,9 +41,7 @@ internal sealed partial class SunderWorkerRuntime
                 throw new WorkerProtocolException(
                     $"Host reused contribution call id '{id}'.");
             }
-            var finiteInvocations = _environment.OperationalOutcomesV1
-                ? _invocations.Values.Count(value => value.Kind == InboundInvocationKind.Unary) : _invocations.Count;
-            if (finiteInvocations + _contributions.Count >= _limits.MaximumInboundCalls)
+            if (InboundLaneFullUnderGate(InboundInvocationKind.Unary))
             {
                 throw new WorkerProtocolException(
                     "Host exceeded the worker inbound call limit.");
@@ -80,13 +78,7 @@ internal sealed partial class SunderWorkerRuntime
         }
         finally
         {
-            Task cancellation;
-            lock (Gate)
-            {
-                contribution.CancellationSealed = true;
-                cancellation = contribution.CancellationOperation ?? Task.CompletedTask;
-            }
-            await cancellation.ConfigureAwait(false);
+            await SealCancellation(contribution).ConfigureAwait(false);
             contribution.Cancellation.Dispose();
             lock (Gate)
             {
@@ -182,7 +174,7 @@ internal sealed partial class SunderWorkerRuntime
             }
             contribution.HostCancelled = true;
         }
-        CancelContribution(contribution);
+        _ = CancelInboundAsync(contribution);
     }
 
     private async Task<JsonElement> StartCallbackAsync(
@@ -429,7 +421,7 @@ internal sealed partial class SunderWorkerRuntime
             WorkerJson.WriteJsonValue(writer, value);
             writer.WriteEndObject();
         });
-        return WriteContributionTerminalAsync(contribution, body);
+        return WriteInboundTerminalAsync(contribution, body);
     }
 
     private ValueTask WriteContributionErrorAsync(
@@ -451,31 +443,13 @@ internal sealed partial class SunderWorkerRuntime
             writer.WriteEndObject();
             writer.WriteEndObject();
         });
-        return WriteContributionTerminalAsync(contribution, body);
-    }
-
-    private ValueTask WriteContributionTerminalAsync(InboundContribution contribution, byte[] body)
-    {
-        // The Host can read the terminal frame before the flush completes.
-        // Stop accepting cancellations before publication, but retain the call
-        // for shutdown drain and ID reuse checks until cleanup finishes.
-        lock (Gate) contribution.CancellationSealed = true;
-        return _output.WriteAsync(body);
+        return WriteInboundTerminalAsync(contribution, body);
     }
 
     private static string BoundResultText(string? value, int maximumLength)
         => string.IsNullOrEmpty(value)
             ? string.Empty
             : WorkerDiagnosticSink.Sanitize(value, maximumLength);
-
-    private Task CancelContributionAsync(InboundContribution contribution)
-    {
-        lock (Gate) return contribution.CancellationSealed
-            ? contribution.CancellationOperation ?? Task.CompletedTask
-            : contribution.CancellationOperation ??= SignalCancellationAsync(contribution.Cancellation);
-    }
-
-    private void CancelContribution(InboundContribution contribution) => _ = CancelContributionAsync(contribution);
 
     private InboundContribution[] GetContributionsUnderGate()
         => _contributions.Values.ToArray();
@@ -485,17 +459,10 @@ internal sealed partial class SunderWorkerRuntime
         string type,
         long sessionGeneration,
         JsonElement value,
-        CancellationTokenSource cancellation)
+        CancellationTokenSource cancellation) : InboundCall(id, cancellation)
     {
-        public string Id { get; } = id;
         public string Type { get; } = type;
         public long SessionGeneration { get; } = sessionGeneration;
         public JsonElement Value { get; } = value;
-        public CancellationTokenSource Cancellation { get; } = cancellation;
-        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task Operation => Completion.Task;
-        public Task? CancellationOperation { get; set; }
-        public bool CancellationSealed { get; set; }
-        public bool HostCancelled { get; set; }
     }
 }

@@ -205,11 +205,7 @@ public sealed partial class WorkerOperationalOutcomeTests
         using (var frame = await worker.ReadAsync())
             Assert.Equal("worker.event", frame.RootElement.GetProperty("type").GetString());
         await AssertHealthyAsync(worker);
-        await worker.SendAsync(new
-        {
-            type = "host.callback-start", id = "finite-callback", activationId = WorkerHarness.ActivationId, sessionGeneration = 7,
-            value = new { handlerId = "fixture.callback", callbackSessionId = "callback-session", callbackUri = "http://127.0.0.1/callback", purpose = (string?)null, parameters = new { } },
-        });
+        await SendCallbackAsync(worker, "finite-callback");
         using (var frame = await worker.ReadAsync())
             Assert.Equal("worker.callback-started", frame.RootElement.GetProperty("type").GetString());
         release.TrySetResult();
@@ -217,6 +213,91 @@ public sealed partial class WorkerOperationalOutcomeTests
             Assert.Equal("worker.complete", frame.RootElement.GetProperty("type").GetString());
         await worker.ShutdownAsync();
     }
+
+    [Theory]
+    [InlineData("unary", "worker.result", "callback")]
+    [InlineData("error", "worker.error", "unary")]
+    [InlineData("server-stream", "worker.complete", "server-stream")]
+    [InlineData("callback", "worker.callback-started", "callback")]
+    public async Task InboundSlotIsReusableAsSoonAsTerminalFrameIsVisible(string first, string terminal, string next)
+    {
+        var flush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action enter = () => throw new InvalidOperationException("Unexpected dispatch before activation.");
+        async IAsyncEnumerable<JsonElement> Empty()
+        {
+            enter();
+            await Task.Yield();
+            yield break;
+        }
+        var handler = new TestRpcHandler
+        {
+            Unary = (_, _, method, request, _) =>
+            {
+                enter();
+                if (method == "error") throw new WorkerTransportResourceException("fixture");
+                return ValueTask.FromResult(request);
+            },
+            Stream = (_, _, _, _, _) => Empty(),
+        };
+        await using var worker = new WorkerHarness(_ => new([WorkerHarness.Registration(handler)])
+            { CallbackHandlers = [new ImmediateCallback(() => enter())] },
+            WorkerLimits.Default with { MaximumInboundCalls = 1, MaximumInboundStreams = 1 });
+        await worker.HandshakeAndActivateAsync();
+        Task Send(string id, string kind) => kind == "callback" ? SendCallbackAsync(worker, id)
+            : worker.SendInvocationAsync(id, kind == "error" ? "unary" : kind, kind);
+        try
+        {
+            // Arm the barrier inside the first handler so it cannot intercept
+            // the activation acknowledgement.
+            enter = () => worker.Output.FlushBarrier = flush.Task;
+            await Send("first", first);
+            using var frame = await worker.ReadAsync();
+            Assert.Equal(terminal, frame.RootElement.GetProperty("type").GetString());
+            enter = () => dispatched.TrySetResult();
+            await Send("second", next);
+            var completed = await Task.WhenAny(dispatched.Task, worker.RunTask).WaitAsync(TimeSpan.FromSeconds(5));
+            await completed;
+            Assert.True(dispatched.Task.IsCompletedSuccessfully);
+        }
+        finally
+        {
+            flush.TrySetResult();
+        }
+        using var second = await worker.ReadAsync();
+        Assert.Equal("second", second.RootElement.GetProperty("id").GetString());
+        await worker.ShutdownAsync();
+    }
+
+    [Theory]
+    [InlineData(true, "server-stream")]
+    [InlineData(false, "unary")]
+    public async Task StreamEventsKeepTheNegotiatedSlotUntilATerminalFrame(bool negotiated, string next)
+    {
+        async IAsyncEnumerable<JsonElement> Observe([EnumeratorCancellation] CancellationToken token)
+        {
+            yield return JsonSerializer.SerializeToElement(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }
+        var handler = new TestRpcHandler { Stream = (_, _, _, _, token) => Observe(token) };
+        await using var worker = new WorkerHarness(_ => new([WorkerHarness.Registration(handler)]),
+            WorkerLimits.Default with { MaximumInboundCalls = 1, MaximumInboundStreams = 1 },
+            operationalOutcomesV1: negotiated);
+        await worker.HandshakeAndActivateAsync();
+        await worker.SendInvocationAsync("watch", "server-stream", "observe");
+        using var frame = await worker.ReadAsync();
+        Assert.Equal("worker.event", frame.RootElement.GetProperty("type").GetString());
+        await worker.SendInvocationAsync("excess", next, "observe");
+        var failure = await Assert.ThrowsAsync<WorkerProtocolException>(() => worker.RunTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("outstanding invocation limit", failure.Message, StringComparison.Ordinal);
+    }
+
+    private static Task SendCallbackAsync(WorkerHarness worker, string id)
+        => worker.SendAsync(new
+        {
+            type = "host.callback-start", id, activationId = WorkerHarness.ActivationId, sessionGeneration = 7,
+            value = new { handlerId = "fixture.callback", callbackSessionId = "callback-session", callbackUri = "http://127.0.0.1/callback", purpose = (string?)null, parameters = new { } },
+        });
 
     [Theory]
     [InlineData(false)]
@@ -230,11 +311,14 @@ public sealed partial class WorkerOperationalOutcomeTests
         await worker.ShutdownAsync();
     }
 
-    private sealed class ImmediateCallback : IPackageCallbackHandler
+    private sealed class ImmediateCallback(Action? started = null) : IPackageCallbackHandler
     {
         public string CallbackHandlerId => "fixture.callback";
         public Task<PackageCallbackStartResult?> StartCallbackAsync(PackageCallbackStartContext context, CancellationToken cancellationToken = default)
-            => Task.FromResult<PackageCallbackStartResult?>(null);
+        {
+            started?.Invoke();
+            return Task.FromResult<PackageCallbackStartResult?>(null);
+        }
         public Task<PackageCallbackCompletionResult> CompleteCallbackAsync(PackageCallbackCompletionContext context, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }
