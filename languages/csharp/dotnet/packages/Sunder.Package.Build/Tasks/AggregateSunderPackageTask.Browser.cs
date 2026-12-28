@@ -43,7 +43,7 @@ public sealed partial class AggregateSunderPackageTask
 
         CopyBrowserAssemblies(root, app, plan);
         foreach (var name in new[] { "Presentation.csproj", "BrowserPublish.targets", "Presentation.cs", "PresentationHost.cs",
-                     "PresentationContent.cs", "Presentation.axaml",
+                     "PresentationContent.cs", "PresentationTasks.cs", "Presentation.axaml",
                      "SunderThemeResources.cs", "SunderThemeDefinition.cs", "wwwroot/index.html", "wwwroot/presentation.js" })
         {
             using var resource = typeof(AggregateSunderPackageTask).Assembly.GetManifestResourceStream("Browser." + Path.GetFileName(name))

@@ -8,7 +8,8 @@ namespace Sunder.Presentation;
 
 // This adapter lives inside the untrusted presentation. It has no Host credentials,
 // native service channel or ambient storage authority.
-internal sealed partial class PresentationHost(JsonElement profile, string? scope = null, JsonElement deadline = default)
+internal sealed partial class PresentationHost(JsonElement profile, string? scope = null, JsonElement deadline = default,
+    PresentationTasks? tasks = null)
     : IAppPackageHostV1, IAppContributionSinkV1
 {
     private static int _last;
@@ -20,14 +21,14 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
 
     // The SDK reads the profile synchronously during composition. Resolve it
     // first, on the same service surface that owns all subsequent calls.
-    internal static async Task<PresentationHost> ConnectAsync(CancellationToken token)
+    internal static async Task<PresentationHost> ConnectAsync(PresentationTasks tasks, CancellationToken token)
     {
         var none = JsonElement.Parse("null");
-        var host = new PresentationHost(none);
+        var host = new PresentationHost(none, tasks: tasks);
         if (!Identity.UsesRpc || !HasServices()) return host;
         var limits = await host.CallAsync("rpc.profile", none, token);
         if (limits.ValueKind != JsonValueKind.Object) throw Unavailable();
-        return new PresentationHost(limits);
+        return new PresentationHost(limits, tasks: tasks);
     }
 
     public void RegisterView(AppViewRegistrationV1 registration, Func<Control> factory)
@@ -39,6 +40,8 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
         "views.owned-lifetime.v1" => JsonElement.Parse("true"),
         "logging.enabled" or "callbacks.available" => JsonElement.Parse("false"),
         "logging.write" => JsonElement.Parse("null"),
+        "background.list" => Tasks.List(arguments.GetProperty("groupKey").GetString()),
+        "background.cancel" => JsonSerializer.SerializeToElement(Tasks.Cancel(arguments.GetProperty("taskId").GetGuid())),
         "rpc.profile" => profile,
         "rpc.deadline" when scope is not null => deadline,
         _ => throw Unavailable(),
@@ -46,8 +49,10 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
 
     private static NotSupportedException Unavailable() => new("This service is unavailable in the Browser presentation.");
     public Task RunStateUpdateAsync(string key, Func<CancellationToken, CancellationToken, Task> update, CancellationToken token) => throw Unavailable();
-    public JsonElement QueueBackgroundTask(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute) => throw Unavailable();
-    public IDisposable SubscribeBackgroundTasks(Action<JsonElement> changed) => throw Unavailable();
+    private PresentationTasks Tasks => !_disposed && tasks is not null ? tasks : throw Unavailable();
+    public JsonElement QueueBackgroundTask(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute)
+        => Tasks.Enqueue(request, execute);
+    public IDisposable SubscribeBackgroundTasks(Action<JsonElement> changed) => Tasks.Subscribe(changed);
 
     public ValueTask<JsonElement> InvokeAsync(string operation, JsonElement arguments, CancellationToken token)
         => operation switch

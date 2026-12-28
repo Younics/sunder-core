@@ -1,0 +1,254 @@
+using System.Text.Json;
+using Sunder.App.Bridge;
+using Sunder.Sdk.Abstractions;
+
+namespace Sunder.Presentation;
+
+// Delegates and their metadata stay inside one WebAssembly application. Any
+// shared operation they observe or request still goes through the Worker API.
+internal sealed class PresentationTasks : IAsyncDisposable
+{
+    private const int MaxActive = 32, MaxHistory = 32, MaxRunning = 4;
+    private readonly object _gate = new();
+    private readonly List<Job> _active = [];
+    private readonly Queue<BackgroundTaskSnapshot> _history = new();
+    private readonly Queue<BackgroundTaskSnapshot> _events = new();
+    private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private event Action<JsonElement>? Changed;
+    private bool _publishing;
+    private Task? _shutdown;
+
+    private sealed class Job(BackgroundTaskSnapshot initial)
+    {
+        internal BackgroundTaskSnapshot Snapshot = initial;
+        internal readonly CancellationTokenSource Stop = new();
+        internal readonly TaskCompletionSource<bool> Start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task? Cancelling;
+        internal Task Execution = Task.CompletedTask;
+    }
+
+    internal IDisposable Subscribe(Action<JsonElement> changed)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_shutdown is not null, this);
+            Changed += changed;
+        }
+        return new Subscription(() => { lock (_gate) Changed -= changed; });
+    }
+
+    private sealed class Subscription(Action remove) : IDisposable
+    {
+        private Action? _remove = remove;
+        public void Dispose() => Interlocked.Exchange(ref _remove, null)?.Invoke();
+    }
+
+    internal JsonElement List(string? group)
+    {
+        lock (_gate)
+            return JsonSerializer.SerializeToElement(_history.Concat(_active.Select(job => job.Snapshot))
+                .Where(s => string.IsNullOrWhiteSpace(group) || SameGroup(s.GroupKey, group)).ToArray(), JsonSerializerOptions.Web);
+    }
+
+    internal JsonElement Enqueue(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute)
+    {
+        ArgumentNullException.ThrowIfNull(execute);
+        var title = request.GetProperty("title").GetString();
+        var group = request.GetProperty("groupKey").GetString();
+        var indicator = (BackgroundTaskIndicator)request.GetProperty("indicator").GetInt32();
+        var mode = (BackgroundTaskConcurrencyMode)request.GetProperty("concurrencyMode").GetInt32();
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(group)
+            || !Enum.IsDefined(indicator) || !Enum.IsDefined(mode) || request.GetRawText().Length > 8192)
+            throw new InvalidOperationException("Invalid background task request.");
+        var initial = new BackgroundTaskSnapshot(Guid.NewGuid(), title, group, indicator, mode, BackgroundTaskState.Queued,
+            "Queued", null, request.GetProperty("canCancel").GetBoolean(),
+            request.GetProperty("metadata").Deserialize<Dictionary<string, string>>() ?? new(),
+            null, DateTimeOffset.UtcNow, null, null);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_shutdown is not null, this);
+            if (_active.Count >= MaxActive || _events.Count >= 4 * MaxActive)
+                throw new InvalidOperationException("Too many background tasks.");
+            var job = new Job(initial);
+            _active.Add(job);
+            _events.Enqueue(initial);
+            // Await the scheduler from the submitter's execution context.
+            job.Execution = ExecuteAsync(job, execute);
+            Schedule();
+        }
+        Publish();
+        return JsonSerializer.SerializeToElement(initial, JsonSerializerOptions.Web);
+    }
+
+    private static bool SameGroup(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private void Schedule()
+    {
+        if (_shutdown is not null) return;
+        var running = _active.Count(j => j.Snapshot.State != BackgroundTaskState.Queued);
+        foreach (var job in _active)
+        {
+            if (running >= MaxRunning) return;
+            var next = job.Snapshot;
+            if (next.State != BackgroundTaskState.Queued) continue;
+            if (_active.TakeWhile(other => other != job).Any(other => SameGroup(next.GroupKey, other.Snapshot.GroupKey)
+                && (next.ConcurrencyMode == BackgroundTaskConcurrencyMode.SequentialWithinGroup
+                    || other.Snapshot.ConcurrencyMode == BackgroundTaskConcurrencyMode.SequentialWithinGroup))) continue;
+            running++;
+            _events.Enqueue(job.Snapshot = next with
+            {
+                State = BackgroundTaskState.Running, StatusText = "Starting...", StartedAtUtc = DateTimeOffset.UtcNow,
+            });
+            job.Start.SetResult(true);
+        }
+    }
+
+    private async Task ExecuteAsync(Job job, Func<AppBackgroundTaskContextV1, Task> execute)
+    {
+        if (!await job.Start.Task) return;
+        var token = job.Stop.Token;
+        var state = BackgroundTaskState.Completed;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            await execute(new(token, text => Report(job, text, null, false),
+                (number, text) => Report(job, text, Math.Clamp(number, 0, 100), true),
+                text => Report(job, text, null, true)));
+        }
+        catch (OperationCanceledException e) when (token.IsCancellationRequested && e.CancellationToken == token)
+        {
+            state = BackgroundTaskState.Cancelled;
+        }
+        catch (Exception) { state = BackgroundTaskState.Failed; }
+
+        Task? cancelling;
+        lock (_gate)
+        {
+            cancelling = job.Cancelling;
+            if (cancelling is null) Finish(job, state);
+        }
+        if (cancelling is not null)
+        {
+            try { await cancelling; }
+            catch (Exception) { state = BackgroundTaskState.Failed; }
+            lock (_gate) Finish(job, state == BackgroundTaskState.Completed ? BackgroundTaskState.Cancelled : state);
+        }
+        Publish();
+    }
+
+    private void Report(Job job, string? text, double? percent, bool updateProgress)
+    {
+        if (percent.HasValue && !double.IsFinite(percent.Value)) throw new ArgumentOutOfRangeException(nameof(percent));
+        lock (_gate)
+        {
+            var current = job.Snapshot;
+            if (current.State != BackgroundTaskState.Running) return;
+            job.Snapshot = current with
+            {
+                StatusText = string.IsNullOrWhiteSpace(text) ? current.StatusText : text[..Math.Min(1024, text.Length)],
+                ProgressPercent = updateProgress ? percent : current.ProgressPercent,
+            };
+            // Bound progress chatter behind a slow listener. The latest value
+            // remains visible to List and lifecycle events are always delivered.
+            if (_events.Count < 4 * MaxActive) _events.Enqueue(job.Snapshot);
+        }
+        Publish();
+    }
+
+    internal bool Cancel(Guid id)
+    {
+        lock (_gate)
+        {
+            var job = _active.Find(entry => entry.Snapshot.TaskId == id);
+            if (job is null || !job.Snapshot.CanCancel) return false;
+            Stop(job);
+        }
+        Publish();
+        return true;
+    }
+
+    private void Stop(Job job)
+    {
+        if (job.Snapshot.State == BackgroundTaskState.Queued)
+        {
+            job.Start.SetResult(false);
+            Finish(job, BackgroundTaskState.Cancelled);
+        }
+        else if (job.Cancelling is null)
+        {
+            _events.Enqueue(job.Snapshot = job.Snapshot with { State = BackgroundTaskState.Cancelling, StatusText = "Cancelling..." });
+            job.Cancelling = job.Stop.CancelAsync();
+        }
+    }
+
+    private void Finish(Job job, BackgroundTaskState state)
+    {
+        var completed = state == BackgroundTaskState.Completed;
+        var last = job.Snapshot;
+        var terminal = last with
+        {
+            State = state, CompletedAtUtc = DateTimeOffset.UtcNow,
+            ProgressPercent = completed ? 100 : last.ProgressPercent,
+            StatusText = completed && last.StatusText != "Starting..." ? last.StatusText : state.ToString(),
+            ErrorMessage = state == BackgroundTaskState.Failed ? "Background task failed." : null,
+        };
+        _active.Remove(job);
+        job.Stop.Dispose();
+        _events.Enqueue(job.Snapshot = terminal);
+        if (_history.Count == MaxHistory) _history.Dequeue();
+        _history.Enqueue(terminal);
+        Schedule();
+    }
+
+    // Never invoke package listeners under the gate. Reentrant cancellation
+    // follows the snapshot that triggered it, even for a second subscriber.
+    private void Publish()
+    {
+        lock (_gate)
+        {
+            if (_publishing) return;
+            _publishing = true;
+        }
+        while (true)
+        {
+            Action<JsonElement>? listeners;
+            BackgroundTaskSnapshot snapshot;
+            lock (_gate)
+            {
+                if (_events.Count == 0)
+                {
+                    _publishing = false;
+                    if (_shutdown is not null && _active.Count == 0)
+                    {
+                        Changed = null;
+                        _drained.TrySetResult();
+                    }
+                    return;
+                }
+                snapshot = _events.Dequeue();
+                listeners = Changed;
+            }
+            if (listeners is null) continue;
+            var value = JsonSerializer.SerializeToElement(snapshot, JsonSerializerOptions.Web);
+            foreach (Action<JsonElement> listener in listeners.GetInvocationList())
+            {
+                try { listener(value); }
+                catch (Exception) { /* A subscriber cannot prevent terminal delivery to another observer. */ }
+            }
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            if (_shutdown is not null) return new(_shutdown);
+            // Finish releases a slot before notifying subscribers. A listener
+            // can initiate retirement while that terminal event is in flight.
+            _shutdown = Task.WhenAll(_active.Select(job => job.Execution).Append(_drained.Task));
+            foreach (var job in _active.ToArray()) Stop(job);
+        }
+        Publish();
+        return new(_shutdown);
+    }
+}

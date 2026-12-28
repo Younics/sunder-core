@@ -17,6 +17,7 @@ internal sealed partial class PresentationApp : Application
     private static readonly Dictionary<string, string?> Parameters = [];
     private static string _viewId = "";
     private static bool _light;
+    private readonly PresentationTasks _tasks = new();
     private IAppPackageActivationV1? _activation;
     private IAppViewCallbacksV1? _callbacks;
     private Task _presenting = Task.CompletedTask;
@@ -56,7 +57,7 @@ internal sealed partial class PresentationApp : Application
         {
             if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime)
                 throw new InvalidOperationException("A Browser presentation requires a single view.");
-            var host = await PresentationHost.ConnectAsync(token);
+            var host = await PresentationHost.ConnectAsync(_tasks, token);
             token.ThrowIfCancellationRequested();
             _activation = await new AppModule().CreateAsync(host, host);
             token.ThrowIfCancellationRequested();
@@ -86,6 +87,7 @@ internal sealed partial class PresentationApp : Application
         {
             if (ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
             if (!token.IsCancellationRequested) Report("unavailable");
+            await _tasks.DisposeAsync();
         }
     }
 
@@ -99,8 +101,12 @@ internal sealed partial class PresentationApp : Application
     internal static async Task Close()
     {
         if (Lifetime.IsCancellationRequested) return;
-        Lifetime.Cancel();
+        try { Lifetime.Cancel(); }
+        catch (AggregateException) { /* A package callback cannot prevent task and view retirement. */ }
         if (Current is not PresentationApp app) return;
+        // Warmup can itself be awaiting a queued delegate. Stop admission
+        // before joining it and keep its services alive until the work drains.
+        await app._tasks.DisposeAsync();
         await app._presenting;
         if (app.ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
         try

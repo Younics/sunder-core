@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Compile Remove="PackedAppActivationProbe.cs" />
+    <Compile Include="..\..\packages\Sunder.Package.Build\Browser\PresentationTasks.cs.in" Link="TestSupport\PresentationTasks.cs" />
     <Compile Include="..\Shared\Platform\SymbolicLinkFactAttribute.cs" Link="TestSupport\SymbolicLinkFactAttribute.cs" />
     <None Include="PackedAppActivationProbe.cs" />
     <EmbeddedResource Include="..\Sunder.Sdk.Worker.Tests\TestSupport\WorkerHarness.cs" LogicalName="WorkerHarnessSources.WorkerHarness.cs" />

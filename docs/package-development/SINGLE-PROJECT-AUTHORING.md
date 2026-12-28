@@ -346,6 +346,14 @@ non-secret fields. Use typed Worker operations for credentials and shared
 application state. Standalone previews have no Host connection. Local files,
 raw storage and native services are unavailable to the presentation.
 
+`IBackgroundTaskQueue` schedules UI delegates in the current frame. The queue
+accepts up to 32 active requests (four running), keeps the last 32 terminal
+snapshots and limits each serialized request to 8,192 characters. Closing a frame
+cancels its queued and running delegates. A task ID, metadata and progress are
+private to that frame. For an operation that other devices can observe or that
+must continue after disconnect, start it in the Worker and expose its status
+and cancellation through your package API. Use the queue to observe that work.
+
 The producer generates a temporary `net11.0-browser` application, restores
 Browser, Fluent and Inter packages at the App's exact Avalonia version and
 publishes in Release. This additional restore can require network access even
