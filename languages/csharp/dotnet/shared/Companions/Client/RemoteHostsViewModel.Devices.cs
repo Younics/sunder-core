@@ -20,6 +20,7 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private IReadOnlyList<ProfileRow> _otherDevices = [];
     private CancellationTokenSource? _deviceCheck;
     private Task _checkingDevices = Task.CompletedTask;
+    private bool _chooserActive = true;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowingSheet), nameof(ShowingDevices),
         nameof(AddingDevice), nameof(ConfirmDisconnect), nameof(ShowingQrHelp), nameof(SheetTitle))]
     private string _sheet = "";
@@ -134,7 +135,6 @@ internal sealed partial class RemoteHostsViewModel
         {
             EditingPins = false;
             Sheet = "";
-            OtherDevices = [];
             if (_pendingFollow) FollowPrimary();
         }
     }
@@ -148,35 +148,96 @@ internal sealed partial class RemoteHostsViewModel
     private void RefreshAvailability()
     {
         _deviceCheck?.Cancel();
-        if (ShowingDevices && _selection is { } attempt && OtherDevices.Count > 0)
+        OtherDevices = [];
+        if (_chooserActive && ShowingDevices && _selection is { Connection: { } connection } attempt)
         {
             var stop = _deviceCheck = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token);
-            _checkingDevices = CheckDevicesAsync(OtherDevices, stop, _checkingDevices);
+            _checkingDevices = CheckOtherDevicesAsync(connection.Host, stop, _checkingDevices);
         }
     }
 
-    // The native profile vault uses an exclusive lease. Probe one saved peer
-    // at a time, only for the visible chooser, and drain before switching.
-    private async Task CheckDevicesAsync(IReadOnlyList<ProfileRow> rows, CancellationTokenSource stop, Task prior)
+    private async Task CheckOtherDevicesAsync(RememberedHost current, CancellationTokenSource stop, Task prior)
     {
         try
         {
             await prior;
-            foreach (var row in rows)
-            {
-                if (stop.IsCancellationRequested) return;
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(5));
-                string status;
-                try { status = await companions.CheckReadyAsync(row.Host, deadline.Token) ? "Available" : "Runtime stopped"; }
-                catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { status = "Unreachable"; }
-                if (!stop.IsCancellationRequested) row.Availability = status;
-            }
+            stop.Token.ThrowIfCancellationRequested();
+            var saved = await companions.ListAsync(stop.Token);
+            if (stop.IsCancellationRequested) return;
+            OtherDevices = saved.Where(h => h.Profile.DeviceId != current.Profile.DeviceId)
+                .Select(h => new ProfileRow(h)).ToArray();
+            await CheckDevicesAsync(OtherDevices, stop.Token);
         }
-        finally
+        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
         {
-            if (_deviceCheck == stop) _deviceCheck = null;
-            stop.Dispose();
+            if (stop.IsCancellationRequested) return;
+            Sheet = "";
+            MenuNotice = "Couldn’t load saved devices. Check device storage.";
+        }
+        finally { EndDeviceCheck(stop); }
+    }
+
+    internal void SetChooserActive(bool active)
+    {
+        if (_disposed || _chooserActive == active) return;
+        _chooserActive = active;
+        if (Picker is { } picker) _checkingDevices = picker.SetActive(active);
+        if (ShowingDevices) RefreshAvailability();
+        if (!Choosing) return;
+        if (active) CheckSavedHosts();
+        else
+        {
+            _deviceCheck?.Cancel();
+            foreach (var row in Profiles) row.Availability = "Not checked";
+        }
+    }
+
+    internal void CheckSavedHosts()
+    {
+        if (_disposed || !_chooserActive || !Choosing || Busy || _scan is not null || Profiles.Count == 0) return;
+        _deviceCheck?.Cancel();
+        var stop = _deviceCheck = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _checkingDevices = CheckProfilesAsync(Profiles, stop, _checkingDevices);
+    }
+
+    private Task DrainDeviceChecksAsync(CancellationToken token)
+    {
+        _deviceCheck?.Cancel();
+        return _checkingDevices.WaitAsync(TimeSpan.FromSeconds(5), token);
+    }
+
+    private async Task StopCheckingAsync()
+    {
+        try { await DrainDeviceChecksAsync(CancellationToken.None); }
+        catch (TimeoutException) { /* A native prompt may outlive the chooser. Later checks still wait for it. */ }
+    }
+
+    // The native profile vault uses an exclusive lease. Probe one saved peer
+    // at a time, only for the visible chooser, and drain before switching.
+    private async Task CheckProfilesAsync(IReadOnlyList<ProfileRow> rows, CancellationTokenSource stop, Task prior)
+    {
+        try
+        {
+            await prior;
+            if (!stop.IsCancellationRequested) await CheckDevicesAsync(rows, stop.Token);
+        }
+        finally { EndDeviceCheck(stop); }
+    }
+
+    private void EndDeviceCheck(CancellationTokenSource stop)
+    {
+        if (_deviceCheck == stop) _deviceCheck = null;
+        stop.Dispose();
+    }
+
+    private async Task CheckDevicesAsync(IReadOnlyList<ProfileRow> rows, CancellationToken token)
+    {
+        foreach (var row in rows) row.Availability = "Checking…";
+        foreach (var row in rows)
+        {
+            if (token.IsCancellationRequested) return;
+            var status = await CompanionAvailability.CheckAsync(companions, row.Host, token);
+            if (!token.IsCancellationRequested) row.Availability = status;
         }
     }
 
@@ -194,30 +255,14 @@ internal sealed partial class RemoteHostsViewModel
         else DrawerOpen = false;
     }
 
-    [RelayCommand]
-    internal async Task ShowDevicesAsync()
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    internal Task ShowDevicesAsync()
     {
-        if (!CompactConnected || Busy || _selection is not { Connection: { } connection } attempt) return;
-        if (ShowingSheet) { Sheet = ""; return; }
+        if (!CompactConnected || Busy || _selection?.Connection is null) return Task.CompletedTask;
+        if (ShowingSheet) { Sheet = ""; return Task.CompletedTask; }
         DrawerOpen = true;
-        OtherDevices = [];
         Sheet = "devices";
-        try
-        {
-            await _checkingDevices;
-            if (attempt != _selection || !ShowingSheet) return;
-            var current = await companions.ListAsync(attempt.Stop.Token);
-            if (attempt != _selection || !ShowingSheet) return;
-            OtherDevices = current.Where(h => h.Profile.DeviceId != connection.Host.Profile.DeviceId)
-                .Select(h => new ProfileRow(h)).ToArray();
-            RefreshAvailability();
-        }
-        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
-        {
-            if (attempt != _selection || !ShowingSheet) return;
-            Sheet = "";
-            MenuNotice = "Couldn’t load saved devices. Check device storage.";
-        }
+        return _checkingDevices;
     }
 
     [RelayCommand]
@@ -231,10 +276,14 @@ internal sealed partial class RemoteHostsViewModel
     {
         // Close and drain the original peer first, then check the exact saved
         // enrollment again. Never retarget a click to a replacement by name.
-        await LeaveAsync("");
+        await LeaveAsync("", checkAvailability: false);
         if (!Choosing || _disposed || Busy || StorageUnavailable) return;
         var target = Profiles.FirstOrDefault(p => p.Host == expected);
-        if (target is null) Notice = "That device is no longer saved.";
+        if (target is null)
+        {
+            Notice = "That device is no longer saved.";
+            CheckSavedHosts();
+        }
         else await ConnectAsync(target);
     }
 
@@ -245,6 +294,11 @@ internal sealed partial class RemoteHostsViewModel
             || !(Choosing || CompactConnected && AddingDevice || WideConnected && Picker?.Adding == true)) return;
         var session = _selection;
         using var stop = _scan = new CancellationTokenSource();
+        if (Choosing)
+        {
+            _deviceCheck?.Cancel();
+            foreach (var row in Profiles.Where(p => p.Availability == "Checking…")) row.Availability = "Not checked";
+        }
         CompanionInvitation? invitation = null;
         try
         {
@@ -257,7 +311,7 @@ internal sealed partial class RemoteHostsViewModel
             // valid invitation or an explicit switch to the link editor leaves it.
             // Keep the scan cancellable by suspension and cross-tab removal
             // while the previous connection drains and the chooser refreshes.
-            if (session is not null) await LeaveAsync("", completingScan: stop);
+            if (session is not null) await LeaveAsync("", completingScan: stop, checkAvailability: false);
             if (stop.IsCancellationRequested || _disposed || !Choosing || Busy || StorageUnavailable) return;
             _scan = null;
             if (invitation is null) Add();
@@ -274,8 +328,14 @@ internal sealed partial class RemoteHostsViewModel
         }
         finally
         {
-            if (_scan == stop) _scan = null;
             invitation?.Dispose();
+            // A decoded invitation, even one for an already remembered Host,
+            // must never trigger a dial. Resume checks after a cancelled scan.
+            if (_scan == stop)
+            {
+                _scan = null;
+                CheckSavedHosts();
+            }
         }
     }
 
@@ -297,7 +357,7 @@ internal sealed partial class RemoteHostsViewModel
                 Sheet = action;
                 break;
             case "link" when AddingDevice || ShowingQrHelp:
-                await LeaveAsync("");
+                await LeaveAsync("", checkAvailability: false);
                 Add();
                 break;
             case "leave" when ConfirmDisconnect:

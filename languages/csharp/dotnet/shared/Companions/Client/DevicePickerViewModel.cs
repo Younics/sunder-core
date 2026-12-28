@@ -37,6 +37,8 @@ internal sealed partial class DevicePickerViewModel(
     private CancellationTokenSource? _stop;
     private Task _checking = Task.CompletedTask;
     private bool _stopped;
+    private bool _active = true;
+    private bool _refreshOnBack;
     private bool _marked = thisComputer;
     private string _localStatus = "Connected";
     public bool Paired => current is not null;
@@ -61,11 +63,30 @@ internal sealed partial class DevicePickerViewModel(
         if (Rows.FirstOrDefault(d => d.Local && d.Selected) is { } local) local.Availability = status;
     }
 
-    internal Task StartAsync(Task prior)
+    internal Task StartAsync(Task prior, bool active = true)
     {
         if (_stopped) return Task.CompletedTask;
         _checking = prior;
-        return RefreshAsync();
+        return SetActive(active);
+    }
+
+    internal Task SetActive(bool active)
+    {
+        _active = active;
+        if (active && Listing) return RefreshAsync();
+        _stop?.Cancel();
+        _refreshOnBack = true;
+        foreach (var row in Rows.Where(d => !d.Selected && !d.Local)) row.Availability = "Not checked";
+        return _checking;
+    }
+
+    partial void OnPageChanged(string value)
+    {
+        if (value == "add" && _stop is not null)
+        {
+            _stop.Cancel();
+            _refreshOnBack = true;
+        }
     }
 
     internal Task Stop()
@@ -78,8 +99,9 @@ internal sealed partial class DevicePickerViewModel(
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task RefreshAsync()
     {
-        if (_stopped) return Task.CompletedTask;
+        if (_stopped || !_active) return _checking;
         if (LocalDetails) return choose(this, "refresh", null);
+        _refreshOnBack = false;
         _stop?.Cancel();
         var stop = _stop = new();
         return _checking = LoadAsync(stop, _checking);
@@ -106,11 +128,7 @@ internal sealed partial class DevicePickerViewModel(
             foreach (var device in devices.Where(d => !d.Selected && !d.Local))
             {
                 token.ThrowIfCancellationRequested();
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(5));
-                string status;
-                try { status = await companions.CheckReadyAsync(device.Host!, deadline.Token) ? "Available" : "Runtime stopped"; }
-                catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { status = "Offline"; }
+                var status = await CompanionAvailability.CheckAsync(companions, device.Host!, token);
                 if (!token.IsCancellationRequested) device.Availability = status;
             }
         }
@@ -147,7 +165,11 @@ internal sealed partial class DevicePickerViewModel(
         if (_stopped) return;
         switch (action)
         {
-            case "back": Detail = null; Page = Scanning ? "add" : ""; break;
+            case "back":
+                Detail = null;
+                Page = Scanning ? "add" : "";
+                if (Listing && _refreshOnBack) _ = RefreshAsync();
+                break;
             case "add" when Listing: Page = "add"; break;
             case "qr" when Adding && CanScan: await choose(this, action, null); break;
             case "qr" when Adding: Page = "qr"; break;

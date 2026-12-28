@@ -8,9 +8,11 @@ export async function start(origin, takeInvitation) {
     const runtime = await dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin).create();
     runtime.setModuleImports("profiles", profiles);
     runtime.setModuleImports("surface", surface);
+    const chooserActive = () => !document.hidden && navigator.onLine;
     let pending;
     runtime.setModuleImports("launch", {
         takeInvitation,
+        chooserActive,
         scan: () => scan(bytes => shell.ReadFrame(bytes)),
         stopScan,
         origin: () => origin,
@@ -59,6 +61,10 @@ export async function start(origin, takeInvitation) {
     const exports = await runtime.getAssemblyExports(config.mainAssemblyName);
     const shell = exports.Sunder.Browser.BrowserApp;
     const stopWatching = profiles.watch(id => shell.ProfileRemoved(id));
+    const refreshChooser = () => shell.SetChooserActive(chooserActive());
+    document.addEventListener("visibilitychange", refreshChooser);
+    document.addEventListener("resume", refreshChooser);
+    addEventListener("online", refreshChooser);
     addEventListener("offline", () => void shell.Suspend());
     document.addEventListener("freeze", () => void shell.Suspend());
     addEventListener("pagehide", () => { stopWatching(); void shell.Suspend(); }, { once: true });

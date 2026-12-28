@@ -44,6 +44,12 @@ public sealed partial class BrowserApp : Application
     [JSImport("takeInvitation", "launch")]
     private static partial string TakeInvitation();
 
+    [JSImport("chooserActive", "launch")]
+    private static partial bool ChooserActive();
+
+    [JSExport]
+    internal static void SetChooserActive(bool active) => _hosts?.SetChooserActive(active);
+
     [JSImport("ready", "launch")]
     private static partial void Ready();
 
@@ -100,9 +106,11 @@ public sealed partial class BrowserApp : Application
 
     private static async Task InitializeHostsAsync(RemoteHostsViewModel hosts)
     {
-        await hosts.RefreshAsync();
+        hosts.SetChooserActive(ChooserActive());
+        await hosts.LoadProfilesAsync(checkAvailability: false);
         var invitation = TakeInvitation();
         if (invitation.Length != 0) hosts.OfferInvitation(invitation);
+        else hosts.CheckSavedHosts();
         Ready();
     }
 }

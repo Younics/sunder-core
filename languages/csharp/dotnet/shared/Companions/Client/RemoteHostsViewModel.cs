@@ -27,6 +27,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     private readonly CancellationTokenSource _lifetime = new();
     private Selection? _selection;
+    private long _profileRevision;
     private CompanionInvitation? _invitation;
     private CancellationTokenSource? _expiry;
     private bool _disposed;
@@ -34,7 +35,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     public sealed partial class ProfileRow(RememberedHost host) : ObservableObject
     {
         internal RememberedHost Host => host;
-        [ObservableProperty] private string _availability = "Checking…";
+        [ObservableProperty] private string _availability = "Not checked";
         public string Name => Host.Name;
         public string HostKey => Fingerprint(Host.Profile.Host.Fingerprint);
         public string DeviceKey => Fingerprint(Host.DeviceFingerprint);
@@ -142,14 +143,26 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     }
 
     [RelayCommand]
-    internal async Task RefreshAsync()
+    internal Task RefreshAsync() => LoadProfilesAsync(checkAvailability: true);
+
+    internal async Task LoadProfilesAsync(bool checkAvailability)
     {
         if (_disposed || Busy || !Choosing) return;
         Busy = true;
         try
         {
-            var profiles = await companions.ListAsync(_lifetime.Token);
+            await DrainDeviceChecksAsync(_lifetime.Token);
             if (_disposed) return;
+            // Another tab can remove a profile while storage is returning
+            // the previous snapshot. Never publish or probe the stale list.
+            RememberedHost[] profiles;
+            long revision;
+            do
+            {
+                revision = _profileRevision;
+                profiles = await companions.ListAsync(_lifetime.Token);
+                if (_disposed) return;
+            } while (revision != _profileRevision);
             if (StorageUnavailable) Notice = "";
             StorageUnavailable = false;
             Profiles = profiles.Select(h => new ProfileRow(h)).ToArray();
@@ -165,6 +178,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             Busy = false;
             OnPropertyChanged(nameof(ProfileLabel));
         }
+        if (checkAvailability) CheckSavedHosts();
     }
 
     [RelayCommand]
@@ -197,6 +211,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         Busy = true;
         try
         {
+            await DrainDeviceChecksAsync(_lifetime.Token);
+            if (_disposed) return;
             await companions.ForgetAsync(row.Host, _lifetime.Token);
             _downloads = new();
             ForgetLayout(row.Host.Profile.DeviceId);
@@ -279,6 +295,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         var token = attempt.Stop.Token;
         try
         {
+            await DrainDeviceChecksAsync(token);
+            if (_selection != attempt) return;
             var connection = await open(token);
             if (_selection != attempt)
             {
@@ -433,21 +451,24 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         return Task.CompletedTask;
     }
 
-    internal Task SuspendAsync()
+    internal async Task SuspendAsync()
     {
+        SetChooserActive(false);
         _scan?.Cancel();
         Link = "";
         if (Busy) _signIn?.Cancel();
-        if (_disposed || Busy || Choosing) return Task.CompletedTask;
-        return LeaveAsync(Connected || Connecting ? "Connection closed. Reconnect to refresh the Host state." : "");
+        if (_disposed || Busy) return;
+        if (Choosing) await StopCheckingAsync();
+        else await LeaveAsync(Connected || Connecting ? "Connection closed. Reconnect to refresh the Host state." : "");
     }
 
     internal Task ProfileRemovedAsync(string enrollment)
     {
+        if (_disposed || !Guid.TryParseExact(enrollment, "D", out var removed)) return Task.CompletedTask;
+        ++_profileRevision;
         _scan?.Cancel();
         _downloads = new();
-        if (Guid.TryParseExact(enrollment, "D", out var removed)) ForgetLayout(removed);
-        if (_disposed) return Task.CompletedTask;
+        ForgetLayout(removed);
         if (SigningIn && Busy) _signIn?.Cancel();
         if (Busy) return Task.CompletedTask;
         if (SigningIn)
@@ -458,13 +479,22 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         if (Choosing) return RefreshAsync();
         var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
-        if (current?.ToString("D") != enrollment) return Task.CompletedTask;
+        if (current != removed)
+        {
+            // The next Hub sign-in compares this inventory with private storage.
+            // Drop the removed enrollment even when the picker is closed.
+            Profiles = Profiles.Where(row => row.Host.Profile.DeviceId != removed).ToArray();
+            if (ShowingDevices) RefreshAvailability();
+            if (Picker?.Detail?.Host?.Profile.DeviceId == removed) ClosePopup();
+            else if (Picker is { } picker) _checkingDevices = picker.SetActive(_chooserActive);
+            return Task.CompletedTask;
+        }
         return LeaveAsync(Selected?.Host.Profile.LinkId is not null || Forgetting?.Host.Profile.LinkId is not null
             ? "Another tab forgot this Host. Sign in with Hub to restore access."
             : "Another tab forgot this Host. Pair again to reconnect.");
     }
 
-    private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null)
+    private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null, bool checkAvailability = true)
     {
         if (_scan != completingScan) _scan?.Cancel();
         ClearSignIn();
@@ -507,18 +537,17 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             }
             finally { previous.Stop.Dispose(); }
         }
-        if (!_disposed && !_checkingDevices.IsCompleted)
-        {
-            try { await _checkingDevices.WaitAsync(TimeSpan.FromSeconds(5)); }
-            catch (TimeoutException) { /* Refresh will report a busy vault. */ }
-        }
         Busy = false;
-        if (!_disposed) await RefreshAsync();
+        if (!_disposed) await LoadProfilesAsync(checkAvailability);
     }
 
     private void Changed()
     {
-        if (!Choosing && !Connected) _scan?.Cancel();
+        if (!Choosing && !Connected)
+        {
+            _deviceCheck?.Cancel();
+            _scan?.Cancel();
+        }
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Choosing));
         OnPropertyChanged(nameof(Verifying));
@@ -535,6 +564,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         _disposed = true;
         await _lifetime.CancelAsync();
         await LeaveAsync("");
+        await StopCheckingAsync();
         _lifetime.Dispose();
     }
 }

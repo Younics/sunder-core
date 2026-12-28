@@ -505,11 +505,12 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Enrollments;
         internal (string Host, string Device) Names;
         internal bool DenyStorage;
+        internal Func<Task<RememberedHost[]>>? ReadProfiles;
         internal Func<RememberedHost, CancellationToken, Task<bool>> Probe = (_, _) => Task.FromResult(true);
 
         public Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token) => Probe(host, token);
         public Task<RememberedHost[]> ListAsync(CancellationToken token) => DenyStorage
-            ? throw new UnauthorizedAccessException("sensitive-marker") : Task.FromResult(Saved.ToArray());
+            ? throw new UnauthorizedAccessException("sensitive-marker") : ReadProfiles?.Invoke() ?? Task.FromResult(Saved.ToArray());
         public Task ForgetAsync(RememberedHost host, CancellationToken token)
         {
             Saved.Remove(host);

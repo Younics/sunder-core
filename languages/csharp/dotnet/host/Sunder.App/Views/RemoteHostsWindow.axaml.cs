@@ -24,21 +24,22 @@ public partial class RemoteHostsWindow : Window
         DataContext = hosts;
         Opened += async (_, _) =>
         {
-            await hosts.RefreshAsync();
+            await hosts.LoadProfilesAsync(checkAvailability: ticket is null);
             if (ticket is not { } id || !IsVisible || !hosts.Choosing || hosts.StorageUnavailable) return;
             ticket = null;
             try
             {
                 var (target, add, signIn) = DesktopHostChoice.Consume(AppLocalState.RootPath, id, hosts.Profiles.Select(p => p.Host));
-                if (signIn) await hosts.SignInAsync();
-                else if (add) hosts.Add();
-                else if (target is not null) await hosts.ConnectAsync(hosts.Profiles.Single(p => p.Host == target));
+                if (signIn) { await hosts.SignInAsync(); return; }
+                if (add) hosts.Add();
+                else if (target is not null) { await hosts.ConnectAsync(hosts.Profiles.Single(p => p.Host == target)); return; }
                 else hosts.Notice = "The saved pairing changed or the switch expired. Choose a device.";
             }
             catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
             {
                 hosts.Notice = "Couldn’t restore your selection. Check saved devices and try again.";
             }
+            if (hosts.Choosing) hosts.CheckSavedHosts();
         };
     }
 

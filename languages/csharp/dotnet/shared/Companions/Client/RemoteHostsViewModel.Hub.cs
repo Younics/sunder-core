@@ -51,6 +51,8 @@ internal sealed partial class RemoteHostsViewModel
             if (session is null) Busy = true;
             OnPropertyChanged(nameof(CanReopenHub));
             OnPropertyChanged(nameof(HubPrompt));
+            await DrainDeviceChecksAsync(stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
             var current = await companions.ListAsync(stop.Token);
             if (current.Length != expected.Count || !expected.SetEquals(current)) throw CompanionHub.Invalid();
             stop.Token.ThrowIfCancellationRequested();
@@ -58,6 +60,7 @@ internal sealed partial class RemoteHostsViewModel
             if (session is not null)
             {
                 var saved = await companions.ListAsync(stop.Token);
+                stop.Token.ThrowIfCancellationRequested();
                 if (_disposed || _challenge != challenge || _selection != session) return;
                 Profiles = saved.Select(h => new ProfileRow(h)).ToArray();
             }

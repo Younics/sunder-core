@@ -79,7 +79,7 @@ internal sealed partial class RemoteHostsViewModel
         if (value != "devices" || _selection?.Connection is not { } session) return;
         var picker = Picker = new DevicePickerViewModel(companions, session.Host,
             SwitchToLocal is null ? null : Environment.MachineName, PickAsync, _preferences.ThisDevice) { CanScan = CanScan };
-        _checkingDevices = picker.StartAsync(_checkingDevices);
+        _checkingDevices = picker.StartAsync(_checkingDevices, _chooserActive);
     }
 
     private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
@@ -96,11 +96,12 @@ internal sealed partial class RemoteHostsViewModel
         {
             case "local" when SwitchToLocal is not null: await SwitchToLocal(); break;
             case "disconnect": await BackAsync(); break;
-            case "link": await LeaveAsync(""); Add(); break;
+            case "link": await LeaveAsync("", checkAvailability: false); Add(); break;
             case "switch" when host is not null: await SwitchSavedAsync(host); break;
             case "forget" when host is not null:
-                await LeaveAsync("");
+                await LeaveAsync("", checkAvailability: false);
                 if (Profiles.FirstOrDefault(p => p.Host == host) is { } profile) ReviewForget(profile);
+                else CheckSavedHosts();
                 break;
         }
     }

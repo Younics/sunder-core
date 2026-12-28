@@ -144,6 +144,16 @@ relay** and pair each device again. A changed setting alone cannot move
 existing registration credentials. To keep using the original pairings,
 restore the original setting before replacing keys.
 
+### Saved Host availability
+
+Opening the saved Hosts list checks each pairing in turn. **Available**
+means the Host authenticated and its Runtime is running. **Runtime stopped**
+means you need to start the Runtime on that computer. **Offline** means
+the check couldn't confirm access. Choose **Refresh** to try again.
+The Browser checks again when you return to the list after going offline
+or hiding the tab. These checks do not open your workspace, load package
+views or send pairing requests. Choose **Connect** to open a Host.
+
 ## Sign in with Hub
 
 Use this option to make a Host available on other devices through your
