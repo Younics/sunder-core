@@ -51,6 +51,7 @@ supplies its service bridge.
 ## Package and install
 
 Set your extension version in `sunder.package.json`, then run `npm run package`.
+The separate `package.json` version identifies the private npm project only.
 Use the archive path printed by the command:
 
 ```sh
@@ -63,7 +64,7 @@ sunder package install --file <archive.sunderpkg>
 - Edit services, components, styles, and package configuration as ordinary source.
 - Keep the private starter service for your own App/backend interaction.
 - Select external package APIs explicitly before using their generated tokens.
-- Add worker capabilities when using Host settings, state, files, secrets, or logging.
+- Omitted `workerCapabilities` grants no optional capabilities. List the ones you use, for example `"workerCapabilities": ["logging.v1"]`.
 - Commit the npm lockfile and `sunder-contracts.lock.json`; keep `.sunder/` and `dist/` untracked.
 
 Public service APIs have an explicit accept/check/freeze workflow. The App and

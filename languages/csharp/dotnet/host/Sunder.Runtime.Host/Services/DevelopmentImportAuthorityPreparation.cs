@@ -62,12 +62,24 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
             foreach (var artifact in artifacts)
                 AddInventory(artifact, selected.GetValueOrDefault(artifact.PackageId!)
                     ?? throw DevelopmentImportAuthorityStore.Invalid("A selected package needs its exact local --candidate archive."));
-            if (request.PlatformCatalogPath is not null)
+            if (subjects.Length == 0 && request.PlatformCatalogPath is not null)
+                throw DevelopmentImportAuthorityStore.Invalid("This package has no platform constraints. Omit --platform-catalog.");
+            var input = request.PlatformCatalogPath is null ? null : Path.GetFullPath(request.PlatformCatalogPath);
+            var directory = Directory.Exists(input) ? Path.TrimEndingDirectorySeparator(input) : null;
+            if (directory is not null) PackageStorePathGuard.EnsureNotReparsePoint(directory);
+            foreach (var subject in subjects)
             {
-                var path = Path.GetFullPath(request.PlatformCatalogPath);
+                token.ThrowIfCancellationRequested();
+                var path = directory is null ? input : SunderPlatformContractCatalog.FileInDirectory(directory, subject.CatalogSha256);
+                if (path is null || !File.Exists(path))
+                    throw DevelopmentImportAuthorityStore.Invalid($"Supply the {subject.AuthorityId} catalog {subject.CatalogSha256} with --platform-catalog <file-or-directory>. No Registry is inferred.");
                 PackageStorePathGuard.EnsureSafe(path, Path.GetDirectoryName(path)!);
-                var bytes = await DevelopmentImportAuthorityStore.ReadAsync(path, (int)Math.Min(67_108_864, remaining), token);
-                _ = SunderPlatformContractCatalog.Verify(bytes);
+                var bytes = await DevelopmentImportAuthorityStore.ReadAsync(path, (int)remaining, token);
+                remaining -= bytes.Length;
+                // Bind each file to its own pin even when multiple catalogs are supplied.
+                // Validate below checks canonical encoding, release and descriptor inventory.
+                if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != subject.CatalogSha256)
+                    throw DevelopmentImportAuthorityStore.Invalid($"The local catalog differs from {subject.AuthorityId} {subject.ReleaseVersion} ({subject.CatalogSha256}).");
                 catalogs.Add(Convert.ToBase64String(bytes));
             }
         }
@@ -131,12 +143,16 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
             {
                 var uri = new Uri(new Uri(origin + "/"), route);
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                // The catalog length and strong ETag identify the uncompressed representation.
+                request.Headers.AcceptEncoding.Add(new("identity"));
                 using var response = await http.SendAsync(request, requestToken);
+                var encoding = response.Content.Headers.ContentEncoding;
                 if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != uri
                     || response.Content.Headers.ContentType?.MediaType != "application/json"
+                    || encoding.Count > 1 || encoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase))
                     || etag is not null && response.Headers.ETag?.ToString() != etag
                     || length is not null && response.Content.Headers.ContentLength != length)
-                    throw DevelopmentImportAuthorityStore.Invalid("Registry evidence must be an exact successful same-origin JSON response.");
+                    throw DevelopmentImportAuthorityStore.Invalid("Registry evidence must be an exact successful same-origin uncompressed JSON response.");
                 maximum = (int)Math.Min(maximum, remaining);
                 if (maximum < 1 || response.Content.Headers.ContentLength > maximum) throw DevelopmentImportAuthorityStore.Invalid("Registry evidence exceeds its total byte budget.");
                 await using var input = await response.Content.ReadAsStreamAsync(requestToken); using var output = new MemoryStream(); var buffer = new byte[16 * 1024];

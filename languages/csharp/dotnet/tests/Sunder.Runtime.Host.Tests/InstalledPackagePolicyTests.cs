@@ -79,6 +79,7 @@ public sealed class InstalledPackagePolicyTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
+    [InlineData(true, true)]
     public async Task DiskInstallChecksImportsAndRestoresReviewedGraphOffline(bool optional, bool platform)
     {
         using var fixture = new DevelopmentImportAuthorityTests.Fixture(optional: optional, platform: platform) { Offline = true };
@@ -89,9 +90,27 @@ public sealed class InstalledPackagePolicyTests
         var archive = fixture.Temp.GetPath("consumer.sunderpkg");
         await SunderArchive.WriteDeterministicAsync(fixture.Folder, archive);
         var install = new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive);
+        if (!optional || platform)
+        {
+            var missing = await Assert.ThrowsAsync<InvalidDataException>(() => coordinator.ExecuteAsync([install]));
+            Assert.False(coordinator.HasPreparedStages);
+            Assert.Empty(await store.ListAsync());
+            if (platform)
+            {
+                // The selected owner also exports a platform contract absent from the consumer.
+                Assert.StartsWith(PackagePolicyErrorCodes.PolicyRequired, missing.Message);
+                Assert.Contains("example.local", missing.Message);
+                Assert.Contains("example.authority", missing.Message);
+                Assert.Contains("1 of 2", missing.Message);
+                Assert.Contains("sunder dev package prepare-imports", missing.Message);
+                Assert.Contains("--candidate", missing.Message);
+                Assert.Contains("--platform-catalog", missing.Message);
+                Assert.DoesNotContain(fixture.Folder, missing.Message);
+            }
+            else Assert.DoesNotContain("prepare-imports", missing.Message);
+        }
         if (!optional)
         {
-            await Assert.ThrowsAsync<InvalidDataException>(() => coordinator.ExecuteAsync([install]));
             // An installed package with the right ID/version must still implement the reviewed surface.
             var incompatible = CanonicalPackageTestBuilder.WriteExplodedPackage(fixture.Temp.GetPath("incompatible"),
                 "example.authority", "1.0.0", typeof(DevelopmentImportAuthorityTests).Assembly.Location, roles: ["app"]);
@@ -115,6 +134,7 @@ public sealed class InstalledPackagePolicyTests
         }
         else
         {
+            if (platform) await fixture.Preparation.PrepareAsync(inputs, default);
             var result = await coordinator.ExecuteAsync([install]);
             Assert.True(result.Success, result.Message);
             Assert.Empty(Assert.Single(await store.ListAsync()).DependsOn);

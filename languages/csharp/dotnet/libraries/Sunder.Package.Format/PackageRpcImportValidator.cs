@@ -117,6 +117,9 @@ internal static class PackageRpcImportValidator
                      static item => Key(item.PackageId), errors, optional: true))
         {
             ValidatePackageId(api.PackageId, "Package API import", errors);
+            if (api.Selection is not (null or "contracts"))
+                errors.Add($"Package API import '{api.PackageId}' has an unknown selection.");
+            var scoped = api.Selection == "contracts";
             if (api.Presence is not ("required" or "optional"))
             {
                 errors.Add($"Package API import '{api.PackageId}' must declare presence as 'required' or 'optional'.");
@@ -139,14 +142,17 @@ internal static class PackageRpcImportValidator
                     authorityKeys.Add(Key(snapshot.Kind, snapshot.Id));
                 }
             }
-            if (api.PackageId is not null) apiContracts.TryAdd(api.PackageId, refs);
+            // An independent provider import may select another contract from
+            // the same owner. Only a complete API must cover that provider too.
+            if (!scoped && api.PackageId is not null) apiContracts.TryAdd(api.PackageId, refs);
 
             if (api.PackageId is not null && artifacts.TryGetValue(api.PackageId, out var artifact))
             {
                 var constraints = artifactAuthorities[api.PackageId];
                 var packageAuthorities = constraints.Values.Where(static value => value.Kind == "package")
                     .Select(static value => Key(value.Kind, value.Id)).ToHashSet(StringComparer.Ordinal);
-                if (packageAuthorities.Count == 0 || !packageAuthorities.SetEquals(authorityKeys))
+                if (packageAuthorities.Count == 0 || !authorityKeys.IsSubsetOf(packageAuthorities)
+                    || !scoped && !packageAuthorities.SetEquals(authorityKeys))
                 {
                     errors.Add($"Package API import '{api.PackageId}' bundleRefs must cover exactly its package authority constraints.");
                 }
@@ -154,7 +160,7 @@ internal static class PackageRpcImportValidator
                 // the Registry must independently authenticate the complete selected artifact inventory.
                 var platformCount = constraints.Values.Count(static value => value.Kind == "platform");
                 if (refs.Count > artifact.PublicContractCount - platformCount
-                    || (platformCount == 0 && refs.Count != artifact.PublicContractCount))
+                    || (!scoped && platformCount == 0 && refs.Count != artifact.PublicContractCount))
                 {
                     errors.Add($"Package API import '{api.PackageId}' bundleRefs disagree with publicContractCount.");
                 }
@@ -162,12 +168,14 @@ internal static class PackageRpcImportValidator
 
             var useRefs = new HashSet<string>(StringComparer.Ordinal);
             var useRoles = new HashSet<string>(StringComparer.Ordinal);
+            var roots = new HashSet<string>(StringComparer.Ordinal);
             foreach (var reference in OrderedEntries(api.UseRefs, "packageApiImports.useRefs",
                          static item => Key(item.Role, item.ContractId, item.ContractVersion), errors))
             {
                 ValidateContractIdentity(reference.ContractId, reference.ContractVersion, "Contract use reference", errors);
                 var key = Key(reference.Role, reference.ContractId, reference.ContractVersion);
                 useRefs.Add(key);
+                roots.Add(Key(reference.ContractId, reference.ContractVersion));
                 if (!SunderPackageFormat.IsHostRole(reference.Role) || !roles.Contains(reference.Role!))
                 {
                     errors.Add($"Package API use reference '{reference.ContractId}' role '{reference.Role}' has no matching package target.");
@@ -182,12 +190,13 @@ internal static class PackageRpcImportValidator
                 }
                 coveredUses.Add(key);
             }
-            // A group grants exactly its own roles crossed with its complete bundle set.
+            // A group grants its own roles crossed with the selected roots.
+            // Passive reference bundles do not grant methods or discovery.
             // Owner/reexport groups can overlap without granting the same consumer roles.
             // Global reverse coverage below still rejects every ungranted local role use.
             foreach (var role in useRoles)
             {
-                foreach (var key in refs)
+                foreach (var key in scoped ? roots : refs)
                 {
                     if (!useRefs.Contains(Key(role, key)))
                     {

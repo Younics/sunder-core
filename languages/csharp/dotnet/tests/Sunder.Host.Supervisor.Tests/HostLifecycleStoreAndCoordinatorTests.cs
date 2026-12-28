@@ -479,8 +479,8 @@ public sealed partial class HostSupervisorFoundationTests
             coordinator.PrepareForFastShutdown();
 
             var stopwatch = Stopwatch.StartNew();
-            await Assert.ThrowsAsync<TimeoutException>(
-                () => coordinator.StopForSupervisorShutdownAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.ThrowsAsync<TimeoutException>(() => coordinator.StopForSupervisorShutdownAsync())
+                .WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.InRange(stopwatch.Elapsed, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5));
         }

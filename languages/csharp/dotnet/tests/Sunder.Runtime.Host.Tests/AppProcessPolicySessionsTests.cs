@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
@@ -308,6 +308,7 @@ public sealed partial class AppProcessPolicySessionsTests
         var session = await fixture.OpenAsync();
         await fixture.Sessions.PermitAsync(fixture.Request(session), fixture.Peer, default);
         await fixture.Sessions.ShutdownAsync(fixture.Session(session), fixture.Peer, default);
+        Assert.DoesNotContain(fixture.Logs.Entries, entry => entry.Level >= LogLevel.Warning);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(5));
         await fixture.Sessions.EnforceAsync(default);
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(14));
@@ -316,6 +317,9 @@ public sealed partial class AppProcessPolicySessionsTests
         fixture.Policy.Clock.Advance(TimeSpan.FromSeconds(1));
         await fixture.Sessions.EnforceAsync(default);
         Assert.Equal(2, fixture.Process.Terminations);
+        var forced = Assert.Single(fixture.Logs.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Equal(session.SessionId, forced.Properties["PolicySessionId"]);
+        Assert.Equal(fixture.Peer.ProcessId, forced.Properties["ProcessId"]);
         Assert.True((await fixture.Sessions.HeartbeatAsync(fixture.Session(session), fixture.Peer, default)).ShutdownRequired);
     }
 
@@ -452,6 +456,7 @@ public sealed partial class AppProcessPolicySessionsTests
     private sealed class Fixture : IDisposable
     {
         private readonly FakeController _processes = new();
+        internal RecordingLogSink Logs { get; } = new();
         internal ActivePolicyTestContext Policy { get; } = new();
         internal RuntimeProtocolDescriptor Protocol { get; } = new();
         internal AppPolicyPeer Peer { get; }
@@ -469,7 +474,7 @@ public sealed partial class AppProcessPolicySessionsTests
             Sessions = CreateSessions(Protocol);
         }
         internal AppProcessPolicySessions CreateSessions(RuntimeProtocolDescriptor protocol) => new(Policy.Paths, protocol, Snapshots,
-            Policy.Clock, Policy.Time, _processes, NullLogger<AppProcessPolicySessions>.Instance);
+            Policy.Clock, Policy.Time, _processes, Logs.CreateLogger<AppProcessPolicySessions>());
         internal Task<RuntimeAppPolicySessionDescriptor> OpenAsync() => Sessions.OpenAsync(new(Identity), Peer, default);
         internal RuntimeAppPolicySessionRequest Session(RuntimeAppPolicySessionDescriptor value) => new(value.SessionId, value.Process.AppGenerationId, value.Process.RuntimeInstanceId);
         internal RuntimeAppPackageLoadPermitRequest Request(RuntimeAppPolicySessionDescriptor value) => new(Session(value), new(ActivePolicyTestContext.Package.PackageId, "1.0.0", ActivePolicyTestContext.Package.PackageContentIdentity)) { SnapshotId = new('a', 32) };

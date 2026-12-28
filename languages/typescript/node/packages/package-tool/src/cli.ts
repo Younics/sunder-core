@@ -10,6 +10,7 @@ import { restoreContracts, type ContractRestoreOptions } from "./rpc-contract-re
 import { collectContractCache } from "./rpc-contract-cache-gc";
 import { DEFAULT_CONTRACT_CACHE } from "./rpc-contract-cache";
 import { packageApiCommand, type PackageApiRequest } from "./rpc-package-commands";
+import { selectionChanges, selectionIntent } from "./rpc-selection-review";
 import { importContractPublication } from "./rpc-publication";
 import { consumerRoles, type RegistryOriginOptions } from "./rpc-contract-lock";
 import { editPrivateProjectMetadata, type PrivateMetadataEdit } from "./metadata-edit";
@@ -37,11 +38,13 @@ async function main(): Promise<void> {
   if (command === "api" || command === "platform") {
     const { project, request } = command === "platform" ? parsePlatformApi(argumentsList) : parsePackageApi(argumentsList);
     const result = await packageApiCommand(project, { ...request, ...registryOptions });
-    process.stdout.write(result.changed ? "Committed package API lock changes. Run generate/build to refresh outputs.\n" : "Package API lock is unchanged.\n");
+    process.stdout.write(!result.changed ? "Package API lock is unchanged.\n" : request.preview ? "Proposed package API changes. The lock is unchanged.\n"
+      : "Committed package API lock changes. Run generate/build to refresh outputs.\n");
+    if (result.previous) for (const line of selectionChanges(result.previous, result.lock)) process.stdout.write(line + "\n");
     for (const artifact of result.lock.packageArtifacts.values()) {
       const consumer = result.lock.packageImports.get(artifact.packageId);
-      process.stdout.write(`${artifact.packageId} ${artifact.selectedPackageVersion}; range=${artifact.requestedVersionRange}; prerelease=${artifact.includePrerelease}; presence=${consumer?.presence ?? "provider-only"}; contracts=${artifact.publicContractCount}\n`);
-      for (const contract of artifact.contracts.values()) process.stdout.write(`  ${contract.contractId} ${contract.contractVersion}; descriptor=${contract.descriptorSha256}; ABI=${contract.abiSha256}; required=${consumer?.requiredContracts.includes(contract.contractId) ?? false}\n`);
+      process.stdout.write(`${artifact.packageId} ${artifact.selectedPackageVersion}; range=${artifact.requestedVersionRange}; prerelease=${artifact.includePrerelease}; presence=${consumer?.presence ?? "provider-only"}; contracts=${artifact.publicContractCount}; ${selectionIntent(result.lock, artifact.packageId)}\n`);
+      if (request.operation === "list") for (const contract of artifact.contracts.values()) process.stdout.write(`  ${contract.contractId} ${contract.contractVersion}; descriptor=${contract.descriptorSha256}; ABI=${contract.abiSha256}; required=${consumer?.requiredContracts.includes(contract.contractId) ?? false}\n`);
     }
     for (const [key, imported] of result.lock.platformImports)
       process.stdout.write(`platform ${key}: ${imported.contractId} ${imported.resolvedContractVersion}; catalog=${imported.selectedAuthorityContentIdentity}; registry=${imported.registryOrigin ?? "local"}\n`);
@@ -141,12 +144,14 @@ function parsePlatformApi(args: readonly string[]): { project: string; request: 
   for (let index = 1; index < args.length; index++) {
     const argument = args[index]!;
     if (!argument.startsWith("-")) { positional.push(argument); continue; }
+    if (argument === "--preview" && !values.has(argument)) { values.set(argument, "true"); continue; }
     if (!["--project", "--cache-root", "--registry", "--local-name", "--platform-catalog", "--version"].includes(argument) || values.has(argument))
       throw new Error("Platform commands accept unique project/cache-root/registry/local-name/platform-catalog/version options.");
     const value = requiredValue(args, ++index, argument); if (!value.trim()) throw new Error("Platform arguments must be nonempty."); values.set(argument, value);
   }
   if (operation === "update" ? positional.length > 1 : positional.length !== (operation === "list" ? 0 : 1)) throw new Error("Platform command has missing or extra contract arguments.");
   return { project: resolve(values.get("--project") ?? process.cwd()), request: { operation: `platform-${operation}`,
+    ...(values.has("--preview") ? {preview: true} : {}),
     ...(values.has("--version") ? { versionRange: values.get("--version")! } : {}),
     ...(positional[0] === undefined ? {} : { contractId: positional[0] }),
     ...(values.has("--registry") ? { registryOrigin: values.get("--registry")! } : {}), ...(values.has("--local-name") ? { localName: values.get("--local-name")! } : {}),
@@ -166,7 +171,8 @@ function parsePackageApi(args: readonly string[]): { project: string; request: P
     if (argument === "--include-prerelease" || argument === "--exclude-prerelease") {
       if (prerelease !== undefined) throw new Error("Prerelease include/exclude flags are mutually exclusive."); prerelease = argument === "--include-prerelease"; continue;
     }
-    if (!["--project", "--cache-root", "--version", "--registry", "--presence", "--local-name", "--candidate", "--platform-catalog", "--consumer-roles"].includes(argument)) throw new Error("Unknown package API option.");
+    if (argument === "--preview") continue;
+    if (!["--project", "--cache-root", "--version", "--registry", "--presence", "--local-name", "--candidate", "--platform-catalog", "--consumer-roles", "--services"].includes(argument)) throw new Error("Unknown package API option.");
     const value = requiredValue(args, ++index, argument); if (!value.trim()) throw new Error("Package API values must be nonempty."); values.set(argument, value);
   }
   const count = operation === "list" ? 0 : ["require", "unrequire", "implement", "unimplement"].includes(operation) ? 2 : 1;
@@ -177,6 +183,8 @@ function parsePackageApi(args: readonly string[]): { project: string; request: P
     ...(values.has("--version") ? { versionRange: values.get("--version")! } : {}), ...(values.has("--registry") ? { registryOrigin: values.get("--registry")! } : {}),
     ...(presence === undefined ? {} : { presence }), ...(prerelease === undefined ? {} : { includePrerelease: prerelease }),
     ...(values.has("--consumer-roles") ? { consumerRoles: consumerRoles(values.get("--consumer-roles")!.split(",")) } : {}),
+    ...(values.has("--services") ? { services: values.get("--services")! } : {}),
+    ...(seen.has("--preview") ? { preview: true } : {}),
     ...(values.has("--local-name") ? { localName: values.get("--local-name")! } : {}),
     ...(values.has("--candidate") ? { candidate: resolve(values.get("--candidate")!) } : {}),
     ...(values.has("--platform-catalog") ? { platformCatalog: resolve(values.get("--platform-catalog")!) } : {}),
@@ -286,7 +294,7 @@ function help(): void {
   process.stdout.write("Services: schemaVersion 3 uses services: { module: 'src/services.ts' } (or checked .js). Export defineService definitions; Worker bootstrap and #sunder/api are generated. Private versions follow the full package SemVer and need no Accept/Freeze. Public services retain explicit source projection review; missing historical projection evidence requires restoring the reviewed baseline or accepting a new Major tuple.\n\nConsumer roles: api add defaults to app,runtime; targeted api update preserves intent unless --consumer-roles app|runtime|app,runtime is supplied. Every lock requires explicit role intent and immutable projection pins.\n\n");
   process.stdout.write("Development Registry: --development-registry explicitly permits canonical http://localhost[:nondefault-port]/ origins for this invocation, including offline generation/build/pack. Other HTTP hosts and locked-origin overrides remain rejected. HTTPS is the default.\n\n");
   process.stdout.write("Platform providers: platform implement <contract> [--platform-catalog <catalog.json>] [--registry <origin>] [--version <range>] [--local-name <key>] | platform update [contract] [--version <range>] | platform unimplement <contract> | platform list\nSelect an explicit local catalog for Registry-independent development, or a Registry for published catalogs. Catalog releases are independent of SDK versions. Restore retains exact locked selections; update retains their release ranges unless overridden. Local updates require --platform-catalog; targeted --registry updates can bind a local selection, but cannot override an existing Registry origin.\n\n");
-  process.stdout.write("Package APIs: api add <package> --version <range> [--candidate <archive>] [--registry <origin>] [--presence required|optional] | api update [package] | api remove <package> | api list | api require|unrequire|implement|unimplement <package> <contract>\nLocal candidate selection requires no Registry. Use --platform-catalog with candidates that import Core APIs. Use --project, --cache-root, and explicit --include-prerelease/--exclude-prerelease as applicable. Add/implement support --local-name for the generated facade/provider key. Ordinary generation/build is offline; SUNDER_CONTRACT_CACHE selects a nondefault build cache.\n\n");
+  process.stdout.write("Package APIs: api add <package> --version <range> [--candidate <archive>] [--registry <origin>] [--presence required|optional] | api update [package] | api remove <package> | api list | api require|unrequire|implement|unimplement <package> <contract>\nUse --consumer-roles runtime --services 'contract.id:discover+invoke|other.id:discover' to select actions. Targeted update retains scope unless you supply --services. Use --services all for complete selection. Add --preview to review changes without writing the lock.\nLocal candidate selection requires no Registry. Use --platform-catalog with candidates that import Core APIs. Use --project, --cache-root, and explicit --include-prerelease/--exclude-prerelease as applicable. Add/implement support --local-name for the generated facade/provider key. Ordinary generation/build is offline; SUNDER_CONTRACT_CACHE selects a nondefault build cache.\n\n");
   process.stdout.write("Explicit cache GC: contracts gc --lock <reviewed-lock> [--lock <reviewed-lock> ...] [--cache-root <path>] [--grace-days <1..365; default 7>]\nPruned entries require explicit restore. Include all workspace locks you want to retain.\n\n");
   process.stdout.write("Exact contract cache: contracts restore --project <path> [--cache-root <path>] [--candidate <archive.sunderpkg>] [--platform-catalog <catalog.json>]. Local package and catalog inputs can be supplied together. Candidates use the local Sunder CLI via SUNDER_CLI; all content must match the exact lock. Local selections never fall back to a Registry. Lock selections are unchanged.\n\n");
   process.stdout.write("Owned contracts: contracts check --project <path> | contracts accept [key] --project <path> [--current-version <version>] [--next-version <version>] [--acknowledge-breaking-change] | contracts freeze [key] --project <path>\nFresh projects first configure every import, even when complete source names not-yet-selected providers. Exact import and input checks remain active; first Accept compiles the complete graph before generation. Accepted projects retain full source checks; prior receipt/export/marker evidence requires the original baseline. A new selected key may specify a stable --next-version alone; existing versions require a current/next version pair.\n\n");

@@ -160,6 +160,7 @@ test("online platform restoration uses original catalogs and matches exact offli
     let requests = 0;
     const fetchImplementation: typeof fetch = async (input, init) => {
       requests++; assert.equal(init?.redirect, "error"); const url = String(input);
+      assert.equal(new Headers(init?.headers).get("accept-encoding"), "identity");
       return url.endsWith("/catalog") ? response(url, c.envelope, { etag: `"${c.requirement.contentIdentity}"` }) : response(url, compact(metadata(c, url)));
     };
     assert.equal(await restoreContracts(c.root, { cacheRoot: c.cache, fetchImplementation }), 1);
@@ -172,7 +173,7 @@ test("online platform restoration uses original catalogs and matches exact offli
   } finally { await c.dispose(); }
 });
 
-for (const failure of ["content", "inventory", "digest", "url", "etag", "length", "size-kind", "media", "redirect", "origin", "lock-edit"]) test(`platform restore rejects ${failure} before cache publication`, async () => {
+for (const failure of ["content", "inventory", "digest", "url", "etag", "encoding", "length", "size-kind", "media", "redirect", "origin", "lock-edit"]) test(`platform restore rejects ${failure} before cache publication`, async () => {
   const c = await fixture();
   try {
     const fetchImplementation: typeof fetch = async input => {
@@ -181,6 +182,7 @@ for (const failure of ["content", "inventory", "digest", "url", "etag", "length"
         bytes = c.envelope; headers.etag = `"${c.requirement.contentIdentity}"`;
         if (failure === "content") bytes = compact({ ...c.envelopeValue, releaseVersion: "1.1.1" });
         if (failure === "etag") headers.etag = "W/" + headers.etag;
+        if (failure === "encoding") headers["content-encoding"] = "gzip";
         if (failure === "length") headers["content-length"] = String(bytes.length - 1);
         if (failure === "media") headers["content-type"] = "application/schema+json";
         if (failure === "redirect") status = 302;
@@ -212,7 +214,11 @@ test("metadata-only platform inventory verifies complete sidecar bytes without c
     const descriptor = Buffer.from(canonicalRpcDescriptorBytes(parseRpcContractDescriptor(await readFile(resolve(ROOT, "../../../conformance/valid/minimal.rpc.json")))));
     await publishContractCache(c.cache, new Map([[required.descriptorSha256, descriptor]]), selection.requirements);
     await publishFixtureModelProjections(c.cache,selection,new Map([[required.descriptorSha256,descriptor],...c.envelopeValue.contracts.map((entry:{descriptorSha256:string;canonicalDescriptor:string})=>[entry.descriptorSha256,Buffer.from(entry.canonicalDescriptor)] as const)]));
-    const count = await restoreContracts(c.root, { cacheRoot: c.cache, platformCatalog: c.path, fetchImplementation: async () => { assert.fail("Unexpected HTTP"); } });
+    await assert.rejects(readPlatformCatalogs(selection, c.cache), error => error instanceof Error
+      && error.message.includes(c.requirement.contentIdentity) && error.message.includes("--platform-catalog")
+      && error.message.includes([...selection.packageArtifacts.keys()][0]!));
+    await writeFile(join(c.root, `${c.requirement.contentIdentity}.json`), c.envelope);
+    const count = await restoreContracts(c.root, { cacheRoot: c.cache, platformCatalog: c.root, fetchImplementation: async () => { assert.fail("Unexpected HTTP"); } });
     assert.equal(count, 1); assert.deepEqual((await readdir(c.cache)).sort(), [".sunder-contract-cache", required.descriptorSha256 + ".json", required.descriptorSha256 + ".receipt.json",
       c.requirement.descriptorSha256+".json",c.requirement.descriptorSha256+".receipt.json","model-projections", "platform-catalogs"].sort());
     const imports=await preparePackageImports(selection,c.cache,"example.owner",[]);

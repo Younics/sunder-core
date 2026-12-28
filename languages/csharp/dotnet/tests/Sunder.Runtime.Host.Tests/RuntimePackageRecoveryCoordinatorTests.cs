@@ -1027,9 +1027,8 @@ public sealed class RuntimePackageRecoveryCoordinatorTests
 
         backoff.Release();
         await WaitForEventAsync(harness.Events, RuntimeEventKind.PackageRecoverySuspended, "failed.package");
-        await Assert.ThrowsAsync<TimeoutException>(
-            () => harness.OperationGate.ShutdownAsync(static () => Task.CompletedTask)
-                .WaitAsync(TimeSpan.FromSeconds(2)));
+        await Assert.ThrowsAsync<TimeoutException>(() => harness.OperationGate.ShutdownAsync(static () => Task.CompletedTask))
+            .WaitAsync(TimeSpan.FromSeconds(2));
         await harness.Coordinator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal("candidate-write", await harness.GetStateAsync("failed.package", "value"));

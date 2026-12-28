@@ -257,49 +257,7 @@ internal static class SunderRpcValueText
     }
 
     public static bool IsDuration(string value)
-    {
-        if (value.Length < 3 || value[0] != 'P') return false;
-        var index = 1;
-        var components = 0;
-        foreach (var designator in new[] { 'Y', 'M', 'D' })
-        {
-            var start = index;
-            if (ReadDurationNumber(value, ref index, allowFraction: false)
-                && index < value.Length
-                && value[index] == designator)
-            {
-                index++;
-                components++;
-            }
-            else
-            {
-                index = start;
-            }
-        }
-        if (index < value.Length && value[index] == 'T')
-        {
-            index++;
-            var timeComponents = 0;
-            foreach (var designator in new[] { 'H', 'M', 'S' })
-            {
-                var start = index;
-                if (ReadDurationNumber(value, ref index, allowFraction: designator == 'S')
-                    && index < value.Length
-                    && value[index] == designator)
-                {
-                    index++;
-                    timeComponents++;
-                    components++;
-                }
-                else
-                {
-                    index = start;
-                }
-            }
-            if (timeComponents == 0) return false;
-        }
-        return components > 0 && index == value.Length;
-    }
+        => SunderRpcSchemaProfile.IsDuration(value);
 
     public static bool IsAbsoluteUri(string value)
         => SunderRpcSchemaProfile.IsAbsoluteUri(value);
@@ -377,20 +335,6 @@ internal static class SunderRpcValueText
         }
         offset = new TimeSpan(offsetHours, offsetMinutes, 0);
         if (value[zoneIndex] == '-') offset = -offset;
-        return true;
-    }
-
-    private static bool ReadDurationNumber(string value, ref int index, bool allowFraction)
-    {
-        var start = index;
-        while (index < value.Length && value[index] is >= '0' and <= '9') index++;
-        if (index == start || value[start] == '0' && index - start > 1) return false;
-        if (allowFraction && index < value.Length && value[index] == '.')
-        {
-            var fractionStart = ++index;
-            while (index < value.Length && value[index] is >= '0' and <= '9') index++;
-            if (index == fractionStart || value[index - 1] == '0') return false;
-        }
         return true;
     }
 

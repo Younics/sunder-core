@@ -623,7 +623,7 @@ inputs and generated registrations are checked before one transactional output
 publication; standalone tsc/checkJs, editors and Vite use the emitted JS/declarations
 through the ordinary package-import mapping below.
 
-One canonical package-root authoring graph permits at most 4,194,304 bytes of
+One Node package-root authoring graph permits at most 4,194,304 bytes of
 normalized RPC-significant UTF-8 source, 65,536 visited syntax/type/expression
 nodes, traversal/reference depth 64, 4,096 resolved local constant bindings, 128
 contracts, and 128 local provider bindings. Each derived descriptor retains its
@@ -869,13 +869,50 @@ package presence/required-contract overrides. Every package import stores
 `presence: required|optional`; that value controls package dependency installation
 and is independent from `requiredContracts`, which controls provider readiness.
 It also stores explicit `consumerRoles`: exactly `["app"]`, `["runtime"]` or
-`["app","runtime"]`. New Add defaults to both; targeted Update preserves the
+`["app","runtime"]`. A full-package Add defaults to both; targeted Update preserves the
 reviewed set unless explicitly overridden. Only present roles receive grants,
 with readiness coalesced independently per role. Restore does not migrate missing
 intent. `api migrate-consumer-roles` preserves old missing intent as Runtime-only;
 an explicit targeted override is required to widen it.
 Descriptor bodies, credentials, mutable URLs, local paths, and generated source
 are forbidden.
+
+### Select only the contracts a role uses
+
+Choose contract IDs from the dependency's public inventory. This example previews
+read access to a catalog and discovery of its referenced service in the Worker:
+
+```sh
+dotnet msbuild -t:AddSunderPackageApi -p:SunderPackageId=example.library \
+  '-p:SunderPackageVersionRange=>=1.0.0 <2.0.0' -p:SunderPackageCandidatePath=./library.sunderpkg \
+  -p:SunderPackageApiConsumerRoles=runtime \
+  '-p:SunderPackageApiServices=example.library.books:discover+invoke|example.library.author:discover' \
+  -p:SunderPackageApiPreview=true
+
+sunder-package api add example.library --version '>=1.0.0 <2.0.0' --candidate ./library.sunderpkg \
+  --consumer-roles runtime --services 'example.library.books:discover+invoke|example.library.author:discover' --preview
+```
+
+Review the origin, exact package identity, changed descriptors, role actions and
+readiness. Repeat without the preview option to commit the lock. Preview may
+populate the verified cache. Copy the C# command's file-local aliases into the
+files that use them. Where names collide, choose a different short name for each
+fully qualified interface. Neither operation edits your source.
+
+Scoped Add requires explicit roles. Use `discover` for provider catalogs, `invoke`
+for unary calls and `subscribe` for streams, in that order. Actions apply to the
+selected contract, with method requirements derived separately from code. A
+reference in a value supplies type information only. Reachable service references
+need explicit discovery in the same role. Implementing a provider grants no calls.
+Use targeted `UpdateSunderPackageApi` or `api update` to change a selection;
+omitting services preserves the existing scope. `all` restores the complete API.
+
+The optional `selectedContracts` map records these roots and actions alongside
+the complete, verified artifact inventory. `requiredContracts` must be a subset
+of the selected roots. Scoped receipts and manifests carry `selection: "contracts"`;
+`useRefs` records roots and `bundleRefs` includes their transitive reference
+metadata. Consuming targets require `package-api.selection.v1`. Existing locks
+without the map keep their original full-package behavior.
 
 Provider imports may also select `presence: "optional"`. Omitted provider presence
 retains the existing **required** installation behavior. Select it explicitly with
@@ -1068,7 +1105,7 @@ predicate, not selected-package provider choice.
 
 Package-import presence projects unchanged into `packageApiImports` and into the
 selected-artifact and ultimate package-authority `dependsOn` contributors.
-Provider imports remain required dependency contributors. Normalized dependencies
+Provider imports contribute their reviewed presence, defaulting to required. Normalized dependencies
 have mandatory `presence: required|optional`; `required` wins when compatible
 contributors coalesce by package ID, without rewriting the source API presence.
 The C# manifest projection now preserves each selected artifact's canonical

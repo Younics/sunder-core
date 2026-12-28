@@ -6,6 +6,21 @@ namespace Sunder.Sdk.PublicApi.Tests;
 
 public sealed class SunderDispatchEvidenceTests
 {
+    [Fact]
+    public void FailureClassificationDoesNotCreateDispatchEvidence()
+    {
+        var handler = new SunderRpcException(new(SunderRpcErrorKind.Unavailable, "rpc.provider.handler-fault", "failed",
+            SunderRpcDispatchState.PossiblyDispatched, SunderRpcRetrySafety.Safe), hostAuthenticated: true);
+        Assert.True(handler.IsHandlerFailure);
+        Assert.False(handler.IsBindingRetired || handler.IsAppStopping);
+        Assert.False(SunderRpcException.HasTrustedNoDispatchEvidence(handler));
+        var retired = new SunderRpcException(new(SunderRpcErrorKind.Unavailable, "rpc.app-session.retired", "replaced"));
+        Assert.True(retired.IsBindingRetired);
+        Assert.False(retired.IsAppStopping || retired.IsHandlerFailure);
+        Assert.False(new SunderRpcException(new(SunderRpcErrorKind.Domain, "rpc.provider.handler-fault", "lookalike")).IsHandlerFailure);
+        Assert.False(new SunderRpcException(new(SunderRpcErrorKind.Unavailable, "rpc.app.stopping", "lookalike")).IsAppStopping);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

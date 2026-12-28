@@ -1,12 +1,20 @@
 import ts from "typescript";
 import { authoringBindingModel } from "./generator";
-import type { LoadedContract } from "./model";
+import type { ContractUseConfig, LoadedContract } from "./model";
 import { consumerRequirements, requiredDefinitions, type ConsumerRequirements, type RequiredMethod } from "./rpc-consumer-requirements";
 
 /** Ordinary typed method references only, never generated bodies, arbitrary
  * property-read inference, or a replacement for explicit raw/dynamic intent. */
-export function analyzeConsumerRequirements(program: ts.Program, generatedRoot: string, contracts: readonly LoadedContract[], role: "runtime" | "app" = "runtime"): readonly ConsumerRequirements[] {
+export function analyzeConsumerRequirements(program: ts.Program, generatedRoot: string, contracts: readonly LoadedContract[],
+  role: "runtime" | "app", uses: readonly ContractUseConfig[]): readonly ConsumerRequirements[] {
   const checker = program.getTypeChecker();
+  const grants = new Map(uses.filter(use => use.role === role).map(use => [use.contractId, use.actions]));
+  function checkAction(contract: LoadedContract, method: RequiredMethod, node: ts.Node): void {
+    const action = contract.descriptor.services[method.serviceId]!.methods[method.methodId]!.kind === "unary" ? "invoke" : "subscribe";
+    if (grants.get(contract.descriptor.contractId)?.includes(action)) return;
+    const file = node.getSourceFile(), {line, character} = file.getLineAndCharacterOfPosition(node.getStart(file));
+    throw new Error(`package-authoring.missing-action: ${file.fileName}(${line+1},${character+1}): ${role} references ${contract.descriptor.contractId}/${method.serviceId}/${method.methodId} without '${action}'. Review the role's actions.`);
+  }
   const selected = contracts.filter(contract => contract.imported?.authorityKind === "package");
   const declarations = new Map<ts.Declaration, { contract: LoadedContract; method: RequiredMethod }>();
   const methods = new Map(selected.map(contract => [contract.descriptor.contractId, new Map<string, RequiredMethod>()]));
@@ -60,11 +68,12 @@ export function analyzeConsumerRequirements(program: ts.Program, generatedRoot: 
     }
   }
   let visited = 0;
-  const record = (symbol: ts.Symbol | undefined): void => {
+  const record = (symbol: ts.Symbol | undefined, node: ts.Node): void => {
     if (symbol?.flags && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
     for (const declaration of symbol?.declarations ?? []) {
       const entry = declarations.get(declaration);
       if (entry) {
+        checkAction(entry.contract, entry.method, node);
         methods.get(entry.contract.descriptor.contractId)!.set(entry.method.serviceId + "\0" + entry.method.methodId, entry.method);
         typed.get(entry.contract.descriptor.contractId)!.set(entry.method.serviceId + "\0" + entry.method.methodId, entry.method);
       }
@@ -110,17 +119,18 @@ export function analyzeConsumerRequirements(program: ts.Program, generatedRoot: 
             for (const id of ids.elements) {
               if (!ts.isStringLiteral(id) || !Object.hasOwn(contract.descriptor.services[serviceId]?.methods ?? {}, id.text))
                 throw new Error("rpc-authoring.consumer-requirements-invalid: Dynamic use must name existing method wire IDs.");
+              checkAction(contract, { serviceId, methodId: id.text }, id);
               methods.get(contract.descriptor.contractId)!.set(serviceId + "\0" + id.text, { serviceId, methodId: id.text });
             }
             for (const name of Object.keys(contract.descriptor.$defs)) exact.get(contract.descriptor.contractId)!.add(name);
           }
         }
       }
-      if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) record(checker.getSymbolAtLocation(node));
+      if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) record(checker.getSymbolAtLocation(node), node);
       if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && ts.isVariableDeclaration(node.parent.parent)
         && node.parent.parent.initializer && !node.dotDotDotToken) {
         const name = node.propertyName ?? node.name;
-        if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) record(checker.getPropertyOfType(checker.getTypeAtLocation(node.parent.parent.initializer), name.text));
+        if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) record(checker.getPropertyOfType(checker.getTypeAtLocation(node.parent.parent.initializer), name.text), name);
       }
       ts.forEachChild(node, visit);
     };

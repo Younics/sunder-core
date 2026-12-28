@@ -70,6 +70,10 @@ internal static class PackageTargetBuilder
             {
                 log.LogError($"Sunder package target '{key}' kind '{target.Kind}' is invalid for role '{target.Role}'.");
             }
+            foreach (var capability in target.RequiredHostCapabilities ?? [])
+                if (capability is not null && (target.Kind == SunderPackageFormat.WorkerTargetKind && SunderManagedRoleCapabilities.AppOnly.Contains(capability)
+                    || target.Kind == SunderPackageFormat.AvaloniaTargetKind && SunderManagedRoleCapabilities.WorkerOnly.Contains(capability)))
+                    log.LogError($"package-authoring.unsupported-capability: '{key}' cannot use '{capability}'. Review SDK calls and explicit capability declarations for this role.");
             if (string.Equals(target.Kind, SunderPackageFormat.WebTargetKind, StringComparison.Ordinal)
                 && target.Views is not { Count: > 0 })
             {
@@ -121,7 +125,8 @@ internal static class PackageTargetBuilder
         IReadOnlySet<string> roles,
         TaskLoggingHelper log,
         IReadOnlySet<string>? extendedDeadlineRoles = null,
-        IReadOnlySet<string>? consumerRequirementRoles = null)
+        IReadOnlySet<string>? consumerRequirementRoles = null,
+        IReadOnlySet<string>? scopedRoles = null)
     {
         var result = new List<SunderPackageTargetManifest>(targets.Count);
         foreach (var target in targets)
@@ -139,6 +144,8 @@ internal static class PackageTargetBuilder
                 capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.RpcExtendedDeadlineV1);
             if (consumerRequirementRoles?.Contains(target.Role!) == true)
                 capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.RpcConsumerRequirementsV1);
+            if (scopedRoles?.Contains(target.Role!) == true)
+                capabilities.Add(Sunder.Sdk.Compatibility.SunderSdkCapabilities.PackageApiSelectionV1);
             if (capabilities.Count > SunderPackageFormat.MaxHostCapabilities)
             {
                 log.LogError(

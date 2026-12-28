@@ -146,7 +146,7 @@ internal sealed partial class WorkerRpcClient
                 writer.WriteStartArray();
                 for (var index = 0; index < descriptors.Length; index++)
                 {
-                    WriteMigrationRule(writer, migrations[index], descriptors[index], physicalKeys);
+                    WriteMigrationRule(writer, descriptors[index], physicalKeys);
                 }
                 writer.WriteEndArray();
                 writer.WriteEndObject();
@@ -197,11 +197,10 @@ internal sealed partial class WorkerRpcClient
         });
     }
 
-    private static void WriteMigrationRule(
+    internal static void WriteMigrationRule(
         Utf8JsonWriter writer,
-        PackageStorageKeyMigration migration,
         PackageStorageKeyMigrationDescriptor descriptor,
-        IReadOnlyList<string> physicalKeys)
+        IReadOnlyList<string>? physicalKeys = null)
     {
         writer.WriteStartObject();
         switch (descriptor.Kind)
@@ -231,6 +230,9 @@ internal sealed partial class WorkerRpcClient
                 break;
             case PackageStorageKeyMigrationDescriptorKind.DynamicCleanup:
                 writer.WriteString("kind", "dynamic-cleanup");
+                // Lifecycle advertises the rule. Only the data request has the
+                // physical snapshot and may execute its resolver.
+                if (physicalKeys is null) break;
                 writer.WritePropertyName("actions");
                 writer.WriteStartArray();
                 foreach (var key in physicalKeys)

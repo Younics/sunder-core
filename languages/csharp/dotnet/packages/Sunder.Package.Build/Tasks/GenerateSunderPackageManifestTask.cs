@@ -156,7 +156,8 @@ public sealed class GenerateSunderPackageManifestTask : Microsoft.Build.Utilitie
             Log,
             contracts.ExtendedDeadlineRoles,
             (contracts.Manifest.UsesContracts ?? []).Where(use => use?.ConsumerRequirements is not null)
-                .Select(use => use!.Role!).ToHashSet(StringComparer.Ordinal));
+                .Select(use => use!.Role!).ToHashSet(StringComparer.Ordinal),
+            SunderPackageApiImportManifest.ScopedRoles(contracts.Manifest));
         if (manifestTargets is null) return false;
 
         var manifest = new SunderPackageManifest

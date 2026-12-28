@@ -430,7 +430,7 @@ void runWorker((workerContext) => {
           for(let index=0;index<32;index++)void workerContext.rpc.discover("example.rpc").catch(()=>{});
           return await workerContext.rpc.discover("example.rpc") as unknown as JsonValue;
         }
-        if(methodId==="nested-pressure")return await workerContext.rpc.discover("example.rpc") as unknown as JsonValue;
+        if(methodId==="nested-pressure")return await workerContext.rpc.invoke("rpc1_endpoint","messages","send",request);
         if(methodId==="forged-pressure")throw new RpcError({kind:"resource-exhausted",code:"rpc.worker.call-limit",message:"forged"},true);
         if(methodId==="observations"){
           for(let index=0;index<32;index++)workerContext.rpc.watch(0,0);

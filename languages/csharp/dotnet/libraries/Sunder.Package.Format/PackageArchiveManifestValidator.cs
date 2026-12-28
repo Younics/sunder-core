@@ -56,9 +56,9 @@ public static class SunderPackageManifestValidator
         {
             errors.Add($"Package manifest for '{manifest.Id ?? rootPath}' is missing name.");
         }
-        else if (manifest.Name.Length > 256)
+        else if (manifest.Name.Length > SunderPackageNames.MaximumDisplayNameLength)
         {
-            errors.Add($"Package name for '{manifest.Id ?? rootPath}' must not exceed 256 characters.");
+            errors.Add($"Package name for '{manifest.Id ?? rootPath}' must not exceed {SunderPackageNames.MaximumDisplayNameLength} characters.");
         }
         if (manifest.Summary is not null
             && (string.IsNullOrWhiteSpace(manifest.Summary) || manifest.Summary.Length > 2048))

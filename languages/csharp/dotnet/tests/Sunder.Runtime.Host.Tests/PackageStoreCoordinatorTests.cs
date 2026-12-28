@@ -1309,8 +1309,7 @@ public sealed class PackageStoreCoordinatorTests
             return Task.CompletedTask;
         });
 
-        await Assert.ThrowsAsync<TimeoutException>(
-            () => shutdown.WaitAsync(TimeSpan.FromSeconds(2)));
+        await Assert.ThrowsAsync<TimeoutException>(() => shutdown).WaitAsync(TimeSpan.FromSeconds(2));
         Assert.True(operation.CancellationToken.IsCancellationRequested);
         Assert.False(cleanupCalled);
 
@@ -1336,8 +1335,7 @@ public sealed class PackageStoreCoordinatorTests
         });
 
         await cleanupStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await Assert.ThrowsAsync<TimeoutException>(
-            () => shutdown.WaitAsync(TimeSpan.FromSeconds(2)));
+        await Assert.ThrowsAsync<TimeoutException>(() => shutdown).WaitAsync(TimeSpan.FromSeconds(2));
 
         releaseCleanup.TrySetResult();
         await gate.DisposeAsync();

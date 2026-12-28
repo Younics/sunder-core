@@ -62,17 +62,20 @@ public sealed partial class WorkerOperationalOutcomeTests
     }
 
     [Theory]
-    [InlineData("resource-exhausted")]
-    [InlineData("unavailable")]
-    [InlineData("deadline-exceeded")]
-    public async Task AuthenticatedHostOperationalFailureIsAnOutcomeNotForwardedAuthority(string kind)
+    [InlineData("resource-exhausted", "host.private-code")]
+    [InlineData("unavailable", "host.private-code")]
+    [InlineData("unavailable", "rpc.provider.handler-fault")]
+    [InlineData("deadline-exceeded", "host.private-code")]
+    public async Task AuthenticatedHostOperationalFailureIsAnOutcomeNotForwardedAuthority(string kind, string code)
     {
         ISunderRpcClient? client = null;
+        var handlerFailure = code == "rpc.provider.handler-fault";
         var handler = new TestRpcHandler
         {
             Unary = async (_, _, method, request, token) =>
             {
-                if (method != "healthy") await client!.DiscoverAsync(WorkerHarness.ContractId, token);
+                if (method != "healthy")
+                    await client!.InvokeAsync(new("rpc1_example"), "messages", "send", request, cancellationToken: token);
                 return request.Clone();
             },
         };
@@ -85,14 +88,16 @@ public sealed partial class WorkerOperationalOutcomeTests
         await worker.SendInvocationAsync("nested", "unary", "nested");
         using (var nested = await worker.ReadAsync())
         {
-            Assert.Equal("worker.discover", nested.RootElement.GetProperty("type").GetString());
+            Assert.Equal("worker.invoke", nested.RootElement.GetProperty("type").GetString());
             await worker.SendAsync(new
             {
                 type = "host.error", id = nested.RootElement.GetProperty("id").GetString(),
-                error = new { kind, code = "host.private-code", message = "host-secret", dispatchState = "not-dispatched", retrySafety = "safe" },
+                error = new { kind, code, message = "host-secret",
+                    dispatchState = handlerFailure ? "possibly-dispatched" : "not-dispatched", retrySafety = "safe" },
             });
         }
-        await AssertOperationalAsync(worker, "nested", kind);
+        if (handlerFailure) await AssertProviderFaultAsync(worker, "nested");
+        else await AssertOperationalAsync(worker, "nested", kind);
         await AssertHealthyAsync(worker);
         await worker.ShutdownAsync();
     }
@@ -247,7 +252,11 @@ public sealed partial class WorkerOperationalOutcomeTests
         using var failure = await worker.ReadAsync();
         Assert.Equal("worker.error", failure.RootElement.GetProperty("type").GetString());
         Assert.Equal(invocation, failure.RootElement.GetProperty("id").GetString());
-        Assert.Equal("provider-fault", failure.RootElement.GetProperty("error").GetProperty("kind").GetString());
+        var error = failure.RootElement.GetProperty("error");
+        Assert.Equal("provider-fault", error.GetProperty("kind").GetString());
+        Assert.Equal("rpc.provider.handler-fault", error.GetProperty("code").GetString());
+        Assert.Equal(3, error.EnumerateObject().Count());
+        Assert.DoesNotContain("secret", error.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
     private static async Task AssertOperationalAsync(WorkerHarness worker, string id, string code)

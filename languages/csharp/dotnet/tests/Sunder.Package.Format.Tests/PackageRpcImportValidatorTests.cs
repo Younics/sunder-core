@@ -200,6 +200,7 @@ public sealed class PackageRpcImportValidatorTests
     [InlineData("packageArtifactImports/0/authorityConstraints/0/catalogTrustGeneration", "1")]
     [InlineData("packageArtifactImports/0/authorityConstraints/0/catalogTrustFingerprint", "\"forbidden\"")]
     [InlineData("packageApiImports/0/presence", "\"suggested\"")]
+    [InlineData("packageApiImports/0/selection", "\"everything\"")]
     [InlineData("packageApiImports/0/bundleRefs", "[]")]
     [InlineData("packageApiImports/0/useRefs", "[]")]
     [InlineData("packageApiImports/0/bundleRefs/0/contractVersion", "\"1.0.1\"")]
@@ -951,10 +952,19 @@ public sealed class PackageRpcImportValidatorTests
     [InlineData("unary", "discover", false, true)]
     [InlineData("unary", "subscribe", false, false)]
     [InlineData("server-stream", "subscribe", false, true)]
+    [InlineData("unary", "discover", true, true, true)]
+    [InlineData("unary", "subscribe", true, false, true)]
+    [InlineData("both", "discover,subscribe", true, true, true)]
     public void DescriptorPayload_ChecksApplicableActionsWithoutWideningOwnedUses(
-        string kind, string actions, bool imported, bool valid)
+        string kind, string actions, bool imported, bool valid, bool scoped = false)
     {
         var json = imported ? ApiManifest() : OwnedManifest();
+        if (scoped)
+        {
+            json["packageApiImports"]![0]!["selection"] = "contracts";
+            json["packageArtifactImports"]![0]!["publicContractCount"] = 2;
+            foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"] = new JsonArray("package-api.selection.v1");
+        }
         var descriptorJson = JsonNode.Parse("""
             {"descriptorVersion":1,"schemaProfile":"sunder.rpc.values.v1","contractId":"example.rpc.api","version":"1.0.0",
              "errors":{},"services":{"example":{"methods":{}}},
@@ -978,14 +988,48 @@ public sealed class PackageRpcImportValidatorTests
         using var directory = TemporaryDirectoryScope.Create("sunder-rpc-import-actions");
         var path = directory.WriteAllText("descriptor.json", descriptorJson.ToJsonString());
         var errors = new List<string>();
-        PackageContractValidator.Validate(Read(json), new Dictionary<string, string>
+        var files = new Dictionary<string, string>
         {
             [SunderPackageFormat.SharedPayloadRoot + "contracts/api.json"] = path,
             [SunderPackageFormat.RpcModelProjectionPath] = directory.WriteAllText("projection.json",
                 Encoding.UTF8.GetString(ModelProjectionFixture.EmptyDocument(Read(json)))),
-        }, errors);
+        };
+        PackageContractValidator.Validate(Read(json), files, errors);
         Assert.Equal(valid, errors.Count == 0);
         if (!valid) Assert.Contains(errors, static error => error.Contains("actions", StringComparison.Ordinal));
+        if (valid && scoped)
+        {
+            if (kind == "unary")
+            {
+                // A real, correctly hashed descriptor from the same selected owner
+                // still cannot be attached as unrelated passive metadata.
+                var extra = json.DeepClone().AsObject();
+                var unrelated = descriptorJson.DeepClone();
+                unrelated["contractId"] = "example.rpc.second";
+                var text = unrelated.ToJsonString();
+                var second = SunderRpcContractDescriptor.Parse(Encoding.UTF8.GetBytes(text));
+                var bundle = At(extra, "contractBundles/0").DeepClone();
+                bundle["contractId"] = second.ContractId;
+                bundle["descriptorPath"] = "contracts/second.json";
+                bundle["descriptorSha256"] = second.Sha256;
+                bundle["abiSha256"] = second.AbiSha256;
+                extra["contractBundles"]!.AsArray().Add(bundle);
+                At(extra, "packageApiImports/0/bundleRefs").AsArray().Add(Reference(second.ContractId));
+                Assert.Empty(Validate(extra));
+                var payload = new Dictionary<string, string>(files)
+                {
+                    [SunderPackageFormat.SharedPayloadRoot + "contracts/second.json"] = directory.WriteAllText("second.json", text),
+                    [SunderPackageFormat.RpcModelProjectionPath] = directory.WriteAllText("extra.json",
+                        Encoding.UTF8.GetString(ModelProjectionFixture.EmptyDocument(Read(extra)))),
+                };
+                PackageContractValidator.Validate(Read(extra), payload, errors);
+                Assert.Contains("reference closure", Assert.Single(errors), StringComparison.Ordinal);
+                errors.Clear();
+            }
+            foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"] = new JsonArray();
+            PackageContractValidator.Validate(Read(json), files, errors);
+            Assert.Contains(errors, message => message.Contains("package-api.selection.v1", StringComparison.Ordinal));
+        }
     }
 
     [Theory]

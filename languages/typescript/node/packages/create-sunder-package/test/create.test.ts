@@ -18,7 +18,7 @@ test("npm create entrypoint scaffolds a usable token-free Node Runtime package",
     assert.equal(config.schemaVersion, 3);
     assert.equal(config.id, "sample.node");
     assert.equal(config.name, "Sample Node");
-    assert.deepEqual(config.workerCapabilities, []);
+    assert.equal("workerCapabilities" in config || "maximumPackageBytes" in config, false);
     assert.deepEqual(config.services, { module: "src/services.ts" });
     for (const key of ["contracts", "providers", "usesContracts", "rpcBindings"]) assert.equal(key in config, false);
     const packageManifest = JSON.parse(await readFile(resolve(output, "package.json"), "utf8")) as {
@@ -61,7 +61,7 @@ test("react-node template scaffolds a namespaced web view with the browser-only 
     ], process.cwd());
     const config = JSON.parse(await readFile(resolve(output, "sunder.package.json"), "utf8")) as ReactScaffoldPackageConfig;
     assert.equal(config.schemaVersion, 3);
-    assert.deepEqual(config.workerCapabilities, []);
+    assert.equal("workerCapabilities" in config || "maximumPackageBytes" in config, false);
     assert.equal(config.app.views[0]?.viewId, "sample.react.main");
     assert.equal(config.app.views[0]?.route, "/");
     assert.equal("icon" in config.app.views[0]!, false);
@@ -229,6 +229,7 @@ async function assertOwnedSource(root: string, packageId: string): Promise<void>
   assert.equal(await readFile(resolve(root, "sunder-contracts.lock.json"), "utf8"),
     `${JSON.stringify({ lockVersion: 1, packageArtifacts: {}, packageImports: {}, providerImports: {}, platformImports: {} }, null, 2)}\n`);
   const manifest = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
+  assert.equal(manifest.type, "module");
   assert.equal(manifest.scripts["contracts:accept"], "sunder-package contracts accept");
   assert.equal(manifest.scripts["contracts:check"], "sunder-package contracts check");
   assert.equal(manifest.scripts["contracts:freeze"], "sunder-package contracts freeze");
@@ -263,7 +264,6 @@ interface ScaffoldPackageConfig {
   readonly schemaVersion: number;
   readonly id: string;
   readonly name: string;
-  readonly workerCapabilities: readonly string[];
   readonly services: { readonly module: string };
 }
 

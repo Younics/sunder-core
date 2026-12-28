@@ -16,6 +16,45 @@ namespace Sunder.Package.Build.Tests;
 public sealed partial class GenerateSunderRpcBindingsTaskTests
 {
     [Fact]
+    public void ApiSelection_UsesBuildSourceLimitsBeforeAndAfterInitialGeneration()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var program = Path.Combine(root, "Program.cs");
+            File.WriteAllText(program, ImplementationFirstSource);
+            var task = CreateSourceTask(root, Path.Combine(root, "obj", "Debug", "net11.0"), program, CompilationReferences());
+            var files = Enumerable.Range(0, 513).Select(index =>
+            {
+                var path = Path.Combine(root, index == 0 ? "Example.GlobalUsings.g.cs" : $"Extra{index}.cs");
+                File.WriteAllText(path, "// input\r\n");
+                return new TaskItem(path);
+            }).ToArray();
+            WriteEmptyLock(root);
+            var source = task.SourceFiles.Single();
+            for (var count = 510; count <= 513; count++)
+            {
+                task.SourceFiles = [source, .. files.Take(count)];
+                task.ValidateApiSelection("Add", null);
+            }
+            var candidate = new SunderRpcCSharpSourceCompiler().Compile(new("", "7.6.5", [new(program, ImplementationFirstSource)], CompilationReferences()));
+            WriteSourceAuthoringState(root, Assert.Single(candidate.Contracts));
+            Assert.True(task.Execute(), string.Join(Environment.NewLine, ((TestBuildEngine)task.BuildEngine).Errors));
+            task.ValidateApiSelection("Add", null);
+            var snapshot = new SunderRpcInputSnapshot();
+            Assert.Equal(514, task.ReadSourceFiles(root, snapshot)!.Count);
+            File.WriteAllText(files[0].ItemSpec, "// input\n");
+            Assert.Contains("changed after it was read", Assert.Throws<IOException>(() => snapshot.Verify()).Message);
+
+            foreach (var file in files.Take(4)) File.WriteAllBytes(file.ItemSpec, new byte[SunderCSharpSourceBudget.MaximumFileBytes]);
+            Assert.Contains("project limit", Assert.Throws<InvalidDataException>(() => task.ReadSourceFiles(root)).Message);
+            task.SourceFiles = [.. Enumerable.Range(0, SunderCSharpSourceBudget.MaximumFiles + 1).Select(i => new TaskItem($"Excess{i}.cs"))];
+            Assert.Contains("4096 C# files", Assert.Throws<InvalidDataException>(() => task.ReadSourceFiles(root)).Message);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Execute_GeneratesAndAtomicallyPublishesImplementationFirstOutputs()
     {
         var root = CreateTempDirectory();
@@ -1261,6 +1300,11 @@ public sealed partial class GenerateSunderRpcBindingsTaskTests
             new Dictionary<string, SunderRpcOwnedContractBaseline>(StringComparer.Ordinal), [], string.Empty);
         File.WriteAllBytes(Path.Combine(root, "sunder-contracts.owned.json"),
             SunderRpcAuthoringDocuments.PlanOwnedBaselineAcceptance(baseline, [contract], null, null, null, false));
+        WriteEmptyLock(root);
+    }
+
+    private static void WriteEmptyLock(string root)
+    {
         File.WriteAllText(
             Path.Combine(root, "sunder-contracts.lock.json"),
             "{\n"

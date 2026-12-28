@@ -159,6 +159,7 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageApiTask
   property System.String PackageVersion { public get; public set; }
   property System.String PlatformCatalogPath { public get; public set; }
   property System.String Presence { public get; public set; }
+  property System.Boolean Preview { public get; public set; }
   property System.String ProjectDirectory { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property System.String ProjectFile { public get; public set; }
   property System.String ProjectIdentity { public get; public set; }
@@ -167,6 +168,7 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageApiTask
   property System.String RegistryOrigin { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] ResourceItems { public get; public set; }
   property System.String RootNamespace { public get; public set; }
+  property System.String Services { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] SourceFiles { public get; public set; }
   property System.String TargetFramework { public get; public set; }
   property System.String VersionRange { public get; public set; }
@@ -181,6 +183,7 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
   property System.String AssemblyName { public get; public set; }
   property System.String AssetsDirectory { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BuildSdkInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property System.String Configuration { public get; public set; }
   property System.String ContractLockPath { public get; public set; }

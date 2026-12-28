@@ -26,8 +26,11 @@ sunder dev package run ./dist/sunder-dev --watch
 Use your actual canonical output folder. Node normally emits `dist/sunder-dev`; a
 .NET canonical project emits `bin/<configuration>/<target-framework>/sunder-dev`.
 The same Runtime operation consumes either language's validated manifest.
-Repeat `--candidate` for every selected package artifact. Omit `--platform-catalog`
-when the package has no platform constraints. For published imports, use
+Repeat `--candidate` for every selected package artifact. For `--platform-catalog`,
+pass the catalog file or the same directory used for [contract restore](CONTRACT-RESTORE-CACHE.md).
+For each selected catalog the Runtime looks for `<catalog-content-identity>.json`.
+It tries `sunder-platform-contracts.v1.json` only when that file is absent.
+Omit `--platform-catalog` when the package has no platform constraints. For published imports, use
 `prepare-imports <folder> --registry <https-origin>` instead of local inputs.
 
 ## Preparation
@@ -58,6 +61,30 @@ preparation are separate operations: see [contract restore](CONTRACT-RESTORE-CAC
 HTTPS is required when Registry preparation is explicitly selected. Local preparation
 needs neither a Registry URL nor a Development-Registry transport flag. Both local and
 published [platform imports](PLATFORM-CONTRACT-IMPORTS.md) retain exact catalog pins.
+
+## Installing A Local Archive
+
+`sunder package install --file` can verify imports offline using a retained receipt,
+the exact selected dependency in the installation, or a complete set of bundled
+contracts. A provider or a consumer that selected specific services may carry only
+part of the public API. A compatible installed dependency can run the package even
+when its bytes differ from the original selection, but it cannot supply the missing
+inventory for that selection.
+
+If installation reports `package.policy-required` with a partial contract count,
+prepare the **consumer** in the same Runtime profile, then retry:
+
+```sh
+sunder dev package prepare-imports ./consumer/sunder-dev --candidate ./owner.sunderpkg --platform-catalog ./catalogs
+sunder package install --file ./consumer.sunderpkg
+```
+
+Use the complete build folder whose manifest matches the archive byte for byte,
+or a clean folder containing the extracted consumer archive. Repeat `--candidate`
+for each exact archive selected at build time. Omit `--platform-catalog` if there
+are no platform constraints. For published selections, use `--registry <https-origin>`
+in place of the local inputs. Preparation grants no additional permissions and
+leaves installed versions unchanged.
 
 ## Offline Iteration
 

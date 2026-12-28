@@ -19,11 +19,12 @@ public sealed class ImportedPackageTransactionTests
 {
     [Theory]
     [InlineData("compatible")]
+    [InlineData("scoped")]
     [InlineData("descriptor")]
     [InlineData("range")]
     public async Task RegistryProvenanceSurvivesLocalCompatibleUpdatesWithoutPinningRestoreContent(string change)
     {
-        using var fixture = new Fixture();
+        using var fixture = new Fixture(scoped: change == "scoped");
         var owner = fixture.Archive("example.authority", "1.0.1");
         var consumer = fixture.Archive("example.consumer", "1.0.0", imported: true);
         await fixture.Policy.RefreshAsync(packages: [owner.Identity, consumer.Identity]);
@@ -41,7 +42,7 @@ public sealed class ImportedPackageTransactionTests
         await fixture.Policy.RefreshAsync(packages: [replacement.Identity]);
         Task<PackageStoreStagePreparation> PrepareUpdate() => fixture.Coordinator.PrepareStageAsync([new PackageStoreMutation(PackageStoreMutationKind.Upgrade,
             "example.authority", replacement.Path)]);
-        if (change != "compatible")
+        if (change is not ("compatible" or "scoped"))
         {
             var failure = await Assert.ThrowsAsync<InvalidDataException>(PrepareUpdate);
             Assert.Contains(PackagePolicyErrorCodes.ContractAuthorityReleaseConflict, failure.Message);
@@ -254,14 +255,22 @@ public sealed class ImportedPackageTransactionTests
         internal PackageStoreCoordinator Coordinator { get; }
         internal string RestoredContent { get; } = new('e', 64);
         internal RegistryPackageResolutionPolicy Resolution { get; }
-        internal Fixture()
+        internal Fixture(bool scoped = false)
         {
             RuntimeLocalState.EnsureInitialized(Policy.Paths.RootPath);
             Store = new(Policy.Paths);
             Coordinator = new(Policy.Paths, Store, new(Policy.Paths), packagePolicies: Policy.Cache);
-            var inventory = new RegistryPackagePublicApiInventoryV1(1, "example.authority", "1.0.0", RestoredContent, 1,
-                [new("example.api", "1.0.0", _contract.GetCanonicalUtf8().Length, _contract.Sha256, _contract.AbiSha256,
-                    "owned", "package", "example.authority", "1.0.0", RestoredContent)]);
+            var contracts = new List<RegistryPackagePublicApiContractV1>();
+            void Add(SunderRpcContractDescriptor descriptor) => contracts.Add(new(descriptor.ContractId, descriptor.Version,
+                descriptor.GetCanonicalUtf8().Length, descriptor.Sha256, descriptor.AbiSha256, "owned", "package", "example.authority", "1.0.0", RestoredContent));
+            Add(_contract);
+            if (scoped)
+            {
+                var other = JsonNode.Parse(_contract.GetCanonicalUtf8())!;
+                other["contractId"] = "example.unused";
+                Add(SunderRpcContractDescriptor.Parse(JsonSerializer.SerializeToUtf8Bytes(other)));
+            }
+            var inventory = new RegistryPackagePublicApiInventoryV1(1, "example.authority", "1.0.0", RestoredContent, contracts.Count, contracts);
             var hash = SunderPackagePublicApiInventory.Parse(JsonSerializer.SerializeToUtf8Bytes(inventory,
                 new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })).PublicInventorySha256;
             _inventory = new(inventory, hash);
@@ -313,19 +322,26 @@ public sealed class ImportedPackageTransactionTests
                 var path = Path.Combine(root, SunderPackageFormat.ManifestPath);
                 var json = JsonNode.Parse(File.ReadAllText(path))!;
                 if (optional) json["dependsOn"]![0]!["presence"] = "optional";
+                var scoped = _inventory.Inventory.PublicContractCount > 1;
+                if (scoped)
+                {
+                    foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"]!.AsArray().Add("package-api.selection.v1");
+                    json["usesContracts"]![0]!["actions"] = new JsonArray("discover");
+                }
                 if (consumerRequirements)
                     foreach (var target in json["targets"]!.AsArray()) target!["requiredHostCapabilities"]!.AsArray().Add("rpc.consumer-requirements.v1");
                 var options = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
                 json["packageArtifactImports"] = JsonSerializer.SerializeToNode(new[] { new SunderPackageArtifactImportManifest
                 {
                     PackageId = "example.authority", RequestedVersionRange = ">=1.0.0 <2.0.0", IncludePrerelease = false,
-                    SelectedPackageVersion = "1.0.0", SelectedPackageContentIdentity = RestoredContent, PublicContractCount = 1,
+                    SelectedPackageVersion = "1.0.0", SelectedPackageContentIdentity = RestoredContent, PublicContractCount = _inventory.Inventory.PublicContractCount,
                     PublicInventorySha256 = _inventory.PublicInventorySha256, AuthorityConstraints = [new() { AuthorityKind = "package", AuthorityId = "example.authority",
                         SelectedAuthorityRelease = "1.0.0", SelectedAuthorityContentIdentity = RestoredContent }],
                 } }, options);
                 json["packageApiImports"] = JsonSerializer.SerializeToNode(new[] { new SunderPackageApiImportManifest
                 {
                     PackageId = "example.authority", Presence = optional ? "optional" : "required", BundleRefs = [new() { ContractId = "example.api", ContractVersion = "1.0.0" }],
+                    Selection = scoped ? "contracts" : null,
                     UseRefs = [new() { Role = "app", ContractId = "example.api", ContractVersion = "1.0.0" }],
                 } }, options);
                 File.WriteAllText(path, json.ToJsonString());

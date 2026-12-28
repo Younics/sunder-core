@@ -33,6 +33,40 @@ public sealed partial class ImplementationFirstRpcBuildTests
         """;
 
     [Fact]
+    public async Task TypedRuntimeUses_CheckActionsAtCallsCapturesAndDynamicDeclarations()
+    {
+        await using var scope = TemporaryDirectoryScope.Create("sunder-typed-method-actions");
+        var (_, imports) = await TypedUseImports(scope);
+        const string calls = """
+            public sealed class Consumer
+            {
+                public string Label => nameof(ITargetService.HandleAsync);
+                public ValueTask<bool> Call(ITargetService target, TargetContext value) => target.HandleAsync(value);
+                public System.Func<TargetContext, CancellationToken, ValueTask<bool>> Capture(ITargetService target) => target.HandleAsync;
+            }
+            """;
+        var input = TypedUseInput(imports, TypedUseProvider + "\n" + calls);
+        var denied = SunderPackageAuthoringCompiler.Analyze(input);
+        Assert.True(denied.Compilation.Success, string.Join(Environment.NewLine, denied.Compilation.Diagnostics));
+        Assert.Equal(2, denied.RolePlan.Diagnostics.Count);
+        Assert.All(denied.RolePlan.Diagnostics, diagnostic =>
+        {
+            Assert.Equal("package-authoring.missing-action", diagnostic.Id);
+            Assert.Equal("provider.cs", diagnostic.Path);
+            Assert.Contains("Runtime", diagnostic.Message);
+            Assert.Contains("example.models.target", diagnostic.Message);
+            Assert.Contains("'invoke'", diagnostic.Message);
+        });
+        var use = denied.Compilation.MethodUses.First();
+        var declaration = $"[assembly: Sunder.Sdk.Services.SunderRpcDynamicUse(\"{use.Contract}\", \"{use.Service}\", \"{use.Method}\")]";
+        var dynamic = SunderPackageAuthoringCompiler.Analyze(input with { Sources = [new("provider.cs", TypedUseProvider), new("dynamic.cs", declaration)] });
+        Assert.Equal("dynamic.cs", Assert.Single(dynamic.RolePlan.Diagnostics).Path);
+        var allowed = SunderPackageAuthoringCompiler.Analyze(TypedUseInput(imports, TypedUseProvider.Replace("[\"discover\"]",
+            "[\"discover\", \"invoke\"]", StringComparison.Ordinal) + "\n" + calls));
+        Assert.True(allowed.Success, string.Join(Environment.NewLine, allowed.Compilation.Diagnostics.Concat(allowed.RolePlan.Diagnostics)));
+    }
+
+    [Fact]
     public async Task TypedRuntimeUses_PreserveOwnPolicyAndMaterializeOnlyExplicitCatalogs()
     {
         await using var scope = TemporaryDirectoryScope.Create("sunder-typed-runtime-use");

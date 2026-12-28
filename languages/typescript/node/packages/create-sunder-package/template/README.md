@@ -48,6 +48,7 @@ The build watcher and the running development package are separate processes.
 ## Package and install
 
 Set the extension's version in `sunder.package.json`, then run `npm run package`.
+The separate `package.json` version identifies the private npm project only.
 Use the reported archive path:
 
 ```sh
@@ -58,7 +59,7 @@ sunder package install --file <archive.sunderpkg>
 ## Configuration and source control
 
 - Edit `sunder.package.json` for package identity, version, service entry, and capabilities.
-- Add `workerCapabilities` before using Host settings, state, files, secrets, or logging.
+- Omitted `workerCapabilities` grants no optional capabilities. List the ones you use, for example `"workerCapabilities": ["logging.v1"]`.
 - Export `configure(context)` when you need startup or cleanup behavior.
 - Commit source, npm lockfile, and `sunder-contracts.lock.json`.
 - Keep generated `.sunder/` and `dist/` output untracked.

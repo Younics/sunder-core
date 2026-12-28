@@ -25,7 +25,7 @@ dotnet add package Sunder.Sdk.Avalonia
 Keep the reference scoped to the generated App role, as the template does:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Avalonia" Version="1.3.0" SunderPackageAssetRole="app" />
+<PackageReference Include="Sunder.Sdk.Avalonia" Version="1.4.0" SunderPackageAssetRole="app" />
 ```
 
 ## Tutorial: a themed greeting panel

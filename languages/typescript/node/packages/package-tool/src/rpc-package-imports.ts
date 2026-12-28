@@ -1,6 +1,7 @@
 import { authoringBindingModel, generateTypeScriptBindings } from "./generator";
 import { readContractVerificationCache } from "./rpc-contract-cache";
-import { contractError, type ArtifactContract, type ContractLock } from "./rpc-contract-lock";
+import { contractError, selectedContracts, type ArtifactContract, type ContractLock, type PackageImport } from "./rpc-contract-lock";
+import { applicableUseActions } from "./rpc-owned-uses";
 import type { ContractUseConfig, LoadedContract, PackageRole, ProviderConfig } from "./model";
 import { readPlatformCatalogs } from "./rpc-platform-catalogs";
 import { readModelProjectionCache } from "./rpc-model-projection-cache";
@@ -36,16 +37,13 @@ export async function preparePackageImports(lock: ContractLock, cacheRoot: strin
     projections.set(entry.contractId, entry);
   }
   const contracts = new Map<string, LoadedContract>(); const sources = new Map<string, string>();
-  const dependencies = new Map<string, { packageId: string; versionRange: string; presence: "required" | "optional" }>();
+  const dependencies = dependenciesForRoles(lock, presentRoles);
+  for (const {packageId} of dependencies) {
+    if (packageId === ownerId) contractError("package-api.authority-release-conflict", "A package cannot import its own package authority.");
+    if (authoredDependencies.some(dependency => dependency.packageId === packageId)) contractError("package-api.dependency-source-duplicate", "Authored dependencies must not duplicate lock-derived dependencies.");
+  }
   const uses = new Map<string, ContractUseConfig>(); const facadeImports: string[] = []; const facades: string[] = [];
   const providerSurfaces = new Map<string, LoadedContract>();
-  const addDependency = (id: string, presence: "required" | "optional"): void => {
-    if (id === ownerId) contractError("package-api.authority-release-conflict", "A package cannot import its own package authority.");
-    const artifact = lock.packageArtifacts.get(id);
-    if (!artifact) contractError("package-api.authority-release-conflict", "An ultimate package authority has no explicitly reviewed range selection; select it first.");
-    if (authoredDependencies.some(dependency => dependency.packageId === id)) contractError("package-api.dependency-source-duplicate", "Authored dependencies must not duplicate lock-derived dependencies.");
-    dependencies.set(id, { packageId: id, versionRange: artifact.requestedVersionRange, presence: presence === "required" || dependencies.get(id)?.presence === "required" ? "required" : "optional" });
-  };
   const materialize = (record: ArtifactContract): LoadedContract => {
     const key = record.contractId; const previous = contracts.get(key);
     if (previous) {
@@ -63,29 +61,32 @@ export async function preparePackageImports(lock: ContractLock, cacheRoot: strin
   for (const imported of lock.packageImports.values()) {
     const roles = imported.consumerRoles.filter(role => presentRoles.has(role));
     if (!roles.length) contractError("package-api.consumer-roles-unavailable", `${imported.packageId}: no canonical project role matches [${imported.consumerRoles}]; add a matching role or explicitly review consumer intent.`);
-    const artifact = lock.packageArtifacts.get(imported.packageId)!; addDependency(imported.packageId, imported.presence);
+    const artifact = lock.packageArtifacts.get(imported.packageId)!;
     const members: string[] = [];
-    for (const record of artifact.contracts.values()) {
-      if (record.authorityKind !== "package") continue;
-      addDependency(record.authorityId, imported.presence);
+    for (const record of selectedContracts(artifact, imported)) {
       const key = record.contractId; const symbol = contractSymbol(key);
       const contract = materialize(record);
       if (!sources.has(`apis/${key}.ts`)) {
         sources.set(`apis/${key}.ts`, contractApiSource(contract));
         facadeImports.push(`import { Contract as ${symbol} } from "./apis/${key}.js";`);
       }
-      const methods = Object.values(contract.descriptor.services).flatMap(service => Object.values(service.methods));
-      const actions: Array<"discover" | "invoke" | "subscribe"> = ["discover"];
-      if (methods.some(method => method.kind === "unary")) actions.push("invoke");
-      if (methods.some(method => method.kind === "server-stream")) actions.push("subscribe");
-      for (const role of roles) uses.set(`${role}/${key}`, { role, contractId: key, contractVersion: record.contractVersion, required: imported.requiredContracts.includes(key) || uses.get(`${role}/${key}`)?.required === true, actions });
+      const applicable = applicableUseActions(contract);
+      const actions = imported.selectedContracts?.get(key) ?? applicable;
+      if (actions.some(action => !applicable.includes(action)))
+        contractError("package-api.actions-invalid", `${key}: action does not apply to the descriptor's methods.`);
+      for (const role of roles) {
+        const previous = uses.get(`${role}/${key}`);
+        if (previous && JSON.stringify(previous.actions) !== JSON.stringify(actions))
+          contractError("package-api.actions-invalid", `${key}: conflicting ${role} actions across package imports.`);
+        uses.set(`${role}/${key}`, { role, contractId: key, contractVersion: record.contractVersion,
+          required: imported.requiredContracts.includes(key) || previous?.required === true, actions });
+      }
       members.push(`${symbol}: new ${symbol}(rpc, ${JSON.stringify(imported.packageId)}, ${JSON.stringify(artifact.requestedVersionRange)}, ${artifact.includePrerelease})`);
     }
     facades.push(`${JSON.stringify(imported.localName)}: (rpc: import("@younics/sunder-sdk/browser").RpcClient | import("@younics/sunder-sdk/browser").SunderBrowserRpc) => Object.freeze({${members.join(", ")}})`);
   }
   for (const imported of lock.providerImports.values()) {
     const record = lock.packageArtifacts.get(imported.packageId)!.contracts.get(imported.contractId)!;
-    addDependency(imported.packageId, imported.presence); addDependency(record.authorityId, imported.presence);
     addProvider(imported.key, materialize(record));
   }
   for (const [key, imported] of lock.platformImports) {
@@ -95,13 +96,9 @@ export async function preparePackageImports(lock: ContractLock, cacheRoot: strin
       descriptorSha256: imported.descriptorSha256 as string, abiSha256: imported.abiSha256 as string, etag: imported.etag as string };
     addProvider(key, materialize(contract));
   }
-  // A provider root may need other types/services from the same pinned public
-  // artifact. Materialize that recursive closure without creating consumer uses.
-  for (const {artifactId,contract} of packageReferenceClosure(lock,projections,presentRoles)) {
-    materialize(contract);
-    const presence=selectedPresence(lock,artifactId,presentRoles);
-    addDependency(contract.authorityId,presence);
-  }
+  // A selected root may reference other types or services. Pin their metadata
+  // without creating additional consumer grants.
+  for (const {contract} of packageReferenceClosure(lock, projections, presentRoles)) materialize(contract);
   function addProvider(key: string, contract: LoadedContract): void {
     providerSurfaces.set(key, contract);
   }
@@ -120,20 +117,17 @@ export async function preparePackageImports(lock: ContractLock, cacheRoot: strin
     sources.set(`imported/${contract.contractKey}.ts`, generateTypeScriptBindings(contract.descriptor, { definitionTypes,resources:{content:true,serviceReferences:contract.modelProjection.serviceReferences,optionalServiceReferenceMembers:contract.modelProjection.optionalServiceReferenceMembers},
       descriptorSha256: contract.descriptorSha256, abiSha256: contract.abiSha256, strictNames: true, moduleSpecifier: "@younics/sunder-sdk/browser", valueModuleSpecifier: "@younics/sunder-sdk/generated", coreModuleSpecifier: "@younics/sunder-sdk/core" }));
   }
-  if (dependencies.size + authoredDependencies.length > 128 || [...sources.values()].reduce((size, source) => size + Buffer.byteLength(source), 0) > 67_108_864)
+  if (dependencies.length + authoredDependencies.length > 128 || [...sources.values()].reduce((size, source) => size + Buffer.byteLength(source), 0) > 67_108_864)
     contractError("rpc-authoring.aggregate-materializability-overflow", "Imported dependency or generated-source projection exceeds its bound.");
   return { lock, presentRoles, contracts: [...contracts.values()].sort((a, b) => ordinal(a.contractKey!, b.contractKey!)), providerSurfaces, sources,
     facadeSource: `${facadeImports.join("\n")}\nexport const packageApis = Object.freeze({${facades.join(",\n")}});\n`,
-    uses: [...uses.values()].sort((a, b) => ordinal(a.contractId, b.contractId)), dependencies: [...dependencies.values()].sort((a, b) => ordinal(a.packageId, b.packageId)) };
+    uses: [...uses.values()].sort((a, b) => ordinal(a.contractId, b.contractId)), dependencies };
 }
 
 export function importProjection(imports: PackageImportAnalysis, roles: ReadonlySet<PackageRole>, bindings: readonly ImportedProviderBinding[] = []) {
   const consumers = [...imports.lock.packageImports.values()].filter(value => value.consumerRoles.some(role => roles.has(role) && imports.presentRoles.has(role)));
   const providers = roles.has("runtime") ? [...imports.lock.providerImports.values()] : [];
-  const selected = new Set([...consumers.map(value => value.packageId), ...providers.map(value => value.packageId)]);
-  const pendingArtifacts=[...selected];
-  for(let index=0;index<pendingArtifacts.length;index++)for(const contract of imports.lock.packageArtifacts.get(pendingArtifacts[index]!)!.contracts.values())
-    if(contract.authorityKind==="package"&&imports.lock.packageArtifacts.has(contract.authorityId)&&!selected.has(contract.authorityId)){selected.add(contract.authorityId);pendingArtifacts.push(contract.authorityId);}
+  const selected = new Set(importedDependenciesForRoles(imports, roles).map(value => value.packageId));
   return {
     packageArtifactImports: [...imports.lock.packageArtifacts.values()].filter(artifact => selected.has(artifact.packageId)).map(artifact => ({ packageId: artifact.packageId,
       requestedVersionRange: artifact.requestedVersionRange, includePrerelease: artifact.includePrerelease, selectedPackageVersion: artifact.selectedPackageVersion,
@@ -141,9 +135,14 @@ export function importProjection(imports: PackageImportAnalysis, roles: Readonly
       authorityConstraints: [...new Map([...artifact.contracts.values()].map(contract => [contract.authorityKind + "/" + contract.authorityId, authority(contract)])).entries()]
         .sort(([a], [b]) => ordinal(a, b)).map(([, value]) => value) })),
     packageApiImports: consumers.map(imported => {
-      const references = [...imports.lock.packageArtifacts.get(imported.packageId)!.contracts.values()].filter(contract => contract.authorityKind === "package")
-        .map(contract => ({ contractId: contract.contractId, contractVersion: contract.contractVersion }));
-      return { packageId: imported.packageId, presence: imported.presence, bundleRefs: references, useRefs: imported.consumerRoles.filter(role => roles.has(role) && imports.presentRoles.has(role)).flatMap(role => references.map(reference => ({ role, ...reference }))) };
+      const reference = ({contractId, contractVersion}: ArtifactContract) => ({ contractId, contractVersion });
+      const roots = selectedContracts(imports.lock.packageArtifacts.get(imported.packageId)!, imported).map(reference);
+      const bundleRefs = imported.selectedContracts ? packageReferenceClosure(imports.lock,
+        new Map(imports.contracts.map(contract => [contract.descriptor.contractId, contract])), roles, imported)
+        .map(item => reference(item.contract)).sort((a, b) => ordinal(a.contractId, b.contractId)) : roots;
+      return { packageId: imported.packageId, presence: imported.presence, bundleRefs,
+        useRefs: imported.consumerRoles.filter(role => roles.has(role) && imports.presentRoles.has(role)).flatMap(role => roots.map(root => ({ role, ...root }))),
+        ...(imported.selectedContracts ? { selection: "contracts" } : {}) };
     }), providerImports: providers.map(imported => {
       const contractVersion = imports.providerSurfaces.get(imported.key)!.descriptor.version;
       return { key: imported.key, packageId: imported.packageId, contractId: imported.contractId, contractVersion,
@@ -165,11 +164,11 @@ export function importedContractsForRoles(imports: PackageImportAnalysis, roles:
   return new Set([...packageReferenceClosure(imports.lock,projected,new Set([...roles].filter(role=>imports.presentRoles.has(role)))).map(value=>value.contract.contractId),
     ...projection.platformImports.map(group => String(group.contractId))]);
 }
-function packageReferenceClosure(lock:ContractLock,projections:ReadonlyMap<string,Pick<RpcModelProjectionContract,"modelProjection">>,roles:ReadonlySet<PackageRole>):readonly {artifactId:string;contract:ArtifactContract}[]{
+function packageReferenceClosure(lock:ContractLock,projections:ReadonlyMap<string,Pick<RpcModelProjectionContract,"modelProjection">>,roles:ReadonlySet<PackageRole>,consumer?:PackageImport):readonly {artifactId:string;contract:ArtifactContract}[]{
   const pending:Array<{artifactId:string;contractId:string}>=[];
-  for(const selection of lock.packageImports.values())if(selection.consumerRoles.some(role=>roles.has(role)))
-    for(const contract of lock.packageArtifacts.get(selection.packageId)!.contracts.values())if(contract.authorityKind==="package")pending.push({artifactId:selection.packageId,contractId:contract.contractId});
-  if(roles.has("runtime"))for(const selection of lock.providerImports.values())pending.push({artifactId:selection.packageId,contractId:selection.contractId});
+  for(const selection of consumer ? [consumer] : lock.packageImports.values())if(selection.consumerRoles.some(role=>roles.has(role)))
+    for(const contract of selectedContracts(lock.packageArtifacts.get(selection.packageId)!,selection))pending.push({artifactId:selection.packageId,contractId:contract.contractId});
+  if(!consumer && roles.has("runtime"))for(const selection of lock.providerImports.values())pending.push({artifactId:selection.packageId,contractId:selection.contractId});
   const visited=new Set<string>();const result:Array<{artifactId:string;contract:ArtifactContract}>=[];const identities=new Set<string>();
   for(let index=0;index<pending.length;index++){
     const current=pending[index]!,key=current.artifactId+"\0"+current.contractId;if(visited.has(key))continue;visited.add(key);
@@ -188,18 +187,30 @@ function packageReferenceClosure(lock:ContractLock,projections:ReadonlyMap<strin
   return result;
 }
 export function importedDependenciesForRoles(imports: PackageImportAnalysis, roles: ReadonlySet<PackageRole>): PackageImportAnalysis["dependencies"] {
+  return dependenciesForRoles(imports.lock, new Set([...roles].filter(role => imports.presentRoles.has(role))));
+}
+
+// The exact authority constraints belong to the entire reviewed inventory,
+// independently of which public contracts a role may call. Revisit an owner
+// only when another path upgrades its presence from optional to required.
+function dependenciesForRoles(lock: ContractLock, roles: ReadonlySet<PackageRole>): PackageImportAnalysis["dependencies"] {
   const values = new Map<string, "required" | "optional">();
-  const add = (id: string, presence: "required" | "optional"): void => { values.set(id, presence === "required" || values.get(id) === "required" ? "required" : "optional"); };
-  for (const selection of imports.lock.packageImports.values()) if (selection.consumerRoles.some(role => roles.has(role) && imports.presentRoles.has(role))) {
-    add(selection.packageId, selection.presence);
-    for (const contract of imports.lock.packageArtifacts.get(selection.packageId)!.contracts.values()) if (contract.authorityKind === "package") add(contract.authorityId, selection.presence);
+  const pending: string[] = [];
+  const add = (id: string, presence: "required" | "optional"): void => {
+    if (values.get(id) === "required" || values.get(id) === presence) return;
+    if (!lock.packageArtifacts.has(id)) contractError("package-api.authority-release-conflict", "An ultimate package authority has no explicitly reviewed range selection; select it first: " + id);
+    values.set(id, presence);
+    pending.push(id);
+  };
+  for (const selection of lock.packageImports.values())
+    if (selection.consumerRoles.some(role => roles.has(role))) add(selection.packageId, selection.presence);
+  if (roles.has("runtime")) for (const selection of lock.providerImports.values()) add(selection.packageId, selection.presence);
+  for (let index = 0; index < pending.length; index++) {
+    const id = pending[index]!;
+    for (const contract of lock.packageArtifacts.get(id)!.contracts.values())
+      if (contract.authorityKind === "package") add(contract.authorityId, values.get(id)!);
   }
-  if (roles.has("runtime")) for (const selection of imports.lock.providerImports.values()) {
-    add(selection.packageId, selection.presence); add(imports.lock.packageArtifacts.get(selection.packageId)!.contracts.get(selection.contractId)!.authorityId, selection.presence);
-  }
-  for(const item of packageReferenceClosure(imports.lock,new Map(imports.contracts.map(contract=>[contract.descriptor.contractId,{modelProjection:contract.modelProjection}])),roles))
-    add(item.contract.authorityId,selectedPresence(imports.lock,item.artifactId,roles));
-  return [...values].sort(([a], [b]) => ordinal(a, b)).map(([packageId, presence]) => ({ packageId, presence, versionRange: imports.lock.packageArtifacts.get(packageId)!.requestedVersionRange }));
+  return [...values].sort(([a], [b]) => ordinal(a, b)).map(([packageId, presence]) => ({ packageId, presence, versionRange: lock.packageArtifacts.get(packageId)!.requestedVersionRange }));
 }
 export function importReceiptArtifacts(imports: PackageImportAnalysis, roles?: ReadonlySet<PackageRole>): unknown[] {
   const raw = JSON.parse(imports.lock.exactBytes.toString("utf8")) as { packageArtifacts: Record<string, Record<string, unknown> & { contracts: Record<string, unknown> }> };
@@ -208,12 +219,6 @@ export function importReceiptArtifacts(imports: PackageImportAnalysis, roles?: R
     contracts: [...imports.lock.packageArtifacts.get(packageId)!.contracts.keys()].map(contractId => ({ contractId, ...(raw.packageArtifacts[packageId]!.contracts[contractId] as object) })) }));
 }
 
-function selectedPresence(lock: ContractLock, artifactId: string, roles: ReadonlySet<PackageRole>): "required" | "optional" {
-  const consumer = lock.packageImports.get(artifactId);
-  if (consumer?.presence === "required" && consumer.consumerRoles.some(role => roles.has(role))) return "required";
-  if (roles.has("runtime") && [...lock.providerImports.values()].some(value => value.packageId === artifactId && value.presence === "required")) return "required";
-  return "optional";
-}
 export function importedFacadeReceipt(imports: PackageImportAnalysis, roles?: ReadonlySet<PackageRole>) {
   return [...imports.lock.packageImports.values()].filter(value => !roles || value.consumerRoles.some(role => roles.has(role) && imports.presentRoles.has(role)))
     .map(value => ({ packageId: value.packageId, localName: value.localName, logicalName: `packageApis.${value.localName}` }));

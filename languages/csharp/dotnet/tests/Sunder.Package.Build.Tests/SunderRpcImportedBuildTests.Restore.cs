@@ -17,6 +17,45 @@ public sealed partial class SunderRpcImportedBuildTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task RegistryTransfer_ReportsInterruptedPhaseAndPreservesCallerCancellation(bool caller)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var handler = new RestoreHandler(request =>
+        {
+            var content = new StreamContent(new InterruptedBody(caller ? cancellation : null));
+            content.Headers.ContentType = new("application/octet-stream");
+            return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = content };
+        });
+        using var http = new HttpClient(handler);
+        using var output = new MemoryStream();
+        var restore = new SunderRpcContractRestore(http);
+        var transfer = restore.DownloadAsync(new Uri("https://example.test/api/v1/packages/example.notes/versions/1.0.0/canonical"),
+            output, 3, "application/octet-stream", cancellation.Token);
+        if (caller) Assert.Equal(cancellation.Token, (await Assert.ThrowsAsync<OperationCanceledException>(() => transfer)).CancellationToken);
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => transfer);
+            Assert.Contains("package-api.download-timeout", error.Message);
+            Assert.Contains("example.notes/versions/1.0.0/canonical, body", error.Message);
+            Assert.Contains("2 bytes", error.Message);
+        }
+        Assert.Equal(new byte[] { 1, 2 }, output.ToArray());
+        Assert.Equal(1, handler.Requests);
+    }
+
+    private sealed class InterruptedBody(CancellationTokenSource? caller) : MemoryStream([1, 2, 3])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0) return base.ReadAsync(buffer[..2], cancellationToken);
+            caller?.Cancel();
+            throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Category", "Artifact")]
     [Trait("Capability", "Process")]
     [Trait("Capability", "Filesystem")]

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Sunder.Package.Build.Authoring;
+using Sunder.Package.Build.Rpc.Authoring.CSharp;
 using Sunder.Sdk.Packaging;
 using Xunit;
 
@@ -10,6 +11,57 @@ namespace Sunder.Package.Build.Tests;
 
 public sealed class SunderPackageRolePlannerTests
 {
+    [Fact]
+    public void Plan_ReportsAppOnlySdkCallsAtTheirWorkerUseSite()
+    {
+        const string source = """
+            using Sunder.Sdk.Packaging;
+            using Sunder.Sdk.Rpc;
+            public sealed class Evidence
+            {
+                public bool Check(System.Exception error) => SunderRpcException.HasTrustedNoDispatchEvidence(error);
+            }
+            """;
+        var compilation = Compile(("Evidence.cs", source));
+        var error = Assert.Single(SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray()).Diagnostics);
+        Assert.Equal("package-authoring.unsupported-capability", error.Id);
+        Assert.Equal("Evidence.cs", error.Path);
+        Assert.Equal(5, error.Line);
+        Assert.Contains("Worker", error.Message);
+        Assert.Contains("worker-execution-observations.v1", error.Message);
+        Assert.Contains("HasTrustedNoDispatchEvidence", error.Message);
+        compilation = Compile(("Evidence.cs", source.Replace("public sealed class",
+            "[SunderPackageCodeRole(SunderPackageCodeRole.App)] public sealed class", StringComparison.Ordinal)));
+        Assert.True(SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray()).Success);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\r")]
+    public void Plan_ChargesTheSameNormalizedBytesAsCompilationIncludingGeneratedImports(string end)
+    {
+        const int limit = SunderCSharpSourceBudget.MaximumNormalizedBytes;
+        var imports = "// π" + end + "// a" + end + end;
+        var text = "//" + new string('x', limit / 2 - 3);
+        var inputs = new SunderRpcCSharpSourceFile[]
+        {
+            new("A.cs", text + end), new("B.cs", text[..^11] + end), new("Example.GlobalUsings.g.cs", imports),
+        };
+        Assert.Null(SunderCSharpSourceBudget.Check(inputs, "RPC compilation"));
+        var compilation = Compile(inputs.Select(file => (file.Path, file.Text)).ToArray());
+        var plan = SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray());
+        Assert.True(plan.Success, Errors(plan));
+        inputs[1] = inputs[1] with { Text = text[..^10] };
+        compilation = Compile(inputs.Select(file => (file.Path, file.Text)).ToArray());
+        var error = Assert.Single(SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray()).Diagnostics);
+        Assert.Contains($"{limit + 1} normalized", error.Message);
+        Assert.Contains("11 bytes of generated global imports", error.Message);
+        Assert.Contains("A.cs", error.Message);
+        var result = new SunderRpcCSharpSourceCompiler().Compile(new("example.package", "1.0.0", inputs, []));
+        Assert.Equal(error.Message.Replace("Role analysis", "RPC compilation", StringComparison.Ordinal), Assert.Single(result.Diagnostics).Message);
+    }
+
     [Fact]
     public void Plan_UsesSemanticRootsAndBodiesInsteadOfFoldersOrFileBoundaries()
     {

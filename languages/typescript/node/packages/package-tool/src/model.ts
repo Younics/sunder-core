@@ -242,7 +242,7 @@ function validateConfig(value: unknown): ResolvedNodePackageConfig {
   const version = text(config.version, "version", 256);
   if (!isSemanticVersion(version)) throw new Error("Package version must be strict SemVer 2.0.");
   const workerCapabilities = boundedArray(
-    config.workerCapabilities,
+    config.workerCapabilities === undefined ? [] : config.workerCapabilities,
     "workerCapabilities",
     SUPPORTED_WORKER_CAPABILITIES.length,
   ).map((item, index) => {

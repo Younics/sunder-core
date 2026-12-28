@@ -13,6 +13,70 @@ public sealed class AppBridgeServiceChannelTests
 {
     [Theory]
     [InlineData("quit")]
+    [InlineData("withdraw")]
+    [InlineData("dispose")]
+    public async Task ActivationWorkStopsBeforeDisposalWithoutWaitingForTheNextRpc(string reason)
+    {
+        using var quit = new CancellationTokenSource();
+        using var withdrawal = new CancellationTokenSource();
+        var activation = new ActivationProbe();
+        await using var lifetime = new AppPackageBridgeLifetime { Activation = activation };
+        lifetime.Start(withdrawal.Token, quit.Token);
+        Assert.True(activation.Work.CanBeCanceled);
+        Assert.False(activation.Work.IsCancellationRequested);
+        if (reason == "quit") await quit.CancelAsync();
+        if (reason == "withdraw") await withdrawal.CancelAsync();
+        if (reason != "dispose") Assert.True(activation.Work.IsCancellationRequested);
+        await lifetime.DisposeAsync();
+        Assert.True(activation.StoppedWhenDisposed);
+    }
+
+    [Fact]
+    public async Task DisposalCancelsAConcurrentStartButRetainsTheActivationUntilItReturns()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var activation = new ActivationProbe(token =>
+        {
+            using var registration = token.Register(() => cancelled.TrySetResult());
+            entered.SetResult();
+            Assert.True(resume.Wait(TimeSpan.FromSeconds(10)));
+        });
+        await using var lifetime = new AppPackageBridgeLifetime { Activation = activation };
+        var start = Task.Run(() => lifetime.Start(default, default));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var disposal = lifetime.DisposeAsync().AsTask();
+        try
+        {
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(disposal.IsCompleted);
+            Assert.False(activation.StoppedWhenDisposed);
+        }
+        finally { resume.Set(); }
+        await Task.WhenAll(disposal, start).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(activation.StoppedWhenDisposed);
+        Assert.Throws<ObjectDisposedException>(() => lifetime.Start(default, default));
+    }
+
+    private sealed class ActivationProbe(Action<CancellationToken>? start = null) : IAppPackageActivationV1
+    {
+        internal CancellationToken Work { get; private set; }
+        internal bool StoppedWhenDisposed { get; private set; }
+        public void Start(CancellationToken revocationToken)
+        {
+            Work = revocationToken;
+            start?.Invoke(revocationToken);
+        }
+        public ValueTask DisposeAsync()
+        {
+            StoppedWhenDisposed = Work.IsCancellationRequested;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData("quit")]
     [InlineData("quit-while-waiting")]
     [InlineData("withdraw-while-waiting")]
     public async Task ClosedRpcAdmissionDoesNotLeakAppCancellationToPackages(string reason)
@@ -54,6 +118,8 @@ public sealed class AppBridgeServiceChannelTests
             var failure = await Assert.ThrowsAsync<SunderRpcException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
             Assert.Equal(SunderRpcErrorKind.Unavailable, failure.Error.Kind);
             Assert.Equal("rpc.app.stopping", failure.Error.Code);
+            Assert.True(failure.IsAppStopping);
+            Assert.False(failure.IsBindingRetired);
             Assert.Equal(SunderRpcDispatchState.NotDispatched, failure.Error.DispatchState);
             Assert.Equal(SunderRpcRetrySafety.Unsafe, failure.Error.RetrySafety);
             Assert.False(IsAuthenticated(failure));

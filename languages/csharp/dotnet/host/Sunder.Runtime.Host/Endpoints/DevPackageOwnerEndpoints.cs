@@ -22,7 +22,8 @@ internal static class DevPackageOwnerEndpoints
                 // Cancellation, transport and persistence failures retain their normal handling.
                 throw new RuntimeValidationException(
                     "contract-authority.release-conflict: Development import evidence is invalid or incomplete. "
-                    + "Supply the exact local candidate archives and Core catalog, or explicitly select the published dependency Registry.");
+                    + "Supply the exact local candidate archives and, when required, a Core catalog file or directory with --platform-catalog. "
+                    + "For published dependencies, select the Registry with --registry.");
             }
         });
         var owners = endpoints.MapGroup("/dev-package-owners");

@@ -1,8 +1,9 @@
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sunder.Package.Build.Rpc.Authoring.CSharp;
+using Sunder.Package.Format;
+using Sunder.Sdk.Compatibility;
 using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Packaging;
 using Sunder.Sdk.Rpc;
@@ -12,7 +13,6 @@ namespace Sunder.Package.Build.Authoring;
 
 internal static class SunderPackageRolePlanner
 {
-    private const int MaximumSourceBytes = 4_194_304;
     private const int MaximumTypes = 4096;
     private const int MaximumEdges = 65_536;
 
@@ -33,9 +33,9 @@ internal static class SunderPackageRolePlanner
             Add("source-invalid", "Every ordinary source tree must belong to the analyzed compilation.", Location.None);
             return Failed();
         }
-        if (trees.Sum(tree => (long)Encoding.UTF8.GetByteCount(tree.GetText().ToString())) > MaximumSourceBytes)
+        if (SunderCSharpSourceBudget.Check(trees.Select(tree => new SunderRpcCSharpSourceFile(tree.FilePath, tree.GetText().ToString())), "Role analysis") is { } limit)
         {
-            Add("source-limit-exceeded", "Package role analysis exceeds the source byte budget.", Location.None);
+            Add("source-limit-exceeded", limit, Location.None);
             return Failed();
         }
         foreach (var error in compilation.GetDiagnostics().Where(error => error.Severity == DiagnosticSeverity.Error))
@@ -51,6 +51,7 @@ internal static class SunderPackageRolePlanner
             return Failed();
         }
         var roleAttribute = sdk.GetTypeByMetadataName(typeof(SunderPackageCodeRoleAttribute).FullName!)!;
+        var capabilityAttribute = sdk.GetTypeByMetadataName(typeof(SunderSdkCapabilityAttribute).FullName!);
         var viewAttribute = sdk.GetTypeByMetadataName(typeof(SunderPackageViewAttribute).FullName!)!;
         var settingsAttribute = sdk.GetTypeByMetadataName(typeof(SunderPackageSettingsViewAttribute).FullName!)!;
         var serviceAttribute = sdk.GetTypeByMetadataName(typeof(SunderServiceAttribute).FullName!)!;
@@ -203,6 +204,20 @@ internal static class SunderPackageRolePlanner
                     if (syntax is ExpressionSyntax or AttributeSyntax)
                     {
                         var symbol = model.GetSymbolInfo(syntax).Symbol;
+                        if (syntax is SimpleNameSyntax && symbol is not null && capabilityAttribute is not null
+                            && symbol.ContainingAssembly?.Name is "Sunder.Sdk" or "Sunder.Sdk.Avalonia" or "Sunder.Sdk.Worker")
+                        {
+                            RecordCapabilities(symbol);
+                            if (symbol.ContainingType is { } declaring) RecordCapabilities(declaring);
+                            void RecordCapabilities(ISymbol referenced)
+                            {
+                                foreach (var attribute in referenced.GetAttributes())
+                                    if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, capabilityAttribute)
+                                        && attribute.ConstructorArguments is [{ Value: string id }]
+                                        && (SunderManagedRoleCapabilities.AppOnly.Contains(id) || SunderManagedRoleCapabilities.WorkerOnly.Contains(id)))
+                                        node.Capabilities.TryAdd(id, (referenced.Name, syntax.GetLocation()));
+                            }
+                        }
                         Type(symbol?.ContainingType, syntax.GetLocation());
                         if (symbol is IMethodSymbol method)
                         {
@@ -243,6 +258,15 @@ internal static class SunderPackageRolePlanner
         Propagate();
         foreach (var node in nodes.Values.Where(node => node.Roles == SunderPackageRoleMembership.Shared && node.Fixed is null))
             Add("role-ambiguous", $"'{Name(node.Type)}' is needed by both App and Worker. Declare a portable value/shared helper or depend on the generated service API.", At(node));
+        foreach (var node in nodes.Values)
+            foreach (var (id, use) in node.Capabilities)
+            {
+                var appOnly = SunderManagedRoleCapabilities.AppOnly.Contains(id);
+                var unsupported = appOnly ? SunderPackageRoleMembership.Worker : SunderPackageRoleMembership.App;
+                if ((node.Roles & unsupported) != 0)
+                    Add("unsupported-capability", $"{unsupported} code '{Name(node.Type)}' uses '{use.Member}', which requires '{id}'. "
+                        + $"Use this API only in the {(appOnly ? "App" : "Worker")} role.", use.Location);
+            }
 
         return new(nodes.Values.Select(node => new SunderPackageRoleType(Name(node.Type), node.Roles,
                 node.Parts.Select(part => part.SyntaxTree.FilePath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), node.Portable, node.Explicit)).ToArray(),
@@ -306,6 +330,7 @@ internal static class SunderPackageRolePlanner
         internal INamedTypeSymbol Type { get; } = type;
         internal List<SyntaxNode> Parts { get; } = parts;
         internal Dictionary<Node, Location> Edges { get; } = [];
+        internal Dictionary<string, (string Member, Location Location)> Capabilities { get; } = new(StringComparer.Ordinal);
         internal SunderPackageRoleMembership? Fixed;
         internal SunderPackageRoleMembership Roles;
         internal bool Explicit;
