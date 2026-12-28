@@ -21,6 +21,8 @@ function camera() {
         if (current.readyState === "ended") return;
         context.fillStyle = "white";
         context.fillRect(120, 0, 720, 720);
+        context.fillStyle = "black";
+        context.fillRect(120, 0, 8, 720);
         requestAnimationFrame(paint);
     }
     paint();
@@ -51,7 +53,9 @@ try {
     let constraints, count = 0, last;
     navigator.mediaDevices.getUserMedia = async options => { constraints = options; return camera(); };
     const result = await scan(bytes => {
-        expect(bytes.length === 560 * 560 * 4 && bytes[0] > 240 && bytes.at(-4) > 240);
+        expect(bytes.length === 560 * 560 * 4 && bytes.at(-4) > 240);
+        const left = bytes[560 * 280 * 4], top = bytes[280 * 4];
+        expect(count === 0 ? left < 16 && top > 240 : left > 240 && top < 16);
         last = bytes;
         return ++count === 1 ? "invalid" : "review";
     });

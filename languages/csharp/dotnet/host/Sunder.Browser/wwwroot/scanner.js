@@ -25,7 +25,7 @@ export async function scan(readFrame) {
     const camera = new AbortController();
     const { signal } = camera;
     const lifetime = new AbortController();
-    let timer, deadline, stream;
+    let timer, deadline, stream, turn = false;
 
     function release() {
         clearTimeout(timer);
@@ -59,6 +59,12 @@ export async function scan(readFrame) {
                 const w = video.videoWidth, h = video.videoHeight;
                 const n = Math.min(w, h);
                 if (n && video.readyState >= 2) {
+                    // Some stationary codes confuse the finder pattern scan
+                    // in one direction. Alternate axes without a second decode
+                    // per frame or rotating the user's preview.
+                    if (turn) context.setTransform(0, 1, -1, 0, side, 0);
+                    else context.resetTransform();
+                    turn = !turn;
                     context.drawImage(video, (w - n) / 2, (h - n) / 2, n, n, 0, 0, side, side);
                     const bytes = new Uint8Array(context.getImageData(0, 0, side, side).data.buffer);
                     let result;
