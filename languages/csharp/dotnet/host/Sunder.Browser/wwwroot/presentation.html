@@ -31,6 +31,7 @@
       globalThis.sunderPresentationHasServices = () => !retired;
       globalThis.sunderPresentationRequest = (call, body) => wait(call, "submit", body);
       globalThis.sunderPresentationAdvance = call => wait(call, "advance");
+      globalThis.sunderPresentationSupply = (call, body) => wait(call, "supply", body);
       globalThis.sunderPresentationCancel = call => {
           if (!pending.has(call)) return;
           pending.get(call)?.("failed:");

@@ -7,9 +7,11 @@ namespace Sunder.Runtime.Host.Services;
 
 internal sealed partial class RuntimeRpcBroker
 {
+    private int PresentationContentBytes => _contentStore is null ? 0
+        : checked((int)Math.Min(_transportPolicy.MaxRpcContentBytes, 32 * 1024 * 1024));
+
     // Leave room for the endpoint, scope, options and operation envelope.
-    // Content references require a separate transfer channel, unavailable here.
-    internal static SunderRpcResourceProfile PresentationProfile(RuntimeRpcPolicyOptions policy)
+    internal static SunderRpcResourceProfile PresentationProfile(RuntimeRpcPolicyOptions policy, int contentReferenceBytes = 0)
     {
         var valueBytes = Math.Min(policy.MaxPayloadBytes, RuntimeBrowserServiceFrame.MaxMessageBytes - 16 * 1024);
         var depth = Math.Min(policy.MaxPayloadDepth, 60);
@@ -18,16 +20,17 @@ internal sealed partial class RuntimeRpcBroker
         {
             protocol = "companion-services.v1",
             rpcValueBytes = valueBytes, valueDepth = depth, valueNodes = policy.MaxPayloadNodes,
-            objectMembers = policy.MaxObjectMembers, inlineDecodedBytes = inline, contentReferenceBytes = 0,
+            objectMembers = policy.MaxObjectMembers, inlineDecodedBytes = inline, contentReferenceBytes,
         });
         return new(Convert.ToHexStringLower(SHA256.HashData(bytes)), valueBytes, depth,
-            policy.MaxPayloadNodes, policy.MaxObjectMembers, inline, 0);
+            policy.MaxPayloadNodes, policy.MaxObjectMembers, inline, contentReferenceBytes);
     }
 
     // A deliberately small subset of the App bridge. Never dispatch a generic
     // Host operation, accept a caller stamp or resolve a path supplied by a view.
     internal async Task<JsonElement?> DispatchPresentationAsync(RuntimeRpcAppCallerSession caller, JsonElement request,
-        Func<JsonElement, CancellationToken, Task> emit, CancellationToken token)
+        Func<JsonElement, CancellationToken, Task> emit,
+        Func<int, CancellationToken, Task<ReadOnlyMemory<byte>>> requestInput, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var operation = request.GetProperty("operation").GetString();
@@ -48,7 +51,9 @@ internal sealed partial class RuntimeRpcBroker
         switch (operation)
         {
             case "rpc.profile" when scope is null && arguments.ValueKind == JsonValueKind.Null:
-                return Encode(PresentationProfile(_policy));
+                // Older generated clients cannot open or supply content.
+                return Encode(PresentationProfile(_policy, request.TryGetProperty("content", out var enabled)
+                    && enabled.ValueKind == JsonValueKind.True ? PresentationContentBytes : 0));
             case "rpc.scope" when scope is null:
                 var options = Options();
                 if (options?.DeadlineUtc is null &&
@@ -59,6 +64,22 @@ internal sealed partial class RuntimeRpcBroker
             case "rpc.close" when scope is not null:
                 await CloseCallScopeAsync(scope);
                 return Encode(true);
+            case "rpc.content.write" when scope is not null && PresentationContentBytes > 0:
+                if (arguments.EnumerateObject().Count() != 2) throw CompanionBrowserServices.Invalid();
+                var registration = arguments.GetProperty("options").Deserialize<SunderRpcContentRegistrationOptions>(
+                    JsonSerializerOptions.Web) ?? throw CompanionBrowserServices.Invalid();
+                if (registration.Length < 0 || !Enum.IsDefined(registration.Repeatability))
+                    throw CompanionBrowserServices.Invalid();
+                if (registration.Length > PresentationContentBytes) throw ContentLimit();
+                using (var upload = new PresentationUpload(requestInput, (int)(registration.Length ?? PresentationContentBytes)))
+                    return Encode(await RegisterScopeContentAsync(scope, Endpoint(), upload, registration, token));
+            case "rpc.content.read" when scope is not null && PresentationContentBytes > 0:
+                if (arguments.EnumerateObject().Count() != 1) throw CompanionBrowserServices.Invalid();
+                var reference = arguments.GetProperty("reference").Deserialize<SunderRpcContentReference>(
+                    JsonSerializerOptions.Web) ?? throw CompanionBrowserServices.Invalid();
+                if (reference.Length > PresentationContentBytes) throw ContentLimit();
+                await ReadPresentationContentAsync(scope, reference, emit, token);
+                return null;
             case "rpc.discover":
                 return Encode(await DiscoverCoreAsync(caller, Text("contractId"), true, token, scope));
             case "rpc.provider":
@@ -78,6 +99,57 @@ internal sealed partial class RuntimeRpcBroker
                 return null;
             default:
                 throw CompanionBrowserServices.Invalid();
+        }
+    }
+
+    private static SunderRpcException ContentLimit()
+        => ResourceExhausted("rpc.content.reference-byte-limit", "Content exceeds the presentation transfer limit.");
+
+    private async Task ReadPresentationContentAsync(RuntimeRpcCallerScopeState scope, SunderRpcContentReference reference,
+        Func<JsonElement, CancellationToken, Task> emit, CancellationToken token)
+    {
+        await using var stream = OpenScopeContent(scope, reference, token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, stream.RevocationToken);
+        // Leave room for base64 and JSON within one outbound fragment.
+        var buffer = new byte[12 * 1024];
+        long length = 0;
+        while (true)
+        {
+            var count = await stream.ReadAsync(buffer, lifetime.Token);
+            if (count == 0) break;
+            length += count;
+            if (length > reference.Length) throw CompanionBrowserServices.Invalid();
+            await emit(JsonSerializer.SerializeToElement(buffer.AsMemory(0, count)), lifetime.Token);
+        }
+        if (length != reference.Length) throw CompanionBrowserServices.Invalid();
+    }
+
+    // The content store pulls only after endpoint, permission and quota
+    // admission. Its cancellation token includes the scope and both parties.
+    private sealed class PresentationUpload(
+        Func<int, CancellationToken, Task<ReadOnlyMemory<byte>>> requestInput, int limit) : Stream
+    {
+        private int _remaining = limit;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty) return 0;
+            var size = Math.Min(Math.Min(_remaining + 1, buffer.Length), RuntimeBrowserServiceFrame.MaxFragmentBytes);
+            var data = await requestInput(size, cancellationToken);
+            if (data.Length > _remaining) throw ContentLimit();
+            data.CopyTo(buffer);
+            _remaining -= data.Length;
+            return data.Length;
         }
     }
 }

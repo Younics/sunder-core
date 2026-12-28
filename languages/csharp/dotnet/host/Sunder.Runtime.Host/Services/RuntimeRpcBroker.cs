@@ -1313,6 +1313,12 @@ internal sealed partial class RuntimeRpcBroker
         RuntimeRpcCallerScopeState scope,
         SunderRpcContentReference reference,
         CancellationToken cancellationToken)
+        => ValueTask.FromResult<Stream>(OpenScopeContent(scope, reference, cancellationToken));
+
+    private RuntimeRpcContentReadStream OpenScopeContent(
+        RuntimeRpcCallerScopeState scope,
+        SunderRpcContentReference reference,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reference);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1352,7 +1358,7 @@ internal sealed partial class RuntimeRpcBroker
         {
             var authority = (scope.Caller as RuntimeRpcAppCallerSession)?.Authority;
             streamLifetime = authority?.Acquire();
-            Stream stream = new RuntimeRpcContentReadStream(
+            return new RuntimeRpcContentReadStream(
                 lease.Content,
                 () =>
                 {
@@ -1364,7 +1370,6 @@ internal sealed partial class RuntimeRpcBroker
                 () => ValidateActiveContentProvider(scope.Caller, provider, providerEndpoint),
                 authority is null ? null : authority.Acquire,
                 authority is null ? null : authority.RecordCleanupFailure);
-            return ValueTask.FromResult(stream);
         }
         catch
         {

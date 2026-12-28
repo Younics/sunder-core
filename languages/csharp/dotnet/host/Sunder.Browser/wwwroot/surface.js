@@ -21,7 +21,9 @@ function enqueue(surface, message) {
         if (surface.calls.size >= 32 || call !== surface.last + 1 || body.length === 0) return false;
         surface.last = call;
         surface.calls.set(call, "waiting");
-    } else if (action === "advance" && surface.calls.get(call) === "item" && !body) {
+    } else if (surface.calls.get(call) === "item" &&
+        ((action === "advance" && !body) || (action === "supply" && body.length <= 27308))) {
+        // One base64-encoded 20 KiB fragment at most. Empty supply means EOF.
         surface.calls.set(call, "waiting");
     } else if (action === "cancel" && call <= surface.last && !body) {
         // A terminal reply may already be in transit to the frame.

@@ -14,7 +14,8 @@ internal sealed class CompanionServiceSurface
     private sealed class Call(CancellationToken lifetime) : IDisposable
     {
         internal readonly CancellationTokenSource Stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-        internal TaskCompletionSource? Advance;
+        internal TaskCompletionSource<ReadOnlyMemory<byte>>? Advance;
+        internal int RequestedBytes;
         public void Dispose() => Stop.Dispose();
     }
 
@@ -80,12 +81,14 @@ internal sealed class CompanionServiceSurface
         lock (_calls)
         {
             if (Volatile.Read(ref _retired) != 0) throw Unavailable();
-            if (frame.Kind is "advance" or "cancel")
+            if (frame.Kind is "advance" or "supply" or "cancel")
             {
                 if (number > _last) throw Invalid();
                 if (!_calls.TryGetValue(number, out var pending)) return;
                 if (frame.Kind == "cancel") _ = RuntimeCancellation.Signal(pending.Stop);
-                else if (pending.Advance?.TrySetResult() != true) throw Invalid();
+                else if ((frame.Kind == "supply") != (pending.RequestedBytes > 0)
+                    || frame.Data.Length > pending.RequestedBytes || pending.Advance?.TrySetResult(frame.Data) != true)
+                    throw Invalid();
                 return;
             }
             if (frame.Kind is not ("part" or "submit") || number != _last + 1
@@ -120,14 +123,22 @@ internal sealed class CompanionServiceSurface
     {
         var token = call.Stop.Token;
         var outstanding = Task.CompletedTask;
-        async Task Emit(JsonElement item, CancellationToken streamLifetime)
+        Task Emit(JsonElement item, CancellationToken streamLifetime) => Exchange(item, 0, streamLifetime);
+        Task<ReadOnlyMemory<byte>> RequestInput(int size, CancellationToken streamLifetime)
+            => Exchange(JsonSerializer.SerializeToElement(size), size, streamLifetime);
+        async Task<ReadOnlyMemory<byte>> Exchange(JsonElement item, int requestedBytes, CancellationToken streamLifetime)
         {
-            var advance = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            lock (_calls) call.Advance = advance;
+            var advance = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_calls)
+            {
+                call.RequestedBytes = requestedBytes;
+                call.Advance = advance;
+            }
             await SendAsync(number, "item", JsonSerializer.SerializeToUtf8Bytes(item), streamLifetime);
             outstanding = advance.Task;
-            await outstanding.WaitAsync(streamLifetime);
+            var data = await advance.Task.WaitAsync(streamLifetime);
             lock (_calls) call.Advance = null;
+            return data;
         }
         try
         {
@@ -138,7 +149,7 @@ internal sealed class CompanionServiceSurface
                 {
                     "settings.get" or "settings.stored" or "settings.set" or "settings.delete" when _settings is not null
                         => await _settings.DispatchAsync(message, token),
-                    _ when _caller is not null => await _broker.DispatchPresentationAsync(_caller, message, Emit, token),
+                    _ when _caller is not null => await _broker.DispatchPresentationAsync(_caller, message, Emit, RequestInput, token),
                     _ => throw Invalid(),
                 };
                 if (result is { } value) await SendAsync(number, "value", JsonSerializer.SerializeToUtf8Bytes(value), token);

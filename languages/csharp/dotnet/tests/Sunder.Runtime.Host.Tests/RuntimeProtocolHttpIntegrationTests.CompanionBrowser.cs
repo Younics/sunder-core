@@ -14,6 +14,7 @@ using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Endpoints;
 using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.LocalState;
+using Sunder.Sdk.Rpc;
 using Xunit;
 
 namespace Sunder.Runtime.Host.Tests;
@@ -27,6 +28,133 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
     [Fact]
     public Task CompanionBrowser_VisualOnlyTargetCanReadItsViewButCannotOpenACaller()
         => CheckInstalledPresentationAsync(usesRpc: false);
+
+    [Fact]
+    public async Task CompanionBrowser_ContentUsesTheGrantedEndpointAndExactScopeInBothDirections()
+    {
+        const int capacity = RuntimeBrowserServiceFrame.MaxFragmentBytes + 53;
+        await using var fixture = new RuntimeRpcBrokerFixture.RpcFixture(
+            transportPolicy: new() { MaxRpcContentBytes = capacity });
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = stop.Token;
+        var bytes = Enumerable.Range(0, capacity).Select(i => (byte)(i % 251)).ToArray();
+        SunderRpcContentReference? sent = null, received = null;
+        await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler
+        {
+            UnaryWithContext = async (context, _, cancellation) =>
+            {
+                await using var input = await context.OpenContentAsync(sent!, cancellation);
+                using var copy = new MemoryStream();
+                await input.CopyToAsync(copy, cancellation);
+                Assert.Equal(bytes, copy.ToArray());
+                copy.Position = 0;
+                received = await context.RegisterContentAsync(copy, new("application/octet-stream", "reply.bin", bytes.Length),
+                    cancellation);
+                return JsonSerializer.SerializeToElement(new { accepted = true });
+            },
+        }, webCaller: true);
+        var (session, manifest, _) = await fixture.OpenAppCallerAsync();
+        var caller = fixture.AppSessions.GetRequired(session.SessionId);
+        var id = Guid.NewGuid();
+        var surface = new CompanionServiceSurface(id,
+            new(Guid.NewGuid(), fixture.Owner.Generation, caller.PackageId, caller.PackageVersion, new('a', 64)),
+            caller, fixture.Broker, token);
+        var n = 0;
+        int Submit(string operation, object? arguments, string? scope = null)
+        {
+            surface.Accept(new(id, "submit", ++n, JsonSerializer.SerializeToUtf8Bytes(
+                new { operation, scope, arguments, content = true }, JsonSerializerOptions.Web)));
+            return n;
+        }
+
+        async Task<JsonElement> Receive(int number, string kind)
+        {
+            var reply = await surface.TakeAsync(token);
+            Assert.Equal((number, kind), (reply.Call, reply.Kind));
+            return reply.Data.IsEmpty ? default : JsonElement.Parse(reply.Data.Span);
+        }
+
+        async Task<string> Open()
+            => (await Receive(Submit("rpc.scope", new { options = (object?)null, receiverOwned = true }), "value"))
+                .GetProperty("id").GetString()!;
+
+        try
+        {
+            var profile = await Receive(Submit("rpc.profile", null), "value");
+            var limit = profile.GetProperty("maximumContentReferenceBytes").GetInt32();
+            Assert.Equal(capacity, limit);
+            Assert.NotEqual(RuntimeRpcBroker.PresentationProfile(new()).EffectiveProfileHash,
+                profile.GetProperty("effectiveProfileHash").GetString());
+            var scope = await Open();
+            var sibling = await Open();
+            await fixture.GrantAsync("caller.package", manifest, "discover", SunderPackageFormat.AppHostRole);
+            var endpoint = Assert.Single((await fixture.Broker.DiscoverAppAsync(session.SessionId, "example.rpc", token)).Providers).Endpoint;
+            object Upload(long? length) => new { endpoint, options = new SunderRpcContentRegistrationOptions(
+                "application/octet-stream", "request.bin", length) };
+
+            await Receive(Submit("rpc.content.write", Upload(null)), "failed");
+            await Receive(Submit("rpc.content.write", Upload(null), scope), "error");
+            await fixture.GrantAsync("caller.package", manifest, "invoke", SunderPackageFormat.AppHostRole);
+            await Receive(Submit("rpc.content.write", new { endpoint, options = new { fileName = "test",
+                mediaType = "text/plain", repeatability = 99 } }, scope), "failed");
+            await Receive(Submit("rpc.content.write", Upload(limit + 1L), scope), "error");
+            var truncated = Submit("rpc.content.write", Upload(3), scope);
+            Assert.Equal(4, (await Receive(truncated, "item")).GetInt32());
+            Assert.Throws<RuntimeValidationException>(() => surface.Accept(new(id, "advance", truncated, default)));
+            Assert.Throws<RuntimeValidationException>(() => surface.Accept(new(id, "supply", truncated, new byte[5])));
+            surface.Accept(new(id, "supply", truncated, default));
+            await Receive(truncated, "failed");
+            var overlong = Submit("rpc.content.write", Upload(0), scope);
+            Assert.Equal(1, (await Receive(overlong, "item")).GetInt32());
+            surface.Accept(new(id, "supply", overlong, new byte[1]));
+            await Receive(overlong, "error");
+            Assert.Empty(fixture.GetTransferFiles());
+            var upload = Submit("rpc.content.write", Upload(bytes.Length), scope);
+            for (int offset = 0; ;)
+            {
+                var size = (await Receive(upload, "item")).GetInt32();
+                Assert.InRange(size, 1, RuntimeBrowserServiceFrame.MaxFragmentBytes);
+                var count = Math.Min(size, bytes.Length - offset);
+                surface.Accept(new(id, "supply", upload, bytes.AsMemory(offset, count)));
+                if (count == 0) break;
+                offset += count;
+            }
+            sent = (await Receive(upload, "value")).Deserialize<SunderRpcContentReference>(JsonSerializerOptions.Web);
+            Assert.Equal(bytes.Length, sent!.Length);
+            await Receive(Submit("rpc.invoke", new { endpoint, serviceId = "messages", methodId = "send",
+                request = new { message = "content" }, options = (object?)null }, scope), "value");
+            Assert.NotNull(received);
+            var read = new { reference = received };
+            await Receive(Submit("rpc.content.read", new { reference = received, filePath = "file.txt" }, scope), "failed");
+            await Receive(Submit("rpc.content.read", read, sibling), "error");
+            await Receive(Submit("rpc.content.read", new { reference = received with { Length = 1 } }, scope), "error");
+            var download = Submit("rpc.content.read", read, scope);
+            using var result = new MemoryStream();
+            while (result.Length < bytes.Length)
+            {
+                var chunk = (await Receive(download, "item")).GetBytesFromBase64();
+                Assert.InRange(chunk.Length, 1, RuntimeBrowserServiceFrame.MaxFragmentBytes);
+                result.Write(chunk);
+                surface.Accept(new(id, "advance", download, default));
+            }
+            await Receive(download, "end");
+            Assert.Equal(bytes, result.ToArray());
+            await Receive(Submit("rpc.content.read", read, scope), "error");
+
+            var pending = Submit("rpc.content.write", Upload(null), scope);
+            await Receive(pending, "item");
+            Assert.Contains(fixture.GetTransferFiles(), path => path.EndsWith(".partial", StringComparison.Ordinal));
+            await Receive(Submit("rpc.close", null, scope), "value");
+            // A paused sender must not hold a provider lease or partial file
+            // until it next advances. Only the terminal reply waits for it.
+            while (fixture.GetTransferFiles().Length > 0) await Task.Delay(10, token);
+            surface.Accept(new(id, "supply", pending, default));
+            await Receive(pending, "error");
+            await Receive(Submit("rpc.close", null, sibling), "value");
+            Assert.Empty(fixture.GetTransferFiles());
+        }
+        finally { surface.Retire(); }
+    }
 
     [Fact]
     public async Task CompanionBrowser_PausedItemReleasesProviderOnScopeClosureWithoutBlockingOtherCalls()

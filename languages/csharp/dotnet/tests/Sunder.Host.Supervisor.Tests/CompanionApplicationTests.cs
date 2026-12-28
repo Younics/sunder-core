@@ -257,7 +257,7 @@ public sealed partial class CompanionAccessTests
                     connections.Add(owner);
                 }
                 Assert.Equal(connections[^1], owner);
-                if (frame.Kind == "submit") Assert.Equal(data, frame.Data.ToArray());
+                if (frame.Kind is "submit" or "supply") Assert.Equal(data, frame.Data.ToArray());
                 if (frame.Kind == "take")
                     return Json(new RuntimeBrowserServiceFrame(surface, "value", 1, data));
             }
@@ -268,6 +268,7 @@ public sealed partial class CompanionAccessTests
             {
                 Assert.Equal("ack", (await client.ExchangeAsync(open, Token)).Kind);
                 await client.ExchangeAsync(new(surface, "submit", 1, data), Token);
+                await client.ExchangeAsync(new(surface, "supply", 1, data), Token);
                 var result = await client.ExchangeAsync(new(surface, "take", 0, default), Token);
                 Assert.Equal(data, result.Data.ToArray());
                 await revoke();

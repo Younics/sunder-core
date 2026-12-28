@@ -115,7 +115,7 @@ public sealed partial class RemoteHostsViewModelTests
             {
                 if (frame.Kind == "take") return await responses.Reader.ReadAsync(ct);
                 requests.Add(frame);
-                if (frame.Kind == "submit") submitted.SetResult();
+                if (frame is { Kind: "submit", Call: 1 }) submitted.SetResult();
                 return new(frame.SurfaceId, "ack", frame.Call, default);
             };
             var service = new CompanionServiceClient(session, surface).RunAsync(page, Settings, token);
@@ -132,9 +132,17 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal((1, "item", text), await surface.Output.Reader.ReadAsync(token));
             await input.Writer.WriteAsync("1:advance:", token);
             await input.Writer.WriteAsync("1:cancel:", token);
+            var fragment = Enumerable.Range(0, RuntimeBrowserServiceFrame.MaxFragmentBytes)
+                .Select(i => (byte)(i % 256)).ToArray();
+            await input.Writer.WriteAsync("2:submit:{}", token);
+            await input.Writer.WriteAsync("2:supply:" + Convert.ToBase64String(fragment), token);
+            await input.Writer.WriteAsync("2:supply:", token);
             await input.Writer.WriteAsync("1:submit:replay", token);
             await Assert.ThrowsAsync<InvalidDataException>(() => service);
-            Assert.Equal(["open", "part", "submit", "advance", "cancel", "close"], requests.Select(frame => frame.Kind));
+            Assert.Equal(["open", "part", "submit", "advance", "cancel", "submit", "supply", "supply", "close"],
+                requests.Select(frame => frame.Kind));
+            Assert.Equal(fragment, requests[6].Data.ToArray());
+            Assert.True(requests[7].Data.IsEmpty);
             Assert.NotEqual(Guid.Empty, id);
             Assert.All(requests, frame => Assert.Equal(id, frame.SurfaceId));
         });

@@ -38,6 +38,7 @@ internal static class CompanionBrowserRules
         {
             "take" or "close" => frame.Call == 0 && frame.Data.IsEmpty,
             "cancel" or "advance" => frame.Call > 0 && frame.Data.IsEmpty,
+            "supply" => frame.Call > 0 && frame.Data.Length <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
             "part" => frame.Call > 0 && frame.Data.Length == RuntimeBrowserServiceFrame.MaxFragmentBytes,
             "submit" => frame.Call > 0 && frame.Data.Length is > 0 and <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
             _ => false,

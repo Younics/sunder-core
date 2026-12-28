@@ -164,11 +164,20 @@ before deciding whether to submit another change.
 Use typed Worker methods for shared state. Before activating a view that
 declares `rpc.v1`, the generated presentation reads the Host's effective
 RPC limits. `ISunderRpcClient.ResourceProfile` reports at most 1,032,192
-bytes per value, reserving 16 KiB for framing. Content-reference capacity
-is zero. Size pages and stream items for each caller independently: a local
-Desktop can be using a different limit at the same time. Raw package
-storage, local files, native background tasks and development operations
-are unavailable through this bridge.
+bytes per value, reserving 16 KiB for framing. Size pages and stream items
+for each caller independently: a local Desktop can be using a different
+limit at the same time.
+
+Use `SunderContent` for larger payloads. Check `MaximumContentReferenceBytes`
+before offering a transfer. It is zero with older adapters and otherwise
+limited to the smaller of 32 MiB and the Host's per-reference policy.
+The Host checks the scope, endpoint and permissions before requesting any
+upload bytes. Reads use the same scope and audience as the original call.
+Each side waits for the consumer before sending another fragment. Dispose
+the content and its asynchronous read stream when finished. Closing the
+scope cancels unfinished transfers. The bridge does not expose file paths
+on the Host, raw package storage, native background tasks or development
+operations.
 
 ## What crosses the relay
 

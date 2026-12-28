@@ -48,8 +48,6 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     public Task RunStateUpdateAsync(string key, Func<CancellationToken, CancellationToken, Task> update, CancellationToken token) => throw Unavailable();
     public JsonElement QueueBackgroundTask(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute) => throw Unavailable();
     public IDisposable SubscribeBackgroundTasks(Action<JsonElement> changed) => throw Unavailable();
-    public ValueTask<Stream?> OpenReadAsync(string operation, JsonElement arguments, CancellationToken token) => throw Unavailable();
-    public ValueTask<JsonElement> WriteAsync(string operation, JsonElement arguments, Stream content, CancellationToken token) => throw Unavailable();
 
     public ValueTask<JsonElement> InvokeAsync(string operation, JsonElement arguments, CancellationToken token)
         => operation switch
@@ -111,7 +109,11 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
-        var body = JsonSerializer.Serialize(new { operation, scope, arguments });
+        // An older shell cannot supply upload fragments. Keep its original
+        // profile request so it continues to report zero content capacity.
+        var body = operation == "rpc.profile" && JSHost.GlobalThis.HasProperty("sunderPresentationSupply")
+            ? JsonSerializer.Serialize(new { operation, scope, arguments, content = true })
+            : JsonSerializer.Serialize(new { operation, scope, arguments });
         if (System.Text.Encoding.UTF8.GetByteCount(body) > 1024 * 1024) throw Unavailable();
         var number = checked(++_last);
         return (number, Request(number, body));

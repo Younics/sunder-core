@@ -58,6 +58,12 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
             }
             else if (parts[1] is "advance" or "cancel" && call <= last && parts[2].Length == 0)
                 await session.ExchangeAsync(new(_id, parts[1], call, default), token);
+            else if (parts[1] == "supply" && call <= last && parts[2].Length <= (MaxFragmentBytes + 2) / 3 * 4)
+            {
+                var data = Convert.FromBase64String(parts[2]);
+                if (data.Length > MaxFragmentBytes || Convert.ToBase64String(data) != parts[2]) throw new InvalidDataException();
+                await session.ExchangeAsync(new(_id, "supply", call, data), token);
+            }
             else throw new InvalidDataException();
             message = await surface.NextAsync(token);
         }
