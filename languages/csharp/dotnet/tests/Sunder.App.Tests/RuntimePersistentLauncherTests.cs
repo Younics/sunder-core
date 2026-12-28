@@ -347,6 +347,10 @@ public sealed class RuntimePersistentLauncherTests
             var first = await launcher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
             Assert.Equal(scope.LaunchLabel, first.ServiceName);
             Assert.True(File.Exists(scope.LaunchAgentPath));
+            Assert.True(File.Exists(scope.LaunchAgentPath + ".lock"));
+            var foreign = new HostServiceLaunchReceipt("launchd", "dev.sunder.host", first.ProcessId);
+            Assert.Equal(HostServiceState.Absent, (await launcher.ObserveAsync(foreign, CancellationToken.None)).State);
+            Assert.False(await launcher.TryStopAsync(foreign, CancellationToken.None));
             var current = first;
             for (var attempt = 0; attempt < 10; attempt++)
             {
@@ -939,6 +943,19 @@ public sealed class RuntimePersistentLauncherTests
         }
     }
 
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public async Task LinuxDetachedFallback_RejectsOtherRootsBeforeLookingUpAProcess()
+    {
+        var scope = HostServiceScope.FromOverride(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")))!;
+        using var launcher = new LinuxSystemdRuntimeLauncher(
+            (_, _, _) => throw new InvalidOperationException("Unexpected systemd lookup."), scope: scope);
+        var other = new HostServiceLaunchReceipt("setsid", "sunder-host", 4242, Guid.NewGuid().ToString("N"));
+        Assert.Equal(HostServiceState.Absent, (await launcher.ObserveAsync(other, CancellationToken.None)).State);
+        Assert.False(await launcher.TryStopAsync(other, CancellationToken.None));
+        Assert.False(Directory.Exists(scope.Root));
+    }
+
     [LinuxFact]
     [SupportedOSPlatform("linux")]
     public async Task LinuxDetachedFallback_ReconcilesAcrossLauncherInstances()
@@ -951,7 +968,7 @@ public sealed class RuntimePersistentLauncherTests
 
         var root = Path.Combine(Path.GetTempPath(), "sunder-detached-launcher-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var markerPath = Path.Combine(root, "launcher.json");
+        var scope = HostServiceScope.FromOverride(root)!;
         var startInfo = new ProcessStartInfo(sleep!)
         {
             WorkingDirectory = root,
@@ -959,11 +976,13 @@ public sealed class RuntimePersistentLauncherTests
         };
         startInfo.ArgumentList.Add("30");
         HostServiceLaunchReceipt? replacement = null;
-        using var firstLauncher = new UnixDetachedRuntimeLauncher(markerPath);
-        using var secondLauncher = new UnixDetachedRuntimeLauncher(markerPath);
+        using var firstLauncher = new UnixDetachedRuntimeLauncher(scope.MarkerPath, scope.DetachedName);
+        using var secondLauncher = new UnixDetachedRuntimeLauncher(scope.MarkerPath, scope.DetachedName);
         try
         {
             var first = await firstLauncher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
+            Assert.Equal(scope.DetachedName, first.ServiceName);
+            Assert.True(File.Exists(scope.MarkerPath));
             firstLauncher.Dispose();
             var adopted = await secondLauncher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
             replacement = await secondLauncher.ReconcileAndLaunchAsync(startInfo, true, CancellationToken.None);

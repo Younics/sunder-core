@@ -41,7 +41,7 @@ internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBas
     {
         ServiceName = scope?.Unit ?? "sunder-host.service";
         _runAsync = runAsync ?? RuntimeLauncherProcess.RunResultAsync;
-        _fallback = fallback ?? new UnixDetachedRuntimeLauncher(scope?.MarkerPath);
+        _fallback = fallback ?? new UnixDetachedRuntimeLauncher(scope?.MarkerPath, scope?.DetachedName);
         _ownedFallback = fallback is null ? _fallback as IDisposable : null;
         _delayAsync = delayAsync ?? Task.Delay;
     }
@@ -546,11 +546,13 @@ internal sealed class UnixDetachedRuntimeLauncher : RuntimePersistentLauncherBas
     private readonly ConcurrentDictionary<int, Process> _processes = new();
     private readonly string _markerPath;
     private readonly string _lockPath;
+    private readonly string _serviceName;
 
-    public UnixDetachedRuntimeLauncher(string? markerPath = null)
+    public UnixDetachedRuntimeLauncher(string? markerPath = null, string? serviceName = null)
     {
         _markerPath = Path.GetFullPath(markerPath ?? GetDefaultMarkerPath());
         _lockPath = $"{_markerPath}.lock";
+        _serviceName = serviceName ?? "sunder-host";
     }
 
     public override async Task<HostServiceLaunchReceipt> ReconcileAndLaunchAsync(
@@ -683,6 +685,8 @@ internal sealed class UnixDetachedRuntimeLauncher : RuntimePersistentLauncherBas
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (receipt.Backend != "setsid" || receipt.ServiceName != _serviceName)
+            return new HostServiceObservation(HostServiceState.Absent, receipt.ProcessId, result: "detached-service-mismatch");
         using var reconciliationLock = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
         if (receipt.ProcessId is not { } processId)
         {
@@ -768,6 +772,8 @@ internal sealed class UnixDetachedRuntimeLauncher : RuntimePersistentLauncherBas
         HostServiceLaunchReceipt receipt,
         CancellationToken cancellationToken)
     {
+        // Even the missing-marker recovery path must be local to this scope.
+        if (receipt.Backend != "setsid" || receipt.ServiceName != _serviceName) return false;
         using var reconciliationLock = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
         if (receipt.ProcessId is not { } processId)
         {
@@ -1141,10 +1147,10 @@ internal sealed class UnixDetachedRuntimeLauncher : RuntimePersistentLauncherBas
         }
     }
 
-    private static HostServiceLaunchReceipt CreateReceipt(DetachedHostProcessMarker marker)
+    private HostServiceLaunchReceipt CreateReceipt(DetachedHostProcessMarker marker)
         => new(
             "setsid",
-            "sunder-host",
+            _serviceName,
             marker.ProcessId,
             marker.Generation.ToString("N"));
 

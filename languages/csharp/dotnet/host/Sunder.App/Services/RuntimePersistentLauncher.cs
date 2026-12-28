@@ -19,7 +19,8 @@ internal sealed class HostServiceScope
     public string Id { get; }
     public string LaunchLabel => $"dev.sunder.host.{Id}";
     public string LaunchAgentPath => Path.Combine(Root, "launchd", $"{LaunchLabel}.plist");
-    public string Unit => $"sunder-host-{Id}.service";
+    public string DetachedName => $"sunder-host-{Id}";
+    public string Unit => $"{DetachedName}.service";
     public string MarkerPath => Path.Combine(Root, "launcher", "detached.json");
 
     internal static HostServiceScope? Current => FromOverride(Environment.GetEnvironmentVariable("SUNDER_HOST_STATE_ROOT"));
