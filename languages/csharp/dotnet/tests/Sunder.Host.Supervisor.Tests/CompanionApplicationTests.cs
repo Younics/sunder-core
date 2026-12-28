@@ -170,6 +170,41 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_MenuBindsViewsAndIconRangesToTheRequestedPage()
+    {
+        var worker = new Worker();
+        var menu = new RuntimeCompanionMenuRequest(worker.Snapshot.RuntimeInstanceId, 1, 0);
+        var package = Assert.Single(worker.Packages.Packages) with { HasBrowserPresentation = true };
+        var view = new RuntimeBrowserView("studio.last.home", "Home");
+        var row = new RuntimeCompanionMenuItem(package, view, true, new('a', 64), RuntimeBrowserChunk.MaxBytes);
+        var bytes = new byte[row.IconBytes];
+        var change = false;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(menu: true));
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/api/v1/packages/companion/menu", request.RequestUri!.PathAndQuery);
+            var input = await request.Content!.ReadFromJsonAsync<RuntimeCompanionMenuRequest>(token);
+            Assert.NotNull(input);
+            if (input.IconSha256 is null)
+                return Json(new RuntimeCompanionMenuPage(input, 1, [row], default));
+            Assert.Equal(row.IconSha256, input.IconSha256);
+            return Json(new RuntimeCompanionMenuPage(change ? input with { Page = 1 } : input, 0, [], bytes));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            Assert.Equal(CompanionMessage.Stale, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadMenuAsync(menu with { RuntimeInstanceId = Guid.NewGuid() }, Token))).Code);
+            Assert.Equal(row, Assert.Single((await client.ReadMenuAsync(menu, Token)).Items));
+            var icon = menu with { IconSha256 = row.IconSha256 };
+            Assert.Equal(bytes, (await client.ReadMenuAsync(icon, Token)).Icon.ToArray());
+            change = true;
+            Assert.Equal(CompanionMessage.Unavailable, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadMenuAsync(icon, Token))).Code);
+        });
+    }
+
+    [Fact]
     public async Task Application_BrowserDeliveryBindsFragmentedRangesToTheSelectedPresentation()
     {
         var worker = new Worker();
@@ -447,10 +482,12 @@ public sealed partial class CompanionAccessTests
         internal Func<CancellationToken, Task<HttpResponseMessage>>? Negotiate;
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
-        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false, bool services = false)
+        internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
+            bool services = false, bool menu = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
+                    menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
                     services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));

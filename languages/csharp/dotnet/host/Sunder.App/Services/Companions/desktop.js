@@ -1,4 +1,4 @@
-import { create, add, place, show, reveal, close, next, reply } from "./surface.js";
+import { create, add, place, show, reveal, close, next, reply, drawer, installDrawerEdge } from "./surface.js";
 
 const surface = create();
 const arrange = () => place(surface, 0, 0, innerWidth, innerHeight);
@@ -9,7 +9,20 @@ arrange();
 // Only the native shell writes into this document. The generated application
 // runs in the opaque child and has no native messaging or script bindings.
 let pending, offset = 0, status = 0, buffer = "";
+let dismiss = false;
+let gesture;
+installDrawerEdge((distance, released) => {
+    const dx = Math.round(Math.max(0, Math.min(1000, distance)));
+    gesture = (released ? "release:" : "drag:") + dx;
+});
+addEventListener("pointerdown", () => { if (surface.frame.inert) dismiss = true; });
 globalThis.companion = Object.freeze({
+    drawer(compact, blocked) {
+        drawer(surface, compact, blocked ? 1 : 0, blocked);
+        if (!compact) gesture = null;
+        if (!blocked) dismiss = false;
+        return true;
+    },
     append(name, size, encoded) {
         if (status !== 0) return false;
         pending ??= new Uint8Array(size);
@@ -30,7 +43,15 @@ globalThis.companion = Object.freeze({
         return true;
     },
     get status() { return surface.closed ? -1 : status; },
-    next() { return next(surface); },
+    next() {
+        if (dismiss) { dismiss = false; return "dismiss"; }
+        if (gesture) {
+            const value = gesture;
+            gesture = null;
+            return value;
+        }
+        return next(surface);
+    },
     reply(call, kind, text, last) {
         if (surface.closed || buffer.length + text.length > 1048576) return false;
         buffer += text;

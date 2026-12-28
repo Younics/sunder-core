@@ -9,8 +9,18 @@ namespace Sunder.Browser;
 
 // The profile, wrapping key and sealed seed share a single IndexedDB commit.
 // The Host can accept an enrollment only after we reopen and check that commit.
-internal sealed partial class BrowserProfiles : ICompanionProfiles
+internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout
 {
+    [JSImport("readLayout", "profiles")]
+    private static partial string? ReadLayout(string device);
+
+    [JSImport("writeLayout", "profiles")]
+    private static partial void WriteLayout(string device, string? text);
+
+    public string? Read(Guid device) => ReadLayout(device.ToString("N"));
+    public void Write(Guid device, string? text) => WriteLayout(device.ToString("N"), text);
+    public void IconFailed() => Console.Error.WriteLine("Could not load a remote package view icon.");
+
     [JSImport("list", "profiles")]
     private static partial Task<string> List(int limit);
 

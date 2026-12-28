@@ -6,13 +6,18 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.Browser;
 
-internal sealed partial class BrowserCompanionSurface : ICompanionSurface
+internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface
 {
     private readonly JSObject _surface = Create();
     private Rect? _bounds;
     private bool _disposed;
 
     public Control Content { get; } = new Border();
+
+    public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
+    {
+        if (!_disposed) SetDrawer(_surface, compact, progress, blocked);
+    }
 
     public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
     {
@@ -69,6 +74,8 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface
     private static partial void Add(JSObject surface, string name, byte[] bytes);
     [JSImport("place", "surface")]
     private static partial void Place(JSObject surface, double x, double y, double width, double height);
+    [JSImport("drawer", "surface")]
+    private static partial void SetDrawer(JSObject surface, bool compact, double progress, bool blocked);
     [JSImport("show", "surface")]
     private static partial Task Show(JSObject surface, string view, string theme);
     [JSImport("reveal", "surface")]

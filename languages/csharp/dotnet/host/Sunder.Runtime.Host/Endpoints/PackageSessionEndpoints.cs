@@ -18,6 +18,13 @@ internal static class PackageSessionEndpoints
             return Results.Ok(snapshots.GetCompanionPackages(page));
         });
 
+        group.MapPost("companion/menu", async (RuntimeCompanionMenuRequest request, HttpResponse response,
+            RuntimeSessionOwner sessions, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(await CompanionPackageCatalog.ReadMenuAsync(sessions, request, token));
+        });
+
         group.MapPost("companion/browser/page", async (RuntimeBrowserPageRequest request, HttpResponse response,
             CompanionBrowserDelivery delivery, CancellationToken token) =>
         {

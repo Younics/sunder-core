@@ -8,7 +8,11 @@ namespace Sunder.App.Views;
 
 public partial class RemoteHostsWindow : Window
 {
-    public RemoteHostsWindow() => InitializeComponent();
+    public RemoteHostsWindow()
+    {
+        InitializeComponent();
+        HostsView.SetWindowButtons(new Controls.WindowChromeControls { Margin = new Thickness(8, 0, 12, 0) });
+    }
 
     internal RemoteHostsWindow(RemoteHostsViewModel hosts) : this()
     {

@@ -1,7 +1,7 @@
 html, body {
     margin: 0;
     height: 100%;
-    overflow: hidden;
+    overflow: clip;
     background: #19191c;
     color: #f0f0f1;
     font: 16px system-ui, sans-serif;
@@ -11,9 +11,18 @@ html, body {
 #sunder {
     position: absolute;
     inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    overflow: hidden;
+    overflow: clip;
     touch-action: none;
 }
+.drawer-edge {
+    position: absolute;
+    inset: calc(56px + env(safe-area-inset-top)) auto env(safe-area-inset-bottom) env(safe-area-inset-left);
+    width: 20px;
+    z-index: 2;
+    touch-action: none;
+    pointer-events: none;
+}
+#sunder:has(iframe.compact) ~ .drawer-edge { pointer-events: auto; }
 canvas { display: block; }
 #status {
     position: absolute;

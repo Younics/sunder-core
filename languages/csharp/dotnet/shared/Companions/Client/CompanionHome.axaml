@@ -1,0 +1,146 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" x:Class="Sunder.App.Views.CompanionHome" x:DataType="vm:RemoteHostsViewModel"
+             Background="{DynamicResource Sunder.Brush.Surface.Raised}">
+  <UserControl.Styles>
+    <Style Selector="Border.rows">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="14,0" />
+    </Style>
+    <Style Selector="Button.entry">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="MinHeight" Value="56" />
+      <Setter Property="Padding" Value="0,14" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+    </Style>
+    <Style Selector="Path.arrow">
+      <Setter Property="Data" Value="M9 6L15 12L9 18" />
+      <Setter Property="Height" Value="11" />
+      <Setter Property="Width" Value="7" />
+      <Setter Property="Margin" Value="6,0" />
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="16,18" Spacing="14">
+      <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+        <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
+        <TextBlock Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
+      </StackPanel>
+      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                 IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Catalog.Activity}" TextWrapping="Wrap"
+                 IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <StackPanel IsVisible="{Binding OnPackages}" Spacing="12">
+        <TextBlock Text="{Binding Catalog.Range}" IsVisible="{Binding !Catalog.Rows.Count}" />
+        <Border Classes="rows">
+          <ItemsControl ItemsSource="{Binding Catalog.Rows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RemoteHostsViewModel+PackageRow">
+                <Button Classes="compact entry" CommandParameter="{Binding}" IsEnabled="{Binding CanOpen}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).InspectPackageCommand}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                      <TextBlock Classes="secondary" FontSize="13" Text="{Binding Summary}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Path Grid.Column="1" Classes="line arrow" IsVisible="{Binding CanOpen}" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+        <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding Catalog.MultiplePages}" IsEnabled="{Binding !ChangingPage}">
+          <Button Classes="compact gold" Content="Previous" IsEnabled="{Binding Catalog.HasPrevious}"
+                  Command="{Binding PreviousPageCommand}" CommandParameter="{Binding Catalog}" />
+          <TextBlock Grid.Column="1" Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center" Text="{Binding Catalog.Range}" />
+          <Button Grid.Column="2" Classes="compact gold" Content="Next" IsEnabled="{Binding Catalog.HasNext}"
+                  Command="{Binding NextPageCommand}" CommandParameter="{Binding Catalog}" />
+        </Grid>
+      </StackPanel>
+      <StackPanel Spacing="10" IsVisible="{Binding OnStacks}">
+        <TextBlock Classes="section-label" Text="STACK CONTRIBUTORS" />
+        <TextBlock Text="No packages on this Host contribute to Stacks." TextWrapping="Wrap" IsVisible="{Binding !StackPackages.Count}" />
+        <Border Classes="rows">
+          <ItemsControl ItemsSource="{Binding StackPackages}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
+                <Button Classes="compact entry" IsEnabled="{Binding CanOpen}" CommandParameter="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding PackageName}" TextWrapping="Wrap" />
+                    <Path Grid.Column="1" Classes="line arrow" IsVisible="{Binding CanOpen}" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+        <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Stacks on the Host to import or export a Stack." />
+      </StackPanel>
+      <StackPanel Spacing="14" IsVisible="{Binding OnSettings}">
+        <Border Classes="rows">
+          <StackPanel>
+            <Button Classes="compact entry" Command="{Binding EditPinsCommand}">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4"><TextBlock Text="Navigation" /><TextBlock Classes="secondary" Text="Pinned package views" /></StackPanel>
+                <Path Grid.Column="1" Classes="line arrow" />
+              </Grid>
+            </Button>
+            <Button Classes="compact entry" Command="{Binding ShowDevicesCommand}">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4"><TextBlock Text="Devices" /><TextBlock Classes="secondary" Text="Switch or add a device" /></StackPanel>
+                <Path Grid.Column="1" Classes="line arrow" />
+              </Grid>
+            </Button>
+          </StackPanel>
+        </Border>
+        <TextBlock Classes="section-label" Text="PACKAGE SETTINGS" IsVisible="{Binding !!PackageSettings.Count}" />
+        <Border Classes="rows" IsVisible="{Binding !!PackageSettings.Count}">
+          <ItemsControl ItemsSource="{Binding PackageSettings}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
+                <Button Classes="compact entry" CommandParameter="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding PackageName}" TextWrapping="Wrap" />
+                    <Path Grid.Column="1" Classes="line arrow" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+      </StackPanel>
+      <StackPanel IsVisible="{Binding OnProfile}" Spacing="12">
+        <Grid ColumnDefinitions="64,*" ColumnSpacing="14">
+          <Border CornerRadius="32" ClipToBounds="True" Width="64" Height="64" Background="{DynamicResource Sunder.Brush.Focus}">
+            <Grid>
+              <TextBlock Text="{Binding Initials}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
+                         HorizontalAlignment="Center" Foreground="{DynamicResource Sunder.Brush.Surface.Base}" />
+              <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+            </Grid>
+          </Border>
+          <WrapPanel Grid.Column="1" VerticalAlignment="Center" ItemSpacing="14">
+            <Button Classes="compact gold" Click="ChoosePhoto" Content="Choose photo" />
+            <Button Classes="compact" Content="Remove photo" IsVisible="{Binding Avatar, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    Command="{Binding RemovePhotoCommand}" />
+          </WrapPanel>
+        </Grid>
+        <TextBlock Text="Display name" FontWeight="SemiBold" />
+        <TextBox Text="{Binding NameDraft, Mode=TwoWay}" MaxLength="64" AutomationProperties.Name="Display name" PlaceholderText="Your name" />
+        <TextBlock Text="Your name and photo stay on this device and appear in the menu for this Host." TextWrapping="Wrap" Classes="secondary" />
+        <Button Classes="primary-action" Command="{Binding SaveProfileCommand}" Content="Save profile" />
+        <TextBlock Text="Host fingerprint" Classes="section-label" />
+        <SelectableTextBlock Classes="code-value" Text="{Binding Selected.HostKey}" />
+        <TextBlock Text="Device fingerprint" Classes="section-label" />
+        <SelectableTextBlock Classes="code-value" Text="{Binding Selected.DeviceKey}" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

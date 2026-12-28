@@ -120,6 +120,24 @@ relay** and pair each device again. A changed setting alone cannot move
 existing registration credentials. To keep using the original pairings,
 restore the original setting before replacing keys.
 
+## Compact navigation
+
+In a connected window up to 900 units wide, use the menu button or swipe
+from the left edge. Select a view to open it, or choose **Edit pins** and
+tap views to add or remove their shortcuts. The top bar scrolls sideways.
+Tap the dimmed page, swipe left or press Escape to close the menu.
+
+The drawer lists available views across all pages of the Host catalog.
+Opening it does not launch any package. The Host provides the declared
+artwork from verified installed assets. Saved pins always resolve against
+the current view list. Your pin choices and optional display name and
+thumbnail are local to this pairing. Forgetting the Host removes them.
+
+Select the connected device in the footer to check other pairings, switch
+Hosts, disconnect or **Add device**. Reachability checks authenticate the
+saved device without opening any of its packages. Pairing and reconnecting
+work without a Registry account.
+
 ## Open a package
 
 Select **Packages → Open views** on an enabled, ready package with a compatible

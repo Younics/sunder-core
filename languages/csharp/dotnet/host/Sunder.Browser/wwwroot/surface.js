@@ -69,6 +69,50 @@ export function place({frame}, x, y, width, height) {
     Object.assign(frame.style, { left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px` });
 }
 
+// The sandbox cannot receive or synthesize shell gestures. The same trusted
+// edge owns capture through release on Browser and in the native WebView.
+export function installDrawerEdge(drag) {
+    const edge = document.createElement("div");
+    edge.className = "drawer-edge";
+    let start;
+    edge.onpointerdown = e => {
+        if (start || !e.isPrimary || e.button !== 0) return;
+        e.preventDefault();
+        edge.setPointerCapture(e.pointerId);
+        start = e;
+    };
+    function finish(e, distance) {
+        if (start?.pointerId !== e.pointerId) return;
+        start = null;
+        drag(distance, true);
+    }
+    edge.onpointermove = e => {
+        if (start?.pointerId !== e.pointerId) return;
+        const dx = e.screenX - start.screenX;
+        if (Math.abs(start.screenY - e.screenY) > Math.max(8, dx)) finish(e, 0);
+        else drag(dx > 8 ? dx : 0, false);
+    };
+    edge.onpointerup = e => {
+        if (start?.pointerId !== e.pointerId) return;
+        const dx = e.screenX - start.screenX;
+        finish(e, Math.abs(start.screenY - e.screenY) > dx ? 0 : dx);
+    };
+    edge.onlostpointercapture = edge.onpointercancel = e => finish(e, 0);
+    document.body.append(edge);
+}
+
+// The opaque document lives above the Avalonia canvas. It must not retain
+// keyboard focus or receive a tap meant to dismiss the navigation drawer.
+export function drawer(surface, compact, progress, blocked) {
+    if (surface.closed) return;
+    const frame = surface.frame;
+    frame.inert = blocked;
+    frame.style.pointerEvents = blocked ? "none" : "";
+    frame.style.filter = progress > 0 ? `brightness(${1 - .55 * progress})` : "";
+    frame.classList.toggle("compact", compact && !blocked);
+    if (blocked && document.activeElement === frame) frame.blur();
+}
+
 export async function show(surface, viewId, theme) {
     if (surface.closed || surface.port) throw new Error();
     const {frame, rows} = surface;

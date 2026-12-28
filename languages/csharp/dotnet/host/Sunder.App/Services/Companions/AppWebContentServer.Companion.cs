@@ -13,7 +13,11 @@ internal sealed partial class AppWebContentServer
             "style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; connect-src 'none'";
         const string page = """
             <!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
-            <style>body { margin:0; overflow:hidden; background:#19191c }</style>
+            <style>
+            body { margin:0; overflow:clip; background:#19191c }
+            .drawer-edge { position:absolute; inset:0 auto 0 0; width:20px; z-index:2; touch-action:none; pointer-events:none }
+            #sunder:has(iframe.compact) ~ .drawer-edge { pointer-events:auto }
+            </style>
             <main id="sunder"></main><script type="module" src="./desktop.js"></script>
             """;
         var files = new Dictionary<string, SnapshotFile>(StringComparer.Ordinal)

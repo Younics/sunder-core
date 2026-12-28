@@ -1,0 +1,287 @@
+using System.Security.Cryptography;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Companions;
+using Sunder.Runtime.Contracts;
+
+namespace Sunder.App.ViewModels;
+
+internal sealed partial class RemoteHostsViewModel
+{
+    public sealed partial class MenuRow(RuntimeCompanionMenuItem item, int page) : ObservableObject
+    {
+        internal RuntimeCompanionMenuItem Item => item;
+        internal int Page => page;
+        internal RuntimeShellView Key => new(item.Package.PackageId, item.View!.ViewId);
+        public string PackageName => string.IsNullOrWhiteSpace(item.Package.DisplayName) ? item.Package.PackageId : item.Package.DisplayName;
+        public string Name => string.IsNullOrWhiteSpace(item.View?.DisplayName) ? item.View?.ViewId ?? PackageName : item.View.DisplayName;
+        public string Glyph => Name.EnumerateRunes().First().ToString().ToUpperInvariant();
+        public bool CanOpen => item.View is not null;
+        public string PinLabel => (Pinned ? "Unpin " : "Pin ") + Name;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] private bool _pinned;
+        [ObservableProperty] private bool _current;
+        [ObservableProperty] private IImage? _icon;
+    }
+
+    private CompanionLayout _preferences = CompanionLayout.Empty;
+    private long _selectionTicket;
+    private bool _follow;
+    private bool _pendingFollow;
+    private IReadOnlyList<MenuRow> _menu = [];
+    [ObservableProperty] private IReadOnlyList<MenuRow> _menuViews = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPins))] private IReadOnlyList<MenuRow> _pins = [];
+    [ObservableProperty] private IReadOnlyList<MenuRow> _stackPackages = [];
+    [ObservableProperty] private IReadOnlyList<MenuRow> _packageSettings = [];
+    [ObservableProperty] private string _menuNotice = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(EditLabel))] private bool _editingPins;
+    [ObservableProperty] private bool _drawerOpen;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected))] private bool _compact;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OnPackages), nameof(OnStacks), nameof(OnSettings),
+        nameof(OnProfile), nameof(HomeTitle), nameof(PackagesSelected))] private string _destination = "packages";
+    public string EditLabel => EditingPins ? "Done" : "Edit pins";
+    public bool HasPins => Pins.Count != 0;
+    public string HomeTitle => Destination switch
+    {
+        "settings" => "Settings", "stacks" => "Stacks", "profile" => "Profile", _ => "Packages",
+    };
+    public bool CompactConnected => Compact && Connected;
+    public bool OnPackages => Destination == "packages";
+    public bool OnStacks => Destination == "stacks";
+    public bool OnSettings => Destination == "settings";
+    public bool OnProfile => Destination == "profile";
+    public bool ShowHome => CompactConnected && !ShowingPresentation;
+    public bool ShowStandard => !CompactConnected && !ShowingPresentation;
+    public bool PackagesSelected => OnPackages && _opening?.View?.ShowInHotbar != true;
+
+    partial void OnCompactChanged(bool value)
+    {
+        if (value) EnterCompact();
+        else ResetCompact(_selection);
+    }
+
+    private void RefreshVisibility()
+    {
+        OnPropertyChanged(nameof(ShowHome));
+        OnPropertyChanged(nameof(ShowStandard));
+    }
+
+    private void EnterCompact()
+    {
+        RefreshVisibility();
+        if (!CompactConnected || _selection is not { Connection: { } connection } attempt) return;
+        try { _preferences = CompanionLayout.Parse(layout?.Read(connection.Host.Profile.DeviceId)); }
+        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { _preferences = CompanionLayout.Empty; }
+        UpdateProfile();
+        _follow = !ShowingPresentation || _opening?.View?.ShowInHotbar == true;
+        RefreshMenu(attempt);
+    }
+
+    private void ResetCompact(Selection? previous)
+    {
+        ++_selectionTicket;
+        _follow = _pendingFollow = false;
+        previous?.MenuStop?.Cancel();
+        DrawerOpen = EditingPins = false;
+        Destination = "packages";
+        _preferences = CompanionLayout.Empty;
+        UpdateProfile();
+        SetMenu([]);
+        MenuNotice = "";
+        RefreshVisibility();
+    }
+
+    private void RefreshMenu(Selection attempt)
+    {
+        attempt.MenuStop?.Cancel();
+        SetMenu([]);
+        if (attempt.Packages is not { BootstrapState: RuntimeBootstrapState.Ready } page) return;
+        var stop = attempt.MenuStop = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token);
+        _ = LoadMenuAsync(attempt, stop, page);
+    }
+
+    private async Task LoadMenuAsync(Selection attempt, CancellationTokenSource stop, RuntimeCompanionPackagePage catalog)
+    {
+        var token = stop.Token;
+        var session = attempt.Connection!;
+        MenuNotice = "Loading views…";
+        try
+        {
+            var rows = new List<MenuRow>();
+            var ids = new HashSet<RuntimeShellView>();
+            int? total = null;
+            for (var i = 0; ; i++)
+            {
+                var request = new RuntimeCompanionMenuRequest(catalog.RuntimeInstanceId, catalog.SessionGeneration, i);
+                var page = await session.ReadMenuAsync(request, token);
+                token.ThrowIfCancellationRequested();
+                if (!CompanionMenuRules.Matches(request, page) || (total ??= page.TotalItems) != page.TotalItems
+                    || total > (long)catalog.TotalPackages * CompanionBrowserRules.MaxViews || total > 4096)
+                    throw new InvalidDataException();
+                foreach (var item in page.Items)
+                {
+                    var row = new MenuRow(item, i);
+                    if (row.CanOpen && !ids.Add(row.Key)) throw new InvalidDataException();
+                    rows.Add(row);
+                }
+                if (rows.Count == total) break;
+            }
+            SetMenu(rows);
+            MenuNotice = MenuViews.Count == 0 ? "No package views available." : "";
+            // Load artwork independently of view availability. A malformed or
+            // missing image leaves the glyph, never a package activation error.
+            if (_follow) FollowPrimary();
+            foreach (var row in MenuViews.OrderByDescending(r => r.Pinned))
+            {
+                token.ThrowIfCancellationRequested();
+                if (row.Item.IconSha256 is null) continue;
+                try { await LoadIconAsync(session, row, catalog, token); }
+                catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
+                {
+                    token.ThrowIfCancellationRequested();
+                    layout?.IconFailed();
+                }
+            }
+        }
+        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
+        {
+            if (!token.IsCancellationRequested) MenuNotice = "Views unavailable. Open Packages or refresh.";
+        }
+        finally
+        {
+            if (attempt.MenuStop == stop) attempt.MenuStop = null;
+            stop.Dispose();
+        }
+    }
+
+    private static async Task LoadIconAsync(IRemoteSession session, MenuRow row, RuntimeCompanionPackagePage catalog,
+        CancellationToken token)
+    {
+        var data = new byte[row.Item.IconBytes];
+        for (var offset = 0; offset < data.Length;)
+        {
+            var request = new RuntimeCompanionMenuRequest(catalog.RuntimeInstanceId, catalog.SessionGeneration, row.Page,
+                row.Item.IconSha256, offset);
+            var result = await session.ReadMenuAsync(request, token);
+            token.ThrowIfCancellationRequested();
+            if (!CompanionMenuRules.Matches(request, result)
+                || result.Icon.Length != Math.Min(data.Length - offset, RuntimeBrowserChunk.MaxBytes)) throw new InvalidDataException();
+            result.Icon.Span.CopyTo(data.AsSpan(offset));
+            offset += result.Icon.Length;
+        }
+        if (Convert.ToHexStringLower(SHA256.HashData(data)) != row.Item.IconSha256
+            || !RemoteImageDecoder.TryReadRasterMetadata(data, out var metadata)
+            || metadata.Width > 8192 || metadata.Height > 8192) throw new InvalidDataException();
+        row.Icon = RemoteImageDecoder.Decode(data, metadata, new(112, 112));
+    }
+
+    private void SetMenu(IReadOnlyList<MenuRow> rows)
+    {
+        var old = _menu;
+        _menu = rows;
+        MenuViews = rows.Where(r => r.Item.View?.ShowInHotbar == true).ToArray();
+        StackPackages = rows.Where(r => r.Item.StackContributor).DistinctBy(r => r.Item.Package.PackageId).ToArray();
+        PackageSettings = rows.Where(r => r.Item.View is { ShowInHotbar: false } v
+            && v.ViewId == r.Item.Package.PackageId + ".settings").ToArray();
+        UpdatePins();
+        UpdateCurrentView();
+        foreach (var row in old) (row.Icon as IDisposable)?.Dispose();
+    }
+
+    private void UpdatePins()
+    {
+        var byKey = MenuViews.ToDictionary(r => r.Key);
+        Pins = _preferences.Pins is { } pins
+            ? pins.Select(key => byKey.GetValueOrDefault(key)).OfType<MenuRow>().ToArray()
+            : MenuViews.Take(5).ToArray();
+        foreach (var row in MenuViews) row.Pinned = Pins.Contains(row);
+    }
+
+    private void UpdateCurrentView()
+    {
+        foreach (var row in MenuViews) row.Current = _opening is { View: { } view } current
+            && row.Item.Package == current.Row.Package && row.Item.View == view;
+        OnPropertyChanged(nameof(PackagesSelected));
+    }
+
+    [RelayCommand]
+    internal void TogglePin(MenuRow row)
+    {
+        if (!CompactConnected || !MenuViews.Contains(row)) return;
+        if (!row.Pinned && Pins.Count == CompanionLayout.MaxPins)
+        {
+            MenuNotice = "Unpin another view first.";
+            return;
+        }
+        var next = row.Pinned ? Pins.Where(r => r != row) : Pins.Append(row);
+        SaveLayout(_preferences with { Pins = next.Select(r => r.Key).ToArray() });
+        UpdatePins();
+    }
+
+    [RelayCommand]
+    private void ReloadMenu()
+    {
+        if (CompactConnected && _selection is { } attempt) RefreshMenu(attempt);
+    }
+
+    [RelayCommand]
+    private void EditPins()
+    {
+        if (!CompactConnected) return;
+        EditingPins = !DrawerOpen || !EditingPins;
+        DrawerOpen = true;
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    internal async Task SelectViewAsync(MenuRow row)
+    {
+        if (!CompactConnected || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
+        if (EditingPins) { TogglePin(row); return; }
+        _pendingFollow = false;
+        _follow = row.Item.View!.ShowInHotbar;
+        DrawerOpen = false;
+        if (row.Current && _opening?.Stop.IsCancellationRequested == false) return;
+        var ticket = ++_selectionTicket;
+        await CloseViewAsync();
+        if (ticket != _selectionTicket || !_menu.Contains(row)) return;
+        Destination = "packages";
+        await InspectAsync(new PackageRow(row.Item.Package), row.Item.View);
+    }
+
+    private void FollowPrimary()
+    {
+        if (!_follow || !CompactConnected) return;
+        _pendingFollow = Editing || DrawerOpen || ChangingPage;
+        if (_pendingFollow) return;
+        var primary = Views.FirstOrDefault(v => v.Primary);
+        if (primary is null) return;
+        var match = MenuViews.FirstOrDefault(r => r.Item.Package.PackageId == primary.Package && r.Key.ViewId == primary.Name);
+        if (match is not null && !match.Current) _ = SelectViewAsync(match);
+    }
+
+    partial void OnEditingChanged(bool value)
+    {
+        if (!value && _pendingFollow) FollowPrimary();
+    }
+
+    partial void OnChangingPageChanged(bool value)
+    {
+        if (!value && _pendingFollow) FollowPrimary();
+    }
+
+    [RelayCommand]
+    internal async Task NavigateAsync(string destination)
+    {
+        if (!CompactConnected || destination is not ("packages" or "stacks" or "settings" or "profile")) return;
+        var ticket = ++_selectionTicket;
+        DrawerOpen = _follow = _pendingFollow = false;
+        await CloseViewAsync();
+        if (ticket != _selectionTicket) return;
+        Notice = "";
+        Destination = destination;
+        OnPropertyChanged(nameof(PackagesSelected));
+        ShowingPackages = OnPackages;
+        if (OnProfile) UpdateProfile();
+    }
+}

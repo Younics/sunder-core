@@ -1,10 +1,12 @@
 using System.Runtime.InteropServices.JavaScript;
 using Avalonia;
 using Avalonia.Browser;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Sunder.App.Themes;
 using Sunder.App.ViewModels;
+using Sunder.App.Views;
 using Sunder.Companions;
 
 namespace Sunder.Browser;
@@ -12,6 +14,16 @@ namespace Sunder.Browser;
 public sealed partial class BrowserApp : Application
 {
     private static RemoteHostsViewModel? _hosts;
+    private static RemoteHostsView? _view;
+
+    [JSExport]
+    internal static void DragDrawer(double distance, bool released) => _view?.DragDrawer(distance, released);
+
+    [JSExport]
+    internal static void ReduceMotion(bool reduced)
+    {
+        if (_view is not null) _view.ReduceMotion = reduced;
+    }
 
     private static Task Main()
     {
@@ -51,9 +63,12 @@ public sealed partial class BrowserApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime) throw new InvalidOperationException();
-        var hosts = new RemoteHostsViewModel(new CompanionConnections(new BrowserProfiles()), () => new BrowserCompanionSurface());
+        var profiles = new BrowserProfiles();
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles);
         _hosts = hosts;
-        lifetime.MainView = new BrowserShell { DataContext = hosts };
+        var shell = new BrowserShell { DataContext = hosts };
+        _view = shell.FindControl<RemoteHostsView>("HostsView");
+        lifetime.MainView = shell;
         base.OnFrameworkInitializationCompleted();
         _ = InitializeHostsAsync(hosts);
     }

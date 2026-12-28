@@ -328,7 +328,9 @@ public sealed partial class RemoteHostsViewModelTests
         internal Session? Next;
         internal int Enrollments;
         internal bool DenyStorage;
+        internal Func<RememberedHost, CancellationToken, Task<bool>> Probe = (_, _) => Task.FromResult(true);
 
+        public Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token) => Probe(host, token);
         public Task<RememberedHost[]> ListAsync(CancellationToken token) => DenyStorage
             ? throw new UnauthorizedAccessException("sensitive-marker") : Task.FromResult(Saved.ToArray());
         public Task ForgetAsync(RememberedHost host, CancellationToken token)
@@ -362,6 +364,9 @@ public sealed partial class RemoteHostsViewModelTests
         internal RuntimeShellNavigationSnapshot Snapshot = new(host.Profile.Host.Id, 1, 1, Guid.NewGuid(),
             new(new("agent", "Workspace"), new("agent", "Conversation"), PrimaryViewId: "Conversation"));
         internal Func<int, Task<RuntimeCompanionPackagePage>>? ReadPage;
+        internal Func<RuntimeCompanionMenuRequest, Task<RuntimeCompanionMenuPage>>? Menu { get; set; }
+        public Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+            => Menu?.Invoke(request) ?? Task.FromResult(new RuntimeCompanionMenuPage(request, 0, [], default));
         internal Func<RuntimeCompanionPackagePage, CancellationToken, Task<RuntimeCompanionPackagePage>>? WaitPage;
         public Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token)
         {

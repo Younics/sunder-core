@@ -24,14 +24,14 @@ internal static class CompanionPackageRules
         string? previous = null;
         foreach (var row in value.Packages)
         {
-            if (!Token(row.PackageId, MaxIdLength) || !ValidLabel(row.DisplayName) || !Token(row.Version, MaxVersionLength)
-                || row.HasBrowserPresentation && !row.HasApp
-                || row.SourceContentIdentity is not { Length: 64 }
-                || !row.SourceContentIdentity.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
-                || !Enum.IsDefined(row.Readiness) || row.Readiness == PackageReadinessState.Disabled
-                || string.CompareOrdinal(previous, row.PackageId) >= 0) return false;
+            if (!ValidPackage(row) || string.CompareOrdinal(previous, row.PackageId) >= 0) return false;
             previous = row.PackageId;
         }
         return true;
     }
+
+    internal static bool ValidPackage(RuntimeCompanionPackage row)
+        => Token(row.PackageId, MaxIdLength) && ValidLabel(row.DisplayName) && Token(row.Version, MaxVersionLength)
+           && (!row.HasBrowserPresentation || row.HasApp) && CompanionBrowserRules.Hash(row.SourceContentIdentity)
+           && Enum.IsDefined(row.Readiness) && row.Readiness != PackageReadinessState.Disabled;
 }

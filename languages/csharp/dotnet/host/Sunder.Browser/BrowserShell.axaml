@@ -3,7 +3,7 @@
              x:Class="Sunder.Browser.BrowserShell" x:DataType="vm:RemoteHostsViewModel"
              Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}">
   <Grid RowDefinitions="Auto,*" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
-    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8"
+    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8" IsVisible="{Binding !CompactConnected}"
             BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -17,6 +17,6 @@
         </StackPanel>
       </Grid>
     </Border>
-    <views:RemoteHostsView Grid.Row="1" />
+    <views:RemoteHostsView Grid.Row="1" x:Name="HostsView" />
   </Grid>
 </UserControl>

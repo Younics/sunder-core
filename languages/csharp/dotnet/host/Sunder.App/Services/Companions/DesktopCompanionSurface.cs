@@ -7,13 +7,18 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.App.Services;
 
-internal sealed class DesktopCompanionSurface : ICompanionSurface
+internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDrawerSurface
 {
     private readonly AppBrowserManager _manager = new(AvaloniaUiDispatcher.Instance);
     private readonly AppWebContentServer _shell;
     private readonly IAppWebView _browser;
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _disposed;
+    private bool _blocked;
+    private bool _compact;
+    private bool _started;
+    private Action? _dismiss;
+    private Action<double, bool>? _drag;
 
     internal DesktopCompanionSurface()
     {
@@ -45,6 +50,30 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface
 
     public Control Content => _browser.Control;
 
+    public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
+    {
+        _dismiss = dismiss;
+        _drag = drag;
+        if (_blocked == blocked && _compact == compact || _disposed) return;
+        _compact = compact;
+        _blocked = blocked;
+        if (_started) _ = BlockInputAsync();
+    }
+
+    private async Task BlockInputAsync()
+    {
+        try
+        {
+            await RequireAsync($"companion.drawer({(_compact ? "true" : "false")},{(_blocked ? "true" : "false")})",
+                CancellationToken.None);
+            if (!_disposed) Content.IsVisible = true;
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (!_disposed) Content.IsVisible = !_blocked;
+        }
+    }
+
     public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
     {
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -54,6 +83,8 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface
         await _loaded.Task.WaitAsync(token);
         while (await _browser.EvaluateJsonAsync("!!globalThis.companion").WaitAsync(token) != "true")
             await Task.Delay(25, token);
+        _started = true;
+        if (_compact || _blocked) await BlockInputAsync();
 
         // Keep package bytes out of loopback requests. Only the trusted top
         // document receives data, in bounded script calls with quoted values.
@@ -92,7 +123,20 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface
             token.ThrowIfCancellationRequested();
             var result = await _browser.EvaluateJsonAsync(
                 $"location.href === {address} ? (globalThis.companion?.next() ?? null) : ''").WaitAsync(token);
-            if (result is not null and not "null") return JsonSerializer.Deserialize<string>(result) ?? throw Unavailable();
+            if (result == "\"dismiss\"")
+            {
+                if (_blocked && !_disposed) _dismiss?.Invoke();
+                continue;
+            }
+            if (result is not null and not "null")
+            {
+                var value = JsonSerializer.Deserialize<string>(result) ?? throw Unavailable();
+                if (!value.StartsWith("drag:", StringComparison.Ordinal)
+                    && !value.StartsWith("release:", StringComparison.Ordinal)) return value;
+                if (_compact && !_disposed && int.TryParse(value.AsSpan(value.IndexOf(':') + 1), out var dx))
+                    _drag?.Invoke(dx, value[0] == 'r');
+                continue;
+            }
             await Task.Delay(50, token);
         }
     }

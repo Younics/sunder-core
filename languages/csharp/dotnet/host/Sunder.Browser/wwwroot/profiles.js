@@ -3,6 +3,19 @@
 const database = "sunder.companions.v1";
 const invalid = () => new Error("Device storage unavailable.");
 
+// Only local display preferences. Never copy an invitation, saved profile,
+// credential, endpoint or package content into this store.
+export function readLayout(device) {
+    const text = localStorage.getItem(`sunder.layout.v1.${device}`);
+    return text?.length <= 65536 ? text : null;
+}
+
+export function writeLayout(device, text) {
+    const key = `sunder.layout.v1.${device}`;
+    if (text === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, text);
+}
+
 function connect() {
     return new Promise((resolve, reject) => {
         const request = indexedDB.open(database, 1);

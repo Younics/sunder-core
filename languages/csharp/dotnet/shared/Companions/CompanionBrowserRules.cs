@@ -11,7 +11,7 @@ internal static class CompanionBrowserRules
     internal const int MaxFileBytes = 32 * 1024 * 1024;
     internal const int MaxPayloadBytes = 64 * 1024 * 1024;
 
-    private static bool Hash(string? value)
+    internal static bool Hash(string? value)
         => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static bool ValidKey(RuntimeBrowserPresentationKey? key)
@@ -75,9 +75,7 @@ internal static class CompanionBrowserRules
         string? previous = null;
         foreach (var view in page.Views)
         {
-            if (!Token(view.ViewId, MaxIdLength) || !view.ViewId.StartsWith(page.Key.PackageId + ".", StringComparison.Ordinal)
-                || view.Placement is not ("leftTop" or "middle" or "rightTop" or "leftBottom" or "rightBottom")
-                || !ValidLabel(view.DisplayName) || string.CompareOrdinal(previous, view.ViewId) >= 0) return false;
+            if (!ValidView(page.Key.PackageId, view) || string.CompareOrdinal(previous, view.ViewId) >= 0) return false;
             previous = view.ViewId;
         }
         previous = null;
@@ -89,6 +87,11 @@ internal static class CompanionBrowserRules
         }
         return true;
     }
+
+    internal static bool ValidView(string packageId, RuntimeBrowserView view)
+        => Token(view.ViewId, MaxIdLength) && view.ViewId.StartsWith(packageId + ".", StringComparison.Ordinal)
+           && view.Placement is "leftTop" or "middle" or "rightTop" or "leftBottom" or "rightBottom"
+           && ValidLabel(view.DisplayName);
 
     // Logical asset names only. They never address the device filesystem.
     private static bool AssetName(string? name)

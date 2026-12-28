@@ -12,6 +12,13 @@ export async function start(origin, takeInvitation) {
         origin: () => origin,
         ready() {
             document.getElementById("status").remove();
+            // Keep the edge outside the Avalonia input root. Its parent takes
+            // pointer capture from descendants, including non-canvas controls.
+            surface.installDrawerEdge((dx, released) => shell.DragDrawer(dx, released));
+            const motion = matchMedia("(prefers-reduced-motion: reduce)");
+            const applyMotion = () => shell.ReduceMotion(motion.matches);
+            applyMotion();
+            motion.addEventListener("change", applyMotion);
             navigator.serviceWorker?.register("/worker.js", { scope: "/", updateViaCache: "none" })
                 .catch(() => { /* The connected shell can run without installation support. */ });
         }

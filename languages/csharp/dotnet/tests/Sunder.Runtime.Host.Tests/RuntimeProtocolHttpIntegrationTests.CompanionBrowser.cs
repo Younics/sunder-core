@@ -248,12 +248,19 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var path = Path.Combine(source, SunderPackageFormat.ManifestPath);
         var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         CanonicalPackageTestBuilder.AddBrowserPresentation(source, manifest);
+        var artwork = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAgH/VscvDQAAAABJRU5ErkJggg==");
+        manifest["targets"]!.AsArray().Last()!["views"]![0]!["icon"] = "assets/home.png";
+        foreach (var root in new[] { "shared", "app/browser-wasm" })
+        {
+            var assets = Directory.CreateDirectory(Path.Combine(source, "payload", root, "assets"));
+            File.WriteAllBytes(Path.Combine(assets.FullName, "home.png"), artwork);
+        }
         if (usesRpc) manifest["targets"]!.AsArray().Last()!["requiredHostCapabilities"]!.AsArray().Add("rpc.v1");
         File.WriteAllText(path, manifest.ToJsonString());
         var payload = Path.Combine(source, "payload", "app", "browser-wasm");
         var bytes = Enumerable.Range(0, RuntimeBrowserChunk.MaxBytes + 7).Select(i => (byte)(i % 251)).ToArray();
         File.WriteAllBytes(Path.Combine(payload, "app.wasm"), bytes);
-        for (var i = 1; i < RuntimeBrowserPage.PageSize; ++i)
+        for (var i = 2; i < RuntimeBrowserPage.PageSize; ++i)
             File.WriteAllText(Path.Combine(payload, $"data-{i}.js"), $"/* {i} */");
         CanonicalPackageTestBuilder.WriteContentIndex(source);
         var archive = temporary.GetPath("presentation.sunderpkg");
@@ -284,6 +291,20 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             var key = new RuntimeBrowserPresentationKey(catalog.RuntimeInstanceId, catalog.SessionGeneration,
                 id, version, package.SourceContentIdentity);
             var request = new RuntimeBrowserPageRequest(key, null, 0);
+            var menu = new RuntimeCompanionMenuRequest(key.RuntimeInstanceId, key.SessionGeneration, 0);
+            using var privateMenu = await http.PostAsJsonAsync("api/v1/packages/companion/menu", menu);
+            Assert.Equal(HttpStatusCode.Unauthorized, privateMenu.StatusCode);
+            var menuPage = await client.ReadCompanionMenuAsync(menu);
+            var contribution = Assert.Single(menuPage.Items);
+            Assert.Equal(package, contribution.Package);
+            Assert.Equal(id + ".main", contribution.View?.ViewId);
+            Assert.Equal(artwork.Length, contribution.IconBytes);
+            var icon = menu with { IconSha256 = contribution.IconSha256 };
+            Assert.Equal(artwork, (await client.ReadCompanionMenuAsync(icon)).Icon.ToArray());
+            Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadCompanionMenuAsync(icon with { IconSha256 = new string('d', 64) }))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadCompanionMenuAsync(menu with { Offset = 1 }))).StatusCode);
             const string endpoint = "api/v1/packages/companion/browser/page";
             using var anonymous = await http.PostAsJsonAsync(endpoint, request);
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
@@ -363,6 +384,8 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 owner.Sources.Snapshot(), [], [], owner.Generation);
             await Assert.ThrowsAnyAsync<RuntimeException>(() => services.ExchangeAsync(take, default));
             await Assert.ThrowsAsync<RuntimeStaleGenerationException>(() => services.ExchangeAsync(service, default));
+            Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadCompanionMenuAsync(icon))).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(resume))).StatusCode);
             var current = key with { SessionGeneration = owner.Generation };

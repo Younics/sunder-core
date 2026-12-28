@@ -18,8 +18,23 @@ internal interface ICompanionSurface : IAsyncDisposable
     Task ReplyAsync(int call, string kind, string body, CancellationToken token);
 }
 
+internal interface ICompanionDrawerSurface
+{
+    void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag);
+}
+
 internal sealed partial class RemoteHostsViewModel
 {
+    internal event Action<double, bool>? DragRequested;
+
+    internal void MoveSurface(double progress, bool blocked)
+    {
+        if (_opening?.Surface is ICompanionDrawerSurface surface)
+            surface.SetDrawer(CompactConnected, progress, blocked,
+                () => { if (_opening?.Surface == surface) Dismiss(); },
+                (distance, released) => { if (_opening?.Surface == surface) DragRequested?.Invoke(distance, released); });
+    }
+
     public sealed class PresentationRow(RuntimeBrowserView view)
     {
         internal RuntimeBrowserView View => view;
@@ -39,7 +54,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private CompanionPresentation _downloads = new();
     private Opening? _opening;
-    [ObservableProperty] private bool _showingPresentation;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard))] private bool _showingPresentation;
     [ObservableProperty] private string _presentationTitle = "";
     [ObservableProperty] private string _presentationStatus = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Presenting))] private Control? _presentationContent;
@@ -47,11 +62,19 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private IReadOnlyList<PresentationRow> _presentationViews = [];
 
     [RelayCommand]
-    internal async Task InspectPackageAsync(PackageRow row)
+    internal Task InspectPackageAsync(PackageRow row)
     {
-        if (!ShowingPackages || ChangingPage || Editing || _opening is not null || !row.CanOpen
-            || Catalog?.Rows.Contains(row) != true
+        if (!(ShowingPackages || CompactConnected && OnPackages) || Catalog?.Rows.Contains(row) != true)
+            return Task.CompletedTask;
+        _follow = _pendingFollow = false;
+        return InspectAsync(row, null);
+    }
+
+    private async Task InspectAsync(PackageRow row, RuntimeBrowserView? requested)
+    {
+        if (ChangingPage || Editing || _opening is not null || !row.CanOpen
             || _selection is not { Connection: { } session, Packages: { BootstrapState: RuntimeBootstrapState.Ready } page } attempt) return;
+        Notice = "";
         var opening = _opening = new(attempt, row, CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token));
         ShowingPresentation = true;
         PresentationTitle = row.Name;
@@ -64,6 +87,21 @@ internal sealed partial class RemoteHostsViewModel
             var inventory = await CompanionPresentation.InspectAsync(session, key, opening.Stop.Token);
             if (_opening != opening) return;
             opening.Inventory = inventory;
+            if (requested is not null)
+            {
+                if (!inventory.Views.Contains(requested)) throw new InvalidDataException();
+                var selected = new PresentationRow(requested);
+                PresentationViews = [selected];
+                await OpenViewAsync(selected);
+                return;
+            }
+            if (CompactConnected && inventory.Views.Length == 1)
+            {
+                var only = new PresentationRow(inventory.Views[0]);
+                PresentationViews = [only];
+                await OpenViewAsync(only);
+                return;
+            }
             PresentationViews = inventory.Views.Select(v => new PresentationRow(v)).ToArray();
             PresentationStatus = "Choose a view";
         }
@@ -81,6 +119,8 @@ internal sealed partial class RemoteHostsViewModel
             return;
         var token = opening.Stop.Token;
         opening.View = row.View;
+        _follow = row.View.ShowInHotbar;
+        UpdateCurrentView();
         PresentationViews = [];
         PresentationTitle = row.Name;
         PresentationStatus = "Verifying package…";
@@ -195,6 +235,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (_opening is not { } opening) return;
         _opening = null;
+        UpdateCurrentView();
         ShowingPresentation = false;
         PresentationTitle = PresentationStatus = "";
         PresentationViews = [];

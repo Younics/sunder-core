@@ -5,14 +5,14 @@
         Width="680" Height="650" MinWidth="360" MinHeight="360" WindowStartupLocation="CenterScreen"
         Title="Sunder · Remote Hosts" Icon="avares://Sunder.App/Assets/Images/app.ico"
         WindowDecorations="BorderOnly" ExtendClientAreaToDecorationsHint="True" Classes="management-window">
-  <Grid RowDefinitions="52,*,Auto" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
-    <controls:WindowTitleBar>
+  <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
+    <controls:WindowTitleBar Height="52" IsVisible="{Binding !CompactConnected}">
       <controls:WindowTitleBar.LeadingContent>
         <TextBlock Classes="section-title" Text="Sunder" />
       </controls:WindowTitleBar.LeadingContent>
     </controls:WindowTitleBar>
-    <views:RemoteHostsView Grid.Row="1" />
-    <Border Grid.Row="2" Classes="window-footer" IsEnabled="{Binding !Busy}">
+    <views:RemoteHostsView Grid.Row="1" x:Name="HostsView" />
+    <Border Grid.Row="2" Classes="window-footer" IsEnabled="{Binding !Busy}" IsVisible="{Binding !CompactConnected}">
       <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="6">
         <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Click="Local_OnClick" Content="Use local Host…" />
         <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Command="{Binding RefreshCommand}" Content="Refresh" />

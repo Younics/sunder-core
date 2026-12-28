@@ -136,7 +136,7 @@ public partial class App : Application
         // The normal native menu routes to local package and settings windows.
         NativeMenu.SetMenu(this, new NativeMenu());
         var hosts = new RemoteHostsViewModel(new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)),
-            () => new DesktopCompanionSurface());
+            () => new DesktopCompanionSurface(), new DesktopCompanionLayout());
         _remoteHosts = hosts;
         ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)

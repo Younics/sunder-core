@@ -22,6 +22,7 @@ internal interface ICompanionProfiles
 internal interface ICompanionConnections
 {
     Task<RememberedHost[]> ListAsync(CancellationToken token);
+    Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token);
     Task ForgetAsync(RememberedHost host, CancellationToken token);
     Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
         Action<RememberedHost> staged, CancellationToken token);
@@ -36,6 +37,7 @@ internal interface IRemoteSession : IAsyncDisposable
     Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token);
     Task<RuntimeCompanionPackagePage> ReadPackagesAsync(Guid instance, int page, CancellationToken token);
     Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token);
+    Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token);
     Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token);
     Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token);
     Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token);
@@ -72,10 +74,23 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 
     public async Task<IRemoteSession> ConnectAsync(RememberedHost host, CancellationToken token)
     {
+        var channel = await OpenSavedAsync(host, token).ConfigureAwait(false);
+        return await AdmitAsync(host, channel, token).ConfigureAwait(false);
+    }
+
+    // Authenticate both ends before reporting availability. Do not create an
+    // application client or read navigation or package state for a status check.
+    public async Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token)
+    {
+        using var channel = await OpenSavedAsync(host, token).ConfigureAwait(false);
+        return await CompanionPresence.RuntimeReadyAsync(channel, token).ConfigureAwait(false);
+    }
+
+    private async Task<CompanionChannel> OpenSavedAsync(RememberedHost host, CancellationToken token)
+    {
         if (!(await ListAsync(token).ConfigureAwait(false)).Contains(host)) throw new InvalidDataException("Unknown Host.");
         var socket = await CompanionRelaySocket.ConnectAsync(host.Profile.Host, token, open).ConfigureAwait(false);
-        var channel = await profiles.ReconnectAsync(socket, host, token).ConfigureAwait(false);
-        return await AdmitAsync(host, channel, token).ConfigureAwait(false);
+        return await profiles.ReconnectAsync(socket, host, token).ConfigureAwait(false);
     }
 
     private async Task<IRemoteSession> AdmitAsync(RememberedHost host, CompanionChannel channel, CancellationToken token)
@@ -97,11 +112,17 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         // Navigation, catalog and service observation each hold one slot.
         // Serialize the remaining short requests, including authority checks.
         private readonly SemaphoreSlim _short = new(1, 1);
-        private async Task<T> SendAsync<T>(Func<Task<T>> send, CancellationToken token)
+        // A replacement view can start before the cancelled long poll on the
+        // old view has received its final reply. They share a single slot.
+        private readonly SemaphoreSlim _take = new(1, 1);
+        private Task<T> SendAsync<T>(Func<Task<T>> send, CancellationToken token)
+            => SendAsync(_short, send, token);
+
+        private static async Task<T> SendAsync<T>(SemaphoreSlim gate, Func<Task<T>> send, CancellationToken token)
         {
-            await _short.WaitAsync(token);
+            await gate.WaitAsync(token);
             try { return await send(); }
-            finally { _short.Release(); }
+            finally { gate.Release(); }
         }
 
         public RememberedHost Host => host;
@@ -115,13 +136,14 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
             => SendAsync(() => client.ReadPackagesAsync(instance, page, token), token);
         public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
             => client.WaitPackagesAsync(after, token);
+        public Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+            => SendAsync(() => client.ReadMenuAsync(request, token), token);
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
             => SendAsync(() => client.ReadBrowserPageAsync(request, token), token);
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
             => SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
-            => request.Kind == "take" ? client.ExchangeAsync(request, token)
-                : SendAsync(() => client.ExchangeAsync(request, token), token);
+            => SendAsync(request.Kind == "take" ? _take : _short, () => client.ExchangeAsync(request, token), token);
         public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }

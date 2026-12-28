@@ -9,7 +9,8 @@ namespace Sunder.App.ViewModels;
 
 // Dispatcher-owned. Even two connections to the same enrollment and Runtime
 // have distinct lifetimes. No late response can take over a newer selection.
-internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions, Func<ICompanionSurface>? createSurface = null)
+internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions, Func<ICompanionSurface>? createSurface = null,
+    ICompanionLayout? layout = null)
     : ObservableObject, IAsyncDisposable
 {
     private sealed class Selection
@@ -21,6 +22,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         internal RuntimeCompanionPackagePage? Packages;
         internal CancellationTokenSource? PageStop;
         internal Task PageObservation = Task.CompletedTask;
+        internal CancellationTokenSource? MenuStop;
     }
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -29,9 +31,10 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private CancellationTokenSource? _expiry;
     private bool _disposed;
 
-    public sealed class ProfileRow(RememberedHost host)
+    public sealed partial class ProfileRow(RememberedHost host) : ObservableObject
     {
         internal RememberedHost Host => host;
+        [ObservableProperty] private string _availability = "Checking…";
         public string Name => Host.Name;
         public string HostKey => Fingerprint(Host.Profile.Host.Fingerprint);
         public string DeviceKey => Fingerprint(Host.DeviceFingerprint);
@@ -57,7 +60,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty] private bool _editing;
     [ObservableProperty] private bool _pairing;
     [ObservableProperty] private bool _connecting;
-    [ObservableProperty] private bool _connected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(ShowHome), nameof(ShowStandard))] private bool _connected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoViews))] private IReadOnlyList<ViewRow> _views = [];
 
     public bool Choosing => !Pairing && !Connecting && !Connected && Forgetting is null;
@@ -184,6 +187,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         {
             await companions.ForgetAsync(row.Host, _lifetime.Token);
             _downloads = new();
+            ForgetLayout(row.Host.Profile.DeviceId);
             Notice = "Forgot this Host. To revoke access, remove this device on the Host.";
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
@@ -279,6 +283,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             Connecting = false;
             Connected = true;
             Changed();
+            EnterCompact();
             attempt.PageObservation = ObservePackagesAsync(attempt, connection);
             _ = ObserveAsync(attempt, connection, token);
         }
@@ -358,6 +363,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
                 return;
             }
         }
+        var previousPrimary = Views.FirstOrDefault(row => row.Primary);
         attempt.Current = snapshot;
         var nav = snapshot.Navigation;
         if (_opening is { View.ShowInHotbar: true } opening && !IsFocused(opening, nav))
@@ -377,6 +383,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         AddView("Lower left", nav.LeftBottom);
         AddView("Lower right", nav.RightBottom);
         Views = rows;
+        var nextPrimary = rows.FirstOrDefault(row => row.Primary);
+        if (CompactConnected && (previousPrimary?.Name != nextPrimary?.Name || previousPrimary?.Package != nextPrimary?.Package))
+            FollowPrimary();
     }
 
     private string Reason(Exception error) => error switch
@@ -402,6 +411,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     internal Task ProfileRemovedAsync(string enrollment)
     {
         _downloads = new();
+        if (Guid.TryParseExact(enrollment, "D", out var removed)) ForgetLayout(removed);
         if (_disposed || Busy) return Task.CompletedTask;
         if (Choosing) return RefreshAsync();
         var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
@@ -414,6 +424,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         var previous = _selection;
         _selection = null;
         Busy = true;
+        ResetCompact(previous);
         await CloseViewAsync();
         TakeInvitation()?.Dispose();
         Link = "";
@@ -438,6 +449,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
                 Notice = "Connection closed. Check the Host before trying again.";
             }
             finally { previous.Stop.Dispose(); }
+        }
+        if (!_disposed && !_checkingDevices.IsCompleted)
+        {
+            try { await _checkingDevices.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { /* Refresh will report a busy vault. */ }
         }
         Busy = false;
         if (!_disposed) await RefreshAsync();

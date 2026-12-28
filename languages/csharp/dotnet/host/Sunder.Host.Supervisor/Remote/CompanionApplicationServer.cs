@@ -135,6 +135,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     private async Task<CompanionMessage> DispatchAsync(CompanionMessage request, CancellationToken token)
     {
         RuntimeShellNavigationUpdate? update = null;
+        RuntimeCompanionMenuRequest? menu = null;
         RuntimeBrowserPageRequest? browserPage = null;
         RuntimeBrowserChunkRequest? browserChunk = null;
         RuntimeBrowserServiceFrame? service = null;
@@ -147,6 +148,10 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     if (update is null || update.RuntimeInstanceId == Guid.Empty || update.MutationId == Guid.Empty
                         || update.ExpectedRevision < 0 || update.Navigation is null)
                         return new(Invalid, request.Id, []);
+                    break;
+                case ReadMenu:
+                    menu = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeCompanionMenuRequest);
+                    if (!CompanionMenuRules.Valid(menu)) return new(Invalid, request.Id, []);
                     break;
                 case ReadBrowserPage:
                     browserPage = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserPageRequest);
@@ -181,6 +186,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 ReadBrowserPage or ReadBrowserChunk => RuntimeProtocolFeatures.CompanionBrowserV1,
                 BrowserService => RuntimeProtocolFeatures.CompanionServicesV1,
                 ReadPackages or WaitPackages => RuntimeProtocolFeatures.CompanionPackagesV1,
+                ReadMenu => RuntimeProtocolFeatures.CompanionMenuV1,
                 _ => RuntimeProtocolFeatures.ShellNavigationV1,
             };
             if (!handshake.SupportedFeatures.Contains(feature, StringComparer.Ordinal))
@@ -196,6 +202,13 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     .ConfigureAwait(false);
                 if (!CompanionBrowserRules.Matches(service, result)) return new(Unavailable, request.Id, []);
                 body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeBrowserServiceFrame);
+            }
+            else if (menu is not null)
+            {
+                if (menu.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
+                var result = await client.ReadCompanionMenuAsync(menu, token, RequireWorker).ConfigureAwait(false);
+                if (!CompanionMenuRules.Matches(menu, result)) return new(Unavailable, request.Id, []);
+                body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeCompanionMenuPage);
             }
             else if (browserPage is not null)
             {

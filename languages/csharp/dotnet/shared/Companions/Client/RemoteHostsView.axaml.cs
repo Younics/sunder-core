@@ -1,9 +1,234 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Sunder.App.ViewModels;
 
 namespace Sunder.App.Views;
 
 public partial class RemoteHostsView : UserControl
 {
-    public RemoteHostsView() => AvaloniaXamlLoader.Load(this);
+    private readonly CompanionPushPanel _push;
+    private readonly Grid _stage;
+    private readonly CompanionDrawer _drawer;
+    private readonly Border _shade;
+    private readonly ScrollViewer _strip;
+    private readonly SplineEasing _ease = new(.22, .84, .26, 1);
+    private RemoteHostsViewModel? _model;
+    private IPointer? _pointer;
+    private Point _start;
+    private bool _dragging;
+    private int _animation;
+    internal bool ReduceMotion { get; set; }
+
+    public RemoteHostsView()
+    {
+        AvaloniaXamlLoader.Load(this);
+        _push = this.FindControl<CompanionPushPanel>("Push")!;
+        _stage = this.FindControl<Grid>("Stage")!;
+        _drawer = this.FindControl<CompanionDrawer>("Drawer")!;
+        _shade = this.FindControl<Border>("Shade")!;
+        _strip = this.FindControl<ScrollViewer>("PinStrip")!;
+        DataContextChanged += (_, _) => Attach(DataContext as RemoteHostsViewModel);
+        AttachedToVisualTree += (_, _) => Attach(DataContext as RemoteHostsViewModel);
+        DetachedFromVisualTree += (_, _) => Attach(null);
+        SizeChanged += (_, _) => Resize();
+        AddHandler(PointerPressedEvent, StartDrag, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, EndDrag, RoutingStrategies.Tunnel, handledEventsToo: true);
+        PointerCaptureLost += (_, args) =>
+        {
+            if (_dragging && args.Pointer == _pointer && args.Source == this) FinishDrag(false);
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Escape || _model is not { DrawerOpen: true }) return;
+            _model.Dismiss();
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+    }
+
+    internal void SetWindowButtons(Control buttons) => this.FindControl<ContentControl>("WindowButtons")!.Content = buttons;
+
+    private void BarPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.Handled && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
+            TopLevel.GetTopLevel(this) is Window window) window.BeginMoveDrag(e);
+    }
+
+    private void Attach(RemoteHostsViewModel? model)
+    {
+        if (_model == model) return;
+        ++_animation;
+        if (_model is not null)
+        {
+            _model.PropertyChanged -= Changed;
+            _model.DragRequested -= DragDrawer;
+        }
+        _model = model;
+        if (model is null) return;
+        model.PropertyChanged += Changed;
+        model.DragRequested += DragDrawer;
+        Resize();
+        Move(model.DrawerOpen ? 1 : 0);
+    }
+
+    private void Resize()
+    {
+        if (_model is null || Bounds.Width <= 0) return;
+        _model.Compact = Bounds.Width <= 900;
+        _stage.Classes.Set("narrow", Bounds.Width < 360);
+        _stage.Classes.Set("tablet", Bounds.Width >= 550);
+        KeepPinVisible();
+    }
+
+    private void Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_model is not { } model) return;
+        switch (e.PropertyName)
+        {
+            case nameof(model.CompactConnected):
+                ++_animation;
+                _pointer = null;
+                _dragging = false;
+                Move(0);
+                break;
+            case nameof(model.DrawerOpen):
+                Settle();
+                if (model.DrawerOpen) _drawer.FocusMenu(model.ShowingSheet);
+                else this.FindControl<Button>("MenuButton")!.Focus();
+                break;
+            case nameof(model.Sheet):
+                if (model.DrawerOpen) _drawer.FocusMenu(model.ShowingSheet);
+                break;
+            case nameof(model.Pins):
+            case nameof(model.PresentationTitle):
+                KeepPinVisible();
+                break;
+            case nameof(model.PresentationContent):
+                Move(_push.Progress);
+                break;
+            case nameof(model.Destination):
+            case nameof(model.Catalog):
+                this.FindControl<CompanionHome>("Home")!.ScrollToTop();
+                break;
+        }
+    }
+
+    private void KeepPinVisible()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_model is not { CompactConnected: true } || _strip.Bounds.Width <= 0) return;
+            var button = _strip.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.DataContext is RemoteHostsViewModel.MenuRow { Current: true });
+            if (button?.TranslatePoint(default, _strip) is not { } point) return;
+            var extent = point.X + button.Bounds.Width - _strip.Bounds.Width;
+            if (point.X < 0 || extent > 0)
+                _strip.Offset += new Vector(point.X < 0 ? point.X - 6 : extent + 6, 0);
+        }, DispatcherPriority.Background);
+    }
+
+    internal void DragDrawer(double distance, bool released)
+    {
+        if (_model is not { CompactConnected: true, DrawerOpen: false } || _push.DrawerWidth <= 0) return;
+        ++_animation;
+        if (!released) Move(distance / _push.DrawerWidth);
+        else if (distance > Math.Min(70, _push.DrawerWidth * .24)) _model.DrawerOpen = true;
+        else Settle();
+    }
+
+    private void StartDrag(object? sender, PointerPressedEventArgs e)
+    {
+        if (_model is not { CompactConnected: true } model || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (model.ShowingSheet)
+        {
+            if (e.Source == _shade) model.Dismiss();
+            return;
+        }
+        _start = e.GetPosition(this);
+        if (!model.DrawerOpen && _start.X > 24) return;
+        _pointer = e.Pointer;
+    }
+
+    private void MoveDrag(object? sender, PointerEventArgs e)
+    {
+        if (_pointer != e.Pointer || _model is null) return;
+        var delta = e.GetPosition(this) - _start;
+        if (!_dragging)
+        {
+            if (Math.Abs(delta.Y) > 8) { _pointer = null; return; }
+            if ((_model.DrawerOpen ? -delta.X : delta.X) < 8) return;
+            ++_animation;
+            _dragging = true;
+            e.Pointer.Capture(this);
+        }
+        Move((_model.DrawerOpen ? 1 : 0) + delta.X / _push.DrawerWidth);
+        e.Handled = true;
+    }
+
+    private void EndDrag(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_pointer != e.Pointer || _model is null) return;
+        if (!_dragging)
+        {
+            _pointer = null;
+            if (e.Source == _shade) _model.DrawerOpen = false;
+            return;
+        }
+        var distance = (e.GetPosition(this).X - _start.X) * (_model.DrawerOpen ? -1 : 1);
+        FinishDrag(distance > Math.Min(70, _push.DrawerWidth * .24));
+        e.Handled = true;
+    }
+
+    private void FinishDrag(bool toggle)
+    {
+        _dragging = false;
+        var pointer = _pointer;
+        _pointer = null;
+        pointer?.Capture(null);
+        if (toggle) _model?.ToggleDrawer();
+        else Settle();
+    }
+
+    private void Settle()
+    {
+        var epoch = ++_animation;
+        var start = _push.Progress;
+        var end = _model?.DrawerOpen == true ? 1 : 0;
+        if (ReduceMotion || _model is not { CompactConnected: true } || TopLevel.GetTopLevel(this) is not { } root || start == end)
+        {
+            Move(end);
+            return;
+        }
+        var began = Stopwatch.GetTimestamp();
+        Move(start);
+        root.RequestAnimationFrame(Frame);
+        void Frame(TimeSpan _)
+        {
+            if (epoch != _animation) return;
+            var elapsed = Stopwatch.GetElapsedTime(began).TotalMilliseconds / 270;
+            if (elapsed >= 1) { Move(end); return; }
+            Move(start + (end - start) * _ease.Ease(elapsed));
+            root.RequestAnimationFrame(Frame);
+        }
+    }
+
+    private void Move(double progress)
+    {
+        _push.Move(progress);
+        var blocked = _push.Progress > 0 || _model?.DrawerOpen == true;
+        _stage.IsHitTestVisible = !blocked;
+        _drawer.IsHitTestVisible = _model?.DrawerOpen == true;
+        _drawer.IsEnabled = _drawer.IsHitTestVisible || _push.Progress > 0;
+        _shade.IsVisible = blocked;
+        _shade.Opacity = .55 * _push.Progress;
+        _model?.MoveSurface(_push.Progress, blocked);
+    }
 }

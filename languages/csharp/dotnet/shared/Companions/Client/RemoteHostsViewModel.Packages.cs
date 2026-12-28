@@ -16,6 +16,7 @@ internal sealed partial class RemoteHostsViewModel
         public string Availability => !package.HasApp ? "Host service"
             : package.HasBrowserPresentation ? "Remote views" : "Local Desktop UI";
         public string Name => string.IsNullOrWhiteSpace(package.DisplayName) ? package.PackageId : package.DisplayName;
+        public string Summary => $"{Availability} · {package.Version} · {Status}";
         public string Details => Name == package.PackageId ? package.Version : $"{package.PackageId} · {package.Version}";
         public string Status => package.Readiness switch
         {
@@ -65,7 +66,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private async Task ChangePageAsync(PackagePage shown, int direction)
     {
-        if (!ShowingPackages || ShowingPresentation || ChangingPage || Catalog != shown
+        if (!(ShowingPackages || CompactConnected && OnPackages) || ShowingPresentation || ChangingPage || Catalog != shown
             || _selection is not { Connection: { } connection, Packages: { } current, PageStop: { } stop } attempt) return;
         ChangingPage = true;
         try
@@ -121,11 +122,18 @@ internal sealed partial class RemoteHostsViewModel
             && prior.BootstrapState == result.BootstrapState && prior.PackageOperationActive == result.PackageOperationActive
             && prior.SessionGeneration == result.SessionGeneration && prior.Packages.SequenceEqual(result.Packages)) return;
         if (_opening is { } opening && (prior?.SessionGeneration != result.SessionGeneration
-            || result.BootstrapState != RuntimeBootstrapState.Ready || !result.Packages.Contains(opening.Row.Package)))
+            || result.BootstrapState != RuntimeBootstrapState.Ready
+            || (prior?.Packages.Contains(opening.Row.Package) == true
+                || result.Packages.Any(p => p.PackageId == opening.Row.Package.PackageId))
+                && !result.Packages.Contains(opening.Row.Package)))
         {
             _ = CloseViewAsync();
             Notice = "The package changed on the Host. Choose a view again.";
         }
         Catalog = new(result);
+        if (CompactConnected && (prior?.SessionGeneration != result.SessionGeneration
+            || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
+            || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
+            RefreshMenu(attempt);
     }
 }
