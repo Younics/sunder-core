@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
@@ -165,7 +166,30 @@ public sealed partial class RegistryRuntimeArchitectureTests
             await Confirm(await Send(new(instance, "update-all")));
             Assert.Equal("1.1.0", Assert.Single(await lifecycle.GetInstalledAsync()).Version);
             Assert.Equal("error", (await Send(new(instance, "uninstall", id, version))).State);
-            var removal = new Request(instance, "uninstall", id, "1.1.0");
+
+            // Pin the previous build, even though it is also the latest tag.
+            // The tag must not become the update policy after confirmation.
+            registry.Plan = registry.Plan with
+            {
+                Items = [original.PlanItem with { CurrentVersion = "1.1.0", ActionKind = RegistryPackageActionKinds.PackageUpdate }],
+                ResolutionFingerprint = new('d', 64),
+            };
+            registry.Artifacts = original.ContentByUrl;
+            var pin = select with { Operation = "install" };
+            var downgrade = await Send(pin);
+            Assert.Equal("Downgrade and pin version", downgrade.Title);
+            Assert.Contains("1.1.0 → 1.0.0", downgrade.Description);
+            Assert.Equal("1.1.0", Assert.Single(await lifecycle.GetInstalledAsync()).Version);
+            await Confirm(downgrade);
+            var pinned = Assert.Single(await fixture.InstalledPackages.ListAsync());
+            Assert.Equal(version, pinned.Version);
+            Assert.Equal(InstalledPackageVersionPolicy.ExplicitVersion, pinned.Provenance.VersionPolicy);
+            Assert.Equal(version, pinned.Provenance.RequestedVersion);
+            Assert.Null(pinned.Provenance.RequestedTag);
+            Assert.Equal("install", Assert.Single((await Send(new(instance, "package", id))).Items).Kind);
+            Assert.Equal("error", (await Send(select)).State);
+            Assert.DoesNotContain((await Send(new(instance, "details", id))).Items, item => item.Kind == "update");
+            var removal = new Request(instance, "uninstall", id, version);
             var review = await Send(removal);
             await management.ExchangeAsync(new(channel, false, null), timeout.Token);
             await Assert.ThrowsAsync<RuntimeValidationException>(() => Send(new(instance, "confirm", Ticket: review.Ticket)));
@@ -182,6 +206,46 @@ public sealed partial class RegistryRuntimeArchitectureTests
     {
         internal DateTimeOffset Now = ExecutionRuntimeFixture.Now;
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task CompanionManagement_InstalledArtworkRequiresTheExactInventoryAndUnchangedBytes()
+    {
+        await using var fixture = await ExecutionRuntimeFixture.ManagementFixture.CreateAsync();
+        var provider = fixture.Provider;
+        var lifecycle = provider.GetRequiredService<InstalledPackageLifecycleService>();
+        await lifecycle.InitializeAsync();
+        try
+        {
+            const string id = "test.artwork";
+            const string version = "1.0.0";
+            var root = fixture.Paths.GetInstalledPackagePath(id, version);
+            CanonicalPackageTestBuilder.WriteExplodedPackage(root, id, version, typeof(ExecutionRuntimeFixture).Assembly.Location,
+                roles: ["app"]);
+            var path = Path.Combine(root, SunderPackageFormat.ManifestPath);
+            var manifest = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
+            manifest["icon"] = "icon.png";
+            File.WriteAllText(path, manifest.ToJsonString());
+            var file = Path.Combine(root, "payload", "shared", "icon.png");
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAgH/VscvDQAAAABJRU5ErkJggg==");
+            File.WriteAllBytes(file, png);
+            CanonicalPackageTestBuilder.WriteContentIndex(root);
+            var record = CanonicalPackageTestBuilder.CreateInstalledRecord(root, id, version, isEnabled: false);
+            await fixture.InstalledPackages.WriteAsync([record]);
+            provider.GetRequiredService<RuntimeSessionOwner>().MarkReady();
+            var management = provider.GetRequiredService<CompanionManagement>();
+            var channel = Guid.NewGuid();
+            Task<Result> Read(Request request) => management.ExchangeAsync(new(channel, false, request), default);
+            var request = new Request(lifecycle.Stamp.RuntimeInstanceId, "installed-icon", id, version);
+            Assert.Null((await Read(request with { Version = "1.0.1" })).Icon);
+            var icon = Assert.IsType<RuntimeCompanionIcon>((await Read(request)).Icon);
+            Assert.Equal(png, icon.Bytes.ToArray());
+            Assert.Equal(record.ContentInventory.Single(f => f.Path == "payload/shared/icon.png").Sha256, icon.Sha256);
+            png[^1] ^= 1;
+            File.WriteAllBytes(file, png);
+            await Assert.ThrowsAsync<RuntimeStaleGenerationException>(() => Read(request));
+        }
+        finally { await ShutdownPackageLifecycleAsync(provider); }
     }
 
     [Fact]

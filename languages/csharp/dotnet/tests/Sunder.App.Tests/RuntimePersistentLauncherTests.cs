@@ -18,6 +18,7 @@ public sealed class RuntimePersistentLauncherTests
         startInfo.Environment[RuntimeResourcePolicyEnvironment.LaunchPayloadVariable] = "stale-payload";
         startInfo.Environment["SUNDER_REGISTRY_TOKEN"] = "secret";
         startInfo.Environment["SUNDER_COMPANION_ORIGIN"] = "https://companion.invalid:8443";
+        startInfo.Environment["SUNDER_HOST_MARKETPLACE_ORIGIN"] = "https://registry.invalid/";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_RELEASE_KEY_ID"] = "development-release-key";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_RELEASE_PUBLIC_KEY_BASE64"] = "public-key";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_TRUST_GENERATION"] = "2";
@@ -29,6 +30,8 @@ public sealed class RuntimePersistentLauncherTests
         var environment = RuntimeLauncherProcess.GetServiceEnvironment(startInfo).ToArray();
         Assert.Contains(environment, pair => pair is
             { Key: "SUNDER_COMPANION_ORIGIN", Value: "https://companion.invalid:8443" });
+        Assert.Contains(environment, pair => pair is
+            { Key: "SUNDER_HOST_MARKETPLACE_ORIGIN", Value: "https://registry.invalid/" });
 
         Assert.Contains(environment, pair =>
             string.Equals(

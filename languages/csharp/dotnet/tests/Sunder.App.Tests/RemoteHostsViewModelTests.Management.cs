@@ -1,6 +1,8 @@
+using System.Security.Cryptography;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.Companions;
+using Sunder.Runtime.Contracts;
 using Xunit;
 using Item = Sunder.Runtime.Contracts.RuntimeCompanionManagementItem;
 using Request = Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest;
@@ -74,6 +76,89 @@ public sealed partial class RemoteHostsViewModelTests
                 calls.Select(c => c.Operation));
             Assert.Empty(session.Updates);
         });
+
+    [Fact]
+    public Task InstalledAndMarketplaceArtworkRejectsMixedAndCorruptRepliesAndRetiresLateImages()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var session = new Session(new Directory().First);
+            var instance = session.Snapshot.RuntimeInstanceId;
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            var digest = Convert.ToHexStringLower(SHA256.HashData(png));
+            Result Icon(Request request, string hash, int size, byte[] bytes)
+                => new(request, "icon", "Icon", "", [], Icon: new(hash, size, bytes));
+            var installed = new CompanionPackageIcon("Notes", MarketPackage, "1.2.3");
+            var chunks = new List<Request>();
+            session.Management = request =>
+            {
+                chunks.Add(request);
+                return Task.FromResult(Icon(request, request.Page == 0 ? digest : new('a', 64),
+                    RuntimeBrowserChunk.MaxBytes + 1, new byte[request.Page == 0 ? RuntimeBrowserChunk.MaxBytes : 1]));
+            };
+            await Assert.ThrowsAsync<InvalidDataException>(() => installed.LoadAsync(session, instance, default));
+            var first = new Request(instance, "installed-icon", MarketPackage, "1.2.3");
+            Assert.Equal([first, first with { Page = 1 }], chunks);
+            Assert.Null(installed.Image);
+            session.Management = request => Task.FromResult(Icon(request, new('a', 64), png.Length, png));
+            await Assert.ThrowsAsync<InvalidDataException>(() => installed.LoadAsync(session, instance, default));
+            Assert.Equal("N", installed.Glyph);
+
+            var delayed = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var expected = first with { Operation = "package-icon" };
+            var catalog = new RemoteHostsViewModel.PackagePage(await session.ReadPackagesAsync(instance, 0, default));
+            var market = new CompanionMarketViewModel(session, instance, false, default, () => { });
+            market.ShowIcons(catalog);
+            chunks.Clear();
+            session.Management = request =>
+            {
+                if (request.Operation is "installed" or "packages") return Task.FromResult(MarketPage(request, false));
+                chunks.Add(request);
+                return request == expected ? delayed.Task : Task.FromResult(Icon(request, digest, png.Length, png));
+            };
+            await market.SwitchAsync("installed");
+            var visible = Assert.Single(market.Rows).Artwork!;
+            Assert.NotNull(visible.Image);
+            await market.SwitchAsync("marketplace");
+            Assert.Null(visible.Image);
+            Assert.Equal([first, expected], chunks);
+            var previous = Assert.Single(market.Rows).Artwork!;
+            market.ShowIcons(null);
+            delayed.SetResult(Icon(expected, digest, png.Length, png));
+            await WaitForUiAsync();
+            Assert.Null(previous.Image);
+            Assert.Empty(market.Message);
+            market.ShowIcons(catalog);
+            await WaitForUiAsync();
+            Assert.NotNull(previous.Image);
+            market.ShowIcons(null);
+            Assert.Null(previous.Image);
+        });
+
+    [Fact]
+    public async Task PinningTheLatestVersionSendsAnExactInstallAndIgnoresStaleRows()
+    {
+        var session = new Session(new Directory().First);
+        var instance = session.Snapshot.RuntimeInstanceId;
+        var market = new CompanionMarketViewModel(session, instance, false, default, () => { });
+        var actions = new List<Request>();
+        session.Management = request =>
+        {
+            if (request.Operation is "packages" or "package") return Task.FromResult(MarketPage(request, true));
+            actions.Add(request);
+            return Task.FromResult(new Result(request, "review", "Pin exact package version", "Notes 1.2.3", [],
+                Ticket: Guid.NewGuid(), ManagePackages: true));
+        };
+        await market.SwitchAsync("marketplace");
+        await market.ChooseAsync(Assert.Single(market.Rows));
+        var stale = Assert.Single(market.Rows);
+        await market.BackToListAsync();
+        await market.ChooseAsync(Assert.Single(market.Rows));
+        await market.PinAsync(stale);
+        Assert.Empty(actions);
+        await market.PinAsync(Assert.Single(market.Rows));
+        Assert.True(market.HasReview);
+        Assert.Equal(new Request(instance, "install", MarketPackage, "1.2.3"), Assert.Single(actions));
+    }
 
     [Fact]
     public Task ConfirmationIsSingleUseAndAnObservedCatalogChangeRefreshesInstalledOnce()
