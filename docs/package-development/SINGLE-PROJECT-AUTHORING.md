@@ -347,10 +347,11 @@ changes just a timeout when the native settings form can also change a program
 path. Every Browser view in the package can call the selected RPC methods;
 only the package's settings view can use the selected settings keys.
 
-The first selected native RID supplies its compiled App assembly, including the
-generated constructors, compiled XAML and embedded Avalonia resources. This App
-uses portable IL without debug symbols. Keep its dependencies portable: platform
-binaries, P/Invoke, Worker assemblies and loose files under `lib/` are rejected.
+By default the first selected native RID supplies its compiled App assembly,
+including generated constructors, compiled XAML and embedded Avalonia resources.
+The assembly used for WebAssembly must contain portable IL without debug symbols.
+The build rejects platform binaries, P/Invoke, Worker assemblies and loose files
+under `lib/`.
 Localized dependencies can include resource-only satellites under
 `lib/<culture>/<dependency>.resources.dll`. Each satellite must come from the
 same selected App runtime assets as its parent and match the recorded hashes,
@@ -358,6 +359,44 @@ assembly version, public key and culture. The frame loads these resources from
 the verified presentation, including when two cultures use the same filename.
 Put icons under `Assets/` and use `assets/` paths in view declarations. Only
 referenced view icons are copied into the presentation.
+
+#### Keeping a native dependency on Desktop
+
+If a view uses a native renderer or file picker, set `SunderPackageBrowserCompile`
+alongside `SunderPackageBrowser`. The first RID builds a second App assembly
+from the same project. Use `$(SunderBrowserApp)` to select files and references
+and `#if SUNDER_BROWSER` for small code differences. The build sets both during
+the extra evaluation and compilation. For example, given two renderer files
+under the project directory:
+
+```xml
+<PropertyGroup>
+  <SunderPackageBrowser>true</SunderPackageBrowser>
+  <SunderPackageBrowserCompile>true</SunderPackageBrowserCompile>
+</PropertyGroup>
+<ItemGroup Condition="'$(SunderBrowserApp)' == 'true'">
+  <Compile Remove="DesktopRenderer.cs" />
+  <PackageReference Remove="Example.DesktopRenderer" />
+</ItemGroup>
+<ItemGroup Condition="'$(SunderBrowserApp)' != 'true'">
+  <Compile Remove="BrowserRenderer.cs" />
+</ItemGroup>
+```
+
+Place the `Remove` after the original reference. Both evaluations use the
+same restored graph. A Browser-only implementation may use libraries already
+restored by the project. Keep all source variants in the reviewed source root.
+For a linked replacement resource, remove the desktop item and give the
+replacement the same logical `Link`.
+
+The extra compilation has its own `sunder-roles/browser/<rid>` output and
+contributes only to WebAssembly. Desktop keeps its native assembly and symbols.
+The Worker is compiled once per native RID. Both Apps must agree on package
+identity, views, capabilities, contracts and consumer permissions. Neither
+compile option grants Host access. With `SunderPackageBrowser=false` the
+extra compilation is inactive.
+
+#### View lifetime and services
 
 Use stable lowercase view IDs below the package ID. A settings control reserves
 `<package-id>.settings` and stays out of the hotbar. Declare 1–32 views including

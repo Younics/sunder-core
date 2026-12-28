@@ -90,7 +90,16 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.True(File.Exists(Path.Combine(source, "role-inputs.v1.json")));
             CopyDirectory(source, Path.Combine(handoff, rid));
             var evidence = await File.ReadAllBytesAsync(Path.Combine(handoff, rid, "role-inputs.v1.json"));
-            using (var json = JsonDocument.Parse(evidence)) AssertMatchesSchema(Path.Combine(FindRepositoryRoot(), "specs/package/v1/prebuilt-role-inputs/evidence.schema.json"), json.RootElement);
+            using (var json = JsonDocument.Parse(evidence))
+            {
+                AssertMatchesSchema(Path.Combine(FindRepositoryRoot(), "specs/package/v1/prebuilt-role-inputs/evidence.schema.json"), json.RootElement);
+                var files = json.RootElement.GetProperty("inputs").GetProperty("externalInputs").EnumerateArray()
+                    .Select(file => file.GetProperty("path").GetString()).ToArray();
+                // A clean restore can make the generated NuGet imports newer
+                // than every tooling target. Both still use the same toolset.
+                Assert.Contains("import:Sunder.Package.Build.Authoring.RoleInputs.targets", files);
+                Assert.Contains("import:Sunder.Package.Build.Authoring.Outer.targets", files);
+            }
             selections.Add(new JsonObject { ["runtimeIdentifier"] = rid, ["path"] = rid + "/role-inputs.v1.json", ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(evidence)) });
             Assert.DoesNotContain(native, System.Text.Encoding.UTF8.GetString(evidence), StringComparison.Ordinal);
         }

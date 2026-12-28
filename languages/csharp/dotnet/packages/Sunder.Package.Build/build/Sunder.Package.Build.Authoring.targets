@@ -7,12 +7,14 @@
     <_SunderPackageSingleProject Condition="'$(SunderPackageProject)' == 'true' and '$(OutputType)' == 'Library' and '$(SunderPackageRole)' == '' and '$(SunderPackageAppProject)' == '' and '$(SunderPackageRootProject)' == '' and '$(SunderPackagePrimaryProject)' != 'true' and '$(_SunderRpcProjectImportEnabled)' != 'true'">true</_SunderPackageSingleProject>
     <_SunderPackageSingleProject Condition="'$(SunderPackageCompilationRole)' != ''">true</_SunderPackageSingleProject>
     <_SunderPackageRoleGlobals>SunderPackageCompilationRole;SunderPackageReferenceRole;SunderPackageRolePlanPath;SunderPackageRolePlanSha256;SunderPackageRoleCompilationRoot;SunderPackageAnalysisGlobalUsingsFile;SunderPackageRidBuild;SunderPackageAuthoringOutputRoot;SunderPackageAuthoringIntermediateRoot;SunderPackageAuthoringPackInput;SunderPackageAuthoringPackOutput;AssemblyName;OutputType;StartupObject;IntermediateOutputPath;OutputPath;OutDir;AppendRuntimeIdentifierToOutputPath;GenerateRuntimeConfigurationFiles;SunderPackageProject;ProjectAssetsFile;MSBuildProjectExtensionsPath</_SunderPackageRoleGlobals>
-    <_GlobalPropertiesToRemoveFromProjectReferences Condition="'$(_SunderPackageSingleProject)' == 'true'">$(_GlobalPropertiesToRemoveFromProjectReferences);$(_SunderPackageRoleGlobals);RuntimeIdentifier;SelfContained;UseAppHost;PublishSingleFile;PublishTrimmed;SunderPackageBrowser;_SunderBrowserProducerRid</_GlobalPropertiesToRemoveFromProjectReferences>
+    <_GlobalPropertiesToRemoveFromProjectReferences Condition="'$(_SunderPackageSingleProject)' == 'true'">$(_GlobalPropertiesToRemoveFromProjectReferences);$(_SunderPackageRoleGlobals);RuntimeIdentifier;SelfContained;UseAppHost;PublishSingleFile;PublishTrimmed;SunderPackageBrowser;SunderPackageBrowserCompile;SunderBrowserApp;_SunderBrowserProducerRid</_GlobalPropertiesToRemoveFromProjectReferences>
     <GenerateRuntimeConfigurationFiles Condition="'$(SunderPackageCompilationRole)' == 'app'">true</GenerateRuntimeConfigurationFiles>
     <CopyLocalLockFileAssemblies Condition="'$(SunderPackageCompilationRole)' == 'app'">true</CopyLocalLockFileAssemblies>
     <!-- Standalone Build owns the presentation locally. Source and prebuilt
          Pack both select the first requested RID to supply the Browser files. -->
     <_SunderIncludeBrowser Condition="'$(SunderPackageBrowser)' == 'true' and ('$(_SunderBrowserProducerRid)' == '' or '$(_SunderBrowserProducerRid)' == '$(RuntimeIdentifier)')">true</_SunderIncludeBrowser>
+    <_SunderCompileBrowser Condition="'$(_SunderIncludeBrowser)' == 'true' and '$(SunderPackageBrowserCompile)' == 'true'">true</_SunderCompileBrowser>
+    <DefineConstants Condition="'$(SunderBrowserApp)' == 'true'">$(DefineConstants);SUNDER_BROWSER</DefineConstants>
     <MSBuildAllProjects Condition="'$(SunderPackageCompilationRole)' != '' and '$(SunderPackageRoleCompilationRoot)' != ''">$(MSBuildAllProjects);$(SunderPackageRoleCompilationRoot)/compilation-inputs.v1.json</MSBuildAllProjects>
     <_SunderPackageResourcePreparationTarget Condition="'$(_SunderPackageSingleProject)' == 'true' and '$(SunderPackageCompilationRole)' == ''">_PrepareSunderPackageResources</_SunderPackageResourcePreparationTarget>
     <SkipCompilerExecution Condition="'$(_SunderPackageSingleProject)' == 'true' and '$(DesignTimeBuild)' == 'true'">true</SkipCompilerExecution>
@@ -21,7 +23,8 @@
   </PropertyGroup>
   <!-- Keep the producer's exact native dependency selection. Emit the App's
        portable IL without local symbol paths in the distributed Webcil. -->
-  <PropertyGroup Condition="'$(SunderPackageCompilationRole)' == 'app' and '$(_SunderIncludeBrowser)' == 'true'">
+  <PropertyGroup Condition="'$(SunderPackageCompilationRole)' == 'app' and '$(_SunderIncludeBrowser)' == 'true' and ('$(_SunderCompileBrowser)' != 'true' or '$(SunderBrowserApp)' == 'true')">
+    <_SunderPortableApp>true</_SunderPortableApp>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugSymbols>false</DebugSymbols>
     <DebugType>none</DebugType>
@@ -196,7 +199,7 @@
       <Compile Remove="@(_SunderRoleAuthoredCompile)" />
       <Compile Include="@(_SunderRoleCompile)" />
       <!-- Recompile when a RID starts or stops supplying the portable App. -->
-      <CoreCompileCache Include="Sunder.Browser.App.v1" Condition="'$(SunderPackageCompilationRole)' == 'app' and '$(_SunderIncludeBrowser)' == 'true'" />
+      <CoreCompileCache Include="Sunder.Browser.App.v1" Condition="'$(_SunderPortableApp)' == 'true'" />
       <Analyzer Remove="@(_SunderRoleExcludedGenerators)" MatchOnMetadata="Filename;Extension" />
       <_SunderExcludedRoleReference Include="@(ReferencePath)" Exclude="@(_SunderRoleReferences);@(_SunderRoleCompileAssets)" />
       <ReferencePath Remove="@(_SunderExcludedRoleReference)" />

@@ -16,8 +16,10 @@ internal sealed record SunderPrebuiltFrame(string PackageId, string PackageVersi
 internal sealed record SunderPrebuiltRole(string Role, string[] Libraries, SunderPrebuiltFile[] GeneratedInputs,
     SunderPrebuiltFile[] References, SunderPrebuiltFile[] RuntimeReferences, string Receipt);
 internal sealed record SunderPrebuiltPlan(string InputFingerprint, string NativePlanSha256, bool HasApp, SunderPrebuiltRole[] Roles);
+internal sealed record SunderPrebuiltBrowserApp(SunderPrebuiltFrame Inputs, string InputFingerprint, string PlanSha256, SunderPrebuiltRole App);
 internal sealed record SunderPrebuiltEvidence(int SchemaVersion, SunderPrebuiltFrame Inputs, SunderPrebuiltPlan RolePlan,
-    string Leaf, SunderPrebuiltFile[] Files);
+    string Leaf, SunderPrebuiltFile[] Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SunderPrebuiltBrowserApp? BrowserApp = null);
 internal sealed record SunderPrebuiltSelectionEntry(string RuntimeIdentifier, string Path, string Sha256);
 internal sealed record SunderPrebuiltSelection(int SchemaVersion, SunderPrebuiltSelectionEntry[] Inputs);
 

@@ -11,6 +11,72 @@ namespace Sunder.Package.Build.Tests;
 
 public sealed partial class ImplementationFirstRpcBuildTests
 {
+    [Fact]
+    [Trait("Category", "Artifact")]
+    [Trait("Capability", "Process")]
+    public async Task SingleProject_BrowserCompilationIsIsolatedAndRejectsDifferentViewsBeforeWasmPublish()
+    {
+        await using var scope = TemporaryDirectoryScope.Create("sunder-browser-app");
+        var root = ResolvePhysicalTemporaryPath(scope.GetPath("fixture"));
+        var project = await CreateSingleProjectFixtureAsync(root, immutableTasks: true);
+        var code = SingleProjectSource.Replace(
+            """[SunderPackageView("example.generated.view", "Greeting", ViewModel = typeof(GreetingViewModel))]""",
+            """
+            #if SUNDER_BROWSER
+            [SunderPackageView("example.generated.other", "Greeting", ViewModel = typeof(GreetingViewModel))]
+            #else
+            [SunderPackageView("example.generated.view", "Greeting", ViewModel = typeof(GreetingViewModel))]
+            #endif
+            """, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(root, "Mixed.cs"), code.Replace(
+            "class GreetingView : Avalonia.Controls.UserControl;",
+            """
+            class GreetingView : Avalonia.Controls.UserControl
+            {
+            #if SUNDER_BROWSER
+                public sealed class PortableControl;
+            #else
+                public sealed class NativeControl;
+                [System.Runtime.InteropServices.DllImport("desktop")]
+                public static extern int ReadNativeValue();
+            #endif
+            }
+            """, StringComparison.Ordinal));
+        string[] build = ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet",
+            "-p:SunderPackageBrowserCompile=true"];
+        AssertSuccess(await RunDotnetAsync(root, build));
+        var output = Path.Combine(root, "bin/Debug/net11.0");
+        var dev = Path.Combine(output, "sunder-dev");
+        var before = HashTree(dev);
+        var rid = RuntimeInformation.RuntimeIdentifier;
+        string Assembly(string role) => Path.Combine(output, "sunder-roles", role, rid, "SingleProject.App.dll");
+        foreach (var (option, error) in new[]
+        {
+            ("SunderBrowserApp=true", "SunderBrowserApp is assigned by the Browser producer"),
+            ("DefineConstants=SUNDER_BROWSER", "reserves SUNDER_BROWSER"),
+            ("SunderPackageBrowserCompile=auto", "SunderPackageBrowserCompile must be true or false"),
+        })
+        {
+            var rejected = await RunDotnetAsync(root, [.. build[..^1], "-p:" + option]);
+            Assert.NotEqual(0, rejected.ExitCode);
+            Assert.Contains(error, rejected.StandardOutput + rejected.StandardError, StringComparison.Ordinal);
+        }
+        Assert.Equal(before, HashTree(dev));
+        Assert.False(File.Exists(Assembly("browser")));
+        var invalid = await RunDotnetAsync(root, [.. build, "-p:SunderPackageBrowser=true"]);
+        Assert.NotEqual(0, invalid.ExitCode);
+        var diagnostics = invalid.StandardOutput + invalid.StandardError;
+        Assert.True(diagnostics.Contains("differs from the native App in 'views'", StringComparison.Ordinal), diagnostics);
+        Assert.Equal(before, HashTree(dev));
+        AssertRole(Assembly("app"), ["NativeControl"], ["PortableControl"], ["Sunder.Sdk.Worker"]);
+        AssertRole(Assembly("browser"), ["PortableControl"], ["NativeControl"], ["Sunder.Sdk.Worker"]);
+        using (var stream = File.OpenRead(Assembly("browser")))
+            AggregateSunderPackageTask.RequireBrowserAssembly(stream, "SingleProject.App", entryPoint: true);
+        AssertSuccess(await RunDotnetAsync(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
+        Assert.False(File.Exists(Assembly("browser")));
+        Assert.False(Directory.Exists(Path.Combine(root, "obj/Debug/net11.0/sunder-browser-analysis", rid, "sunder-rpc")));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

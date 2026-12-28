@@ -30,6 +30,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
     [Required]
     public ITaskItem[] TargetLeaves { get; set; } = [];
     public ITaskItem[] BrowserRolePlans { get; set; } = [];
+    public ITaskItem[] BrowserAppLeaves { get; set; } = [];
 
     [Required]
     public string OutputPath { get; set; } = string.Empty;
@@ -86,7 +87,10 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             }
 
             var markerPath = output + MarkerFileSuffix;
-            var leafInputs = TargetLeaves
+            var separateBrowserApp = BrowserRolePlans.Length == 1 && BrowserRolePlans[0].GetMetadata("SeparateCompilation") == "true";
+            if (BrowserAppLeaves.Length != (separateBrowserApp ? 1 : 0) || InputsAlreadyLeased && BrowserRolePlans.Length != 0)
+                throw BrowserError("The Browser compilation inputs do not match the requested publication.");
+            var leafInputs = TargetLeaves.Concat(BrowserAppLeaves)
                 .Select(item =>
                 {
                     var leafRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.ItemSpec));
@@ -130,7 +134,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 }
             }
 
-            var leaves = ReadLeaves();
+            var leaves = ReadLeaves(TargetLeaves);
             if (leaves is null)
             {
                 return false;
@@ -181,7 +185,17 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 GeneratedOutputPathSafety.EnsureSafeAncestors(candidate, true, "Browser publication");
                 if (GeneratedOutputPathSafety.PathExists(candidate)) throw BrowserError("The publication directory already exists.");
                 browserBuild = Directory.CreateDirectory(candidate).FullName;
-                targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets)];
+                // The second App is an input to WASM publication only. Never add
+                // it to the native union, shared layer or contract inventory.
+                Leaf? portable = null;
+                if (separateBrowserApp)
+                {
+                    portable = ReadLeaves(BrowserAppLeaves)?.Single();
+                    if (portable is null) return false;
+                    var native = leaves.Single(leaf => leaf.Targets.Any(target => target.Key.Role == SunderPackageFormat.AppHostRole));
+                    RequireMatchingAppManifests(native.Manifest, portable.Manifest);
+                }
+                targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets, portable)];
             }
             WriteAggregate(
                 temporaryPath,
@@ -246,10 +260,10 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
         }
     }
 
-    private IReadOnlyList<Leaf>? ReadLeaves()
+    private IReadOnlyList<Leaf>? ReadLeaves(ITaskItem[] inputs)
     {
-        var leaves = new List<Leaf>(TargetLeaves.Length);
-        foreach (var item in TargetLeaves)
+        var leaves = new List<Leaf>(inputs.Length);
+        foreach (var item in inputs)
         {
             var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.ItemSpec));
             if (!Directory.Exists(root))

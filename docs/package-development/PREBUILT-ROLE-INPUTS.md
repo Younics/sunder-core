@@ -59,6 +59,15 @@ requires a fresh producer build. There is no additional Browser
 selection entry. Missing, extra or misplaced presentations fail validation.
 Fan-in needs neither the WASM workload nor a second publication step.
 
+If the producer uses `SunderPackageBrowserCompile=true`, retain that property
+at fan-in too. Its existing `role-inputs.v1.json` includes `browserApp` with
+the evaluated source and resource items, compiler constants, dependency
+closure, App receipt and plan hashes. Fan-in evaluates the project a second
+time to check those inputs without compiling either App. Changing just the
+Browser source selection, resources or references invalidates the evidence.
+Transfer the same qualified bundle as above. The intermediate Browser App
+directory stays on the producer.
+
 ## Portable reviewed inputs
 
 `SunderPackageRoleInputSourceRoot` identifies the reviewed source tree. Its default
@@ -75,7 +84,7 @@ Evidence binds:
   configuration, TFM, RID, compiler/framework-generator properties and SDK version.
 - The exact restored framework/RID dependency graph, including transitive library
   versions, package content hashes and asset selection, with host-local restore paths removed.
-- The actual complete managed Sunder task toolset, generator inputs, external imports,
+- The managed Sunder task toolset, its shipped targets and props, generator inputs, external imports,
   explicit assembly references and source-reference project trees.
 - Native role-plan identity, generated-source/resource/restore-input hashes, library
   selection, compile/runtime reference closures and complete Worker/App RPC receipts.

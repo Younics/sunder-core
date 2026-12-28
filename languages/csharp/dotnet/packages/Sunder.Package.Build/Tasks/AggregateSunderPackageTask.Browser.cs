@@ -8,18 +8,54 @@ using Sunder.Package.Build.Authoring;
 using Sunder.Package.Format;
 using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Compatibility;
+using Sunder.Sdk.Packaging;
 
 namespace Sunder.Package.Build.Tasks;
 
 public sealed partial class AggregateSunderPackageTask
 {
-    private TargetLeaf PublishBrowser(ITaskItem input, string root, SunderPackageManifest package, TargetLeaf[] targets)
+    private static JsonDocument ReadBrowserPlan(ITaskItem input)
     {
         var path = input.GetMetadata("SnapshotPath");
         var bytes = SunderRpcDescriptorFileReader.ReadStableBytes(path, 32 * 1024 * 1024, "Browser role plan");
         if (SunderPrebuiltRoleInputs.Hash(bytes) != input.GetMetadata("Sha256"))
             throw BrowserError("The role plan changed after compilation.");
-        using var document = JsonDocument.Parse(bytes);
+        return JsonDocument.Parse(bytes);
+    }
+
+    internal static void RequireMatchingAppManifests(SunderPackageManifest native, SunderPackageManifest portable)
+    {
+        if (native.Targets is not [{ Role: SunderPackageFormat.AppHostRole, Kind: SunderPackageFormat.AvaloniaTargetKind }]
+            || !JsonSerializer.SerializeToUtf8Bytes(native, JsonOptions).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(portable, JsonOptions)))
+            throw BrowserError("The Browser App must retain the native App identity, requirements and contract declarations.");
+    }
+
+    internal static void RequireMatchingAppPlans(JsonElement native, JsonElement portable)
+    {
+        foreach (var name in new[] { "schemaVersion", "hasApp", "projectIdentity", "configuration", "targetFramework",
+                     "runtimeIdentifier", "assemblyName", "packageId", "packageVersion", "lockSha256", "views" })
+            if (!JsonElement.DeepEquals(native.GetProperty(name), portable.GetProperty(name)))
+                throw BrowserError($"The Browser App differs from the native App in '{name}'.");
+        const string symbol = ManageSunderPackageRoleInputsTask.BrowserSymbol;
+        var defines = native.GetProperty("defineConstants").EnumerateArray().Select(item => item.GetString()).ToArray();
+        if (defines.Contains(symbol) || !defines.Append(symbol).Order(StringComparer.Ordinal)
+                .SequenceEqual(portable.GetProperty("defineConstants").EnumerateArray().Select(item => item.GetString())))
+            throw BrowserError($"The separate App compilation must add only the reserved {symbol} symbol.");
+    }
+
+    internal static Version BrowserAvaloniaVersion(string? value)
+    {
+        // Assembly references can carry a build commit in their informational
+        // version. Only the numeric release identifies the matching packages.
+        if (!SemanticVersion.TryParse(value, out var version) || version.Prerelease is not null
+            || !Version.TryParse($"{version.Major}.{version.Minor}.{version.Patch}", out var release))
+            throw BrowserError("Browser publication requires a stable Avalonia release.");
+        return release;
+    }
+
+    private TargetLeaf PublishBrowser(ITaskItem input, string root, SunderPackageManifest package, TargetLeaf[] targets, Leaf? portable)
+    {
+        using var document = ReadBrowserPlan(input);
         var plan = document.RootElement;
         if (plan.GetProperty("schemaVersion").GetInt32() != 1 || !plan.GetProperty("hasApp").GetBoolean()
             || plan.GetProperty("packageId").GetString() != package.Id
@@ -28,10 +64,10 @@ public sealed partial class AggregateSunderPackageTask
             || app.Key.Rid != plan.GetProperty("runtimeIdentifier").GetString()
             || app.Manifest.TargetFramework != plan.GetProperty("targetFramework").GetString()
             || app.Manifest.EntryPoint != "lib/" + plan.GetProperty("assemblyName").GetString() + ".App.dll"
-            || app.Manifest.Kind != SunderPackageFormat.AvaloniaTargetKind
-            || !Version.TryParse(app.Manifest.AvaloniaVersion, out var avalonia))
+            || app.Manifest.Kind != SunderPackageFormat.AvaloniaTargetKind)
             throw BrowserError("A matching generated Avalonia App role is required.");
 
+        var avalonia = BrowserAvaloniaVersion(app.Manifest.AvaloniaVersion);
         var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
         var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"));
         var icons = new Dictionary<string, LeafFile>(StringComparer.Ordinal);
@@ -42,7 +78,9 @@ public sealed partial class AggregateSunderPackageTask
             icons.Add(icon, file);
         }
 
-        var satellites = CopyBrowserAssemblies(root, app, plan);
+        using var browserDocument = portable is null ? null : ReadBrowserPlan(BrowserAppLeaves.Single());
+        if (browserDocument is not null) RequireMatchingAppPlans(plan, browserDocument.RootElement);
+        var satellites = CopyBrowserAssemblies(root, portable?.Targets.Single() ?? app, browserDocument?.RootElement ?? plan);
         foreach (var name in new[] { "Presentation.csproj", "BrowserPublish.targets", "Presentation.cs", "PresentationHost.cs",
                      "PresentationContent.cs", "PresentationTasks.cs", "Presentation.axaml",
                      "SunderThemeResources.cs", "SunderThemeDefinition.cs", "wwwroot/index.html", "wwwroot/presentation.js" })
