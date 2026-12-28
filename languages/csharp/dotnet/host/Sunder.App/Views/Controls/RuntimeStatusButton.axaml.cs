@@ -83,7 +83,7 @@ public partial class RuntimeStatusButton : UserControl
             await using var access = shell.CreateCompanionAccess();
             if (access is not null) await new CompanionAccessWindow(access).ShowDialog(window);
         }
-        else if (action is "switch" or "link")
-            await RemoteHostsWindow.ChangeModeAsync(window, remote: true, host, add: action == "link");
+        else if (action is "switch" or "link" or "hub")
+            await RemoteHostsWindow.ChangeModeAsync(window, remote: true, host, add: action == "link", signIn: action == "hub");
     }
 }

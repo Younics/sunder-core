@@ -22,6 +22,11 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     private HostHandshakeResponse? _host;
     private HostCompanionStatus? _status;
     private HostCompanionRecovery? _recovery;
+    private HubChallenge? _hub;
+    private HubReturn? _returned;
+    private CancellationTokenSource? _signIn;
+    internal Func<HubChallenge, CancellationToken, Task<HubReturn>>? Authenticate { get; set; }
+    private bool _unlinking;
     private string? _link;
     private Guid? _invitationRevision;
     private long _generation;
@@ -47,13 +52,17 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     [ObservableProperty] private Bitmap? _code;
     [ObservableProperty] private IReadOnlyList<DeviceRow> _devices = [];
     [ObservableProperty] private DeviceRow? _removing;
+    [ObservableProperty] private DeviceRow? _editingAccess;
+    [ObservableProperty] private string _hubName = "";
 
     public string Heading => _status switch
     {
         null => _reading ? "Checking this Host…" : "Host unavailable",
         _ when !RelayMatches => "Check the relay address",
-        _ when HasClaim => "Verify this device",
+        _ when HasClaim => "Allow this device to connect?",
         _ when HasInvitation => "Pair a device",
+        _ when Linking => "Link this Host to Hub",
+        _ when Unlinking => "Disconnect Hub access?",
         _ when ShowRecovery => "Key replacement",
         { Identity: null } => "Remote access is off",
         { RelayReady: true } => "Ready for connections",
@@ -68,9 +77,10 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     public bool IsOpen => _status?.Identity is not null;
     public bool WaitingForRelay => _status is { Identity: not null, RelayReady: false } && !HasInvitation;
     public bool CanInvite => RelayMatches && _status is { Identity: not null, RelayReady: true, InvitationExpiresAt: null }
-        && Devices.Count < 32 && Removing is null;
+        && Devices.Count < 32 && ShowDevices;
     public bool HasInvitation => _status?.InvitationExpiresAt > _clock.GetUtcNow();
     public bool HasClaim => RelayMatches && HasInvitation && _status?.Pending is not null;
+    public HostCompanionClaim? PendingClaim => HasClaim ? _status?.Pending : null;
     public bool HasCode => HasInvitation && Code is not null && !HasClaim;
     public bool InvitationElsewhere => HasInvitation && !HasCode && !HasClaim;
     public string HostKey => Fingerprint(_status?.Identity?.Fingerprint);
@@ -82,14 +92,28 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         32 => "Device limit reached. Revoke a device to pair another.",
         _ => $"Paired devices ({Devices.Count})",
     };
-    public bool ShowDevices => IsOpen && Removing is null && !HasInvitation;
+    public bool ShowDevices => IsOpen && Removing is null && EditingAccess is null && !HasInvitation && !Linking && !Unlinking;
     public bool ShowRevoke => Removing is not null;
+    public bool SupportsSync => _host is not null && RelayMatches && IsOpen
+        && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionSyncV1) is null;
+    public bool CanLink => ShowDevices && SupportsSync && _status!.HubName is null;
+    public bool Linked => ShowDevices && SupportsSync && _status!.HubName is not null;
+    public bool Linking => _hub is not null;
+    public bool Unlinking => _unlinking;
+    public bool LinkReady => Linking && _returned is not null;
+    public string LinkAccount => _returned?.Account is { } id ? $"Hub account · {id}" : "";
+    public string HubSummary => _status?.HubName is { } name ? $"{name} · Account {_status.HubAccount}" : "";
 
     public sealed record DeviceRow(HostCompanionDevice Device)
     {
         public string Name => Device.Name;
         public string Key => Fingerprint(Device.Fingerprint);
-        public string Paired => $"Paired {Device.PairedAt.ToLocalTime():g}" +
+        public string PermissionTitle => Device.ManagePackages ? "Turn off package management?" : "Allow package management?";
+        public string PermissionAction => Device.ManagePackages ? "Turn off" : "Allow";
+        public string Revocation => Device.Synced
+            ? "This Host will refuse this device’s saved key. To end access to all linked Hosts, also revoke the device in Hub."
+            : "All sessions for this device will close. Pair it again to restore access.";
+        public string Paired => (Device.Synced ? "Hub · " : "Guest · ") + $"{Device.PairedAt.ToLocalTime():g}" +
             (Device.ManagePackages ? " · Can manage packages" : " · Package management off");
     }
 
@@ -144,14 +168,93 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     }
 
     [RelayCommand]
-    internal async Task ApplyAsync(string action)
+    internal async Task ReviewHubAsync()
+    {
+        if (_disposed || Busy || !(CanLink || Linked)) return;
+        Confirmed = false;
+        Notice = "";
+        if (Linked)
+        {
+            _unlinking = true;
+            Changed();
+            return;
+        }
+        if (Authenticate is null) return;
+        var current = _hub = new("host", _clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _signIn = stop;
+        stop.CancelAfter(HubChallenge.Lifetime);
+        Changed();
+        try
+        {
+            _owner.EnsureCurrent();
+            var result = await Authenticate(current, stop.Token);
+            if (_disposed || current != _hub) return;
+            stop.Token.ThrowIfCancellationRequested();
+            _owner.EnsureCurrent();
+            if (current.Expired || !CompanionHost.IsHex(result.Account, 12) || !CompanionHost.IsHex(result.Approval, 64))
+                throw CompanionHub.Invalid();
+            _returned = result;
+            HubName = $"Host {_status!.HostId.ToString("N")[..6]}";
+            Confirmed = false;
+            Changed();
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_disposed || current != _hub) return;
+            Back();
+            Notice = "Couldn’t finish signing in. Check your browser and try again.";
+        }
+        finally { if (_signIn == stop) _signIn = null; }
+    }
+
+    internal async Task OpenHubAsync(Func<Uri, Task<bool>> launch)
+    {
+        if (_disposed || Busy) return;
+        UpdateExpiry();
+        if (!(Linked || Unlinking)) return;
+        try
+        {
+            _owner.EnsureCurrent();
+            if (await launch(HubChallenge.Management)) return;
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+        if (!_disposed && (Linked || Unlinking)) Notice = "Couldn’t open Hub. Check your default browser.";
+    }
+
+    private void ClearHub()
+    {
+        _hub?.Dispose();
+        _hub = null;
+        _returned = null;
+        _signIn?.Cancel();
+        _signIn = null;
+        _unlinking = false;
+        HubName = "";
+    }
+
+    [RelayCommand]
+    internal Task ApproveDeviceAsync(HostCompanionClaim? claim)
+        => SubmitAsync(Approve, claim);
+
+    [RelayCommand]
+    internal Task ApplyAsync(string action) => SubmitAsync(action, null);
+
+    private async Task SubmitAsync(string action, HostCompanionClaim? claim)
     {
         if (_disposed || Busy || _host is null || _status is not { } status) return;
         UpdateExpiry();
-        if (!Allowed(action)) return;
+        if (action == Approve ? claim is null || claim != PendingClaim : !Allowed(action)) return;
         var command = new HostCompanionCommand(status.HostId, status.OwnerRevision, action,
-            action == Approve ? status.Pending : null, action == Revoke ? Removing?.Device.DeviceId : null,
-            action == Recover ? _recovery?.ChallengeId : null, ManagePackages: action == Approve && ManagePackages);
+            claim,
+            action == Revoke ? Removing?.Device.DeviceId : action == SetPackageManagement ? EditingAccess!.Device.DeviceId : null,
+            action == Recover ? _recovery?.ChallengeId : null,
+            ManagePackages: action == SetPackageManagement ? !EditingAccess!.Device.ManagePackages : action == Approve && ManagePackages);
+        if (action == LinkHub && !CompanionHost.ValidName(HubName.Trim()))
+        {
+            Notice = "Enter a Host name using letters, numbers, spaces or simple punctuation.";
+            return;
+        }
         // An older status read can still be in transit. Never let it replace
         // this decision, even when the command's final reply is lost.
         _generation++;
@@ -161,6 +264,14 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         try
         {
             _owner.EnsureCurrent();
+            if (action == LinkHub)
+            {
+                command = command with
+                {
+                    HubLink = new(HubName.Trim(), RelayAddress, _returned!.Approval, _hub!.Consume(), _returned.Account!),
+                };
+                _returned = null;
+            }
             var reply = await _client.SubmitCompanionCommandAsync(_host, command, _lifetime.Token);
             if (_disposed) return;
             _owner.EnsureCurrent();
@@ -169,8 +280,11 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
             {
                 Approve => "Device paired.",
                 Cancel => "Invitation cancelled.",
-                Revoke => "Access revoked. This device must pair again to reconnect.",
+                Revoke => "Access revoked on this Host.",
+                SetPackageManagement => "Package permissions changed. Reconnect on that device.",
                 Recover => "Host keys replaced. Remote access is off and all devices must pair again.",
+                LinkHub => "Host linked. Sign in with Hub on your other devices.",
+                UnlinkHub => "Hub access stopped here. Remove this Host from your Hub account as well.",
                 _ => "",
             };
         }
@@ -178,6 +292,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         {
             if (!_disposed) Invalidate(error switch
             {
+                _ when action == LinkHub => "Couldn’t confirm the link. Refresh and check Hosts and devices in Hub before trying again.",
                 HttpRequestException { StatusCode: HttpStatusCode.Conflict } =>
                     "The Host changed or is busy. Refresh before making another change.",
                 HttpRequestException { StatusCode: HttpStatusCode.ServiceUnavailable } =>
@@ -193,13 +308,24 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         Provision or Open => ShowSetup && RelayMatches && Confirmed,
         PrepareRecovery => ShowSetup && RelayMatches,
         Recover => ShowRecovery && RelayMatches && Confirmed,
-        Close => IsOpen,
+        Close => IsOpen && !Linking && !Unlinking,
+        LinkHub => SupportsSync && LinkReady && Confirmed && _status!.HubName is null && !HasInvitation,
+        UnlinkHub => SupportsSync && Unlinking && Confirmed && _status!.HubName is not null && !HasInvitation,
         Invite => CanInvite,
         Cancel => HasInvitation,
-        Approve => RelayMatches && HasClaim && Confirmed,
+        SetPackageManagement => SupportsSync && EditingAccess is { } edit && _status!.Devices.Contains(edit.Device),
         Revoke => Removing is { } row && _status!.Devices.Contains(row.Device),
         _ => false,
     };
+
+    [RelayCommand]
+    internal void ReviewAccess(DeviceRow row)
+    {
+        if (_disposed || Busy || !SupportsSync || !ShowDevices || !Devices.Contains(row)) return;
+        EditingAccess = row;
+        Notice = "";
+        Changed();
+    }
 
     [RelayCommand]
     internal void ReviewRemoval(DeviceRow row)
@@ -215,7 +341,9 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     {
         if (Busy) return;
         Removing = null;
+        EditingAccess = null;
         Confirmed = false;
+        ClearHub();
         _recovery = null;
         Changed();
     }
@@ -245,16 +373,20 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
 
     private void Present(HostCompanionStatus status, HostCompanionReply? reply = null)
     {
-        if (_status?.OwnerRevision != status.OwnerRevision || _status.RelayOrigin != status.RelayOrigin)
+        if (_status?.OwnerRevision != status.OwnerRevision || _status.RelayOrigin != status.RelayOrigin
+            || _status.Identity != status.Identity || _status.HubAccount != status.HubAccount || _status.HubName != status.HubName)
         {
+            ClearHub();
             ClearCode();
             _invitationRevision = null;
             _recovery = reply?.Recovery;
             Removing = null;
+            EditingAccess = null;
             Confirmed = false;
         }
         if (_status?.Pending != status.Pending || _status?.InvitationExpiresAt != status.InvitationExpiresAt)
         {
+            ClearHub();
             Confirmed = false;
             ManagePackages = false;
             Notice = "";
@@ -271,13 +403,22 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
             Code = new Bitmap(stream);
         }
         if (!Devices.Select(d => d.Device).SequenceEqual(status.Devices))
+        {
             Devices = status.Devices.Select(d => new DeviceRow(d)).ToArray();
+            if (EditingAccess is { } edit && !Devices.Contains(edit)) EditingAccess = null;
+            if (Removing is { } removal && !Devices.Contains(removal)) Removing = null;
+        }
         UpdateExpiry();
         Changed();
     }
 
     private void UpdateExpiry()
     {
+        if (!Busy && _hub?.Expired == true)
+        {
+            Back();
+            Notice = "Hub sign-in expired. Start a new link to continue.";
+        }
         var expiry = _recovery?.ExpiresAt ?? _status?.InvitationExpiresAt;
         if (expiry is null) { Countdown = ""; return; }
         var remaining = expiry.Value - _clock.GetUtcNow();
@@ -302,9 +443,11 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         _invitationRevision = null;
         _recovery = null;
         Removing = null;
+        EditingAccess = null;
         Confirmed = false;
         Devices = [];
         Countdown = "";
+        ClearHub();
         ClearCode();
         Changed();
     }
@@ -331,6 +474,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         OnPropertyChanged(nameof(HasInvitation));
         OnPropertyChanged(nameof(HasCode));
         OnPropertyChanged(nameof(HasClaim));
+        OnPropertyChanged(nameof(PendingClaim));
         OnPropertyChanged(nameof(InvitationElsewhere));
         OnPropertyChanged(nameof(HostKey));
         OnPropertyChanged(nameof(DeviceKey));
@@ -338,6 +482,14 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         OnPropertyChanged(nameof(DevicesLabel));
         OnPropertyChanged(nameof(ShowDevices));
         OnPropertyChanged(nameof(ShowRevoke));
+        OnPropertyChanged(nameof(SupportsSync));
+        OnPropertyChanged(nameof(CanLink));
+        OnPropertyChanged(nameof(Linked));
+        OnPropertyChanged(nameof(Linking));
+        OnPropertyChanged(nameof(Unlinking));
+        OnPropertyChanged(nameof(LinkReady));
+        OnPropertyChanged(nameof(LinkAccount));
+        OnPropertyChanged(nameof(HubSummary));
     }
 
     public async ValueTask DisposeAsync()

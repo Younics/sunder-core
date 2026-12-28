@@ -6,7 +6,7 @@ namespace Sunder.Host.Supervisor;
 
 // Only explicit first-time setup can create a Host key. Ordinary startup
 // cannot replace a lost key, a corrupt identity or a missing vault entry.
-internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, ICompanionKeyVault vault)
+internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, ICompanionKeyVault vault, CompanionHub? hub = null)
 {
     internal CompanionIdentityStore(string hostRoot, Guid hostId) : this(hostRoot, hostId, CompanionKeyVault.Native()) { }
 
@@ -99,7 +99,7 @@ internal sealed class CompanionIdentityStore(string hostRoot, Guid hostId, IComp
                 || !registration.IsEmpty && CompanionRelayProtocol.Route(registration) != host.Route)
                 throw CompanionKeyVault.Invalid();
             file.VerifyCurrent();
-            return new CompanionAccess(hostRoot, hostId, key, host.Route, registration: registration);
+            return new CompanionAccess(hostRoot, hostId, key, host.Route, registration: registration, vault: vault, hub: hub);
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }

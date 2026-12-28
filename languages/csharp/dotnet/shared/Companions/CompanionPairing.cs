@@ -43,12 +43,19 @@ internal sealed class CompanionInvitation : IDisposable
     }
 }
 
-internal sealed record CompanionProfile(CompanionHost Host, Guid DeviceId);
+internal sealed record CompanionProfile(CompanionHost Host, Guid DeviceId)
+{
+    // Omit for guest profiles: the canonical metadata is authenticated as part
+    // of an existing browser profile's sealed key.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LinkId { get; init; }
+}
 
 internal static class CompanionPairing
 {
     internal const byte Enroll = 1;
     internal const byte Resume = 2;
+    internal const byte Synced = 3;
     internal const int MaxRequestBytes = 33 + 64 * 3;
 
     internal static bool ValidName(string? value)
@@ -69,9 +76,11 @@ internal static class CompanionPairing
     internal static async Task<CompanionChannel> ReconnectAsync(
         WebSocket socket, CompanionKey key, CompanionProfile profile, CancellationToken token)
     {
-        if (profile.DeviceId == Guid.Empty) throw new InvalidDataException("No paired device selected.");
-        var result = await OpenAsync(socket, key, profile,
-            [Resume, .. profile.DeviceId.ToByteArray(bigEndian: true)], null, token).ConfigureAwait(false);
+        if (profile.DeviceId == Guid.Empty || profile.LinkId == Guid.Empty) throw new InvalidDataException("No paired device selected.");
+        byte[] request = profile.LinkId is { } link
+            ? [Synced, .. profile.DeviceId.ToByteArray(bigEndian: true), .. link.ToByteArray(bigEndian: true)]
+            : [Resume, .. profile.DeviceId.ToByteArray(bigEndian: true)];
+        var result = await OpenAsync(socket, key, profile, request, null, token).ConfigureAwait(false);
         return result.Channel;
     }
 

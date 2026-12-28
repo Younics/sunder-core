@@ -52,20 +52,28 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
 
     internal static bool Valid(HostCompanionCommand command)
         => command.HostId != Guid.Empty && command.ExpectedOwnerRevision != Guid.Empty
-            && (!command.ManagePackages || command.Action == HostCompanionActions.Approve)
+            && (!command.ManagePackages || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetPackageManagement)
+            && (command.Action == HostCompanionActions.LinkHub) == (command.HubLink is not null)
             && (command.Action == HostCompanionActions.Recover) == (command.RecoveryChallengeId is not null)
             && command.Action switch
             {
                 HostCompanionActions.Provision or HostCompanionActions.Open or HostCompanionActions.Close
                     or HostCompanionActions.Invite or HostCompanionActions.Cancel or HostCompanionActions.PrepareRecovery
+                    or HostCompanionActions.UnlinkHub
                     => command.Approval is null && command.DeviceId is null,
+                HostCompanionActions.LinkHub => command.Approval is null && command.DeviceId is null
+                    && command.HubLink is { } link && CompanionHost.ValidName(link.Name)
+                    && CompanionHost.IsHex(link.Account, 12)
+                    && CompanionHost.IsHex(link.Approval, 64) && CompanionHost.IsHex(link.Verifier, 64)
+                    && link.Origin == CompanionOrigin.Current,
                 HostCompanionActions.Recover => command.Approval is null && command.DeviceId is null
                     && command.RecoveryChallengeId != Guid.Empty,
                 HostCompanionActions.Approve => command.DeviceId is null && command.Approval is { } claim
                     && claim.RequestId != Guid.Empty && claim.HostId == command.HostId
                     && CompanionHost.IsHex(claim.HostFingerprint, 64) && CompanionHost.IsHex(claim.DeviceFingerprint, 64)
                     && CompanionPairing.ValidName(claim.DeviceName),
-                HostCompanionActions.Revoke => command.Approval is null && command.DeviceId is { } id && id != Guid.Empty,
+                HostCompanionActions.Revoke or HostCompanionActions.SetPackageManagement
+                    => command.Approval is null && command.DeviceId is { } id && id != Guid.Empty,
                 _ => false,
             };
 
@@ -114,6 +122,14 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                 case HostCompanionActions.Close when _access is not null:
                     await CloseAsync().ConfigureAwait(false);
                     break;
+                case HostCompanionActions.LinkHub when _access is not null:
+                    _revision = Guid.NewGuid();
+                    await _access.LinkAsync(command.HubLink!, token).ConfigureAwait(false);
+                    break;
+                case HostCompanionActions.UnlinkHub when _access is not null:
+                    _revision = Guid.NewGuid();
+                    await _access.UnlinkAsync().ConfigureAwait(false);
+                    break;
                 case HostCompanionActions.Invite when _access is not null:
                     var (invitation, _) = _access.Invite();
                     using (invitation) link = invitation.CreateLink();
@@ -123,6 +139,10 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     break;
                 case HostCompanionActions.Approve when _access is not null:
                     await _access.ApproveAsync(command.Approval!, command.ManagePackages).ConfigureAwait(false);
+                    break;
+                case HostCompanionActions.SetPackageManagement when _access is not null:
+                    if (!await _access.SetPackageManagementAsync(command.DeviceId!.Value, command.ManagePackages).ConfigureAwait(false))
+                        throw new CompanionControlConflictException();
                     break;
                 case HostCompanionActions.Revoke when _access is not null:
                     if (!await _access.RevokeAsync(command.DeviceId!.Value).ConfigureAwait(false))

@@ -33,6 +33,18 @@ public sealed partial class HostManagementClient
         var connection = RequireLocalOwner(host);
         if (command.HostId != host.HostId || command.ExpectedOwnerRevision == Guid.Empty)
             throw new ArgumentException("The command needs a current local Host selection.", nameof(command));
+        if (command.Action == HostCompanionActions.SetPackageManagement &&
+            (command.DeviceId is null || command.DeviceId == Guid.Empty || command.Approval is not null
+                || command.RecoveryChallengeId is not null
+                || HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.CompanionSyncV1) is not null))
+            throw new InvalidOperationException("This Host cannot change the device's package permissions.");
+        if ((command.HubLink is not null) != (command.Action == HostCompanionActions.LinkHub)
+            || command.HubLink is { } linkRequest && (linkRequest.Origin != CompanionOrigin.Current
+                || !CompanionHost.IsHex(linkRequest.Account, 12) || !CompanionHost.ValidName(linkRequest.Name)
+                || !CompanionHost.IsHex(linkRequest.Verifier, 64) || !CompanionHost.IsHex(linkRequest.Approval, 64))
+            || command.Action is HostCompanionActions.LinkHub or HostCompanionActions.UnlinkHub
+                && HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.CompanionSyncV1) is not null)
+            throw new InvalidOperationException("This Host cannot accept the Hub request.");
         using var request = CreateRequest(HttpMethod.Post, CompanionPath(host), connection);
         request.Content = JsonContent.Create(command);
         var reply = await SendAsync(request, ReadOwnerResponseAsync<HostCompanionReply>,
@@ -46,7 +58,12 @@ public sealed partial class HostManagementClient
             || (command.Action == HostCompanionActions.PrepareRecovery) != (reply.Recovery is not null)
             || reply.Recovery is { } recovery && (recovery.ChallengeId == Guid.Empty || recovery.ExpiresAt == default)
             || command.Action == HostCompanionActions.Cancel && reply.Status.InvitationExpiresAt is not null
+            || command.Action == HostCompanionActions.LinkHub && (reply.Status.HubName != command.HubLink!.Name
+                || reply.Status.HubAccount != command.HubLink.Account)
+            || command.Action == HostCompanionActions.UnlinkHub && reply.Status.HubName is not null
             || command.Action == HostCompanionActions.Revoke && reply.Status.Devices.Any(d => d.DeviceId == command.DeviceId)
+            || command.Action == HostCompanionActions.SetPackageManagement && !reply.Status.Devices.Any(
+                d => d.DeviceId == command.DeviceId && d.ManagePackages == command.ManagePackages)
             || command.Action == HostCompanionActions.Approve && (command.Approval is not { } claim
                 || claim.HostFingerprint != expected?.Fingerprint || reply.Status.InvitationExpiresAt is not null
                 || !reply.Status.Devices.Any(d => d.Name == claim.DeviceName && d.Fingerprint == claim.DeviceFingerprint
@@ -76,12 +93,15 @@ public sealed partial class HostManagementClient
     {
         if (_getConnection() != connection || status is null || status.HostId != host.HostId
             || status.SupervisorInstanceId != host.SupervisorInstanceId || status.OwnerRevision == Guid.Empty
-            || status.Devices.Count > 32)
+            || status.Devices.Count > 32 || (status.HubAccount is null) != (status.HubName is null)
+            || status.HubName is not null && (!CompanionHost.ValidName(status.HubName)
+                || !CompanionHost.IsHex(status.HubAccount, 12)))
             throw new InvalidDataException("The local companion management session changed.");
         if (status.RelayOrigin is { } origin) CompanionOrigin.Require(origin);
         if (status.Identity is not { } identity)
         {
-            if (status.RelayReady || status.InvitationExpiresAt is not null || status.Pending is not null || status.Devices.Count != 0)
+            if (status.RelayReady || status.InvitationExpiresAt is not null || status.Pending is not null
+                || status.Devices.Count != 0 || status.HubName is not null)
                 throw new InvalidDataException("Inconsistent closed companion state.");
             return null;
         }
@@ -91,7 +111,8 @@ public sealed partial class HostManagementClient
         var keys = new HashSet<string>(StringComparer.Ordinal) { expected.Fingerprint };
         foreach (var device in status.Devices)
         {
-            if (device is null || !ids.Add(device.DeviceId) || !CompanionHost.ValidName(device.Name)
+            if (device is null || device.Synced && status.HubName is null
+                || !ids.Add(device.DeviceId) || !CompanionHost.ValidName(device.Name)
                 || !CompanionHost.IsHex(device.Fingerprint, 64) || !keys.Add(device.Fingerprint)
                 || device.PairedAt == default || device.PairedAt.Offset != TimeSpan.Zero)
                 throw new InvalidDataException("Invalid companion device list.");

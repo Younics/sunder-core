@@ -62,6 +62,7 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.DurableOperationsV1,
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
     HostProtocolFeatures.CompanionManagementV1,
+    HostProtocolFeatures.CompanionSyncV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
 if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))

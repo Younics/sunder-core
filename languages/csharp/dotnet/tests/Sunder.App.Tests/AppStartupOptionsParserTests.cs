@@ -24,6 +24,11 @@ public sealed class AppStartupOptionsParserTests
         ticket = DesktopHostChoice.Save(root, true, null, true)!.Value;
         Assert.True(DesktopHostChoice.Consume(root, ticket, []).Add);
         Assert.False(DesktopHostChoice.Consume(root, ticket, []).Add);
+        ticket = DesktopHostChoice.Save(root, true, null, false, signIn: true)!.Value;
+        Assert.Equal((null, false, true), DesktopHostChoice.Consume(root, ticket, [host]));
+        Assert.False(DesktopHostChoice.Consume(root, ticket, [host]).SignIn);
+        Assert.Throws<ArgumentException>(() => DesktopHostChoice.Save(root, true, host, false, signIn: true));
+        Assert.Throws<ArgumentException>(() => DesktopHostChoice.Save(root, false, null, false, signIn: true));
     }
 
     [Fact]

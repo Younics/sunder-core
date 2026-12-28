@@ -155,11 +155,15 @@
             <TextBlock Classes="hint" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           <ContentControl Name="LocalContent" IsVisible="{Binding LocalDetails}" Margin="8,14,8,7" HorizontalContentAlignment="Stretch" />
+          <Button Classes="pick" IsVisible="{Binding LocalDetails}" Command="{Binding ActionCommand}" CommandParameter="hub"
+                  Content="Sign in with Hub…" />
           <StackPanel IsVisible="{Binding Details}" Margin="8,14,8,7" Spacing="10">
             <TextBlock Text="{Binding Detail.Availability}" FontWeight="SemiBold" />
             <StackPanel Spacing="6" IsVisible="{Binding !Detail.Local}">
               <TextBlock Classes="hint" Text="Host fingerprint" />
               <SelectableTextBlock Text="{Binding Detail.Key}" TextWrapping="Wrap" FontSize="12" />
+              <TextBlock Classes="hint" Text="Device fingerprint" />
+              <SelectableTextBlock Text="{Binding Detail.DeviceKey}" TextWrapping="Wrap" FontSize="12" />
             </StackPanel>
             <Button Classes="pick amber" Content="Switch device" IsVisible="{Binding CanSwitch}"
                     Command="{Binding ActionCommand}" CommandParameter="switch" />
@@ -188,8 +192,6 @@
                 <Path Grid.Column="2" Classes="stroke" Width="6" Height="9" Data="M9 6L15 12L9 18" />
               </Grid>
             </Button>
-            <Border Classes="rule" Margin="6,0,6,6" />
-            <TextBlock Classes="hint" Text="You can pair without signing in." />
           </StackPanel>
           <StackPanel IsVisible="{Binding Scanning}" Margin="8,14,8,7" Spacing="12">
             <TextBlock Classes="hint" FontSize="13" Text="Use this device’s camera to scan the code shown in Remote access. Open the private link on this device." />

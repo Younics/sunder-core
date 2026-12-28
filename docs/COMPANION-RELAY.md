@@ -82,6 +82,16 @@ application and the exact hash of its inline bootstrap, allow WebAssembly,
 limit connections to the same origin and its WSS endpoint, and forbid embedding
 the shell (`frame-ancestors 'none'`). Allow only the exact presentation frame
 as a child, for example `frame-src https://companion.invalid/presentation.html`.
+For [optional Hub access](#sign-in-with-hub), include the exact exchange path
+in the **shell** policy. For example:
+
+```text
+connect-src 'self' wss://companion.invalid https://hub.sunderapp.io/api/v1/remote/connect
+```
+
+Replace the example WSS origin with your own. The built-in Hub accepts only
+its configured companion origin. A privately hosted relay can support guest
+pairing independently. Keep the exchange path out of the frame policy.
 
 Serve `/presentation.html` directly, without redirects, on the shell origin.
 This is a trusted bootstrap for an **opaque** frame. Give this one resource
@@ -107,11 +117,16 @@ loading the application. A link cannot change the configured destination.
    remote access** once, then **Open access** on subsequent starts.
 2. When the Host is ready, choose **Pair a device**. Scan the QR code or
    privately share the link. Each invitation works once for up to two minutes.
-3. On the companion, name the Host and device. Compare both full fingerprints
-   on the two screens before approving locally. Approval grants owner-level
-   access to application data. Leave package management unchecked unless you
-   trust this device to install and run code on the Host.
-4. Reconnect through **Devices** or the Browser chooser. **Forget** removes
+3. Open the link on the companion and choose **Pair device**. You can also
+   paste the link under **Use pairing link**. Device names are optional.
+   This flow needs no account or authenticator.
+4. On the Host, choose **Approve device** only for the request you just made.
+   If you are unsure who opened the link, compare both fingerprints under
+   **Connection details** on the two screens or cancel the invitation. Approval
+   grants access to packages, conversations and settings. Leave package
+   management unchecked unless you trust this device to install and run code
+   on the Host.
+5. Reconnect through **Devices** or the Browser chooser. **Forget** removes
    a saved profile on one device. **Revoke** on the Host disconnects all
    sessions for that enrollment. **Turn off remote access** closes every
    session and preserves pairings.
@@ -121,6 +136,64 @@ the Supervisor, and verify the new address. Use **Replace keys or change
 relay** and pair each device again. A changed setting alone cannot move
 existing registration credentials. To keep using the original pairings,
 restore the original setting before replacing keys.
+
+## Sign in with Hub
+
+Use this option to make a Host available on other devices through your
+account. It requires compatible Host, companion and Hub versions and an
+authenticator app enrolled with Clerk. Local Desktop and guest pairing work
+without it.
+
+1. On the computer you want to share, open **Devices → Remote access**,
+   open access and choose **Link to Hub**. Finish sign-in and two-factor
+   verification with Clerk in your browser. Choose **Continue to Sunder** only
+   if you started the request on this computer. Review the name and approve
+   sharing on the local Desktop.
+2. On another device, choose **Sign in with Hub** in Remote Hosts or your
+   connected profile. From local Desktop, use **Devices → This device →
+   Sign in with Hub** and confirm the restart. Finish sign-in with Clerk.
+   Return to the original window. No code or account reference needs to be
+   copied between windows.
+3. Select a linked Host to connect. **Refresh linked Hosts** can add newly
+   linked Hosts or renew access. An existing guest pairing to the same Host
+   keeps its local name, key and permissions. Signing in while connected
+   leaves the current workspace open.
+
+**Manage in Hub** lets you unlink a Host or revoke a device across linked
+Hosts. It is available even if a first sign-in was interrupted. To tell two
+devices with the same name apart, open **Connection details** in Hub and
+compare the device fingerprint for a Host with **Profile → Connection details**
+on that device while connected to the same Host.
+
+Each synchronized session needs a live Clerk session and ongoing
+authenticator enrollment. The Host checks at connection and renews access
+within 60 seconds. An expired session, rejected check or unreachable Hub
+ends synchronized access. If a saved enrollment was revoked, forget it
+before signing in again. If sign-in was interrupted, review the devices in
+Hub before retrying.
+
+On the local Host, **Revoke** immediately blocks the selected enrollment.
+**Disconnect Hub** ends all synchronized sessions on this Host. Remove its
+listing in Hub before linking it again. Guest pairings remain independent.
+
+### What Hub can see and authorize
+
+Hub keeps account and session identifiers, Host and device names, routes,
+public key fingerprints and enrollment identifiers. A new client generates
+a separate private key for each Host. The Host checks that the key presented
+inside the encrypted connection matches the exact enrollment authorized by
+Hub. The relay and directory do not receive package data, conversations,
+settings or private keys through this protocol. Linking delegates authority
+to admit new devices to Hub. A compromised Hub could authorize a new device
+to read Host data, though it cannot decrypt previously captured sessions.
+
+The sign-in response returns automatically to the configured companion
+origin or a temporary Desktop loopback listener. The initiating window holds
+a single-use verifier. The response expires within five minutes and the
+window stops waiting after ten minutes. Browser clears the URL fragment
+before loading other resources, forwards the response to the waiting window
+and skips application startup. Only the intended Hub exchange accepts a
+cross-origin POST. It sends no cookies, Clerk session token or referrer.
 
 ## Compact navigation
 
@@ -169,10 +242,12 @@ Marketplace. **Stacks** lists contributors and lets you browse the catalog
 and inspect requirements. Browsing uses the Registry configured on the Host.
 The companion cannot choose a Registry origin or supply a download URL.
 
-Package management is off for existing pairings and by default for new ones.
-To change the grant, revoke the device and pair it again. This permission
-controls installation and package lifecycle changes. Paired devices can still
-use package views, including their supported settings.
+Package management is off by default. Hub sign-in cannot grant it. After
+the device connects, open **Devices → Remote access → Package permissions**
+on the local Host and review the device and key. Changing its permission
+closes that device’s sessions. Reconnect with the saved key. This permission
+controls installation and package lifecycle changes. Devices without it can
+still use package views, including their supported settings.
 
 With approval you can install a compatible release, follow a tag or pin
 a version, adopt a source, enable, disable, update or remove packages.

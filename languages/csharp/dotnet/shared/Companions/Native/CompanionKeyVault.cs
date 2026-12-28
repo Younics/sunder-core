@@ -26,10 +26,11 @@ internal static class CompanionKeyVault
 
     // Do not put Host IDs, routes, names or enrollment IDs in platform tool
     // arguments. Changing a route does not invalidate an enrolled identity.
-    internal static string Account(CompanionHost host, Guid? deviceId, string fingerprint, string? origin = null)
+    internal static string Account(CompanionHost host, Guid? deviceId, string fingerprint, string? origin = null, Guid? link = null)
     {
         host.Validate();
-        if (!CompanionHost.IsHex(fingerprint, 64) || deviceId == Guid.Empty
+        if (!CompanionHost.IsHex(fingerprint, 64) || deviceId == Guid.Empty || link == Guid.Empty
+            || link is not null && deviceId is null
             || (deviceId is null) != (host.Fingerprint == fingerprint)) throw Invalid();
         var purpose = deviceId is null ? "host" : "device";
         var binding = $"sunder/companion/v1/{purpose}/{host.Id:N}/{host.Fingerprint}/{deviceId:N}/{fingerprint}";
@@ -37,6 +38,7 @@ internal static class CompanionKeyVault
         // changed origin in a state file must not redirect a stored credential.
         origin = origin is null ? CompanionOrigin.Current : CompanionOrigin.Require(origin);
         if (origin != CompanionOrigin.Reserved) binding += "/" + origin;
+        if (link is not null) binding += $"/hub/{CompanionHub.Origin}/{link:N}";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(binding)));
     }
 
@@ -64,18 +66,9 @@ internal static class CompanionKeyVault
             throw Invalid();
         file.VerifyCurrent();
         var prior = file.Contents;
-        var envelope = vault.Store(account, seed);
+        var envelope = StoreVerified(vault, account, seed, token);
         try
         {
-            token.ThrowIfCancellationRequested();
-            // Check the entire entry, including an independent Host routing
-            // credential when present. A key-only readback would lose it.
-            var stored = vault.Load(account, envelope);
-            try
-            {
-                if (!CryptographicOperations.FixedTimeEquals(stored, seed)) throw Invalid();
-            }
-            finally { CryptographicOperations.ZeroMemory(stored); }
             var data = serialize(envelope);
             token.ThrowIfCancellationRequested();
             file.VerifyCurrent();
@@ -85,6 +78,27 @@ internal static class CompanionKeyVault
         catch
         {
             if (ReferenceEquals(file.Contents, prior)) vault.Delete(account);
+            throw;
+        }
+    }
+
+    // Check the entire entry, including an independent Host routing
+    // credential when present. A key-only readback would lose it.
+    internal static byte[] StoreVerified(ICompanionKeyVault vault, string account, byte[] seed, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var envelope = vault.Store(account, seed);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var stored = vault.Load(account, envelope);
+            try { if (!CryptographicOperations.FixedTimeEquals(stored, seed)) throw Invalid(); }
+            finally { CryptographicOperations.ZeroMemory(stored); }
+            return envelope;
+        }
+        catch
+        {
+            vault.Delete(account);
             throw;
         }
     }

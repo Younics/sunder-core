@@ -47,6 +47,25 @@ public sealed partial class BrowserApp : Application
     [JSImport("ready", "launch")]
     private static partial void Ready();
 
+    [JSImport("openHub", "launch")]
+    private static partial void OpenHub(string url);
+
+    [JSImport("waitForHub", "launch")]
+    private static partial Task<string> WaitForHub(string digest);
+
+    [JSImport("stopHub", "launch")]
+    private static partial void StopHub(string digest);
+
+    private static async Task<HubReturn> SignInAsync(HubChallenge challenge, CancellationToken token)
+    {
+        try
+        {
+            var value = await WaitForHub(challenge.Digest).WaitAsync(token);
+            return challenge.ReadReturn(value) ?? throw CompanionHub.Invalid();
+        }
+        finally { StopHub(challenge.Digest); }
+    }
+
     [JSExport]
     internal static Task Suspend() => _hosts?.SuspendAsync() ?? Task.CompletedTask;
 
@@ -64,7 +83,12 @@ public sealed partial class BrowserApp : Application
     {
         if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime) throw new InvalidOperationException();
         var profiles = new BrowserProfiles();
-        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles);
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles,
+            new CompanionAccount(profiles, new CompanionHub(BrowserProfiles.ExchangeAsync)))
+        {
+            LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
+            Authenticate = SignInAsync,
+        };
         _hosts = hosts;
         var shell = new BrowserShell { DataContext = hosts };
         _view = shell.FindControl<RemoteHostsView>("HostsView");

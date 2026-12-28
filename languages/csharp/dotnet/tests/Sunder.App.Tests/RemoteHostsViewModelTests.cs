@@ -13,8 +13,178 @@ namespace Sunder.App.Tests;
 [Collection(HeadlessAppCollection.Name)]
 public sealed partial class RemoteHostsViewModelTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task HubSignIn_CancellationDuringPreviewNeverSubmitsEnrollment(bool otherTab)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-account");
+            var profiles = new NativeCompanionProfiles(temp.RootPath);
+            var requests = 0;
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reply = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var hub = new CompanionHub((_, _, _) =>
+            {
+                requests++;
+                started.TrySetResult();
+                return reply.Task;
+            });
+            await using var model = new RemoteHostsViewModel(new CompanionConnections(profiles), account: new(profiles, hub));
+            await model.RefreshAsync();
+            model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
+            var sync = model.SignInAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(model.Busy);
+            if (otherTab) await model.ProfileRemovedAsync(Guid.NewGuid().ToString("D"));
+            else await model.BackAsync();
+            reply.SetResult("{\"hosts\":[]}"u8.ToArray());
+            await sync;
+            Assert.Equal(1, requests);
+            Assert.True(model.Choosing);
+            Assert.Empty(model.Profiles);
+            Assert.False(model.SigningIn);
+        });
+
     [Fact]
-    public Task PairingMasksAndClearsTheLinkThenChecksBothFingerprintsBeforeAdmission()
+    public Task InterruptedFirstEnrollmentOffersHubManagementWithoutReplayingTheRequest()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-account");
+            var profiles = new NativeCompanionProfiles(temp.RootPath);
+            var requests = 0;
+            var hub = new CompanionHub((_, _, _) => ++requests == 1
+                ? Task.FromResult("{\"hosts\":[]}"u8.ToArray()) : throw new IOException());
+            await using var model = new RemoteHostsViewModel(new CompanionConnections(profiles), account: new(profiles, hub));
+            var dialog = new RemoteHostsWindow { DataContext = model };
+            dialog.Show();
+            try
+            {
+                Uri? opened = null;
+                model.LaunchHub = url => { opened = url; return Task.FromResult(true); };
+                model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
+                await model.SignInAsync();
+                Assert.Contains("Check your devices", model.Notice);
+                Assert.False(model.HasSyncedHosts);
+                dialog.UpdateLayout();
+                var manage = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(),
+                    button => button.IsEffectivelyVisible && button.Content as string == "Manage in Hub");
+                Assert.Same(model.OpenHubCommand, manage.Command);
+                await model.OpenHubAsync();
+                Assert.Equal(HubChallenge.Management, opened);
+                Assert.Equal(2, requests);
+            }
+            finally { dialog.Close(); }
+        });
+
+    [Fact]
+    public Task HubSignInOpensTheBrowserWithoutAFormAndDiscardsLateReturns()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-account");
+            var profiles = new NativeCompanionProfiles(temp.RootPath);
+            var requests = 0;
+            var sessions = 0;
+            var hub = new CompanionHub((url, _, _) =>
+            {
+                Assert.Equal(CompanionHub.Origin + "/api/v1/remote/connect", url.AbsoluteUri);
+                requests++;
+                return Task.FromResult("{\"hosts\":[]}"u8.ToArray());
+            });
+            await using var model = new RemoteHostsViewModel(new CompanionConnections(profiles, (_, _) =>
+            {
+                sessions++;
+                throw new InvalidOperationException();
+            }), account: new(profiles, hub));
+            var dialog = new RemoteHostsWindow { DataContext = model };
+            dialog.Show();
+            try
+            {
+                await model.RefreshAsync();
+                HubChallenge? launched = null;
+                var returned = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
+                model.Authenticate = (challenge, _) => { launched = challenge; return returned.Task; };
+                var signIn = model.SignInAsync();
+                Assert.True(model.SigningIn);
+                Assert.True(model.CanCancel);
+                Assert.False(model.Choosing);
+                Assert.Equal(CompanionHub.Origin + "/remote?purpose=device&challenge=" + launched!.Digest, launched.Address.AbsoluteUri);
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(),
+                        t => t.IsEffectivelyVisible && t.Content as string == "Pair device");
+                }, "sign-in");
+                await model.SuspendAsync();
+                returned.SetResult(new(new('c', 64), null));
+                await signIn;
+                Assert.True(model.Choosing);
+                Assert.True(launched.Expired);
+                Assert.Equal(0, requests);
+                model.Authenticate = (_, _) => Task.FromResult(new HubReturn("123456", null));
+                await model.SignInAsync();
+                Assert.Equal(0, requests);
+                model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
+                await model.SignInAsync();
+                Assert.Equal(2, requests);
+                Assert.True(model.Choosing);
+                Assert.Contains("No Hosts linked", model.Notice);
+                Assert.False(model.SigningIn);
+                Assert.Equal(0, sessions);
+            }
+            finally { dialog.Close(); }
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ProfileSignInPreservesTheWorkspaceAndIgnoresReturnsAfterLeavingProfile(bool compact)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-connected");
+            var profiles = new NativeCompanionProfiles(temp.RootPath);
+            var requests = 0;
+            var hub = new CompanionHub((_, _, _) =>
+            {
+                requests++;
+                return Task.FromResult("{\"hosts\":[]}"u8.ToArray());
+            });
+            var store = new Directory();
+            var session = store.Next = new Session(store.First);
+            store.Saved.Add(store.First);
+            await using var model = new RemoteHostsViewModel(store, account: new(profiles, hub)) { Compact = compact };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            await model.NavigateAsync("profile");
+            var response = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
+            model.Authenticate = (_, _) => response.Task;
+            var signIn = model.SignInAsync();
+            Assert.True(model.SigningIn);
+            Assert.True(model.Connected);
+            Assert.True(model.ShowHome);
+            await model.NavigateAsync("settings");
+            Assert.False(model.SigningIn);
+            response.SetResult(new(new('d', 64), null));
+            await signIn;
+            Assert.Equal(0, requests);
+            Assert.True(model.OnSettings);
+            Assert.False(session.Disposed);
+            await model.NavigateAsync("profile");
+            model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('d', 64), null));
+            // A changed local directory must fail before any exchange.
+            store.Saved.Clear();
+            await model.SignInAsync();
+            Assert.Equal(0, requests);
+            Assert.True(model.OnProfile);
+            Assert.True(model.Connected);
+            Assert.False(model.SigningIn);
+            Assert.Empty(session.Updates);
+            Assert.Single(model.Views, v => v.Primary && v.Name == "Conversation");
+            Assert.False(session.Disposed);
+        });
+
+    [Fact]
+    public Task PairingUsesOnlyTheLinkAndKeepsFingerprintsAvailableInDetails()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -48,7 +218,14 @@ public sealed partial class RemoteHostsViewModelTests
                 Assert.False(model.Connected);
                 Assert.Equal(store.First.DeviceFingerprint, model.Selected!.DeviceKey.Replace(" ", ""));
                 Assert.Equal(store.First.Profile.Host.Fingerprint, model.Selected.HostKey.Replace(" ", ""));
-                await ManagementWindowAssert.CheckLayoutsAsync(dialog, state: "compare");
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    Assert.Equal("Waiting for approval", model.Title);
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<SelectableTextBlock>(), b => b.IsEffectivelyVisible);
+                    Assert.Single(dialog.GetVisualDescendants().OfType<Expander>(),
+                        e => e.IsEffectivelyVisible && !e.IsExpanded && e.Header as string == "Connection details");
+                }, "waiting");
                 var session = new Session(store.First);
                 store.Admission.SetResult(session);
                 await pairing;
@@ -113,12 +290,11 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(0, store.Enrollments);
 
             model.OfferInvitation(invitation.CreateLink());
-            model.DeviceName = "Phone";
-            model.HostName = store.First.Name;
             var session = new Session(store.First);
             store.Admission.SetResult(session);
             await model.PairAsync();
             Assert.Equal(1, store.Enrollments);
+            Assert.Equal(("Host " + store.First.Profile.Host.Id.ToString("N")[..6], "Desktop"), store.Names);
             Assert.False(model.HasInvitation);
             Assert.True(model.Connected);
             await model.ProfileRemovedAsync(Guid.NewGuid().ToString("D"));
@@ -327,6 +503,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal TaskCompletionSource<IRemoteSession> Admission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Session? Next;
         internal int Enrollments;
+        internal (string Host, string Device) Names;
         internal bool DenyStorage;
         internal Func<RememberedHost, CancellationToken, Task<bool>> Probe = (_, _) => Task.FromResult(true);
 
@@ -342,6 +519,7 @@ public sealed partial class RemoteHostsViewModelTests
             Action<RememberedHost> staged, CancellationToken token)
         {
             Enrollments++;
+            Names = (hostName, deviceName);
             Saved.Add(First);
             staged(First);
             return Admission.Task;

@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Sunder.App.Services;
 using Sunder.App.ViewModels;
 
 namespace Sunder.App.Views;
@@ -14,6 +15,7 @@ public partial class CompanionAccessWindow : Window
 
     internal CompanionAccessWindow(CompanionAccessViewModel access) : this()
     {
+        access.Authenticate = (challenge, token) => NativeHubSignIn.ReceiveAsync(challenge, uri => Launcher.LaunchUriAsync(uri), token);
         DataContext = access;
         Opened += async (_, _) =>
         {
@@ -28,6 +30,12 @@ public partial class CompanionAccessWindow : Window
     {
         if (DataContext is CompanionAccessViewModel access)
             await access.CopyAsync(text => (Clipboard ?? throw new InvalidOperationException()).SetTextAsync(text));
+    }
+
+    private async void Hub_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is CompanionAccessViewModel access)
+            await access.OpenHubAsync(uri => Launcher.LaunchUriAsync(uri));
     }
 
     private void Done_OnClick(object? sender, RoutedEventArgs e) => Close();

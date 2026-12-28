@@ -10,7 +10,7 @@ namespace Sunder.App.ViewModels;
 // Dispatcher-owned. Even two connections to the same enrollment and Runtime
 // have distinct lifetimes. No late response can take over a newer selection.
 internal sealed partial class RemoteHostsViewModel(ICompanionConnections companions, Func<ICompanionSurface>? createSurface = null,
-    ICompanionLayout? layout = null)
+    ICompanionLayout? layout = null, CompanionAccount? account = null)
     : ObservableObject, IAsyncDisposable
 {
     private sealed class Selection
@@ -38,6 +38,10 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         public string Name => Host.Name;
         public string HostKey => Fingerprint(Host.Profile.Host.Fingerprint);
         public string DeviceKey => Fingerprint(Host.DeviceFingerprint);
+        public string Access => Host.Profile.LinkId is null ? "Guest pairing" : "Linked through Hub";
+        public string ForgetHelp => Host.Profile.LinkId is null
+            ? "This removes the saved key from this device. Revoke this device on the Host to end its access. You’ll need a new invitation to connect again."
+            : "This removes the saved key here. Revoke this device in Hub to end access across linked Hosts. Signing in again can add this Host back.";
     }
 
     public sealed class ViewRow(string panel, RuntimeShellView view, bool primary)
@@ -52,10 +56,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty] private string _deviceName = "";
     [ObservableProperty] private string _link = "";
     [ObservableProperty] private string _notice = "";
-    [ObservableProperty] private IReadOnlyList<ProfileRow> _profiles = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasProfiles), nameof(HasSyncedHosts), nameof(HubAction), nameof(HubDescription))]
+    private IReadOnlyList<ProfileRow> _profiles = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel))] private ProfileRow? _selected;
     [ObservableProperty] private ProfileRow? _forgetting;
-    [ObservableProperty] private bool _busy;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCancel))] private bool _busy;
     [ObservableProperty] private bool _storageUnavailable;
     [ObservableProperty] private bool _editing;
     [ObservableProperty] private bool _pairing;
@@ -63,15 +68,17 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected), nameof(ShowHome), nameof(ShowStandard))] private bool _connected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoViews))] private IReadOnlyList<ViewRow> _views = [];
 
-    public bool Choosing => !Pairing && !Connecting && !Connected && Forgetting is null;
+    public bool Choosing => !SigningIn && !Pairing && !Connecting && !Connected && Forgetting is null;
     public bool Verifying => Connecting && Selected is not null;
     public bool Reviewing => Forgetting is not null;
-    public bool CanCancel => Pairing || Connecting || Reviewing;
+    public bool CanCancel => SigningIn || !Busy && (Pairing || Connecting || Reviewing);
+    public bool HasProfiles => Profiles.Count > 0;
+    public bool HasSyncedHosts => Profiles.Any(row => row.Host.Profile.LinkId is not null);
     public bool HasInvitation => _invitation is not null;
     public string InvitationKey => Fingerprint(_invitation?.Host.Fingerprint);
     public bool NoViews => Views.Count == 0;
-    public string Title => Connected ? Selected!.Name : Verifying ? "Compare fingerprints" : Connecting ? "Connecting…"
-        : Reviewing ? "Forget this Host?" : Pairing ? "Pair with a Host" : "Remote Hosts";
+    public string Title => Connected ? Selected!.Name : Verifying ? "Waiting for approval" : Connecting ? "Connecting…"
+        : Reviewing ? "Forget this Host?" : Pairing ? "Pair a device" : SigningIn ? "Sign in with Hub" : "Remote Hosts";
     public string ProfileLabel => StorageUnavailable ? "Saved Hosts unavailable"
         : Profiles.Count == 0 ? "No Hosts saved on this device" : "Saved on this device";
 
@@ -93,7 +100,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         if (Profiles.Any(p => p.Host.Profile.Host.Id == invitation.Host.Id))
         {
             invitation.Dispose();
-            Notice = "This Host is already saved. Compare the fingerprint before connecting.";
+            Notice = "This Host is already saved. Connect from the saved Hosts list.";
             return;
         }
         Add();
@@ -188,7 +195,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             await companions.ForgetAsync(row.Host, _lifetime.Token);
             _downloads = new();
             ForgetLayout(row.Host.Profile.DeviceId);
-            Notice = "Forgot this Host. To revoke access, remove this device on the Host.";
+            Notice = row.Host.Profile.LinkId is null ? "Forgot this Host. To revoke access, remove this device on the Host."
+                : "Forgot this Host. To revoke access across linked Hosts, remove this device in Hub.";
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
@@ -208,8 +216,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         if (_disposed || !Pairing || Busy) return;
         var name = HostName.Trim();
-        var device = DeviceName.Trim();
-        if (!CompanionHost.ValidName(name) || !CompanionHost.ValidName(device))
+        var device = string.IsNullOrWhiteSpace(DeviceName) ? ClientName : DeviceName.Trim();
+        if (name.Length > 0 && !CompanionHost.ValidName(name) || !CompanionHost.ValidName(device))
         {
             Notice = "Use 1–64 letters, numbers, spaces or simple punctuation for each name.";
             return;
@@ -224,6 +232,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         finally { Link = ""; }
         using (invitation)
         {
+            if (name.Length == 0) name = $"Host {invitation.Host.Id.ToString("N")[..6]}";
+            DeviceName = device;
             if (Profiles.Any(p => p.Host.Profile.Host.Id == invitation.Host.Id))
             {
                 Notice = "This Host is already saved. Connect to it or forget the previous pairing first.";
@@ -400,17 +410,28 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         RemoteRuntimeOfflineException => "Host authenticated. Start the Runtime on that computer, then reconnect.",
         CompanionRequestException { Code: CompanionMessage.Stale } => "The Runtime restarted. Reconnect to refresh the selection.",
         CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share views and installed packages.",
+        _ when Profiles.Any(row => row.Host.Profile.LinkId is not null && row.Host.Profile.DeviceId == _selection?.Enrollment)
+            => "Check remote access on the Host and your connection. If your Hub session expired, sign in with Hub again.",
         _ when Connected => "Connection lost. Check remote access on the Host, then reconnect.",
         _ when Verifying => "Approval was interrupted. If the Host approved this device, connect using its saved entry.",
         _ => "Unable to connect. Check the Host, your key store and the network. For a new pairing, use a fresh link.",
     };
 
     [RelayCommand]
-    internal Task BackAsync() => _disposed || Busy ? Task.CompletedTask : LeaveAsync("");
+    internal Task BackAsync()
+    {
+        if (_disposed) return Task.CompletedTask;
+        if (!Busy) return LeaveAsync("");
+        // Stop before enrolling if only the inventory was sent. Once submitted,
+        // the result may be uncertain; let the original operation reconcile it.
+        _signIn?.Cancel();
+        return Task.CompletedTask;
+    }
 
     internal Task SuspendAsync()
     {
         Link = "";
+        if (Busy) _signIn?.Cancel();
         if (_disposed || Busy || Choosing) return Task.CompletedTask;
         return LeaveAsync(Connected || Connecting ? "Connection closed. Reconnect to refresh the Host state." : "");
     }
@@ -419,15 +440,26 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         _downloads = new();
         if (Guid.TryParseExact(enrollment, "D", out var removed)) ForgetLayout(removed);
-        if (_disposed || Busy) return Task.CompletedTask;
+        if (_disposed) return Task.CompletedTask;
+        if (SigningIn && Busy) _signIn?.Cancel();
+        if (Busy) return Task.CompletedTask;
+        if (SigningIn)
+        {
+            if (!Connected) return LeaveAsync("Saved Hosts changed in another tab. Sign in again.");
+            CancelSignIn();
+            Notice = "Saved Hosts changed in another tab. Sign in again.";
+        }
         if (Choosing) return RefreshAsync();
         var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
-        return current?.ToString("D") == enrollment
-            ? LeaveAsync("Another tab forgot this Host. Pair again to reconnect.") : Task.CompletedTask;
+        if (current?.ToString("D") != enrollment) return Task.CompletedTask;
+        return LeaveAsync(Selected?.Host.Profile.LinkId is not null || Forgetting?.Host.Profile.LinkId is not null
+            ? "Another tab forgot this Host. Sign in with Hub to restore access."
+            : "Another tab forgot this Host. Pair again to reconnect.");
     }
 
     private async Task LeaveAsync(string message)
     {
+        ClearSignIn();
         var previous = _selection;
         if (PackagesMarket?.Applying == true)
             message = "A package change may have been applied. Check Installed when you reconnect.";
@@ -480,6 +512,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         OnPropertyChanged(nameof(Verifying));
         OnPropertyChanged(nameof(Reviewing));
         OnPropertyChanged(nameof(CanCancel));
+        OnPropertyChanged(nameof(SigningIn));
+        OnPropertyChanged(nameof(CanReopenHub));
+        OnPropertyChanged(nameof(HubPrompt));
     }
 
     public async ValueTask DisposeAsync()

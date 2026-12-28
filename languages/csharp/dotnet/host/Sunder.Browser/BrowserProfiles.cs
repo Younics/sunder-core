@@ -27,6 +27,25 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     [JSImport("stage", "profiles")]
     private static partial Task Stage(string metadata, byte[] seed, int limit);
 
+    [JSImport("stageSynced", "profiles")]
+    private static partial Task StageSynced(string expected, string additions, byte[] seeds, int limit);
+
+    [JSImport("connectHub", "profiles")]
+    private static partial Task<JSObject> ConnectHub(byte[] request);
+
+    internal static async Task<byte[]> ExchangeAsync(Uri url, byte[] bytes, CancellationToken token)
+    {
+        if (url.AbsoluteUri != CompanionHub.Origin + "/api/v1/remote/connect") throw CompanionHub.Invalid();
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var result = await ConnectHub(bytes);
+            token.ThrowIfCancellationRequested();
+            return result.GetPropertyAsByteArray("bytes") ?? throw CompanionHub.Invalid();
+        }
+        catch (JSException) { throw CompanionHub.Invalid(); }
+    }
+
     [JSImport("open", "profiles")]
     private static partial Task<JSObject> Unseal(string metadata);
 
@@ -56,9 +75,59 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     private static string Metadata(RememberedHost selected)
     {
         selected.Profile.Host.Validate();
-        if (selected.Profile.DeviceId == Guid.Empty || !CompanionHost.ValidName(selected.Name)
+        if (selected.Profile.DeviceId == Guid.Empty || selected.Profile.LinkId == Guid.Empty
+            || selected.DeviceFingerprint == selected.Profile.Host.Fingerprint || !CompanionHost.ValidName(selected.Name)
             || !CompanionHost.IsHex(selected.DeviceFingerprint, 64)) throw new InvalidDataException();
         return JsonSerializer.Serialize(selected, Json.RememberedHost);
+    }
+
+    public async Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token)
+    {
+        if (!(await ListAsync(token)).SequenceEqual(expected)) throw new InvalidDataException();
+        foreach (var host in expected.Where(h => h.Profile.LinkId.HasValue))
+        {
+            token.ThrowIfCancellationRequested();
+            var seed = await Open(Metadata(host));
+            try
+            {
+                if (new CompanionKey(seed).Fingerprint != host.DeviceFingerprint) throw new InvalidDataException();
+            }
+            finally { CryptographicOperations.ZeroMemory(seed); }
+        }
+        return RememberedHost.Capacity - expected.Length;
+    }
+
+    public async Task AddSyncedAsync(RememberedHost[] expected, IReadOnlyList<(RememberedHost Host, byte[] Seed)> additions,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (additions.Count == 0)
+        {
+            if (!(await ListAsync(token)).SequenceEqual(expected)) throw new InvalidDataException();
+            return;
+        }
+        if (expected.Length + additions.Count > RememberedHost.Capacity) throw new InvalidDataException();
+        var seeds = new byte[32 * additions.Count];
+        try
+        {
+            for (var i = 0; i < additions.Count; i++)
+            {
+                var (host, seed) = additions[i];
+                if (host.Profile.LinkId is null || new CompanionKey(seed).Fingerprint != host.DeviceFingerprint)
+                    throw new InvalidDataException();
+                seed.CopyTo(seeds, i * 32);
+            }
+            await StageSynced(JsonSerializer.Serialize(expected, Json.RememberedHostArray),
+                JsonSerializer.Serialize(additions.Select(a => Metadata(a.Host)).ToArray(), Json.StringArray),
+                seeds, RememberedHost.Capacity);
+            foreach (var (host, seed) in additions)
+            {
+                var stored = await Open(Metadata(host));
+                try { if (!CryptographicOperations.FixedTimeEquals(stored, seed)) throw new InvalidDataException(); }
+                finally { CryptographicOperations.ZeroMemory(stored); }
+            }
+        }
+        finally { CryptographicOperations.ZeroMemory(seeds); }
     }
 
     public async Task<RememberedHost[]> ListAsync(CancellationToken token)
@@ -140,4 +209,5 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(RememberedHost[]))]
+[JsonSerializable(typeof(string[]))]
 internal sealed partial class ProfileJson : JsonSerializerContext;

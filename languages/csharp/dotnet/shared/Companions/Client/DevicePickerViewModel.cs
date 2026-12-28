@@ -18,6 +18,7 @@ internal sealed partial class DevicePickerViewModel(
         public bool Selected => selected;
         public bool Local => Host is null;
         public string Key => RemoteHostsViewModel.Fingerprint(Host?.Profile.Host.Fingerprint);
+        public string DeviceKey => RemoteHostsViewModel.Fingerprint(Host?.DeviceFingerprint);
         [ObservableProperty] private bool _thisDevice = here;
         [ObservableProperty, NotifyPropertyChangedFor(nameof(Offline), nameof(Ready))] private string _availability = status;
         public bool Offline => Availability == "Offline";
@@ -155,6 +156,7 @@ internal sealed partial class DevicePickerViewModel(
                 await choose(this, action, current);
                 break;
             case "forget" when CanForget:
+            case "hub" when LocalDetails:
             case "link" when Adding || Scanning:
             case "disconnect" when Confirming:
             case "access" when RemoteAccess:

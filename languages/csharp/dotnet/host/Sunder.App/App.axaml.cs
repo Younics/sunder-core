@@ -135,8 +135,9 @@ public partial class App : Application
         new ThemeManager(this, state.Load()).Initialize();
         // The normal native menu routes to local package and settings windows.
         NativeMenu.SetMenu(this, new NativeMenu());
-        var hosts = new RemoteHostsViewModel(new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)),
-            () => new DesktopCompanionSurface(), new DesktopCompanionLayout());
+        var profiles = new NativeCompanionProfiles(AppLocalState.RootPath);
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles),
+            () => new DesktopCompanionSurface(), new DesktopCompanionLayout(), new CompanionAccount(profiles, new CompanionHub()));
         _remoteHosts = hosts;
         ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)

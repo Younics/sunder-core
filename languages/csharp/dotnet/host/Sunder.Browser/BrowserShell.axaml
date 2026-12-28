@@ -10,8 +10,8 @@
           <Image Source="/Assets/logo.png" Width="28" Height="28" />
           <TextBlock Classes="section-title" Text="Sunder" VerticalAlignment="Center" />
         </StackPanel>
-        <StackPanel Grid.Column="2" IsEnabled="{Binding !Busy}">
-          <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Content="Refresh" Command="{Binding RefreshCommand}" />
+        <StackPanel Grid.Column="2">
+          <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Content="Refresh" Command="{Binding RefreshCommand}" />
           <Button Classes="secondary-action" IsVisible="{Binding CanCancel}" Content="Cancel" Command="{Binding BackCommand}" />
         </StackPanel>
       </Grid>

@@ -12,10 +12,10 @@
       </controls:WindowTitleBar.LeadingContent>
     </controls:WindowTitleBar>
     <views:RemoteHostsView Grid.Row="1" x:Name="HostsView" />
-    <Border Grid.Row="2" Classes="window-footer" IsEnabled="{Binding !Busy}" IsVisible="{Binding !Connected}">
+    <Border Grid.Row="2" Classes="window-footer" IsVisible="{Binding !Connected}">
       <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="6">
-        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Click="Local_OnClick" Content="Use local Host…" />
-        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" Command="{Binding RefreshCommand}" Content="Refresh" />
+        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Click="Local_OnClick" Content="Use local Host…" />
+        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" Content="Refresh" />
         <Button Classes="secondary-action" IsVisible="{Binding CanCancel}" Command="{Binding BackCommand}" Content="Cancel" />
       </WrapPanel>
     </Border>

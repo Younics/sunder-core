@@ -7,7 +7,7 @@ using Sunder.Host.Contracts;
 namespace Sunder.Host.Supervisor;
 
 // Created only after local opt-in. The owner methods have no remote wire opcodes.
-internal sealed class CompanionAccess : IAsyncDisposable
+internal sealed partial class CompanionAccess : IAsyncDisposable
 {
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -30,11 +30,13 @@ internal sealed class CompanionAccess : IAsyncDisposable
     internal bool Closed { get { lock (_gate) return _closed; } }
 
     internal CompanionAccess(string hostRoot, Guid hostId, CompanionKey key, string route, TimeProvider? clock = null,
-        ReadOnlySpan<byte> registration = default)
+        ReadOnlySpan<byte> registration = default, ICompanionKeyVault? vault = null, CompanionHub? hub = null)
     {
         _clock = clock ?? TimeProvider.System;
         _key = key;
         _host = new(hostId, key.Fingerprint, route);
+        _vault = vault;
+        _hub = hub ?? new CompanionHub();
         Listener = new(_host, _stopping.Token, AcceptAsync);
         _store = new PairedDeviceStore(hostRoot, _host);
         try { _devices = _store.Load(); }
@@ -79,8 +81,10 @@ internal sealed class CompanionAccess : IAsyncDisposable
             // identity until the companion has echoed the enrollment ID.
             var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
             return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
-                _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt, d.ManagePackages)).ToArray(),
-                _invitation?.Expires, pending) { RelayReady = _relayReady };
+                _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt, d.ManagePackages)
+                    { Synced = d.Synced }).ToArray(),
+                _invitation?.Expires, pending)
+                { RelayReady = _relayReady, HubName = _store.Hub?.Name, HubAccount = _store.Hub?.Account };
         }
     }
 
@@ -125,7 +129,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
                 var window = CurrentWindow();
                 if (!window.Request.Task.IsCompletedSuccessfully || window.Pending != request) throw Denied();
                 var device = new PairedDevice(window.DeviceId, request.DeviceName, request.DeviceFingerprint, _clock.GetUtcNow(), managePackages);
-                Save([.. _devices, device]);
+                Save([.. _devices, device], _store.Hub);
                 window.Approved.SetResult(device.Id);
                 EndInvitation();
                 return device;
@@ -138,7 +142,16 @@ internal sealed class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal async Task<bool> RevokeAsync(Guid deviceId)
+    internal Task<bool> RevokeAsync(Guid deviceId)
+        => ChangeDeviceAsync(deviceId, null);
+
+    internal Task<bool> SetPackageManagementAsync(Guid deviceId, bool enabled)
+        => ChangeDeviceAsync(deviceId, enabled);
+
+    // Sessions capture an immutable grant at admission. Retire every session
+    // for this enrollment under the same lock as the durable decision. A
+    // reconnect must authenticate again before it can use the new grant.
+    private async Task<bool> ChangeDeviceAsync(Guid deviceId, bool? managePackages)
     {
         CompanionSession[] retired;
         try
@@ -146,8 +159,18 @@ internal sealed class CompanionAccess : IAsyncDisposable
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
-                if (!_devices.Any(d => d.Id == deviceId)) return false;
-                Save(_devices.Where(d => d.Id != deviceId).ToArray());
+                if (_devices.SingleOrDefault(d => d.Id == deviceId) is not { } device) return false;
+                var hub = _store.Hub;
+                if (managePackages is { } enabled)
+                {
+                    if (device.ManagePackages == enabled) return false;
+                    Save(_devices.Select(d => d.Id == deviceId ? d with { ManagePackages = enabled } : d).ToArray(), hub);
+                }
+                else
+                {
+                    if (device.Synced && hub is not null) hub = hub with { Revoked = [.. hub.Revoked, deviceId] };
+                    Save(_devices.Where(d => d.Id != deviceId).ToArray(), hub);
+                }
                 retired = _sessions.Where(s => s.Device.Id == deviceId).ToArray();
                 foreach (var session in retired) _sessions.Remove(session);
             }
@@ -161,9 +184,9 @@ internal sealed class CompanionAccess : IAsyncDisposable
         return true;
     }
 
-    private void Save(PairedDevice[] next)
+    private void Save(PairedDevice[] next, HubRegistration? hub)
     {
-        try { _store.Save(next); }
+        try { _store.Save(next, hub); }
         catch
         {
             // A failure after replacement leaves an uncertain durable outcome.
@@ -199,10 +222,17 @@ internal sealed class CompanionAccess : IAsyncDisposable
             await channel.WriteAsync(host, deadline.Token).ConfigureAwait(false);
             var request = await channel.ReadAsync(deadline.Token, CompanionPairing.MaxRequestBytes).ConfigureAwait(false);
             Guid id;
+            HubLease? lease = null;
             try
             {
                 if (request is [CompanionPairing.Resume, ..] && request.Length == 17)
                     id = new Guid(request.AsSpan(1), bigEndian: true);
+                else if (request is [CompanionPairing.Synced, ..] && request.Length == 33)
+                {
+                    id = new Guid(request.AsSpan(1, 16), bigEndian: true);
+                    var link = new Guid(request.AsSpan(17), bigEndian: true);
+                    lease = await VerifyHubAsync(link, id, channel.PeerFingerprint, deadline.Token).ConfigureAwait(false);
+                }
                 else if (request is [CompanionPairing.Enroll, ..] && request.Length > 33)
                 {
                     var window = Claim(channel.PeerFingerprint, request);
@@ -236,11 +266,15 @@ internal sealed class CompanionAccess : IAsyncDisposable
             lock (_gate)
             {
                 deadline.Token.ThrowIfCancellationRequested();
+                if (_closed || _sessions.Count >= CompanionRelayProtocol.MaxSessions) throw Denied();
                 var device = _devices.SingleOrDefault(d => d.Id == id && d.Fingerprint == channel.PeerFingerprint);
-                if (_closed || device is null || _sessions.Count >= CompanionRelayProtocol.MaxSessions) throw Denied();
+                if (lease is not null) device = AdmitHub(lease, id, channel.PeerFingerprint, device);
+                if (device is null || device.Synced != (lease is not null)) throw Denied();
                 session = new CompanionSession(this, device, channel);
                 _sessions.Add(session);
+                if (lease is not null) _leases.Add(session, lease);
             }
+            if (lease is not null) _ = RenewHubAsync(session, lease);
             await session.WriteAsync(id.ToByteArray(bigEndian: true), deadline.Token).ConfigureAwait(false);
             session.EnsureActive();
             return session;
@@ -249,6 +283,9 @@ internal sealed class CompanionAccess : IAsyncDisposable
         {
             if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
             else socket.Dispose();
+            // A failed write during first admission closes this activation. Do
+            // not join the tunnel here: the current handler belongs to it.
+            if (Closed) _ = DisposeAsync().AsTask();
             throw;
         }
         finally { lock (_gate) _connecting--; }
@@ -323,13 +360,18 @@ internal sealed class CompanionAccess : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_closed || !_sessions.Contains(session)) throw Denied();
+            if (_closed || !_sessions.Contains(session) || session.Lifetime.IsCancellationRequested
+                || session.Device.Synced && (!_leases.TryGetValue(session, out var lease) || !Current(lease))) throw Denied();
         }
     }
 
     internal void Detach(CompanionSession session)
     {
-        lock (_gate) _sessions.Remove(session);
+        lock (_gate)
+        {
+            _sessions.Remove(session);
+            _leases.Remove(session);
+        }
     }
 
     private static Task RetireAsync(CompanionSession[] sessions)
@@ -344,6 +386,7 @@ internal sealed class CompanionAccess : IAsyncDisposable
             EndInvitation();
             retired = [.. _sessions];
             _sessions.Clear();
+            ClearHubCredential();
             _store.Dispose();
         }
         try
@@ -361,6 +404,7 @@ internal sealed class CompanionSession(CompanionAccess owner, PairedDevice devic
     private readonly CancellationTokenSource _lifetime = new();
     internal PairedDevice Device => device;
     internal CancellationToken Lifetime => _lifetime.Token;
+    internal void LimitLifetime(TimeSpan remaining) => _lifetime.CancelAfter(remaining);
     internal void EnsureActive() => owner.EnsureActive(this);
 
     internal async Task<byte[]> ReadAsync(CancellationToken token)

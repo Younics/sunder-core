@@ -11,14 +11,20 @@ public static class HostCompanionActions
     public const string Cancel = "cancel";
     public const string Approve = "approve";
     public const string Revoke = "revoke";
+    public const string SetPackageManagement = "set-package-management";
     public const string PrepareRecovery = "prepare-recovery";
     public const string Recover = "recover";
+    public const string LinkHub = "link-hub";
+    public const string UnlinkHub = "unlink-hub";
 }
 
 public sealed record HostCompanionIdentity(string Fingerprint, string Route);
 
 public sealed record HostCompanionDevice(Guid DeviceId, string Name, string Fingerprint, DateTimeOffset PairedAt,
-    bool ManagePackages = false);
+    bool ManagePackages = false)
+{
+    public bool Synced { get; init; }
+}
 
 public sealed record HostCompanionClaim(
     Guid RequestId, Guid HostId, string HostFingerprint, string DeviceName, string DeviceFingerprint);
@@ -35,6 +41,8 @@ public sealed record HostCompanionStatus(
     private IReadOnlyList<HostCompanionDevice> _devices = Array.AsReadOnly(Devices.ToArray());
     public bool RelayReady { get; init; }
     public string? RelayOrigin { get; init; }
+    public string? HubName { get; init; }
+    public string? HubAccount { get; init; }
 
     public IReadOnlyList<HostCompanionDevice> Devices
     {
@@ -48,10 +56,18 @@ public sealed record HostCompanionRecovery(Guid ChallengeId, DateTimeOffset Expi
     public override string ToString() => $"Companion recovery expires at {ExpiresAt:O}";
 }
 
+public sealed record HostCompanionLink(string Name, string Origin, string Approval, string Verifier, string Account)
+{
+    public override string ToString() => "Host link approval";
+}
+
 public sealed record HostCompanionCommand(
     Guid HostId, Guid ExpectedOwnerRevision, string Action, HostCompanionClaim? Approval = null,
     Guid? DeviceId = null, Guid? RecoveryChallengeId = null, bool ManagePackages = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HostCompanionLink? HubLink { get; init; }
+
     public override string ToString() => $"Host companion command (revision {ExpectedOwnerRevision})";
 }
 

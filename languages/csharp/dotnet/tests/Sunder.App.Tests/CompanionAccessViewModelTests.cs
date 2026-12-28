@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Sunder.App.Services;
@@ -18,7 +19,129 @@ namespace Sunder.App.Tests;
 public sealed class CompanionAccessViewModelTests
 {
     [Fact]
-    public Task Pairing_RequiresAComparisonForTheCurrentClaimAndRevokesTheChosenDevice()
+    public Task LinkAndUnlinkRequireLocalConfirmationAndDiscardStaleApprovals()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host();
+            await using var model = host.Connect();
+            var dialog = new CompanionAccessWindow { DataContext = model };
+            dialog.Show();
+            try
+            {
+                await model.RefreshAsync();
+                model.Confirmed = true;
+                await model.ApplyAsync(Open);
+                Assert.True(model.CanLink);
+                Uri? launched = null;
+                var response = new HubReturn(new('c', 64), "1234abcd5678");
+                model.Authenticate = (challenge, _) => { launched = challenge.Address; return Task.FromResult(response); };
+                await model.ReviewHubAsync();
+                Assert.False(model.CanInvite);
+                Assert.False(model.Confirmed);
+                Assert.True(model.LinkReady);
+                Assert.NotEmpty(model.HubName);
+                model.Confirmed = true;
+                host.Clock.Now += HubChallenge.Lifetime;
+                await model.TickAsync();
+                Assert.False(model.Linking);
+                Assert.Empty(model.LinkAccount);
+                var stale = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var original = model.Authenticate;
+                model.Authenticate = (_, _) => stale.Task;
+                var pending = model.ReviewHubAsync();
+                Assert.False(model.LinkReady);
+                model.Confirmed = true;
+                await model.ApplyAsync(LinkHub);
+                Assert.Single(host.Commands);
+                host.Status = host.Status with { OwnerRevision = Guid.NewGuid() };
+                await model.RefreshAsync();
+                stale.SetResult(response);
+                await pending;
+                Assert.Empty(model.LinkAccount);
+                Assert.False(model.Linking);
+                model.Authenticate = original;
+                await model.ReviewHubAsync();
+                Assert.NotNull(launched);
+                Assert.StartsWith(CompanionHub.Origin + "/remote?purpose=host&challenge=", launched.AbsoluteUri);
+                model.HubName = "Studio";
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    var name = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
+                    Assert.Equal("Studio", name.Text);
+                }, "hub");
+                await model.ApplyAsync(LinkHub);
+                Assert.Single(host.Commands);
+                model.Confirmed = true;
+                await model.ApplyAsync(LinkHub);
+                Assert.True(model.Linked);
+                Assert.False(model.LinkReady);
+                Assert.Empty(model.LinkAccount);
+                Assert.Contains("1234abcd5678", model.HubSummary);
+                var link = host.Commands.Last().HubLink!;
+                Assert.Equal(response.Approval, link.Approval);
+                Assert.Equal(response.Account, link.Account);
+                Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Convert.FromHexString(link.Verifier))), launched.Query.Split('=').Last());
+                Assert.DoesNotContain(link.Approval, model.Notice);
+                Assert.DoesNotContain(link.Verifier, model.Notice);
+                await model.ReviewHubAsync();
+                await model.ApplyAsync(UnlinkHub);
+                Assert.Equal(2, host.Commands.Count);
+                Assert.True(model.Unlinking);
+                model.Confirmed = true;
+                await model.ApplyAsync(UnlinkHub);
+                Assert.True(model.CanLink);
+                Assert.Equal(UnlinkHub, host.Commands.Last().Action);
+            }
+            finally { dialog.Close(); }
+        });
+
+    [Fact]
+    public Task PackagePermissionReviewRequiresTheCurrentSyncedDeviceAndSeparateConsent()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host();
+            await using var model = host.Connect();
+            var dialog = new CompanionAccessWindow { DataContext = model };
+            dialog.Show();
+            try
+            {
+                await model.RefreshAsync();
+                model.Confirmed = true;
+                await model.ApplyAsync(Open);
+                var device = new HostCompanionDevice(Guid.NewGuid(), "Browser", new('d', 64), host.Clock.Now) { Synced = true };
+                host.Status = host.Status with { HubName = "Studio", HubAccount = "1234abcd5678", Devices = [device] };
+                await model.TickAsync();
+                await model.ApplyAsync(SetPackageManagement);
+                var saved = Assert.Single(model.Devices);
+                model.ReviewAccess(saved);
+                Assert.False(model.ShowDevices);
+                Assert.False(model.CanInvite);
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    Assert.Equal("Allow", model.EditingAccess?.PermissionAction);
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(),
+                        b => b.IsEffectivelyVisible && Equals(b.Content, "Pair a device"));
+                }, "permissions");
+                host.Status = host.Status with { OwnerRevision = Guid.NewGuid() };
+                await model.TickAsync();
+                Assert.Null(model.EditingAccess);
+                await model.ApplyAsync(SetPackageManagement);
+                Assert.Single(host.Commands);
+                model.ReviewAccess(saved);
+                await model.ApplyAsync(SetPackageManagement);
+                Assert.True(Assert.Single(model.Devices).Device.ManagePackages);
+                Assert.Equal(device.DeviceId, host.Commands.Last().DeviceId);
+                model.ReviewAccess(Assert.Single(model.Devices));
+                Assert.Equal("Turn off", model.EditingAccess?.PermissionAction);
+                await model.ApplyAsync(SetPackageManagement);
+                Assert.Equal(device, Assert.Single(model.Devices).Device);
+                Assert.Equal(3, host.Commands.Count);
+            }
+            finally { dialog.Close(); }
+        });
+
+    [Fact]
+    public Task Pairing_ApprovesOnlyTheDisplayedRequestAndRevokesTheChosenDevice()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var host = new Host();
@@ -68,28 +191,28 @@ public sealed class CompanionAccessViewModelTests
                 Assert.Empty(model.Notice);
                 await model.CopyAsync(_ => throw new InvalidOperationException());
                 Assert.True(model.HasClaim);
-                model.Confirmed = true;
+                var replaced = model.PendingClaim;
                 model.ManagePackages = true;
                 host.Claim();
                 await model.TickAsync();
-                Assert.False(model.Confirmed);
                 Assert.False(model.ManagePackages);
+                Assert.NotNull(replaced);
+                await model.ApproveDeviceAsync(replaced);
                 await model.ApplyAsync(Approve);
                 Assert.Equal(2, host.Commands.Count);
                 var request = host.Status.Pending;
                 await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
                 {
-                    Assert.False(Button("Approve device").IsEffectivelyEnabled);
+                    Assert.True(Button("Approve device").IsEffectivelyEnabled);
+                    Assert.Equal(request, Button("Approve device").CommandParameter);
+                    Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<SelectableTextBlock>(), b => b.IsEffectivelyVisible);
                     Assert.Equal(request!.DeviceFingerprint, model.DeviceKey.Replace(" ", ""));
                     Assert.Equal(request.HostFingerprint, model.HostKey.Replace(" ", ""));
                 }, "verify");
-                var checks = dialog.GetVisualDescendants().OfType<CheckBox>().Where(c => c.IsEffectivelyVisible).ToArray();
-                var check = checks.Single(c => c.Content is string);
-                checks.Single(c => c != check).IsChecked = true;
+                var permission = Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(), c => c.IsEffectivelyVisible);
+                permission.IsChecked = true;
                 Assert.True(model.ManagePackages);
-                check.IsChecked = true;
-                Assert.True(model.Confirmed);
-                await model.ApplyAsync(Approve);
+                await model.ApproveDeviceAsync(request);
                 Assert.Equal(request, host.Commands.Last().Approval);
                 var paired = Assert.Single(model.Devices);
                 Assert.True(paired.Device.ManagePackages);
@@ -262,7 +385,7 @@ public sealed class CompanionAccessViewModelTests
         private static readonly HostCompanionIdentity Identity = new(new string('a', 64), new string('b', 32));
         private readonly HostHandshakeResponse _host = new(HostProtocol.Identity, 1, 1, 1,
             Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.NewGuid(),
-            [HostProtocolFeatures.CompanionManagementV1], new("Supervisor", "1", "1"));
+            [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.CompanionSyncV1], new("Supervisor", "1", "1"));
         internal readonly Clock Clock = new();
         internal readonly List<HostCompanionCommand> Commands = [];
         internal readonly RuntimeConnectionState State = new(new Uri("http://127.0.0.1:5275/"),
@@ -303,6 +426,9 @@ public sealed class CompanionAccessViewModelTests
                 case Open or Provision:
                     Status = Status with { Identity = Identity, RelayReady = command.Action == Open };
                     break;
+                case LinkHub or UnlinkHub:
+                    Status = Status with { HubName = command.HubLink?.Name, HubAccount = command.HubLink?.Account };
+                    break;
                 case Invite:
                     Status = Status with { InvitationExpiresAt = Clock.Now.AddMinutes(2) };
                     link = Link;
@@ -317,6 +443,10 @@ public sealed class CompanionAccessViewModelTests
                     break;
                 case Revoke:
                     Status = Status with { Devices = [] };
+                    break;
+                case SetPackageManagement:
+                    Status = Status with { Devices = Status.Devices.Select(d => d.DeviceId == command.DeviceId
+                        ? d with { ManagePackages = command.ManagePackages } : d).ToArray() };
                     break;
                 case PrepareRecovery:
                     ChallengeId = Guid.NewGuid();

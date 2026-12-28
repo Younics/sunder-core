@@ -13,6 +13,10 @@ internal sealed record RememberedHost(string Name, CompanionProfile Profile, str
 internal interface ICompanionProfiles
 {
     Task<RememberedHost[]> ListAsync(CancellationToken token);
+    // The native store can also contain profiles for a different relay.
+    Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token);
+    Task AddSyncedAsync(RememberedHost[] expected, IReadOnlyList<(RememberedHost Host, byte[] Seed)> additions,
+        CancellationToken token);
     Task ForgetAsync(RememberedHost host, CancellationToken token);
     Task<(CompanionProfile Profile, CompanionChannel Channel)> PairAsync(WebSocket socket,
         CompanionInvitation invitation, string hostName, string deviceName, Action<RememberedHost>? staged, CancellationToken token);

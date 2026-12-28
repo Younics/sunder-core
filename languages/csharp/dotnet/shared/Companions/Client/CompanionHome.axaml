@@ -135,6 +135,25 @@
         </Border>
       </StackPanel>
       <StackPanel IsVisible="{Binding OnProfile}" Spacing="12">
+        <Border Classes="rows" IsVisible="{Binding HubAvailable}" Padding="14">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Sunder Hub" FontWeight="SemiBold" />
+            <StackPanel IsVisible="{Binding !SigningIn}" Spacing="8">
+              <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding HubDescription}" />
+              <WrapPanel ItemSpacing="10" LineSpacing="6">
+                <Button Classes="secondary-action" Command="{Binding SignInCommand}" Content="{Binding HubAction}" />
+                <Button Classes="secondary-action" Command="{Binding OpenHubCommand}" Content="Manage in Hub" />
+              </WrapPanel>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding SigningIn}" Spacing="8">
+              <TextBlock Text="{Binding HubPrompt}" TextWrapping="Wrap" />
+              <WrapPanel ItemSpacing="10" LineSpacing="6">
+                <Button Classes="secondary-action" IsVisible="{Binding CanReopenHub}" Command="{Binding OpenHubCommand}" Content="Reopen Hub" />
+                <Button Classes="secondary-action" Command="{Binding CancelSignInCommand}" Content="Cancel" />
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <Grid ColumnDefinitions="64,*" ColumnSpacing="14">
           <Border CornerRadius="32" ClipToBounds="True" Width="64" Height="64" Background="{DynamicResource Sunder.Brush.Focus}">
             <Grid>
@@ -153,10 +172,15 @@
         <TextBox Text="{Binding NameDraft, Mode=TwoWay}" MaxLength="64" AutomationProperties.Name="Display name" PlaceholderText="Your name" />
         <TextBlock Text="Your name and photo stay on this device and appear in the menu for this Host." TextWrapping="Wrap" Classes="secondary" />
         <Button Classes="primary-action" Command="{Binding SaveProfileCommand}" Content="Save profile" />
-        <TextBlock Text="Host fingerprint" Classes="section-label" />
-        <SelectableTextBlock Classes="code-value" Text="{Binding Selected.HostKey}" />
-        <TextBlock Text="Device fingerprint" Classes="section-label" />
-        <SelectableTextBlock Classes="code-value" Text="{Binding Selected.DeviceKey}" />
+        <Expander Header="Connection details">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding Selected.Access}" />
+            <TextBlock Text="Host fingerprint" Classes="section-label" />
+            <SelectableTextBlock Classes="code-value" Text="{Binding Selected.HostKey}" />
+            <TextBlock Text="Device fingerprint" Classes="section-label" />
+            <SelectableTextBlock Classes="code-value" Text="{Binding Selected.DeviceKey}" />
+          </StackPanel>
+        </Expander>
       </StackPanel>
     </StackPanel>
   </ScrollViewer>

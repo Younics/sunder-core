@@ -7,9 +7,38 @@ export async function start(origin, takeInvitation) {
     const runtime = await dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin).create();
     runtime.setModuleImports("profiles", profiles);
     runtime.setModuleImports("surface", surface);
+    let pending;
     runtime.setModuleImports("launch", {
         takeInvitation,
         origin: () => origin,
+        openHub(url) {
+            if (!/^https:\/\/hub\.sunderapp\.io\/remote(?:\?purpose=device&challenge=[a-f0-9]{64})?$/.test(url))
+                throw new Error("Invalid Hub address.");
+            window.open(url, "_blank", "noopener,noreferrer");
+        },
+        waitForHub(digest) {
+            if (pending || !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid sign-in.");
+            const channel = new BroadcastChannel("sunder-hub:" + digest);
+            const prefix = "#hub-v1." + digest + ".";
+            return new Promise(resolve => {
+                pending = { digest, channel, resolve };
+                channel.onmessage = event => {
+                    if (pending?.channel !== channel || event.origin !== origin || typeof event.data !== "string" ||
+                        !event.data.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(event.data.slice(prefix.length))) return;
+                    channel.postMessage("received");
+                    channel.close();
+                    pending = undefined;
+                    resolve(event.data);
+                };
+                window.open("https://hub.sunderapp.io/remote?purpose=device&challenge=" + digest, "_blank", "noopener,noreferrer");
+            });
+        },
+        stopHub(digest) {
+            if (pending?.digest !== digest) return;
+            pending.channel.close();
+            pending.resolve("");
+            pending = undefined;
+        },
         ready() {
             document.getElementById("status").remove();
             // Keep the edge outside the Avalonia input root. Its parent takes

@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Sunder.Host.Supervisor.Tests;
 
-public sealed class CompanionIdentityTests : IDisposable
+public sealed partial class CompanionIdentityTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("sunder-identity-").FullName;
     private readonly Guid _id = Guid.NewGuid();

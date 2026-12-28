@@ -140,9 +140,7 @@
                      IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
         <StackPanel Spacing="16" IsVisible="{Binding Choosing}">
-          <TextBlock Classes="detail-intro" Text="Choose a Host or pair with another computer. Each connection uses this device’s own key." />
-          <Button Classes="primary-action" Command="{Binding AddCommand}" Content="Pair a Host" IsEnabled="{Binding !StorageUnavailable}" />
-          <StackPanel Spacing="8">
+          <StackPanel Spacing="8" IsVisible="{Binding HasProfiles}">
             <TextBlock Classes="section-label" Text="{Binding ProfileLabel}" TextWrapping="Wrap" />
             <ItemsControl ItemsSource="{Binding Profiles}">
               <ItemsControl.ItemTemplate>
@@ -150,7 +148,7 @@
                   <Border Classes="detail-row" Margin="0,0,0,8">
                     <StackPanel Spacing="8">
                       <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
-                      <SelectableTextBlock Classes="code-value" Text="{Binding HostKey}" />
+                      <TextBlock Classes="caption" Text="{Binding Access}" />
                       <WrapPanel ItemSpacing="8" LineSpacing="6">
                         <Button Classes="secondary-action compact-action" Content="Connect"
                                 Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).ConnectCommand}"
@@ -165,49 +163,65 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
+          <Border Classes="detail-row">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="section-title" Text="Pair a device" />
+              <TextBlock Classes="detail-intro" Text="Scan the QR code with your camera or use a pairing link from the other computer." />
+              <Button Classes="primary-action" Command="{Binding AddCommand}" Content="Use pairing link" IsEnabled="{Binding !StorageUnavailable}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="detail-row" IsVisible="{Binding HubAvailable}">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="section-title" Text="Sunder Hub" />
+              <TextBlock Classes="detail-intro" Text="{Binding HubDescription}" />
+              <WrapPanel ItemSpacing="8" LineSpacing="6">
+                <Button Classes="secondary-action" Command="{Binding SignInCommand}" Content="{Binding HubAction}" IsEnabled="{Binding !StorageUnavailable}" />
+                <Button Classes="secondary-action" Command="{Binding OpenHubCommand}" Content="Manage in Hub" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Spacing="12" IsVisible="{Binding SigningIn}">
+          <TextBlock Classes="detail-intro" IsVisible="{Binding !Busy}" Text="{Binding HubPrompt}" />
+          <TextBlock Classes="detail-intro" IsVisible="{Binding Busy}" Text="Loading your Hosts…" />
+          <Button Classes="secondary-action" IsVisible="{Binding CanReopenHub}" Content="Reopen Hub" Command="{Binding OpenHubCommand}" />
         </StackPanel>
         <StackPanel Spacing="12" IsVisible="{Binding Pairing}">
-          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="On the other computer, open Devices → Remote access → Pair a device. Copy the private link and paste it here." />
-          <StackPanel Spacing="4" IsVisible="{Binding HasInvitation}">
-            <TextBlock Classes="detail-intro" Text="Check the Host fingerprint on the other computer before requesting pairing." />
-            <SelectableTextBlock Classes="code-value" Text="{Binding InvitationKey}" />
-          </StackPanel>
+          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="On the other computer, open Devices → Remote access → Pair a device and copy the link." />
+          <TextBlock Classes="detail-intro" IsVisible="{Binding HasInvitation}" Text="Only pair with a computer you trust. You’ll approve this device on that computer." />
           <StackPanel Spacing="4" IsVisible="{Binding !HasInvitation}">
             <TextBlock Classes="section-label" Text="Pairing link" />
             <TextBox Text="{Binding Link, Mode=TwoWay}" PasswordChar="●" IsUndoEnabled="False" MaxLength="320"
                      AutomationProperties.Name="Pairing link" PlaceholderText="Paste the pairing link" />
           </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Classes="section-label" Text="Host name on this device" />
-            <TextBox Text="{Binding HostName, Mode=TwoWay}" MaxLength="64" PlaceholderText="Office"
-                     AutomationProperties.Name="Host name" />
-          </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Classes="section-label" Text="Device name shown on the Host" TextWrapping="Wrap" />
-            <TextBox Text="{Binding DeviceName, Mode=TwoWay}" MaxLength="64" PlaceholderText="My laptop"
-                     AutomationProperties.Name="Device name" />
-          </StackPanel>
-          <Button Classes="primary-action" Content="Request pairing" Command="{Binding PairCommand}" />
+          <Button Classes="primary-action" Content="Pair device" Command="{Binding PairCommand}" />
+          <Expander Header="Device names (optional)">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="section-label" Text="Host name on this device" />
+              <TextBox Text="{Binding HostName, Mode=TwoWay}" MaxLength="64" PlaceholderText="Office" AutomationProperties.Name="Host name" />
+              <TextBlock Classes="section-label" Text="Device name shown on the Host" TextWrapping="Wrap" />
+              <TextBox Text="{Binding DeviceName, Mode=TwoWay}" MaxLength="64" PlaceholderText="My laptop" AutomationProperties.Name="Device name" />
+            </StackPanel>
+          </Expander>
         </StackPanel>
         <StackPanel Spacing="10" IsVisible="{Binding Verifying}">
-          <TextBlock Text="Approve on the other computer only if both fingerprints match." TextWrapping="Wrap" />
-          <Border Classes="detail-row">
+          <TextBlock Classes="detail-intro" Text="On the other computer, choose Approve device in Remote access." />
+          <TextBlock Classes="section-title" Text="{Binding DeviceName}" TextWrapping="Wrap" />
+          <Expander Header="Connection details">
             <StackPanel Spacing="8">
               <TextBlock Classes="section-title" Text="{Binding Selected.Name}" TextWrapping="Wrap" />
               <TextBlock Classes="section-label" Text="Host fingerprint" />
               <SelectableTextBlock Classes="code-value" Text="{Binding Selected.HostKey}" />
-              <TextBlock Classes="section-title" Text="{Binding DeviceName}" TextWrapping="Wrap" />
               <TextBlock Classes="section-label" Text="Device fingerprint" />
               <SelectableTextBlock Classes="code-value" Text="{Binding Selected.DeviceKey}" />
             </StackPanel>
-          </Border>
-          <TextBlock Classes="caption" Text="Waiting for approval. If the connection drops after approval, reconnect from the saved Hosts list." TextWrapping="Wrap" />
+          </Expander>
         </StackPanel>
         <Border Classes="review-warning" IsVisible="{Binding Reviewing}">
           <StackPanel Spacing="10">
             <TextBlock Classes="section-title" Text="{Binding Forgetting.Name}" TextWrapping="Wrap" />
             <SelectableTextBlock Classes="code-value" Text="{Binding Forgetting.HostKey}" />
-            <TextBlock Text="This removes the saved key from this device. Revoke this device on the Host to end its access. You’ll need a new invitation to connect again." TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Forgetting.ForgetHelp}" TextWrapping="Wrap" />
             <Button Classes="secondary-action danger-action" Content="Forget Host" Command="{Binding ForgetCommand}" />
           </StackPanel>
         </Border>

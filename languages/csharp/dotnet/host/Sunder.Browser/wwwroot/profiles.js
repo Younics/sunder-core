@@ -84,21 +84,79 @@ function parameters(metadata, iv) {
     return { name: "AES-GCM", iv, additionalData, tagLength: 128 };
 }
 
+async function protect(metadata, seed) {
+    if (!(seed instanceof Uint8Array) || seed.length !== 32) throw invalid();
+    const row = identity(metadata);
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt(parameters(metadata, iv), key, seed);
+    return { row, envelope: { key, iv, sealed } };
+}
+
 export async function stage(metadata, seed, limit) {
     try {
-        if (!(seed instanceof Uint8Array) || seed.length !== 32) throw invalid();
-        const row = identity(metadata);
-        const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const sealed = await crypto.subtle.encrypt(parameters(metadata, iv), key, seed);
+        const { row, envelope } = await protect(metadata, seed);
         await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
             on(hosts.count(), count => {
                 if (count >= limit) throw invalid();
                 hosts.add(row);
-                keys.add({ key, iv, sealed }, row.id);
+                keys.add(envelope, row.id);
             });
         });
     } finally { seed.fill(0); }
+}
+
+// Compare the exact list seen before sign-in. A forget or pairing in a
+// different tab wins over a late directory response.
+export async function stageSynced(expected, additions, seeds, limit) {
+    try {
+        const metadata = JSON.parse(additions);
+        if (!Array.isArray(metadata) || metadata.length > limit || !(seeds instanceof Uint8Array) ||
+            seeds.length !== 32 * metadata.length) throw invalid();
+        const items = await Promise.all(metadata.map((text, i) => protect(text, seeds.subarray(32 * i, 32 * (i + 1)))));
+        await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
+            on(hosts.getAll(undefined, limit + 1), rows => {
+                if (rows.length + items.length > limit ||
+                    "[" + rows.map(r => r.metadata).join(",") + "]" !== expected) throw invalid();
+                for (const row of rows) check(row, identity(row.metadata));
+                for (const { row, envelope } of items) {
+                    hosts.add(row);
+                    keys.add(envelope, row.id);
+                }
+            });
+        });
+    } finally { seeds.fill(0); }
+}
+
+// No credentials from the Hub tab accompany this single-use exchange.
+export async function connectHub(request) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+        const url = "https://hub.sunderapp.io/api/v1/remote/connect";
+        if (!(request instanceof Uint8Array) || request.length > 8192) throw invalid();
+        const response = await fetch(url, {
+            method: "POST", body: request, headers: { "Content-Type": "application/json" },
+            cache: "no-store", credentials: "omit", mode: "cors", redirect: "error",
+            referrerPolicy: "no-referrer", signal: controller.signal
+        });
+        if (response.url !== url || response.status !== 200 || !response.body ||
+            response.headers.get("Content-Type")?.split(";")[0] !== "application/json") throw invalid();
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(32768);
+        let size = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) return { bytes: bytes.slice(0, size) };
+            if (size + value.length > bytes.length) throw invalid();
+            bytes.set(value, size);
+            size += value.length;
+        }
+    } finally {
+        clearTimeout(timeout);
+        controller.abort();
+        request.fill(0);
+    }
 }
 
 export async function open(metadata) {

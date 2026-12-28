@@ -27,7 +27,17 @@ The App stages the bundled Supervisor and Runtime worker under current-user appl
 
 Open **Devices** beside the bell and select **This device** to see the Host, Runtime and address. Use **Start Host** to reconnect a disconnected local Host, or **Start Runtime**, **Stop Runtime** and **Restart Runtime** to control its worker. While Runtime is running, the displayed address and the **Stop**, **Restart** and **Refresh** actions use the current connection, even if the address editor has an unapplied edit. An explicit Stop persists across desktop launches. During connection loss the status bar shows an amber dot and `Runtime reconnecting...`. Open views remain interactive. After reconnect, the App obtains fresh permits and RPC clients for unchanged package views; changed, disabled or removed views retire. Actions can wait for a connection before dispatch, subject to cancellation, deadline, target availability and Quit. An action whose delivery is uncertain reports an interruption.
 
-**Devices → Add device** opens pairing after you confirm the switch to paired Desktop. **Remote access** manages incoming connections to this computer. [Pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect) describes the two modes and the Browser controls. Local Desktop needs no pairing, account or network service.
+**Devices → Add device** opens guest pairing after you confirm the switch to
+paired Desktop. Scan the QR code with your device camera or use a private
+link, then approve the request on the other computer. **Remote access**
+manages incoming connections and package permissions on this computer.
+See [pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect).
+
+To use [Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub),
+choose **Devices → This device → Sign in with Hub**. Remote Hosts and the
+connected profile also offer this action. Clerk handles sign-in and the
+authenticator code in your browser. Choose a Host after you return. Local
+Desktop needs no pairing, account or network service.
 
 An unoccupied custom loopback URL can host the managed Runtime during development; non-loopback URLs are connect-only and require matching authenticated connection information.
 
