@@ -11,7 +11,7 @@ namespace Sunder.App.Services;
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBase
 {
-    private const string ServiceName = "sunder-host.service";
+    private string ServiceName { get; }
     private const string DescriptionPrefix = "Sunder current-user Host ";
     private static readonly TimeSpan ReconciliationTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ReconciliationPollInterval = TimeSpan.FromMilliseconds(50);
@@ -36,10 +36,12 @@ internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBas
     public LinuxSystemdRuntimeLauncher(
         Func<string, IReadOnlyList<string>, CancellationToken, Task<HostServiceCommandResult>>? runAsync = null,
         IHostServiceManager? fallback = null,
-        Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
+        Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
+        HostServiceScope? scope = null)
     {
+        ServiceName = scope?.Unit ?? "sunder-host.service";
         _runAsync = runAsync ?? RuntimeLauncherProcess.RunResultAsync;
-        _fallback = fallback ?? new UnixDetachedRuntimeLauncher();
+        _fallback = fallback ?? new UnixDetachedRuntimeLauncher(scope?.MarkerPath);
         _ownedFallback = fallback is null ? _fallback as IDisposable : null;
         _delayAsync = delayAsync ?? Task.Delay;
     }
@@ -231,6 +233,8 @@ internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBas
         {
             return await _fallback.ObserveAsync(receipt, cancellationToken).ConfigureAwait(false);
         }
+        if (receipt.ServiceName != ServiceName)
+            return new HostServiceObservation(HostServiceState.Absent, receipt.ProcessId, result: "systemd-unit-mismatch");
 
         var state = await ReadUnitStateAsync(cancellationToken).ConfigureAwait(false);
         if (!state.IsLoaded)
@@ -278,6 +282,7 @@ internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBas
         {
             return await _fallback.TryStopAsync(receipt, cancellationToken).ConfigureAwait(false);
         }
+        if (receipt.ServiceName != ServiceName) return false;
         var state = await ReadUnitStateAsync(cancellationToken).ConfigureAwait(false);
         if (!state.IsLoaded)
         {
@@ -488,7 +493,7 @@ internal sealed class LinuxSystemdRuntimeLauncher : RuntimePersistentLauncherBas
     private static string EscapeSystemdArgument(string value)
         => value.Replace("$", "$$", StringComparison.Ordinal);
 
-    private static HostServiceLaunchReceipt CreateReceipt(SystemdUnitState state)
+    private HostServiceLaunchReceipt CreateReceipt(SystemdUnitState state)
         => new("systemd-user", ServiceName, state.ProcessId, state.GenerationId);
 
     private sealed record SystemdUnitState(

@@ -75,6 +75,14 @@ When the bundled Host version changes, the App:
 
 Durable Host and Runtime state are not stored with executable payloads and survive payload replacement.
 
+For isolated development, give each session its own `SUNDER_HOST_STATE_ROOT`,
+`SUNDER_RUNTIME_STATE_ROOT`, `SUNDER_APP_STATE_ROOT` and loopback port. An explicit
+Host state root scopes the launchd label and definition, systemd user unit and
+detached launcher marker. The staged payload defaults to `payloads` inside that
+root unless `SUNDER_HOST_PAYLOAD_ROOT` is also set. Use the same absolute roots
+across restarts. Without these overrides the installed service names and paths
+stay unchanged.
+
 ## Session Launch
 
 - Windows launches the staged Host Supervisor as an independent current-user process.
