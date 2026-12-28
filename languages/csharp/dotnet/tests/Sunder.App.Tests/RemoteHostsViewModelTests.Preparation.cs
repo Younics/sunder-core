@@ -1,0 +1,467 @@
+using System.Security.Cryptography;
+using System.Threading.Channels;
+using Sunder.App.Tests.TestSupport;
+using Sunder.App.ViewModels;
+using Sunder.Companions;
+using Sunder.Runtime.Contracts;
+using Xunit;
+
+namespace Sunder.App.Tests;
+
+public sealed partial class RemoteHostsViewModelTests
+{
+    private sealed class Assets : ICompanionAssetStore
+    {
+        internal readonly Dictionary<(RememberedHost, string), byte[]> Files = [];
+        internal int Reads;
+        internal bool Offline;
+
+        public Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token)
+        {
+            ++Reads;
+            if (Offline) throw new IOException();
+            return Task.FromResult(Files.GetValueOrDefault((host, digest))?.ToArray());
+        }
+
+        public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
+        {
+            if (Offline) throw new IOException();
+            Files[(host, digest)] = data.ToArray();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task NewSessionReusesOnlyFilesInTheAuthenticatedInventoryAndRepairsOnlyDamagedBytes()
+    {
+        var assets = new Assets();
+        var host = new Directory().First;
+        var calls = new List<string>();
+        var script = "application"u8.ToArray();
+        var js = new RuntimeBrowserFile("view.js", script.Length, Convert.ToHexStringLower(SHA256.HashData(script)));
+        async Task Open(RememberedHost enrollment, string package, char identity, bool deny = false)
+        {
+            var session = new Session(enrollment)
+            {
+                Metadata = request => request.ProjectionIdentity is not null && deny ? throw new UnauthorizedAccessException()
+                    : new(request.Key, new(identity, 64), 0, 1, 2, [new(package + ".main", "Main")], [Entry, js]),
+                Range = request =>
+                {
+                    calls.Add(request.FileSha256);
+                    return request.FileSha256 == js.Sha256 ? new(request, script.Length, script) : Range(request);
+                },
+            };
+            var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 2, package, "1.0.0", new(identity, 64));
+            var inventory = await CompanionPresentation.InspectAsync(session, key, default);
+            var files = await new CompanionPresentation(assets).DownloadAsync(session, inventory, _ => { }, default);
+            Assert.Equal(Index, files[Entry.Name]);
+            Assert.Equal(script, files[js.Name]);
+        }
+
+        await Open(host, "one", 'a');
+        Assert.Equal([Entry.Sha256, Entry.Sha256, js.Sha256], calls);
+        calls.Clear();
+        var reads = assets.Reads;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Open(host, "two", 'b', deny: true));
+        Assert.Equal(reads, assets.Reads);
+        await Open(host, "two", 'b');
+        Assert.Empty(calls);
+        assets.Files[(host, js.Sha256)][0] ^= 1;
+        await Open(host, "one", 'a');
+        Assert.Equal([js.Sha256], calls);
+        Assert.Equal(script, assets.Files[(host, js.Sha256)]);
+        calls.Clear();
+        await Open(host with { Profile = host.Profile with { DeviceId = Guid.NewGuid() } }, "one", 'a');
+        Assert.Equal(3, calls.Count);
+        calls.Clear();
+        assets.Offline = true;
+        await Open(host, "one", 'a');
+        Assert.Equal(3, calls.Count);
+    }
+
+    [Fact]
+    public Task MenuArtworkUsesOnlyTheDeclaredFileAndFallsBackToTheHostOnCorruption()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var assets = new Assets();
+            var store = new Directory { Assets = assets };
+            store.Saved.Add(store.First);
+            var session = store.Next = MenuSession(store.First);
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            var hash = Convert.ToHexStringLower(SHA256.HashData(png));
+            var package = new RuntimeCompanionPackage("studio", "Studio", "1.0.0", new('a', 64),
+                PackageReadinessState.Ready, true, true);
+            var item = new RuntimeCompanionMenuItem(package, Home, false, hash, png.Length);
+            var reads = new List<string>();
+            session.Menu = request =>
+            {
+                if (request.IconSha256 is not { } digest)
+                    return Task.FromResult(new RuntimeCompanionMenuPage(request, 1, [item], default));
+                reads.Add(digest);
+                return Task.FromResult(new RuntimeCompanionMenuPage(request, 0, [], png));
+            };
+            assets.Files[(store.First, hash)] = png.ToArray();
+            var layout = new Layout();
+            await using var model = new RemoteHostsViewModel(store, layout: layout);
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(1, assets.Reads);
+            Assert.Empty(reads);
+            assets.Files[(store.First, hash)][0] ^= 1;
+            model.ReloadMenuCommand.Execute(null);
+            Assert.Equal([hash], reads);
+            Assert.Equal(0, layout.IconFailures);
+            item = item with { IconSha256 = new('b', 64) };
+            model.ReloadMenuCommand.Execute(null);
+            Assert.Equal([hash, item.IconSha256], reads);
+            Assert.Null(Assert.Single(model.MenuViews).Icon);
+            Assert.Equal(1, layout.IconFailures);
+            Assert.Empty(model.MenuNotice);
+        });
+
+    [Fact]
+    public async Task SelectingAQueuedTransferDrainsOnlyTheCurrentWindowBeforeGivingItPriority()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = stop.Token;
+        var cache = new CompanionPresentation();
+        var session = new Session(new Directory().First) { DownloadWindow = 2 };
+        const int block = RuntimeBrowserChunk.MaxBytes;
+        var bytes = RandomNumberGenerator.GetBytes(4 * block);
+        var large = new RuntimeBrowserFile("index.html", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        session.Metadata = request => new(request.Key, new('a', 64), 0, 1, 1,
+            [new(request.Key.PackageId + ".main", "Main")], [request.Key.PackageId == "one" ? large : Entry]);
+        Task<CompanionPresentation.Inventory> Inspect(string id) => CompanionPresentation.InspectAsync(session,
+            new(session.Snapshot.RuntimeInstanceId, 1, id, "1.0.0", new('a', 64)), token);
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new List<(string, int)>();
+        session.ReadRange = async (request, ct) =>
+        {
+            var id = request.Key.PackageId;
+            requested.Add((id, request.Offset));
+            if (id != "one") return Range(request);
+            if (request.Offset == 0) await paused.Task.WaitAsync(ct);
+            return new(request, bytes.Length, bytes.AsMemory(request.Offset, block));
+        };
+        var background = cache.DownloadAsync(session, await Inspect("one"), _ => { }, token, () => false);
+        var selected = false;
+        var foreground = cache.DownloadAsync(session, await Inspect("two"), _ => { }, token, () => selected);
+        Assert.Equal(2, requested.Count);
+        selected = true;
+        paused.SetResult();
+        Assert.Equal(Index, (await foreground)[Entry.Name]);
+        Assert.Equal(bytes, (await background)[large.Name]);
+        Assert.Equal([("one", 0), ("one", block), ("two", 0), ("two", block),
+            ("one", 2 * block), ("one", 3 * block)], requested);
+    }
+
+    [Fact]
+    public async Task SimilarModulesReuseOnlyBytesThatReproduceTheEntireAuthenticatedFile()
+    {
+        const int block = RuntimeBrowserChunk.MaxBytes;
+        const int size = 50 * block + 1;
+        var assets = new Assets();
+        var cache = new CompanionPresentation(assets);
+        var store = new Directory();
+        var offsets = new List<int>();
+        async Task Fetch(RememberedHost host, string id, byte[] bytes, int expectedBlocks)
+        {
+            offsets.Clear();
+            var file = new RuntimeBrowserFile("_framework/" + id + ".wasm", size, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            var session = new Session(host)
+            {
+                DownloadWindow = CompanionMessage.MaxChunks,
+                Metadata = request => new(request.Key, new('b', 64), 0, 1, 2, [new(id + ".main", "Main")], [file, Entry]),
+                Range = request =>
+                {
+                    if (request.FileSha256 == Entry.Sha256) return Range(request);
+                    Assert.Equal(file.Sha256, request.FileSha256);
+                    Assert.Equal(id, request.Key.PackageId);
+                    offsets.Add(request.Offset);
+                    return new(request, size, bytes.AsMemory(request.Offset, Math.Min(block, size - request.Offset)));
+                },
+            };
+            var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, id, "1.0.0", new('a', 64));
+            var inventory = await CompanionPresentation.InspectAsync(session, key, default);
+            var output = await cache.DownloadAsync(session, inventory, _ => { }, default);
+            Assert.Equal(bytes, output[file.Name]);
+            Assert.Equal(bytes, assets.Files[(host, file.Sha256)]);
+            Assert.Equal(Enumerable.Range(0, expectedBlocks).Select(i => i * block), offsets);
+        }
+        var module = RandomNumberGenerator.GetBytes(size);
+        await Fetch(store.First, "initial", module, 51);
+        module[block + 10] ^= 1;
+        await Fetch(store.First, "similar", module, CompanionMessage.MaxChunks);
+        module[^1] ^= 1;
+        await Fetch(store.First, "different", module, 51);
+        module[0] ^= 1;
+        await Fetch(new Directory().First, "other", module, 51);
+    }
+
+    [Fact]
+    public async Task ConcurrentRangesResumeAtTheFirstMissingByteAndDrainCancelledReadsBeforeReuse()
+    {
+        var session = new Session(new Directory().First) { DownloadWindow = int.MaxValue };
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 2, "one", "1.0.0", new('a', 64));
+        const int block = RuntimeBrowserChunk.MaxBytes;
+        var bytes = RandomNumberGenerator.GetBytes((CompanionMessage.MaxChunks + 2) * block + 3);
+        var file = new RuntimeBrowserFile("index.html", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        session.Metadata = request => new(key, new('a', 64), 0, 1, 1, [new("one.main", "Main")], [file]);
+        var inventory = await CompanionPresentation.InspectAsync(session, key, default);
+        var cache = new CompanionPresentation();
+        var requests = new List<int>();
+        var stopped = 0;
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        RuntimeBrowserChunk Reply(RuntimeBrowserChunkRequest r) => new(r, bytes.Length,
+            bytes.AsMemory(r.Offset, Math.Min(block, bytes.Length - r.Offset)));
+        session.ReadRange = async (r, token) =>
+        {
+            requests.Add(r.Offset);
+            if (r.Offset == 0) await first.Task.WaitAsync(token);
+            else if (r.Offset == block) return Reply(r with { Offset = 0 });
+            else if (r.Offset > 2 * block)
+            {
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { Interlocked.Increment(ref stopped); }
+            }
+            return Reply(r);
+        };
+        var download = cache.DownloadAsync(session, inventory, _ => { }, default);
+        Assert.Equal(CompanionMessage.MaxChunks, requests.Count);
+        first.SetResult();
+        await Assert.ThrowsAsync<InvalidDataException>(() => download.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(CompanionMessage.MaxChunks - 2, stopped);
+        requests.Clear();
+        session.ReadRange = (r, _) =>
+        {
+            requests.Add(r.Offset);
+            return Task.FromResult(Reply(r));
+        };
+        var files = await cache.DownloadAsync(session, inventory, _ => { }, default);
+        Assert.Equal(block, requests[0]);
+        Assert.Equal(bytes, files[file.Name]);
+    }
+
+    [Fact]
+    public Task OlderHostReservesItsCallersForVisibleViews()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            session.CanPrepare = false;
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new());
+                return surfaces[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            await model.Preparation;
+            Assert.Equal(5, surfaces.Count);
+            Assert.All(surfaces, pane => Assert.True(pane.Revealed));
+            await model.NavigateAsync("settings");
+            for (var i = 0; i < 2; i++)
+            {
+                await model.SelectViewAsync(Assert.Single(model.PackageSettings));
+                Assert.Equal(6 + i, surfaces.Count);
+                Assert.Same(surfaces[^1].Content, model.PresentationContent);
+                await model.CloseViewAsync();
+                Assert.Equal(1, surfaces[^1].Disposals);
+            }
+            Assert.All(surfaces.Take(5), pane => Assert.Equal(0, pane.Disposals));
+        });
+
+    [Fact]
+    public Task SelectingTheNextPreparedViewSkipsABlockedBackgroundStartup()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var all = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                all.Add(new() { Startup = all.Count == 8 ? pending : null });
+                return all[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(9, all.Count);
+            Assert.Equal(Home, all[^1].View);
+            await model.NavigateAsync("settings");
+            await model.SelectViewAsync(Assert.Single(model.PackageSettings)).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(model.Preparation.IsCompleted);
+            Assert.Equal(Settings, all[^1].View);
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            pending.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(10, all.Count);
+            Assert.True(all[^2].Covered && !all[^2].Revealed);
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
+    public Task OverflowEvictsOnlyAnUnusedDocumentAndWaitsForItsServiceSlot()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            const int limit = CompanionBrowserRules.MaxSurfaces;
+            var items = Enumerable.Range(0, limit + 1).Select(i =>
+            {
+                var id = $"pkg.{i:D2}";
+                return new RuntimeCompanionMenuItem(new(id, id, "1.0.0", new('a', 64),
+                    PackageReadinessState.Ready, true, true), new(id + ".settings", "Settings", ShowInHotbar: false), false);
+            }).ToArray();
+            session.ReadPage = page => Task.FromResult(new RuntimeCompanionPackagePage(session.Snapshot.RuntimeInstanceId,
+                1, 1, RuntimeBootstrapState.Ready, false, page, items.Length,
+                items.Select(i => i.Package).Skip(page * 8).Take(8).ToArray()));
+            session.Menu = request => Task.FromResult(new RuntimeCompanionMenuPage(request, items.Length,
+                items.Skip(request.Page * 8).Take(8).ToArray(), default));
+            session.Metadata = request => new(request.Key, new('c', 64), 0, 1, 1,
+                [items.Single(i => i.Package.PackageId == request.Key.PackageId).View!], [Entry]);
+            var opening = 0;
+            var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Service = async (frame, token) =>
+            {
+                if (frame.Kind == "open" && ++opening == limit + 1) replaced.TrySetResult();
+                if (frame.Kind == "take") await Task.Delay(Timeout.Infinite, token);
+                if (frame.Kind == "close")
+                {
+                    closing.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }
+                return new(frame.SurfaceId, "ack", frame.Call, default);
+            };
+            var all = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                var input = Channel.CreateUnbounded<string>();
+                input.Writer.TryWrite("1:submit:{}");
+                all.Add(new() { Input = input.Reader });
+                return all[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            await model.Preparation;
+            Assert.Equal(limit, opening);
+            await model.NavigateAsync("settings");
+            await model.SelectViewAsync(model.PackageSettings[0]);
+            await model.CloseViewAsync();
+            await model.SelectViewAsync(model.PackageSettings[^1]);
+            await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(0, all[0].Disposals);
+            Assert.Equal(1, all[1].Disposals);
+            Assert.Equal(limit, opening);
+            release.SetResult();
+            await replaced.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(limit, all.Count(p => p.Disposals == 0));
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
+    public Task FirstSettingsSelectionJoinsPreparationAndLateStartupCannotTakeFocus()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            var ranges = 0;
+            session.Range = request => { ranges++; return Range(request); };
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Startup = surfaces.Count == 9 ? pending : null });
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var settings = Assert.Single(model.PackageSettings);
+            var editor = surfaces.Single(s => s.View == Settings);
+            Assert.True(editor.Covered);
+            Assert.False(model.Preparation.IsCompleted);
+            await model.NavigateAsync("settings");
+            var selection = model.SelectViewAsync(settings);
+            Assert.False(selection.IsCompleted);
+            await model.CloseViewAsync();
+            await selection;
+            pending.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(model.ShowHome && model.OnSettings && editor.Covered && !editor.Revealed);
+            Assert.Empty(session.Updates);
+            for (var i = 0; i < 2; i++)
+            {
+                await model.SelectViewAsync(settings);
+                Assert.Same(editor.Content, model.PresentationContent);
+                Assert.False(editor.Covered);
+                await model.CloseViewAsync();
+                Assert.True(editor.Covered);
+            }
+            Assert.Equal(2, ranges);
+            Assert.Equal(10, surfaces.Count);
+            session.Metadata = _ => throw new UnauthorizedAccessException("private");
+            await model.SelectViewAsync(settings);
+            Assert.Null(model.PresentationContent);
+            Assert.DoesNotContain("private", model.PresentationStatus);
+            Assert.Equal(1, editor.Disposals);
+            Assert.All(surfaces.Where(s => s != editor), s => Assert.Equal(0, s.Disposals));
+            await model.BackAsync();
+            Assert.All(surfaces, s => Assert.Equal(1, s.Disposals));
+        });
+
+    [Fact]
+    public Task NewCatalogRetiresRunningAndPendingDocumentsBeforePreparingNewlyInstalledViews()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var changed = new TaskCompletionSource<RuntimeCompanionPackagePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.WaitPage = (page, token) =>
+            {
+                if (page.SessionGeneration == 1) return changed.Task.WaitAsync(token);
+                applied.TrySetResult();
+                return new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
+            };
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var all = new List<Surface>();
+            var chunks = 0;
+            session.Range = request => { chunks++; return Range(request); };
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                all.Add(new() { Startup = all.Count == 5 ? pending : null });
+                return all[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var previous = all.ToArray();
+            var generation = model.Preparation;
+            Assert.Equal(6, previous.Length);
+            Assert.False(generation.IsCompleted);
+            var package = new RuntimeCompanionPackage("new", "New", "2.0.0", new('e', 64),
+                PackageReadinessState.Ready, true, true);
+            RuntimeBrowserView[] views = [new("new.main", "New"), new("new.settings", "Settings", ShowInHotbar: false)];
+            session.Menu = request => Task.FromResult(new RuntimeCompanionMenuPage(request, 2,
+                views.Select(view => new RuntimeCompanionMenuItem(package, view, false)).ToArray(), default));
+            session.Metadata = request => new(request.Key, new('e', 64), 0, 2, 1, views, [Entry]);
+            changed.SetResult(new(session.Snapshot.RuntimeInstanceId, 2, 2, RuntimeBootstrapState.Ready, false, 0, 1, [package]));
+            await applied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.All(previous, p => Assert.Equal(1, p.Disposals));
+            pending.SetResult();
+            await Task.WhenAll(generation, model.Preparation).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(previous[^1].Revealed);
+            Assert.Equal(views, all.Skip(6).Select(p => p.View));
+            Assert.All(all.Skip(6), p => Assert.True(p.Covered && !p.Revealed));
+            Assert.Null(model.Middle.Content);
+            Assert.Equal(2, chunks);
+            await model.NavigateAsync("settings");
+            await model.SelectViewAsync(Assert.Single(model.PackageSettings));
+            Assert.Same(all[^1].Content, model.PresentationContent);
+            Assert.Empty(session.Updates);
+        });
+}

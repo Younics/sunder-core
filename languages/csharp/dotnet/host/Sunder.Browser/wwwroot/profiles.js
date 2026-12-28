@@ -18,14 +18,18 @@ export function writeLayout(device, text) {
 
 function connect() {
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open(database, 1);
+        const request = indexedDB.open(database, 2);
         let blocked = false;
         request.onblocked = () => { blocked = true; reject(invalid()); };
         request.onerror = () => reject(invalid());
-        request.onupgradeneeded = () => {
-            const hosts = request.result.createObjectStore("hosts", { keyPath: "id" });
-            hosts.createIndex("device", "device", { unique: true });
-            request.result.createObjectStore("keys");
+        request.onupgradeneeded = event => {
+            if (!event.oldVersion) {
+                const hosts = request.result.createObjectStore("hosts", { keyPath: "id" });
+                hosts.createIndex("device", "device", { unique: true });
+                request.result.createObjectStore("keys");
+            }
+            request.result.createObjectStore("assets");
+            request.result.createObjectStore("sizes");
         };
         request.onsuccess = () => {
             const db = request.result;
@@ -52,7 +56,7 @@ async function transaction(mode, stores, run) {
                     catch { tx.abort(); }
                 };
             };
-            try { run(tx.objectStore("hosts"), stores.includes("keys") && tx.objectStore("keys"), on); }
+            try { run(tx.objectStore("hosts"), stores.includes("keys") && tx.objectStore("keys"), on, tx); }
             catch { tx.abort(); }
         });
     } finally { db.close(); }
@@ -176,13 +180,58 @@ export async function open(metadata) {
 
 export function clear(result) { result.seed.fill(0); }
 
+// Only immutable UI files belong here. Look up the exact enrollment in the
+// same transaction so a late download cannot recreate a forgotten library.
+const library = id => IDBKeyRange.bound([id], [id, []]);
+export async function readAsset(metadata, digest, size) {
+    const row = identity(metadata);
+    const file = await transaction("readonly", ["hosts", "assets"], (hosts, _, on, tx) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            on(tx.objectStore("assets").get([row.id, digest]), value => value);
+        });
+    });
+    if (!(file instanceof Blob) || file.size !== size) return {};
+    return { bytes: new Uint8Array(await file.arrayBuffer()) };
+}
+
+export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {
+    const row = identity(metadata);
+    const file = new Blob([bytes]);
+    return transaction("readwrite", ["hosts", "assets", "sizes"], (hosts, _, on, tx) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            const assets = tx.objectStore("assets"), sizes = tx.objectStore("sizes");
+            on(sizes.getAll(library(row.id), maxFiles + 1), entries => {
+                if (entries.length > maxFiles || file.size > maxBytes) throw invalid();
+                entries = entries.filter(e => e.digest !== digest).sort((a, b) => a.time - b.time);
+                let total = file.size;
+                for (const entry of entries) {
+                    if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > maxBytes) throw invalid();
+                    total += entry.size;
+                }
+                while (entries.length >= maxFiles || total > maxBytes) {
+                    const oldest = entries.shift();
+                    total -= oldest.size;
+                    assets.delete([row.id, oldest.digest]);
+                    sizes.delete([row.id, oldest.digest]);
+                }
+                assets.put(file, [row.id, digest]);
+                sizes.put({ digest, size: file.size, time: Date.now() }, [row.id, digest]);
+            });
+        });
+    });
+}
+
 export async function forget(metadata) {
     const row = identity(metadata);
-    await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
+    await transaction("readwrite", ["hosts", "keys", "assets", "sizes"], (hosts, keys, on, tx) => {
         on(hosts.get(row.id), current => {
             check(current, row);
             hosts.delete(row.id);
             keys.delete(row.id);
+            tx.objectStore("assets").delete(library(row.id));
+            tx.objectStore("sizes").delete(library(row.id));
         });
     });
     const channel = new BroadcastChannel(database);

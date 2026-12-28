@@ -88,10 +88,12 @@ public partial class RemoteHostsView : UserControl
             _model.PropertyChanged -= Changed;
             _model.DragRequested -= DragDrawer;
             _model.HomeScrollRequested -= ScrollHome;
+            _model.Parking = null;
         }
         _model = model;
         if (model is null) return;
         model.PropertyChanged += Changed;
+        model.Parking = this.FindControl<Panel>("PreparedViews");
         model.DragRequested += DragDrawer;
         model.HomeScrollRequested += ScrollHome;
         Resize();

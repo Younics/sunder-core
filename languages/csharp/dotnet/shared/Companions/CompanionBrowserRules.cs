@@ -8,6 +8,7 @@ internal static class CompanionBrowserRules
 {
     internal const int MaxFiles = 512;
     internal const int MaxViews = 32;
+    internal const int MaxSurfaces = 32;
     internal const int MaxFileBytes = 32 * 1024 * 1024;
     internal const int MaxPayloadBytes = 64 * 1024 * 1024;
 
@@ -36,7 +37,7 @@ internal static class CompanionBrowserRules
         if (frame.Presentation is not null || frame.ViewId is not null) return false;
         return frame.Kind switch
         {
-            "take" or "close" => frame.Call == 0 && frame.Data.IsEmpty,
+            "preload" or "take" or "observe" or "close" => frame.Call == 0 && frame.Data.IsEmpty,
             "cancel" or "advance" => frame.Call > 0 && frame.Data.IsEmpty,
             "supply" => frame.Call > 0 && frame.Data.Length <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
             "part" => frame.Call > 0 && frame.Data.Length == RuntimeBrowserServiceFrame.MaxFragmentBytes,
@@ -48,7 +49,8 @@ internal static class CompanionBrowserRules
     internal static bool Matches(RuntimeBrowserServiceFrame request, RuntimeBrowserServiceFrame result)
     {
         if (result.SurfaceId != request.SurfaceId || result.ViewId is not null || result.Presentation is not null) return false;
-        if (request.Kind != "take") return result.Kind == "ack" && result.Call == request.Call && result.Data.IsEmpty;
+        if (request.Kind is not ("take" or "observe"))
+            return result.Kind == "ack" && result.Call == request.Call && result.Data.IsEmpty;
         return result.Kind switch
         {
             "idle" => result.Call == 0 && result.Data.IsEmpty,

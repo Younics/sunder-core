@@ -214,7 +214,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             await DrainDeviceChecksAsync(_lifetime.Token);
             if (_disposed) return;
             await companions.ForgetAsync(row.Host, _lifetime.Token);
-            _downloads = new();
+            _downloads = new(companions.Assets);
             ForgetLayout(row.Host.Profile.DeviceId);
             Notice = row.Host.Profile.LinkId is null ? "Forgot this Host. To revoke access, remove this device on the Host."
                 : "Forgot this Host. To revoke access across linked Hosts, remove this device in Hub.";
@@ -468,7 +468,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         if (_disposed || !Guid.TryParseExact(enrollment, "D", out var removed)) return Task.CompletedTask;
         ++_profileRevision;
         _scan?.Cancel();
-        _downloads = new();
+        _downloads = new(companions.Assets);
         ForgetLayout(removed);
         if (SigningIn && Busy) _signIn?.Cancel();
         if (Busy) return Task.CompletedTask;
@@ -510,10 +510,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         PackagesMarket?.ShowIcons(null);
         PackagesMarket = StacksMarket = null;
         Busy = true;
+        var documents = RetireDocumentsAsync();
         var panes = ClearWorkspaceAsync();
         ResetLayout(previous);
         await CloseViewAsync();
-        await panes;
+        await Task.WhenAll(panes, documents);
         TakeInvitation()?.Dispose();
         Link = "";
         HostName = "";

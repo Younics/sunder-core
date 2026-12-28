@@ -160,9 +160,6 @@ internal sealed partial class RemoteHostsViewModel
         if (Connected && (prior?.SessionGeneration != result.SessionGeneration
             || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
             || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
-        {
-            _ = ClearWorkspaceAsync();
             RefreshMenu(attempt);
-        }
     }
 }

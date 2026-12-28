@@ -62,6 +62,31 @@ public sealed partial class CompanionIdentityTests
     }
 
     [Fact]
+    public async Task CompanionAssetsSurviveRestartAndForgetRejectsLatePublicationToThatEnrollment()
+    {
+        var profiles = new NativeCompanionProfiles(AppRoot, _vault);
+        var directory = new DirectoryExchange(Linked("Work"), Linked("Studio"));
+        Assert.Equal((2, 0), await SignInAsync(profiles, directory));
+        var saved = profiles.List();
+        var bytes = "verified presentation"u8.ToArray();
+        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        await profiles.SaveAsync(saved[0], digest, bytes, Token);
+        var reopened = new NativeCompanionProfiles(AppRoot, _vault);
+        Assert.Equal(bytes, await reopened.ReadAsync(saved[0], digest, bytes.Length, Token));
+        Assert.Null(await reopened.ReadAsync(saved[0], digest, bytes.Length + 1, Token));
+        Assert.Null(await reopened.ReadAsync(saved[0], "../profiles.v1", bytes.Length, Token));
+        Assert.Null(await reopened.ReadAsync(saved[1], digest, bytes.Length, Token));
+        await reopened.SaveAsync(saved[1], digest, bytes, Token);
+        profiles.Forget(saved[0]);
+        Assert.Null(await reopened.ReadAsync(saved[0], digest, bytes.Length, Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => reopened.SaveAsync(saved[0], digest, bytes, Token));
+        Assert.Null(await reopened.ReadAsync(saved[0], digest, bytes.Length, Token));
+        Assert.Equal(bytes, await reopened.ReadAsync(saved[1], digest, bytes.Length, Token));
+        Assert.Single(Directory.GetFiles(AppRoot, digest, SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(AppRoot, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task HubSignIn_PreservesApprovedGuestsAndRefreshesOnlyKeysHeldByThisClient()
     {
         var store = new CompanionIdentityStore(_root, _id, _vault);

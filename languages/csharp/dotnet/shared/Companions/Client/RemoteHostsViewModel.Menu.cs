@@ -139,6 +139,9 @@ internal sealed partial class RemoteHostsViewModel
     private void RefreshMenu(Selection attempt)
     {
         attempt.MenuStop?.Cancel();
+        if (_opening is not null) _ = CloseViewAsync();
+        _ = ClearWorkspaceAsync();
+        _ = RetireDocumentsAsync();
         SetMenu([]);
         if (attempt.Packages is not { BootstrapState: RuntimeBootstrapState.Ready } page
             || attempt.Connection is not { } session || session.ConnectionClosed.IsCancellationRequested) return;
@@ -178,6 +181,8 @@ internal sealed partial class RemoteHostsViewModel
             // missing image leaves the glyph, never a package activation error.
             if (WideConnected) SyncWorkspace();
             else if (_follow) FollowPrimary();
+            if (createSurface is not null && session.CanPrepare)
+                Preparation = PrepareMenuAsync(attempt, session, catalog, rows);
             foreach (var row in MenuViews.OrderByDescending(r => r.Pinned))
             {
                 token.ThrowIfCancellationRequested();
@@ -201,9 +206,25 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    private static async Task LoadIconAsync(IRemoteSession session, MenuRow row, RuntimeCompanionPackagePage catalog,
+    private async Task LoadIconAsync(IRemoteSession session, MenuRow row, RuntimeCompanionPackagePage catalog,
         CancellationToken token)
     {
+        // A view's declared artwork is often also in the verified Browser
+        // payload. The current menu must independently name the same bytes.
+        if (companions.Assets is { } store && row.Item.IconSha256 is { } digest)
+        {
+            try
+            {
+                var bytes = await store.ReadAsync(session.Host, digest, row.Item.IconBytes, token);
+                token.ThrowIfCancellationRequested();
+                if (bytes?.Length == row.Item.IconBytes)
+                {
+                    row.Icon = CompanionPackageIcon.Decode(bytes, digest);
+                    return;
+                }
+            }
+            catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { token.ThrowIfCancellationRequested(); }
+        }
         var data = new byte[row.Item.IconBytes];
         for (var offset = 0; offset < data.Length;)
         {

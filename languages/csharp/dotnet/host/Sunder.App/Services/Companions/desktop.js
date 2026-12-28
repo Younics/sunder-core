@@ -17,7 +17,11 @@ installDrawerEdge((distance, released) => {
 });
 addEventListener("pointerdown", () => { if (surface.frame.inert) dismiss = true; });
 globalThis.companion = Object.freeze({
-    drawer(compact, blocked) {
+    drawer(compact, blocked, covered) {
+        // Keep native placement and the child document's input state in
+        // sync. A previously selected editor can be parked and reused.
+        surface.hidden = covered;
+        surface.frame.style.display = covered && surface.ready ? "none" : "block";
         drawer(surface, compact, blocked ? 1 : 0, blocked);
         if (!compact) gesture = null;
         if (!blocked) dismiss = false;

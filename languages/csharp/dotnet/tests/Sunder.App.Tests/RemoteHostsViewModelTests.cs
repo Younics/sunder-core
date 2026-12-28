@@ -498,6 +498,7 @@ public sealed partial class RemoteHostsViewModelTests
 
     private sealed class Directory : ICompanionConnections
     {
+        public ICompanionAssetStore? Assets { get; init; }
         internal readonly RememberedHost First = new("Office", new(new(Guid.NewGuid(), new('a', 64), new('b', 32)), Guid.NewGuid()), new('c', 64));
         internal List<RememberedHost> Saved { get; } = [];
         internal TaskCompletionSource<IRemoteSession> Admission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -562,13 +563,17 @@ public sealed partial class RemoteHostsViewModelTests
             => WaitPage?.Invoke(after, token) ?? new TaskCompletionSource<RuntimeCompanionPackagePage>().Task.WaitAsync(token);
         internal Func<RuntimeBrowserPageRequest, RuntimeBrowserPage>? Metadata;
         internal Func<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>? Range;
+        public bool CanPrepare { get; set; } = true;
+        public int DownloadWindow { get; set; } = 1;
+        internal Func<RuntimeBrowserChunkRequest, CancellationToken, Task<RuntimeBrowserChunk>>? ReadRange;
         internal Func<RuntimeBrowserServiceFrame, CancellationToken, Task<RuntimeBrowserServiceFrame>>? Service { get; set; }
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
             => Service?.Invoke(request, token) ?? throw new InvalidOperationException("Unexpected service request.");
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
             => Task.FromResult(Metadata?.Invoke(request) ?? throw new InvalidOperationException("Unexpected presentation."));
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
-            => Task.FromResult(Range?.Invoke(request) ?? throw new InvalidOperationException("Unexpected download."));
+            => ReadRange?.Invoke(request, token)
+                ?? Task.FromResult(Range?.Invoke(request) ?? throw new InvalidOperationException("Unexpected download."));
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
         {
             Reads++;

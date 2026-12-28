@@ -23,8 +23,18 @@ internal interface ICompanionProfiles
     Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token);
 }
 
+internal interface ICompanionAssetStore
+{
+    const int MaxEntries = 2048;
+    const int MaxBytes = 256 * 1024 * 1024;
+
+    Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token);
+    Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token);
+}
+
 internal interface ICompanionConnections
 {
+    ICompanionAssetStore? Assets => null;
     Task<RememberedHost[]> ListAsync(CancellationToken token);
     Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token);
     Task ForgetAsync(RememberedHost host, CancellationToken token);
@@ -37,6 +47,8 @@ internal interface IRemoteSession : IAsyncDisposable
 {
     RememberedHost Host { get; }
     CancellationToken ConnectionClosed { get; }
+    bool CanPrepare { get; }
+    int DownloadWindow => 1;
     Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token);
     Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token);
     Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token);
@@ -56,6 +68,7 @@ internal sealed class RemoteRuntimeOfflineException : IOException;
 internal sealed class CompanionConnections(ICompanionProfiles profiles,
     Func<Uri, CancellationToken, Task<WebSocket>>? open = null) : ICompanionConnections
 {
+    public ICompanionAssetStore? Assets => profiles as ICompanionAssetStore;
     public Task<RememberedHost[]> ListAsync(CancellationToken token) => profiles.ListAsync(token);
 
     public Task ForgetAsync(RememberedHost host, CancellationToken token) => profiles.ForgetAsync(host, token);
@@ -115,12 +128,17 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 
     private sealed class Session(RememberedHost host, CompanionApplicationClient client) : IRemoteSession
     {
-        // Navigation, catalog and service observation each hold one slot.
-        // Serialize the remaining short requests, including authority checks.
+        // Keep the original four-call schedule until the authenticated
+        // Supervisor and Runtime both acknowledge independent preparation.
         private readonly SemaphoreSlim _short = new(1, 1);
-        // A replacement view can start before the cancelled long poll on the
-        // old view has received its final reply. They share a single slot.
-        private readonly SemaphoreSlim _take = new(1, 1);
+        // Two observers follow navigation and the catalog. A legacy peer uses
+        // the fourth slot for shared service reads. Once reads are independent,
+        // inventory discovery can use that slot without delaying an edit or a
+        // live view's authorization check during a Registry acquisition.
+        private readonly SemaphoreSlim _fourth = new(1, 1);
+        private bool? _preload;
+        public bool CanPrepare => _preload == true;
+        public int DownloadWindow => CanPrepare ? CompanionMessage.MaxChunks : 1;
         private Task<T> SendAsync<T>(Func<Task<T>> send, CancellationToken token)
             => SendAsync(_short, send, token);
 
@@ -144,15 +162,33 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         public Task<RuntimeCompanionPackagePage> WaitPackagesAsync(RuntimeCompanionPackagePage after, CancellationToken token)
             => client.WaitPackagesAsync(after, token);
         public Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
-            => SendAsync(() => client.ReadMenuAsync(request, token), token);
+            => SendAsync(async () =>
+            {
+                var page = await client.ReadMenuAsync(request, token);
+                // Older Hosts have just enough callers for the visible panes
+                // and a settings editor. Don't fill those slots with idle UIs.
+                if (page.Items.Any(item => item.View is not null))
+                    _preload ??= await client.SupportsPreloadingAsync(token);
+                return page;
+            }, token);
         public Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
             => SendAsync(() => client.ManageAsync(request, token), token);
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
-            => SendAsync(() => client.ReadBrowserPageAsync(request, token), token);
+            => CanPrepare && (request.ProjectionIdentity is null || request.Page > 0)
+                ? SendAsync(_fourth, () => client.ReadBrowserPageAsync(request, token), token)
+                : SendAsync(async () =>
+                {
+                    // Packages can also be opened while the menu is still loading.
+                    _preload ??= await client.SupportsPreloadingAsync(token);
+                    return await client.ReadBrowserPageAsync(request, token);
+                }, token);
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
-            => SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
+            => CanPrepare ? client.ReadBrowserChunkAsync(request, token)
+                : SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
-            => SendAsync(request.Kind == "take" ? _take : _short, () => client.ExchangeAsync(request, token), token);
+            => request.Kind == "take" && CanPrepare
+                ? client.ExchangeAsync(request with { Kind = "observe" }, token)
+                : SendAsync(request.Kind == "take" ? _fourth : _short, () => client.ExchangeAsync(request, token), token);
         public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }

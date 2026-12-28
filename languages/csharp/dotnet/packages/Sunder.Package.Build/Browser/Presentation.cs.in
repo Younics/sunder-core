@@ -17,6 +17,8 @@ internal sealed partial class PresentationApp : Application
     private static readonly Dictionary<string, string?> Parameters = [];
     private static string _viewId = "";
     private static bool _light;
+    private static bool _deferPresentation;
+    private bool _presented;
     private readonly PresentationTasks _tasks = new();
     private IAppPackageActivationV1? _activation;
     private IAppViewCallbacksV1? _callbacks;
@@ -32,6 +34,9 @@ internal sealed partial class PresentationApp : Application
             new BrowserPlatformOptions
             {
                 RegisterAvaloniaServiceWorker = false,
+                // Each prepared view owns an independent canvas. Do not use
+                // up the browser's limited WebGL contexts on hidden views.
+                RenderingMode = [BrowserRenderingMode.Software2D],
                 // Opaque frames can use a file input, but cannot request
                 // persistent file system handles from the browser.
                 PreferFileDialogPolyfill = true,
@@ -80,10 +85,9 @@ internal sealed partial class PresentationApp : Application
                     if (!await callbacks.PrepareAsync(_viewId, Parameters, token))
                         throw new InvalidOperationException("The view declined navigation.");
                 }
-                else await callbacks.NavigateAsync(_viewId, Parameters, token);
             }
             token.ThrowIfCancellationRequested();
-            if (_callbacks is not null) await _callbacks.PresentedAsync(_viewId, Parameters, token);
+            if (!_deferPresentation) await NotifyPresentedAsync(token);
             if (!token.IsCancellationRequested) Report("ready");
         }
         catch (Exception)
@@ -99,6 +103,28 @@ internal sealed partial class PresentationApp : Application
 
     [JSImport("globalThis.sunderPresentationStatus")]
     private static partial void Report(string status);
+
+    // Older shells and standalone previews have only the startup handshake.
+    // A preparing shell explicitly opts in before running Main.
+    [JSExport]
+    internal static void DeferPresentation() => _deferPresentation = true;
+
+    [JSExport]
+    internal static Task Present()
+    {
+        if (Lifetime.IsCancellationRequested || Current is not PresentationApp app || app._presented)
+            return Task.CompletedTask;
+        return app._presenting = app.NotifyPresentedAsync(Lifetime.Token);
+    }
+
+    private async Task NotifyPresentedAsync(CancellationToken token)
+    {
+        _presented = true;
+        if (_callbacks is not { } callbacks) return;
+        if (!callbacks.SupportsPreparation) await callbacks.NavigateAsync(_viewId, Parameters, token);
+        token.ThrowIfCancellationRequested();
+        await callbacks.PresentedAsync(_viewId, Parameters, token);
+    }
 
     [JSExport]
     internal static void SetLightTheme(bool light)
@@ -118,7 +144,10 @@ internal sealed partial class PresentationApp : Application
         // Warmup can itself be awaiting a queued delegate. Stop admission
         // before joining it and keep its services alive until the work drains.
         await app._tasks.DisposeAsync();
-        await app._presenting;
+        // A deferred navigation can still be awaiting a service reply when
+        // the shell closes. Its failure must not skip view or module cleanup.
+        try { await app._presenting; }
+        catch (Exception) when (Lifetime.IsCancellationRequested) { }
         if (app.ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
         try
         {

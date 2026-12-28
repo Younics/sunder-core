@@ -50,8 +50,8 @@ internal sealed partial class RemoteHostsViewModel
         if (previous != LightTheme)
         {
             ApplyTheme?.Invoke(LightTheme);
-            foreach (var opening in _panes.Values)
-                if (IsLive(opening)) opening.Surface?.SetLightTheme(LightTheme);
+            foreach (var document in _documents.Values)
+                document.Surface?.SetLightTheme(LightTheme);
             OnPropertyChanged(nameof(LightTheme));
         }
         OnPropertyChanged(nameof(CustomAppearance));

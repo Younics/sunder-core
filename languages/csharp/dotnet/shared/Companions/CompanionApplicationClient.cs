@@ -28,6 +28,8 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     private readonly CancellationTokenSource _closed = new();
     private readonly SemaphoreSlim _writer = new(1);
     private readonly SemaphoreSlim _capacity = new(MaxCalls, MaxCalls);
+    private readonly SemaphoreSlim _chunks = new(MaxChunks, MaxChunks);
+    private readonly SemaphoreSlim _observers = new(CompanionBrowserRules.MaxSurfaces, CompanionBrowserRules.MaxSurfaces);
     private readonly Dictionary<uint, TaskCompletionSource<CompanionMessage>> _pending = [];
     private readonly Task _reader;
     private uint _last;
@@ -113,8 +115,26 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     {
         if (!CompanionBrowserRules.Valid(frame)) throw InvalidMessage();
         var type = CompanionJson.Strict.RuntimeBrowserServiceFrame;
+        if (frame.Kind == "observe")
+            return CallAsync(ObserveBrowserService, frame.SurfaceId.ToByteArray(bigEndian: true), type,
+                result => CompanionBrowserRules.Matches(frame, result), token);
         return CallAsync(BrowserService, JsonSerializer.SerializeToUtf8Bytes(frame, type), type,
             result => CompanionBrowserRules.Matches(frame, result), token);
+    }
+
+    internal async Task<bool> SupportsPreloadingAsync(CancellationToken token)
+    {
+        try
+        {
+            await ExchangeAsync(new(Guid.NewGuid(), "preload", 0, default), token).ConfigureAwait(false);
+            return true;
+        }
+        catch (CompanionRequestException error) when (error.Code is Invalid or Unsupported)
+        {
+            // Earlier Supervisors reject the unknown kind on their existing
+            // service route. Never send a new message code to those peers.
+            return false;
+        }
     }
 
     private Task<RuntimeCompanionPackagePage> PackagesAsync(Guid instance, int page,
@@ -140,7 +160,13 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     {
         token.ThrowIfCancellationRequested();
         if (body.Length > MaxBytes) throw InvalidMessage();
-        if (!await _capacity.WaitAsync(0, token).ConfigureAwait(false))
+        var capacity = code switch
+        {
+            ReadBrowserChunk => _chunks,
+            ObserveBrowserService => _observers,
+            _ => _capacity,
+        };
+        if (!await capacity.WaitAsync(0, token).ConfigureAwait(false))
             throw new InvalidOperationException("Too many active companion requests.");
         try
         {
@@ -206,7 +232,7 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
                 throw InvalidMessage();
             }
         }
-        finally { _capacity.Release(); }
+        finally { capacity.Release(); }
     }
 
     private async Task SendAsync(CompanionMessage message, CancellationToken token)

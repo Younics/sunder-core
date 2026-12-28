@@ -339,18 +339,37 @@ hotbar view updates the shared selection. A settings panel stays on the device
 that opened it. Select **‹ Back** in a wide window, or open the menu on a
 narrow screen, to return to another view.
 
+On connection and after a package change, Browser and paired Desktop prepare
+the selected workspace first, then pins, other views and package Settings.
+You can start working while this runs. Selecting a view that's still starting
+joins that work. A background transfer finishes its outstanding ranges and
+then gives the selected view priority. Switching away keeps the document and
+unsaved edits alive until the view is retired.
+Prepared views stay hidden and cannot take input until selected. Preparation
+doesn't change the shared selection. Each connection keeps up to 32 documents;
+opening another can replace the least recently used hidden view.
+
 The Host checks the installed version and generation, reads the retained local
 projection or obtains the exact Registry projection, and returns a bounded
-inventory and file ranges over the encrypted connection. The companion checks
-each digest and revalidates the selection before revealing the view. Files can
-be reused in memory on the same enrollment. A change of package generation,
-loss of access or a disconnect retires the running view. The relay never needs
-the package archive or a Registry token.
+inventory and file ranges over the encrypted connection. Each pairing can
+keep up to 2,048 verified UI files (256 MiB) on the device, including framework
+files common to several packages. The companion checks file lengths and
+SHA-256 digests against a fresh authenticated inventory on reconnect. Missing
+or damaged files download again. Large WASM modules with different headers can
+reuse matching bytes from a complete local file only if the resulting file
+passes the same full digest check. If local storage is unavailable, views can
+still start from the Host. Forgetting a Host clears its cache. On Desktop, a
+locked file may remain after the enrollment and its key are removed.
+
+The companion rechecks access before showing a prepared view. A change of
+package generation, loss of access or a disconnect retires running documents.
+Cached files cannot open a view offline. The relay never needs the package
+archive or a Registry token.
 
 ## Package services
 
-The first service request opens a channel for the selected view. The Host
-checks the authenticated connection, installation, generation, projection,
+The first service request, including during preparation, opens a channel for
+that view. The Host checks the authenticated connection, installation, generation, projection,
 view declaration and capabilities. For `rpc.v1`, the installed package's
 App contract uses and grants still apply. Both Browser and paired Desktop can
 discover only contracts with selected methods. The Host checks each invocation
@@ -369,15 +388,23 @@ packages' settings are inaccessible. Keep credentials and validation that
 requires privileged access in the Worker. A settings-only channel has no
 RPC caller.
 
-`companion-services.v1` isolates up to six views per connection (five workspace
-panes and a private settings view), subject to the Runtime's overall caller
-limit and a maximum of 32 companion views. An idle pane yields when a sibling
-has a reply. A pane can close independently. Disconnecting retires every
-caller on that connection, including views still opening.
+The companion checks for preparation support with a read-only `preload`
+request on `companion-services.v1`. On an older Host it starts views on
+demand and retires closed documents to leave the six service slots available
+for five workspace panes and one private editor. Older clients continue to
+use the shared `take` operation.
+
+After negotiation the four ordinary requests can run alongside up to eight
+asset ranges and one outstanding `observe` read per service channel. An idle
+view cannot delay a reply to another view. The Host allows up to 32 channels
+per connection, subject to the Runtime's overall caller limit and a maximum
+of 128 companion channels. Each document keeps its own service channel across
+switches. Disconnecting retires every caller on that connection, including
+views still opening.
 
 Each view carries up to 32 calls, with a 1 MiB limit
 per message and 20 KiB fragments. The next item in a stream waits until
-the consumer advances. Closing the view, revoking the device or changing
+the consumer advances. Retiring the document, revoking the device or changing
 the package generation retires its calls and scopes. A Worker may continue
 work it already accepted. Read back the current state after a disconnect
 before deciding whether to submit another change.

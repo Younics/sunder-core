@@ -6,25 +6,28 @@ namespace Sunder.Runtime.Host.Services;
 
 internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, BrowserPresentationSource source)
 {
-    // One cold acquisition at a time. Two verified payloads (at most 128 MiB)
-    // can be shared by devices. No session, credential or grant is cached.
+    // Keep inventories separate from the two payloads (at most 128 MiB).
+    // Checking a live view must not evict another package's transfer or go
+    // back to the Registry just because the files have left memory.
     private readonly SemaphoreSlim _loading = new(1);
     private readonly List<Payload> _recent = [];
+    private readonly List<Inventory> _inventories = [];
 
-    private sealed record Payload(RuntimeBrowserPresentationKey Key, InstalledPackageRecord Installed, string Identity,
-        RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files, Dictionary<string, byte[]> Bytes);
+    private sealed record Inventory(RuntimeBrowserPresentationKey Key, InstalledPackageRecord Installed, string Identity,
+        RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files);
+    private sealed record Payload(Inventory Index, Dictionary<string, byte[]> Bytes);
 
     internal async Task RequireViewAsync(RuntimeBrowserPageRequest request, string viewId, CancellationToken token)
     {
         if (request.ProjectionIdentity is null || request.Page != 0 || !CompanionBrowserRules.Valid(request)) throw Invalid();
-        var payload = await GetAsync(request.Key, request.ProjectionIdentity, token);
+        var payload = await InspectAsync(request.Key, request.ProjectionIdentity, token);
         if (!payload.Views.Any(view => view.ViewId == viewId)) throw Invalid();
     }
 
     internal async Task<RuntimeBrowserPage> PageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
     {
         if (!CompanionBrowserRules.Valid(request)) throw Invalid();
-        var payload = await GetAsync(request.Key, request.ProjectionIdentity, token);
+        var payload = await InspectAsync(request.Key, request.ProjectionIdentity, token);
         var start = request.Page * RuntimeBrowserPage.PageSize;
         if (start >= Math.Max(payload.Files.Length, payload.Views.Length)) throw Invalid();
         return new(request.Key, payload.Identity, request.Page, payload.Views.Length, payload.Files.Length,
@@ -35,35 +38,57 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
     internal async Task<RuntimeBrowserChunk> ChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
     {
         if (!CompanionBrowserRules.Valid(request)) throw Invalid();
-        var payload = await GetAsync(request.Key, request.ProjectionIdentity, token);
+        var current = await access.RequireAsync(request.Key, token);
+        var payload = Find(request.Key, current) ?? await LoadAsync(request.Key, request.ProjectionIdentity, token);
+        if (payload.Index.Identity != request.ProjectionIdentity) throw Stale();
         if (!payload.Bytes.TryGetValue(request.FileSha256, out var file) || request.Offset >= file.Length) throw Invalid();
         var count = Math.Min(file.Length - request.Offset, RuntimeBrowserChunk.MaxBytes);
         return new(request, file.Length, file.AsMemory(request.Offset, count));
     }
 
-    private async Task<Payload> GetAsync(RuntimeBrowserPresentationKey key, string? projection, CancellationToken token)
+    private async Task<Inventory> InspectAsync(RuntimeBrowserPresentationKey key, string? projection, CancellationToken token)
     {
-        Payload? payload;
-        try { payload = Find(key, await access.RequireAsync(key, token)); }
+        Inventory? inventory;
+        try
+        {
+            var installed = await access.RequireAsync(key, token);
+            lock (_recent)
+            {
+                inventory = _inventories.Find(item => item.Key == key);
+                if (inventory is not null)
+                {
+                    RequireBinding(inventory, installed);
+                    _inventories.Remove(inventory);
+                    _inventories.Add(inventory);
+                }
+            }
+        }
         catch (RuntimeUnavailableException) when (projection is null)
         {
             // Only a new, unbound discovery may refresh distribution authority.
             // Range reads and already-open views never extend their own lease.
-            payload = null;
+            inventory = null;
         }
-        payload ??= await LoadAsync(key, projection, token);
-        if (projection is not null && payload.Identity != projection) throw Stale();
-        return payload;
+        inventory ??= (await LoadAsync(key, projection, token)).Index;
+        if (projection is not null && inventory.Identity != projection) throw Stale();
+        return inventory;
+    }
+
+    private static void RequireBinding(Inventory hit, InstalledPackageRecord installed)
+    {
+        // RequireAsync already consulted current policy. Renewable policy
+        // evidence may change without replacing the installed source.
+        if (!ReferenceEquals(hit.Installed, installed)
+            && !PackageStorePolicy.CatalogBindingsEqual([hit.Installed], [installed])) throw Stale();
     }
 
     private Payload? Find(RuntimeBrowserPresentationKey key, InstalledPackageRecord installed)
     {
         lock (_recent)
         {
-            var hit = _recent.Find(item => item.Key == key);
+            var hit = _recent.Find(item => item.Index.Key == key);
             if (hit is null) return null;
-            if (!ReferenceEquals(hit.Installed, installed)
-                && !PackageStorePolicy.CatalogBindingsEqual([hit.Installed], [installed])) throw Stale();
+            RequireBinding(hit.Index, installed);
             _recent.Remove(hit);
             _recent.Add(hit);
             return hit;
@@ -99,8 +124,14 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
             var current = await access.RequireAsync(key, token);
             if (!PackageStorePolicy.CatalogBindingsEqual([installed], [current])
                 || installed.Policy?.RegistryOrigin != current.Policy?.RegistryOrigin) throw Stale();
-            var result = new Payload(key, installed, presentation.Identity, views, files, bytes);
-            lock (_recent) _recent.Add(result);
+            var result = new Payload(new(key, installed, presentation.Identity, views, files), bytes);
+            lock (_recent)
+            {
+                _inventories.RemoveAll(item => item.Key == key);
+                if (_inventories.Count == 64) _inventories.RemoveAt(0);
+                _inventories.Add(result.Index);
+                _recent.Add(result);
+            }
             return result;
         }
         finally { _loading.Release(); }

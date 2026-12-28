@@ -23,8 +23,9 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
     private bool _usedServices;
     private bool _usedManagement;
 
-    private sealed class Call(CancellationToken token) : IDisposable
+    private sealed class Call(byte group, CancellationToken token) : IDisposable
     {
+        internal byte Group => group;
         internal readonly CancellationTokenSource Deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         internal Task Completion = Task.CompletedTask;
         internal volatile bool Sending;
@@ -55,10 +56,11 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     last = request.Id;
                     // A peer may have received the reply just before the
                     // corresponding local write continuation ran.
-                    if (calls.Count == MaxCalls && !calls.Values.Any(c => c.Completion.IsCompleted))
+                    var (group, limit) = Capacity(request.Code);
+                    if (calls.Values.Count(c => c.Group == group && !c.Completion.IsCompleted) >= limit)
                     {
-                        var sending = calls.Values.FirstOrDefault(c => c.Sending) ?? throw InvalidMessage();
-                        await sending.Completion.ConfigureAwait(false);
+                        var sending = calls.Values.FirstOrDefault(c => c.Group == group && c.Sending && !c.Completion.IsCompleted);
+                        if (sending is not null) await sending.Completion.ConfigureAwait(false);
                     }
                     foreach (var (id, prior) in calls.Where(p => p.Value.Completion.IsCompleted).ToArray())
                     {
@@ -66,7 +68,8 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                         calls.Remove(id);
                         prior.Dispose();
                     }
-                    var call = new Call(session.Lifetime);
+                    if (calls.Values.Count(c => c.Group == group) >= limit) throw InvalidMessage();
+                    var call = new Call(group, session.Lifetime);
                     calls.Add(request.Id, call);
                     call.Deadline.CancelAfter(TimeSpan.FromSeconds(30));
                     call.Completion = RespondAsync(request, call);
@@ -177,6 +180,10 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                     break;
                 case BrowserService:
                     service = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeBrowserServiceFrame);
+                    if (!CompanionBrowserRules.Valid(service) || service!.Kind == "observe") return new(Invalid, request.Id, []);
+                    break;
+                case ObserveBrowserService:
+                    service = new(new Guid(request.Body, bigEndian: true), "observe", 0, default);
                     if (!CompanionBrowserRules.Valid(service)) return new(Invalid, request.Id, []);
                     break;
             }
@@ -199,7 +206,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             var feature = request.Code switch
             {
                 ReadBrowserPage or ReadBrowserChunk => RuntimeProtocolFeatures.CompanionBrowserV1,
-                BrowserService => RuntimeProtocolFeatures.CompanionServicesV1,
+                BrowserService or ObserveBrowserService => RuntimeProtocolFeatures.CompanionServicesV1,
                 ReadPackages or WaitPackages => RuntimeProtocolFeatures.CompanionPackagesV1,
                 ReadMenu => RuntimeProtocolFeatures.CompanionMenuV1,
                 Manage => RuntimeProtocolFeatures.CompanionManagementV1,
@@ -227,7 +234,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             else if (service is not null)
             {
                 if (service.Presentation is { } page && page.Key.RuntimeInstanceId != instance) return new(Stale, request.Id, []);
-                _usedServices = true;
+                if (service.Kind != "preload") _usedServices = true;
                 var result = await client.ExchangeBrowserServiceAsync(new(_connectionId, service), token, RequireWorker)
                     .ConfigureAwait(false);
                 if (!CompanionBrowserRules.Matches(service, result)) return new(Unavailable, request.Id, []);

@@ -8,6 +8,7 @@ export function create() {
     frame.referrerPolicy = "no-referrer";
     frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
     frame.style.cssText = "position:absolute;visibility:hidden;border:none;display:block;z-index:1";
+    frame.inert = true;
     return { frame, rows: [], closed: false, queue: [], queued: 0, last: 0, calls: new Map() };
 }
 
@@ -78,7 +79,10 @@ export function cover(surface, x, y, width, height, dim, blocked, hidden) {
     if (surface.closed) return;
     surface.cover = {x, y, width, height};
     surface.frame.style.borderRadius = "16px";
-    surface.frame.style.display = hidden ? "none" : "block";
+    surface.hidden = hidden;
+    // Initial layout can be part of PrepareAsync. Allow that layout while
+    // invisible, then stop painting the parked document until it is selected.
+    surface.frame.style.display = hidden && surface.ready ? "none" : "block";
     drawer(surface, false, dim ? .86 : 0, blocked || hidden);
     clip(surface);
 }
@@ -140,6 +144,8 @@ export function drawer(surface, compact, progress, blocked) {
         frame.style.clipPath = "";
         frame.style.borderRadius = "";
     }
+    surface.blocked = blocked || !!surface.hidden;
+    blocked = surface.blocked || !surface.revealed;
     frame.inert = blocked;
     frame.style.pointerEvents = blocked ? "none" : "";
     frame.style.filter = progress > 0 ? `brightness(${1 - .55 * progress})` : "";
@@ -171,6 +177,7 @@ export async function show(surface, viewId, theme) {
             if (surface.closed) return;
             if (data === "ready" && !surface.ready) {
                 surface.ready = true;
+                if (surface.hidden) frame.style.display = "none";
                 // A preference can change while the package is starting.
                 changeTheme(surface, surface.theme === "light");
                 resolve();
@@ -201,7 +208,15 @@ export async function show(surface, viewId, theme) {
 }
 
 export function reveal(surface) {
-    if (surface.closed) throw new Error();
+    if (surface.closed || !surface.ready) throw new Error();
+    if (!surface.revealed) {
+        surface.revealed = true;
+        surface.port.postMessage("present");
+        if (!surface.blocked) {
+            surface.frame.inert = false;
+            surface.frame.style.pointerEvents = "";
+        }
+    }
     surface.frame.style.visibility = "visible";
 }
 

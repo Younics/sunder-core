@@ -24,9 +24,9 @@ internal sealed class CompanionBrowserServices(
     RuntimeRpcBroker broker, RuntimeRpcPolicyOptions limits) : IDisposable
 {
     private readonly object _gate = new();
-    // Five workspace regions and one private settings view. Connection IDs
-    // come from the Supervisor; a device can choose only its surface IDs.
-    private const int MaxSurfacesPerConnection = 6;
+    // Prepared documents use the same individually authorized callers as
+    // visible ones. Bound each connection independently of the Runtime limit.
+    private const int MaxSurfacesPerConnection = CompanionBrowserRules.MaxSurfaces;
     private readonly record struct Slot(Guid Connection, Guid Surface);
     private readonly Dictionary<Slot, CompanionServiceSurface> _active = [];
     private readonly Dictionary<Slot, Opening> _opening = [];
@@ -49,6 +49,9 @@ internal sealed class CompanionBrowserServices(
         if (!retire && !CompanionBrowserRules.Valid(frame)) throw Invalid();
         var slot = new Slot(connection, frame.SurfaceId);
         var ack = new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default);
+        // This read-only probe establishes support for independent observers.
+        // It never acquires a view, refreshes a lease or opens a caller.
+        if (frame.Kind == "preload") return ack;
         if (retire || frame.Kind == "close")
         {
             bool Matches(Slot key) => retire ? key.Connection == connection : key == slot;
@@ -69,7 +72,7 @@ internal sealed class CompanionBrowserServices(
             var pending = new Opening();
             lock (_gate)
             {
-                if (_disposed || _active.Count + _opening.Count >= Math.Min(32, limits.MaxAppCallerSessions)
+                if (_disposed || _active.Count + _opening.Count >= Math.Min(128, limits.MaxAppCallerSessions)
                     || _active.Keys.Concat(_opening.Keys).Count(k => k.Connection == connection) >= MaxSurfacesPerConnection
                     || _active.ContainsKey(slot) || !_opening.TryAdd(slot, pending)) throw Unavailable();
             }
@@ -89,12 +92,15 @@ internal sealed class CompanionBrowserServices(
         {
             await access.RequireAsync(surface.Key, token);
             surface.Touch();
-            if (frame.Kind != "take")
+            if (frame.Kind is not ("take" or "observe"))
             {
                 surface.Accept(frame);
                 return ack;
             }
-            var reply = await TakeAsync(connection, surface, token);
+            // The preparing client reserves one pending read per surface.
+            // Earlier clients use the original shared observation slot.
+            var reply = frame.Kind == "observe" ? await surface.TakeAsync(token)
+                : await TakeAsync(connection, surface, token);
             await access.RequireAsync(surface.Key, token);
             surface.Lifetime.ThrowIfCancellationRequested();
             return reply;

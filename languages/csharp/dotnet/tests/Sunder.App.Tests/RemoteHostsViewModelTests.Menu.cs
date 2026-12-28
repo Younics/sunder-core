@@ -19,8 +19,12 @@ public sealed partial class RemoteHostsViewModelTests
             store.Saved.Add(store.First);
             var layout = new Layout();
             var session = store.Next = MenuSession(store.First);
-            var surface = new Surface();
-            await using var model = new RemoteHostsViewModel(store, () => surface, layout) { Compact = true };
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new());
+                return surfaces[^1];
+            }, layout) { Compact = true };
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             foreach (var pin in model.Pins) model.TogglePin(pin);
@@ -35,6 +39,7 @@ public sealed partial class RemoteHostsViewModelTests
                 Navigation = new(RightTop: target.Key, PrimaryViewId: target.Key.ViewId),
             });
             await session.ObservedAgain.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var surface = surfaces.Single(s => s.View == Home);
             Assert.False(surface.Revealed);
             model.Dismiss();
             await WaitForUiAsync();
@@ -67,8 +72,12 @@ public sealed partial class RemoteHostsViewModelTests
             var session = store.Next = MenuSession(store.First);
             var inspected = 0;
             session.Metadata = request => { inspected++; return Page(request); };
-            var surface = new Surface();
-            await using var model = new RemoteHostsViewModel(store, () => surface, layout) { Compact = true };
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new());
+                return surfaces[^1];
+            }, layout) { Compact = true };
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             Assert.True(model.ShowHome);
@@ -76,7 +85,13 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(9, model.MenuViews.Count);
             Assert.Equal(5, model.Pins.Count);
             Assert.Equal("studio", Assert.Single(model.StackPackages).Key.PackageId);
-            Assert.Equal(0, inspected);
+            // Only studio's verified inventory actually contains the menu's
+            // view IDs. The eight other rows (including every pin) fail closed.
+            await model.Preparation;
+            Assert.Equal([Home, Settings], surfaces.Select(s => s.View));
+            Assert.All(surfaces, s => Assert.True(s.Covered && !s.Revealed));
+            var inspectedBeforePinning = inspected;
+            Assert.True(inspectedBeforePinning >= 9);
             var home = model.MenuViews.Last();
             var settings = Assert.Single(model.PackageSettings);
             model.ToggleDrawer();
@@ -86,14 +101,15 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(6, model.Pins.Count);
             Assert.Same(home, model.Pins.Last());
             Assert.True(model.DrawerOpen);
-            Assert.Equal(0, inspected);
+            Assert.Equal(inspectedBeforePinning, inspected);
             model.Dismiss();
             await model.SelectViewAsync(settings);
             Assert.False(model.DrawerOpen);
-            Assert.True(surface.Revealed);
+            Assert.True(surfaces[1].Revealed);
             Assert.Empty(session.Updates);
             await model.NavigateAsync("profile");
-            Assert.Equal(1, surface.Disposals);
+            Assert.True(surfaces[1].Covered);
+            Assert.Equal(0, surfaces[1].Disposals);
             model.NameDraft = "Morgan Lee";
             model.SaveProfileCommand.Execute(null);
             Assert.Equal("ML", model.Initials);
@@ -111,7 +127,7 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(6, model.Pins.Count);
             Assert.Equal(priorCount, inspected);
             var active = model.Pins.Last();
-            surface = new();
+            var surface = surfaces.Last(s => s.View == Home);
             var opening = model.SelectViewAsync(active);
             var update = Assert.Single(session.Updates);
             Assert.Equal(active.Key, update.Navigation.RightTop);
@@ -126,7 +142,7 @@ public sealed partial class RemoteHostsViewModelTests
             await model.BackAsync();
             Assert.Empty(model.Pins);
             Assert.False(model.ShowHome);
-            Assert.Equal(1, surface.Disposals);
+            Assert.All(surfaces, item => Assert.Equal(1, item.Disposals));
             model.ReviewForget(Assert.Single(model.Profiles));
             await model.ForgetAsync();
             Assert.Empty(layout.Saved);

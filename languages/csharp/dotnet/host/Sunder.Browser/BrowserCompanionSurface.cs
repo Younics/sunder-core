@@ -12,6 +12,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     private Rect? _bounds;
     private bool _disposed;
     private bool _light;
+    private bool _parked;
 
     public Control Content { get; } = new Border();
 
@@ -29,6 +30,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     public void Cover(Rect? overlay, bool dim, bool dragging, bool hidden)
     {
         if (_disposed) return;
+        _parked = hidden;
         var box = overlay.GetValueOrDefault();
         SetCover(_surface, box.X, box.Y, box.Width, box.Height, dim, dragging || overlay.HasValue, hidden);
     }
@@ -48,7 +50,8 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     private void Arrange(object? sender, EventArgs args)
     {
         if (_disposed) return;
-        var bounds = TopLevel.GetTopLevel(Content) is { } root && Content.TranslatePoint(default, root) is { } offset
+        var bounds = _parked ? new Rect(0, 0, 420, 600)
+            : TopLevel.GetTopLevel(Content) is { } root && Content.TranslatePoint(default, root) is { } offset
             ? new Rect(offset, Content.Bounds.Size) : default;
         if (_bounds == bounds) return;
         _bounds = bounds;

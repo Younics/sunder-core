@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Sunder.App.Services;
 using Sunder.Runtime.Contracts;
 using static Sunder.Companions.CompanionBrowserRules;
 
@@ -6,7 +7,7 @@ namespace Sunder.Companions;
 
 // The authenticated Host resolves the projection. A catalog row, remembered
 // view, previous download or locally cached file never authorizes activation.
-internal sealed class CompanionPresentation
+internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
 {
     internal sealed record Inventory(RuntimeBrowserPage First, RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files);
 
@@ -61,75 +62,201 @@ internal sealed class CompanionPresentation
         return Matches(request, page) ? page : throw Invalid();
     }
 
-    // One in-memory projection, including at most one unfinished file. Bytes can
-    // survive a reconnect to this enrollment, but grants and view instances cannot.
-    private sealed record CacheKey(CompanionProfile Profile, string Package, string Version, string Source, string Projection);
-    private sealed class Download(int size)
+    // Framework files are often identical across many packages. A new
+    // authenticated inventory must name the same digest and size to reuse
+    // one. An unfinished range is specific to its original projection.
+    private readonly record struct Source(string Package, string Version, string Content, string Projection);
+
+    private sealed class Download(byte[] data, int offset, Source source)
     {
-        internal readonly byte[] Data = new byte[size];
-        internal int Offset;
+        internal readonly byte[] Data = data;
+        internal Source Origin = source;
+        internal int Offset = offset;
+        internal long LastUse;
     }
 
     private readonly SemaphoreSlim _gate = new(1);
+    private readonly List<Func<bool>> _waiting = [];
     private readonly Dictionary<string, Download> _cache = new(StringComparer.Ordinal);
-    private CacheKey? _key;
+    private RememberedHost? _host;
+    private long _use;
+    private int _bytes;
 
-    internal async Task<IReadOnlyDictionary<string, byte[]>> DownloadAsync(IRemoteSession session, Inventory inventory,
-        Action<int> progress, CancellationToken token)
+    private void Remove(string digest)
     {
-        await _gate.WaitAsync(token);
+        if (_cache.Remove(digest, out var entry)) _bytes -= entry.Data.Length;
+    }
+
+    private async Task<Download> GetAsync(RememberedHost host, Source source, RuntimeBrowserFile file, CancellationToken token)
+    {
+        if (_cache.TryGetValue(file.Sha256, out var hit) && hit.Data.Length == file.Size
+            && (hit.Offset == file.Size || hit.Origin == source)) return hit;
+        Remove(file.Sha256);
+        while (_bytes + file.Size > 96 * 1024 * 1024 || _cache.Count >= ICompanionAssetStore.MaxEntries)
+            Remove(_cache.MinBy(pair => pair.Value.LastUse).Key);
+        byte[]? saved = null;
+        if (store is not null)
+        {
+            try { saved = await store.ReadAsync(host, file.Sha256, file.Size, token); }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+            token.ThrowIfCancellationRequested();
+        }
+        _bytes += file.Size;
+        return _cache[file.Sha256] = saved?.Length == file.Size
+            ? new(saved, file.Size, source) : new(new byte[file.Size], 0, source);
+    }
+
+    private static async Task ReadRangesAsync(IRemoteSession session, RuntimeBrowserPage first, RuntimeBrowserFile file,
+        Download item, int end, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+    {
+        // Keep a small window in flight on a high-latency link. Even when
+        // replies arrive out of order, only a verified contiguous prefix is
+        // eligible for resumption. Drain the window before releasing _gate.
+        var window = Math.Clamp(session.DownloadWindow, 1, CompanionMessage.MaxChunks);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pending = new Queue<(RuntimeBrowserChunkRequest Request, Task<RuntimeBrowserChunk> Reply)>(window);
+        var next = item.Offset;
         try
         {
-            await RevalidateAsync(session, inventory, token);
-            var key = inventory.First.Key;
-            var identity = new CacheKey(session.Host.Profile, key.PackageId, key.Version, key.SourceContentIdentity,
-                inventory.First.ProjectionIdentity);
-            if (identity != _key) _cache.Clear();
-            _key = identity;
-            var needed = inventory.Files.Select(f => f.Sha256).ToHashSet(StringComparer.Ordinal);
-            foreach (var id in _cache.Keys.Where(k => !needed.Contains(k)).ToArray()) _cache.Remove(id);
-            var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-            var total = inventory.Files.Sum(f => f.Size);
-            var received = 0;
-            var percent = -1;
-            void Report(int count)
-            {
-                var value = (int)(100L * (received + count) / total);
-                if (value != percent) progress(percent = value);
-            }
-            foreach (var file in inventory.Files)
+            while (item.Offset < end)
             {
                 token.ThrowIfCancellationRequested();
-                if (!_cache.TryGetValue(file.Sha256, out var item) || item.Data.Length != file.Size)
-                    _cache[file.Sha256] = item = new(file.Size);
-                var reuse = item.Offset > 0;
-                while (true)
+                // Stop filling the window as soon as a selected view needs
+                // the connection. Finish the ranges already requested.
+                while (next < end && pending.Count < window && !shouldYield())
                 {
-                    while (item.Offset < file.Size)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var request = new RuntimeBrowserChunkRequest(key, identity.Projection, file.Sha256, item.Offset);
-                        var chunk = await session.ReadBrowserChunkAsync(request, token);
-                        token.ThrowIfCancellationRequested();
-                        if (!Matches(request, chunk) || chunk.FileSize != file.Size) throw Invalid();
-                        chunk.Data.Span.CopyTo(item.Data.AsSpan(item.Offset));
-                        item.Offset += chunk.Data.Length;
-                        Report(item.Offset);
-                    }
-                    if (Convert.ToHexStringLower(SHA256.HashData(item.Data)) == file.Sha256) break;
-                    item.Offset = 0;
-                    // Repair corrupt cached bytes once. A fresh mismatch fails closed.
-                    if (!reuse) throw Invalid();
-                    reuse = false;
+                    var request = new RuntimeBrowserChunkRequest(first.Key, first.ProjectionIdentity, file.Sha256, next);
+                    pending.Enqueue((request, session.ReadBrowserChunkAsync(request, stop.Token)));
+                    next += RuntimeBrowserChunk.MaxBytes;
                 }
-                result.Add(file.Name, item.Data);
-                received += file.Size;
-                Report(0);
+                if (pending.Count == 0) return;
+                var (range, reply) = pending.Dequeue();
+                var chunk = await reply;
+                token.ThrowIfCancellationRequested();
+                if (range.Offset != item.Offset || !Matches(range, chunk) || chunk.FileSize != file.Size) throw Invalid();
+                chunk.Data.Span.CopyTo(item.Data.AsSpan(item.Offset));
+                item.Offset += chunk.Data.Length;
+                report(item.Offset);
             }
-            await RevalidateAsync(session, inventory, token);
-            return result;
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (pending.Count != 0)
+            {
+                stop.Cancel();
+                try { await Task.WhenAll(pending.Select(part => part.Reply)); }
+                catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+            }
+        }
+    }
+
+    private static bool Verified(RuntimeBrowserFile file, Download item)
+        => Convert.ToHexStringLower(SHA256.HashData(item.Data)) == file.Sha256;
+
+    private async Task TryReuseModuleAsync(IRemoteSession session, RuntimeBrowserPage first,
+        RuntimeBrowserFile file, Download item, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+    {
+        // Large WASM modules built with the same toolchain can differ only in
+        // their initial memory declaration. Try a single complete local copy
+        // after reading the new header. Never advance the resumable prefix
+        // over guessed bytes unless the entire declared digest matches.
+        const int header = CompanionMessage.MaxChunks * RuntimeBrowserChunk.MaxBytes;
+        if (file.Size < 1024 * 1024 || !file.Name.EndsWith(".wasm", StringComparison.Ordinal)) return;
+        var candidate = _cache.Values.Where(other => other.Data.Length == file.Size && other.Offset == file.Size)
+            .MaxBy(other => other.LastUse);
+        if (candidate is null) return;
+        await ReadRangesAsync(session, first, file, item, header, report, shouldYield, token);
+        if (item.Offset < header) return;
+        candidate.Data.AsSpan(header).CopyTo(item.Data.AsSpan(header));
+        if (Verified(file, item)) item.Offset = file.Size;
+    }
+
+    private async Task<byte[]?> ReadFileAsync(IRemoteSession session, RuntimeBrowserPage first, Source source,
+        RuntimeBrowserFile file, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+    {
+        var item = await GetAsync(session.Host, source, file, token);
+        item.LastUse = ++_use;
+        var resumed = item.Offset > 0 && item.Offset < file.Size;
+        if (item.Offset == file.Size)
+        {
+            if (Verified(file, item)) return item.Data;
+            if (file.Size == 0) throw Invalid();
+            // A damaged complete entry gets one clean transfer.
+            item.Offset = 0;
+            item.Origin = source;
+        }
+        if (!resumed) await TryReuseModuleAsync(session, first, file, item, report, shouldYield, token);
+        while (item.Offset < file.Size)
+        {
+            await ReadRangesAsync(session, first, file, item, file.Size, report, shouldYield, token);
+            if (item.Offset < file.Size) return null;
+            if (Verified(file, item)) break;
+            item.Offset = 0;
+            // A resumed prefix can also be damaged. Retry only that case.
+            if (!resumed) throw Invalid();
+            resumed = false;
+        }
+        if (store is not null)
+        {
+            try { await store.SaveAsync(session.Host, file.Sha256, item.Data, token); }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+            token.ThrowIfCancellationRequested();
+        }
+        return item.Data;
+    }
+
+    internal async Task<IReadOnlyDictionary<string, byte[]>> DownloadAsync(IRemoteSession session, Inventory inventory,
+        Action<int> progress, CancellationToken token, Func<bool>? selected = null)
+    {
+        var key = inventory.First.Key;
+        var source = new Source(key.PackageId, key.Version, key.SourceContentIdentity, inventory.First.ProjectionIdentity);
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var total = inventory.Files.Sum(f => f.Size);
+        var received = 0;
+        var percent = -1;
+        void Report(int count)
+        {
+            var value = (int)(100L * (received + count) / total);
+            if (value > percent) progress(percent = value);
+        }
+        // Selection can change while a transfer is queued or already running.
+        // A parked view must not hold up an opening for a whole projection.
+        selected ??= static () => true;
+        bool ShouldYield()
+        {
+            if (selected()) return false;
+            lock (_waiting) return _waiting.Any(visible => visible());
+        }
+        while (result.Count < inventory.Files.Length)
+        {
+            lock (_waiting) _waiting.Add(selected);
+            try { await _gate.WaitAsync(token); }
+            finally { lock (_waiting) _waiting.Remove(selected); }
+            try
+            {
+                if (ShouldYield()) continue;
+                await RevalidateAsync(session, inventory, token);
+                if (_host != session.Host)
+                {
+                    _cache.Clear();
+                    _bytes = 0;
+                    _host = session.Host;
+                }
+                while (result.Count < inventory.Files.Length && !ShouldYield())
+                {
+                    token.ThrowIfCancellationRequested();
+                    var file = inventory.Files[result.Count];
+                    var bytes = await ReadFileAsync(session, inventory.First, source, file, Report, ShouldYield, token);
+                    if (bytes is null) break;
+                    result.Add(file.Name, bytes);
+                    received += file.Size;
+                    Report(0);
+                }
+            }
+            finally { _gate.Release(); }
+        }
+        await RevalidateAsync(session, inventory, token);
+        return result;
     }
 
     private static InvalidDataException Invalid() => new("Invalid companion presentation.");

@@ -339,6 +339,62 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_PreparingAssetsAndIdleObserversLeaveRoomForNavigationAndActiveReplies()
+    {
+        var worker = new Worker();
+        await WithApplicationAsync(worker, async (client, _) =>
+            Assert.False(await client.SupportsPreloadingAsync(Token)));
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true, browser: true));
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 4, "studio", "1.0.0", new('a', 64));
+        var range = new RuntimeBrowserChunkRequest(key, new('b', 64), new('c', 64), 0);
+        var active = Guid.NewGuid();
+        var ready = Signal();
+        var release = Signal();
+        var pending = 0;
+        async Task WaitAsync(CancellationToken token)
+        {
+            if (Interlocked.Increment(ref pending) == CompanionMessage.MaxChunks + CompanionBrowserRules.MaxSurfaces - 1)
+                ready.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }
+        worker.Handle = async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v1/shell/navigation") return Json(worker.Snapshot);
+            if (request.RequestUri.AbsolutePath == "/api/v1/packages/companion/browser/chunk")
+            {
+                Assert.Equal(range, await request.Content!.ReadFromJsonAsync<RuntimeBrowserChunkRequest>(token));
+                await WaitAsync(token);
+                return Json(new RuntimeBrowserChunk(range, 1, new byte[] { 1 }));
+            }
+            var envelope = await request.Content!.ReadFromJsonAsync<RuntimeBrowserServiceRequest>(token);
+            var frame = envelope!.Frame;
+            if (frame.Kind is "preload" or "retire") return Json(new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", 0, default));
+            Assert.Equal("observe", frame.Kind);
+            if (frame.SurfaceId == active) return Json(frame with { Kind = "value", Call = 1, Data = new byte[] { 2 } });
+            await WaitAsync(token);
+            return Json(frame with { Kind = "idle" });
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            Assert.True(await client.SupportsPreloadingAsync(Token));
+            var idle = Enumerable.Range(1, CompanionBrowserRules.MaxSurfaces - 1)
+                .Select(_ => client.ExchangeAsync(new(Guid.NewGuid(), "observe", 0, default), Token)).ToArray();
+            var chunks = Enumerable.Range(0, CompanionMessage.MaxChunks)
+                .Select(_ => client.ReadBrowserChunkAsync(range, Token)).ToArray();
+            await ready.Task.WaitAsync(Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReadBrowserChunkAsync(range, Token));
+            Assert.Equal(worker.Snapshot, await client.ReadNavigationAsync(Token));
+            var reply = await client.ExchangeAsync(new(active, "observe", 0, default), Token);
+            Assert.Equal(active, reply.SurfaceId);
+            Assert.Equal("value", reply.Kind);
+            Assert.All(idle, observation => Assert.False(observation.IsCompleted));
+            release.SetResult();
+            Assert.All(await Task.WhenAll(idle), frame => Assert.Equal("idle", frame.Kind));
+            Assert.All(await Task.WhenAll(chunks), part => Assert.Equal(range, part.Request));
+        });
+    }
+
+    [Fact]
     public async Task Application_ServiceOwnershipIsPrivateToOneConnectionAndRetiredOnRevocation()
     {
         var worker = new Worker();

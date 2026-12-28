@@ -58,7 +58,10 @@ internal sealed partial class RemoteHostsViewModel
 
     private void ApplyCover(Opening opening)
     {
-        if (opening.Surface is ICompanionWorkspaceSurface surface) surface.Cover(_cover, _dim, _dragging, CompactConnected);
+        // An old document may already have been visible once. Layout events
+        // cannot uncover it during authorization for a new placement.
+        if (opening.Ready && opening.Surface is ICompanionWorkspaceSurface surface)
+            surface.Cover(_cover, _dim, _dragging, CompactConnected);
     }
 
     [RelayCommand]
@@ -224,7 +227,7 @@ internal sealed partial class RemoteHostsViewModel
     }
 
     // Only a fully admitted document can move between presenters. Its service
-    // session and policy watcher continue to belong to the same opening.
+    // session and policy watcher stay with the document.
     private Opening? PrimaryPane() => _selection?.Current is { } current
         ? _panes.Values.FirstOrDefault(o => o.Ready && IsLive(o) && IsFocused(o, current.Navigation))
         : null;
@@ -309,7 +312,6 @@ internal sealed partial class RemoteHostsViewModel
                 { Pane = pane, View = selected.Item.View };
             _panes.Add(pane, opening);
             pane.Selected = selected;
-            pane.Status = "Checking view…";
             _ = OpenPaneAsync(opening, session, catalog);
         }
         OnPropertyChanged(nameof(HasBottom));
@@ -319,21 +321,10 @@ internal sealed partial class RemoteHostsViewModel
     private async Task OpenPaneAsync(Opening opening, IRemoteSession session, RuntimeCompanionPackagePage catalog)
     {
         var token = opening.Stop.Token;
-        var p = opening.Row.Package;
-        var key = new RuntimeBrowserPresentationKey(catalog.RuntimeInstanceId, catalog.SessionGeneration,
-            p.PackageId, p.Version, p.SourceContentIdentity);
         try
         {
-            var inventory = await CompanionPresentation.InspectAsync(session, key, token);
-            if (!IsLive(opening)) return;
-            if (!inventory.Views.Contains(opening.View!)) throw new InvalidDataException();
-            await StartSurfaceAsync(opening, session, inventory, opening.View!, token);
-            if (!IsLive(opening)) return;
-            await opening.Surface!.RevealAsync(token);
-            if (!IsLive(opening)) return;
-            opening.Ready = true;
-            opening.Pane!.Status = "";
-            _ = WatchAccessAsync(opening, session, inventory, token);
+            await AcquireAsync(opening, session, catalog, token);
+            if (IsLive(opening)) await RevealAsync(opening, token);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {

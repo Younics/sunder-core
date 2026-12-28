@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Sunder.Companions;
 
-internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault vault) : ICompanionProfiles
+internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanionKeyVault vault) : ICompanionProfiles, ICompanionAssetStore
 {
     private const int Capacity = RememberedHost.Capacity;
 
@@ -192,7 +192,8 @@ internal sealed class NativeCompanionProfiles(string appRoot, ICompanionKeyVault
         var entries = Read(file);
         var current = Find(entries, selected);
         file.Commit(Serialize(entries.Where(e => e != current).ToArray()));
-        vault.Delete(Account(selected));
+        try { vault.Delete(Account(selected)); }
+        finally { ForgetAssets(selected); }
     }
 
     private static string Account(RememberedHost selected)

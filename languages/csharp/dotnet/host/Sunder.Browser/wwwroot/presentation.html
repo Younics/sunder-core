@@ -26,7 +26,7 @@
       const [port] = event.ports;
       const { rows, viewId, theme } = event.data;
       document.documentElement.classList.toggle("light", theme === "light");
-      let close, changeTheme, retired = false;
+      let close, changeTheme, present, retired = false;
       const pending = new Map();
       const wait = (call, action, body = "") => new Promise(resolve => {
           if (retired) return resolve("failed:");
@@ -45,6 +45,11 @@
       };
       port.onmessage = async ({ data }) => {
           if (retired) return;
+          if (data === "present") {
+              try { await present?.(); }
+              catch { if (!retired) port.postMessage("unavailable"); }
+              return;
+          }
           if (data === "theme:light" || data === "theme:dark") {
               // Earlier generated views only accept the startup argument.
               if (changeTheme) {
@@ -76,6 +81,7 @@
       const status = value => { if (!retired) port.postMessage(value); };
       try {
           const files = new Map(rows);
+          rows.length = 0;
           function resource(name) {
               const bytes = files.get(name);
               if (!(bytes instanceof Uint8Array)) throw new Error();
@@ -97,18 +103,20 @@
               }
               const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
               modules.set(name, url);
+              files.delete(name);
               return url;
           }
           // Avalonia imports its picker on first use, outside the .NET resource
           // loader. Resolve only that exact module from this view's inventory.
           const storage = "_content/Avalonia.Browser/storage.js";
+          const storageModule = files.has(storage) ? moduleUrl(storage) : null;
           const map = document.createElement("script");
           map.type = "importmap";
           map.textContent = JSON.stringify({ imports: {
-              [assetBase + storage]: files.has(storage) ? moduleUrl(storage) : null
+              [assetBase + storage]: storageModule
           } });
           document.head.appendChild(map);
-          if (files.has(storage)) {
+          if (storageModule) {
               // The file dialog adapter appends a single-use input to body
               // and awaits change. A dismissed picker emits only cancel.
               function finishPicker({ target, type }) {
@@ -124,6 +132,7 @@
           const { dotnet } = await import(moduleUrl("_framework/dotnet.js"));
           if (retired) return;
           globalThis.sunderPresentationStatus = status;
+          const loaded = new Set();
           const runtime = await dotnet.withApplicationArguments(viewId, theme)
               .withConfig({ loadAllSatelliteResources: true })
               .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
@@ -139,14 +148,32 @@
                       key = "_framework/" + culture + "/" + file;
                   }
                   if (name.endsWith(".js")) return moduleUrl(key);
+                  loaded.add(key);
                   return Promise.resolve(new Response(resource(key), {headers:{
                       "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
                   }}));
               }).create();
           if (retired) return;
+          // The runtime has consumed these assemblies. Keep lazy resources
+          // available without retaining a second full payload per live view.
+          for (const key of loaded) files.delete(key);
+          loaded.clear();
           const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
           close = exports.Sunder.Presentation.PresentationApp.Close;
           changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
+          present = exports.Sunder.Presentation.PresentationApp.Present;
+          const defer = exports.Sunder.Presentation.PresentationApp.DeferPresentation;
+          if (defer) defer();
+          else {
+              // Older generated Avalonia applications request WebGL first.
+              // Use their own software target inside this frame so starting a
+              // later view cannot evict a live workspace's graphics context.
+              const { WebRenderTargetRegistry, SoftwareRenderTarget } =
+                  await import(globalThis.sunderPresentationAvalonia());
+              if (typeof WebRenderTargetRegistry?.createRenderTarget === "function" &&
+                  typeof SoftwareRenderTarget === "function")
+                  WebRenderTargetRegistry.createRenderTarget = canvas => new SoftwareRenderTarget(canvas);
+          }
           if (!retired) await runtime.runMain();
       } catch { status("unavailable"); }
   }

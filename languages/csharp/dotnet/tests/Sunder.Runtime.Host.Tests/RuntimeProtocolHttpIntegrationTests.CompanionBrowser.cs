@@ -617,6 +617,18 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         Assert.Equal(second.SurfaceId, sibling.SurfaceId);
         Assert.Equal("value", sibling.Kind);
         Assert.Equal(1, sibling.Call);
+        // An independent read on a prepared view does not release or
+        // consume a different view's pending reply.
+        var observe = take with { Kind = "observe" };
+        Assert.Equal("ack", (await Send(observe with { Kind = "preload", SurfaceId = Guid.NewGuid() })).Kind);
+        var parked = Send(observe with { SurfaceId = second.SurfaceId });
+        var foreground = Send(observe);
+        await Send(Call(2, "rpc.profile", null) with { SurfaceId = second.SurfaceId });
+        var separate = await parked;
+        Assert.Equal((second.SurfaceId, "value", 2), (separate.SurfaceId, separate.Kind, separate.Call));
+        Assert.False(foreground.IsCompleted);
+        await Send(Call(report.Call + 1, "rpc.profile", null));
+        Assert.Equal(id, (await foreground).SurfaceId);
         await Send(new(second.SurfaceId, "close", 0, default));
         await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take with { SurfaceId = second.SurfaceId }));
         Assert.Equal(RuntimeRpcBroker.PresentationProfile(new()), profile);
@@ -635,7 +647,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Send(take));
         await services.ExchangeAsync(other with { Frame = begin with { Call = 2 } }, token);
         Assert.Equal("value", (await services.ExchangeAsync(other with { Frame = take }, token)).Kind);
-        var siblings = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+        var siblings = Enumerable.Range(0, 31).Select(_ => Guid.NewGuid()).ToArray();
         foreach (var key in siblings)
             await services.ExchangeAsync(other with { Frame = second with { SurfaceId = key } }, token);
         await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(other with { Frame = second }, token));

@@ -19,6 +19,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
     internal const byte BrowserService = 0x27;
     internal const byte ReadMenu = 0x28;
     internal const byte Manage = 0x29;
+    internal const byte ObserveBrowserService = 0x2a;
     internal const byte Cancel = 0x2f;
 
     internal const byte Ok = 0x40;
@@ -30,9 +31,20 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
     internal const byte Cancelled = 0x46;
 
     internal const int MaxCalls = 4;
+    internal const int MaxChunks = 8;
     internal const int MaxBytes = 32 * 1024;
     private const int Header = 9;
     private const int Frame = CompanionChannel.MaxFrameBytes;
+
+    // A transfer or idle observer cannot consume admission for navigation,
+    // revocation and foreground actions. Only these two read operations have
+    // independent capacity; package calls retain the ordinary request limit.
+    internal static (byte Group, int Limit) Capacity(byte code) => code switch
+    {
+        ReadBrowserChunk => (ReadBrowserChunk, MaxChunks),
+        ObserveBrowserService => (ObserveBrowserService, CompanionBrowserRules.MaxSurfaces),
+        _ => (0, MaxCalls),
+    };
 
     internal static async Task<CompanionMessage> ReadAsync(byte[] first, bool request,
         Func<CancellationToken, Task<byte[]>> read, CancellationToken token)
@@ -50,6 +62,7 @@ internal sealed record CompanionMessage(byte Code, uint Id, byte[] Body)
             WaitNavigation => size == 24,
             ReadPackages => size == 20, // Runtime instance + page
             WaitPackages => size == 28, // Runtime instance + cursor + page
+            ObserveBrowserService => size == 16, // surface ID only
             ReadBrowserPage or ReadBrowserChunk or ReadMenu or Manage => size is > 0 and <= 4096,
             BrowserService => size > 0,
             _ => false,

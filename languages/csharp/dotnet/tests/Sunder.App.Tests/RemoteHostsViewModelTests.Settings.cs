@@ -9,7 +9,7 @@ namespace Sunder.App.Tests;
 public sealed partial class RemoteHostsViewModelTests
 {
     [Fact]
-    public Task CompactSettingsKeepOneLiveDocumentAndReleaseItWhenTheHostChangesSelection()
+    public Task CompactSettingsPreservePreparedDocumentsAndDropTheReturnTargetWhenHostSelectionChanges()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -22,7 +22,9 @@ public sealed partial class RemoteHostsViewModelTests
             }, new Layout()) { Compact = true };
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
-            var primary = Assert.Single(panels);
+            await model.Preparation;
+            Assert.Equal(10, panels.Count);
+            var primary = panels.Single(p => p.Revealed);
             Assert.Same(primary.Content, model.PresentationContent);
             Assert.False(model.ShowPresentationHeader);
             await model.NavigateAsync("settings");
@@ -30,7 +32,7 @@ public sealed partial class RemoteHostsViewModelTests
             model.ChooseThemeCommand.Execute("light");
             Assert.Equal([false, true], primary.Themes);
             await model.SelectViewAsync(Assert.Single(model.PackageSettings));
-            var editor = panels[1];
+            var editor = panels.Single(p => p.View == Settings);
             Assert.Same(editor.Content, model.PresentationContent);
             Assert.True(model.ShowPresentationHeader);
             Assert.False(editor.Covered);
@@ -45,7 +47,7 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Same(primary.Content, model.PresentationContent);
             Assert.False(primary.Covered || model.ShowPresentationHeader);
             Assert.Equal(0, primary.Disposals);
-            Assert.All(panels.Skip(1), panel => Assert.Equal(1, panel.Disposals));
+            Assert.All(panels.Where(p => p != primary), p => Assert.True(p.Covered && p.Disposals == 0));
             await model.NavigateAsync("settings");
             await model.SelectViewAsync(model.MenuViews[1]);
             Assert.Same(primary.Content, model.PresentationContent);
@@ -56,7 +58,8 @@ public sealed partial class RemoteHostsViewModelTests
                 Navigation = session.Snapshot.Navigation with { PrimaryViewId = model.MenuViews[2].Key.ViewId },
             });
             await session.ObservedAgain.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(1, primary.Disposals);
+            Assert.True(primary.Covered);
+            Assert.Equal(0, primary.Disposals);
             Assert.False(model.CanCloseHome);
             Assert.True(model.OnSettings && model.ShowHome);
             Assert.Empty(session.Updates);
@@ -110,7 +113,7 @@ public sealed partial class RemoteHostsViewModelTests
             var middle = model.Middle.Content;
             Assert.True(model.LightTheme);
             Assert.False(model.CustomAppearance);
-            Assert.Equal(5, opened.Count);
+            Assert.Equal(10, opened.Count);
             model.ChooseThemeCommand.Execute("dark");
             Assert.True(model.LightTheme);
             await model.NavigateAsync("settings");
@@ -129,8 +132,8 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(310, saved.Dimensions!.Left);
 
             await model.SelectViewAsync(Assert.Single(model.PackageSettings));
-            var editor = opened.Last();
-            Assert.Equal([false], editor.Themes);
+            var editor = opened.Single(p => p.Content == model.PresentationContent);
+            Assert.Equal([true, false], editor.Themes);
             model.ResetAppearanceCommand.Execute(null);
             Assert.False(model.LightTheme);
             await model.CloseViewAsync();
@@ -140,14 +143,13 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.True(model.LightTheme);
             Assert.False(model.ReduceMotion);
             Assert.Same(middle, model.Middle.Content);
-            Assert.All(opened.Take(5), panel =>
+            Assert.All(opened, panel =>
             {
                 Assert.Equal([true, false, true], panel.Themes);
                 Assert.Equal(0, panel.Disposals);
             });
-            Assert.Equal([false], editor.Themes);
-            Assert.Equal(1, editor.Disposals);
-            Assert.Equal(6, opened.Count);
+            Assert.True(editor.Covered);
+            Assert.Equal(10, opened.Count);
             Assert.Empty(session.Updates);
             Assert.Null(CompanionLayout.Parse(layout.Saved[device]).LightTheme);
         });

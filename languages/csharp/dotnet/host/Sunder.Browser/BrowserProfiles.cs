@@ -9,8 +9,27 @@ namespace Sunder.Browser;
 
 // The profile, wrapping key and sealed seed share a single IndexedDB commit.
 // The Host can accept an enrollment only after we reopen and check that commit.
-internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout
+internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetStore
 {
+    [JSImport("readAsset", "profiles")]
+    private static partial Task<JSObject> ReadAsset(string metadata, string digest, int size);
+
+    [JSImport("saveAsset", "profiles")]
+    private static partial Task SaveAsset(string metadata, string digest, byte[] bytes, int maxFiles, int maxBytes);
+
+    public async Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var result = await ReadAsset(Metadata(host), digest, size);
+        return result.HasProperty("bytes") ? result.GetPropertyAsByteArray("bytes") : null;
+    }
+
+    public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return SaveAsset(Metadata(host), digest, data, ICompanionAssetStore.MaxEntries, ICompanionAssetStore.MaxBytes);
+    }
+
     [JSImport("readLayout", "profiles")]
     private static partial string? ReadLayout(string device);
 

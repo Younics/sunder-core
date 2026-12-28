@@ -16,6 +16,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     private bool _blocked;
     private bool _compact;
     private bool _started;
+    private bool _prepared;
     private bool _covered;
     private bool _light;
     private bool? _sentLight;
@@ -85,8 +86,14 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     public void Cover(Rect? overlay, bool dim, bool dragging, bool hidden)
     {
         if (_disposed) return;
-        _covered = hidden || overlay.HasValue || dim || dragging;
+        var covered = hidden || overlay.HasValue || dim || dragging;
+        if (_covered == covered && !_compact && !_blocked) return;
+        _covered = covered;
+        _compact = _blocked = false;
+        _dismiss = null;
+        _drag = null;
         Content.IsVisible = !_covered;
+        if (_started) _ = BlockInputAsync();
     }
 
     public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
@@ -103,7 +110,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     {
         try
         {
-            await RequireAsync($"companion.drawer({(_compact ? "true" : "false")},{(_blocked ? "true" : "false")})",
+            await RequireAsync($"companion.drawer({(_compact ? "true" : "false")},{(_blocked ? "true" : "false")},{(_covered ? "true" : "false")})",
                 CancellationToken.None);
             if (!_disposed) Content.IsVisible = !_covered;
         }
@@ -123,7 +130,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         while (await _browser.EvaluateJsonAsync("!!globalThis.companion").WaitAsync(token) != "true")
             await Task.Delay(25, token);
         _started = true;
-        if (_compact || _blocked) await BlockInputAsync();
+        if (_compact || _blocked || _covered) await BlockInputAsync();
 
         // Keep package bytes out of loopback requests. Only the trusted top
         // document receives data, in bounded script calls with quoted values.
@@ -146,7 +153,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         {
             switch (await _browser.EvaluateJsonAsync("companion.status").WaitAsync(token))
             {
-                case "2": return;
+                case "2": _prepared = true; return;
                 case "1": await Task.Delay(50, token); break;
                 default: throw Unavailable();
             }
@@ -178,7 +185,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                     _drag?.Invoke(dx, value[0] == 'r');
                 continue;
             }
-            await Task.Delay(50, token);
+            await Task.Delay(_prepared && _covered ? 250 : 50, token);
         }
     }
 

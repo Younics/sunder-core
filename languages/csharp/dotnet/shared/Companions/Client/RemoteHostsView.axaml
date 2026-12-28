@@ -131,6 +131,7 @@
         </Grid>
       </Border>
       <Grid Grid.Row="1">
+      <Panel x:Name="PreparedViews" IsHitTestVisible="False" IsEnabled="False" />
       <views:CompanionWorkspace x:Name="Wide" IsVisible="{Binding WideConnected}" IsEnabled="{Binding !ModalOpen}" />
       <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding ShowStandard}">
       <StackPanel Spacing="16" MaxWidth="680" Margin="22,16,22,24" IsEnabled="{Binding !Busy}">
