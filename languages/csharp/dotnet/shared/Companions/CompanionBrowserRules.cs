@@ -21,6 +21,7 @@ internal static class CompanionBrowserRules
 
     internal static bool Valid(RuntimeBrowserPageRequest? request)
         => request is not null && ValidKey(request.Key) && request.Page is >= 0 and < MaxFiles / RuntimeBrowserPage.PageSize
+           && (!request.BatchFiles || request.Page > 0)
            && (request.ProjectionIdentity is null ? request.Page == 0 : Hash(request.ProjectionIdentity));
 
     internal static bool Valid(RuntimeBrowserChunkRequest? request)
@@ -68,12 +69,14 @@ internal static class CompanionBrowserRules
     internal static bool Matches(RuntimeBrowserPageRequest request, RuntimeBrowserPage page)
     {
         var start = request.Page * RuntimeBrowserPage.PageSize;
+        var limit = request.BatchFiles ? RuntimeBrowserPage.FileBatchSize : RuntimeBrowserPage.PageSize;
         if (page.Key != request.Key || page.Page != request.Page || !Hash(page.ProjectionIdentity)
             || request.ProjectionIdentity is not null && page.ProjectionIdentity != request.ProjectionIdentity
             || page.TotalViews is < 1 or > MaxViews || page.TotalFiles is < 1 or > MaxFiles
+            || request.BatchFiles && start < page.TotalViews
             || start >= Math.Max(page.TotalFiles, page.TotalViews)
             || page.Views.Count != Math.Clamp(page.TotalViews - start, 0, RuntimeBrowserPage.PageSize)
-            || page.Files.Count != Math.Clamp(page.TotalFiles - start, 0, RuntimeBrowserPage.PageSize)) return false;
+            || page.Files.Count != Math.Clamp(page.TotalFiles - start, 0, limit)) return false;
         string? previous = null;
         foreach (var view in page.Views)
         {

@@ -30,7 +30,9 @@ public sealed partial class RuntimeManagementClient
     public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request,
         CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
         => PostAsync<RuntimeBrowserPageRequest, RuntimeBrowserPage>(
-            "packages/companion/browser/page", request, RuntimeProtocolFeatures.CompanionBrowserV1, token, expectedConnection);
+            "packages/companion/browser/page", request, request.BatchFiles
+                ? RuntimeProtocolFeatures.CompanionBrowserFileBatchesV1 : RuntimeProtocolFeatures.CompanionBrowserV1,
+            token, expectedConnection);
 
     public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request,
         CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)

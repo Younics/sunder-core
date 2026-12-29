@@ -344,7 +344,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var payload = Path.Combine(source, "payload", "app", "browser-wasm");
         var bytes = Enumerable.Range(0, RuntimeBrowserChunk.MaxBytes + 7).Select(i => (byte)(i % 251)).ToArray();
         File.WriteAllBytes(Path.Combine(payload, "app.wasm"), bytes);
-        for (var i = 2; i < RuntimeBrowserPage.PageSize; ++i)
+        for (var i = 2; i < RuntimeBrowserPage.PageSize + RuntimeBrowserPage.FileBatchSize; ++i)
             File.WriteAllText(Path.Combine(payload, $"data-{i}.js"), $"/* {i} */");
         CanonicalPackageTestBuilder.WriteContentIndex(source);
         var archive = temporary.GetPath("presentation.sunderpkg");
@@ -424,9 +424,21 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             Assert.Equal(local.ProjectionIdentity, first.ProjectionIdentity);
             Assert.Equal(id + ".main", Assert.Single(first.Views).ViewId);
             Assert.Equal(RuntimeBrowserPage.PageSize, first.Files.Count);
-            var last = await client.ReadBrowserPageAsync(new(key, first.ProjectionIdentity, 1));
+            var continuation = new RuntimeBrowserPageRequest(key, first.ProjectionIdentity, 1);
+            var ordinary = await client.ReadBrowserPageAsync(continuation);
+            Assert.Equal(RuntimeBrowserPage.PageSize, ordinary.Files.Count);
+            var batch = continuation with { BatchFiles = true };
+            var combined = await client.ReadBrowserPageAsync(batch);
+            Assert.Empty(combined.Views);
+            Assert.Equal(RuntimeBrowserPage.FileBatchSize, combined.Files.Count);
+            Assert.Equal(ordinary.Files, combined.Files.Take(RuntimeBrowserPage.PageSize));
+            var last = await client.ReadBrowserPageAsync(batch with { Page = 1 + combined.Files.Count / RuntimeBrowserPage.PageSize });
             Assert.Empty(last.Views);
             Assert.Equal("index.html", Assert.Single(last.Files).Name);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadBrowserPageAsync(batch with { Page = 0 }))).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadBrowserPageAsync(batch with { ProjectionIdentity = new string('0', 64) }))).StatusCode);
             var asset = first.Files[0];
             Assert.Equal("app.wasm", asset.Name);
             var range = new RuntimeBrowserChunkRequest(key, first.ProjectionIdentity, asset.Sha256, 0);
@@ -454,6 +466,8 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(resume))).StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadBrowserPageAsync(batch))).StatusCode);
             await policy.RefreshAsync([subject]);
             Assert.Equal(bytes[resume.Offset..], (await client.ReadBrowserChunkAsync(resume)).Data.ToArray());
             // Renewing policy must not resurrect a caller. A new caller also

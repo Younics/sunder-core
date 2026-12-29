@@ -29,10 +29,12 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
         if (!CompanionBrowserRules.Valid(request)) throw Invalid();
         var payload = await InspectAsync(request.Key, request.ProjectionIdentity, token);
         var start = request.Page * RuntimeBrowserPage.PageSize;
-        if (start >= Math.Max(payload.Files.Length, payload.Views.Length)) throw Invalid();
+        if (start >= Math.Max(payload.Files.Length, payload.Views.Length)
+            || request.BatchFiles && start < payload.Views.Length) throw Invalid();
+        var limit = request.BatchFiles ? RuntimeBrowserPage.FileBatchSize : RuntimeBrowserPage.PageSize;
         return new(request.Key, payload.Identity, request.Page, payload.Views.Length, payload.Files.Length,
             payload.Views.Skip(start).Take(RuntimeBrowserPage.PageSize).ToArray(),
-            payload.Files.Skip(start).Take(RuntimeBrowserPage.PageSize).ToArray());
+            payload.Files.Skip(start).Take(limit).ToArray());
     }
 
     internal async Task<RuntimeBrowserChunk> ChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)

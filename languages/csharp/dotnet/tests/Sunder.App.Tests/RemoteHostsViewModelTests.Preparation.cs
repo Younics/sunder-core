@@ -32,6 +32,80 @@ public sealed partial class RemoteHostsViewModelTests
     }
 
     [Fact]
+    public async Task InventoryBatchesOnlyAfterTheLastViewAndPinsTheOriginalProjection()
+    {
+        var session = new Session(new Directory().First);
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 7, "studio", "1.0.0", new('a', 64));
+        var identity = new string('b', 64);
+        var views = Enumerable.Range(0, 11).Select(i => new RuntimeBrowserView($"studio.v{i:D2}", "View")).ToArray();
+        var files = Enumerable.Range(0, 183).Select(i => Entry with { Name = $"data-{i:D3}" }).Append(Entry).ToArray();
+        var reads = new List<(int Page, bool Batch)>();
+        RuntimeBrowserPage Read(RuntimeBrowserPageRequest request)
+        {
+            reads.Add((request.Page, request.BatchFiles));
+            Assert.Equal(key, request.Key);
+            Assert.Equal(reads.Count == 1 ? null : identity, request.ProjectionIdentity);
+            var offset = request.Page * RuntimeBrowserPage.PageSize;
+            return new(key, identity, request.Page, views.Length, files.Length,
+                views.Skip(offset).Take(RuntimeBrowserPage.PageSize).ToArray(),
+                files.Skip(offset).Take(request.BatchFiles ? RuntimeBrowserPage.FileBatchSize : RuntimeBrowserPage.PageSize).ToArray());
+        }
+
+        session.Metadata = Read;
+        var inventory = await CompanionPresentation.InspectAsync(session, key, default);
+        Assert.Equal(views, inventory.Views);
+        Assert.Equal(files, inventory.Files);
+        await CompanionPresentation.RevalidateAsync(session, inventory, default);
+        Assert.Equal([(0, false), (1, false), (2, true), (12, true), (22, false), (0, false)], reads);
+
+        // An accepted batch fixes the format. A subsequent error, short reply
+        // or duplicate spanning two batches must fail this entire inspection.
+        reads.Clear();
+        session.Metadata = request => request.Page == 12 && request.BatchFiles
+            ? throw new CompanionRequestException(CompanionMessage.Unsupported) : Read(request);
+        await Assert.ThrowsAsync<CompanionRequestException>(() => CompanionPresentation.InspectAsync(session, key, default));
+        reads.Clear();
+        session.Metadata = request => Read(request.Page == 12 ? request with { BatchFiles = false } : request);
+        await Assert.ThrowsAsync<InvalidDataException>(() => CompanionPresentation.InspectAsync(session, key, default));
+        reads.Clear();
+        session.Metadata = Read;
+        files[96] = files[95];
+        await Assert.ThrowsAsync<InvalidDataException>(() => CompanionPresentation.InspectAsync(session, key, default));
+    }
+
+    [Theory]
+    [InlineData(CompanionMessage.Invalid)]
+    [InlineData(CompanionMessage.Unsupported)]
+    [InlineData(CompanionMessage.Stale)]
+    public async Task InventoryRetriesOnlyAnUnsupportedFirstBatchAtTheSameOffset(byte code)
+    {
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 2, "studio", "1.0.0", new('a', 64));
+        var identity = new string('b', 64);
+        var files = Enumerable.Range(0, 25).Select(i => Entry with { Name = $"data-{i:D2}" }).Append(Entry).ToArray();
+        var reads = new List<(int Page, bool Batch)>();
+        var session = new Session(new Directory().First)
+        {
+            Metadata = request =>
+            {
+                reads.Add((request.Page, request.BatchFiles));
+                Assert.Equal(request.Page == 0 ? null : identity, request.ProjectionIdentity);
+                if (request.BatchFiles) throw new CompanionRequestException(code);
+                return new(key, identity, request.Page, 1, files.Length, request.Page == 0 ? [Home] : [],
+                    files.Skip(request.Page * RuntimeBrowserPage.PageSize).Take(RuntimeBrowserPage.PageSize).ToArray());
+            },
+        };
+        if (code == CompanionMessage.Stale)
+        {
+            var error = await Assert.ThrowsAsync<CompanionRequestException>(() => CompanionPresentation.InspectAsync(session, key, default));
+            Assert.Equal(code, error.Code);
+            Assert.Equal([(0, false), (1, true)], reads);
+            return;
+        }
+        Assert.Equal(files, (await CompanionPresentation.InspectAsync(session, key, default)).Files);
+        Assert.Equal([(0, false), (1, true), (1, false), (2, false), (3, false)], reads);
+    }
+
+    [Fact]
     public async Task NewSessionReusesOnlyFilesInTheAuthenticatedInventoryAndRepairsOnlyDamagedBytes()
     {
         var assets = new Assets();

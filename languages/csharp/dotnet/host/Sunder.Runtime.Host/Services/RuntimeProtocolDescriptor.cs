@@ -32,6 +32,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.ShellNavigationV1,
         RuntimeProtocolFeatures.CompanionPackagesV1,
         RuntimeProtocolFeatures.CompanionBrowserV1,
+        RuntimeProtocolFeatures.CompanionBrowserFileBatchesV1,
         RuntimeProtocolFeatures.CompanionServicesV1,
         RuntimeProtocolFeatures.CompanionMenuV1,
         RuntimeProtocolFeatures.CompanionSettingsGroupsV1,

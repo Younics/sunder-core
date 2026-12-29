@@ -21,9 +21,10 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sizes = new Dictionary<string, int>(StringComparer.Ordinal);
         var total = 0;
-        for (var i = 0; i * RuntimeBrowserPage.PageSize < Math.Max(first.TotalViews, first.TotalFiles); ++i)
+        var page = first;
+        bool? batches = session.CanPrepare ? null : false;
+        while (true)
         {
-            var page = i == 0 ? first : await ReadAsync(session, new(key, first.ProjectionIdentity, i), token);
             if (page.TotalFiles != first.TotalFiles || page.TotalViews != first.TotalViews) throw Invalid();
             foreach (var view in page.Views)
             {
@@ -39,6 +40,29 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
                     throw Invalid();
                 total += file.Size;
                 files.Add(file);
+            }
+            if (views.Count == first.TotalViews && files.Count == first.TotalFiles) break;
+
+            // A non-final reply always covers an integral number of pages.
+            // Keep discovery and every live page-zero check small and unchanged.
+            var next = Math.Max(views.Count, files.Count) / RuntimeBrowserPage.PageSize;
+            var request = new RuntimeBrowserPageRequest(key, first.ProjectionIdentity, next)
+            {
+                BatchFiles = batches != false && views.Count == first.TotalViews
+                    && first.TotalFiles - files.Count > RuntimeBrowserPage.PageSize,
+            };
+            try
+            {
+                page = await ReadAsync(session, request, token);
+                if (request.BatchFiles) batches = true;
+            }
+            catch (CompanionRequestException e) when (request.BatchFiles && batches is null
+                && e.Code is CompanionMessage.Invalid or CompanionMessage.Unsupported)
+            {
+                // An older Supervisor or Runtime rejected the first batch.
+                // Retry only this exact offset under the same projection.
+                batches = false;
+                page = await ReadAsync(session, request with { BatchFiles = false }, token);
             }
         }
         if (!files.Any(f => f.Name == "index.html" && f.Size > 0)) throw Invalid();

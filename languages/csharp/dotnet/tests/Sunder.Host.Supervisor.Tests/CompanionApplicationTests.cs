@@ -454,6 +454,37 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_FileBatchesRequireWorkerSupportAndFitTheBoundedReply()
+    {
+        var worker = new Worker();
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, long.MaxValue,
+            new('+', RuntimeCompanionPackagePage.MaxIdLength), new('+', RuntimeCompanionPackagePage.MaxVersionLength), new('a', 64));
+        var page = new RuntimeBrowserPageRequest(key, new('b', 64), 1) { BatchFiles = true };
+        Assert.False(CompanionBrowserRules.Valid(page with { Page = 0 }));
+        Assert.False(CompanionBrowserRules.Valid(page with { ProjectionIdentity = null }));
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(browser: true));
+        await WithApplicationAsync(worker, async (client, _) =>
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadBrowserPageAsync(page, Token))).Code));
+
+        var files = Enumerable.Range(0, RuntimeBrowserPage.FileBatchSize)
+            .Select(i => new RuntimeBrowserFile(new string('f', 197) + $"{i:D3}", 500000, new('c', 64))).ToArray();
+        var reply = new RuntimeBrowserPage(key, page.ProjectionIdentity!, 1, 8, 512, [], files);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(reply, CompanionJson.Strict.RuntimeBrowserPage).Length <= CompanionMessage.MaxBytes);
+        Assert.False(CompanionBrowserRules.Matches(page with { BatchFiles = false }, reply));
+        Assert.False(CompanionBrowserRules.Matches(page, reply with { TotalViews = 9 }));
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(browser: true, batches: true));
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal("/api/v1/packages/companion/browser/page", request.RequestUri!.PathAndQuery);
+            Assert.Equal(page, await request.Content!.ReadFromJsonAsync<RuntimeBrowserPageRequest>(token));
+            return Json(reply);
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+            Assert.Equal(files, (await client.ReadBrowserPageAsync(page, Token)).Files));
+    }
+
+    [Fact]
     public async Task Application_PreparingAssetsAndIdleObserversLeaveRoomForNavigationAndActiveReplies()
     {
         var worker = new Worker();
@@ -808,10 +839,12 @@ public sealed partial class CompanionAccessTests
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
-            bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false, bool fields = false)
+            bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false,
+            bool fields = false, bool batches = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
+                    batches ? RuntimeProtocolFeatures.CompanionBrowserFileBatchesV1 : "no-batches",
                     menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
                     groups ? RuntimeProtocolFeatures.CompanionSettingsGroupsV1 : "no-groups",
                     management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",

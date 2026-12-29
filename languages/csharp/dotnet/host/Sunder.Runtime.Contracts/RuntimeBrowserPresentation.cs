@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Sunder.Runtime.Contracts;
 
 // CompanionBrowserV1 selects exactly app/browser-wasm with browser-bridge.v1.
@@ -5,7 +7,12 @@ namespace Sunder.Runtime.Contracts;
 public sealed record RuntimeBrowserPresentationKey(
     Guid RuntimeInstanceId, long SessionGeneration, string PackageId, string Version, string SourceContentIdentity);
 
-public sealed record RuntimeBrowserPageRequest(RuntimeBrowserPresentationKey Key, string? ProjectionIdentity, int Page);
+public sealed record RuntimeBrowserPageRequest(RuntimeBrowserPresentationKey Key, string? ProjectionIdentity, int Page)
+{
+    // Only for a bound continuation after all view declarations have been read.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BatchFiles { get; init; }
+}
 
 public sealed record RuntimeBrowserView(string ViewId, string DisplayName, string Placement = "middle", bool ShowInHotbar = true);
 public sealed record RuntimeBrowserFile(string Name, int Size, string Sha256);
@@ -14,10 +21,13 @@ public sealed record RuntimeBrowserPage(
     RuntimeBrowserPresentationKey Key, string ProjectionIdentity, int Page,
     int TotalViews, int TotalFiles, IReadOnlyList<RuntimeBrowserView> Views, IReadOnlyList<RuntimeBrowserFile> Files)
 {
-    // Both lists advance by PageSize. The shorter one can end first.
+    // Page always addresses an offset of Page * PageSize. Without view labels
+    // even 80 maximum-length file names and digests fit in the 32 KiB reply.
     public const int PageSize = 8;
+    public const int FileBatchSize = 10 * PageSize;
     public IReadOnlyList<RuntimeBrowserView> Views { get; } = RuntimeContractCollections.FreezeBounded(Views, PageSize);
-    public IReadOnlyList<RuntimeBrowserFile> Files { get; } = RuntimeContractCollections.FreezeBounded(Files, PageSize);
+    public IReadOnlyList<RuntimeBrowserFile> Files { get; } = RuntimeContractCollections.FreezeBounded(
+        Files, Page > 0 && Views.Count == 0 ? FileBatchSize : PageSize);
 }
 
 public sealed record RuntimeBrowserChunkRequest(

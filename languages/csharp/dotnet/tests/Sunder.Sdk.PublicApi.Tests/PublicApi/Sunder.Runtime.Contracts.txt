@@ -1448,6 +1448,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserFile : System.IE
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserFile? left, Sunder.Runtime.Contracts.RuntimeBrowserFile? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserPage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserPage>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key, System.String ProjectionIdentity, System.Int32 Page, System.Int32 TotalViews, System.Int32 TotalFiles, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeBrowserView> Views, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeBrowserFile> Files)
+  field public const System.Int32 FileBatchSize = 80
   field public const System.Int32 PageSize = 8
   property System.Int32 Page { public get; public init; }
   property System.Int32 TotalFiles { public get; public init; }
@@ -1466,6 +1467,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserPage : System.IE
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserPage? left, Sunder.Runtime.Contracts.RuntimeBrowserPage? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserPageRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserPageRequest>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key, System.String? ProjectionIdentity, System.Int32 Page)
+  property System.Boolean BatchFiles { public get; public init; }
   property System.Int32 Page { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key { public get; public init; }
   property System.String? ProjectionIdentity { public get; public init; }
@@ -2885,6 +2887,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String AppWebRpcV1 = "app-web-rpc.v1"
   field public const System.String AtomicPackageSnapshotV1 = "atomic-package-snapshot.v1"
   field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
+  field public const System.String CompanionBrowserFileBatchesV1 = "companion-browser-file-batches.v1"
   field public const System.String CompanionBrowserV1 = "companion-browser.v1"
   field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String CompanionMenuV1 = "companion-menu.v1"

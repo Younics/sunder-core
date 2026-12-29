@@ -402,6 +402,13 @@ passes the same full digest check. If local storage is unavailable, views can
 still start from the Host. Forgetting a Host clears its cache. On Desktop, a
 locked file may remain after the enrollment and its key are removed.
 
+The first inventory page and access checks use the original eight-entry
+pages. After the last view declaration, a companion can request up to 80
+file records per reply with `companion-browser-file-batches.v1`. Each
+continuation uses the same projection identity and generation. If an older
+Host rejects the first batch, the companion resumes at that offset with
+eight-entry pages. The 32 KiB message limit still applies.
+
 The companion rechecks access before showing a prepared view. A change of
 package generation, loss of access or a disconnect retires running documents.
 Cached files cannot open a view offline. The relay never needs the package
