@@ -64,7 +64,12 @@ internal static class CompanionBrowserRules
 
     internal static bool Matches(RuntimeBrowserChunkRequest request, RuntimeBrowserChunk chunk)
         => chunk.Request == request && chunk.FileSize is > 0 and <= MaxFileBytes && request.Offset < chunk.FileSize
-           && chunk.Data.Length == Math.Min(RuntimeBrowserChunk.MaxBytes, chunk.FileSize - request.Offset);
+           && (chunk.Zlib
+               ? request.AcceptZlib && chunk.Data.Length is >= 8 and <= RuntimeBrowserChunk.MaxBytes
+                 && chunk.Data.Length < chunk.FileSize - request.Offset
+                 // RFC 1950: DEFLATE with a 32 KiB window, no preset dictionary.
+                 && chunk.Data.Span[0] == 0x78 && (chunk.Data.Span[1] & 0x20) == 0
+               : chunk.Data.Length == Math.Min(RuntimeBrowserChunk.MaxBytes, chunk.FileSize - request.Offset));
 
     internal static bool Matches(RuntimeBrowserPageRequest request, RuntimeBrowserPage page)
     {

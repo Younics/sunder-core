@@ -49,6 +49,7 @@ internal interface IRemoteSession : IAsyncDisposable
     CancellationToken ConnectionClosed { get; }
     bool CanPrepare { get; }
     int DownloadWindow => 1;
+    bool? ZlibRanges { get; set; }
     Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token);
     Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token);
     Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token);
@@ -139,6 +140,7 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         private bool? _preload;
         public bool CanPrepare => _preload == true;
         public int DownloadWindow => CanPrepare ? CompanionMessage.MaxChunks : 1;
+        public bool? ZlibRanges { get; set; }
         private Task<T> SendAsync<T>(Func<Task<T>> send, CancellationToken token)
             => SendAsync(_short, send, token);
 

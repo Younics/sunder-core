@@ -485,6 +485,51 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_CompressedRangesRequireOptInAndWorkerSupportAndFitTheEnvelope()
+    {
+        var worker = new Worker();
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, long.MaxValue,
+            new('+', RuntimeCompanionPackagePage.MaxIdLength), new('+', RuntimeCompanionPackagePage.MaxVersionLength), new('a', 64));
+        var range = new RuntimeBrowserChunkRequest(key, new('b', 64), new('c', 64),
+            CompanionBrowserRules.MaxFileBytes - RuntimeBrowserChunk.CompressedBlockBytes) { AcceptZlib = true };
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(browser: true));
+        await WithApplicationAsync(worker, async (client, _) =>
+            Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ReadBrowserChunkAsync(range, Token))).Code));
+
+        var data = new byte[RuntimeBrowserChunk.MaxBytes];
+        data[0] = 0x78;
+        data[1] = 0x5e;
+        var reply = new RuntimeBrowserChunk(range, CompanionBrowserRules.MaxFileBytes, data) { Zlib = true };
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(reply, CompanionJson.Strict.RuntimeBrowserChunk).Length <= CompanionMessage.MaxBytes);
+        var plain = range with { AcceptZlib = false };
+        Assert.False(CompanionBrowserRules.Matches(plain, reply with { Request = plain }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Request = plain }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { FileSize = range.Offset + reply.Data.Length }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Data = default }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Data = data.Append((byte)0).ToArray() }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Data = data.AsMemory(0, 7) }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Data = new byte[16] }));
+        Assert.False(CompanionBrowserRules.Matches(range, reply with { Data = new byte[] { 0x78, 0x20, 0, 0, 0, 0, 0, 0 } }));
+        Assert.DoesNotContain("lib", JsonSerializer.Serialize(reply with { Request = plain, Zlib = false },
+            CompanionJson.Strict.RuntimeBrowserChunk));
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(browser: true, zlib: true));
+        worker.Handle = async (request, token) =>
+        {
+            Assert.Equal("/api/v1/packages/companion/browser/chunk", request.RequestUri!.PathAndQuery);
+            Assert.Equal(range, await request.Content!.ReadFromJsonAsync<RuntimeBrowserChunkRequest>(token));
+            return Json(reply);
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var received = await client.ReadBrowserChunkAsync(range, Token);
+            Assert.Equal(range, received.Request);
+            Assert.True(received.Zlib);
+            Assert.Equal(reply.Data.Length, received.Data.Length);
+        });
+    }
+
+    [Fact]
     public async Task Application_PreparingAssetsAndIdleObserversLeaveRoomForNavigationAndActiveReplies()
     {
         var worker = new Worker();
@@ -840,11 +885,12 @@ public sealed partial class CompanionAccessTests
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
             bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false,
-            bool fields = false, bool batches = false)
+            bool fields = false, bool batches = false, bool zlib = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
                     batches ? RuntimeProtocolFeatures.CompanionBrowserFileBatchesV1 : "no-batches",
+                    zlib ? RuntimeProtocolFeatures.CompanionBrowserZlibV1 : "no-zlib",
                     menu ? RuntimeProtocolFeatures.CompanionMenuV1 : "no-menu",
                     groups ? RuntimeProtocolFeatures.CompanionSettingsGroupsV1 : "no-groups",
                     management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",

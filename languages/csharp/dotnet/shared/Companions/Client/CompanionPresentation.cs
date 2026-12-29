@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using Sunder.App.Services;
 using Sunder.Runtime.Contracts;
@@ -130,6 +132,44 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             ? new(saved, file.Size, source) : new(new byte[file.Size], 0, source);
     }
 
+    private static async Task ReadBlockAsync(IRemoteSession session, RuntimeBrowserChunkRequest request,
+        byte[] data, int count, CancellationToken token)
+    {
+        // Reserve a disjoint extent before dispatch so that a plain reply to
+        // an incompressible block never shifts any other outstanding request.
+        var end = request.Offset + count;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            RuntimeBrowserChunk chunk;
+            try { chunk = await session.ReadBrowserChunkAsync(request, token); }
+            catch (CompanionRequestException e) when (request.AcceptZlib && session.ZlibRanges is null
+                && e.Code is CompanionMessage.Invalid or CompanionMessage.Unsupported)
+            {
+                // Only a rejection of the first request can select the old
+                // format. Retry at the same offset under the same projection.
+                session.ZlibRanges = false;
+                request = request with { AcceptZlib = false };
+                continue;
+            }
+            token.ThrowIfCancellationRequested();
+            if (!Matches(request, chunk) || chunk.FileSize != data.Length) throw Invalid();
+            if (request.AcceptZlib && session.ZlibRanges is null) session.ZlibRanges = true;
+            var destination = data.AsSpan(request.Offset, end - request.Offset);
+            if (chunk.Zlib)
+            {
+                using var decoder = new ZLibDecoder();
+                if (decoder.Decompress(chunk.Data.Span, destination, out var used, out var written) != OperationStatus.Done
+                    || used != chunk.Data.Length || written != destination.Length) throw Invalid();
+                return;
+            }
+            if (chunk.Data.Length > destination.Length) throw Invalid();
+            chunk.Data.Span.CopyTo(destination);
+            if (chunk.Data.Length == destination.Length) return;
+            request = request with { Offset = request.Offset + chunk.Data.Length, AcceptZlib = false };
+        }
+    }
+
     private static async Task ReadRangesAsync(IRemoteSession session, RuntimeBrowserPage first, RuntimeBrowserFile file,
         Download item, int end, Action<int> report, Func<bool> shouldYield, CancellationToken token)
     {
@@ -138,8 +178,9 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         // eligible for resumption. Drain the window before releasing _gate.
         var window = Math.Clamp(session.DownloadWindow, 1, CompanionMessage.MaxChunks);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var pending = new Queue<(RuntimeBrowserChunkRequest Request, Task<RuntimeBrowserChunk> Reply)>(window);
+        var pending = new Queue<(int Offset, int Count, Task Reply)>(window);
         var next = item.Offset;
+        var template = new RuntimeBrowserChunkRequest(first.Key, first.ProjectionIdentity, file.Sha256, next);
         try
         {
             while (item.Offset < end)
@@ -149,17 +190,20 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
                 // the connection. Finish the ranges already requested.
                 while (next < end && pending.Count < window && !shouldYield())
                 {
-                    var request = new RuntimeBrowserChunkRequest(first.Key, first.ProjectionIdentity, file.Sha256, next);
-                    pending.Enqueue((request, session.ReadBrowserChunkAsync(request, stop.Token)));
-                    next += RuntimeBrowserChunk.MaxBytes;
+                    var compress = session.CanPrepare && session.ZlibRanges != false && end - next > 1024;
+                    var request = template with { Offset = next, AcceptZlib = compress };
+                    var count = Math.Min(compress ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes, end - next);
+                    pending.Enqueue((next, count, ReadBlockAsync(session, request, item.Data, count, stop.Token)));
+                    next += count;
+                    // Wait for the first reply before pipelining this format.
+                    if (compress && session.ZlibRanges is null) break;
                 }
                 if (pending.Count == 0) return;
-                var (range, reply) = pending.Dequeue();
-                var chunk = await reply;
+                var (offset, length, reply) = pending.Dequeue();
+                await reply;
                 token.ThrowIfCancellationRequested();
-                if (range.Offset != item.Offset || !Matches(range, chunk) || chunk.FileSize != file.Size) throw Invalid();
-                chunk.Data.Span.CopyTo(item.Data.AsSpan(item.Offset));
-                item.Offset += chunk.Data.Length;
+                if (offset != item.Offset) throw Invalid();
+                item.Offset += length;
                 report(item.Offset);
             }
         }

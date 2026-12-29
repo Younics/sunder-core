@@ -568,6 +568,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal Func<RuntimeBrowserChunkRequest, RuntimeBrowserChunk>? Range;
         public bool CanPrepare { get; set; } = true;
         public int DownloadWindow { get; set; } = 1;
+        public bool? ZlibRanges { get; set; } = false;
         internal Func<RuntimeBrowserChunkRequest, CancellationToken, Task<RuntimeBrowserChunk>>? ReadRange;
         internal Func<RuntimeBrowserServiceFrame, CancellationToken, Task<RuntimeBrowserServiceFrame>>? Service { get; set; }
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)

@@ -37,6 +37,7 @@ public static class RuntimeProtocolFeatures
     public const string CompanionPackagesV1 = "companion-packages.v1";
     public const string CompanionBrowserV1 = "companion-browser.v1";
     public const string CompanionBrowserFileBatchesV1 = "companion-browser-file-batches.v1";
+    public const string CompanionBrowserZlibV1 = "companion-browser-zlib.v1";
     public const string CompanionServicesV1 = "companion-services.v1";
     public const string CompanionMenuV1 = "companion-menu.v1";
     public const string CompanionSettingsGroupsV1 = "companion-settings-groups.v1";

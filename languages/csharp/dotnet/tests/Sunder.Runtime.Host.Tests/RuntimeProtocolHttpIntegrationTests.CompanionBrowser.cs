@@ -342,9 +342,12 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         if (usesRpc) manifest["targets"]!.AsArray().Last()!["requiredHostCapabilities"]!.AsArray().Add("rpc.v1");
         File.WriteAllText(path, manifest.ToJsonString());
         var payload = Path.Combine(source, "payload", "app", "browser-wasm");
-        var bytes = Enumerable.Range(0, RuntimeBrowserChunk.MaxBytes + 7).Select(i => (byte)(i % 251)).ToArray();
+        var bytes = Enumerable.Range(0, RuntimeBrowserChunk.CompressedBlockBytes + 7).Select(i => (byte)(i % 251)).ToArray();
         File.WriteAllBytes(Path.Combine(payload, "app.wasm"), bytes);
-        for (var i = 2; i < RuntimeBrowserPage.PageSize + RuntimeBrowserPage.FileBatchSize; ++i)
+        var random = new byte[RuntimeBrowserChunk.CompressedBlockBytes];
+        new Random(2471).NextBytes(random);
+        File.WriteAllBytes(Path.Combine(payload, "binary.bin"), random);
+        for (var i = 3; i < RuntimeBrowserPage.PageSize + RuntimeBrowserPage.FileBatchSize; ++i)
             File.WriteAllText(Path.Combine(payload, $"data-{i}.js"), $"/* {i} */");
         CanonicalPackageTestBuilder.WriteContentIndex(source);
         var archive = temporary.GetPath("presentation.sunderpkg");
@@ -444,9 +447,25 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             var range = new RuntimeBrowserChunkRequest(key, first.ProjectionIdentity, asset.Sha256, 0);
             var chunk = await client.ReadBrowserChunkAsync(range);
             Assert.Equal(range, chunk.Request);
+            Assert.False(chunk.Zlib);
             Assert.Equal(bytes[..RuntimeBrowserChunk.MaxBytes], chunk.Data.ToArray());
-            var resume = range with { Offset = chunk.Data.Length };
+            var compressed = range with { AcceptZlib = true };
+            var block = await client.ReadBrowserChunkAsync(compressed);
+            Assert.Equal(compressed, block.Request);
+            Assert.True(block.Zlib);
+            Assert.InRange(block.Data.Length, 1, RuntimeBrowserChunk.MaxBytes);
+            Assert.Equal(0x78, block.Data.Span[0]);
+            var decoded = new byte[RuntimeBrowserChunk.CompressedBlockBytes];
+            Assert.True(ZLibDecoder.TryDecompress(block.Data.Span, decoded, out var written));
+            Assert.Equal(decoded.Length, written);
+            Assert.Equal(bytes[..written], decoded);
+            var resume = compressed with { Offset = written };
             Assert.Equal(bytes[resume.Offset..], (await client.ReadBrowserChunkAsync(resume)).Data.ToArray());
+            var binary = first.Files.Single(f => f.Name == "binary.bin");
+            var fallback = await client.ReadBrowserChunkAsync(compressed with { FileSha256 = binary.Sha256 });
+            Assert.False(fallback.Zlib);
+            Assert.True(fallback.Request.AcceptZlib);
+            Assert.Equal(random[..RuntimeBrowserChunk.MaxBytes], fallback.Data.ToArray());
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", RuntimeHttpServer.Token);
             using var page = await http.PostAsJsonAsync(endpoint, request);
             using var raw = await http.PostAsJsonAsync("api/v1/packages/companion/browser/chunk", resume);
@@ -465,7 +484,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             policy.Clock.Advance(TimeSpan.FromHours(25));
             await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
-                client.ReadBrowserChunkAsync(resume))).StatusCode);
+                client.ReadBrowserChunkAsync(compressed))).StatusCode);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserPageAsync(batch))).StatusCode);
             await policy.RefreshAsync([subject]);

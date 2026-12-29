@@ -31,10 +31,19 @@ public sealed record RuntimeBrowserPage(
 }
 
 public sealed record RuntimeBrowserChunkRequest(
-    RuntimeBrowserPresentationKey Key, string ProjectionIdentity, string FileSha256, int Offset);
+    RuntimeBrowserPresentationKey Key, string ProjectionIdentity, string FileSha256, int Offset)
+{
+    // Offsets always address the original file, including after a plain reply.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptZlib { get; init; }
+}
 
 public sealed record RuntimeBrowserChunk(RuntimeBrowserChunkRequest Request, int FileSize, ReadOnlyMemory<byte> Data)
 {
     // Keep the base64 field and its entire request binding inside the 32 KiB envelope.
     public const int MaxBytes = 21 * 1024;
+    public const int CompressedBlockBytes = 2 * MaxBytes;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Zlib { get; init; }
 }

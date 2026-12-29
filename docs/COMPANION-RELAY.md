@@ -409,6 +409,15 @@ continuation uses the same projection identity and generation. If an older
 Host rejects the first batch, the companion resumes at that offset with
 eight-entry pages. The 32 KiB message limit still applies.
 
+With `companion-browser-zlib.v1`, a companion can ask for an independent
+zlib stream covering up to 42 KiB of one file. The Host sends at most 21 KiB
+of data per reply. If compression does not fit or save space, it sends a
+plain range instead. All offsets refer to the original file. An older Host
+can reject the first request, in which case the companion retries the same
+offset without compression for the rest of the connection. The companion
+checks that the stream consumes the entire reply and produces exactly the
+requested number of bytes. It verifies the complete file digest before reuse.
+
 The companion rechecks access before showing a prepared view. A change of
 package generation, loss of access or a disconnect retires running documents.
 Cached files cannot open a view offline. The relay never needs the package

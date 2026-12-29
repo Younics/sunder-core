@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Sunder.Companions;
 using Sunder.Runtime.Contracts;
 using static Sunder.Runtime.Host.Services.CompanionBrowserAccess;
@@ -44,8 +45,17 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
         var payload = Find(request.Key, current) ?? await LoadAsync(request.Key, request.ProjectionIdentity, token);
         if (payload.Index.Identity != request.ProjectionIdentity) throw Stale();
         if (!payload.Bytes.TryGetValue(request.FileSha256, out var file) || request.Offset >= file.Length) throw Invalid();
-        var count = Math.Min(file.Length - request.Offset, RuntimeBrowserChunk.MaxBytes);
-        return new(request, file.Length, file.AsMemory(request.Offset, count));
+        var remaining = file.Length - request.Offset;
+        if (request.AcceptZlib && remaining > 1024)
+        {
+            // Each stream covers exactly one block of one authenticated asset.
+            // Avoid a second allocation or a larger reply for incompressible data.
+            var count = Math.Min(remaining, RuntimeBrowserChunk.CompressedBlockBytes);
+            var encoded = new byte[Math.Min(count - 1, RuntimeBrowserChunk.MaxBytes)];
+            if (ZLibEncoder.TryCompress(file.AsSpan(request.Offset, count), encoded, out var length, quality: 3))
+                return new(request, file.Length, encoded.AsMemory(0, length)) { Zlib = true };
+        }
+        return new(request, file.Length, file.AsMemory(request.Offset, Math.Min(remaining, RuntimeBrowserChunk.MaxBytes)));
     }
 
     private async Task<Inventory> InspectAsync(RuntimeBrowserPresentationKey key, string? projection, CancellationToken token)

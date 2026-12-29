@@ -193,15 +193,17 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Empty(model.MenuNotice);
         });
 
-    [Fact]
-    public async Task SelectingAQueuedTransferDrainsOnlyTheCurrentWindowBeforeGivingItPriority()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SelectingAQueuedTransferDrainsOnlyTheCurrentWindowBeforeGivingItPriority(bool compress)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = stop.Token;
         var cache = new CompanionPresentation();
-        var session = new Session(new Directory().First) { DownloadWindow = 2 };
-        const int block = RuntimeBrowserChunk.MaxBytes;
-        var bytes = RandomNumberGenerator.GetBytes(4 * block);
+        var session = new Session(new Directory().First) { DownloadWindow = 2, ZlibRanges = compress };
+        var block = compress ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
+        var bytes = compress ? new byte[4 * block] : RandomNumberGenerator.GetBytes(4 * block);
         var large = new RuntimeBrowserFile("index.html", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
         session.Metadata = request => new(request.Key, new('a', 64), 0, 1, 1,
             [new(request.Key.PackageId + ".main", "Main")], [request.Key.PackageId == "one" ? large : Entry]);
@@ -213,9 +215,10 @@ public sealed partial class RemoteHostsViewModelTests
         {
             var id = request.Key.PackageId;
             requested.Add((id, request.Offset));
-            if (id != "one") return Range(request);
+            Assert.Equal(compress, request.AcceptZlib);
+            if (id != "one") return compress ? Compressed(request, Index) : Range(request);
             if (request.Offset == 0) await paused.Task.WaitAsync(ct);
-            return new(request, bytes.Length, bytes.AsMemory(request.Offset, block));
+            return compress ? Compressed(request, bytes) : new(request, bytes.Length, bytes.AsMemory(request.Offset, block));
         };
         var background = cache.DownloadAsync(session, await Inspect("one"), _ => { }, token, () => false);
         var selected = false;
@@ -225,34 +228,41 @@ public sealed partial class RemoteHostsViewModelTests
         paused.SetResult();
         Assert.Equal(Index, (await foreground)[Entry.Name]);
         Assert.Equal(bytes, (await background)[large.Name]);
-        Assert.Equal([("one", 0), ("one", block), ("two", 0), ("two", block),
-            ("one", 2 * block), ("one", 3 * block)], requested);
+        var expected = new List<(string, int)> { ("one", 0), ("one", block), ("two", 0) };
+        if (!compress) expected.Add(("two", block));
+        expected.AddRange([("one", 2 * block), ("one", 3 * block)]);
+        Assert.Equal(expected, requested);
     }
 
-    [Fact]
-    public async Task SimilarModulesReuseOnlyBytesThatReproduceTheEntireAuthenticatedFile()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SimilarModulesReuseOnlyBytesThatReproduceTheEntireAuthenticatedFile(bool compress)
     {
-        const int block = RuntimeBrowserChunk.MaxBytes;
-        const int size = 50 * block + 1;
+        var block = compress ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
+        const int size = 50 * RuntimeBrowserChunk.MaxBytes + 1;
+        const int header = CompanionMessage.MaxChunks * RuntimeBrowserChunk.MaxBytes;
         var assets = new Assets();
         var cache = new CompanionPresentation(assets);
         var store = new Directory();
         var offsets = new List<int>();
-        async Task Fetch(RememberedHost host, string id, byte[] bytes, int expectedBlocks)
+        async Task Fetch(RememberedHost host, string id, byte[] bytes, int expectedBytes)
         {
             offsets.Clear();
             var file = new RuntimeBrowserFile("_framework/" + id + ".wasm", size, Convert.ToHexStringLower(SHA256.HashData(bytes)));
             var session = new Session(host)
             {
                 DownloadWindow = CompanionMessage.MaxChunks,
+                ZlibRanges = compress,
                 Metadata = request => new(request.Key, new('b', 64), 0, 1, 2, [new(id + ".main", "Main")], [file, Entry]),
                 Range = request =>
                 {
-                    if (request.FileSha256 == Entry.Sha256) return Range(request);
+                    if (request.FileSha256 == Entry.Sha256) return compress ? Compressed(request, Index) : Range(request);
                     Assert.Equal(file.Sha256, request.FileSha256);
                     Assert.Equal(id, request.Key.PackageId);
                     offsets.Add(request.Offset);
-                    return new(request, size, bytes.AsMemory(request.Offset, Math.Min(block, size - request.Offset)));
+                    if (request.AcceptZlib) return Compressed(request, bytes);
+                    return new(request, size, bytes.AsMemory(request.Offset, Math.Min(RuntimeBrowserChunk.MaxBytes, size - request.Offset)));
                 },
             };
             var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, id, "1.0.0", new('a', 64));
@@ -260,16 +270,16 @@ public sealed partial class RemoteHostsViewModelTests
             var output = await cache.DownloadAsync(session, inventory, _ => { }, default);
             Assert.Equal(bytes, output[file.Name]);
             Assert.Equal(bytes, assets.Files[(host, file.Sha256)]);
-            Assert.Equal(Enumerable.Range(0, expectedBlocks).Select(i => i * block), offsets);
+            Assert.Equal(Enumerable.Range(0, (expectedBytes + block - 1) / block).Select(i => i * block), offsets);
         }
-        var module = RandomNumberGenerator.GetBytes(size);
-        await Fetch(store.First, "initial", module, 51);
-        module[block + 10] ^= 1;
-        await Fetch(store.First, "similar", module, CompanionMessage.MaxChunks);
-        module[^1] ^= 1;
-        await Fetch(store.First, "different", module, 51);
+        var module = compress ? new byte[size] : RandomNumberGenerator.GetBytes(size);
+        await Fetch(store.First, "initial", module, size);
+        module[header - 1] ^= 1;
+        await Fetch(store.First, "similar", module, header);
+        module[header] ^= 1;
+        await Fetch(store.First, "different", module, size);
         module[0] ^= 1;
-        await Fetch(new Directory().First, "other", module, 51);
+        await Fetch(new Directory().First, "other", module, size);
     }
 
     [Fact]

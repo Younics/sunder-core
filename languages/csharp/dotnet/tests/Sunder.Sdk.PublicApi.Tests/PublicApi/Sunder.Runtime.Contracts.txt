@@ -1407,7 +1407,9 @@ type public enum Sunder.Runtime.Contracts.RuntimeBootstrapState : System.Int32, 
   field public System.Int32 value__
 type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserChunk : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserChunk>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeBrowserChunkRequest Request, System.Int32 FileSize, System.ReadOnlyMemory<System.Byte> Data)
+  field public const System.Int32 CompressedBlockBytes = 43008
   field public const System.Int32 MaxBytes = 21504
+  property System.Boolean Zlib { public get; public init; }
   property System.Int32 FileSize { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeBrowserChunkRequest Request { public get; public init; }
   property System.ReadOnlyMemory<System.Byte> Data { public get; public init; }
@@ -1421,6 +1423,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserChunk : System.I
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserChunk? left, Sunder.Runtime.Contracts.RuntimeBrowserChunk? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserChunkRequest : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserChunkRequest>
   method public .ctor(Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key, System.String ProjectionIdentity, System.String FileSha256, System.Int32 Offset)
+  property System.Boolean AcceptZlib { public get; public init; }
   property System.Int32 Offset { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key { public get; public init; }
   property System.String FileSha256 { public get; public init; }
@@ -2889,6 +2892,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1"
   field public const System.String CompanionBrowserFileBatchesV1 = "companion-browser-file-batches.v1"
   field public const System.String CompanionBrowserV1 = "companion-browser.v1"
+  field public const System.String CompanionBrowserZlibV1 = "companion-browser-zlib.v1"
   field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String CompanionMenuV1 = "companion-menu.v1"
   field public const System.String CompanionPackagesV1 = "companion-packages.v1"
