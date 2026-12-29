@@ -215,6 +215,14 @@ jobs:
         id: dotnet_test
         if: matrix.scope != 'npm' && matrix.scope != 'repository'
         run: python3 -B scripts/ci/core_ci.py test --scope "$CI_COMPONENT"
+      - name: Install Browser build tools
+        id: browser_restore
+        if: matrix.scope == 'app' || matrix.scope == 'dotnet'
+        run: dotnet workload install wasm-tools --skip-manifest-update
+      - name: Test Browser shell or package presentation
+        id: browser_test
+        if: matrix.scope == 'app' || matrix.scope == 'dotnet'
+        run: python3 -B scripts/ci/core_ci.py browser --scope "$CI_COMPONENT"
       - name: Test release and packaging scripts
         id: fixtures_test
         if: matrix.scope == 'repository' || matrix.scope == 'app'

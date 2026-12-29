@@ -349,6 +349,25 @@ def rehearse(output):
         (output / "rehearsal.json").write_text(json.dumps(dict(scope="local-artifact-rehearsal", **plan), indent=2) + "\n")
 
 
+def browser_checks(scope):
+    if scope not in ("app", "dotnet"):
+        raise ValueError("Browser checks require the app or dotnet scope")
+    chrome = os.environ.get("CHROMIUM") or shutil.which("google-chrome") or shutil.which("chromium")
+    if not chrome:
+        raise ValueError("Set CHROMIUM to a Chromium executable")
+    checks = ROOT / "scripts/test/browser"
+    if scope == "dotnet":
+        run("node", checks / "check-presentation.mjs", chrome)
+        return
+    shell = project("Sunder.Browser")
+    with tempfile.TemporaryDirectory(prefix="sunder-browser-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+        run("dotnet", "restore", shell, "--locked-mode")
+        run("dotnet", "publish", shell, "-c", "Release", "--no-restore", "-p:GeneratePackageOnBuild=false", "-o", temporary)
+        run("node", checks / "check-shell.mjs", Path(temporary) / "wwwroot")
+    run("node", checks / "check-profiles.mjs", chrome)
+    run("node", checks / "check-scanner.mjs", chrome)
+
+
 def component_stage(action, scope, *, scenario=None, rid=None):
     """Hosted steps use the same owners as local profiles, with visible boundaries."""
     selected = selection(scope) if action not in ("step-results", "packaging") else None
@@ -363,6 +382,8 @@ def component_stage(action, scope, *, scenario=None, rid=None):
     with execution_evidence(output, action), local_environment():
         if action in ("restore", "build"):
             source(scope, stage=action, scenario=scenario, prepare_node=False)
+        elif action == "browser":
+            browser_checks(scope)
         elif action == "fixtures":
             if "release-fixtures.junit.xml" in selected["reports"]:
                 oracle("run-release-fixtures-with-results", "--scope", scope, "--results-directory", output / "scripts")
@@ -412,7 +433,7 @@ def component_stage(action, scope, *, scenario=None, rid=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("source", "node-inputs", "templates", "module", "official-inputs", "portable", "platform", "official", "candidate", "rehearse",
-                                          "restore", "build", "fixtures", "script-tests", "test", "pack", "interop", "template-consumers", "scenario", "step-results", "packaging"))
+                                          "restore", "build", "browser", "fixtures", "script-tests", "test", "pack", "interop", "template-consumers", "scenario", "step-results", "packaging"))
     parser.add_argument("--work", type=Path)
     parser.add_argument("--rid", choices=[row["rid"] for row in platforms()["include"]])
     parser.add_argument("--scope", choices=tuple(json.loads((ROOT / "eng/test-oracles/core-test-policy.json").read_text())["scopes"]), default="all")
@@ -423,7 +444,7 @@ def main():
     args = parser.parse_args()
     if args.list:
         print(json.dumps(selection(args.scope), indent=2))
-    elif args.action in ("restore", "build", "fixtures", "script-tests", "test", "pack", "interop", "template-consumers", "scenario", "step-results", "packaging"):
+    elif args.action in ("restore", "build", "browser", "fixtures", "script-tests", "test", "pack", "interop", "template-consumers", "scenario", "step-results", "packaging"):
         component_stage(args.action, args.scope, scenario=args.scenario, rid=args.rid)
     elif args.action in ("portable", "platform", "official", "candidate"):
         validate(args.action, rid=args.rid, scope=args.scope, partition=args.partition)

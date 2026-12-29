@@ -176,6 +176,17 @@ class ReleaseSelectionTests(unittest.TestCase):
                         with patch.dict(os.environ, SUNDER_CI_JOB_RESULTS=json.dumps(changed)), self.assertRaisesRegex(ValueError, name):
                             selection.summary()
 
+    def test_browser_checks_select_their_consumers_without_selecting_publication(self):
+        for path, owners in [
+            ("languages/csharp/dotnet/host/Sunder.Browser/BrowserShell.axaml", {"app"}),
+            ("languages/csharp/dotnet/host/Sunder.Browser/wwwroot/presentation.html", {"app", "dotnet"}),
+            ("scripts/test/browser/run-browser-check.mjs", {"app", "dotnet"}),
+        ]:
+            with self.subTest(path=path):
+                rows = [dict(row, selected=False) for row in self.rows]
+                self.assertEqual(owners, selection.validation_scope(rows, [path]))
+                self.assertFalse(any(row["selected"] for row in rows))
+
     def test_unchanged_version_runtime_or_app_fixture_pr_runs_owning_checks_without_selecting_publication(self):
         cases = (("app", "tests/Sunder.App.Integration.Tests/SharedBrowserProcessProbe.cs"),
                  ("app", "host/Sunder.App/MainWindow.axaml"),

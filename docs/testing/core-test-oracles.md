@@ -256,17 +256,22 @@ do not acquire a new canonical-byte gate. Existing byte/hash assertions remain.
 
 ### Browser companion checks
 
-Use a local Chromium executable for these opt-in checks. Each starts a fresh
-profile and serves only the selected test files on loopback. The storage and
+The portable App job publishes the Browser shell for a reserved test origin
+and checks its assets, profile storage and QR scanner. The portable .NET job
+checks a generated presentation. These steps run in the existing Linux jobs.
+The shell output stays on the runner.
+
+For a local run, set `CHROMIUM` to the executable path. Each Chromium check
+starts a fresh profile and serves only the selected files on loopback. The storage and
 scanner checks need Node and Chromium. The presentation check also needs the .NET
 SDK, `wasm-tools`, the Release task binaries and access to the fixture's NuGet
 dependencies. From the repository root:
 
 ```sh
-node scripts/test/browser/check-profiles.mjs "$CHROMIUM"
-node scripts/test/browser/check-scanner.mjs "$CHROMIUM"
+dotnet workload install wasm-tools --skip-manifest-update
+CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope app
 dotnet build languages/csharp/dotnet/packages/Sunder.Package.Build -c Release
-node scripts/test/browser/check-presentation.mjs "$CHROMIUM"
+CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope dotnet
 ```
 
 The scanner check substitutes a synthetic video stream for the camera and

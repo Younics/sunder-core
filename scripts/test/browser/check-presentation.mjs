@@ -1,4 +1,4 @@
-// Opt-in artifact check: use the real authoring targets, workload and Chromium.
+// Use the real authoring targets, workload and Chromium.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -24,6 +24,9 @@ function pack(...args) {
 }
 
 try {
+    // The disposable project is outside the checkout. Keep its SDK selection
+    // identical to the Release build even on runners with multiple SDKs.
+    copyFileSync(new URL("../../../global.json", import.meta.url), join(root, "global.json"));
     for (const name of ["Example.csproj", "Example.cs", "MainView.axaml"]) {
         copyFileSync(new URL(`fixture/${name}.in`, import.meta.url), join(root, name));
     }
