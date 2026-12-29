@@ -170,10 +170,36 @@ public sealed partial class RemoteHostsViewModelTests
             offsets.Clear();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 cache.DownloadAsync(session, initial, _ => stop.Cancel(), stop.Token));
+            Assert.Null(cache.CompletedFile(session.Host, Entry.Sha256, Entry.Size));
             var replacement = await cache.DiscoverAsync(session, changed, default);
             await cache.DownloadAsync(session, replacement, _ => { }, default);
             Assert.Equal([0, 0, RuntimeBrowserChunk.MaxBytes], offsets);
         }
+    }
+
+    [Fact]
+    public async Task MenuCanOnlyReuseCompleteFilesFromItsEnrollmentAndDetectsCorruptMemory()
+    {
+        var host = new Directory().First;
+        var session = new Session(host) { Metadata = Page, Range = Range };
+        var cache = new CompanionPresentation();
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var inventory = await cache.DiscoverAsync(session, key, default);
+        var files = await cache.DownloadAsync(session, inventory, _ => { }, default);
+        var cached = cache.CompletedFile(host, Entry.Sha256, Entry.Size);
+        Assert.Same(files[Entry.Name], cached);
+        Assert.Null(cache.CompletedFile(host, Entry.Sha256, Entry.Size - 1));
+        Assert.Null(cache.CompletedFile(host, new('b', 64), Entry.Size));
+        var other = host with { Profile = host.Profile with { DeviceId = Guid.NewGuid() } };
+        Assert.Null(cache.CompletedFile(other, Entry.Sha256, Entry.Size));
+
+        cached![0] ^= 1;
+        Assert.False(CompanionPackageIcon.TryDecodeCached(cached, Entry.Sha256, out var image));
+        Assert.Null(image);
+        await cache.DownloadAsync(session, inventory, _ => { }, default);
+        Assert.Equal(Index, cache.CompletedFile(host, Entry.Sha256, Entry.Size));
+        cache.Forget(host.Profile.DeviceId);
+        Assert.Null(cache.CompletedFile(host, Entry.Sha256, Entry.Size));
     }
 
     [Fact]

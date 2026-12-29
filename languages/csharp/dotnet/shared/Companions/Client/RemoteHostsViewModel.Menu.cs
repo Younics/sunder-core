@@ -242,25 +242,31 @@ internal sealed partial class RemoteHostsViewModel
     {
         // A view's declared artwork is often also in the verified Browser
         // payload. The current menu must independently name the same bytes.
-        if (companions.Assets is { } store && row.Item.IconSha256 is { } digest)
+        var digest = row.Item.IconSha256!;
+        var size = row.Item.IconBytes;
+        if (_downloads.CompletedFile(session.Host, digest, size) is { } cached
+            && CompanionPackageIcon.TryDecodeCached(cached, digest, out var image))
         {
-            try
-            {
-                var bytes = await store.ReadAsync(session.Host, digest, row.Item.IconBytes, token);
-                token.ThrowIfCancellationRequested();
-                if (bytes?.Length == row.Item.IconBytes)
-                {
-                    row.Icon = CompanionPackageIcon.Decode(bytes, digest);
-                    return;
-                }
-            }
-            catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { token.ThrowIfCancellationRequested(); }
+            row.Icon = image;
+            return;
         }
-        var data = new byte[row.Item.IconBytes];
+        if (companions.Assets is { } store)
+        {
+            byte[]? bytes = null;
+            try { bytes = await store.ReadAsync(session.Host, digest, size, token); }
+            catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { }
+            token.ThrowIfCancellationRequested();
+            if (bytes?.Length == size && CompanionPackageIcon.TryDecodeCached(bytes, digest, out image))
+            {
+                row.Icon = image;
+                return;
+            }
+        }
+        var data = new byte[size];
         for (var offset = 0; offset < data.Length;)
         {
             var request = new RuntimeCompanionMenuRequest(catalog.RuntimeInstanceId, catalog.SessionGeneration, row.Page,
-                row.Item.IconSha256, offset);
+                digest, offset);
             var result = await session.ReadMenuAsync(request, token);
             token.ThrowIfCancellationRequested();
             if (!CompanionMenuRules.Matches(request, result)
@@ -268,10 +274,10 @@ internal sealed partial class RemoteHostsViewModel
             result.Icon.Span.CopyTo(data.AsSpan(offset));
             offset += result.Icon.Length;
         }
-        row.Icon = CompanionPackageIcon.Decode(data, row.Item.IconSha256);
+        row.Icon = CompanionPackageIcon.Decode(data, digest);
         if (companions.Assets is { } assets)
         {
-            try { await assets.SaveAsync(session.Host, row.Item.IconSha256!, data, token); }
+            try { await assets.SaveAsync(session.Host, digest, data, token); }
             catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { token.ThrowIfCancellationRequested(); }
         }
     }

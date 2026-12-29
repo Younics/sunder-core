@@ -165,6 +165,16 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         if (_cache.Remove(key, out var entry)) _bytes -= entry.Data.Length;
     }
 
+    // The menu and a projection can name the same artwork. As with a disk
+    // read, the caller must verify the bytes against the current declaration.
+    internal byte[]? CompletedFile(RememberedHost host, string digest, int size)
+    {
+        if (!_cache.TryGetValue((host, digest), out var item) || item.Data.Length != size || item.Offset != size)
+            return null;
+        item.LastUse = ++_use;
+        return item.Data;
+    }
+
     private async Task<Download> GetAsync(RememberedHost host, Source source, RuntimeBrowserFile file, CancellationToken token)
     {
         var key = (host, file.Sha256);

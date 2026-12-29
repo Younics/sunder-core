@@ -62,6 +62,24 @@ public sealed partial class CompanionIdentityTests
     }
 
     [Fact]
+    public async Task ConcurrentMenuAndPresentationSavesPublishEveryAssetForTheEnrollment()
+    {
+        var profiles = new NativeCompanionProfiles(AppRoot, _vault);
+        Assert.Equal((1, 0), await SignInAsync(profiles, new DirectoryExchange(Linked("Studio"))));
+        var host = Assert.Single(profiles.List());
+        var files = Enumerable.Range(0, 24).Select(i => BitConverter.GetBytes(i))
+            .ToDictionary(bytes => Convert.ToHexStringLower(SHA256.HashData(bytes)));
+
+        await Task.WhenAll(files.Concat(files.Take(3)).Select(pair =>
+            profiles.SaveAsync(host, pair.Key, pair.Value, Token)));
+
+        var reopened = new NativeCompanionProfiles(AppRoot, _vault);
+        foreach (var (digest, bytes) in files)
+            Assert.Equal(bytes, await reopened.ReadAsync(host, digest, bytes.Length, Token));
+        Assert.Empty(Directory.GetFiles(AppRoot, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task CompanionAssetsSurviveRestartAndForgetRejectsLatePublicationToThatEnrollment()
     {
         var profiles = new NativeCompanionProfiles(AppRoot, _vault);

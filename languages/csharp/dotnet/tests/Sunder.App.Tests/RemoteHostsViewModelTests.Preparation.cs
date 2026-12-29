@@ -199,6 +199,50 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task WarmMenuUsesTheMatchingPresentationBytesWithoutReadingOrRefetchingUnsupportedArtwork(bool raster)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var assets = new Assets();
+            var store = new Directory { Assets = assets };
+            store.Saved.Add(store.First);
+            var session = store.Next = MenuSession(store.First);
+            var image = raster
+                ? Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+                : "<svg/>"u8.ToArray();
+            var file = new RuntimeBrowserFile(raster ? "assets/home.png" : "assets/home.svg",
+                image.Length, Convert.ToHexStringLower(SHA256.HashData(image)));
+            var package = new RuntimeCompanionPackage("studio", "Studio", "1.0.0", new('a', 64),
+                PackageReadinessState.Ready, true, true);
+            var item = new RuntimeCompanionMenuItem(package, Home, false);
+            var iconRequests = 0;
+            session.Menu = request =>
+            {
+                if (request.IconSha256 is null)
+                    return Task.FromResult(new RuntimeCompanionMenuPage(request, 1, [item], default));
+                ++iconRequests;
+                return Task.FromResult(new RuntimeCompanionMenuPage(request, 0, [], image));
+            };
+            session.Metadata = request => new(request.Key, new('c', 64), 0, 1, 2, [Home], [file, Entry]);
+            session.Range = request => request.FileSha256 == file.Sha256 ? new(request, image.Length, image) : Range(request);
+            var layout = new Layout();
+            await using var model = new RemoteHostsViewModel(store, () => new Surface(), layout) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            await model.Preparation;
+            Assert.Equal(image, assets.Files[(store.First, file.Sha256)]);
+            var reads = assets.Reads;
+            item = item with { IconSha256 = file.Sha256, IconBytes = file.Size };
+            model.ReloadMenuCommand.Execute(null);
+            await model.Preparation;
+            Assert.Equal(reads, assets.Reads);
+            Assert.Equal(0, iconRequests);
+            Assert.Equal(raster ? 0 : 1, layout.IconFailures);
+            Assert.Empty(model.MenuNotice);
+        });
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SmallFilesShareOneRangeWindowAndDuplicateDigestsUseTheVerifiedCopy(bool compress)

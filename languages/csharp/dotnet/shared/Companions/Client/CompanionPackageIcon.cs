@@ -56,10 +56,17 @@ internal sealed partial class CompanionPackageIcon(string name, string id, strin
     }
 
     internal static IImage? Decode(byte[] data, string? hash)
+        => TryDecodeCached(data, hash, out var image) ? image : throw new InvalidDataException();
+
+    // Only a digest mismatch warrants fetching another copy. Unsupported
+    // artwork with the declared digest must keep the glyph fallback.
+    internal static bool TryDecodeCached(byte[] data, string? hash, out IImage? image)
     {
-        if (Convert.ToHexStringLower(SHA256.HashData(data)) != hash
-            || !RemoteImageDecoder.TryReadRasterMetadata(data, out var metadata)
+        image = null;
+        if (Convert.ToHexStringLower(SHA256.HashData(data)) != hash) return false;
+        if (!RemoteImageDecoder.TryReadRasterMetadata(data, out var metadata)
             || metadata.Width > 8192 || metadata.Height > 8192) throw new InvalidDataException();
-        return RemoteImageDecoder.Decode(data, metadata, new(112, 112));
+        image = RemoteImageDecoder.Decode(data, metadata, new(112, 112));
+        return true;
     }
 }
