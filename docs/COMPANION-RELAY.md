@@ -420,6 +420,9 @@ On a narrow screen, select **‹ Back** to return to that menu.
 
 On connection and after a package change, Browser and paired Desktop prepare
 the selected workspace first, then pins, other views and package Settings.
+While the workspace opens, the companion can fetch the next package’s files.
+If a selected view takes longer than five seconds to open, preparation of
+the other views continues. You can select any available view immediately.
 The status bar or compact menu shows how many views have been checked.
 You can start working while this runs. Selecting a view that's still starting
 joins that work. A background transfer finishes its outstanding ranges and

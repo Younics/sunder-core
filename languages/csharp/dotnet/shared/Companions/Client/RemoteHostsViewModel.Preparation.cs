@@ -63,9 +63,16 @@ internal sealed partial class RemoteHostsViewModel
     private async Task PrepareMenuAsync(Selection attempt, IRemoteSession session,
         RuntimeCompanionPackagePage catalog, IReadOnlyList<MenuRow> rows)
     {
-        // The selected panes start first. Allow a second UI to start while
-        // the first awaits services. Fetch at most one more projection ahead;
-        // a click can promote it without waiting for either UI to finish.
+        // The restored panes already started outside the background queue.
+        // Give them the UI thread through first reveal, while fetching one
+        // projection ahead. Selection can still promote it immediately.
+        var restored = Task.WhenAll(_panes.Values.Select(pane => pane.Placement)
+            .Append(_opening?.Placement ?? Task.CompletedTask));
+        if (!restored.IsCompleted)
+        {
+            // A stalled pane must not prevent preparation of the rest of the menu.
+            restored = Task.WhenAny(restored, Task.Delay(TimeSpan.FromSeconds(5), attempt.Stop.Token));
+        }
         const int parallelStarts = 2;
         var starting = new List<Task>(parallelStarts);
         var ordered = rows.Where(row => row.CanOpen)
@@ -104,7 +111,8 @@ internal sealed partial class RemoteHostsViewModel
                     continue;
                 }
                 starting.RemoveAll(task => task.IsCompleted);
-                var available = starting.Count < parallelStarts ? null : Task.WhenAny(starting);
+                Task? available = !restored.IsCompleted ? restored
+                    : starting.Count < parallelStarts ? null : Task.WhenAny(starting);
                 document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
                 if (available is not null) await available;
                 starting.Add(document.Startup);

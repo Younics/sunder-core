@@ -521,6 +521,133 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task RestoringWorkspacePrefetchesWithoutStartingHiddenViewsDuringFirstReveal()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var inspected = new HashSet<string>();
+            var metadata = session.Metadata!;
+            session.Metadata = request =>
+            {
+                inspected.Add(request.Key.PackageId);
+                return metadata(request);
+            };
+            var reveal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Reveal = surfaces.Count == 0 ? reveal : null });
+                return surfaces[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Null(model.Middle.Content);
+            Assert.NotNull(model.Left.Content);
+            Assert.Equal(5, surfaces.Count);
+            Assert.Contains("pkg.5", inspected);
+            Assert.DoesNotContain("pkg.6", inspected);
+            reveal.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Same(surfaces[0].Content, model.Middle.Content);
+            Assert.Equal(10, surfaces.Count);
+            Assert.All(surfaces.Skip(5), surface => Assert.True(surface.Covered && !surface.Revealed));
+        });
+
+    [Fact]
+    public Task StalledRevealEventuallyAllowsPreparationAndRechecksPrefetchedAccess()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var reveal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Reveal = surfaces.Count == 0 ? reveal : null });
+                return surfaces[^1];
+            });
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(5, surfaces.Count);
+            var metadata = session.Metadata!;
+            var denied = false;
+            session.Metadata = request =>
+            {
+                if (request.Key.PackageId != "pkg.5") return metadata(request);
+                denied = true;
+                throw new UnauthorizedAccessException();
+            };
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(denied);
+            Assert.Equal(9, surfaces.Count);
+            Assert.DoesNotContain(surfaces, s => s.View?.ViewId == "pkg.5.main");
+            Assert.Contains(surfaces, s => s.View == Settings && s.Covered);
+            Assert.Null(model.Middle.Content);
+            Assert.Empty(model.PreparationStatus);
+        });
+
+    [Fact]
+    public Task LeavingDuringFirstRevealRetiresThePrefetchWithoutStartingAnotherSurface()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var reveal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Reveal = reveal });
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var primary = Assert.Single(surfaces);
+            await primary.Revealing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var preparing = model.Preparation;
+            Assert.False(preparing.IsCompleted);
+            await model.BackAsync();
+            await preparing.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Single(surfaces);
+            Assert.Equal(1, primary.Disposals);
+            Assert.Null(model.PresentationContent);
+            Assert.Empty(model.PreparationStatus);
+            Assert.Empty(session.Updates);
+        });
+
+    [Fact]
+    public Task CompactSelectionPromotesPrefetchedViewWhilePrimaryIsStillStarting()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Startup = surfaces.Count == 0 ? startup : null });
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var primary = Assert.Single(surfaces);
+            Assert.Equal("pkg.1.main", primary.View?.ViewId);
+            var selection = model.SelectViewAsync(model.Pins[0]);
+            await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var update = Assert.Single(session.Updates);
+            session.Receipt.SetResult(new(update.MutationId, 2, session.Snapshot with
+                { Revision = 2, Navigation = update.Navigation, LastMutationId = update.MutationId }));
+            await selection.WaitAsync(TimeSpan.FromSeconds(5));
+            var promoted = Assert.Single(surfaces, s => s.View?.ViewId == "pkg.0.main");
+            Assert.Same(promoted.Content, model.PresentationContent);
+            startup.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(primary.Revealed);
+            Assert.Same(promoted.Content, model.PresentationContent);
+            Assert.Equal(10, surfaces.Count);
+        });
+
+    [Fact]
     public Task OneSlowBackgroundViewDoesNotDelayTheRemainingViewsOrSettings()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
