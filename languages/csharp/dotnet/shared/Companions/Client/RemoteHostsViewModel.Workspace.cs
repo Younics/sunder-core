@@ -53,6 +53,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (!force && _cover == rect && _dim == dim && _dragging == dragging) return;
         (_cover, _dim, _dragging) = (rect, dim, dragging);
+        if (dragging) _selection?.Link?.Stop.Cancel();
         foreach (var opening in _panes.Values) ApplyCover(opening);
     }
 
@@ -76,6 +77,7 @@ internal sealed partial class RemoteHostsViewModel
 
     partial void OnPopupChanged(string value)
     {
+        if (value.Length > 0) _selection?.Link?.Stop.Cancel();
         if (_selection is not null) _scan?.Cancel();
         if (Picker is { } prior) _checkingDevices = prior.Stop();
         Picker = null;
@@ -200,9 +202,15 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (!WideConnected || Busy || Editing || !MenuViews.Contains(row)
             || _selection is not { Connection: { } session, Current: { } current } attempt) return;
+        attempt.Link?.Stop.Cancel();
         ClosePopup();
         ShowViews();
-        var nav = current.Navigation;
+        var nav = PaneNavigation(current.Navigation, row, region, toggle);
+        if (nav != current.Navigation) await CommitNavigationAsync(attempt, session, current, nav);
+    }
+
+    private RuntimeShellNavigation PaneNavigation(RuntimeShellNavigation nav, MenuRow row, string region, bool toggle)
+    {
         var key = row.Key;
         var existing = _regions.FirstOrDefault(r => Get(nav, r.Region) == key);
         var closing = toggle && existing?.Region == region;
@@ -213,9 +221,8 @@ internal sealed partial class RemoteHostsViewModel
             nav = Set(nav, region, key);
         }
         var open = _regions.Select(r => Get(nav, r.Region)?.ViewId).OfType<string>().ToArray();
-        nav = nav with { PrimaryViewId = !closing ? key.ViewId : open.Contains(nav.PrimaryViewId)
+        return nav with { PrimaryViewId = !closing ? key.ViewId : open.Contains(nav.PrimaryViewId)
             ? nav.PrimaryViewId : open.FirstOrDefault() };
-        if (nav != current.Navigation) await CommitNavigationAsync(attempt, session, current, nav);
     }
 
     [RelayCommand]
@@ -312,7 +319,7 @@ internal sealed partial class RemoteHostsViewModel
                 { Pane = pane, View = selected.Item.View };
             _panes.Add(pane, opening);
             pane.Selected = selected;
-            _ = OpenPaneAsync(opening, session, catalog);
+            opening.Placement = OpenPaneAsync(opening, session, catalog);
         }
         OnPropertyChanged(nameof(HasBottom));
         OnPropertyChanged(nameof(SplitBottom));

@@ -5,6 +5,7 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Sunder.Companions;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Build.Rpc.Authoring;
 using Sunder.Package.Format;
@@ -252,6 +253,18 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             "Browser method, settings and Stack provider selections");
     }
 
+    internal static void RequireBrowserLinks(string package, IReadOnlyDictionary<string, string> properties,
+        SunderPackageTargetManifest target, SunderPrebuiltFile[] files)
+    {
+        if (!properties.TryGetValue("SunderBrowserViewLink", out var links))
+            throw Invalid("The source frame lacks the Browser link selection.");
+        var expected = AggregateSunderPackageTask.BrowserLinks(package, target, links);
+        var path = "payload/app/" + SunderPackageFormat.BrowserRid + "/" + BrowserViewLink.FileName;
+        var file = files.SingleOrDefault(f => f.Path == path);
+        if (file != (expected.Length == 0 ? null : new SunderPrebuiltFile(path, expected.Length, Hash(expected))))
+            throw Invalid("The Browser links differ from the source frame.");
+    }
+
     private SunderPackageManifest ValidateEvidence(SunderPrebuiltEvidence evidence, ITaskItem input, string leaf, bool requireFrozen)
     {
         if (evidence.SchemaVersion != 1 || evidence.Leaf != "sunder-dev" || evidence.RolePlan is null || evidence.Inputs is null
@@ -276,7 +289,11 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             || !native.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
             throw Invalid("The native package/version/framework/RID/role closure differs from its source frame.");
         if (browser)
-            RequireBrowserAccess(frame.Properties, manifest.Targets!.Single(target => target!.Rid == SunderPackageFormat.BrowserRid)!);
+        {
+            var target = manifest.Targets!.Single(target => target!.Rid == SunderPackageFormat.BrowserRid)!;
+            RequireBrowserAccess(frame.Properties, target);
+            RequireBrowserLinks(frame.PackageId, frame.Properties, target, evidence.Files);
+        }
         var baselinePath = Child(input.GetMetadata("SourceRoot"), frame.OwnedBaseline);
         var baseline = GeneratedOutputPathSafety.PathExists(baselinePath) ? SunderRpcAuthoringDocuments.ReadOwnedPackageBaseline(baselinePath)
             : new SunderRpcOwnedPackageBaseline(frame.PackageId, new Dictionary<string, SunderRpcOwnedContractBaseline>(), [], Hash([]));

@@ -6,7 +6,7 @@ using static Sunder.Runtime.Contracts.RuntimeBrowserServiceFrame;
 
 namespace Sunder.Companions;
 
-internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionSurface surface)
+internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionSurface surface, CompanionViewChannel? views = null)
 {
     private readonly Guid _id = Guid.NewGuid();
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -15,7 +15,7 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
     {
         // A purely visual view needs no RPC authority. The child cannot choose
         // the surface identifier, package, enrollment, projection or view.
-        var first = await surface.NextAsync(token);
+        var first = await NextServiceAsync(token);
         if (first.Length == 0) throw new EndOfStreamException();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
@@ -65,7 +65,19 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
                 await session.ExchangeAsync(new(_id, "supply", call, data), token);
             }
             else throw new InvalidDataException();
-            message = await surface.NextAsync(token);
+            message = await NextServiceAsync(token);
+        }
+    }
+
+    // A local view request can precede the first service call. Its target
+    // may need services to prepare, so never wait for it on this read loop.
+    private async Task<string> NextServiceAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            var message = await surface.NextAsync(token);
+            if (views is null || !message.StartsWith("view:", StringComparison.Ordinal)) return message;
+            views.Receive(message, token);
         }
     }
 

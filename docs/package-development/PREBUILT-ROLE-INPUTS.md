@@ -53,9 +53,11 @@ other native Build with `-p:SunderPackageBrowser=false`. For example, with
 
 Use `SunderPackageBrowser=true` at fan-in. Select the same native RIDs in
 the same order. The producer's qualification records the option, the evaluated
-`SunderBrowserRpcMethod` and `SunderBrowserSetting` items, and the complete
-presentation by path, size and hash. Changing the selected methods or keys
-requires a fresh producer build. There is no additional Browser
+`SunderBrowserRpcMethod`, `SunderBrowserSetting`, `SunderBrowserStackProvider`
+and `SunderBrowserViewLink` items, and the complete presentation by path,
+size and hash. Fan-in checks the generated view link file against those
+declarations. Changing any selection requires a fresh producer build.
+There is no additional Browser
 selection entry. Missing, extra or misplaced presentations fail validation.
 Fan-in needs neither the WASM workload nor a second publication step.
 

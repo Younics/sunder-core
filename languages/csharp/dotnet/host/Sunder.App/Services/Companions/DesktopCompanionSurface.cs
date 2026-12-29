@@ -187,6 +187,9 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     public Task RevealAsync(CancellationToken token) => RequireAsync("companion.reveal()", token);
 
+    public Task ViewCommandAsync(int id, string action, string body, CancellationToken token)
+        => RequireAsync($"companion.viewCommand({id},{JsonSerializer.Serialize(action)},{JsonSerializer.Serialize(body)})", token);
+
     public async Task<string> NextAsync(CancellationToken token)
     {
         // No package can make a request during the script/file transfer.

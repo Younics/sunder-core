@@ -438,8 +438,8 @@ With `SunderPackageBrowser=false` the extra compilation is inactive.
 
 Use stable lowercase view IDs below the package ID. A settings control reserves
 `<package-id>.settings` and stays out of the hotbar. Declare 1–32 views including
-settings. Each frame starts one view in the selected Graphite theme. The current
-adapter supports view lifetime and navigation with empty parameters. A paired
+settings. Each frame starts one view in the selected Graphite theme. The initial
+navigation has empty parameters. A paired
 view can use [granted RPC operations](../COMPANION-RELAY.md#package-services).
 In the settings view, use `IPackageSettings` for the package's declared
 non-secret fields. Use typed Worker operations for credentials and shared
@@ -461,6 +461,54 @@ when the authored project was already restored. Managed trimming is disabled
 to preserve runtime serialization. The final uncompressed Browser files must
 fit the 64 MiB format limit. An invalid presentation or publish failure stops
 the build. For signed native inputs follow [prebuilt Pack](PREBUILT-ROLE-INPUTS.md#browser-inputs).
+
+#### Opening another view on a paired device
+
+To open a particular item from a search result, declare a link in the source
+and destination projects. For two views of the same package, declare it once.
+For example, put this exact item in both `example.search` and `example.notes`:
+
+```xml
+<ItemGroup>
+  <SunderBrowserViewLink Include="example.search:example.search.results:example.notes:example.notes.editor:noteId,line" />
+</ItemGroup>
+```
+
+The five parts are the source package ID, source view ID, destination package
+ID, destination view ID and a comma-separated list of permitted parameter
+names. Both views must be hotbar views. The two declarations must match,
+including case and key order. The build records up to 64 links in the verified
+Browser payload (`sunder-view-links.v1.txt`, up to 16 KiB).
+
+Call `IPackageShellViewService.OpenViewPanelAsync` from a click, tap or
+keyboard activation in the visible source view. For example:
+
+```csharp
+var opened = await shell.OpenViewPanelAsync("example.notes.editor",
+    new Dictionary<string, string?> { ["noteId"] = selectedId }, cancellationToken);
+```
+
+Supply at least one declared parameter. A link allows up to 16 distinct
+names. Each name starts with an ASCII letter, contains only ASCII letters,
+digits, `-` or `_`, and has at most 64 characters. Values are `null` or strings
+of up to 512 characters without control characters. The serialized request
+must fit in 8,192 characters. Treat all values as untrusted. Validate item
+identity and access in the destination before using them.
+
+The companion reuses the prepared view. Implement
+`IPackageViewNavigationPreparationTarget` to check the request and return
+`false` before the shell changes the selection. Finish positioning the view
+in `OnNavigationPresentedAsync`. For a view that needs only the final
+callback, implement `IPackageViewNavigationTarget`. Handle repeated requests
+and cancellation. A new selection or disconnect can interrupt delivery after
+the Host accepted a workspace change. If the call returns `false`, keep the
+source usable and let the user retry.
+
+To show an installed package's private settings view, call
+`IPackageSettingsNavigationService.OpenPackageSettingsAsync` without
+parameters. This requires no view link and cannot open the shell's
+credentials form. Standalone previews and older companions can decline
+either kind of request.
 
 ### Live editor integration
 

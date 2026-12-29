@@ -1,6 +1,6 @@
 // The shell owns the iframe, all file transfers and both lifetime transitions.
-// A package can report its own startup state. It cannot select another package,
-// navigate the shell, see pairing data or acquire a general-purpose RPC channel.
+// A visible presentation can request a declared view link. Selection, caller
+// identity, pairing data and service authority stay with the shell.
 export function create() {
     const frame = document.createElement("iframe");
     frame.title = "Package view";
@@ -9,7 +9,7 @@ export function create() {
     frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
     frame.style.cssText = "position:absolute;visibility:hidden;border:none;display:block;z-index:1";
     frame.inert = true;
-    return { frame, rows: [], closed: false, queue: [], queued: 0, last: 0, calls: new Map() };
+    return { frame, rows: [], closed: false, queue: [], queued: 0, last: 0, calls: new Map(), requests: 0 };
 }
 
 // The untrusted child supplies only the operation body and local call number.
@@ -31,10 +31,61 @@ function enqueue(surface, message) {
         if (!surface.calls.has(call)) return true;
         surface.calls.delete(call);
     } else return false;
-    const entry = `${call}:${action}:${body}`;
+    return push(surface, `${call}:${action}:${body}`);
+}
+
+function push(surface, entry) {
+    if (surface.queue.length >= 64 || surface.queued + entry.length > 1048576) return false;
     surface.queue.push(entry);
     surface.queued += entry.length;
     surface.signal?.();
+    return true;
+}
+
+function viewMessage(surface, {view, id, body, phase}) {
+    if (view === "open") {
+        if (surface.pending || typeof body !== "string" || body.length > 8192) return false;
+        const {frame} = surface;
+        if (!surface.ready || !surface.revealed || surface.blocked || frame.inert || document.hidden ||
+            document.activeElement !== frame || !navigator.userActivation?.isActive) {
+            surface.port.postMessage({view:"denied"});
+            return true;
+        }
+        surface.pending = ++surface.requests;
+        return push(surface, `view:${surface.pending}:open:${body}`);
+    }
+    if (view === "cancel") return !surface.pending || push(surface, `view:${surface.pending}:cancel:`);
+    if (view !== "yes" && view !== "no") return false;
+    if (!surface.delivery || id !== surface.delivery.id || !phase || phase !== surface.delivery.waiting) return true;
+    surface.delivery.waiting = null;
+    if (phase === "present" || view === "no") endDelivery(surface);
+    return push(surface, `view:${id}:${view}:${phase}`);
+}
+
+function endDelivery(surface) {
+    surface.delivery = null;
+    if (surface.hidden) surface.frame.style.display = "none";
+}
+
+export function viewCommand(surface, id, action, body) {
+    if (surface.closed || !surface.ready) return false;
+    if (action === "opened" || action === "denied") {
+        if (surface.pending !== id) return false;
+        surface.pending = null;
+    } else if (action === "prepare") {
+        if (surface.delivery) return false;
+        surface.delivery = {id, waiting:action};
+        // A parked transcript may need layout to find the requested row.
+        // Keep it invisible and inert until the shell grants placement.
+        if (surface.hidden) surface.frame.style.display = "block";
+    } else if (action === "present") {
+        if (surface.delivery?.id !== id || surface.delivery.waiting || !surface.revealed || surface.blocked) return false;
+        surface.delivery.waiting = action;
+    } else if (action === "abort") {
+        if (surface.delivery?.id !== id) return true;
+        endDelivery(surface);
+    } else return false;
+    surface.port.postMessage({view:action, id, body});
     return true;
 }
 
@@ -80,9 +131,6 @@ export function cover(surface, x, y, width, height, dim, blocked, hidden) {
     surface.cover = {x, y, width, height};
     surface.frame.style.borderRadius = "16px";
     surface.hidden = hidden;
-    // Initial layout can be part of PrepareAsync. Allow that layout while
-    // invisible, then stop painting the parked document until it is selected.
-    surface.frame.style.display = hidden && surface.ready ? "none" : "block";
     drawer(surface, false, dim ? .86 : 0, blocked || hidden);
     clip(surface);
 }
@@ -146,6 +194,10 @@ export function drawer(surface, compact, progress, blocked) {
     }
     surface.blocked = blocked || !!surface.hidden;
     blocked = surface.blocked || !surface.revealed;
+    // Initial and linked navigation can both await layout. A parked frame
+    // can lay out while invisible, but stops painting when it is idle.
+    frame.style.display = surface.hidden && surface.ready && !surface.delivery ? "none" : "block";
+    frame.style.visibility = !surface.hidden && surface.revealed ? "visible" : "hidden";
     frame.inert = blocked;
     frame.style.pointerEvents = blocked ? "none" : "";
     frame.style.filter = progress > 0 ? `brightness(${1 - .55 * progress})` : "";
@@ -181,7 +233,7 @@ export async function show(surface, viewId, theme) {
                 // A preference can change while the package is starting.
                 changeTheme(surface, surface.theme === "light");
                 resolve();
-            } else if (!enqueue(surface, data)) close(surface);
+            } else if (!(data?.view ? viewMessage(surface, data) : enqueue(surface, data))) close(surface);
         };
         frame.onerror = fail;
         frame.onload = () => {
@@ -217,7 +269,7 @@ export function reveal(surface) {
             surface.frame.style.pointerEvents = "";
         }
     }
-    surface.frame.style.visibility = "visible";
+    if (!surface.hidden) surface.frame.style.visibility = "visible";
 }
 
 export async function close(surface) {

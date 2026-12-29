@@ -18,6 +18,7 @@ internal interface ICompanionSurface : IAsyncDisposable
     Task RevealAsync(CancellationToken token);
     Task<string> NextAsync(CancellationToken token);
     Task ReplyAsync(int call, string kind, string body, CancellationToken token);
+    Task ViewCommandAsync(int id, string action, string body, CancellationToken token);
 }
 
 internal interface ICompanionDrawerSurface
@@ -57,6 +58,7 @@ internal sealed partial class RemoteHostsViewModel
         internal ICompanionSurface? Surface => Document?.Surface;
         internal RuntimeBrowserView? View;
         internal WorkspacePane? Pane;
+        internal Task Placement = Task.CompletedTask;
         internal bool Ready;
     }
 
@@ -93,7 +95,7 @@ internal sealed partial class RemoteHostsViewModel
         {
             var selected = new PresentationRow(requested);
             PresentationViews = [selected];
-            await OpenViewAsync(selected);
+            await (opening.Placement = OpenViewAsync(selected));
             return;
         }
         PresentationStatus = "Checking available views…";

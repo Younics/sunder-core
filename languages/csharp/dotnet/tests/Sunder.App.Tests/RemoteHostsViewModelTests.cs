@@ -540,6 +540,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Reads;
         private int _waits;
         internal readonly List<RuntimeShellNavigationUpdate> Updates = [];
+        internal readonly TaskCompletionSource FirstUpdate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<RuntimeShellNavigationSnapshot> Change = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource ObservedAgain = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource<RuntimeShellNavigationCommit> Receipt = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -592,6 +593,7 @@ public sealed partial class RemoteHostsViewModelTests
         public Task<RuntimeShellNavigationCommit> UpdateAsync(RuntimeShellNavigationUpdate update, CancellationToken token)
         {
             Updates.Add(update);
+            FirstUpdate.TrySetResult();
             return Receipt.Task;
         }
         public ValueTask DisposeAsync()

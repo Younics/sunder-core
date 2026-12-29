@@ -19,6 +19,7 @@
     <PackageReference Include="Sunder.Sdk.Avalonia" Version="1.3.0" />
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <AvaloniaResource Include="greeting.txt" />
+    <SunderBrowserViewLink Include="example.presentation:example.presentation.home:example.presentation:example.presentation.other:sessionId" />
     <EmbeddedResource Include="worker.txt" SunderPackageAssetRole="worker" />
   </ItemGroup>
   <Import Project="$(SunderTaskRoot)/build/Sunder.Package.Build.targets" />

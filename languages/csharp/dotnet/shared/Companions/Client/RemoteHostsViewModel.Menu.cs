@@ -81,6 +81,7 @@ internal sealed partial class RemoteHostsViewModel
     partial void OnCompactChanged(bool value)
     {
         if (!Connected || _selection is null) return;
+        _selection.Link?.Stop.Cancel();
         ++_selectionTicket;
         _pendingFollow = false;
         DrawerOpen = EditingPins = false;
@@ -352,7 +353,20 @@ internal sealed partial class RemoteHostsViewModel
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]
-    internal async Task SelectViewAsync(MenuRow row)
+    internal Task SelectViewAsync(MenuRow row)
+    {
+        // A tap on an already selected pin also supersedes a pending link.
+        // Placement driven by the link's own receipt uses the same view logic
+        // without interpreting that placement as a new gesture.
+        if (!Editing && _menu.Contains(row) && _selection?.Link is { } pending)
+        {
+            if (row.Current && OnSettings) ++_selectionTicket;
+            pending.Stop.Cancel();
+        }
+        return ShowMenuViewAsync(row);
+    }
+
+    private async Task ShowMenuViewAsync(MenuRow row)
     {
         if (!row.CanOpen)
         {
@@ -395,7 +409,7 @@ internal sealed partial class RemoteHostsViewModel
         var primary = Views.FirstOrDefault(v => v.Primary);
         if (primary is null) return;
         var match = MenuViews.FirstOrDefault(r => r.Item.Package.PackageId == primary.Package && r.Key.ViewId == primary.Name);
-        if (match is not null && !match.Current) _ = SelectViewAsync(match);
+        if (match is not null && !match.Current) _ = ShowMenuViewAsync(match);
     }
 
     partial void OnEditingChanged(bool value)
@@ -409,9 +423,15 @@ internal sealed partial class RemoteHostsViewModel
     }
 
     [RelayCommand]
-    internal async Task NavigateAsync(string destination)
+    internal Task NavigateAsync(string destination)
     {
-        if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")) return;
+        if (!Connected || destination is not ("packages" or "stacks" or "settings" or "profile")) return Task.CompletedTask;
+        _selection?.Link?.Stop.Cancel();
+        return ShowDestinationAsync(destination);
+    }
+
+    private async Task ShowDestinationAsync(string destination)
+    {
         var ticket = ++_selectionTicket;
         DrawerOpen = _follow = _pendingFollow = false;
         // While compact Settings covers the workspace, keep the same admitted

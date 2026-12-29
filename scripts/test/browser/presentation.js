@@ -25,20 +25,52 @@ async function exercise(view, theme, width, expected, rows) {
         frame.contentWindow.postMessage({ protocol: "browser-bridge.v1", viewId: `example.presentation.${view}`, theme, rows },
             "*", [port2]);
         if (rows) {
-            const { call, action, body } = await next;
-            if (action !== "submit" || JSON.parse(body).operation !== "rpc.profile") throw new Error();
+            const first = await next;
+            if (first?.action === "submit") {
+                if (JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
+                next = receive();
+                port1.postMessage({ call: first.call, kind: "value", body: profile });
+            }
+            if (await next !== "ready") throw new Error();
             next = receive();
-            port1.postMessage({ call, kind: "value", body: profile });
-            if (expected === "ready") {
+            if (view === "other") {
+                async function command(id, view, sessionId, answer) {
+                    step = `link ${id} ${view}`;
+                    port1.postMessage({id, view, body:JSON.stringify({sessionId})});
+                    const result = await next;
+                    if (result.id !== id || result.view !== answer || result.phase !== view) throw new Error();
+                    next = receive();
+                }
+                await command(1, "prepare", "discard", "yes");
+                port1.postMessage({id:1, view:"abort"});
+                await command(2, "prepare", "invalid", "no");
+                await command(3, "prepare", "session:1", "yes");
+                // The first reveal must wait for placement of the requested
+                // session. The same document accepts a second selection.
+                port1.postMessage("present");
+                await command(3, "present", null, "yes");
+                await command(4, "prepare", "session:2", "yes");
+                await command(4, "present", null, "yes");
+            } else {
+                port1.postMessage("present");
+            }
+            if (view === "picker" && expected === "ready") {
                 for (const decision of ["cancel", "select"]) {
                     step = `picker ${decision} cleanup`;
                     if (await next !== "input removed") throw new Error();
                     next = receive();
                 }
                 step = "picker read";
+                // Preparation serializes behind the first navigation. Make
+                // sure the asynchronous picker read completed before close.
+                port1.postMessage({id:1, view:"prepare", body:"{}"});
+                const result = await next;
+                if (result.id !== 1 || result.view !== "yes") throw new Error();
+                next = receive();
+                port1.postMessage({id:1, view:"abort"});
             }
         }
-        if (expected !== "closed") {
+        if ((!rows && expected !== "closed") || (rows && expected === "unavailable")) {
             if (await next !== expected) throw new Error();
             next = receive();
         }
@@ -62,6 +94,7 @@ try {
     const rows = await Promise.all(paths.map(async path => [
         path.slice("/package/".length), new Uint8Array(await (await fetch(path)).arrayBuffer()),
     ]));
+    await exercise("other", "dark", 360, "ready", rows);
     await exercise("picker", "dark", 360, "ready", rows);
     const missing = rows.filter(([path]) => path !== "_content/Avalonia.Browser/storage.js");
     await exercise("picker", "dark", 360, "unavailable", missing);

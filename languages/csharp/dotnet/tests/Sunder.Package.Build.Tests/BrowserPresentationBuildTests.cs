@@ -137,6 +137,43 @@ public sealed class BrowserPresentationBuildTests
     }
 
     [Fact]
+    public void PrebuiltBrowserLinksBindTheExactViewOwnersAndParameterNames()
+    {
+        const string route = "example.ui:example.ui.source:example.other:example.other.target:sessionId,turnId";
+        const string local = "example.ui:example.ui.source:example.ui:example.ui.target:sessionId";
+        var target = new SunderPackageTargetManifest
+        {
+            Views =
+            [
+                new() { ViewId = "example.ui.source", ShowInHotbar = true },
+                new() { ViewId = "example.ui.target", ShowInHotbar = true },
+                new() { ViewId = "example.ui.settings", ShowInHotbar = false },
+            ],
+        };
+        var properties = new Dictionary<string, string> { ["SunderBrowserViewLink"] = local + ";" + route };
+        var bytes = AggregateSunderPackageTask.BrowserLinks("example.ui", target, properties["SunderBrowserViewLink"]);
+        Assert.Equal(route + "\n" + local, System.Text.Encoding.UTF8.GetString(bytes));
+        var file = new SunderPrebuiltFile("payload/app/browser-wasm/sunder-view-links.v1.txt",
+            bytes.Length, SunderPrebuiltRoleInputs.Hash(bytes));
+        void Check(params SunderPrebuiltFile[] files)
+            => ManageSunderPackageRoleInputsTask.RequireBrowserLinks("example.ui", properties, target, files);
+        Check(file);
+        Assert.Throws<InvalidDataException>(() => Check());
+        Assert.Throws<InvalidDataException>(() => Check(file with { Path = "payload/shared/sunder-view-links.v1.txt" }));
+        Assert.Throws<InvalidDataException>(() => Check(file with { Sha256 = new('e', 64) }));
+        foreach (var invalid in new[] { local + ";" + local, local.Replace("target", "settings"),
+                     local.Replace("source", "unknown"), route + ",*", route.Replace("example.other:", "wrong:") })
+            Assert.Throws<InvalidDataException>(() => AggregateSunderPackageTask.BrowserLinks("example.ui", target, invalid));
+        properties["SunderBrowserViewLink"] = route;
+        Assert.Throws<InvalidDataException>(() => Check(file));
+        properties["SunderBrowserViewLink"] = "";
+        Assert.Throws<InvalidDataException>(() => Check(file));
+        Check();
+        properties.Clear();
+        Assert.Throws<InvalidDataException>(() => Check());
+    }
+
+    [Fact]
     public void PrebuiltPresentationRequiresTheEvaluatedMethodAndSettingSelections()
     {
         var properties = new Dictionary<string, string>

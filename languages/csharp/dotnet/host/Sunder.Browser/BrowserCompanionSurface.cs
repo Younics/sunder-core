@@ -67,6 +67,13 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
 
     public Task<string> NextAsync(CancellationToken token) => Wait(_surface).WaitAsync(token);
 
+    public Task ViewCommandAsync(int id, string action, string body, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_disposed || !ViewCommand(_surface, id, action, body)) throw new InvalidOperationException();
+        return Task.CompletedTask;
+    }
+
     public Task ReplyAsync(int call, string kind, string body, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -105,6 +112,8 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     private static partial Task<string> Wait(JSObject surface);
     [JSImport("reply", "surface")]
     private static partial void Reply(JSObject surface, int call, string kind, string body);
+    [JSImport("viewCommand", "surface")]
+    private static partial bool ViewCommand(JSObject surface, int id, string action, string body);
     [JSImport("close", "surface")]
     private static partial Task Close(JSObject surface);
 }

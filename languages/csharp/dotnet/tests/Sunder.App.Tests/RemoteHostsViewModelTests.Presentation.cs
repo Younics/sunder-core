@@ -294,12 +294,21 @@ public sealed partial class RemoteHostsViewModelTests
             => Covered = hidden || overlay.HasValue || dim || dragging;
         public Control Content { get; } = new Border();
         internal TaskCompletionSource? Startup;
+        internal TaskCompletionSource Revealing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource? Reveal;
         internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Revealed;
         internal RuntimeBrowserView? View;
         internal int Disposals;
         internal ChannelReader<string> Input { get; init; } = Channel.CreateUnbounded<string>().Reader;
         internal Channel<(int, string, string)> Output { get; } = Channel.CreateUnbounded<(int, string, string)>();
+        internal Channel<(int, string, string)> Commands { get; } = Channel.CreateUnbounded<(int, string, string)>();
+        internal TaskCompletionSource? Abort;
+        public async Task ViewCommandAsync(int id, string action, string body, CancellationToken token)
+        {
+            await Commands.Writer.WriteAsync((id, action, body), token);
+            if (action == "abort" && Abort is not null) await Abort.Task.WaitAsync(token);
+        }
         public Task<string> NextAsync(CancellationToken token) => Input.ReadAsync(token).AsTask();
         public Task ReplyAsync(int call, string kind, string body, CancellationToken token)
             => Output.Writer.WriteAsync((call, kind, body), token).AsTask();
@@ -312,7 +321,8 @@ public sealed partial class RemoteHostsViewModelTests
         public Task RevealAsync(CancellationToken token)
         {
             Revealed = true;
-            return Task.CompletedTask;
+            Revealing.TrySetResult();
+            return Reveal?.Task.WaitAsync(token) ?? Task.CompletedTask;
         }
         public ValueTask DisposeAsync()
         {

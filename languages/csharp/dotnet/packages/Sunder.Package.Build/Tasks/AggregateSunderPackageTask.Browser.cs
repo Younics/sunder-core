@@ -5,6 +5,7 @@ using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Build.Framework;
+using Sunder.Companions;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Format;
 using Sunder.Sdk.Abstractions;
@@ -94,6 +95,7 @@ public sealed partial class AggregateSunderPackageTask
         var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
         var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"),
             input.GetMetadata("StackProviders"));
+        var links = BrowserLinks(package.Id!, manifest, input.GetMetadata("ViewLinks"));
         var icons = new Dictionary<string, LeafFile>(StringComparer.Ordinal);
         foreach (var icon in manifest.Views!.Select(view => view!.Icon).OfType<string>().Distinct(StringComparer.Ordinal))
         {
@@ -106,7 +108,7 @@ public sealed partial class AggregateSunderPackageTask
         if (browserDocument is not null) RequireMatchingAppPlans(plan, browserDocument.RootElement);
         var satellites = CopyBrowserAssemblies(root, portable?.Targets.Single() ?? app, browserDocument?.RootElement ?? plan);
         foreach (var name in new[] { "Presentation.csproj", "BrowserPublish.targets", "Presentation.cs", "PresentationHost.cs",
-                     "PresentationContent.cs", "PresentationTasks.cs", "Presentation.axaml",
+                     "PresentationContent.cs", "PresentationNavigation.cs", "PresentationTasks.cs", "Presentation.axaml",
                      "SunderThemeResources.cs", "SunderThemeDefinition.cs", "wwwroot/index.html", "wwwroot/presentation.js" })
         {
             using var resource = typeof(AggregateSunderPackageTask).Assembly.GetManifestResourceStream("Browser." + Path.GetFileName(name))
@@ -129,6 +131,11 @@ public sealed partial class AggregateSunderPackageTask
             """);
         PublishWebAssembly(root, avalonia);
         var web = Path.Combine(root, "published", "wwwroot");
+        if (links.Length > 0)
+        {
+            using var stream = new FileStream(Path.Combine(web, BrowserViewLink.FileName), FileMode.CreateNew, FileAccess.Write);
+            stream.Write(links);
+        }
         var files = SunderPrebuiltRoleInputs.Tree(web, source: false, CancellationToken)
             .ToDictionary(file => file.Path, file => new LeafFile(SunderPrebuiltRoleInputs.Child(web, file.Path), file.Sha256, file.Bytes),
                 StringComparer.Ordinal);
@@ -138,6 +145,16 @@ public sealed partial class AggregateSunderPackageTask
         RequirePublishedSatellites(satellites, files.Where(pair => pair.Value.Size > 0).Select(pair => pair.Key));
         foreach (var (name, file) in icons) files.Add(name, file);
         return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
+    }
+
+    internal static byte[] BrowserLinks(string package, SunderPackageTargetManifest target, string declarations)
+    {
+        try
+        {
+            return BrowserViewLink.Encode(package, target.Views!.Where(v => v!.ShowInHotbar == true)
+                .Select(v => v!.ViewId!), declarations);
+        }
+        catch (InvalidDataException error) { throw BrowserError(error.Message); }
     }
 
     internal static SunderPackageBrowserAccessManifest BrowserAccess(string methods, string settings, string stackProviders)

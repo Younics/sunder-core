@@ -26,9 +26,25 @@ public sealed class MainViewModel
 }
 
 [SunderPackageView("example.presentation.other", "Other")]
-public sealed class Secondary : UserControl
+public sealed class Secondary : UserControl, IPackageViewNavigationPreparationTarget
 {
+    private int _presented;
+    private string? _prepared;
     public Secondary() => Content = new TextBlock { Text = "Second panel" };
+
+    public ValueTask<bool> PrepareNavigationAsync(PackageViewNavigationContext context, CancellationToken token)
+    {
+        _prepared = context.Parameters.GetValueOrDefault("sessionId");
+        return ValueTask.FromResult(_prepared is null or "discard" || _prepared == $"session:{_presented + 1}");
+    }
+
+    public ValueTask OnNavigationPresentedAsync(PackageViewNavigationContext context, CancellationToken token)
+    {
+        if (context.Parameters.GetValueOrDefault("sessionId") != _prepared || _prepared == "discard")
+            throw new InvalidDataException();
+        _presented++;
+        return ValueTask.CompletedTask;
+    }
 }
 
 [SunderPackageView("example.presentation.picker", "Picker")]

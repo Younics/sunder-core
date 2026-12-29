@@ -390,6 +390,15 @@ Prepared views stay hidden and cannot take input until selected. Preparation
 doesn't change the shared selection. Each connection keeps up to 32 documents;
 opening another can replace the least recently used hidden view.
 
+When you follow a [link between package views](package-development/SINGLE-PROJECT-AUTHORING.md#opening-another-view-on-a-paired-device),
+the companion checks that both packages declare the link and that you still
+have access to both views. Only a visible workspace view can request a link
+after a click, tap or keyboard activation. Other devices see the shared
+workspace selection. Link parameters stay on the device that opened the
+view. Package actions, such as selecting a conversation, can still update
+shared data. A link to package settings stays private and cannot select a
+credential field.
+
 The Host checks the installed version and generation, reads the retained local
 projection or obtains the exact Registry projection, and returns a bounded
 inventory and file ranges over the encrypted connection. Each pairing can

@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <Compile Remove="Editor/*.cs" />
+    <Compile Include="../../shared/Companions/Client/BrowserViewLink.cs" Link="Browser/BrowserViewLink.cs" />
     <None Include="Sdk/Sdk.props;Sdk/Sdk.targets;Sdk/TestReferences.targets" Pack="true" PackagePath="Sdk/" />
     <None Include="build/Sunder.Package.Build.Contracts.Restore.targets" Pack="true" PackagePath="buildTransitive/" />
     <None Include="build\Sunder.Toolchains.props" Pack="true" PackagePath="buildTransitive\Sunder.Toolchains.props" />

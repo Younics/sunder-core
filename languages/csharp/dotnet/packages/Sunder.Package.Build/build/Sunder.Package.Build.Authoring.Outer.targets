@@ -83,6 +83,7 @@
                        DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/" />
       <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'"
                           RpcMethods="@(SunderBrowserRpcMethod)" Settings="@(SunderBrowserSetting)"
+                          ViewLinks="@(SunderBrowserViewLink)"
                           StackProviders="@(SunderBrowserStackProvider)" SeparateCompilation="$(_SunderCompileBrowser)" />
       <_SunderBrowserAppLeaf Include="%(_SunderBrowserAppInput.LeafPath)" Condition="'@(_SunderBrowserAppInput)' != ''"
                              DiscoveryRoot="%(_SunderBrowserAppInput.DiscoveryRoot)" SnapshotPath="%(_SunderBrowserAppInput.RolePlanPath)"

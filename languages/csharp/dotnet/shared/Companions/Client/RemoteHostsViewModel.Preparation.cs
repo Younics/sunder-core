@@ -17,6 +17,9 @@ internal sealed partial class RemoteHostsViewModel
         internal CancellationTokenSource Stop => stop;
         internal Opening? Owner;
         internal ICompanionSurface? Surface;
+        internal BrowserViewLink[] Links = [];
+        internal CompanionViewChannel? Navigation;
+        internal bool FollowingLink;
         internal Task<CompanionPresentation.Inventory?> Startup = null!;
         internal TaskCompletionSource? Selected;
         internal long LastUse;
@@ -98,9 +101,12 @@ internal sealed partial class RemoteHostsViewModel
             var inventory = await inspection.WaitAsync(token);
             if (!inventory.Views.Contains(document.View)) throw new InvalidDataException();
             var files = await _downloads.DownloadAsync(session, inventory,
-                percent => Status($"Loading view… {percent}%"), token, () => document.Owner is not null);
+                percent => Status($"Loading view… {percent}%"), token, () => document.Owner is not null || document.FollowingLink);
             token.ThrowIfCancellationRequested();
-            if (document.Owner is null && previous is { IsCompleted: false })
+            if (files.TryGetValue(BrowserViewLink.FileName, out var links))
+                document.Links = BrowserViewLink.Read(document.Key.PackageId,
+                    inventory.Views.Where(v => v.ShowInHotbar).Select(v => v.ViewId), links);
+            if (document.Owner is null && !document.FollowingLink && previous is { IsCompleted: false })
             {
                 document.Selected = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await Task.WhenAny(previous, document.Selected.Task).WaitAsync(token);
@@ -109,6 +115,7 @@ internal sealed partial class RemoteHostsViewModel
             }
             Status("Opening view…");
             var surface = document.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
+            document.Navigation = new(surface, (body, stop) => FollowLinkAsync(document, body, stop));
             surface.SetLightTheme(LightTheme);
             Park(surface);
             _ = ObserveServicesAsync(document, session, surface, inventory.First, token);
@@ -143,12 +150,7 @@ internal sealed partial class RemoteHostsViewModel
         }
         else
         {
-            if (_documents.Count >= MaxDocuments)
-            {
-                var oldest = _documents.Values.Where(item => item.Owner is null).MinBy(item => item.LastUse);
-                if (oldest is null) throw new InvalidOperationException();
-                _ = RetireDocumentAsync(oldest);
-            }
+            MakeRoom();
             document = StartDocument(opening.Selection, session, catalog, package, view, opening);
         }
         var ready = document.Startup.IsCompletedSuccessfully;
@@ -164,6 +166,14 @@ internal sealed partial class RemoteHostsViewModel
         token.ThrowIfCancellationRequested();
         if (document.Stop.IsCancellationRequested || document.Owner != opening) throw new InvalidDataException();
         return inventory;
+    }
+
+    private void MakeRoom()
+    {
+        if (_documents.Count < MaxDocuments) return;
+        var oldest = _documents.Values.Where(item => item.Owner is null && !item.FollowingLink).MinBy(item => item.LastUse);
+        if (oldest is null) throw new InvalidOperationException();
+        _ = RetireDocumentAsync(oldest);
     }
 
     private async Task RevealAsync(Opening opening, CancellationToken token)
@@ -203,7 +213,7 @@ internal sealed partial class RemoteHostsViewModel
         {
             var slots = session.CanPrepare ? _serviceSlots : _legacySlots;
             await slots.WaitAsync(token);
-            try { await new CompanionServiceClient(session, surface).RunAsync(first, document.View, token); }
+            try { await new CompanionServiceClient(session, surface, document.Navigation).RunAsync(first, document.View, token); }
             finally { slots.Release(); }
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
@@ -259,9 +269,16 @@ internal sealed partial class RemoteHostsViewModel
         document.Owner = null;
         document.Stop.Cancel();
         document.Stop.Dispose();
+        var draining = document.Navigation?.RetireAsync();
+        document.Navigation = null;
         if (document.Surface is not { } surface) return;
         document.Surface = null;
         Parking?.Children.Remove(surface.Content);
+        if (draining is { IsCompleted: false })
+        {
+            if (surface is ICompanionWorkspaceSurface window) window.Cover(null, false, false, hidden: true);
+            await draining;
+        }
         try { await surface.DisposeAsync(); }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
     }

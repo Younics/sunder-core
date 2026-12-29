@@ -1,4 +1,4 @@
-import { create, add, place, show, reveal, close, next, reply, drawer, installDrawerEdge, changeTheme } from "./surface.js";
+import { create, add, place, show, reveal, close, next, reply, drawer, installDrawerEdge, changeTheme, viewCommand } from "./surface.js";
 
 const surface = create();
 const arrange = () => place(surface, 0, 0, innerWidth, innerHeight);
@@ -21,7 +21,6 @@ globalThis.companion = Object.freeze({
         // Keep native placement and the child document's input state in
         // sync. A previously selected editor can be parked and reused.
         surface.hidden = covered;
-        surface.frame.style.display = covered && surface.ready ? "none" : "block";
         drawer(surface, compact, blocked ? 1 : 0, blocked);
         if (!compact) gesture = null;
         if (!blocked) dismiss = false;
@@ -67,6 +66,9 @@ globalThis.companion = Object.freeze({
             return value;
         }
         return next(surface);
+    },
+    viewCommand(id, action, body) {
+        return viewCommand(surface, id, action, body);
     },
     reply(call, kind, text, last) {
         if (surface.closed || buffer.length + text.length > 1048576) return false;

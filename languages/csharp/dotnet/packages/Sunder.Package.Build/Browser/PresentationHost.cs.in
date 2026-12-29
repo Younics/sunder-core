@@ -59,10 +59,34 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
         {
             "settings.get" or "settings.stored" or "settings.set" or "settings.delete"
                 when scope is null && HasServices() => CallAsync(operation, arguments, token),
+            "shell.open" or "navigation.package-settings" when scope is null => OpenViewAsync(arguments, token),
             "rpc.discover" or "rpc.provider" or "rpc.invoke" => CallAsync(operation, arguments, token),
             "rpc.report" => ValueTask.FromResult(JsonElement.Parse("false")),
             _ => throw Unavailable(),
         };
+
+    private static async ValueTask<JsonElement> OpenViewAsync(JsonElement arguments, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!JSHost.GlobalThis.HasProperty("sunderPresentationOpen")) return JsonElement.Parse("false");
+        var number = checked(++_lastViewRequest);
+        try
+        {
+            var opened = await RequestView(number, arguments.GetRawText()).WaitAsync(token);
+            return JsonElement.Parse(opened ? "true" : "false");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            CancelView(number);
+            throw;
+        }
+    }
+
+    private static int _lastViewRequest;
+    [JSImport("globalThis.sunderPresentationOpen")]
+    private static partial Task<bool> RequestView(int number, string body);
+    [JSImport("globalThis.sunderPresentationCancelOpen")]
+    private static partial void CancelView(int number);
 
     public async ValueTask<IAppServiceChannelV1> OpenAsync(string operation, JsonElement arguments, CancellationToken token)
     {

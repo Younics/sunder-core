@@ -24,14 +24,36 @@
           event.ports.length !== 1 || event.data?.protocol !== "browser-bridge.v1") return;
       removeEventListener("message", start);
       const [port] = event.ports;
+      const send = port.postMessage.bind(port);
       const { rows, viewId, theme } = event.data;
       document.documentElement.classList.toggle("light", theme === "light");
       let close, changeTheme, present, retired = false;
+      let prepareLink, presentLink, abortLink, requested;
+      // Bind the port and capture real input before importing package code.
+      // The parent independently checks focus, visibility and user activation.
+      const now = performance.now.bind(performance);
+      let until = 0;
+      addEventListener("pointerup", e => {
+          if (e.isTrusted && e.isPrimary && e.button === 0) until = now() + 1500;
+      }, true);
+      addEventListener("keydown", e => {
+          if (e.isTrusted && !e.repeat && (e.key === "Enter" || e.key === " ")) until = now() + 1500;
+      }, true);
+      globalThis.sunderPresentationOpen = (number, body) => new Promise(resolve => {
+          if (retired || requested || !until || now() > until ||
+              typeof body !== "string" || body.length > 8192) return resolve(false);
+          until = 0;
+          requested = {number, resolve};
+          send({view:"open", body});
+      });
+      globalThis.sunderPresentationCancelOpen = number => {
+          if (requested && requested.number === number && !retired) send({view:"cancel"});
+      };
       const pending = new Map();
       const wait = (call, action, body = "") => new Promise(resolve => {
           if (retired) return resolve("failed:");
           pending.set(call, resolve);
-          port.postMessage({ call, action, body });
+          send({ call, action, body });
       });
       globalThis.sunderPresentationHasServices = () => !retired;
       globalThis.sunderPresentationRequest = (call, body) => wait(call, "submit", body);
@@ -41,13 +63,30 @@
           if (!pending.has(call)) return;
           pending.get(call)?.("failed:");
           pending.delete(call);
-          if (!retired) port.postMessage({ call, action: "cancel", body: "" });
+          if (!retired) send({ call, action: "cancel", body: "" });
       };
       port.onmessage = async ({ data }) => {
           if (retired) return;
           if (data === "present") {
               try { await present?.(); }
-              catch { if (!retired) port.postMessage("unavailable"); }
+              catch { if (!retired) send("unavailable"); }
+              return;
+          }
+          if (data?.view) {
+              const {view, id, body} = data;
+              if (view === "opened" || view === "denied") {
+                  const resolve = requested?.resolve;
+                  requested = null;
+                  resolve?.(view === "opened");
+                  return;
+              }
+              if (view === "abort") { abortLink?.(id); return; }
+              let ok = false;
+              try {
+                  if (view === "prepare") ok = await prepareLink?.(id, body);
+                  else if (view === "present") ok = await presentLink?.(id);
+              } catch { /* Send no package error details across the link. */ }
+              if (!retired) send({view:ok === true ? "yes" : "no", id, phase:view});
               return;
           }
           if (data === "theme:light" || data === "theme:dark") {
@@ -72,13 +111,17 @@
               return;
           }
           retired = true;
+          requested?.resolve(false);
+          requested = null;
           for (const resolve of pending.values()) resolve?.("failed:");
           pending.clear();
           try { await close?.(); }
           catch { /* Never export package diagnostics. */ }
-          finally { port.postMessage("closed"); port.close(); }
+          finally { send("closed"); port.close(); }
       };
-      const status = value => { if (!retired) port.postMessage(value); };
+      const status = value => {
+          if (!retired && (value === "ready" || value === "unavailable")) send(value);
+      };
       try {
           const files = new Map(rows);
           rows.length = 0;
@@ -162,6 +205,9 @@
           close = exports.Sunder.Presentation.PresentationApp.Close;
           changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
           present = exports.Sunder.Presentation.PresentationApp.Present;
+          prepareLink = exports.Sunder.Presentation.PresentationApp.PrepareLink;
+          presentLink = exports.Sunder.Presentation.PresentationApp.PresentLink;
+          abortLink = exports.Sunder.Presentation.PresentationApp.AbortLink;
           const defer = exports.Sunder.Presentation.PresentationApp.DeferPresentation;
           if (defer) defer();
           else {

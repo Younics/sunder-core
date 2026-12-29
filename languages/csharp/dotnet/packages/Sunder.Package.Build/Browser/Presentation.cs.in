@@ -87,7 +87,7 @@ internal sealed partial class PresentationApp : Application
                 }
             }
             token.ThrowIfCancellationRequested();
-            if (!_deferPresentation) await NotifyPresentedAsync(token);
+            if (!_deferPresentation) await NotifyPresentedAsync(Parameters, token);
             if (!token.IsCancellationRequested) Report("ready");
         }
         catch (Exception)
@@ -114,16 +114,29 @@ internal sealed partial class PresentationApp : Application
     {
         if (Lifetime.IsCancellationRequested || Current is not PresentationApp app || app._presented)
             return Task.CompletedTask;
-        return app._presenting = app.NotifyPresentedAsync(Lifetime.Token);
+        return app._presenting = app.FirstRevealAsync(app._presenting);
     }
 
-    private async Task NotifyPresentedAsync(CancellationToken token)
+    private async Task FirstRevealAsync(Task previous)
     {
+        // A shell may reveal a previously parked frame between PrepareLink
+        // and PresentLink. Never acknowledge its anchor with empty parameters.
+        await previous;
+        if (_presented || Lifetime.IsCancellationRequested) return;
+        var token = Lifetime.Token;
+        if (_needsPreparation && _callbacks is { SupportsPreparation: true } callbacks
+            && !await callbacks.PrepareAsync(_viewId, Parameters, token)) throw new InvalidOperationException();
+        await NotifyPresentedAsync(Parameters, token);
+    }
+
+    private async Task NotifyPresentedAsync(IReadOnlyDictionary<string, string?> parameters, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         _presented = true;
         if (_callbacks is not { } callbacks) return;
-        if (!callbacks.SupportsPreparation) await callbacks.NavigateAsync(_viewId, Parameters, token);
+        if (!callbacks.SupportsPreparation) await callbacks.NavigateAsync(_viewId, parameters, token);
         token.ThrowIfCancellationRequested();
-        await callbacks.PresentedAsync(_viewId, Parameters, token);
+        await callbacks.PresentedAsync(_viewId, parameters, token);
     }
 
     [JSExport]

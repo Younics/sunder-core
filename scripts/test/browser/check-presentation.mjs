@@ -75,6 +75,8 @@ try {
         files.set("/package/" + relative, bytes);
     }
     assert(files.has("/package/index.html"));
+    assert.equal(files.get("/package/sunder-view-links.v1.txt").toString(),
+        "example.presentation:example.presentation.home:example.presentation:example.presentation.other:sessionId");
     assert(files.has("/package/_content/Avalonia.Browser/storage.js"));
     const paths = [...files.keys()].filter(path => path.startsWith("/package/"));
     files.set("/paths.json", JSON.stringify(paths));
@@ -85,7 +87,7 @@ try {
     const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8");
     files.set("/presentation.html", frame.replace("<body>", () => `<body><script>${picker}</script>`));
     await runBrowserCheck(chrome, files, 120000);
-    console.log("Browser presentation: source/prebuilt equality, isolation, startup, picker, rejection and shutdown passed.");
+    console.log("Browser presentation: source/prebuilt equality, isolation, startup, links, picker, rejection and shutdown passed.");
 } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }

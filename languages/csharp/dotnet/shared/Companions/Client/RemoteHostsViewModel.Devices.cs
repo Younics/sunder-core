@@ -131,6 +131,7 @@ internal sealed partial class RemoteHostsViewModel
 
     partial void OnDrawerOpenChanged(bool value)
     {
+        if (value) _selection?.Link?.Stop.Cancel();
         if (!value)
         {
             EditingPins = false;

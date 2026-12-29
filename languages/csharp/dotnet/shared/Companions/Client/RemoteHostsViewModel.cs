@@ -19,6 +19,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         internal Guid? Enrollment;
         internal IRemoteSession? Connection;
         internal RuntimeShellNavigationSnapshot? Current;
+        internal (Guid MutationId, CancellationTokenSource Stop)? Link;
         internal RuntimeCompanionPackagePage? Packages;
         internal CancellationTokenSource? PageStop;
         internal Task PageObservation = Task.CompletedTask;
@@ -355,17 +356,18 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         if (_selection is not { Current: { } current, Connection: { } connection } attempt
             || ShowHome || Editing || !Views.Contains(view) || view.Primary) return;
+        attempt.Link?.Stop.Cancel();
         await CommitNavigationAsync(attempt, connection, current, current.Navigation with { PrimaryViewId = view.Name });
     }
 
     private async Task CommitNavigationAsync(Selection attempt, IRemoteSession connection,
-        RuntimeShellNavigationSnapshot current, RuntimeShellNavigation navigation)
+        RuntimeShellNavigationSnapshot current, RuntimeShellNavigation navigation, Guid? mutationId = null)
     {
         Editing = true;
         Notice = "";
         var token = attempt.Stop.Token;
         var edit = new RuntimeShellNavigationUpdate(current.RuntimeInstanceId, current.Revision,
-            Guid.NewGuid(), navigation);
+            mutationId ?? Guid.NewGuid(), navigation);
         try
         {
             RuntimeShellNavigationSnapshot next;
@@ -404,6 +406,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         var previousPrimary = Views.FirstOrDefault(row => row.Primary);
         attempt.Current = snapshot;
+        if (attempt.Link is { } link && snapshot.LastMutationId != link.MutationId) link.Stop.Cancel();
         var nav = snapshot.Navigation;
         if (_opening is { View.ShowInHotbar: true } opening && !IsFocused(opening, nav))
         {
