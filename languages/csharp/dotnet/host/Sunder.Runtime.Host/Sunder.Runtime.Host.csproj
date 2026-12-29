@@ -13,6 +13,8 @@
     <Compile Include="..\..\shared\Companions\CompanionBrowserRules.cs" Link="Services\CompanionBrowserRules.cs" />
     <Compile Include="..\..\shared\Companions\CompanionMenuRules.cs" Link="Services\CompanionMenuRules.cs" />
     <Compile Include="..\..\shared\Companions\CompanionManagementRules.cs" Link="Services\CompanionManagementRules.cs" />
+    <Compile Include="..\..\shared\Companions\CompanionFieldGrants.cs" Link="Services\CompanionFieldGrants.cs" />
+    <Compile Include="..\..\shared\Companions\CompanionSettingRules.cs" Link="Services\CompanionSettingRules.cs" />
     <Compile Include="..\..\shared\PackageSessionDirectories.cs" Link="Services\PackageSessionDirectories.cs" />
     <Compile Include="..\..\shared\PackageSettingsNavigation.cs" Link="Presentation\PackageSettingsNavigation.cs" />
     <Compile Include="..\..\shared\WorkerFrameProtocol.cs" Link="Services\WorkerFrameProtocol.cs" />

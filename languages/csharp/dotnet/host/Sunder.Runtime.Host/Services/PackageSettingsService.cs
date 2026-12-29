@@ -204,7 +204,7 @@ internal sealed class PackageSettingsService
     private static IPackageSettings GetSettings(ActiveLoadedPackage loadedPackage)
         => loadedPackage.Settings;
 
-    private static void ValidateValue(CanonicalSettingsField field, string? value)
+    internal static void ValidateValue(CanonicalSettingsField field, string? value)
     {
         if (value is not null && !PackageStorageValidation.IsValidValue(value))
         {

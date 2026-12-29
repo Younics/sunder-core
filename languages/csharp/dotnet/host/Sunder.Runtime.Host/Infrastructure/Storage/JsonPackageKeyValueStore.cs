@@ -110,8 +110,8 @@ internal sealed partial class JsonPackageKeyValueStore : IPackageKeyValueStore, 
         }
     }
 
-    private void Save(AtomicFileTransaction transaction, Dictionary<string, string> values, long revision) =>
-        transaction.Write(_serializer.Serialize(values, revision));
+    private void Save(AtomicFileTransaction transaction, Dictionary<string, string> values, long revision, Action<Action>? commit = null) =>
+        transaction.Write(_serializer.Serialize(values, revision), commit);
 
     private static PackageStorageException FailClosed(
         AtomicFileTransaction transaction,

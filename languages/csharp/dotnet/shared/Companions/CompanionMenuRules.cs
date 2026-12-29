@@ -5,6 +5,8 @@ namespace Sunder.Companions;
 
 internal static class CompanionMenuRules
 {
+    internal const int MaxItems = 4096;
+
     internal static bool Valid(RuntimeCompanionMenuRequest? request)
         => request is { RuntimeInstanceId: var id, SessionGeneration: >= 0, Page: >= 0 and < int.MaxValue / PageSize }
            && id != Guid.Empty && (request.IconSha256 is null ? request.Offset == 0

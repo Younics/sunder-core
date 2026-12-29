@@ -277,12 +277,42 @@ the arrow beside it to show dependent packages. For example, expand
 **AI Agent** to find **LM Studio**. Sunder follows required dependencies
 just as it does on local Desktop. Independent packages and packages with
 no single settings parent stay at the top level. Older Hosts show a flat
-list. With more than six packages, search by name or package ID to reveal
-matches inside collapsed groups.
+list. With more than six packages, search by name, package ID or a shared
+setting’s label to reveal matches inside collapsed groups.
+
 Close Settings to return to the workspace. On a phone,
 Sunder keeps the primary view open behind Settings while it remains selected
 and available. Opening a settings panel leaves the Host’s shared selection
 alone. Changes you save inside it can affect the package on every device.
+
+### Share individual settings
+
+On local Desktop, open **Devices → Remote access → Settings permissions**
+for the paired device. Check the device key, package ID, version and build.
+Select up to 32 settings and choose **Save permissions**. The device
+disconnects. Reconnect with its saved key to use the new permissions.
+Choose **Select none** and save to remove them, even if Runtime is stopped.
+Changing the package build or the field declaration requires fresh approval.
+
+This permission starts empty for both guest and Hub devices. It is
+independent of package and Stack management. Packages with their own App
+keep their existing settings page, even if the App targets a different
+platform. For packages without an App, you can also share individual
+text, switch and list settings. Use local Desktop for multiline values
+and large forms. Shared values must fit on one line and in a 4 KiB request
+after JSON encoding, with a maximum of 2,048 characters.
+
+On the paired device, open **Settings** and select the package. If it has
+both its own editor and shared secrets, choose **Credentials**. Sunder
+shows whether each selected secret is saved when you open it. You can
+replace it or, where allowed, choose **Clear… → Clear value**. Sunder
+never sends the saved secret back. The package on the Host can use the
+new value. Enter credentials only for packages you trust.
+
+The shell requests labels first and reads a single field when you open it.
+Each edit expires after two minutes and can be saved once. If someone
+else changes the same settings document, reopen the field before saving.
+After a connection loss, check the setting before trying again.
 
 ## Manage packages
 

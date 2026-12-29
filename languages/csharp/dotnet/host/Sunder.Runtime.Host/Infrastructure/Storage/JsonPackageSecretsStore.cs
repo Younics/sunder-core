@@ -151,7 +151,7 @@ internal sealed partial class JsonPackageSecretsStore : IPackageSecrets, IPackag
         }
     }
 
-    private void Save(AtomicFileTransaction transaction, Dictionary<string, string> values, long revision)
+    private void Save(AtomicFileTransaction transaction, Dictionary<string, string> values, long revision, Action<Action>? commit = null)
     {
         var plaintext = _serializer.SerializePlaintext(values, revision);
         EncryptedPackageSecrets? encrypted = null;
@@ -160,7 +160,7 @@ internal sealed partial class JsonPackageSecretsStore : IPackageSecrets, IPackag
         {
             encrypted = _encryption.Encrypt(plaintext);
             document = _serializer.SerializeEncrypted(encrypted);
-            transaction.Write(document);
+            transaction.Write(document, commit);
         }
         finally
         {

@@ -13,6 +13,7 @@ public static class HostCompanionActions
     public const string Revoke = "revoke";
     public const string SetPackageManagement = "set-package-management";
     public const string SetStackManagement = "set-stack-management";
+    public const string SetWorkerSettings = "set-worker-settings";
     public const string PrepareRecovery = "prepare-recovery";
     public const string Recover = "recover";
     public const string LinkHub = "link-hub";
@@ -27,6 +28,8 @@ public sealed record HostCompanionDevice(Guid DeviceId, string Name, string Fing
     public bool Synced { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ManageStacks { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkerSettings { get; init; }
 }
 
 public sealed record HostCompanionClaim(
@@ -72,6 +75,9 @@ public sealed record HostCompanionCommand(
     public HostCompanionLink? HubLink { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ManageStacks { get; init; }
+    // Only SetWorkerSettings accepts this field. An empty string revokes all.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkerSettings { get; init; }
 
     public override string ToString() => $"Host companion command (revision {ExpectedOwnerRevision})";
 }

@@ -183,6 +183,7 @@ internal static class RuntimeHostComposition
         services.AddSingleton<CompanionStackSetup>();
         services.AddSingleton<CompanionStacks>();
         services.AddSingleton<CompanionManagement>();
+        services.AddSingleton<CompanionWorkerSettings>();
         services.AddSingleton<RegistryCredentialStore>();
         services.AddSingleton<RegistryAuthCoordinator>();
         services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<RegistryAuthCoordinator>());

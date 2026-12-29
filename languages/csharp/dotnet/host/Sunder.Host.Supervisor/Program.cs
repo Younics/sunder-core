@@ -63,6 +63,7 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
     HostProtocolFeatures.CompanionManagementV1,
     HostProtocolFeatures.CompanionStacksV1,
+    HostProtocolFeatures.CompanionWorkerSettingsV1,
     HostProtocolFeatures.CompanionSyncV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);

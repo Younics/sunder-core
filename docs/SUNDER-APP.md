@@ -30,7 +30,8 @@ Open **Devices** beside the bell and select **This device** to see the Host, Run
 **Devices → Add device** opens guest pairing after you confirm the switch to
 paired Desktop. Scan the QR code with your device camera or use a private
 link, then approve the request on the other computer. **Remote access**
-manages incoming connections and per-device package and Stack permissions
+manages incoming connections, per-device package and Stack permissions
+and [access to individual settings](COMPANION-RELAY.md#share-individual-settings)
 on this computer. **Stacks → Host library** shows the archives shared with
 this Host. Select **Share with Host…** to copy a private local Stack after
 review. [Manage Stacks](COMPANION-RELAY.md#manage-stacks) explains how

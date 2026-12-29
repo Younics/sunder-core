@@ -21,7 +21,7 @@ internal static class CompanionPackageCatalog
             packages.Skip(current * PageSize).Take(PageSize).Select(p => p.Package).ToArray());
     }
 
-    private sealed record Entry(RuntimeCompanionPackage Package, RuntimePackageSource Source);
+    internal sealed record Entry(RuntimeCompanionPackage Package, RuntimePackageSource Source);
 
     internal static CompanionStackScope StackScope(RuntimeSessionOwner sessions)
     {
@@ -43,7 +43,7 @@ internal static class CompanionPackageCatalog
                 yield return (entry.Package.PackageId, id);
     }
 
-    private static (RuntimePackageSnapshot, RuntimeOperationPhase, Entry[]) Capture(RuntimeSessionOwner sessions)
+    internal static (RuntimePackageSnapshot, RuntimeOperationPhase, Entry[]) Capture(RuntimeSessionOwner sessions)
     {
         // Publication takes the state lock before the snapshot lock. Do not
         // reverse that order. Retry if replacement raced the source lookup.

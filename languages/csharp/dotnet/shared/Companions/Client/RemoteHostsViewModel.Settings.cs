@@ -91,18 +91,33 @@ internal sealed partial class RemoteHostsViewModel
         public string ToggleDescription => $"{(ShowChildren ? "Collapse" : "Expand")} {Row.PackageName} dependent settings";
 
         internal bool Matches(string search) => Row.PackageName.Contains(search, StringComparison.OrdinalIgnoreCase)
-            || Row.Key.PackageId.Contains(search, StringComparison.OrdinalIgnoreCase);
+            || Row.Item.Package.PackageId.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || Row.Fields.Any(field => field.Label.Contains(search, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static MenuRow[] SortSettings(IEnumerable<MenuRow> rows)
+        => rows.OrderBy(r => r.PackageName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Item.Package.PackageId, StringComparer.Ordinal).ToArray();
 
     partial void OnPackageSettingsChanged(IReadOnlyList<MenuRow> value)
     {
-        var groups = value.ToLookup(row => row.Item.SettingsParentId, StringComparer.Ordinal);
+        var old = SettingsEntries.ToDictionary(entry => entry.Row);
+        var groups = value.ToLookup(row => row.SettingsParentId, StringComparer.Ordinal);
         var entries = new List<SettingsEntry>(value.Count);
         foreach (var root in groups[null])
         {
-            var entry = new SettingsEntry(root);
+            var entry = old.GetValueOrDefault(root) is { Parent: null } previous ? previous : new SettingsEntry(root);
             entries.Add(entry);
-            foreach (var child in groups[root.Key.PackageId]) entries.Add(new(child, entry));
+            foreach (var child in groups[root.Item.Package.PackageId])
+            {
+                if (old.GetValueOrDefault(child) is { } existing && existing.Parent == entry)
+                    entries.Add(existing);
+                else
+                {
+                    if (child.Current) entry.Expanded = true;
+                    entries.Add(new(child, entry));
+                }
+            }
         }
         SettingsEntries = entries;
         FilterSettings();
@@ -160,11 +175,12 @@ internal sealed partial class RemoteHostsViewModel
     private bool _appearanceRequested;
 
     public bool WideSettings => OnSettings && WideConnected;
-    public bool ShowAppearance => OnSettings && ShowHome && (WideConnected || AppearanceRequested);
-    public bool ShowSettingsMenu => WideSettings || OnSettings && ShowHome && !AppearanceRequested;
+    public bool ShowAppearance => OnSettings && ShowHome && FieldPage is null && (WideConnected || AppearanceRequested);
+    public bool ShowSettingsMenu => WideSettings || OnSettings && ShowHome && FieldPage is null && !AppearanceRequested;
     public bool ShowHomeContent => ShowHome && (!OnSettings || ShowAppearance);
-    public bool ShowPresentationHeader => !WideSettings && (ShowAppearance || ShowingPresentation && (WideConnected || PrivateView));
-    public string DetailTitle => ShowAppearance ? "Appearance" : PresentationTitle;
+    public bool ShowPresentationHeader => !WideSettings && (ShowAppearance || FieldPage is not null
+        || ShowingPresentation && (WideConnected || PrivateView));
+    public string DetailTitle => ShowAppearance ? "Appearance" : FieldPage?.Row.PackageName ?? PresentationTitle;
     public bool CanCloseHome => WideConnected || OnSettings && CompactConnected && PrimaryPane() is not null;
 
     [RelayCommand]
@@ -173,6 +189,7 @@ internal sealed partial class RemoteHostsViewModel
         if (!ShowSettingsMenu) return;
         ++_selectionTicket;
         AppearanceRequested = true;
+        CloseFields();
         _ = CloseViewAsync();
     }
 
@@ -181,6 +198,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         ++_selectionTicket;
         AppearanceRequested = false;
+        CloseFields();
         _ = CloseViewAsync();
     }
 

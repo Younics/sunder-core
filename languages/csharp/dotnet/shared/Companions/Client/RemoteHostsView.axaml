@@ -285,7 +285,18 @@
                         Focusable="True" AutomationProperties.Name="Resize settings menu"
                         ResizeBehavior="PreviousAndNext" Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
           <Panel x:Name="Details">
+            <Grid RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6" Margin="12,8,12,0"
+                  IsVisible="{Binding FieldTabs, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Button Classes="compact" Classes.active="{Binding FieldPage, Converter={x:Static ObjectConverters.IsNull}}"
+                      Command="{Binding SelectViewCommand}" CommandParameter="{Binding FieldTabs}" Content="Package settings" />
+              <Button Grid.Column="1" Classes="compact" Classes.active="{Binding FieldPage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                      Command="{Binding OpenFieldsCommand}" CommandParameter="{Binding FieldTabs}" Content="Credentials" />
+            </Grid>
+            <Panel Grid.Row="1">
             <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHomeContent}" />
+            <views:CompanionFieldEditor DataContext="{Binding FieldPage}"
+                                        IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
             <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,*">
               <TextBlock Margin="18,14" Classes="detail-intro" Text="{Binding PresentationStatus}" TextWrapping="Wrap"
                          IsVisible="{Binding PresentationStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -304,6 +315,8 @@
               </ScrollViewer>
               <ContentControl Grid.Row="1" Content="{Binding PresentationContent}" IsVisible="{Binding Presenting}"
                               HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            </Grid>
+            </Panel>
             </Grid>
           </Panel>
         </Grid>

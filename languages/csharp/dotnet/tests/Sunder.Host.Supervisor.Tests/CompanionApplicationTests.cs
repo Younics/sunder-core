@@ -53,6 +53,44 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_WorkerSettingsCheckHostAndWorkerSupportAndStripAnswers()
+    {
+        var worker = new Worker();
+        var supported = false;
+        var grant = new string('c', 64);
+        var calls = 0;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(management: true, fields: supported));
+        var save = new RuntimeCompanionManagementRequest(worker.Snapshot.RuntimeInstanceId, "setting-save", grant, Ticket: Guid.NewGuid())
+            { SessionGeneration = 1, Answers = new(["test-only-value"]) };
+        worker.Handle = async (request, token) =>
+        {
+            var call = Assert.IsType<RuntimeCompanionManagementCall>(
+                await request.Content!.ReadFromJsonAsync<RuntimeCompanionManagementCall>(token));
+            if (call.Request is null)
+                return Json(new RuntimeCompanionManagementResult(new(save.RuntimeInstanceId, "retire"), "done", "", "", []));
+            calls++;
+            Assert.Equal(grant, call.WorkerSettings);
+            Assert.False(call.ManagePackages || call.ManageStacks);
+            Assert.Equal("test-only-value", Assert.Single(call.Request.Answers!.Values));
+            return Json(new RuntimeCompanionManagementResult(call.Request with { Answers = null }, "done", "Saved", "", []));
+        };
+        async Task Denied(CompanionApplicationClient client, RuntimeCompanionManagementRequest request)
+            => Assert.Equal(CompanionMessage.Unsupported, (await Assert.ThrowsAsync<CompanionRequestException>(() =>
+                client.ManageAsync(request, Token))).Code);
+        await WithApplicationAsync(worker, (client, _) => Denied(client, save), manage: true, stacks: true);
+        await WithApplicationAsync(worker, (client, _) => Denied(client, save), fields: grant);
+        supported = true;
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            await Denied(client, save with { Id = new string('d', 64) });
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.ManageAsync(save with { SessionGeneration = null }, Token));
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.ManageAsync(save with { Answers = new(["one", "two"]) }, Token));
+            Assert.Null((await client.ManageAsync(save, Token)).Request.Answers);
+        }, fields: grant);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task Application_StackAuthorityIsSeparateAndAnswersNeverReturn()
     {
         var worker = new Worker();
@@ -337,6 +375,27 @@ public sealed partial class CompanionAccessTests
         Assert.True(CompanionMenuRules.Matches(request, page));
         Assert.InRange(JsonSerializer.SerializeToUtf8Bytes(page, CompanionJson.Strict.RuntimeCompanionMenuPage).Length,
             1, CompanionMessage.MaxBytes);
+    }
+
+    [Fact]
+    public void Application_WorkerEditorBoundsIncludeEscapedChoicesDefaultsAndStoredText()
+    {
+        var request = new RuntimeCompanionManagementRequest(Guid.NewGuid(), "setting", new string('a', 64))
+            { SessionGeneration = long.MaxValue };
+        var label = new string('漢', 128);
+        var text = new string('漢', 2048);
+        var field = new PackageSettingsFieldDescriptor(new('k', 128), label, PackageSettingsFieldKind.Text,
+            new('漢', 512), true, label, text, []);
+        var reply = new RuntimeCompanionManagementResult(request, "setting", "Edit setting", "", [],
+            Ticket: Guid.NewGuid(), ManagePackages: true) { ManageStacks = true, Editor = new(field, true, text) };
+        Assert.True(CompanionManagementRules.Matches(request, reply));
+        Assert.InRange(JsonSerializer.SerializeToUtf8Bytes(reply, CompanionJson.Strict.RuntimeCompanionManagementResult).Length,
+            1, CompanionMessage.MaxBytes);
+        var choices = Enumerable.Range(0, 64).Select(i => new PackageSettingsOptionDescriptor(i.ToString(), label)).ToArray();
+        var select = new PackageSettingsFieldDescriptor("option", label, PackageSettingsFieldKind.Select,
+            null, false, null, null, choices);
+        Assert.False(CompanionSettingRules.ValidField(select));
+        Assert.False(CompanionManagementRules.Matches(request, reply with { Editor = new(select, true, "0") }));
     }
 
     [Fact]
@@ -631,12 +690,13 @@ public sealed partial class CompanionAccessTests
     }
 
     private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test,
-        bool manage = false, bool stacks = false)
+        bool manage = false, bool stacks = false, string? fields = null)
     {
         await using var owner = Open();
         var key = Key();
         var profile = await EnrollAsync(owner, key, "Phone", manage);
         if (stacks) Assert.True(await owner.SetStackManagementAsync(profile.DeviceId, true));
+        if (fields is not null) Assert.True(await owner.SetWorkerSettingsAsync(profile.DeviceId, fields));
         using var wire = await CompanionTestLink.OpenAsync(Token);
         await using var connection = await ResumeAsync(owner, key, profile, wire);
         var server = ServeAsync(connection.Session, worker);
@@ -676,7 +736,7 @@ public sealed partial class CompanionAccessTests
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Handle = (_, _) =>
             throw new InvalidOperationException("Unexpected dispatch.");
         internal HttpResponseMessage Handshake(bool supported = true, bool packages = true, bool browser = false,
-            bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false)
+            bool services = false, bool menu = false, bool management = false, bool stacks = false, bool groups = false, bool fields = false)
             => Json(new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, Snapshot.RuntimeInstanceId,
                 [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
                     browser ? RuntimeProtocolFeatures.CompanionBrowserV1 : "no-browser",
@@ -684,6 +744,7 @@ public sealed partial class CompanionAccessTests
                     groups ? RuntimeProtocolFeatures.CompanionSettingsGroupsV1 : "no-groups",
                     management ? RuntimeProtocolFeatures.CompanionManagementV1 : "no-management",
                     stacks ? RuntimeProtocolFeatures.CompanionStacksV1 : "no-stacks",
+                    fields ? RuntimeProtocolFeatures.CompanionWorkerSettingsV1 : "no-fields",
                     services ? RuntimeProtocolFeatures.CompanionServicesV1 : "no-services",
                     packages ? RuntimeProtocolFeatures.CompanionPackagesV1 : "previous",
                     supported ? RuntimeProtocolFeatures.ShellNavigationV1 : "older"], new("Worker", "1", "1")));

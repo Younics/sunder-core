@@ -33,6 +33,13 @@ public sealed partial class HostManagementClient
         var connection = RequireLocalOwner(host);
         if (command.HostId != host.HostId || command.ExpectedOwnerRevision == Guid.Empty)
             throw new ArgumentException("The command needs a current local Host selection.", nameof(command));
+        if (command.Action == HostCompanionActions.SetWorkerSettings
+            ? command.DeviceId is null || command.DeviceId == Guid.Empty || command.Approval is not null
+                || command.ManagePackages || command.ManageStacks || command.RecoveryChallengeId is not null
+                || command.WorkerSettings != "" && !CompanionFieldGrants.Valid(command.WorkerSettings)
+                || HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.CompanionWorkerSettingsV1) is not null
+            : command.WorkerSettings is not null)
+            throw new InvalidOperationException("This Host cannot change access to Worker settings.");
         if (command.ManageStacks && command.Action is not (HostCompanionActions.Approve or HostCompanionActions.SetStackManagement)
             || command.Action == HostCompanionActions.SetStackManagement && (command.DeviceId is null || command.DeviceId == Guid.Empty
                 || command.Approval is not null || command.RecoveryChallengeId is not null || command.ManagePackages)
@@ -72,10 +79,12 @@ public sealed partial class HostManagementClient
                 d => d.DeviceId == command.DeviceId && d.ManagePackages == command.ManagePackages)
             || command.Action == HostCompanionActions.SetStackManagement && !reply.Status.Devices.Any(
                 d => d.DeviceId == command.DeviceId && d.ManageStacks == command.ManageStacks)
+            || command.Action == HostCompanionActions.SetWorkerSettings && !reply.Status.Devices.Any(
+                d => d.DeviceId == command.DeviceId && (d.WorkerSettings ?? "") == command.WorkerSettings)
             || command.Action == HostCompanionActions.Approve && (command.Approval is not { } claim
                 || claim.HostFingerprint != expected?.Fingerprint || reply.Status.InvitationExpiresAt is not null
                 || !reply.Status.Devices.Any(d => d.Name == claim.DeviceName && d.Fingerprint == claim.DeviceFingerprint
-                    && d.ManagePackages == command.ManagePackages && d.ManageStacks == command.ManageStacks)))
+                    && d.ManagePackages == command.ManagePackages && d.ManageStacks == command.ManageStacks && d.WorkerSettings is null)))
             throw new InvalidDataException("Unexpected companion command response.");
         if (reply.InvitationLink is { } link && (reply.Status.InvitationExpiresAt is null
             || reply.Status.RelayOrigin != CompanionOrigin.Current
@@ -120,6 +129,7 @@ public sealed partial class HostManagementClient
         foreach (var device in status.Devices)
         {
             if (device is null || device.Synced && status.HubName is null
+                || device.WorkerSettings is not null && !CompanionFieldGrants.Valid(device.WorkerSettings)
                 || !ids.Add(device.DeviceId) || !CompanionHost.ValidName(device.Name)
                 || !CompanionHost.IsHex(device.Fingerprint, 64) || !keys.Add(device.Fingerprint)
                 || device.PairedAt == default || device.PairedAt.Offset != TimeSpan.Zero)

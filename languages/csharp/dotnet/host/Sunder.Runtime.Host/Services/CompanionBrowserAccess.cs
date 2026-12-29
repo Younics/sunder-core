@@ -86,7 +86,7 @@ internal sealed class CompanionBrowserAccess(
         return record;
     }
 
-    private void RequirePolicy(InstalledPackageRecord record, RuntimePackageSource source, SunderPackageManifest manifest,
+    internal void RequirePolicy(InstalledPackageRecord record, RuntimePackageSource source, SunderPackageManifest manifest,
         bool beforeRefresh)
     {
         var subject = InstalledPackagePolicyRecord.Subject(record);

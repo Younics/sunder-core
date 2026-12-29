@@ -62,6 +62,15 @@ internal sealed class PackageSettings(JsonPackageKeyValueStore store) : IPackage
 {
     internal PackageSettingsSchema? Schema { private get; set; }
 
+    internal Task<PackageFieldState> ReadFieldAsync(string key, CancellationToken token)
+        => store.ReadFieldAsync(GetField(key).Key, token);
+
+    internal Task<bool> UpdateFieldAsync(string key, string? value, long revision, Action<Action> commit, CancellationToken token)
+    {
+        ValidateValue(GetField(key), value);
+        return store.UpdateFieldAsync(key, value, revision, commit, token);
+    }
+
     public async Task<string?> GetValueAsync(string key, CancellationToken cancellationToken = default)
     {
         var field = GetField(key);

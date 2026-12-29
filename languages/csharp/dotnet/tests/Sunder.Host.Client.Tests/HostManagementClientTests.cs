@@ -85,6 +85,52 @@ public sealed class HostManagementClientTests
     }
 
     [Fact]
+    public async Task CompanionOwner_RequiresExactDeviceAndReviewedSettingsBeforeReportingSuccess()
+    {
+        var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),
+            [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.CompanionWorkerSettingsV1],
+            new("Supervisor", "1", "1"));
+        var device = new HostCompanionDevice(Guid.NewGuid(), "Tablet", new('d', 64), DateTimeOffset.UtcNow);
+        var grants = $"{new string('a', 64)} {new string('b', 64)}";
+        var command = new HostCompanionCommand(host.HostId, Guid.NewGuid(), HostCompanionActions.SetWorkerSettings,
+            DeviceId: device.DeviceId) { WorkerSettings = grants };
+        var expected = command;
+        var returned = device with { WorkerSettings = grants };
+        var calls = 0;
+        using var client = new HostManagementClient(
+            () => new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "local-owner"),
+            new RecordingHandler(async request =>
+            {
+                calls++;
+                Assert.Equal(expected, await request.Content!.ReadFromJsonAsync<HostCompanionCommand>());
+                var status = new HostCompanionStatus(host.HostId, host.SupervisorInstanceId, Guid.NewGuid(),
+                    new(new('a', 64), new('b', 32)), [returned], null, null);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new HostCompanionReply(status, null)) };
+            }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(
+            host with { SupportedFeatures = [HostProtocolFeatures.CompanionManagementV1] }, command));
+        foreach (var invalid in new[]
+                 {
+                     command with { WorkerSettings = null }, command with { WorkerSettings = grants + " " },
+                     command with { WorkerSettings = grants + " " + grants }, command with { DeviceId = null },
+                     command with { ManagePackages = true }, command with { ManageStacks = true },
+                     command with { Action = HostCompanionActions.Revoke },
+                 })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host, invalid));
+        Assert.Equal(0, calls);
+        var saved = await client.SubmitCompanionCommandAsync(host, command);
+        Assert.Equal(returned, Assert.Single(saved.Status.Devices));
+        returned = returned with { DeviceId = Guid.NewGuid() };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        returned = device with { WorkerSettings = new('c', 64) };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        expected = command with { ExpectedOwnerRevision = saved.Status.OwnerRevision, WorkerSettings = "" };
+        returned = device;
+        Assert.Null(Assert.Single((await client.SubmitCompanionCommandAsync(host, expected)).Status.Devices).WorkerSettings);
+        Assert.Equal(4, calls);
+    }
+
+    [Fact]
     public async Task PermissionChecksRequireACompatibleInstanceAndExactReply()
     {
         var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),

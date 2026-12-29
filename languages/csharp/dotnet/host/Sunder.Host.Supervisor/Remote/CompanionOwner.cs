@@ -54,6 +54,9 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         => command.HostId != Guid.Empty && command.ExpectedOwnerRevision != Guid.Empty
             && (!command.ManagePackages || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetPackageManagement)
             && (!command.ManageStacks || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetStackManagement)
+            && (command.Action == HostCompanionActions.SetWorkerSettings
+                ? command.WorkerSettings == "" || CompanionFieldGrants.Valid(command.WorkerSettings)
+                : command.WorkerSettings is null)
             && (command.Action == HostCompanionActions.LinkHub) == (command.HubLink is not null)
             && (command.Action == HostCompanionActions.Recover) == (command.RecoveryChallengeId is not null)
             && command.Action switch
@@ -74,6 +77,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     && CompanionHost.IsHex(claim.HostFingerprint, 64) && CompanionHost.IsHex(claim.DeviceFingerprint, 64)
                     && CompanionPairing.ValidName(claim.DeviceName),
                 HostCompanionActions.Revoke or HostCompanionActions.SetPackageManagement or HostCompanionActions.SetStackManagement
+                    or HostCompanionActions.SetWorkerSettings
                     => command.Approval is null && command.DeviceId is { } id && id != Guid.Empty,
                 _ => false,
             };
@@ -140,6 +144,10 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     break;
                 case HostCompanionActions.Approve when _access is not null:
                     await _access.ApproveAsync(command.Approval!, command.ManagePackages, command.ManageStacks).ConfigureAwait(false);
+                    break;
+                case HostCompanionActions.SetWorkerSettings when _access is not null:
+                    if (!await _access.SetWorkerSettingsAsync(command.DeviceId!.Value, command.WorkerSettings!).ConfigureAwait(false))
+                        throw new CompanionControlConflictException();
                     break;
                 case HostCompanionActions.SetStackManagement when _access is not null:
                     if (!await _access.SetStackManagementAsync(command.DeviceId!.Value, command.ManageStacks).ConfigureAwait(false))

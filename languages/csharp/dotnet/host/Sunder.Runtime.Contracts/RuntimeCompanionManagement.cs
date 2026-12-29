@@ -12,6 +12,8 @@ public sealed record RuntimeCompanionManagementRequest(
     // A reply echoes only the request identity, never these values.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RuntimeCompanionStackAnswers? Answers { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? SessionGeneration { get; init; }
     public override string ToString() => $"Companion operation: {Operation}";
 }
 
@@ -35,6 +37,31 @@ public sealed record RuntimeCompanionManagementCall(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ManageStacks { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkerSettings { get; init; }
+}
+
+// Discovery supplies labels only. Opening a single field reads its current
+// state and gives the shell a short-lived, single-use ticket for that edit.
+public sealed record RuntimeCompanionSetting(RuntimeCompanionPackage Package,
+    string Identity, string Key, string Label, PackageSettingsFieldKind Kind);
+
+// Adding a shared editor can also change the parent of an existing package
+// editor. Only changed links cross the channel. Null restores a top-level row.
+public sealed record RuntimeCompanionSettingsGroup(string PackageId, string? ParentId);
+
+public sealed record RuntimeCompanionSettingsPage(IReadOnlyList<RuntimeCompanionSetting> Fields,
+    IReadOnlyList<RuntimeCompanionSettingsGroup> Groups)
+{
+    public IReadOnlyList<RuntimeCompanionSetting> Fields { get; }
+        = RuntimeContractCollections.FreezeBounded(Fields, RuntimeCompanionManagementResult.PageSize);
+    public IReadOnlyList<RuntimeCompanionSettingsGroup> Groups { get; }
+        = RuntimeContractCollections.FreezeBounded(Groups, RuntimeCompanionManagementResult.PageSize);
+}
+
+public sealed record RuntimeCompanionSettingEditor(PackageSettingsFieldDescriptor Field, bool Stored, string? Value)
+{
+    public override string ToString() => "Companion setting";
 }
 
 public sealed record RuntimeCompanionManagementItem(
@@ -54,6 +81,10 @@ public sealed record RuntimeCompanionManagementResult(
     public bool ManageStacks { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RuntimeCompanionStackForm? Form { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeCompanionSettingsPage? Settings { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeCompanionSettingEditor? Editor { get; init; }
     public IReadOnlyList<RuntimeCompanionManagementItem> Items { get; }
         = RuntimeContractCollections.FreezeBounded(Items, PageSize);
 }

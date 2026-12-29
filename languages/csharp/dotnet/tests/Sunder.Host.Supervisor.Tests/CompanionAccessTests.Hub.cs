@@ -82,6 +82,49 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task WorkerSettingPermissionsAreCanonicalPersistedAndRetireOnlyTheEditedDevice()
+    {
+        var grants = string.Join(' ', Enumerable.Range(1, 32).Select(n => n.ToString("x64")));
+        var command = new HostCompanionCommand(_hostId, Guid.NewGuid(), HostCompanionActions.SetWorkerSettings,
+            DeviceId: Guid.NewGuid()) { WorkerSettings = grants };
+        Assert.True(CompanionOwner.Valid(command));
+        Assert.True(CompanionOwner.Valid(command with { WorkerSettings = "" }));
+        Assert.False(CompanionOwner.Valid(command with { DeviceId = null }));
+        Assert.False(CompanionOwner.Valid(command with { ManageStacks = true }));
+        Assert.False(CompanionOwner.Valid(command with { ManagePackages = true }));
+        Assert.False(CompanionOwner.Valid(command with { Action = HostCompanionActions.Revoke }));
+        foreach (var bad in new[] { null, "*", grants.ToUpperInvariant(), grants + " ", grants + " " + new string('f', 64),
+                     string.Join(' ', grants.Split(' ').Reverse()), grants[..64] + " " + grants[..64] })
+            Assert.False(CompanionOwner.Valid(command with { WorkerSettings = bad }));
+
+        CompanionProfile guest;
+        await using (var owner = Open())
+        {
+            guest = await EnrollAsync(owner, _phone, "Phone");
+            var key = Key();
+            var second = await EnrollAsync(owner, key, "Tablet");
+            using var wire = await CompanionTestLink.OpenAsync(Token);
+            using var other = await CompanionTestLink.OpenAsync(Token);
+            await using var session = await ResumeAsync(owner, _phone, guest, wire);
+            await using var tablet = await ResumeAsync(owner, key, second, other);
+            Assert.Null(session.Session.Device.WorkerSettings);
+            Assert.True(await owner.SetWorkerSettingsAsync(guest.DeviceId, grants));
+            Assert.False(await owner.SetWorkerSettingsAsync(guest.DeviceId, grants));
+            Assert.Throws<UnauthorizedAccessException>(session.Session.EnsureActive);
+            tablet.Session.EnsureActive();
+            Assert.Null(tablet.Session.Device.WorkerSettings);
+        }
+        await using var reopened = Open();
+        using var retry = await CompanionTestLink.OpenAsync(Token);
+        await using var granted = await ResumeAsync(reopened, _phone, guest, retry);
+        Assert.Equal(grants, granted.Session.Device.WorkerSettings);
+        Assert.False(granted.Session.Device.ManagePackages || granted.Session.Device.ManageStacks);
+        Assert.True(await reopened.SetWorkerSettingsAsync(guest.DeviceId, ""));
+        Assert.Throws<UnauthorizedAccessException>(granted.Session.EnsureActive);
+        Assert.All(reopened.Devices, device => Assert.Null(device.WorkerSettings));
+    }
+
+    [Fact]
     public async Task SyncedPackagePermissionsRequireALocalDecisionAndReauthentication()
     {
         var hub = new DirectoryStub();

@@ -64,6 +64,8 @@
       </StackPanel>
       <Border Height="1" Background="{DynamicResource Sunder.Brush.Border.Subtle}" Margin="4,0,4,6" />
       <TextBlock Classes="section-label" Margin="4,0" Text="Packages" />
+      <TextBlock Classes="secondary" Margin="4,0" Text="{Binding FieldDiscoveryNotice}" TextWrapping="Wrap"
+                 IsVisible="{Binding FieldDiscoveryNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <TextBlock Classes="secondary" Margin="4,0" Text="No package settings available." TextWrapping="Wrap"
                  IsVisible="{Binding !PackageSettings.Count}" />
       <StackPanel Spacing="10" IsVisible="{Binding SearchableSettings}">

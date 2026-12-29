@@ -130,13 +130,6 @@ internal sealed partial class RemoteHostsViewModel
         var token = opening.Stop.Token;
         opening.View = row.View;
         PrivateView = !row.View.ShowInHotbar;
-        if (PrivateView && !OnStacks && !OnSettings
-            && PackageSettings.Any(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View))
-        {
-            Destination = "settings";
-            WideDialog = WideConnected;
-            ShowingPackages = false;
-        }
         if (WideConnected && row.View.ShowInHotbar &&
             MenuViews.FirstOrDefault(m => m.Item.Package == opening.Row.Package && m.Item.View == row.View) is { } menu)
         {
@@ -149,7 +142,6 @@ internal sealed partial class RemoteHostsViewModel
         // workspace view owns the screen, rotation must not reopen Packages.
         if (CompactConnected && _follow) ShowingPackages = false;
         UpdateCurrentView();
-        if (OnSettings) RevealSettingsParent();
         PresentationViews = [];
         PresentationTitle = PrivateView ? opening.Row.Name : row.Name;
         PresentationStatus = "";

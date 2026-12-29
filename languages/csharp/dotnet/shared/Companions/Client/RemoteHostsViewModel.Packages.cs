@@ -162,5 +162,7 @@ internal sealed partial class RemoteHostsViewModel
             || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
             || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
             RefreshMenu(attempt);
+        else if (Connected && prior?.PackageOperationActive != result.PackageOperationActive)
+            RefreshFields(attempt);
     }
 }

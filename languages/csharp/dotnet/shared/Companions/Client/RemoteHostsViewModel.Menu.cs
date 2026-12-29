@@ -13,6 +13,8 @@ internal sealed partial class RemoteHostsViewModel
     {
         internal RuntimeCompanionMenuItem Item => item;
         internal int Page => page;
+        internal string? SettingsParentId { get; set; } = item.SettingsParentId;
+        internal IReadOnlyList<RuntimeCompanionSetting> Fields { get; set; } = [];
         internal RuntimeShellView Key => new(item.Package.PackageId, item.View!.ViewId);
         public string PackageName => string.IsNullOrWhiteSpace(item.Package.DisplayName) ? item.Package.PackageId : item.Package.DisplayName;
         private CompanionPackageIcon? _artwork;
@@ -63,7 +65,7 @@ internal sealed partial class RemoteHostsViewModel
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected)) OnPropertyChanged(nameof(ShowContent));
         if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(WideSettings));
-        if (e.PropertyName is nameof(WideSettings) or nameof(ShowHome) or nameof(AppearanceRequested))
+        if (e.PropertyName is nameof(WideSettings) or nameof(ShowHome) or nameof(AppearanceRequested) or nameof(FieldPage))
         {
             OnPropertyChanged(nameof(ShowSettingsMenu));
             OnPropertyChanged(nameof(ShowAppearance));
@@ -185,7 +187,7 @@ internal sealed partial class RemoteHostsViewModel
                 }
                 token.ThrowIfCancellationRequested();
                 if (!CompanionMenuRules.Matches(request, page) || (total ??= page.TotalItems) != page.TotalItems
-                    || total > (long)catalog.TotalPackages * CompanionBrowserRules.MaxViews || total > 4096)
+                    || total > (long)catalog.TotalPackages * CompanionBrowserRules.MaxViews || total > CompanionMenuRules.MaxItems)
                     throw new InvalidDataException();
                 foreach (var item in page.Items)
                 {
@@ -209,6 +211,8 @@ internal sealed partial class RemoteHostsViewModel
             else if (_follow) FollowPrimary();
             if (createSurface is not null && session.CanPrepare)
                 Preparation = PrepareMenuAsync(attempt, session, catalog, rows);
+            _canDiscoverFields = groups && catalog.TotalPackages != 0;
+            RefreshFields(attempt);
             foreach (var row in MenuViews.OrderByDescending(r => r.Pinned))
             {
                 token.ThrowIfCancellationRequested();
@@ -268,13 +272,15 @@ internal sealed partial class RemoteHostsViewModel
 
     private void SetMenu(IReadOnlyList<MenuRow> rows)
     {
+        _canDiscoverFields = false;
+        _fieldDiscovery?.Cancel();
+        CloseFields();
+        FieldDiscoveryNotice = "";
         var old = _menu;
         _menu = rows;
         MenuViews = rows.Where(r => r.Item.View?.ShowInHotbar == true).ToArray();
         StackPackages = rows.Where(r => r.Item.StackContributor).DistinctBy(r => r.Item.Package.PackageId).ToArray();
-        PackageSettings = rows.Where(r => CompanionMenuRules.IsSettings(r.Item))
-            .OrderBy(r => r.PackageName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.Key.PackageId, StringComparer.Ordinal).ToArray();
+        PackageSettings = SortSettings(rows.Where(r => CompanionMenuRules.IsSettings(r.Item)));
         UpdatePins();
         UpdateCurrentView();
         UpdateRails();
@@ -292,8 +298,28 @@ internal sealed partial class RemoteHostsViewModel
 
     private void UpdateCurrentView()
     {
-        foreach (var row in MenuViews.Concat(PackageSettings)) row.Current = _opening is { View: { } view } current
-            && row.Item.Package == current.Row.Package && row.Item.View == view;
+        MenuRow? selected = null;
+        foreach (var row in MenuViews.Concat(PackageSettings))
+        {
+            var active = row == FieldPage?.Row
+                || _opening is { View: { } view } current && row.Item.Package == current.Row.Package && row.Item.View == view;
+            if (active && !row.Current) selected = row;
+            row.Current = active;
+        }
+        // Packages can open a view before the menu arrives. Once both agree,
+        // settings opened there or from a Stack use the same private editor.
+        // Updating grants alone must not reopen a manually collapsed group.
+        if (selected is not null && PackageSettings.Contains(selected))
+        {
+            if (!OnSettings)
+            {
+                Destination = "settings";
+                WideDialog = WideConnected;
+                ShowingPackages = false;
+            }
+            RevealSettingsParent();
+        }
+        OnPropertyChanged(nameof(FieldTabs));
         OnPropertyChanged(nameof(PackagesSelected));
     }
 
@@ -328,6 +354,11 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     internal async Task SelectViewAsync(MenuRow row)
     {
+        if (!row.CanOpen)
+        {
+            await OpenFieldsAsync(row);
+            return;
+        }
         if (!Connected || !_menu.Contains(row) || !row.CanOpen || Busy || ChangingPage || Editing) return;
         if (WideConnected && row.Item.View!.ShowInHotbar)
         {
@@ -340,6 +371,7 @@ internal sealed partial class RemoteHostsViewModel
         DrawerOpen = false;
         if (row.Current && _opening?.Stop.IsCancellationRequested == false) return;
         var ticket = ++_selectionTicket;
+        CloseFields();
         await CloseViewAsync();
         if (ticket != _selectionTicket || !_menu.Contains(row)) return;
         AppearanceRequested = false;
@@ -385,6 +417,7 @@ internal sealed partial class RemoteHostsViewModel
         // While compact Settings covers the workspace, keep the same admitted
         // primary document in its pane. A private editor can open above it.
         if (CompactConnected && destination == "settings" && _opening?.Ready == true) MoveToWide();
+        CloseFields();
         await CloseViewAsync();
         if (ticket != _selectionTicket) return;
         Notice = "";
@@ -403,6 +436,7 @@ internal sealed partial class RemoteHostsViewModel
         if (value != "stacks") StacksMarket?.ClearInputs();
         if (value != "settings")
         {
+            CloseFields();
             AppearanceRequested = false;
             SettingsSearch = "";
             CollapseSettings();

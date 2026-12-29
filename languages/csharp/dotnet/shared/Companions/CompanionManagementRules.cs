@@ -12,8 +12,9 @@ internal static class CompanionManagementRules
 
     internal static bool Stack(string operation) => operation.StartsWith("stack-", StringComparison.Ordinal);
 
-    internal static bool Allowed(string operation, bool packages, bool stacks)
-        => Stack(operation) ? stacks && (operation != "stack-packages" || packages) : packages || Browse(operation);
+    internal static bool Allowed(string operation, bool packages, bool stacks, bool fields = false)
+        => CompanionSettingRules.Operation(operation) ? fields
+            : Stack(operation) ? stacks && (operation != "stack-packages" || packages) : packages || Browse(operation);
 
     internal static bool StackId(string? id) => Identifier(id, stack: true);
 
@@ -35,8 +36,10 @@ internal static class CompanionManagementRules
 
     internal static bool Valid(RuntimeCompanionManagementRequest? request)
     {
-        if (request is null || request.Operation is null || request.RuntimeInstanceId == Guid.Empty || request.Page is < 0 or > 10000
-            || request.Answers is not null && request.Operation != "stack-step") return false;
+        if (request is null || request.Operation is null || request.RuntimeInstanceId == Guid.Empty || request.Page is < 0 or > 10000)
+            return false;
+        if (CompanionSettingRules.Operation(request.Operation)) return CompanionSettingRules.Valid(request);
+        if (request.SessionGeneration is not null || request.Answers is not null && request.Operation != "stack-step") return false;
         var (instance, operation, id, version, query, page, sort, ticket) = request;
         var simple = new RuntimeCompanionManagementRequest(instance, operation);
         return operation switch
@@ -69,8 +72,10 @@ internal static class CompanionManagementRules
     {
         if (request with { Answers = null } != reply.Request || string.IsNullOrWhiteSpace(reply.Title) || !ValidLabel(reply.Title)
             || !Description(reply.Description, 20000, multiline: true)
-            || !Allowed(request.Operation, reply.ManagePackages, reply.ManageStacks)
             || reply.Form is not null && reply.State != "form" || reply.Ticket == Guid.Empty) return false;
+        if (CompanionSettingRules.Operation(request.Operation)) return CompanionSettingRules.Matches(request, reply);
+        if (reply.Settings is not null || reply.Editor is not null
+            || !Allowed(request.Operation, reply.ManagePackages, reply.ManageStacks)) return false;
         if (request.Operation is "installed-icon" or "package-icon")
         {
             if (reply.State != "icon" || reply.Ticket is not null || reply.HasNext || reply.Items.Count != 0
@@ -128,7 +133,7 @@ internal static class CompanionManagementRules
                 _ => false,
             });
 
-    private static bool Description(string? text, int limit, bool multiline)
+    internal static bool Description(string? text, int limit, bool multiline)
         => text is not null && text.Length <= limit && !text.Any(c => char.IsControl(c) && !(multiline && c == '\n')
             || c is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069');
 }

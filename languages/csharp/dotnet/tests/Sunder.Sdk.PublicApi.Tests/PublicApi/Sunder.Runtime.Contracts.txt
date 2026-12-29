@@ -1555,6 +1555,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementCall
   property System.Boolean ManageStacks { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? Request { public get; public init; }
   property System.Guid ConnectionId { public get; public init; }
+  property System.String? WorkerSettings { public get; public init; }
   method public Sunder.Runtime.Contracts.RuntimeCompanionManagementCall <Clone>$()
   method public System.Void Deconstruct(out System.Guid ConnectionId, out System.Boolean ManagePackages, out Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest? Request)
   method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionManagementCall? other)
@@ -1584,6 +1585,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementRequ
   property Sunder.Runtime.Contracts.RuntimeCompanionStackAnswers? Answers { public get; public init; }
   property System.Guid RuntimeInstanceId { public get; public init; }
   property System.Guid? Ticket { public get; public init; }
+  property System.Int64? SessionGeneration { public get; public init; }
   property System.String? Id { public get; public init; }
   property System.String Operation { public get; public init; }
   property System.String? Query { public get; public init; }
@@ -1605,6 +1607,8 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionManagementResu
   property System.Boolean ManageStacks { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeCompanionIcon? Icon { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest Request { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? Editor { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? Settings { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeCompanionStackForm? Form { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionManagementItem> Items { public get; }
   property System.Guid? Ticket { public get; public init; }
@@ -1706,6 +1710,58 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionPackagePage : 
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? left, Sunder.Runtime.Contracts.RuntimeCompanionPackagePage? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionSetting : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionSetting>
+  method public .ctor(Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, System.String Identity, System.String Key, System.String Label, Sunder.Runtime.Contracts.PackageSettingsFieldKind Kind)
+  property Sunder.Runtime.Contracts.PackageSettingsFieldKind Kind { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeCompanionPackage Package { public get; public init; }
+  property System.String Identity { public get; public init; }
+  property System.String Key { public get; public init; }
+  property System.String Label { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionSetting <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.RuntimeCompanionPackage Package, out System.String Identity, out System.String Key, out System.String Label, out Sunder.Runtime.Contracts.PackageSettingsFieldKind Kind)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionSetting? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionSetting? left, Sunder.Runtime.Contracts.RuntimeCompanionSetting? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionSetting? left, Sunder.Runtime.Contracts.RuntimeCompanionSetting? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor>
+  method public .ctor(Sunder.Runtime.Contracts.PackageSettingsFieldDescriptor Field, System.Boolean Stored, System.String? Value)
+  property System.Boolean Stored { public get; public init; }
+  property Sunder.Runtime.Contracts.PackageSettingsFieldDescriptor Field { public get; public init; }
+  property System.String? Value { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor <Clone>$()
+  method public System.Void Deconstruct(out Sunder.Runtime.Contracts.PackageSettingsFieldDescriptor Field, out System.Boolean Stored, out System.String? Value)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingEditor? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup>
+  method public .ctor(System.String PackageId, System.String? ParentId)
+  property System.String PackageId { public get; public init; }
+  property System.String? ParentId { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup <Clone>$()
+  method public System.Void Deconstruct(out System.String PackageId, out System.String? ParentId)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage>
+  method public .ctor(System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSetting> Fields, System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup> Groups)
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSetting> Fields { public get; }
+  property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup> Groups { public get; }
+  method public Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage <Clone>$()
+  method public System.Void Deconstruct(out System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSetting> Fields, out System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeCompanionSettingsGroup> Groups)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? left, Sunder.Runtime.Contracts.RuntimeCompanionSettingsPage? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeCompanionStackAnswers : System.IEquatable<Sunder.Runtime.Contracts.RuntimeCompanionStackAnswers>
   method public .ctor(System.Collections.Generic.IReadOnlyList<System.String> Values)
   property System.Collections.Generic.IReadOnlyList<System.String> Values { public get; }
@@ -2836,6 +2892,7 @@ type public static class Sunder.Runtime.Contracts.RuntimeProtocolFeatures
   field public const System.String CompanionServicesV1 = "companion-services.v1"
   field public const System.String CompanionSettingsGroupsV1 = "companion-settings-groups.v1"
   field public const System.String CompanionStacksV1 = "companion-stacks.v1"
+  field public const System.String CompanionWorkerSettingsV1 = "companion-worker-settings.v1"
   field public const System.String DevPackageImportsV1 = "dev-package-imports.v1"
   field public const System.String DevPackageOwnerLeasesV1 = "dev-package-owner-leases.v1"
   field public const System.String DevPackageOwnerReleasePreflightV1 = "dev-package-owner-release-preflight.v1"

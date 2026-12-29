@@ -504,6 +504,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             message = "A package change may have been applied. Check Installed when you reconnect.";
         if (StacksMarket?.Applying == true)
             message = "A Stack change may have been applied. Check the Host library and packages when you reconnect.";
+        if (FieldPage?.Applying == true)
+            message = "A setting may have changed. Check it when you reconnect.";
         StacksMarket?.ClearInputs();
         _selection = null;
         var cancelling = previous?.Stop.CancelAsync();

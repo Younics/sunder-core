@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" xmlns:runtime="using:Sunder.Runtime.Contracts"
+             x:Class="Sunder.App.Views.CompanionFieldEditor" x:DataType="vm:CompanionFieldPage"
+             Background="{DynamicResource Sunder.Brush.Surface.Raised}">
+  <ScrollViewer x:Name="Page" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="16,18" Spacing="14" MaxWidth="680">
+      <StackPanel Spacing="5">
+        <TextBlock Classes="section-title" Text="Settings shared by the Host" TextWrapping="Wrap" />
+        <TextBlock Classes="secondary" Text="{Binding Package}" TextWrapping="Wrap" />
+      </StackPanel>
+      <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                 IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <ItemsControl ItemsSource="{Binding Settings}" IsEnabled="{Binding !Busy}"
+                    IsVisible="{Binding Editor, Converter={x:Static ObjectConverters.IsNull}}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:CompanionFieldPage+Setting">
+            <Button Classes="compact" Margin="0,0,0,6" MinHeight="56" Height="NaN" Padding="12,10"
+                    AutomationProperties.Name="{Binding Label}" CommandParameter="{Binding}"
+                    Command="{Binding $parent[UserControl].((vm:CompanionFieldPage)DataContext).EditFieldCommand}">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <StackPanel Spacing="3">
+                  <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                  <TextBlock Classes="secondary" Text="{Binding Key}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Path Grid.Column="1" Classes="line" Width="7" Height="11" Data="M9 6L15 12L9 18" />
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <ContentControl Content="{Binding Editor}" HorizontalContentAlignment="Stretch" IsEnabled="{Binding !Busy}">
+        <ContentControl.ContentTemplate>
+          <DataTemplate x:DataType="vm:CompanionFieldPage+Edit">
+            <Border Classes="detail-row">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="section-title" Text="{Binding Label}" TextWrapping="Wrap" />
+                <TextBlock Classes="secondary" Text="{Binding Field.Description}" TextWrapping="Wrap"
+                           IsVisible="{Binding Field.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+                <StackPanel Spacing="10" IsVisible="{Binding !ConfirmClear}">
+                  <TextBox Text="{Binding Value, Mode=TwoWay}" IsVisible="{Binding Text}" MaxLength="2048"
+                           PasswordChar="{Binding PasswordCharacter}" IsUndoEnabled="False"
+                           PlaceholderText="{Binding Field.Placeholder}" AutomationProperties.Name="{Binding Label}" />
+                  <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Content="Enabled" IsVisible="{Binding Boolean}" />
+                  <ComboBox IsVisible="{Binding Select}" ItemsSource="{Binding Field.Options}" HorizontalAlignment="Stretch"
+                            SelectedItem="{Binding Option, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="runtime:PackageSettingsOptionDescriptor">
+                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding Secret}"
+                             Text="Sunder sends this value to the Host. Saved secrets can’t be displayed here." />
+                </StackPanel>
+                <TextBlock Text="Clear the saved value on the Host?" TextWrapping="Wrap" IsVisible="{Binding ConfirmClear}" />
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
+                  <Button Classes="compact" Content="Cancel"
+                          Command="{Binding $parent[UserControl].((vm:CompanionFieldPage)DataContext).CancelEditCommand}" />
+                  <Panel IsVisible="{Binding CanClear}">
+                    <Button Classes="compact" Content="Clear…" IsVisible="{Binding !ConfirmClear}" CommandParameter="{Binding}"
+                            Command="{Binding $parent[UserControl].((vm:CompanionFieldPage)DataContext).ReviewClearCommand}" />
+                  </Panel>
+                  <Button Classes="compact gold" Content="Save" IsVisible="{Binding !ConfirmClear}" CommandParameter="{Binding}"
+                          Command="{Binding $parent[UserControl].((vm:CompanionFieldPage)DataContext).ApplyEditCommand}" />
+                  <Button Classes="compact gold" Content="Clear value" IsVisible="{Binding ConfirmClear}" CommandParameter="{Binding}"
+                          Command="{Binding $parent[UserControl].((vm:CompanionFieldPage)DataContext).ApplyEditCommand}" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ContentControl.ContentTemplate>
+      </ContentControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

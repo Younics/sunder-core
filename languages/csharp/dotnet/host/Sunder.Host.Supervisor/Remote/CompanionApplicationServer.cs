@@ -163,7 +163,8 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 case Manage:
                     management = JsonSerializer.Deserialize(request.Body, CompanionJson.Strict.RuntimeCompanionManagementRequest);
                     if (!CompanionManagementRules.Valid(management)) return new(Invalid, request.Id, []);
-                    if (!CompanionManagementRules.Allowed(management!.Operation, session.Device.ManagePackages, session.Device.ManageStacks))
+                    if (!CompanionManagementRules.Allowed(management!.Operation, session.Device.ManagePackages,
+                        session.Device.ManageStacks, session.Device.WorkerSettings is not null))
                         return new(Unsupported, request.Id, []);
                     break;
                 case ReadMenu:
@@ -223,11 +224,19 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 var supportsStacks = handshake.SupportedFeatures.Contains(RuntimeProtocolFeatures.CompanionStacksV1, StringComparer.Ordinal);
                 if (!supportsStacks && CompanionManagementRules.Stack(management.Operation)) return new(Unsupported, request.Id, []);
                 var stacks = supportsStacks && session.Device.ManageStacks;
+                var fields = CompanionSettingRules.Operation(management.Operation);
+                if (fields && !handshake.SupportedFeatures.Contains(RuntimeProtocolFeatures.CompanionWorkerSettingsV1, StringComparer.Ordinal))
+                    return new(Unsupported, request.Id, []);
+                var grants = fields ? session.Device.WorkerSettings!.Split(' ') : null;
+                if (grants is not null && management.Id is { } id && !grants.Contains(id, StringComparer.Ordinal))
+                    return new(Unsupported, request.Id, []);
                 if (!CompanionManagementRules.Browse(management.Operation)) _usedManagement = true;
-                var result = await client.ManageCompanionAsync(new(_connectionId, session.Device.ManagePackages, management) { ManageStacks = stacks },
+                var result = await client.ManageCompanionAsync(new(_connectionId, session.Device.ManagePackages, management)
+                    { ManageStacks = stacks, WorkerSettings = fields ? session.Device.WorkerSettings : null },
                     token, RequireWorker).ConfigureAwait(false);
                 if (result.ManagePackages != session.Device.ManagePackages || result.ManageStacks != stacks
-                    || !CompanionManagementRules.Matches(management, result))
+                    || !CompanionManagementRules.Matches(management, result)
+                    || result.Settings?.Fields.Any(row => !grants!.Contains(row.Identity, StringComparer.Ordinal)) == true)
                     return new(Unavailable, request.Id, []);
                 body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeCompanionManagementResult);
             }

@@ -20,6 +20,7 @@ public static class HostProtocolFeatures
     public const string PermissionChecksV1 = "permission-checks.v1";
     public const string CompanionManagementV1 = "companion-management.v1";
     public const string CompanionStacksV1 = "companion-stacks.v1";
+    public const string CompanionWorkerSettingsV1 = "companion-worker-settings.v1";
     public const string CompanionSyncV1 = "companion-sync.v1";
 }
 

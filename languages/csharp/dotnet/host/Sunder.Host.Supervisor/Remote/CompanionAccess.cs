@@ -82,7 +82,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
             var pending = _invitation is { Request.Task.IsCompletedSuccessfully: true } active ? active.Pending : null;
             return new(_host.Id, instanceId, revision, new(_host.Fingerprint, _host.Route),
                 _devices.Select(d => new HostCompanionDevice(d.Id, d.Name, d.Fingerprint, d.PairedAt, d.ManagePackages)
-                    { Synced = d.Synced, ManageStacks = d.ManageStacks }).ToArray(),
+                    { Synced = d.Synced, ManageStacks = d.ManageStacks, WorkerSettings = d.WorkerSettings }).ToArray(),
                 _invitation?.Expires, pending)
                 { RelayReady = _relayReady, HubName = _store.Hub?.Name, HubAccount = _store.Hub?.Account };
         }
@@ -152,6 +152,9 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
 
     internal Task<bool> SetStackManagementAsync(Guid deviceId, bool enabled)
         => ChangeDeviceAsync(deviceId, device => device with { ManageStacks = enabled });
+
+    internal Task<bool> SetWorkerSettingsAsync(Guid deviceId, string grants)
+        => ChangeDeviceAsync(deviceId, device => device with { WorkerSettings = grants.Length == 0 ? null : grants });
 
     // Sessions capture an immutable grant at admission. Retire every session
     // for this enrollment under the same lock as the durable decision. A

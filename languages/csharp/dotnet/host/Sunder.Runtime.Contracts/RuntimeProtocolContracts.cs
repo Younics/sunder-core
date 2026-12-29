@@ -41,6 +41,7 @@ public static class RuntimeProtocolFeatures
     public const string CompanionSettingsGroupsV1 = "companion-settings-groups.v1";
     public const string CompanionManagementV1 = "companion-management.v1";
     public const string CompanionStacksV1 = "companion-stacks.v1";
+    public const string CompanionWorkerSettingsV1 = "companion-worker-settings.v1";
     public const string StackLibraryV1 = "stack-library.v1";
 }
 

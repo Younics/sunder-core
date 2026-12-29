@@ -9,6 +9,8 @@ using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.Companions;
 using Sunder.Host.Contracts;
+using Sunder.Runtime.Client;
+using Sunder.Runtime.Contracts;
 using Sunder.Runtime.LocalState;
 using Xunit;
 using static Sunder.Host.Contracts.HostCompanionActions;
@@ -18,6 +20,126 @@ namespace Sunder.App.Tests;
 [Collection(HeadlessAppCollection.Name)]
 public sealed class CompanionAccessViewModelTests
 {
+    [Fact]
+    public Task SettingsPermissionsReviewUsesInstalledFieldIdentitiesAndCanRevokeWhileRuntimeIsOffline()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host();
+            var runtime = new SettingsHandler();
+            await using var model = new CompanionAccessViewModel(host.State.BindLocalOperation(host.State.RuntimeUrl)!, host, host.Clock)
+            {
+                CreateRuntimeClient = () => new RuntimeManagementClient(
+                    () => new RuntimeConnectionInfo(host.State.RuntimeUrl, "test-owner"), new SettingsHandler(runtime)),
+            };
+            await model.RefreshAsync();
+            model.Confirmed = true;
+            await model.ApplyAsync(Open);
+            await model.ApplyAsync(Invite);
+            host.Claim();
+            await model.RefreshAsync();
+            await model.ApproveDeviceAsync(model.PendingClaim);
+            var dialog = new CompanionAccessWindow { DataContext = model };
+            dialog.Show();
+            try
+            {
+                await model.ReviewFieldsAsync(Assert.Single(model.Devices));
+                Assert.Empty(model.FieldNotice);
+                Assert.False(model.ShowDevices || model.CanSaveFields);
+                var group = Assert.Single(model.FieldGroups);
+                var secret = Assert.Single(group.Choices);
+                Assert.Equal("Token", secret.Label);
+                Assert.False(secret.Selected);
+                await ManagementWindowAssert.CheckLayoutsAsync(dialog, () =>
+                {
+                    var checkbox = Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(), box => box.IsEffectivelyVisible);
+                    Assert.False(checkbox.IsChecked);
+                }, "fields");
+                secret.Selected = true;
+                Assert.True(model.CanSaveFields);
+                await model.ApplyAsync(SetWorkerSettings);
+                var command = host.Commands.Last();
+                Assert.Equal(SetWorkerSettings, command.Action);
+                Assert.Equal(CompanionSettingRules.Identity(SettingsHandler.Package, SettingsHandler.Secret), command.WorkerSettings);
+                Assert.False(command.ManagePackages || command.ManageStacks);
+                Assert.True(model.ShowDevices);
+                await model.ReviewFieldsAsync(model.Devices.Single());
+                Assert.True(Assert.Single(Assert.Single(model.FieldGroups).Choices).Selected);
+                Assert.False(model.CanSaveFields);
+                host.Status = host.Status with { OwnerRevision = Guid.NewGuid() };
+                await model.TickAsync();
+                Assert.Null(model.EditingFields);
+                Assert.Empty(model.FieldGroups);
+                runtime.Changed = true;
+                await model.ReviewFieldsAsync(model.Devices.Single());
+                Assert.Empty(model.FieldGroups);
+                Assert.True(model.CanSaveFields);
+                Assert.Contains("removes all", model.FieldNotice);
+                await model.ApplyAsync(SetWorkerSettings);
+                Assert.Equal("", host.Commands.Last().WorkerSettings);
+                Assert.Null(model.Devices.Single().Device.WorkerSettings);
+                Assert.True(runtime.ReadSchemas);
+
+                runtime.Changed = false;
+                runtime.WorkerAcquiredOnly = true;
+                await model.ReviewFieldsAsync(model.Devices.Single());
+                Assert.Equal("Token", Assert.Single(Assert.Single(model.FieldGroups).Choices).Label);
+                host.Status = host.Status with { OwnerRevision = Guid.NewGuid() };
+                await model.TickAsync();
+                runtime.WorkerDeclaredOnly = true;
+                await model.ReviewFieldsAsync(model.Devices.Single());
+                Assert.Equal(["Token", "Address"], Assert.Single(model.FieldGroups).Choices.Select(c => c.Label));
+            }
+            finally { dialog.Close(); }
+        });
+
+    private sealed class SettingsHandler(SettingsHandler? state = null) : HttpMessageHandler
+    {
+        private readonly Guid _instance = Guid.NewGuid();
+        internal bool Changed;
+        internal bool ReadSchemas;
+        internal bool WorkerAcquiredOnly;
+        internal bool WorkerDeclaredOnly;
+        internal static readonly RuntimeCompanionPackage Package = new(
+            "studio", "Studio", "1.0.0", new string('b', 64), PackageReadinessState.Ready, true, true);
+        internal static readonly PackageSettingsFieldDescriptor Secret =
+            new("token", "Token", PackageSettingsFieldKind.Secret, null, false, null, null, []);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.RequestUri!.AbsolutePath == "/api/v1/packages/settings/schemas") state!.ReadSchemas = true;
+            object response = request.RequestUri.AbsolutePath switch
+            {
+                "/api/handshake" => new RuntimeHandshakeResponse(RuntimeProtocol.Identity, 1, 1, 1, _instance,
+                    [RuntimeProtocolFeatures.VersionedApiV1, RuntimeProtocolFeatures.OfficialRuntimeDownloadsV1,
+                     RuntimeProtocolFeatures.CompanionPackagesV1, RuntimeProtocolFeatures.CompanionWorkerSettingsV1,
+                     RuntimeProtocolFeatures.AtomicPackageSnapshotV1], new("Runtime", "1", "1")),
+                "/api/v1/packages/companion/0" => new RuntimeCompanionPackagePage(_instance, 4, 1,
+                    RuntimeBootstrapState.Ready, false, 0, 1, [state!.WorkerAcquiredOnly
+                        ? Package with { HasApp = false, HasBrowserPresentation = false } : Package]),
+                "/api/v1/packages/studio/information" when state!.WorkerAcquiredOnly =>
+                    new PackageInformationDescriptor("studio", Package.Version, Package.SourceContentIdentity,
+                        PackageSourceKind.Installed, [], [], [], [])
+                    {
+                        DeclaredTargets = state.WorkerDeclaredOnly ? [new("runtime", "osx-arm64")]
+                            : [new("runtime", "osx-arm64"), new("app", "win-x64")],
+                    },
+                "/api/v1/packages/settings/schemas" => new PackageSettingsSchemaDescriptor[]
+                {
+                    new("studio", "Studio", null, [new("account", "Account", null,
+                        [Secret, new("url", "Address", PackageSettingsFieldKind.Text, null, false, null, null, [])])]),
+                    new("overlay", "Development", null, [new("account", "Account", null, [Secret])]),
+                },
+                "/api/v1/packages/snapshot" => new RuntimePackageSnapshot(_instance, state!.Changed ? 5 : 4, 1,
+                    RuntimeBootstrapState.Ready, [], [new("studio", "Studio", "1.0.0",
+                        state.WorkerAcquiredOnly ? PackageHostRoles.Runtime : PackageHostRoles.App | PackageHostRoles.Runtime,
+                        null, true, PackageReadinessState.Ready, [], null, null, null, 0) { SourceContentIdentity = Package.SourceContentIdentity }], [], []),
+                _ => throw new InvalidOperationException("Unexpected value read."),
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(response) });
+        }
+    }
+
     [Fact]
     public Task LinkAndUnlinkRequireLocalConfirmationAndDiscardStaleApprovals()
         => HeadlessAppCollection.DispatchAsync(async () =>
@@ -406,7 +528,7 @@ public sealed class CompanionAccessViewModelTests
         private readonly HostHandshakeResponse _host = new(HostProtocol.Identity, 1, 1, 1,
             Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.NewGuid(),
             [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.CompanionSyncV1,
-                HostProtocolFeatures.CompanionStacksV1], new("Supervisor", "1", "1"));
+                HostProtocolFeatures.CompanionStacksV1, HostProtocolFeatures.CompanionWorkerSettingsV1], new("Supervisor", "1", "1"));
         internal readonly Clock Clock = new();
         internal readonly List<HostCompanionCommand> Commands = [];
         internal readonly RuntimeConnectionState State = new(new Uri("http://127.0.0.1:5275/"),
@@ -473,6 +595,10 @@ public sealed class CompanionAccessViewModelTests
                 case SetStackManagement:
                     Status = Status with { Devices = Status.Devices.Select(d => d.DeviceId == command.DeviceId
                         ? d with { ManageStacks = command.ManageStacks } : d).ToArray() };
+                    break;
+                case SetWorkerSettings:
+                    Status = Status with { Devices = Status.Devices.Select(d => d.DeviceId == command.DeviceId
+                        ? d with { WorkerSettings = command.WorkerSettings == "" ? null : command.WorkerSettings } : d).ToArray() };
                     break;
                 case PrepareRecovery:
                     ChallengeId = Guid.NewGuid();

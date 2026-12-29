@@ -20,7 +20,8 @@ internal sealed record CompanionDecision(string Title, string Description,
 // Each channel owns at most one job. Its observation ticket can never confirm
 // the result. The distinct review ticket is consumed before dispatching work.
 internal sealed class CompanionManagement(RuntimeSessionOwner sessions, CompanionMarketplace marketplace,
-    CompanionPackageChanges changes, CompanionStacks stacks, TimeProvider clock, IHostApplicationLifetime? lifetime = null) : IDisposable
+    CompanionPackageChanges changes, CompanionStacks stacks, TimeProvider clock, IHostApplicationLifetime? lifetime = null,
+    CompanionWorkerSettings? settings = null) : IDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Job> _jobs = [];
@@ -47,17 +48,28 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
         if (request is null)
         {
             // Only emitted by the Supervisor on disconnect or revocation.
+            settings?.Retire(channel);
             Job? job;
             lock (_gate) _jobs.Remove(channel, out job);
             if (job is not null) await StopAsync(job);
             return new(new(sessions.Stamp.RuntimeInstanceId, "retire"), "done", "", "", []);
         }
-        if (!CompanionManagementRules.Valid(request) || !CompanionManagementRules.Allowed(request.Operation, manage, call.ManageStacks)
+        if (!CompanionManagementRules.Valid(request)
+            || !CompanionManagementRules.Allowed(request.Operation, manage, call.ManageStacks, call.WorkerSettings is not null)
+            || call.WorkerSettings is not null && (!CompanionSettingRules.Operation(request.Operation)
+                || !CompanionFieldGrants.Valid(call.WorkerSettings))
             || request.Version is not null && !SemanticVersion.TryParse(request.Version, out _)) throw Invalid();
         var (snapshot, _) = sessions.CaptureSnapshot();
         if (request.RuntimeInstanceId != snapshot.RuntimeInstanceId || snapshot.BootstrapState != RuntimeBootstrapState.Ready)
             throw new RuntimeStaleGenerationException("The selected Runtime is not ready.");
         token.ThrowIfCancellationRequested();
+        if (call.WorkerSettings is { } grants)
+        {
+            if (settings is null) throw Invalid();
+            var edit = await settings.ExchangeAsync(channel, grants, request, token);
+            if (!CompanionManagementRules.Matches(request, edit)) throw Invalid();
+            return edit with { ManagePackages = manage, ManageStacks = call.ManageStacks };
+        }
         if (CompanionManagementRules.Browse(request.Operation))
         {
             var page = (CompanionManagementRules.Stack(request.Operation)

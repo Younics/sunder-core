@@ -9,6 +9,8 @@ internal sealed record PairedDevice(Guid Id, string Name, string Fingerprint, Da
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ManageStacks { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkerSettings { get; init; }
 }
 
 internal sealed record HubRegistration(Guid LinkId, string Name, string Account, byte[] Envelope, Guid[] Revoked)
@@ -84,6 +86,7 @@ internal sealed class PairedDeviceStore : IDisposable
         foreach (var device in devices)
         {
             if (device is null || device.Synced && hub is null || !ids.Add(device.Id) || !CompanionPairing.ValidName(device.Name)
+                || device.WorkerSettings is not null && !CompanionFieldGrants.Valid(device.WorkerSettings)
                 || !CompanionHost.IsHex(device.Fingerprint, 64) || !keys.Add(device.Fingerprint)
                 || device.PairedAt == default || device.PairedAt.Offset != TimeSpan.Zero) throw Invalid();
         }

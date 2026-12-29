@@ -10,7 +10,7 @@ using SdkSettingsFieldKind = Sunder.Sdk.Settings.PackageSettingsFieldKind;
 
 namespace Sunder.Runtime.Host.Tests;
 
-public sealed class PackageSettingsServiceTests
+public sealed partial class PackageSettingsServiceTests
 {
     [Fact]
     public async Task CompanionSettings_OnlyTheDeclaredSettingsViewCanUseItsOwnNonSecretFields()

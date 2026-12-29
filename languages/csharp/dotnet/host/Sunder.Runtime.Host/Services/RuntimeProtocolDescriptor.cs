@@ -37,6 +37,7 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.CompanionSettingsGroupsV1,
         RuntimeProtocolFeatures.CompanionManagementV1,
         RuntimeProtocolFeatures.CompanionStacksV1,
+        RuntimeProtocolFeatures.CompanionWorkerSettingsV1,
         RuntimeProtocolFeatures.StackLibraryV1,
     });
 

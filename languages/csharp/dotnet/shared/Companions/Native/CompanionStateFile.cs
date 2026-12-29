@@ -35,7 +35,8 @@ internal sealed class CompanionStateFile : IDisposable
         if (name is not ("devices" or "identity" or "profiles" or "desktop")) throw new ArgumentOutOfRangeException(nameof(name));
         // A full set of profiles includes 32 independently protected Windows
         // envelopes in addition to the escaped display names and public pins.
-        _maximumBytes = name == "profiles" ? 64 * 1024 : 32 * 1024;
+        // Each of 32 devices can also have 32 reviewed field identities.
+        _maximumBytes = name switch { "profiles" => 64 * 1024, "devices" => 128 * 1024, _ => 32 * 1024 };
         _directory = Path.Combine(Path.GetFullPath(root), "companions");
         _path = Path.Combine(_directory, name + ".v1");
         RuntimeOwnedFileSystem.ValidateNoReparsePointAncestors(_directory);

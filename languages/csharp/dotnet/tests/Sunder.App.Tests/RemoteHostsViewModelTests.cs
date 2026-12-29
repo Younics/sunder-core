@@ -548,8 +548,11 @@ public sealed partial class RemoteHostsViewModelTests
         internal Func<int, Task<RuntimeCompanionPackagePage>>? ReadPage;
         internal Func<RuntimeCompanionMenuRequest, Task<RuntimeCompanionMenuPage>>? Menu { get; set; }
         internal Func<RuntimeCompanionManagementRequest, Task<RuntimeCompanionManagementResult>>? Management { get; set; }
+        internal Func<RuntimeCompanionManagementRequest, Task<RuntimeCompanionManagementResult>>? Fields { get; set; }
         public Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
-            => Management?.Invoke(request) ?? throw new InvalidOperationException("Unexpected management request.");
+            => CompanionSettingRules.Operation(request.Operation)
+                ? Fields?.Invoke(request) ?? throw new CompanionRequestException(CompanionMessage.Unsupported)
+                : Management?.Invoke(request) ?? throw new InvalidOperationException("Unexpected management request.");
         public Task<RuntimeCompanionMenuPage> ReadMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
             => Menu?.Invoke(request) ?? Task.FromResult(new RuntimeCompanionMenuPage(request, 0, [], default));
         internal Func<RuntimeCompanionPackagePage, CancellationToken, Task<RuntimeCompanionPackagePage>>? WaitPage;

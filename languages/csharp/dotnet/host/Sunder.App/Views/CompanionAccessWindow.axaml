@@ -149,6 +149,10 @@
                                 IsVisible="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).SupportsStacks}"
                                 Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewStackAccessCommand}"
                                 CommandParameter="{Binding}" />
+                        <Button Classes="secondary-action compact-action" Content="Settings permissions…"
+                                IsVisible="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).SupportsFields}"
+                                Command="{Binding $parent[Window].((vm:CompanionAccessViewModel)DataContext).ReviewFieldsCommand}"
+                                CommandParameter="{Binding}" />
                       </WrapPanel>
                     </Grid>
                   </Border>
@@ -206,6 +210,46 @@
               </WrapPanel>
             </StackPanel>
           </Border>
+          <StackPanel Spacing="10" IsVisible="{Binding EditingFields, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock Classes="section-title" Text="Share settings with this device" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding EditingFields.Name}" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="code-value" Text="{Binding EditingFields.Key}" />
+            <TextBlock TextWrapping="Wrap" Text="This device can read and change selected settings. For secrets, it can check whether a value is saved, replace it or clear it. Saved secrets stay on this Host." />
+            <TextBlock TextWrapping="Wrap" Text="Permissions apply only to the listed builds. Saving disconnects this device until it reconnects." />
+            <TextBlock Text="{Binding FieldNotice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}"
+                       IsVisible="{Binding FieldNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <ItemsControl ItemsSource="{Binding FieldGroups}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:CompanionAccessViewModel+FieldGroup">
+                  <Border Classes="detail-row" Margin="0,0,0,6">
+                    <StackPanel Spacing="5">
+                      <TextBlock Classes="section-title" Text="{Binding Title}" TextWrapping="Wrap" />
+                      <TextBlock Classes="caption" Text="{Binding Package}" TextWrapping="Wrap" />
+                      <ItemsControl ItemsSource="{Binding Choices}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:CompanionAccessViewModel+FieldChoice">
+                            <CheckBox MinHeight="44" IsChecked="{Binding Selected, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}">
+                              <StackPanel>
+                                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                <TextBlock Classes="caption" Text="{Binding Key}" TextWrapping="Wrap" />
+                              </StackPanel>
+                            </CheckBox>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="{Binding FieldCount}" TextWrapping="Wrap" />
+            <WrapPanel ItemSpacing="8" LineSpacing="6">
+              <Button Classes="secondary-action" Content="Cancel" Command="{Binding BackCommand}" />
+              <Button Classes="secondary-action" Content="Select none" Command="{Binding ClearFieldsCommand}" />
+              <Button Classes="primary-action" Content="Save permissions" Command="{Binding ApplyCommand}" IsEnabled="{Binding CanSaveFields}"
+                      CommandParameter="{x:Static host:HostCompanionActions.SetWorkerSettings}" />
+            </WrapPanel>
+          </StackPanel>
           <Border Classes="review-warning" IsVisible="{Binding ShowRevoke}">
             <StackPanel Spacing="8">
               <TextBlock Classes="section-title" Text="Revoke access for this device?" TextWrapping="Wrap" />
