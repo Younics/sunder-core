@@ -737,8 +737,13 @@ public sealed partial class CoreStackTransportGenerationTests
                      "libraries/Sunder.Package.Format", "libraries/Sunder.Registry.Contracts", "tools/Sunder.ExecutionRuntime.Build",
                      "shared/Themes" })
             Copy(Path.Combine(repository, "languages/csharp/dotnet", directory), Path.Combine(tree.Root, "languages/csharp/dotnet", directory));
-        foreach (var file in new[] { "Directory.Build.props", "Directory.Packages.props", "shared/BrowserPublish.targets" })
-            File.Copy(Path.Combine(repository, "languages/csharp/dotnet", file), Path.Combine(tree.Root, "languages/csharp/dotnet", file), true);
+        foreach (var file in new[] { "Directory.Build.props", "Directory.Packages.props", "shared/BrowserPublish.targets",
+                     "shared/Companions/Client/BrowserViewLink.cs" })
+        {
+            var destination = Path.Combine(tree.Root, "languages/csharp/dotnet", file);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(Path.Combine(repository, "languages/csharp/dotnet", file), destination, true);
+        }
         File.Copy(Path.Combine(repository, "global.json"), Path.Combine(tree.Root, "global.json"));
         return Path.Combine(tree.Sources, "Sunder.Sdk.Stacks.csproj");
     }
