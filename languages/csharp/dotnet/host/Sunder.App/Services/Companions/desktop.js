@@ -65,7 +65,9 @@ globalThis.companion = Object.freeze({
             gesture = null;
             return value;
         }
-        return next(surface);
+        // Report an empty queue separately while the destination owes a
+        // reply. Queued service calls and view acknowledgements come first.
+        return next(surface) ?? (surface.delivery?.waiting ? "link" : null);
     },
     viewCommand(id, action, body) {
         return viewCommand(surface, id, action, body);

@@ -37,6 +37,49 @@ public sealed class AppBrowserManagerTests
     }
 
     [Fact]
+    public Task ParkedLinkWakesTheReaderAndCanRequestServicesBeforeAcknowledging() => RunAsync(async () =>
+    {
+        var browser = new Browser();
+        browser.OnNavigate = browser.CompleteNavigation;
+        var queue = new Queue<string>();
+        browser.Script = script =>
+        {
+            if (script.Contains("companion.status")) return "2";
+            if (script.Contains("companion?.next()")) return queue.TryDequeue(out var entry) ? entry : "null";
+            if (script.Contains("companion.viewCommand("))
+            {
+                queue.Enqueue("\"link\"");
+                queue.Enqueue("\"1:submit:request\"");
+            }
+            if (script.Contains("companion.reply("))
+            {
+                queue.Enqueue("\"link\"");
+                queue.Enqueue("\"view:1:yes:prepare\"");
+            }
+            return "true";
+        };
+        // An idle timer must not be needed to make progress, even on a
+        // destination that has never been visible.
+        await using var surface = new DesktopCompanionSurface(
+            new AppBrowserManager(new InlineDispatcher(), _ => browser), Timeout.Infinite);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var token = deadline.Token;
+        surface.Cover(null, false, false, hidden: true);
+        await surface.ShowAsync(new("transcript", "Transcript"), new Dictionary<string, byte[]>(), token);
+        var reading = surface.NextAsync(token);
+        Assert.False(reading.IsCompleted);
+        await surface.ViewCommandAsync(1, "prepare", "{}", token);
+        Assert.Equal("1:submit:request", await reading);
+        await surface.ReplyAsync(1, "value", "{}", token);
+        Assert.Equal("view:1:yes:prepare", await surface.NextAsync(token));
+        Assert.False(surface.Content.IsVisible);
+        var idle = surface.NextAsync(token);
+        Assert.False(idle.IsCompleted);
+        deadline.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => idle);
+    });
+
+    [Fact]
     public async Task RemotePackageSurfaceServesOnlyEmbeddedShellFilesWithSeparateFramePolicies()
     {
         await using var server = AppWebContentServer.StartCompanion();
@@ -319,7 +362,7 @@ public sealed class AppBrowserManagerTests
         var created = new List<Browser>();
         await using var manager = new AppBrowserManager(new InlineDispatcher(), _ =>
         {
-            var browser = new Browser { DocumentDrain = reset.Task, OnNavigate = () => navigated.TrySetResult() };
+            var browser = new Browser { DocumentDrain = reset.Task, OnNavigate = _ => navigated.TrySetResult() };
             created.Add(browser); return browser;
         });
         var key = Path.Combine(Path.GetTempPath(), "browser-pending-reopen");
@@ -445,11 +488,12 @@ public sealed class AppBrowserManagerTests
         internal Task NativeDrain = Task.CompletedTask;
         internal Task DocumentDrain = Task.CompletedTask;
         internal Task<bool> History = Task.FromResult(false);
-        internal Action? OnNavigate;
+        internal Action<Uri>? OnNavigate;
+        internal Func<string, string>? Script;
         public Task ResetAsync() { Resets++; return FailReset ? Task.FromException(new InvalidOperationException("reset failed")) : DocumentDrain; }
         public Task DrainNativeRetirementAsync() => NativeDrain;
         public void Dispose() => Closed = true;
-        public void Navigate(Uri uri) => OnNavigate?.Invoke();
+        public void Navigate(Uri uri) => OnNavigate?.Invoke(uri);
         public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => History;
         private Action? _documentStarted;
         public void ConfigureNativeTab(Action documentStarted) => _documentStarted = documentStarted;
@@ -462,7 +506,7 @@ public sealed class AppBrowserManagerTests
         }
         internal void CompleteNavigation(Uri uri) => NavigationCompleted?.Invoke(this, new(uri, true));
         public void Stop() { }
-        public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>("true");
+        public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>(Script?.Invoke(script) ?? "true");
         public event EventHandler<AppWebNavigationStartingEventArgs>? NavigationStarting;
         public event EventHandler<AppWebNavigationCompletedEventArgs>? NavigationCompleted;
         public event EventHandler<AppWebNewWindowRequestedEventArgs>? NewWindowRequested { add { } remove { } }

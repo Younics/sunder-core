@@ -8,11 +8,13 @@ namespace Sunder.App.Services;
 
 internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDrawerSurface, ICompanionWorkspaceSurface
 {
-    private readonly AppBrowserManager _manager = new(AvaloniaUiDispatcher.Instance);
+    private readonly AppBrowserManager _manager;
+    private readonly int _parkedDelay;
     private readonly AppWebContentServer _shell;
     private readonly IAppWebView _browser;
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly SemaphoreSlim _readSignal = new(0, 1);
     private bool _disposed;
     private bool _blocked;
     private bool _compact;
@@ -25,8 +27,12 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
     private Action? _dismiss;
     private Action<double, bool>? _drag;
 
-    internal DesktopCompanionSurface()
+    internal DesktopCompanionSurface() : this(new(AvaloniaUiDispatcher.Instance), 250) { }
+
+    internal DesktopCompanionSurface(AppBrowserManager manager, int parkedDelay)
     {
+        _manager = manager;
+        _parkedDelay = parkedDelay;
         _shell = AppWebContentServer.StartCompanion();
         try
         {
@@ -94,7 +100,11 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         _dismiss = null;
         _drag = null;
         Content.IsVisible = !_covered;
-        if (_started) _ = BlockInputAsync();
+        if (_started)
+        {
+            if (!covered) WakeReader();
+            _ = BlockInputAsync();
+        }
     }
 
     public void SetDrawer(bool compact, double progress, bool blocked, Action dismiss, Action<double, bool> drag)
@@ -187,8 +197,18 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     public Task RevealAsync(CancellationToken token) => RequireAsync("companion.reveal()", token);
 
-    public Task ViewCommandAsync(int id, string action, string body, CancellationToken token)
-        => RequireAsync($"companion.viewCommand({id},{JsonSerializer.Serialize(action)},{JsonSerializer.Serialize(body)})", token);
+    public async Task ViewCommandAsync(int id, string action, string body, CancellationToken token)
+    {
+        await RequireAsync($"companion.viewCommand({id},{JsonSerializer.Serialize(action)},{JsonSerializer.Serialize(body)})", token);
+        if (action is "prepare" or "present") WakeReader();
+    }
+
+    private void WakeReader()
+    {
+        // All signals come from the dispatcher. Keep one wakeup even if the
+        // command arrives while a previous empty native read is in flight.
+        if (_readSignal.CurrentCount == 0) _readSignal.Release();
+    }
 
     public async Task<string> NextAsync(CancellationToken token)
     {
@@ -205,7 +225,8 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                 if (_blocked && !_disposed) _dismiss?.Invoke();
                 continue;
             }
-            if (result is not null and not "null")
+            var linking = result == "\"link\"";
+            if (!linking && result is not null and not "null")
             {
                 var value = JsonSerializer.Deserialize<string>(result) ?? throw Unavailable();
                 if (!value.StartsWith("drag:", StringComparison.Ordinal)
@@ -214,9 +235,9 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                     _drag?.Invoke(dx, value[0] == 'r');
                 continue;
             }
-            // During startup one reply often triggers the next request.
-            // Back off once the document is ready, especially while parked.
-            await Task.Delay(!_prepared ? 10 : _covered ? 250 : 50, token);
+            // A link can need several service replies before the parked
+            // destination acknowledges it. Use startup timing for that phase.
+            await _readSignal.WaitAsync(!_prepared || linking ? 10 : _covered ? _parkedDelay : 50, token);
         }
     }
 
