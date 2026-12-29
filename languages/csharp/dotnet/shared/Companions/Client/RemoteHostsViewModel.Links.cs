@@ -62,8 +62,14 @@ internal sealed partial class RemoteHostsViewModel
             if (target is null || origin is null || !CanSelect() || destination.Navigation is not { } channel
                 || request.Link is { } route && !destination.Links.Contains(route)) return false;
 
-            Task CheckAccessAsync() => Task.WhenAll(CompanionPresentation.RevalidateAsync(session, origin, stop.Token),
-                CompanionPresentation.RevalidateAsync(session, target, stop.Token));
+            Task CheckAccessAsync()
+            {
+                // Both views can belong to the very same inspected projection.
+                // Share only this check; each navigation phase asks the Host again.
+                var check = CompanionPresentation.RevalidateAsync(session, origin, stop.Token);
+                return ReferenceEquals(origin, target) ? check
+                    : Task.WhenAll(check, CompanionPresentation.RevalidateAsync(session, target, stop.Token));
+            }
             await CheckAccessAsync();
             if (!CanSelect()) return false;
 

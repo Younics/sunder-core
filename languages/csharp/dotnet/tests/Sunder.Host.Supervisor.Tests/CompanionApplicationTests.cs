@@ -596,6 +596,8 @@ public sealed partial class CompanionAccessTests
         var release = Signal();
         var acquiring = Signal();
         var acquired = Signal();
+        var checking = Signal();
+        var checkedAccess = Signal();
         var reads = 0;
         var submits = 0;
         worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true, browser: true));
@@ -604,10 +606,16 @@ public sealed partial class CompanionAccessTests
             if (request.RequestUri!.AbsolutePath == "/api/v1/shell/navigation") return Json(worker.Snapshot);
             if (request.RequestUri.AbsolutePath == "/api/v1/packages/companion/browser/page")
             {
-                if (Interlocked.Increment(ref reads) == 2)
+                var read = Interlocked.Increment(ref reads);
+                if (read == 2)
                 {
                     acquiring.SetResult();
                     await acquired.Task.WaitAsync(token);
+                }
+                if (read == 3)
+                {
+                    checking.SetResult();
+                    await checkedAccess.Task.WaitAsync(token);
                 }
                 return Json(new RuntimeBrowserPage(key, new('b', 64), 0, 1, 1,
                     [new("studio.main", "Main")], [new("index.html", 1, new('c', 64))]));
@@ -652,7 +660,18 @@ public sealed partial class CompanionAccessTests
                 Assert.False(inventory.IsCompleted);
             }
             finally { acquired.TrySetResult(); }
-            await inventory;
+            var check = page with { ProjectionIdentity = (await inventory).ProjectionIdentity };
+            var firstCheck = session.ReadBrowserPageAsync(check, Token);
+            try
+            {
+                await checking.Task.WaitAsync(Token);
+                var second = await session.ReadBrowserPageAsync(check, Token).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(check.ProjectionIdentity, second.ProjectionIdentity);
+                Assert.False(firstCheck.IsCompleted);
+            }
+            finally { checkedAccess.TrySetResult(); }
+            await firstCheck;
+            Assert.Equal(4, reads);
             Assert.Equal(3, submits);
         });
     }

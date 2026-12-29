@@ -166,6 +166,40 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task SettingsLinkChecksEachInventoryOnceAndRechecksBeforeReveal(bool samePackage)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            await using var trial = new LinkedViews();
+            var session = trial.Session;
+            if (samePackage)
+                session.Snapshot = session.Snapshot with
+                {
+                    Navigation = new(RightTop: new("studio", Home.ViewId), PrimaryViewId: Home.ViewId),
+                };
+            await trial.Model.RefreshAsync();
+            await trial.Model.ConnectAsync(Assert.Single(trial.Model.Profiles));
+            await trial.Model.Preparation;
+
+            var source = samePackage ? trial.Target : trial.Source;
+            var metadata = session.Metadata!;
+            var checks = new List<string>();
+            session.Metadata = request =>
+            {
+                Assert.Equal(0, request.Page);
+                Assert.NotNull(request.ProjectionIdentity);
+                checks.Add(request.Key.PackageId);
+                return metadata(request);
+            };
+            trial.Send(source, "1:open:" + EditorLink);
+            await LinkedViews.ExpectAsync(source, 1, "opened");
+            Assert.Equal(samePackage ? ["studio", "studio"] : new[] { "pkg.0", "studio", "studio" }, checks);
+            Assert.Same(trial.EditorSurface.Content, trial.Model.PresentationContent);
+            Assert.Empty(session.Updates);
+        });
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

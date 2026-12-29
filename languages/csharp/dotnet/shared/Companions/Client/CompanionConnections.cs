@@ -176,32 +176,39 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         public Task<RuntimeCompanionManagementResult> ManageAsync(RuntimeCompanionManagementRequest request, CancellationToken token)
             => SendAsync(() => client.ManageAsync(request, token), token);
         public Task<RuntimeBrowserPage> ReadBrowserPageAsync(RuntimeBrowserPageRequest request, CancellationToken token)
-            => CanPrepare && (request.ProjectionIdentity is null || request.Page > 0)
-                ? SendAsync(_fourth, () => client.ReadBrowserPageAsync(request, token), token)
-                : SendAsync(async () =>
-                {
-                    // Packages can also be opened while the menu is still loading.
-                    _preload ??= await client.SupportsPreloadingAsync(token);
-                    return await client.ReadBrowserPageAsync(request, token);
-                }, token);
+        {
+            Task<RuntimeBrowserPage> ReadAsync() => client.ReadBrowserPageAsync(request, token);
+            if (CanPrepare)
+                return request.ProjectionIdentity is null || request.Page > 0
+                    ? SendAsync(_fourth, ReadAsync, token)
+                    : SendWithSpareCapacityAsync(ReadAsync, token);
+
+            return SendAsync(async () =>
+            {
+                // Packages can also be opened while the menu is still loading.
+                _preload ??= await client.SupportsPreloadingAsync(token);
+                return await ReadAsync();
+            }, token);
+        }
         public Task<RuntimeBrowserChunk> ReadBrowserChunkAsync(RuntimeBrowserChunkRequest request, CancellationToken token)
             => CanPrepare ? client.ReadBrowserChunkAsync(request, token)
                 : SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
         {
             if (CanPrepare && request.Kind == "take") return client.ExchangeAsync(request with { Kind = "observe" }, token);
-            if (CanPrepare && request.Kind == "submit") return SubmitAsync(request, token);
+            if (CanPrepare && request.Kind == "submit")
+                return SendWithSpareCapacityAsync(() => client.ExchangeAsync(request, token), token);
             return SendAsync(request.Kind == "take" ? _fourth : _short, () => client.ExchangeAsync(request, token), token);
         }
 
-        private async Task<RuntimeBrowserServiceFrame> SubmitAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
+        private async Task<T> SendWithSpareCapacityAsync<T>(Func<Task<T>> send, CancellationToken token)
         {
-            // Leave the short slot free for navigation or another view when
-            // inventory is idle. Never queue a call behind a Registry download.
-            // Each surface still awaits its own acknowledgement before sending more.
+            // An access check or a service submission can borrow the inventory
+            // slot, but must never queue behind a Registry acquisition. Each
+            // surface still awaits its own acknowledgement before sending more.
             if (!await _fourth.WaitAsync(0, token))
-                return await SendAsync(() => client.ExchangeAsync(request, token), token);
-            try { return await client.ExchangeAsync(request, token); }
+                return await SendAsync(send, token);
+            try { return await send(); }
             finally { _fourth.Release(); }
         }
 
