@@ -263,6 +263,7 @@
           <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource Sunder.Brush.Focus}" />
           <TextBlock Text="{Binding MenuNotice}" />
           <TextBlock Text="{Binding Catalog.Activity}" />
+          <TextBlock Text="{Binding PreparationStatus}" />
         </StackPanel>
         <TextBlock Grid.Column="4" Text="Default" />
       </Grid>

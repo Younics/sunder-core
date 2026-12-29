@@ -382,13 +382,16 @@ On a narrow screen, select **‹ Back** to return to that menu.
 
 On connection and after a package change, Browser and paired Desktop prepare
 the selected workspace first, then pins, other views and package Settings.
+The status bar or compact menu shows how many views have been checked.
 You can start working while this runs. Selecting a view that's still starting
 joins that work. A background transfer finishes its outstanding ranges and
 then gives the selected view priority. Switching away keeps the document and
 unsaved edits alive until the view is retired.
 Prepared views stay hidden and cannot take input until selected. Preparation
-doesn't change the shared selection. Each connection keeps up to 32 documents;
-opening another can replace the least recently used hidden view.
+doesn't change the shared selection. Each connection keeps up to 32 documents.
+For larger menus the companion also fetches the remaining packages' UI files
+without starting more views or opening service channels. Opening one of those
+views can replace the least recently used hidden view.
 
 When you follow a [link between package views](package-development/SINGLE-PROJECT-AUTHORING.md#opening-another-view-on-a-paired-device),
 the companion checks that both packages declare the link and that you still
@@ -403,13 +406,22 @@ The Host checks the installed version and generation, reads the retained local
 projection or obtains the exact Registry projection, and returns a bounded
 inventory and file ranges over the encrypted connection. Each pairing can
 keep up to 2,048 verified UI files (256 MiB) on the device, including framework
-files common to several packages. The companion checks file lengths and
-SHA-256 digests against a fresh authenticated inventory on reconnect. Missing
+files common to several packages and menu artwork. Switching Hosts closes
+the previous Host's documents and service connections. Returning to a Host
+reuses only files acquired for that pairing. The companion checks file lengths
+and SHA-256 digests against the authenticated inventory on reconnect. Missing
 or damaged files download again. Large WASM modules with different headers can
 reuse matching bytes from a complete local file only if the resulting file
 passes the same full digest check. If local storage is unavailable, views can
 still start from the Host. Forgetting a Host clears its cache. On Desktop, a
 locked file may remain after the enrollment and its key are removed.
+
+The companion keeps up to 96 MiB of file data and 64 completed inventories
+in memory across pairings. For each package it asks the Host for the first
+page again. It can reuse the rest of an inventory only if the pairing, Runtime
+instance and generation, package ID, version, source identity, projection and
+first page all match. An interrupted transfer can resume only for the same
+installation and projection.
 
 The first inventory page and access checks use the original eight-entry
 pages. After the last view declaration, a companion can request up to 80

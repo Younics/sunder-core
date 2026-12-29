@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Sunder.App.Services;
 using Sunder.Companions;
 using Sunder.Runtime.Contracts;
@@ -37,6 +38,7 @@ internal sealed partial class RemoteHostsViewModel
     private CancellationTokenSource? _documentLifetime;
     private long _lastUse;
     internal Task Preparation { get; private set; } = Task.CompletedTask;
+    [ObservableProperty] private string _preparationStatus = "";
     internal Panel? Parking { get; set; }
 
     private Task<CompanionPresentation.Inventory> InventoryAsync(Selection attempt, IRemoteSession session,
@@ -44,7 +46,17 @@ internal sealed partial class RemoteHostsViewModel
     {
         _documentLifetime ??= CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token, session.ConnectionClosed);
         if (!_inventories.TryGetValue(key, out var pending) || pending.IsFaulted || pending.IsCanceled)
-            _inventories[key] = pending = CompanionPresentation.InspectAsync(session, key, _documentLifetime.Token);
+        {
+            // Opening packages from the catalog must not keep a second copy
+            // of the entire menu's inventories outside the bounded cache.
+            if (_inventories.Count > MaxDocuments)
+            {
+                var resident = _documents.Values.Select(d => d.Key).ToHashSet();
+                foreach (var stale in _inventories.Keys.Where(k => !resident.Contains(k)).ToArray())
+                    _inventories.Remove(stale);
+            }
+            _inventories[key] = pending = _downloads.DiscoverAsync(session, key, _documentLifetime.Token);
+        }
         return pending;
     }
 
@@ -57,26 +69,83 @@ internal sealed partial class RemoteHostsViewModel
         const int parallelStarts = 2;
         var starting = new List<Task>(parallelStarts);
         var ordered = rows.Where(row => row.CanOpen)
-            .OrderByDescending(row => row.Pinned).ThenByDescending(row => row.Item.View!.ShowInHotbar);
+            .OrderByDescending(row => row.Pinned).ThenByDescending(row => row.Item.View!.ShowInHotbar).ToArray();
+        if (ordered.Length == 0) return;
+        var preparing = new List<Task>(MaxDocuments);
+        var requested = new HashSet<RuntimeBrowserPresentationKey>();
+        var finished = 0;
+        bool Current() => _selection == attempt && _menu == rows && !session.ConnectionClosed.IsCancellationRequested;
+        void Report()
+        {
+            if (Current()) PreparationStatus = finished == ordered.Length ? "" : $"Preparing views… {finished} of {ordered.Length}";
+        }
+        async Task ObserveAsync(Document document)
+        {
+            await document.Startup;
+            ++finished;
+            Report();
+        }
+
+        Report();
         foreach (var row in ordered)
         {
-            if (_selection != attempt || _menu != rows || session.ConnectionClosed.IsCancellationRequested) return;
-            if (_documents.ContainsKey(row.Key)) continue;
-            if (_documents.Count >= MaxDocuments) break;
-            starting.RemoveAll(task => task.IsCompleted);
-            var available = starting.Count < parallelStarts ? null : Task.WhenAny(starting);
-            var document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
-            if (available is not null) await available;
-            starting.Add(document.Startup);
+            if (!Current()) return;
+            if (!_documents.TryGetValue(row.Key, out var document))
+            {
+                if (_documents.Count >= MaxDocuments)
+                {
+                    // Keep the document limit independent of the number of
+                    // installations. Every view of a package uses the same files.
+                    var key = PresentationKey(catalog, row.Item.Package);
+                    if (requested.Add(key) && !_documents.Values.Any(d => d.Key == key))
+                        await PrepareFilesAsync(attempt, session, key, row.Item.View!);
+                    ++finished;
+                    Report();
+                    continue;
+                }
+                starting.RemoveAll(task => task.IsCompleted);
+                var available = starting.Count < parallelStarts ? null : Task.WhenAny(starting);
+                document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
+                if (available is not null) await available;
+                starting.Add(document.Startup);
+            }
+            requested.Add(document.Key);
+            preparing.Add(ObserveAsync(document));
         }
-        await Task.WhenAll(starting);
+        await Task.WhenAll(preparing);
     }
+
+    private async Task PrepareFilesAsync(Selection attempt, IRemoteSession session, RuntimeBrowserPresentationKey key,
+        RuntimeBrowserView view)
+    {
+        var inspection = InventoryAsync(attempt, session, key);
+        var token = _documentLifetime!.Token;
+        try
+        {
+            var inventory = await inspection.WaitAsync(token);
+            if (!inventory.Views.Contains(view)) return;
+            await _downloads.DownloadAsync(session, inventory, static _ => { }, token, static () => false);
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            // A foreground selection can retry with fresh Host authorization.
+        }
+        finally
+        {
+            // Do not keep a full inventory per nonresident package. A foreground
+            // selection during the transfer can adopt this one.
+            if (_inventories.GetValueOrDefault(key) == inspection && !_documents.Values.Any(d => d.Key == key))
+                _inventories.Remove(key);
+        }
+    }
+
+    private static RuntimeBrowserPresentationKey PresentationKey(RuntimeCompanionPackagePage catalog, RuntimeCompanionPackage package)
+        => new(catalog.RuntimeInstanceId, catalog.SessionGeneration, package.PackageId, package.Version, package.SourceContentIdentity);
 
     private Document StartDocument(Selection attempt, IRemoteSession session, RuntimeCompanionPackagePage catalog,
         RuntimeCompanionPackage package, RuntimeBrowserView view, Opening? owner, Task? previous = null)
     {
-        var key = new RuntimeBrowserPresentationKey(catalog.RuntimeInstanceId, catalog.SessionGeneration,
-            package.PackageId, package.Version, package.SourceContentIdentity);
+        var key = PresentationKey(catalog, package);
         var inventory = InventoryAsync(attempt, session, key);
         var document = new Document(key, view, CancellationTokenSource.CreateLinkedTokenSource(_documentLifetime!.Token))
             { Owner = owner, LastUse = ++_lastUse };
@@ -291,6 +360,7 @@ internal sealed partial class RemoteHostsViewModel
         _documentLifetime = null;
         _inventories.Clear();
         Preparation = Task.CompletedTask;
+        PreparationStatus = "";
         return retiring;
     }
 }

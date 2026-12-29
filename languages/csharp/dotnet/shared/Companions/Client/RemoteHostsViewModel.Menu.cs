@@ -269,6 +269,11 @@ internal sealed partial class RemoteHostsViewModel
             offset += result.Icon.Length;
         }
         row.Icon = CompanionPackageIcon.Decode(data, row.Item.IconSha256);
+        if (companions.Assets is { } assets)
+        {
+            try { await assets.SaveAsync(session.Host, row.Item.IconSha256!, data, token); }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { token.ThrowIfCancellationRequested(); }
+        }
     }
 
     private void SetMenu(IReadOnlyList<MenuRow> rows)

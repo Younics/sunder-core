@@ -14,6 +14,7 @@ public sealed partial class RemoteHostsViewModelTests
     {
         internal readonly Dictionary<(RememberedHost, string), byte[]> Files = [];
         internal int Reads;
+        internal int Saves;
         internal bool Offline;
 
         public Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token)
@@ -25,6 +26,7 @@ public sealed partial class RemoteHostsViewModelTests
 
         public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
         {
+            ++Saves;
             if (Offline) throw new IOException();
             Files[(host, digest)] = data.ToArray();
             return Task.CompletedTask;
@@ -185,6 +187,9 @@ public sealed partial class RemoteHostsViewModelTests
             model.ReloadMenuCommand.Execute(null);
             Assert.Equal([hash], reads);
             Assert.Equal(0, layout.IconFailures);
+            Assert.Equal(png, assets.Files[(store.First, hash)]);
+            model.ReloadMenuCommand.Execute(null);
+            Assert.Equal([hash], reads);
             item = item with { IconSha256 = new('b', 64) };
             model.ReloadMenuCommand.Execute(null);
             Assert.Equal([hash, item.IconSha256], reads);

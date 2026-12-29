@@ -166,6 +166,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             } while (revision != _profileRevision);
             if (StorageUnavailable) Notice = "";
             StorageUnavailable = false;
+            _downloads.Retain(profiles.ToHashSet());
             Profiles = profiles.Select(h => new ProfileRow(h)).ToArray();
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
@@ -215,7 +216,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             await DrainDeviceChecksAsync(_lifetime.Token);
             if (_disposed) return;
             await companions.ForgetAsync(row.Host, _lifetime.Token);
-            _downloads = new(companions.Assets);
+            _downloads.Forget(row.Host.Profile.DeviceId);
             ForgetLayout(row.Host.Profile.DeviceId);
             Notice = row.Host.Profile.LinkId is null ? "Forgot this Host. To revoke access, remove this device on the Host."
                 : "Forgot this Host. To revoke access across linked Hosts, remove this device in Hub.";
@@ -471,7 +472,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         if (_disposed || !Guid.TryParseExact(enrollment, "D", out var removed)) return Task.CompletedTask;
         ++_profileRevision;
         _scan?.Cancel();
-        _downloads = new(companions.Assets);
+        _downloads.Forget(removed);
         ForgetLayout(removed);
         if (SigningIn && Busy) _signIn?.Cancel();
         if (Busy) return Task.CompletedTask;

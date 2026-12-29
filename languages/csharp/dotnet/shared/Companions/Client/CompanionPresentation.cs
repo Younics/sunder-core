@@ -13,10 +13,41 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
 {
     internal sealed record Inventory(RuntimeBrowserPage First, RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files);
 
-    internal static async Task<Inventory> InspectAsync(IRemoteSession session, RuntimeBrowserPresentationKey key,
+    // Keep only completed inventories. A new session discovers the current
+    // projection from the Host before it can reuse any continuation pages.
+    private const int MaxInventories = 64;
+    private readonly List<(RememberedHost Host, Inventory Index)> _recent = [];
+
+    internal async Task<Inventory> DiscoverAsync(IRemoteSession session, RuntimeBrowserPresentationKey key,
         CancellationToken token)
     {
         var first = await ReadAsync(session, new(key, null, 0), token);
+        var previous = _recent.FindIndex(item => item.Host == session.Host && item.Index.First.Key.PackageId == key.PackageId);
+        if (previous >= 0)
+        {
+            var cached = _recent[previous];
+            _recent.RemoveAt(previous);
+            if (cached.Index.First.Key == key && cached.Index.First.ProjectionIdentity == first.ProjectionIdentity)
+            {
+                RequireSamePage(cached.Index.First, first);
+                _recent.Add(cached);
+                return cached.Index;
+            }
+        }
+        var index = await InspectAsync(session, first, token);
+        if (_recent.Count == MaxInventories) _recent.RemoveAt(0);
+        _recent.Add((session.Host, index));
+        return index;
+    }
+
+    internal static async Task<Inventory> InspectAsync(IRemoteSession session, RuntimeBrowserPresentationKey key,
+        CancellationToken token)
+        => await InspectAsync(session, await ReadAsync(session, new(key, null, 0), token), token);
+
+    private static async Task<Inventory> InspectAsync(IRemoteSession session, RuntimeBrowserPage first,
+        CancellationToken token)
+    {
+        var key = first.Key;
         var views = new List<RuntimeBrowserView>(first.TotalViews);
         var files = new List<RuntimeBrowserFile>(first.TotalFiles);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -75,6 +106,11 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     {
         var expected = inventory.First;
         var page = await ReadAsync(session, new(expected.Key, expected.ProjectionIdentity, 0), token);
+        RequireSamePage(expected, page);
+    }
+
+    private static void RequireSamePage(RuntimeBrowserPage expected, RuntimeBrowserPage page)
+    {
         if (page.TotalFiles != expected.TotalFiles || page.TotalViews != expected.TotalViews
             || !page.Views.SequenceEqual(expected.Views) || !page.Files.SequenceEqual(expected.Files)) throw Invalid();
     }
@@ -91,7 +127,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     // Framework files are often identical across many packages. A new
     // authenticated inventory must name the same digest and size to reuse
     // one. An unfinished range is specific to its original projection.
-    private readonly record struct Source(string Package, string Version, string Content, string Projection);
+    private readonly record struct Source(RuntimeBrowserPresentationKey Key, string Projection);
 
     private sealed class Download(byte[] data, int offset, Source source)
     {
@@ -100,26 +136,42 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         internal int Offset = offset;
         internal long LastUse;
         internal bool NeedsSave;
+        internal WeakReference<IRemoteSession>? FailedSave;
     }
 
     private readonly SemaphoreSlim _gate = new(1);
     private readonly List<Func<bool>> _waiting = [];
-    private readonly Dictionary<string, Download> _cache = new(StringComparer.Ordinal);
-    private RememberedHost? _host;
+    // One LRU budget across all pairings. Even byte-identical files must
+    // have been acquired for this enrollment before they can be reused.
+    private const int MaxCachedBytes = 96 * 1024 * 1024;
+    private readonly Dictionary<(RememberedHost Host, string Digest), Download> _cache = [];
     private long _use;
     private int _bytes;
 
-    private void Remove(string digest)
+    // The dispatcher drops only the removed enrollment. Its active selection
+    // is cancelled in the same turn, including pending storage and range reads.
+    internal void Forget(Guid enrollment) => DropWhere(host => host.Profile.DeviceId == enrollment);
+
+    internal void Retain(IReadOnlySet<RememberedHost> saved) => DropWhere(host => !saved.Contains(host));
+
+    private void DropWhere(Func<RememberedHost, bool> removed)
     {
-        if (_cache.Remove(digest, out var entry)) _bytes -= entry.Data.Length;
+        _recent.RemoveAll(item => removed(item.Host));
+        foreach (var key in _cache.Keys.Where(key => removed(key.Host)).ToArray()) Remove(key);
+    }
+
+    private void Remove((RememberedHost Host, string Digest) key)
+    {
+        if (_cache.Remove(key, out var entry)) _bytes -= entry.Data.Length;
     }
 
     private async Task<Download> GetAsync(RememberedHost host, Source source, RuntimeBrowserFile file, CancellationToken token)
     {
-        if (_cache.TryGetValue(file.Sha256, out var hit) && hit.Data.Length == file.Size
+        var key = (host, file.Sha256);
+        if (_cache.TryGetValue(key, out var hit) && hit.Data.Length == file.Size
             && (hit.Offset == file.Size || hit.Origin == source)) return hit;
-        Remove(file.Sha256);
-        while (_bytes + file.Size > 96 * 1024 * 1024 || _cache.Count >= ICompanionAssetStore.MaxEntries)
+        Remove(key);
+        while (_bytes + file.Size > MaxCachedBytes || _cache.Count >= ICompanionAssetStore.MaxEntries)
             Remove(_cache.MinBy(pair => pair.Value.LastUse).Key);
         byte[]? saved = null;
         if (store is not null)
@@ -129,7 +181,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             token.ThrowIfCancellationRequested();
         }
         _bytes += file.Size;
-        return _cache[file.Sha256] = saved?.Length == file.Size
+        return _cache[key] = saved?.Length == file.Size
             ? new(saved, file.Size, source) : new(new byte[file.Size], 0, source);
     }
 
@@ -247,7 +299,8 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         // over guessed bytes unless the entire declared digest matches.
         const int header = CompanionMessage.MaxChunks * RuntimeBrowserChunk.MaxBytes;
         if (file.Size < 1024 * 1024 || !file.Name.EndsWith(".wasm", StringComparison.Ordinal)) return;
-        var candidate = _cache.Values.Where(other => other.Data.Length == file.Size && other.Offset == file.Size)
+        var candidate = _cache.Where(pair => pair.Key.Host == session.Host).Select(pair => pair.Value)
+            .Where(other => other.Data.Length == file.Size && other.Offset == file.Size)
             .MaxBy(other => other.LastUse);
         if (candidate is null) return;
         await ReadRangesAsync(session, first, file, item, header, report, shouldYield, token);
@@ -292,7 +345,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     private int WindowSize(IRemoteSession session, RuntimeBrowserFile[] files, int start)
     {
         if (!session.CanPrepare || session.ZlibRanges is null || session.DownloadWindow <= 1
-            || _cache.ContainsKey(files[start].Sha256)) return 1;
+            || _cache.ContainsKey((session.Host, files[start].Sha256))) return 1;
         var remaining = Math.Min(session.DownloadWindow, CompanionMessage.MaxChunks);
         var block = session.ZlibRanges == true ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
         var hashes = new HashSet<string>(StringComparer.Ordinal);
@@ -300,7 +353,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         {
             var file = files[i];
             remaining -= Math.Max(1, (file.Size + block - 1) / block);
-            if (remaining < 0 || _cache.ContainsKey(file.Sha256) || !hashes.Add(file.Sha256)) break;
+            if (remaining < 0 || _cache.ContainsKey((session.Host, file.Sha256)) || !hashes.Add(file.Sha256)) break;
         }
         return Math.Max(1, hashes.Count);
     }
@@ -349,8 +402,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     internal async Task<IReadOnlyDictionary<string, byte[]>> DownloadAsync(IRemoteSession session, Inventory inventory,
         Action<int> progress, CancellationToken token, Func<bool>? selected = null)
     {
-        var key = inventory.First.Key;
-        var source = new Source(key.PackageId, key.Version, key.SourceContentIdentity, inventory.First.ProjectionIdentity);
+        var source = new Source(inventory.First.Key, inventory.First.ProjectionIdentity);
         var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var total = inventory.Files.Sum(f => f.Size);
         var received = 0;
@@ -377,12 +429,6 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             {
                 if (ShouldYield()) continue;
                 await RevalidateAsync(session, inventory, token);
-                if (_host != session.Host)
-                {
-                    _cache.Clear();
-                    _bytes = 0;
-                    _host = session.Host;
-                }
                 while (result.Count < inventory.Files.Length && !ShouldYield())
                 {
                     token.ThrowIfCancellationRequested();
@@ -392,12 +438,23 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
                         if (item is null) break;
                         token.ThrowIfCancellationRequested();
                         var file = inventory.Files[result.Count];
-                        if (item.NeedsSave && store is not null)
+                        if (item.NeedsSave && store is not null &&
+                            !(item.FailedSave is { } failed && failed.TryGetTarget(out var prior) && ReferenceEquals(prior, session)))
                         {
-                            try { await store.SaveAsync(session.Host, file.Sha256, item.Data, token); }
-                            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+                            try
+                            {
+                                await store.SaveAsync(session.Host, file.Sha256, item.Data, token);
+                                item.NeedsSave = false;
+                                item.FailedSave = null;
+                            }
+                            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+                            {
+                                // Retry on reconnect without keeping a connection alive
+                                // or hitting unavailable storage once per prepared view.
+                                token.ThrowIfCancellationRequested();
+                                item.FailedSave = new(session);
+                            }
                             token.ThrowIfCancellationRequested();
-                            item.NeedsSave = false;
                         }
                         result.Add(file.Name, item.Data);
                         received += file.Size;

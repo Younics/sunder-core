@@ -62,7 +62,7 @@ internal sealed partial class RemoteHostsViewModel
         internal bool Ready;
     }
 
-    private CompanionPresentation _downloads = new(companions.Assets);
+    private readonly CompanionPresentation _downloads = new(companions.Assets);
     private Opening? _opening;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen))] private bool _showingPresentation;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPresentationHeader))] private bool _privateView;
@@ -101,9 +101,7 @@ internal sealed partial class RemoteHostsViewModel
         PresentationStatus = "Checking available views…";
         try
         {
-            var p = row.Package;
-            var key = new RuntimeBrowserPresentationKey(page.RuntimeInstanceId, page.SessionGeneration, p.PackageId,
-                p.Version, p.SourceContentIdentity);
+            var key = PresentationKey(page, row.Package);
             var inventory = await InventoryAsync(attempt, session, key).WaitAsync(opening.Stop.Token);
             if (_opening != opening) return;
             if (CompactConnected && inventory.Views.Length == 1)

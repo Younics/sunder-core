@@ -133,7 +133,10 @@
     </Border>
     <Grid Grid.Row="1" Classes="heading" ColumnDefinitions="*,Auto" Margin="20,0,11,0">
       <TextBlock Text="PACKAGE VIEWS" FontWeight="SemiBold" FontSize="11" LetterSpacing="1.1" VerticalAlignment="Center"
+                 IsVisible="{Binding PreparationStatus, Converter={x:Static StringConverters.IsNullOrEmpty}}"
                  Foreground="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+      <TextBlock Text="{Binding PreparationStatus}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
       <Button Grid.Column="1" Classes="compact gold" Command="{Binding EditPinsCommand}" Height="42" MinWidth="54"
               Padding="10,0" FontSize="13" Content="{Binding EditLabel}" />
     </Grid>

@@ -299,6 +299,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Revealed;
         internal RuntimeBrowserView? View;
+        internal IReadOnlyDictionary<string, byte[]>? Files;
         internal int Disposals;
         internal ChannelReader<string> Input { get; init; } = Channel.CreateUnbounded<string>().Reader;
         internal Channel<(int, string, string)> Output { get; } = Channel.CreateUnbounded<(int, string, string)>();
@@ -316,6 +317,7 @@ public sealed partial class RemoteHostsViewModelTests
         {
             Assert.Null(View);
             View = view;
+            Files = files;
             return Startup?.Task ?? Task.CompletedTask;
         }
         public Task RevealAsync(CancellationToken token)
