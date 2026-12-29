@@ -30,9 +30,16 @@ globalThis.companion = Object.freeze({
     append(name, size, encoded) {
         if (status !== 0) return false;
         pending ??= new Uint8Array(size);
-        const data = atob(encoded);
-        if (pending.length !== size || data.length > size - offset) return false;
-        for (let i = 0; i < data.length; i++) pending[offset++] = data.charCodeAt(i);
+        if (pending.length !== size) return false;
+        if (typeof pending.setFromBase64 === "function") {
+            const { read, written } = pending.subarray(offset).setFromBase64(encoded);
+            if (read !== encoded.length) return false;
+            offset += written;
+        } else {
+            const data = atob(encoded);
+            if (data.length > size - offset) return false;
+            for (let i = 0; i < data.length; i++) pending[offset++] = data.charCodeAt(i);
+        }
         if (offset === size) {
             add(surface, name, pending);
             pending = null;

@@ -126,7 +126,7 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
         catch { channel.Dispose(); throw; }
     }
 
-    private sealed class Session(RememberedHost host, CompanionApplicationClient client) : IRemoteSession
+    internal sealed class Session(RememberedHost host, CompanionApplicationClient client) : IRemoteSession
     {
         // Keep the original four-call schedule until the authenticated
         // Supervisor and Runtime both acknowledge independent preparation.
@@ -186,9 +186,23 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
             => CanPrepare ? client.ReadBrowserChunkAsync(request, token)
                 : SendAsync(() => client.ReadBrowserChunkAsync(request, token), token);
         public Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
-            => request.Kind == "take" && CanPrepare
-                ? client.ExchangeAsync(request with { Kind = "observe" }, token)
-                : SendAsync(request.Kind == "take" ? _fourth : _short, () => client.ExchangeAsync(request, token), token);
+        {
+            if (CanPrepare && request.Kind == "take") return client.ExchangeAsync(request with { Kind = "observe" }, token);
+            if (CanPrepare && request.Kind == "submit") return SubmitAsync(request, token);
+            return SendAsync(request.Kind == "take" ? _fourth : _short, () => client.ExchangeAsync(request, token), token);
+        }
+
+        private async Task<RuntimeBrowserServiceFrame> SubmitAsync(RuntimeBrowserServiceFrame request, CancellationToken token)
+        {
+            // Leave the short slot free for navigation or another view when
+            // inventory is idle. Never queue a call behind a Registry download.
+            // Each surface still awaits its own acknowledgement before sending more.
+            if (!await _fourth.WaitAsync(0, token))
+                return await SendAsync(() => client.ExchangeAsync(request, token), token);
+            try { return await client.ExchangeAsync(request, token); }
+            finally { _fourth.Release(); }
+        }
+
         public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }

@@ -510,6 +510,78 @@ public sealed partial class CompanionAccessTests
     }
 
     [Fact]
+    public async Task Application_IndependentViewsUseIdleInventoryCapacityWithoutQueuingBehindAnAcquisition()
+    {
+        var worker = new Worker();
+        var key = new RuntimeBrowserPresentationKey(worker.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
+        var page = new RuntimeBrowserPageRequest(key, null, 0);
+        var held = Guid.NewGuid();
+        var started = Signal();
+        var release = Signal();
+        var acquiring = Signal();
+        var acquired = Signal();
+        var reads = 0;
+        var submits = 0;
+        worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true, browser: true));
+        worker.Handle = async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v1/shell/navigation") return Json(worker.Snapshot);
+            if (request.RequestUri.AbsolutePath == "/api/v1/packages/companion/browser/page")
+            {
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    acquiring.SetResult();
+                    await acquired.Task.WaitAsync(token);
+                }
+                return Json(new RuntimeBrowserPage(key, new('b', 64), 0, 1, 1,
+                    [new("studio.main", "Main")], [new("index.html", 1, new('c', 64))]));
+            }
+            var envelope = await request.Content!.ReadFromJsonAsync<RuntimeBrowserServiceRequest>(token);
+            var frame = envelope!.Frame;
+            if (frame.Kind == "submit")
+            {
+                Interlocked.Increment(ref submits);
+                if (frame.SurfaceId == held)
+                {
+                    started.SetResult();
+                    await release.Task.WaitAsync(token);
+                }
+            }
+            return Json(new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default));
+        };
+        await WithApplicationAsync(worker, async (client, _) =>
+        {
+            var host = new CompanionHost(_hostId, _host.Fingerprint, new('a', 32));
+            var session = new CompanionConnections.Session(new("Test", new(host, Guid.NewGuid()), _phone.Fingerprint), client);
+            Task<RuntimeBrowserServiceFrame> SubmitAsync(Guid id) =>
+                session.ExchangeAsync(new(id, "submit", 1, new byte[] { 1 }), Token);
+            Assert.False(session.CanPrepare);
+            await session.ReadBrowserPageAsync(page, Token);
+            Assert.True(session.CanPrepare);
+            var first = SubmitAsync(held);
+            try
+            {
+                await started.Task.WaitAsync(Token);
+                Assert.Equal(worker.Snapshot, await session.ReadAsync(Token).WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Equal("ack", (await SubmitAsync(Guid.NewGuid())).Kind);
+                Assert.False(first.IsCompleted);
+            }
+            finally { release.TrySetResult(); }
+            await first;
+            var inventory = session.ReadBrowserPageAsync(page, Token);
+            try
+            {
+                await acquiring.Task.WaitAsync(Token);
+                Assert.Equal("ack", (await SubmitAsync(Guid.NewGuid()).WaitAsync(TimeSpan.FromSeconds(5))).Kind);
+                Assert.False(inventory.IsCompleted);
+            }
+            finally { acquired.TrySetResult(); }
+            await inventory;
+            Assert.Equal(3, submits);
+        });
+    }
+
+    [Fact]
     public async Task Application_ServiceOwnershipIsPrivateToOneConnectionAndRetiredOnRevocation()
     {
         var worker = new Worker();

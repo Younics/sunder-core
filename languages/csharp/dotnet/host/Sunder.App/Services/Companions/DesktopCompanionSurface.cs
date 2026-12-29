@@ -135,16 +135,10 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
         // Keep package bytes out of loopback requests. Only the trusted top
         // document receives data, in bounded script calls with quoted values.
-        const int block = 192 * 1024;
-        foreach (var (name, data) in files)
+        foreach (var script in FileScripts(files))
         {
-            var key = JsonSerializer.Serialize(name);
-            for (var i = 0; i < Math.Max(data.Length, 1); i += block)
-            {
-                token.ThrowIfCancellationRequested();
-                var encoded = Convert.ToBase64String(data, i, Math.Min(block, data.Length - i));
-                await RequireAsync($"companion.append({key},{data.Length},'{encoded}')", token);
-            }
+            token.ThrowIfCancellationRequested();
+            await RequireAsync(script, token);
         }
         var light = _light;
         await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{(light ? "light" : "dark")}')", token);
@@ -160,6 +154,35 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                 default: throw Unavailable();
             }
         }
+    }
+
+    internal static IEnumerable<string> FileScripts(IReadOnlyDictionary<string, byte[]> files)
+    {
+        // Small assemblies can share a native round trip. Keep the same upper
+        // bound as one full fragment plus its quoted path, and stop the batch
+        // on the first rejected append.
+        const int block = 192 * 1024;
+        const int maxLength = 256 * 1024 + 256;
+        var batch = new List<string>(32);
+        var length = 0;
+        foreach (var (name, data) in files)
+        {
+            var key = JsonSerializer.Serialize(name);
+            for (var i = 0; i < Math.Max(data.Length, 1); i += block)
+            {
+                var encoded = Convert.ToBase64String(data, i, Math.Min(block, data.Length - i));
+                var append = $"companion.append({key},{data.Length},'{encoded}')";
+                if (batch.Count != 0 && (batch.Count == 32 || length + 2 + append.Length > maxLength))
+                {
+                    yield return string.Join("&&", batch);
+                    batch.Clear();
+                    length = 0;
+                }
+                length += (batch.Count == 0 ? 0 : 2) + append.Length;
+                batch.Add(append);
+            }
+        }
+        if (batch.Count != 0) yield return string.Join("&&", batch);
     }
 
     public Task RevealAsync(CancellationToken token) => RequireAsync("companion.reveal()", token);

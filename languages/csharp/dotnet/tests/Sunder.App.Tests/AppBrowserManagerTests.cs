@@ -11,6 +11,32 @@ namespace Sunder.App.Tests;
 public sealed class AppBrowserManagerTests
 {
     [Fact]
+    public void RemotePackageFileScriptsBatchSmallAssetsAndPreserveOrderedFragments()
+    {
+        const int block = 192 * 1024;
+        var bytes = new byte[block * 2 + 1];
+        bytes[0] = 251;
+        bytes[block] = 255;
+        bytes[^1] = 1;
+        var path = new string('a', 195) + ".wasm";
+        var files = new Dictionary<string, byte[]> { [path] = bytes, ["empty"] = [], ["last"] = [2, 3] };
+        var scripts = DesktopCompanionSurface.FileScripts(files).ToArray();
+
+        Assert.Equal(3, scripts.Length);
+        Assert.All(scripts, script => Assert.InRange(script.Length, 1, 256 * 1024 + 256));
+        for (var i = 0; i < 2; i++)
+            Assert.Equal($"companion.append(\"{path}\",{bytes.Length},'{Convert.ToBase64String(bytes, i * block, block)}')", scripts[i]);
+        Assert.Equal($"companion.append(\"{path}\",{bytes.Length},'AQ==')"
+            + "&&companion.append(\"empty\",0,'')&&companion.append(\"last\",2,'AgM=')", scripts[2]);
+
+        var tiny = Enumerable.Range(0, 33).ToDictionary(i => $"asset{i}", _ => Array.Empty<byte>());
+        var batches = DesktopCompanionSurface.FileScripts(tiny).ToArray();
+        Assert.Equal(2, batches.Length);
+        Assert.Equal(32, batches[0].Split("&&").Length);
+        Assert.Equal("companion.append(\"asset32\",0,'')", batches[1]);
+    }
+
+    [Fact]
     public async Task RemotePackageSurfaceServesOnlyEmbeddedShellFilesWithSeparateFramePolicies()
     {
         await using var server = AppWebContentServer.StartCompanion();
