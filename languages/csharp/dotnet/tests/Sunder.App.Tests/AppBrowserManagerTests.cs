@@ -20,21 +20,51 @@ public sealed class AppBrowserManagerTests
         bytes[^1] = 1;
         var path = new string('a', 195) + ".wasm";
         var files = new Dictionary<string, byte[]> { [path] = bytes, ["empty"] = [], ["last"] = [2, 3] };
-        var scripts = DesktopCompanionSurface.FileScripts(files).ToArray();
+        var address = new Uri("http://127.0.0.1:51111/snapshot/index.html");
+        const string guard = "location.href === \"http://127.0.0.1:51111/snapshot/index.html\" && ";
+        var scripts = DesktopCompanionSurface.FileScripts(files, address).ToArray();
 
         Assert.Equal(3, scripts.Length);
-        Assert.All(scripts, script => Assert.InRange(script.Length, 1, 256 * 1024 + 256));
+        Assert.All(scripts, script => Assert.InRange(script.Length - guard.Length, 1, 256 * 1024 + 256));
         for (var i = 0; i < 2; i++)
-            Assert.Equal($"companion.append(\"{path}\",{bytes.Length},'{Convert.ToBase64String(bytes, i * block, block)}')", scripts[i]);
-        Assert.Equal($"companion.append(\"{path}\",{bytes.Length},'AQ==')"
+            Assert.Equal(guard + $"companion.append(\"{path}\",{bytes.Length},'{Convert.ToBase64String(bytes, i * block, block)}')", scripts[i]);
+        Assert.Equal(guard + $"companion.append(\"{path}\",{bytes.Length},'AQ==')"
             + "&&companion.append(\"empty\",0,'')&&companion.append(\"last\",2,'AgM=')", scripts[2]);
 
         var tiny = Enumerable.Range(0, 33).ToDictionary(i => $"asset{i}", _ => Array.Empty<byte>());
-        var batches = DesktopCompanionSurface.FileScripts(tiny).ToArray();
+        var batches = DesktopCompanionSurface.FileScripts(tiny, address).ToArray();
         Assert.Equal(2, batches.Length);
-        Assert.Equal(32, batches[0].Split("&&").Length);
-        Assert.Equal("companion.append(\"asset32\",0,'')", batches[1]);
+        Assert.Equal(guard + string.Join("&&", tiny.Keys.Take(32).Select(name => $"companion.append(\"{name}\",0,'')")), batches[0]);
+        Assert.Equal(guard + "companion.append(\"asset32\",0,'')", batches[1]);
+        Assert.Empty(DesktopCompanionSurface.FileScripts(new Dictionary<string, byte[]>(), address));
     }
+
+    [Fact]
+    public Task RejectedPackageFragmentStopsTransferBeforeOpeningTheView() => RunAsync(async () =>
+    {
+        var browser = new Browser();
+        Uri? address = null;
+        browser.OnNavigate = uri => browser.CompleteNavigation(address = uri);
+        var fragments = new List<string>();
+        var opened = false;
+        browser.Script = script =>
+        {
+            if (script.Contains("companion.open(")) opened = true;
+            if (script.Contains("companion.status")) return "2";
+            if (!script.Contains("companion.append(")) return "true";
+            fragments.Add(script);
+            return fragments.Count == 1 ? "true" : "false";
+        };
+        await using var surface = new DesktopCompanionSurface(
+            new AppBrowserManager(new InlineDispatcher(), _ => browser), Timeout.Infinite);
+        var files = new Dictionary<string, byte[]> { ["part.wasm"] = new byte[2 * 192 * 1024 + 1] };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => surface.ShowAsync(new("transcript", "Transcript"), files, deadline.Token));
+        Assert.False(opened);
+        Assert.Equal(2, fragments.Count);
+        Assert.All(fragments, script => Assert.Contains($"location.href === \"{address!.AbsoluteUri}\" && companion.append(", script));
+    });
 
     [Fact]
     public Task ParkedLinkWakesTheReaderAndCanRequestServicesBeforeAcknowledging() => RunAsync(async () =>

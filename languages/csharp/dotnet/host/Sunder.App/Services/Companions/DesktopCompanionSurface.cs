@@ -145,10 +145,11 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
         // Keep package bytes out of loopback requests. Only the trusted top
         // document receives data, in bounded script calls with quoted values.
-        foreach (var script in FileScripts(files))
+        foreach (var script in FileScripts(files, _shell.SnapshotEntry))
         {
             token.ThrowIfCancellationRequested();
-            await RequireAsync(script, token);
+            if (await _browser.EvaluateJsonAsync(script).WaitAsync(token) != "true")
+                throw Unavailable();
         }
         var light = _light;
         await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{(light ? "light" : "dark")}')", token);
@@ -166,33 +167,59 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         }
     }
 
-    internal static IEnumerable<string> FileScripts(IReadOnlyDictionary<string, byte[]> files)
+    private static string DocumentGuard(Uri address) => $"location.href === {JsonSerializer.Serialize(address.AbsoluteUri)} && ";
+
+    internal static IEnumerable<string> FileScripts(IReadOnlyDictionary<string, byte[]> files, Uri address)
     {
         // Small assemblies can share a native round trip. Keep the same upper
         // bound as one full fragment plus its quoted path, and stop the batch
         // on the first rejected append.
         const int block = 192 * 1024;
         const int maxLength = 256 * 1024 + 256;
-        var batch = new List<string>(32);
+        const string separator = "&&";
+        const string suffix = "')";
+        var guard = DocumentGuard(address);
+        var batch = new List<(string Header, ReadOnlyMemory<byte> Bytes)>(32);
         var length = 0;
         foreach (var (name, data) in files)
         {
-            var key = JsonSerializer.Serialize(name);
+            var header = $"companion.append({JsonSerializer.Serialize(name)},{data.Length},'";
             for (var i = 0; i < Math.Max(data.Length, 1); i += block)
             {
-                var encoded = Convert.ToBase64String(data, i, Math.Min(block, data.Length - i));
-                var append = $"companion.append({key},{data.Length},'{encoded}')";
-                if (batch.Count != 0 && (batch.Count == 32 || length + 2 + append.Length > maxLength))
+                var bytes = data.AsMemory(i, Math.Min(block, data.Length - i));
+                var appendLength = header.Length + (bytes.Length + 2) / 3 * 4 + suffix.Length;
+                if (batch.Count != 0 && (batch.Count == 32 || length + separator.Length + appendLength > maxLength))
                 {
-                    yield return string.Join("&&", batch);
+                    yield return Script();
                     batch.Clear();
                     length = 0;
                 }
-                length += (batch.Count == 0 ? 0 : 2) + append.Length;
-                batch.Add(append);
+                length += (batch.Count == 0 ? 0 : separator.Length) + appendLength;
+                batch.Add((header, bytes));
             }
         }
-        if (batch.Count != 0) yield return string.Join("&&", batch);
+        if (batch.Count != 0) yield return Script();
+
+        // Encode directly into the guarded script. Materializing each base64
+        // fragment and then prefixing the script would copy every large asset twice.
+        string Script() => string.Create(guard.Length + length, (guard, batch), static (output, state) =>
+        {
+            state.guard.CopyTo(output);
+            output = output[state.guard.Length..];
+            foreach (var (header, bytes) in state.batch)
+            {
+                header.CopyTo(output);
+                output = output[header.Length..];
+                if (!Convert.TryToBase64Chars(bytes.Span, output, out var written)) throw Unavailable();
+                output = output[written..];
+                suffix.CopyTo(output);
+                output = output[suffix.Length..];
+                if (output.IsEmpty) break;
+                separator.CopyTo(output);
+                output = output[separator.Length..];
+            }
+            if (!output.IsEmpty) throw Unavailable();
+        });
     }
 
     public Task RevealAsync(CancellationToken token) => RequireAsync("companion.reveal()", token);
@@ -259,8 +286,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
 
     private async Task RequireAsync(string expression, CancellationToken token)
     {
-        var address = JsonSerializer.Serialize(_shell.SnapshotEntry.AbsoluteUri);
-        if (await _browser.EvaluateJsonAsync($"location.href === {address} && {expression}").WaitAsync(token) != "true")
+        if (await _browser.EvaluateJsonAsync(DocumentGuard(_shell.SnapshotEntry) + expression).WaitAsync(token) != "true")
             throw Unavailable();
     }
 
