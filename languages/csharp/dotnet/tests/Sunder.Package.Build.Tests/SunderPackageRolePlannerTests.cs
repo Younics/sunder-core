@@ -170,6 +170,54 @@ public sealed class SunderPackageRolePlannerTests
     }
 
     [Fact]
+    public void Plan_ChargesDistinctConstructedDependenciesInTypeOrder()
+    {
+        // Each source depends on Bag and all 255 of its arguments. Repeating
+        // the alias must not consume a second edge for any of those types.
+        var targets = Enumerable.Range(0, 255).Select(i => $"Target{i}").ToArray();
+        var inputs = new List<(string Path, string Source)>
+        {
+            ("Targets.cs", $$"""
+                global using Bundle = Bag<{{string.Join(",", targets)}}>;
+                public class Bag<{{string.Join(",", targets.Select(name => "T" + name))}}>;
+                {{string.Join("\n", targets.Select(name => $"public class {name};"))}}
+                """),
+        };
+        for (var i = 257; i >= 0; i--)
+            inputs.Add(($"Source{i:D3}.cs", $"public class Source{i:D3} {{ public Bundle? A; public Bundle? B; }}"));
+        var compilation = Compile(inputs.ToArray());
+        var plan = SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray());
+        var error = Assert.Single(plan.Diagnostics);
+        Assert.Equal("package-authoring.source-limit-exceeded", error.Id);
+        Assert.Equal("Source256.cs", error.Path);
+        Assert.Empty(plan.Types);
+    }
+
+    [Fact]
+    public void Plan_ReportsTheFirstUseAcrossPartialDeclarationsRegardlessOfWorkOrder()
+    {
+        var compilation = Compile(("z.cs", """
+            using Sunder.Sdk.Packaging;
+            [SunderPackageCodeRole(SunderPackageCodeRole.App)]
+            public partial class Ui { public Backend Last() => new Backend(); }
+            [SunderPackageCodeRole(SunderPackageCodeRole.Worker)]
+            public sealed class Backend;
+            """), ("a.cs", """
+            public partial class Ui
+            {
+                public Backend First() => new();
+                public Backend Again() => new();
+            }
+            """));
+        var plan = SunderPackageRolePlanner.Plan(compilation, compilation.SyntaxTrees.ToArray());
+        var error = Assert.Single(plan.Diagnostics);
+        Assert.Equal("package-authoring.role-conflict", error.Id);
+        Assert.Equal("a.cs", error.Path);
+        Assert.Equal(3, error.Line);
+        Assert.Equal(12, error.Column);
+    }
+
+    [Fact]
     public void Plan_ViewModelRoleConflictDoesNotDependOnTypeSortOrder()
     {
         foreach (var name in new[] { "AView", "ZView" })
