@@ -43,6 +43,19 @@ internal interface ICompanionConnections
     Task<IRemoteSession> ConnectAsync(RememberedHost host, CancellationToken token);
 }
 
+// This preference belongs to a specific saved enrollment. It does not
+// change the authenticated profile, its key, or the Host's address.
+internal interface ICompanionRoutePreferences
+{
+    bool IsLocal(RememberedHost host);
+    Task SetLocalAsync(RememberedHost host, bool local);
+}
+
+internal interface ICompanionLoopback : ICompanionConnections, ICompanionRoutePreferences
+{
+    Task<RememberedHost?> FindLocalAsync(IReadOnlyList<RememberedHost> saved, CancellationToken token);
+}
+
 internal interface IRemoteSession : IAsyncDisposable
 {
     RememberedHost Host { get; }
@@ -67,7 +80,8 @@ internal sealed class RemoteRuntimeOfflineException : IOException;
 // No local Runtime transport, bearer credentials, lifecycle or package callers
 // cross this boundary. Only an admitted channel can provide the remote session.
 internal sealed class CompanionConnections(ICompanionProfiles profiles,
-    Func<Uri, CancellationToken, Task<WebSocket>>? open = null) : ICompanionConnections
+    Func<Uri, CancellationToken, Task<WebSocket>>? open = null,
+    Func<CancellationToken, Task<WebSocket>>? loopback = null) : ICompanionLoopback
 {
     public ICompanionAssetStore? Assets => profiles as ICompanionAssetStore;
     public Task<RememberedHost[]> ListAsync(CancellationToken token) => profiles.ListAsync(token);
@@ -77,7 +91,7 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
     public async Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
         Action<RememberedHost> staged, CancellationToken token)
     {
-        var socket = await CompanionRelaySocket.ConnectAsync(invitation.Host, token, open).ConfigureAwait(false);
+        var socket = await DialAsync(invitation.Host, token).ConfigureAwait(false);
         RememberedHost? pending = null;
         var result = await profiles.PairAsync(socket, invitation, hostName, deviceName, host =>
         {
@@ -109,8 +123,28 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
     private async Task<CompanionChannel> OpenSavedAsync(RememberedHost host, CancellationToken token)
     {
         if (!(await ListAsync(token).ConfigureAwait(false)).Contains(host)) throw new InvalidDataException("Unknown Host.");
-        var socket = await CompanionRelaySocket.ConnectAsync(host.Profile.Host, token, open).ConfigureAwait(false);
+        var socket = await DialAsync(host.Profile.Host, token).ConfigureAwait(false);
         return await profiles.ReconnectAsync(socket, host, token).ConfigureAwait(false);
+    }
+
+    private Task<WebSocket> DialAsync(CompanionHost host, CancellationToken token)
+        => loopback is null ? CompanionRelaySocket.ConnectAsync(host, token, open) : loopback(token);
+
+    public bool IsLocal(RememberedHost host)
+        => loopback is not null && profiles is ICompanionRoutePreferences routes && routes.IsLocal(host);
+
+    public Task SetLocalAsync(RememberedHost host, bool local)
+        => loopback is not null && profiles is ICompanionRoutePreferences routes
+            ? routes.SetLocalAsync(host, local) : throw new InvalidOperationException();
+
+    public async Task<RememberedHost?> FindLocalAsync(IReadOnlyList<RememberedHost> saved, CancellationToken token)
+    {
+        if (loopback is null || saved.Count > RememberedHost.Capacity) throw new InvalidOperationException();
+        var pins = saved.Select(h => h.Profile.Host.Fingerprint).ToHashSet(StringComparer.Ordinal);
+        using var socket = await loopback(token).ConfigureAwait(false);
+        var match = await CompanionChannel.MatchAsync(socket, pins, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return saved.SingleOrDefault(h => h.Profile.Host.Fingerprint == match);
     }
 
     private async Task<IRemoteSession> AdmitAsync(RememberedHost host, CompanionChannel channel, CancellationToken token)

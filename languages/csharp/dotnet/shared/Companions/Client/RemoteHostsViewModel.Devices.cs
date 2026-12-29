@@ -8,8 +8,10 @@ namespace Sunder.App.ViewModels;
 
 internal sealed partial class RemoteHostsViewModel
 {
-    public bool HasLocalDevice => SwitchToLocal is not null;
-    public string LocalDeviceName => HasLocalDevice ? Environment.MachineName : "";
+    public bool HasLocalDevice => SwitchToLocal is not null ||
+        SupportsLocalBrowser && Selected?.Local != true && OtherDevices.All(row => !row.Local);
+    public string LocalDeviceName => SwitchToLocal is not null ? Environment.MachineName : "Sunder Desktop";
+    public string ConnectionLabel => Selected?.Local == true ? "Connected · This device" : "Connected";
     internal Func<CancellationToken, Task<(CompanionInvitation? Invitation, bool Paste)>>? ScanInvitation { get; init; }
     public bool CanScan => ScanInvitation is not null;
     private CancellationTokenSource? _scan;
@@ -17,7 +19,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private string _nameDraft = "";
     [ObservableProperty] private string _initials = "";
     [ObservableProperty] private Bitmap? _avatar;
-    [ObservableProperty] private IReadOnlyList<ProfileRow> _otherDevices = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLocalDevice))]
+    private IReadOnlyList<ProfileRow> _otherDevices = [];
     private CancellationTokenSource? _deviceCheck;
     private Task _checkingDevices = Task.CompletedTask;
     private bool _chooserActive = true;
@@ -166,7 +169,7 @@ internal sealed partial class RemoteHostsViewModel
             var saved = await companions.ListAsync(stop.Token);
             if (stop.IsCancellationRequested) return;
             OtherDevices = saved.Where(h => h.Profile.DeviceId != current.Profile.DeviceId)
-                .Select(h => new ProfileRow(h)).ToArray();
+                .Select(SavedRow).ToArray();
             await CheckDevicesAsync(OtherDevices, stop.Token);
         }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
@@ -237,7 +240,8 @@ internal sealed partial class RemoteHostsViewModel
         foreach (var row in rows)
         {
             if (token.IsCancellationRequested) return;
-            var status = await CompanionAvailability.CheckAsync(companions, row.Host, token);
+            var status = !_online && !row.Local ? "Offline"
+                : await CompanionAvailability.CheckAsync(Route(row.Local), row.Host, token);
             if (!token.IsCancellationRequested) row.Availability = status;
         }
     }
@@ -270,10 +274,10 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task SwitchDeviceAsync(ProfileRow row)
     {
         if (!ShowingDevices || !CompactConnected || Busy || !OtherDevices.Contains(row)) return;
-        await SwitchSavedAsync(row.Host);
+        await SwitchSavedAsync(row.Host, row.Local);
     }
 
-    private async Task SwitchSavedAsync(RememberedHost expected)
+    private async Task SwitchSavedAsync(RememberedHost expected, bool local)
     {
         // Close and drain the original peer first, then check the exact saved
         // enrollment again. Never retarget a click to a replacement by name.
@@ -285,7 +289,7 @@ internal sealed partial class RemoteHostsViewModel
             Notice = "That device is no longer saved.";
             CheckSavedHosts();
         }
-        else await ConnectAsync(target);
+        else await ConnectSavedAsync(target, local);
     }
 
     [RelayCommand]
@@ -349,6 +353,9 @@ internal sealed partial class RemoteHostsViewModel
             case "local" when ShowingDevices && SwitchToLocal is not null:
                 DrawerOpen = false;
                 await SwitchToLocal();
+                break;
+            case "local" when ShowingDevices && HasLocalDevice:
+                await ThisDeviceAsync();
                 break;
             case "qr" when AddingDevice && CanScan:
                 await ScanAsync();

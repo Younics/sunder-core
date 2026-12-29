@@ -516,6 +516,25 @@ public sealed class CompanionAccessViewModelTests
         Assert.Equal(2, host.Commands.Count);
     }
 
+    [Fact]
+    public Task LocalBrowserCanRequestPairingWhileRelayIsOfflineOnlyWithHostSupport()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host(loopback: true);
+            await using var model = host.Connect();
+            await model.RefreshAsync();
+            Assert.False(model.CanInvite);
+            model.Confirmed = true;
+            await model.ApplyAsync(Provision);
+            Assert.True(model.WaitingForRelay);
+            Assert.True(model.CanInvite);
+            Assert.Contains("Find local Host", model.RelayWaitMessage);
+            await model.ApplyAsync(Invite);
+            Assert.True(model.HasCode);
+            Assert.False(model.CanInvite);
+            Assert.False(host.Status.RelayReady);
+        });
+
     private sealed class Clock : TimeProvider
     {
         internal DateTimeOffset Now = DateTimeOffset.UtcNow;
@@ -539,7 +558,12 @@ public sealed class CompanionAccessViewModelTests
         internal Guid ChallengeId;
         internal string Link => $"{CompanionOrigin.Current}/{Identity.Route}#pair-v1.{_host.HostId:N}.{Identity.Fingerprint}.{new string('c', 64)}";
 
-        internal Host() => Status = ClosedStatus();
+        internal Host(bool loopback = false)
+        {
+            if (loopback)
+                _host = _host with { SupportedFeatures = [.. _host.SupportedFeatures, HostProtocolFeatures.CompanionLoopbackV1] };
+            Status = ClosedStatus();
+        }
         private HostCompanionStatus ClosedStatus() => new(_host.HostId, _host.SupervisorInstanceId, Guid.NewGuid(), null, [], null, null)
             { RelayOrigin = CompanionOrigin.Current };
         internal CompanionAccessViewModel Connect() => new(State.BindLocalOperation(State.RuntimeUrl)!, this, Clock);

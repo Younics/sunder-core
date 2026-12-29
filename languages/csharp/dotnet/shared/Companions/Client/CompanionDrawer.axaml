@@ -261,7 +261,7 @@
                     <TextBlock Text="{Binding Selected.Name}" FontSize="14" TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource Sunder.Brush.Success}" />
-                      <TextBlock Classes="secondary" Text="Connected" />
+                      <TextBlock Classes="secondary" Text="{Binding ConnectionLabel}" />
                     </StackPanel>
                   </StackPanel>
                   <Path Classes="line" Grid.Column="2" Width="15" Height="15" Stroke="{DynamicResource Sunder.Brush.Focus}" Data="M4 12L9 17L20 6" />
@@ -276,7 +276,10 @@
                         <Path Classes="line" Data="{StaticResource Screen}" />
                         <StackPanel Grid.Column="1" Spacing="2">
                           <TextBlock FontSize="14" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="secondary" Text="{Binding Availability}" />
+                          <WrapPanel ItemSpacing="6">
+                            <TextBlock Classes="secondary" IsVisible="{Binding Local}" Text="This device" />
+                            <TextBlock Classes="secondary" Text="{Binding Availability}" />
+                          </WrapPanel>
                         </StackPanel>
                       </Grid>
                     </Button>

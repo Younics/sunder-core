@@ -8,11 +8,13 @@ export async function start(origin, takeInvitation) {
     const runtime = await dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin).create();
     runtime.setModuleImports("profiles", profiles);
     runtime.setModuleImports("surface", surface);
-    const chooserActive = () => !document.hidden && navigator.onLine;
+    const chooserActive = () => !document.hidden;
+    const online = () => navigator.onLine;
     let pending;
     runtime.setModuleImports("launch", {
         takeInvitation,
         chooserActive,
+        online,
         setLightTheme(light) {
             document.documentElement.classList.toggle("light", light);
             document.querySelector('meta[name="theme-color"]').content = light ? "#ededec" : "#19191c";
@@ -68,8 +70,9 @@ export async function start(origin, takeInvitation) {
     const refreshChooser = () => shell.SetChooserActive(chooserActive());
     document.addEventListener("visibilitychange", refreshChooser);
     document.addEventListener("resume", refreshChooser);
-    addEventListener("online", refreshChooser);
-    addEventListener("offline", () => void shell.Suspend());
+    const networkChanged = () => void shell.NetworkChanged(online());
+    addEventListener("online", networkChanged);
+    addEventListener("offline", networkChanged);
     document.addEventListener("freeze", () => void shell.Suspend());
     addEventListener("pagehide", () => { stopWatching(); void shell.Suspend(); }, { once: true });
     addEventListener("pageshow", event => { if (event.persisted) location.reload(); });

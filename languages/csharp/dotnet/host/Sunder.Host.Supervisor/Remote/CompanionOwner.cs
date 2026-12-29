@@ -18,6 +18,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     private static readonly TimeSpan RecoveryLifetime = TimeSpan.FromSeconds(30);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly List<Task> _localConnections = [];
     private Guid _revision = Guid.NewGuid();
     private CompanionAccess? _access;
     private Recovery? _recovery;
@@ -34,6 +35,24 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     {
         Enter();
         try { return _access?.Listener; }
+        finally { _gate.Release(); }
+    }
+
+    // Capture and register the handler together. A close cancels pending
+    // upgrades and joins this activation's handlers before reopening the vault.
+    internal Task? TryServeBrowser(Func<CompanionListener, CompanionTunnel, Task> serve)
+    {
+        if (!_gate.Wait(0)) return null;
+        try
+        {
+            if (_disposed || _access is not { Closed: false } || tunnel is null) return null;
+            _localConnections.RemoveAll(t => t.IsCompleted);
+            if (_localConnections.Count >= CompanionRelayProtocol.MaxAdmissions + CompanionRelayProtocol.MaxSessions)
+                return null;
+            var handler = serve(_access.Listener, tunnel);
+            _localConnections.Add(handler);
+            return handler;
+        }
         finally { _gate.Release(); }
     }
 
@@ -188,6 +207,8 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         var previous = _access;
         _access = null;
         if (previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
+        await Task.WhenAll(_localConnections).ConfigureAwait(false);
+        _localConnections.Clear();
     }
 
     public async ValueTask DisposeAsync()

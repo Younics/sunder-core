@@ -48,7 +48,7 @@ internal sealed class CompanionTunnel(Func<bool> runtimeReady,
                         if (TimeProvider.System.GetElapsedTime(since) >= TimeSpan.FromSeconds(30)) failures = 0;
                     }
                     token.ThrowIfCancellationRequested();
-                    serving.Add(ServeAsync(listener, socket));
+                    serving.Add(ServeAsync(listener, socket, token));
                     socket = null;
                     failures = 0;
                 }
@@ -80,13 +80,13 @@ internal sealed class CompanionTunnel(Func<bool> runtimeReady,
             throw new InvalidDataException("Unexpected relay response.");
     }
 
-    private async Task ServeAsync(CompanionListener listener, WebSocket socket)
+    internal async Task ServeAsync(CompanionListener listener, WebSocket socket, CancellationToken admission)
     {
         try
         {
             using (socket)
             {
-                await using var session = await listener.AcceptAsync(socket, listener.Lifetime).ConfigureAwait(false);
+                await using var session = await listener.AcceptAsync(socket, admission).ConfigureAwait(false);
                 while (true)
                 {
                     var request = await session.ReadAsync(session.Lifetime).ConfigureAwait(false);

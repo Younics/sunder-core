@@ -73,14 +73,35 @@ function check(row, expected) {
         throw invalid();
 }
 
-export function list(limit) {
-    return transaction("readonly", ["hosts"], (hosts, _, on) => {
+// Keep the route hint beside its exact enrollment, outside the sealed
+// metadata. A list refresh replaces the hints, including after a tab change.
+let localProfiles = new Set();
+export async function list(limit) {
+    const rows = await transaction("readonly", ["hosts"], (hosts, _, on) => {
         on(hosts.getAll(undefined, limit + 1), rows => {
             if (rows.length > limit) throw invalid();
             for (const row of rows) check(row, identity(row.metadata));
-            return "[" + rows.map(row => row.metadata).join(",") + "]";
+            return rows;
         });
     });
+    localProfiles = new Set(rows.filter(row => row.local === true).map(row => row.metadata));
+    return "[" + rows.map(row => row.metadata).join(",") + "]";
+}
+
+export function isLocal(metadata) {
+    return localProfiles.has(metadata);
+}
+
+export async function setLocal(metadata, local) {
+    const expected = identity(metadata);
+    await transaction("readwrite", ["hosts"], (hosts, _, on) => {
+        on(hosts.get(expected.id), row => {
+            check(row, expected);
+            hosts.put({ ...row, local: local === true });
+        });
+    });
+    if (local) localProfiles.add(metadata);
+    else localProfiles.delete(metadata);
 }
 
 function parameters(metadata, iv) {
@@ -97,13 +118,13 @@ async function protect(metadata, seed) {
     return { row, envelope: { key, iv, sealed } };
 }
 
-export async function stage(metadata, seed, limit) {
+export async function stage(metadata, seed, limit, local = false) {
     try {
         const { row, envelope } = await protect(metadata, seed);
         await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
             on(hosts.count(), count => {
                 if (count >= limit) throw invalid();
-                hosts.add(row);
+                hosts.add({ ...row, local: local === true });
                 keys.add(envelope, row.id);
             });
         });
@@ -239,6 +260,7 @@ export async function forget(metadata) {
             tx.objectStore("sizes").delete(library(row.id));
         });
     });
+    localProfiles.delete(metadata);
     const channel = new BroadcastChannel(database);
     channel.postMessage(JSON.parse(metadata).profile.deviceId);
     channel.close();

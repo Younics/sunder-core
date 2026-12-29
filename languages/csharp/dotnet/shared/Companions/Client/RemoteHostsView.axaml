@@ -163,6 +163,7 @@
                     <StackPanel Spacing="8">
                       <TextBlock Classes="section-title" Text="{Binding Name}" TextWrapping="Wrap" />
                       <WrapPanel ItemSpacing="12" LineSpacing="4">
+                        <TextBlock Classes="caption" IsVisible="{Binding Local}" Text="This device" />
                         <TextBlock Classes="caption" Text="{Binding Access}" />
                         <TextBlock Classes="caption" Text="{Binding Availability}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}" />
@@ -170,6 +171,9 @@
                       <WrapPanel ItemSpacing="8" LineSpacing="6">
                         <Button Classes="secondary-action compact-action" Content="Connect"
                                 Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).ConnectCommand}"
+                                CommandParameter="{Binding}" />
+                        <Button Classes="secondary-action compact-action" Content="Use relay" IsVisible="{Binding Local}"
+                                Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).RelayCommand}"
                                 CommandParameter="{Binding}" />
                         <Button Classes="secondary-action compact-action" Content="Forget…"
                                 Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).ReviewForgetCommand}"
@@ -181,6 +185,14 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
+          <Border Classes="detail-row" IsVisible="{Binding SupportsLocalBrowser}">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="section-title" Text="This device" />
+              <TextBlock Classes="detail-intro" Text="Connect directly to Sunder Desktop on this computer. Open Remote access in Desktop first." />
+              <Button Classes="secondary-action" Content="Find local Host" Command="{Binding ThisDeviceCommand}"
+                      IsEnabled="{Binding !StorageUnavailable}" />
+            </StackPanel>
+          </Border>
           <Border Classes="detail-row">
             <StackPanel Spacing="10">
               <TextBlock Classes="section-title" Text="Pair a device" />
@@ -209,7 +221,7 @@
           <Button Classes="secondary-action" IsVisible="{Binding CanReopenHub}" Content="Reopen Hub" Command="{Binding OpenHubCommand}" />
         </StackPanel>
         <StackPanel Spacing="12" IsVisible="{Binding Pairing}">
-          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="On the other computer, open Devices → Remote access → Pair a device and copy the link." />
+          <TextBlock Classes="detail-intro" IsVisible="{Binding !HasInvitation}" Text="In Desktop, open Devices → Remote access → Pair a device and copy the link." />
           <TextBlock Classes="detail-intro" IsVisible="{Binding HasInvitation}" Text="Only pair with a computer you trust. You’ll approve this device on that computer." />
           <StackPanel Spacing="4" IsVisible="{Binding !HasInvitation}">
             <TextBlock Classes="section-label" Text="Pairing link" />
@@ -217,6 +229,8 @@
                      AutomationProperties.Name="Pairing link" PlaceholderText="Paste the pairing link" />
           </StackPanel>
           <Button Classes="primary-action" Content="Pair device" Command="{Binding PairCommand}" />
+          <CheckBox IsVisible="{Binding SupportsLocalBrowser}" IsChecked="{Binding PairingHere, Mode=TwoWay}"
+                    Content="Connect on this device" />
           <Expander Header="Device names (optional)">
             <StackPanel Spacing="6">
               <TextBlock Classes="section-label" Text="Host name on this device" />
@@ -227,7 +241,7 @@
           </Expander>
         </StackPanel>
         <StackPanel Spacing="10" IsVisible="{Binding Verifying}">
-          <TextBlock Classes="detail-intro" Text="On the other computer, choose Approve device in Remote access." />
+          <TextBlock Classes="detail-intro" Text="In Desktop, choose Approve device in Remote access." />
           <TextBlock Classes="section-title" Text="{Binding DeviceName}" TextWrapping="Wrap" />
           <Expander Header="Connection details">
             <StackPanel Spacing="8">

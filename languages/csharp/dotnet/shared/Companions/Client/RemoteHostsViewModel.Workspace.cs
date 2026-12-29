@@ -83,7 +83,11 @@ internal sealed partial class RemoteHostsViewModel
         Picker = null;
         if (value != "devices" || _selection?.Connection is not { } session) return;
         var picker = Picker = new DevicePickerViewModel(companions, session.Host,
-            SwitchToLocal is null ? null : Environment.MachineName, PickAsync, _preferences.ThisDevice) { CanScan = CanScan };
+            SwitchToLocal is null ? null : Environment.MachineName, PickAsync,
+            SupportsLocalBrowser ? _selection.Local : _preferences.ThisDevice)
+        {
+            CanScan = CanScan, Loopback = Loopback, Online = () => _online,
+        };
         _checkingDevices = picker.StartAsync(_checkingDevices, _chooserActive);
     }
 
@@ -91,6 +95,7 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (!WideConnected || Picker != source || Busy) return;
         if (action == "qr") { await ScanAsync(); return; }
+        if (action == "find") { await ThisDeviceAsync(); return; }
         if (action == "label")
         {
             SaveLayout(_preferences with { ThisDevice = !_preferences.ThisDevice });
@@ -102,7 +107,7 @@ internal sealed partial class RemoteHostsViewModel
             case "local" when SwitchToLocal is not null: await SwitchToLocal(); break;
             case "disconnect": await BackAsync(); break;
             case "link": await LeaveAsync("", checkAvailability: false); Add(); break;
-            case "switch" when host is not null: await SwitchSavedAsync(host); break;
+            case "switch" or "direct" when host is not null: await SwitchSavedAsync(host, action == "direct"); break;
             case "forget" when host is not null:
                 await LeaveAsync("", checkAvailability: false);
                 if (Profiles.FirstOrDefault(p => p.Host == host) is { } profile) ReviewForget(profile);

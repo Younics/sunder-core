@@ -67,6 +67,8 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.CompanionSyncV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
+var localBrowser = new Uri(listenUrl) == new Uri(HostListenUrlValidator.DefaultListenUrl);
+if (localBrowser) hostFeatures.Add(HostProtocolFeatures.CompanionLoopbackV1);
 if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
     hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
@@ -98,6 +100,7 @@ builder.Services.AddSingleton<RuntimeGateway>();
 builder.Services.AddSingleton<HostRuntimeResetChallengeService>();
 
 await using var app = builder.Build();
+if (localBrowser) app.UseCompanionLoopback();
 app.Use(async (context, next) =>
 {
     try

@@ -29,14 +29,20 @@ internal static class CompanionRelaySocket
     internal static Task<WebSocket> OpenAsync(Uri address, CancellationToken token)
         => OpenAsync(address, null, token);
 
-    internal static async Task<WebSocket> OpenAsync(Uri address, HttpMessageInvoker? transport, CancellationToken token)
+    internal static Task<WebSocket> OpenAsync(Uri address, HttpMessageInvoker? transport, CancellationToken token)
+        => OpenAsync(address, transport, CompanionRelayProtocol.Protocol, token);
+
+    internal static Task<WebSocket> OpenLocalAsync(CancellationToken token)
+        => OpenAsync(CompanionLoopback.Endpoint, null, CompanionLoopback.Protocol, token);
+
+    private static async Task<WebSocket> OpenAsync(Uri address, HttpMessageInvoker? transport, string protocol, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var socket = new ClientWebSocket();
         try
         {
-            socket.Options.AddSubProtocol(CompanionRelayProtocol.Protocol);
+            socket.Options.AddSubProtocol(protocol);
             if (OperatingSystem.IsBrowser())
             {
                 await socket.ConnectAsync(address, timeout.Token).ConfigureAwait(false);
@@ -47,8 +53,8 @@ internal static class CompanionRelaySocket
                 socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
                 await socket.ConnectAsync(address, transport ?? Native.Transport, timeout.Token).ConfigureAwait(false);
             }
-            if (socket.SubProtocol != CompanionRelayProtocol.Protocol)
-                throw new InvalidDataException("Unsupported relay protocol.");
+            if (socket.SubProtocol != protocol)
+                throw new InvalidDataException("Unsupported companion protocol.");
             return socket;
         }
         catch
@@ -67,6 +73,15 @@ internal static class CompanionRelaySocket
             UseCookies = false,
         });
     }
+}
+
+// A Browser can ask for one fixed destination. Neither a saved profile nor
+// an invitation can supply an address, port, path or query for this connection.
+internal static class CompanionLoopback
+{
+    internal const string Path = "/companion/v1/local";
+    internal const string Protocol = "sunder-companion-local-v1";
+    internal static readonly Uri Endpoint = new("ws://127.0.0.1:5275" + Path);
 }
 
 internal static class CompanionPresence

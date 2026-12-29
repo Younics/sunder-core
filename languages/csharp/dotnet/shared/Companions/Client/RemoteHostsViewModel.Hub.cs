@@ -62,7 +62,7 @@ internal sealed partial class RemoteHostsViewModel
                 var saved = await companions.ListAsync(stop.Token);
                 stop.Token.ThrowIfCancellationRequested();
                 if (_disposed || _challenge != challenge || _selection != session) return;
-                Profiles = saved.Select(h => new ProfileRow(h)).ToArray();
+                Profiles = saved.Select(SavedRow).ToArray();
             }
             result = (synced, guests) switch
             {

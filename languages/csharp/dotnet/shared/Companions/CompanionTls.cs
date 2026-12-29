@@ -99,7 +99,7 @@ internal static class CompanionTls
         }
     }
 
-    internal sealed class Device(CompanionKey key, string expectedHost, Handshake handshake)
+    internal sealed class Device(CompanionKey key, Func<string, bool> isPinned, Handshake handshake)
         : DefaultTlsClient(new BcTlsCrypto()), TlsAuthentication
     {
         private string? _host;
@@ -120,7 +120,7 @@ internal static class CompanionTls
         public void NotifyServerCertificate(TlsServerCertificate serverCertificate)
         {
             var actual = Identify(serverCertificate.Certificate);
-            if (actual != expectedHost)
+            if (!isPinned(actual))
                 throw new TlsFatalAlert(AlertDescription.bad_certificate);
             _host = actual;
         }

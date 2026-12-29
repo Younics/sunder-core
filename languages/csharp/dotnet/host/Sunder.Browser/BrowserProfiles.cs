@@ -9,7 +9,7 @@ namespace Sunder.Browser;
 
 // The profile, wrapping key and sealed seed share a single IndexedDB commit.
 // The Host can accept an enrollment only after we reopen and check that commit.
-internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetStore
+internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetStore, ICompanionRoutePreferences
 {
     [JSImport("hashAsset", "profiles")]
     internal static partial Task<string> HashAssetAsync(byte[] bytes);
@@ -47,7 +47,16 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     private static partial Task<string> List(int limit);
 
     [JSImport("stage", "profiles")]
-    private static partial Task Stage(string metadata, byte[] seed, int limit);
+    private static partial Task Stage(string metadata, byte[] seed, int limit, bool local);
+
+    [JSImport("isLocal", "profiles")]
+    private static partial bool IsLocal(string metadata);
+
+    [JSImport("setLocal", "profiles")]
+    private static partial Task SetLocal(string metadata, bool local);
+
+    public bool IsLocal(RememberedHost host) => IsLocal(Metadata(host));
+    public Task SetLocalAsync(RememberedHost host, bool local) => SetLocal(Metadata(host), local);
 
     [JSImport("stageSynced", "profiles")]
     private static partial Task StageSynced(string expected, string additions, byte[] seeds, int limit);
@@ -193,7 +202,7 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
                 var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
                 var metadata = Metadata(selected);
                 ct.ThrowIfCancellationRequested();
-                await Stage(metadata, seed, RememberedHost.Capacity);
+                await Stage(metadata, seed, RememberedHost.Capacity, socket.SubProtocol == CompanionLoopback.Protocol);
                 var readback = await Open(metadata);
                 try
                 {

@@ -7,7 +7,7 @@ using static Sunder.Host.Contracts.HostCompanionActions;
 
 namespace Sunder.Host.Supervisor.Tests;
 
-public sealed class CompanionOwnerTests : IDisposable
+public sealed partial class CompanionOwnerTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("sunder-owner-").FullName;
     private readonly CompanionIdentityTests.Vault _vault = new();

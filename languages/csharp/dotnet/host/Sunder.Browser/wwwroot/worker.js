@@ -6,7 +6,7 @@ self.addEventListener("fetch", event => {
         `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Sunder</title><script>history.replaceState(null,"","/")</script>
         <body style="background:#19191c;color:white;font:16px system-ui;padding:8vw">
-        <h1>Sunder is offline</h1><p>Connect to the internet to reach your Host.</p>
+        <h1>Sunder is offline</h1><p>Reconnect to load the browser app, or open Sunder Desktop on this device.</p>
         <a style="color:#f9b354" href="/">Try again</a>`,
         { status: 503, headers: {
             "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",

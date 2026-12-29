@@ -250,6 +250,7 @@ type public static class Sunder.Host.Contracts.HostProtocol
   field public const System.Int32 MinimumSupportedRevision = 1
 type public static class Sunder.Host.Contracts.HostProtocolFeatures
   field public const System.String AppManagedQuitV1 = "app-managed-quit.v1"
+  field public const System.String CompanionLoopbackV1 = "companion-loopback.v1"
   field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String CompanionStacksV1 = "companion-stacks.v1"
   field public const System.String CompanionSyncV1 = "companion-sync.v1"

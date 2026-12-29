@@ -274,7 +274,7 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
-    public async Task OnlyDesktopOffersALocalRouteAndRetiredPickersRejectOldSelections()
+    public async Task ALabelCannotCreateALocalRouteAndRetiredPickersRejectOldSelections()
     {
         var store = new Directory();
         store.Saved.Add(store.First);

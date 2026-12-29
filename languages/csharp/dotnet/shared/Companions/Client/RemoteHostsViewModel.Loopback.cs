@@ -1,0 +1,95 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sunder.App.Services;
+using Sunder.Companions;
+
+namespace Sunder.App.ViewModels;
+
+internal sealed partial class RemoteHostsViewModel
+{
+    private const string LocalUnavailable =
+        "Couldn’t reach Sunder on this device. Check Remote access in Desktop and allow local network access in your browser.";
+
+    // Only Browser supplies this transport. Desktop's existing local destination
+    // starts the native workspace and never uses a companion enrollment.
+    internal ICompanionLoopback? Loopback { get; init; }
+    public bool SupportsLocalBrowser => Loopback is not null;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Title))] private bool _pairingHere;
+    private bool _online = true;
+
+    private ProfileRow SavedRow(RememberedHost host) => new(host, Loopback?.IsLocal(host) == true);
+
+    private ICompanionConnections Route(bool local)
+        => local ? Loopback ?? throw new InvalidOperationException() : companions;
+
+    private async Task RememberRouteAsync(Selection attempt, RememberedHost host)
+    {
+        if (Loopback is null || Loopback.IsLocal(host) == attempt.Local) return;
+        try { await Loopback.SetLocalAsync(host, attempt.Local); }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_selection == attempt)
+                Notice = "Connected, but couldn’t save the connection preference on this device.";
+        }
+    }
+
+    [RelayCommand]
+    private Task RelayAsync(ProfileRow profile)
+        => profile.Local ? ConnectSavedAsync(profile, false) : Task.CompletedTask;
+
+    [RelayCommand]
+    internal async Task ThisDeviceAsync()
+    {
+        if (Loopback is null || _disposed || Busy || StorageUnavailable || _scan is not null) return;
+        if (Connected && (ShowingDevices || DevicesOpen))
+            await LeaveAsync("", checkAvailability: false);
+        if (!Choosing || _disposed || Busy || StorageUnavailable) return;
+        if (Profiles.Count == 0)
+        {
+            AddDevice(true);
+            return;
+        }
+
+        // A saved pairing may have been made through the relay or Hub. Match
+        // its pinned key first, then perform a fresh authenticated connection.
+        var attempt = Begin(true);
+        var token = attempt.Stop.Token;
+        try
+        {
+            await DrainDeviceChecksAsync(token);
+            if (_selection != attempt) return;
+            var saved = Profiles.Select(p => p.Host).ToArray();
+            var host = await Loopback.FindLocalAsync(saved, token);
+            if (_selection != attempt) return;
+            if (host is null)
+            {
+                await LeaveAsync("", checkAvailability: false);
+                AddDevice(true);
+                return;
+            }
+            if (!saved.Contains(host) || !Profiles.Any(p => p.Host == host)) throw new InvalidDataException();
+            attempt.Enrollment = host.Profile.DeviceId;
+            await OpenAsync(attempt, ct => Loopback.ConnectAsync(host, ct));
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_selection == attempt) await LeaveAsync(LocalUnavailable);
+        }
+    }
+
+    // Connectivity events are hints about the relay. A signed-in Host still
+    // enforces its own Hub lease, including during a local browser connection.
+    internal async Task NetworkChangedAsync(bool online)
+    {
+        if (_disposed || _online == online) return;
+        _online = online;
+        if (!online && _selection is { Local: false })
+        {
+            if (!Busy) await LeaveAsync("Connection closed. Reconnect when the network is available.");
+            return;
+        }
+        if (Picker is { } picker) _checkingDevices = picker.SetActive(_chooserActive);
+        if (ShowingDevices) RefreshAvailability();
+        if (Choosing) CheckSavedHosts();
+    }
+}

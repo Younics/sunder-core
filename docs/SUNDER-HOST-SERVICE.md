@@ -8,6 +8,14 @@ Opening Sunder in local mode starts its managed current-user Host when needed. C
 
 The Host remains bound to `http://127.0.0.1:5275/`. Optional remote access uses an outbound connection and leaves this listener on loopback. Because loopback TCP ports are not user-namespaced, simultaneous Sunder Hosts in multiple logged-in user sessions are not supported by this first current-user implementation.
 
+Only the default Supervisor listener advertises `companion-loopback.v1`.
+While the owner has remote access open, the isolated `/companion/v1/local`
+WebSocket endpoint accepts the [Browser companion](COMPANION-RELAY.md#connect-on-this-device)
+from the configured HTTPS origin. It checks both loopback addresses, the exact
+authority, path and subprotocol, and rejects cookies and authorization headers.
+It uses companion authentication and the same admission and session limits as
+the relay. Other Host and Runtime requests still require the local bearer token.
+
 No App distribution requires administrator privileges, a dedicated operating-system account, or a companion MSI, DEB, or PKG. Runtime packages execute with the current desktop user's permissions.
 
 ## Payload

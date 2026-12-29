@@ -78,7 +78,13 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     public bool ShowRecovery => _recovery is not null;
     public bool IsOpen => _status?.Identity is not null;
     public bool WaitingForRelay => _status is { Identity: not null, RelayReady: false } && !HasInvitation;
-    public bool CanInvite => RelayMatches && _status is { Identity: not null, RelayReady: true, InvitationExpiresAt: null }
+    public bool SupportsLoopback => _host is not null && RelayMatches
+        && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionLoopbackV1) is null;
+    public string RelayWaitMessage => SupportsLoopback
+        ? "You can pair a browser on this computer while the relay connects. Choose Find local Host in the browser."
+        : "Local access still works while this Host connects to the relay.";
+    public bool CanInvite => RelayMatches && _status is { Identity: not null, InvitationExpiresAt: null }
+        && (_status.RelayReady || SupportsLoopback)
         && Devices.Count < 32 && ShowDevices;
     public bool HasInvitation => _status?.InvitationExpiresAt > _clock.GetUtcNow();
     public bool HasClaim => RelayMatches && HasInvitation && _status?.Pending is not null;
@@ -503,6 +509,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         OnPropertyChanged(nameof(ShowRecovery));
         OnPropertyChanged(nameof(IsOpen));
         OnPropertyChanged(nameof(WaitingForRelay));
+        OnPropertyChanged(nameof(RelayWaitMessage));
         OnPropertyChanged(nameof(CanInvite));
         OnPropertyChanged(nameof(HasInvitation));
         OnPropertyChanged(nameof(HasCode));

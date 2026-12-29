@@ -53,6 +53,12 @@ public sealed partial class BrowserApp : Application
     [JSExport]
     internal static void SetChooserActive(bool active) => _hosts?.SetChooserActive(active);
 
+    [JSImport("online", "launch")]
+    private static partial bool Online();
+
+    [JSExport]
+    internal static Task NetworkChanged(bool online) => _hosts?.NetworkChangedAsync(online) ?? Task.CompletedTask;
+
     [JSImport("ready", "launch")]
     private static partial void Ready();
 
@@ -95,6 +101,7 @@ public sealed partial class BrowserApp : Application
         var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles,
             new CompanionAccount(profiles, new CompanionHub(BrowserProfiles.ExchangeAsync)))
         {
+            Loopback = new CompanionConnections(profiles, loopback: CompanionRelaySocket.OpenLocalAsync),
             LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
             Authenticate = SignInAsync,
             ScanInvitation = ScanInvitationAsync,
@@ -115,6 +122,7 @@ public sealed partial class BrowserApp : Application
     private static async Task InitializeHostsAsync(RemoteHostsViewModel hosts)
     {
         hosts.SetChooserActive(ChooserActive());
+        await hosts.NetworkChangedAsync(Online());
         await hosts.LoadProfilesAsync(checkAvailability: false);
         var invitation = TakeInvitation();
         if (invitation.Length != 0) hosts.OfferInvitation(invitation);

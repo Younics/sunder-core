@@ -5,8 +5,8 @@ using Sunder.Companions;
 
 namespace Sunder.App.ViewModels;
 
-// One instance per open selector. A local row exists only when Desktop
-// provides a local destination. A Browser label never creates a local route.
+// Desktop owns the native destination. In Browser, an enrolled local Host
+// remains a paired row with normal details, availability and forget actions.
 internal sealed partial class DevicePickerViewModel(
     ICompanionConnections companions, RememberedHost? current, string? localName,
     Func<DevicePickerViewModel, string, RememberedHost?, Task> choose, bool thisComputer = false) : ObservableObject
@@ -34,6 +34,8 @@ internal sealed partial class DevicePickerViewModel(
         nameof(CanLabel), nameof(CanSwitch), nameof(CanForget))] private Device? _detail;
     [ObservableProperty] private bool _remoteAccess;
     internal bool CanScan { get; init; }
+    internal ICompanionLoopback? Loopback { get; init; }
+    internal Func<bool>? Online { get; init; }
     private CancellationTokenSource? _stop;
     private Task _checking = Task.CompletedTask;
     private bool _stopped;
@@ -51,7 +53,7 @@ internal sealed partial class DevicePickerViewModel(
     public bool CanRefresh => Listing || LocalDetails;
     public bool CanSwitch => Detail is { Selected: false };
     public bool CanForget => Paired && Detail is { Local: false };
-    public bool CanLabel => localName is null && Detail?.Selected == true;
+    public bool CanLabel => localName is null && Loopback is null && Detail?.Selected == true;
     public string Title => Detail?.Name ?? Page switch
     {
         "add" => "Add device", "qr" => "Scan QR code", "confirm" => "Disconnect?", _ => "Devices",
@@ -123,12 +125,16 @@ internal sealed partial class DevicePickerViewModel(
             var saved = await companions.ListAsync(token);
             token.ThrowIfCancellationRequested();
             foreach (var host in saved.Where(h => h.Profile.DeviceId != current?.Profile.DeviceId))
-                devices.Add(new(host.Name, host, false, "Checking…", false));
+                devices.Add(new(host.Name, host, false, "Checking…", Loopback?.IsLocal(host) == true));
+            if (Loopback is not null && devices.All(d => !d.ThisDevice))
+                devices.Insert(0, new("Sunder Desktop", null, false, "Find on this device", true));
             Rows = devices.ToArray();
             foreach (var device in devices.Where(d => !d.Selected && !d.Local))
             {
                 token.ThrowIfCancellationRequested();
-                var status = await CompanionAvailability.CheckAsync(companions, device.Host!, token);
+                var local = Loopback is not null && device.ThisDevice;
+                var status = !local && Online?.Invoke() == false ? "Offline"
+                    : await CompanionAvailability.CheckAsync(local ? Loopback! : companions, device.Host!, token);
                 if (!token.IsCancellationRequested) device.Availability = status;
             }
         }
@@ -156,7 +162,9 @@ internal sealed partial class DevicePickerViewModel(
     {
         if (_stopped || !Rows.Contains(device)) return Task.CompletedTask;
         if (device.Selected || device.Offline && Detail != device) { Inspect(device); return Task.CompletedTask; }
-        return choose(this, device.Local ? "local" : "switch", device.Host);
+        var action = device.Local ? Loopback is null ? "local" : "find"
+            : Loopback is not null && device.ThisDevice ? "direct" : "switch";
+        return choose(this, action, device.Host);
     }
 
     [RelayCommand]

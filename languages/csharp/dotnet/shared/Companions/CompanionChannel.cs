@@ -33,9 +33,31 @@ internal sealed class CompanionChannel : IDisposable
 
     internal static Task<CompanionChannel> ConnectAsync(
         WebSocket socket, CompanionKey device, string expectedHost, CancellationToken token)
-        => new CompanionChannel(socket, new TlsClientProtocol()).OpenAsync(device, expectedHost, token);
+        => new CompanionChannel(socket, new TlsClientProtocol()).OpenAsync(device, pin => pin == expectedHost, token);
 
-    private async Task<CompanionChannel> OpenAsync(CompanionKey key, string? pin, CancellationToken token)
+    // Match only previously saved public keys. The probe never loads a
+    // device key, sends a Host ID or gives its caller an application channel.
+    internal static async Task<string?> MatchAsync(WebSocket socket, IReadOnlySet<string> pins, CancellationToken token)
+    {
+        using var probe = new CompanionChannel(socket, new TlsClientProtocol());
+        if (pins.Count == 0) return null;
+        var seed = RandomNumberGenerator.GetBytes(32);
+        var unknown = false;
+        try
+        {
+            bool Known(string pin)
+            {
+                unknown = !pins.Contains(pin);
+                return !unknown;
+            }
+            await probe.OpenAsync(new CompanionKey(seed), Known, token).ConfigureAwait(false);
+            return probe.PeerFingerprint;
+        }
+        catch (IOException) when (unknown && !token.IsCancellationRequested) { return null; }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    private async Task<CompanionChannel> OpenAsync(CompanionKey key, Func<string, bool>? isPinned, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
@@ -45,7 +67,7 @@ internal sealed class CompanionChannel : IDisposable
             if (_tls is TlsServerProtocol server)
                 server.Accept(new CompanionTls.Host(key, _handshake));
             else
-                ((TlsClientProtocol)_tls).Connect(new CompanionTls.Device(key, pin!, _handshake));
+                ((TlsClientProtocol)_tls).Connect(new CompanionTls.Device(key, isPinned!, _handshake));
 
             await FlushAsync(deadline.Token).ConfigureAwait(false);
             var budget = 64 * 1024;

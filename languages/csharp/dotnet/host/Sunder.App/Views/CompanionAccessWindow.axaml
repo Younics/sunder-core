@@ -20,7 +20,7 @@
                      Text="Desktop and Host need the same relay address. Check both settings and restart the Host." />
           <TextBlock Text="{Binding RelayAddress}" TextWrapping="Wrap"
                      IsVisible="{Binding RelayAddress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          <TextBlock Text="Local access still works while this Host connects to the relay."
+          <TextBlock Text="{Binding RelayWaitMessage}"
                      IsVisible="{Binding WaitingForRelay}" TextWrapping="Wrap" />
           <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Accent}"
                      IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -28,7 +28,7 @@
 
         <StackPanel Spacing="18" IsVisible="{Binding ShowSetup}">
           <StackPanel Spacing="6">
-            <TextBlock TextWrapping="Wrap" Text="This makes the Host reachable over the internet. You can pair devices individually or link a Hub account. The relay sees connection details. Your data stays encrypted between devices." />
+            <TextBlock TextWrapping="Wrap" Text="This makes the Host reachable over the internet and lets a browser on this computer request a connection. You can pair devices individually or link a Hub account. The relay sees connection details. Your data stays encrypted between devices." />
             <CheckBox IsEnabled="{Binding RelayMatches}" IsChecked="{Binding Confirmed, Mode=TwoWay}">
               <TextBlock Text="Allow remote connections through this relay" TextWrapping="Wrap" />
             </CheckBox>

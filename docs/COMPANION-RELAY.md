@@ -3,8 +3,10 @@
 **Preview.** [Sunder Tunnel](https://github.com/Younics/sunder-tunnel)
 connects paired Desktop and Browser devices to a
 [Sunder Host](SUNDER-HOST-SERVICE.md). It runs independently. The Host makes
-an outbound connection only when the local owner opens remote access. Leave
-access off to use Desktop locally, including offline.
+an outbound connection only when the local owner opens remote access. A
+[Browser on the same computer](#connect-on-this-device) can also connect
+directly while access is open. Leave access off to use Desktop locally,
+including offline.
 
 This preview supports pairing, shared navigation, the installed package
 catalog and isolated Browser presentations on both companions. Compatible
@@ -79,22 +81,24 @@ for `/` and `/<route>` with no redirect. Keep missing assets as errors. Serve
 `companion-origin.txt`, the document and the service worker with `Cache-Control:
 no-store`. Use `Referrer-Policy: no-referrer`. Restrict scripts to the published
 application and the exact hash of its inline bootstrap, allow WebAssembly,
-limit connections to the same origin and its WSS endpoint, and forbid embedding
+restrict connections with `connect-src`, and forbid embedding
 the shell (`frame-ancestors 'none'`). Allow only the exact presentation frame
 as a child, for example `frame-src https://companion.invalid/presentation.html`.
 For in-app QR scanning, permit the shell to request video from this device
 with `Permissions-Policy: camera=(self), microphone=()`. Keep camera and
 microphone disabled in package frames.
-For [optional Hub access](#sign-in-with-hub), include the exact exchange path
-in the **shell** policy. For example:
+Allow the shell origin and its WSS endpoint. Include the exact loopback
+path for direct Browser connections and the exact Hub exchange path for
+[optional Hub access](#sign-in-with-hub). For example, with both enabled:
 
 ```text
-connect-src 'self' wss://companion.invalid https://hub.sunderapp.io/api/v1/remote/connect
+connect-src 'self' wss://companion.invalid ws://127.0.0.1:5275/companion/v1/local https://hub.sunderapp.io/api/v1/remote/connect
 ```
 
 Replace the example WSS origin with your own. The built-in Hub accepts only
 its configured companion origin. A privately hosted relay can support guest
-pairing independently. Keep the exchange path out of the frame policy.
+pairing independently. Omit paths for features you do not offer. Keep all
+of these destinations out of the package frame policy.
 
 Serve `/presentation.html` directly, without redirects, on the shell origin.
 This is a trusted bootstrap for an **opaque** frame. Give this one resource
@@ -143,6 +147,39 @@ the Supervisor, and verify the new address. Use **Replace keys or change
 relay** and pair each device again. A changed setting alone cannot move
 existing registration credentials. To keep using the original pairings,
 restore the original setting before replacing keys.
+
+### Connect on this device
+
+1. In **Devices → Remote access** on Desktop, open access. Use the default
+   Host address `http://127.0.0.1:5275/`. A compatible Host can issue an
+   invitation for a browser on this computer even while waiting for the relay.
+2. Open the configured HTTPS Browser app on that computer. Choose **Find
+   local Host** and allow local network access if your browser asks. If you
+   already paired this Host or linked it through Hub, the Browser checks its
+   saved fingerprint and authenticates the pairing again.
+3. For a new pairing, choose **Pair a device** in Desktop and paste the
+   private link in the Browser. If you opened the link or scanned the QR
+   code instead, select **Connect on this device** before **Pair device**.
+   Approve the request in Desktop. A phone scanning a computer's QR code
+   should leave this option off: “this device” means the device running the
+   browser.
+4. Use **Connect** on the saved **This device** entry next time. To switch
+   that pairing back to the relay, choose **Use relay**. A successful
+   connection saves your choice for that pairing. If a direct connection
+   fails, check the Host address, remote access and browser permissions.
+   Sunder won't switch the connection to the relay automatically.
+
+The Browser checks one fixed loopback address. It does not scan the network.
+The Supervisor accepts `sunder-companion-local-v1` WebSocket upgrades only
+from the configured shell origin on the default listener. The direct path
+uses the same encrypted, authenticated companion protocol, per-device grants
+and revocation as a relay connection. It exposes no local bearer token, Host
+administration or Runtime lifecycle commands.
+
+An open Browser session can keep using a local guest pairing when the
+internet connection drops. Opening the Browser app or a new presentation
+still requires its HTTPS shell resources. Hub-linked access requires an
+active Hub lease. For offline startup, open Desktop locally.
 
 ### Saved Host availability
 
@@ -248,9 +285,10 @@ change the shared selection. Press Escape or use the close button to return.
 The device name beside the bell opens **Devices**. Desktop always offers
 **This device**. Returning to it or leaving it requires a confirmed Desktop
 restart. A switch to a saved pairing is valid once, for two minutes. If the
-pairing has changed or the switch expires, choose the Host again. Browser
-lists only paired Hosts. **Label as this device** adds a local label to an
-existing pairing and grants no access to local services.
+pairing has changed or the switch expires, choose the Host again. In Browser,
+choose **Sunder Desktop** to [find the local Host](#connect-on-this-device)
+or select its saved **This device** entry. A label from an older client
+cannot select a connection or grant access.
 
 ### Settings on this device
 

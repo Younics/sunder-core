@@ -38,6 +38,12 @@ review. [Manage Stacks](COMPANION-RELAY.md#manage-stacks) explains how
 paired devices use these archives.
 See [pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect).
 
+To use the Browser app on this computer, open **Remote access** in Desktop
+and choose **Find local Host** in the Browser. The default Host supports
+[direct Browser pairing](COMPANION-RELAY.md#connect-on-this-device) while
+the relay is unavailable. The Browser uses the permissions of its paired
+device. Closing access ends both direct and relayed sessions.
+
 To use [Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub),
 choose **Devices → This device → Sign in with Hub**. Remote Hosts and the
 connected profile also offer this action. Clerk handles sign-in and the

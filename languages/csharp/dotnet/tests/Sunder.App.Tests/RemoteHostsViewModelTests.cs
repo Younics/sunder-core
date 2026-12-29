@@ -496,7 +496,7 @@ public sealed partial class RemoteHostsViewModelTests
     private static async Task WaitForUiAsync()
         => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 
-    private sealed class Directory : ICompanionConnections
+    private sealed class Directory : ICompanionLoopback
     {
         public ICompanionAssetStore? Assets { get; init; }
         internal readonly RememberedHost First = new("Office", new(new(Guid.NewGuid(), new('a', 64), new('b', 32)), Guid.NewGuid()), new('c', 64));
@@ -506,6 +506,20 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Enrollments;
         internal (string Host, string Device) Names;
         internal bool DenyStorage;
+        internal readonly HashSet<RememberedHost> Local = [];
+        internal readonly List<RememberedHost> Connections = [];
+        internal Func<IReadOnlyList<RememberedHost>, CancellationToken, Task<RememberedHost?>> Find = (_, _) =>
+            throw new InvalidOperationException("Unexpected local discovery.");
+        public Task<RememberedHost?> FindLocalAsync(IReadOnlyList<RememberedHost> saved, CancellationToken token)
+            => Find(saved, token);
+        public bool IsLocal(RememberedHost host) => Local.Contains(host);
+        public Task SetLocalAsync(RememberedHost host, bool local)
+        {
+            if (DenyStorage) throw new IOException();
+            if (local) Local.Add(host);
+            else Local.Remove(host);
+            return Task.CompletedTask;
+        }
         internal Func<Task<RememberedHost[]>>? ReadProfiles;
         internal Func<RememberedHost, CancellationToken, Task<bool>> Probe = (_, _) => Task.FromResult(true);
 
@@ -527,7 +541,10 @@ public sealed partial class RemoteHostsViewModelTests
             return Admission.Task;
         }
         public Task<IRemoteSession> ConnectAsync(RememberedHost host, CancellationToken token)
-            => Task.FromResult<IRemoteSession>(Next!.Host == host ? Next : throw new InvalidDataException());
+        {
+            Connections.Add(host);
+            return Task.FromResult<IRemoteSession>(Next?.Host == host ? Next! : throw new InvalidDataException());
+        }
     }
 
     private sealed class Session(RememberedHost host) : IRemoteSession
