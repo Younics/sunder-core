@@ -40,13 +40,38 @@ function connect() {
     });
 }
 
+// Hundreds of files can arrive during a single connection. Share only the
+// database handle; every operation still looks up its exact enrollment.
+let assetConnection;
+function connectAssets() {
+    if (assetConnection) return assetConnection;
+    const pending = connect();
+    assetConnection = pending;
+    const release = () => {
+        if (assetConnection === pending) assetConnection = undefined;
+    };
+    pending.then(db => {
+        db.onclose = release;
+        db.onversionchange = () => { release(); db.close(); };
+    }, release);
+    return pending;
+}
+
+window.addEventListener("pagehide", () => {
+    const pending = assetConnection;
+    assetConnection = undefined;
+    pending?.then(db => db.close(), () => {});
+});
+
 // Keep related requests inside the same transaction, including count/add and
 // compare/delete. Resolve only on commit, never on an individual request.
-async function transaction(mode, stores, run) {
-    const db = await connect();
+async function transaction(mode, stores, run, { cache = false } = {}) {
+    const db = await (cache ? connectAssets() : connect());
     try {
         return await new Promise((resolve, reject) => {
-            const tx = db.transaction(stores, mode, { durability: "strict" });
+            // Only replaceable presentation files can be lost on power loss.
+            // Profile, key, route and forget operations keep strict commits.
+            const tx = db.transaction(stores, mode, { durability: cache ? "relaxed" : "strict" });
             let value;
             tx.oncomplete = () => resolve(value);
             tx.onabort = () => reject(invalid());
@@ -59,7 +84,7 @@ async function transaction(mode, stores, run) {
             try { run(tx.objectStore("hosts"), stores.includes("keys") && tx.objectStore("keys"), on, tx); }
             catch { tx.abort(); }
         });
-    } finally { db.close(); }
+    } finally { if (!cache) db.close(); }
 }
 
 function identity(metadata) {
@@ -216,7 +241,7 @@ export async function readAsset(metadata, digest, size) {
             check(current, row);
             on(tx.objectStore("assets").get([row.id, digest]), value => value);
         });
-    });
+    }, { cache: true });
     if (!(file instanceof Blob) || file.size !== size) return {};
     return { bytes: new Uint8Array(await file.arrayBuffer()) };
 }
@@ -230,12 +255,13 @@ export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {
             const assets = tx.objectStore("assets"), sizes = tx.objectStore("sizes");
             on(sizes.getAll(library(row.id), maxFiles + 1), entries => {
                 if (entries.length > maxFiles || file.size > maxBytes) throw invalid();
-                entries = entries.filter(e => e.digest !== digest).sort((a, b) => a.time - b.time);
+                entries = entries.filter(e => e.digest !== digest);
                 let total = file.size;
                 for (const entry of entries) {
                     if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > maxBytes) throw invalid();
                     total += entry.size;
                 }
+                if (entries.length >= maxFiles || total > maxBytes) entries.sort((a, b) => a.time - b.time);
                 while (entries.length >= maxFiles || total > maxBytes) {
                     const oldest = entries.shift();
                     total -= oldest.size;
@@ -246,7 +272,7 @@ export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {
                 sizes.put({ digest, size: file.size, time: Date.now() }, [row.id, digest]);
             });
         });
-    });
+    }, { cache: true });
 }
 
 export async function forget(metadata) {

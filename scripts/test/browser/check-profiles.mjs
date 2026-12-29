@@ -10,4 +10,4 @@ const files = new Map([
     ["/checks.js", readFileSync(new URL("profiles.js", import.meta.url))],
 ]);
 await runBrowserCheck(chrome, files);
-console.log("Browser profiles: committed readback, key isolation, tamper rejection, concurrent staging and forget passed.");
+console.log("Browser profiles: committed readback, key isolation, tamper rejection, concurrent staging, asset reuse and forget passed.");

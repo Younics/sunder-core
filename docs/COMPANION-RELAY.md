@@ -457,6 +457,11 @@ passes the same full digest check. If local storage is unavailable, views can
 still start from the Host. Forgetting a Host clears its cache. On Desktop, a
 locked file may remain after the enrollment and its key are removed.
 
+The Browser reuses an IndexedDB connection for presentation files. Each
+transaction checks the pairing again. After a power loss, recently cached
+files may need to download again. Pairing, credentials, route preferences
+and forgetting a Host use separate transactions with strict durability.
+
 The companion keeps up to 96 MiB of file data and 64 completed inventories
 in memory across pairings. For each package it asks the Host for the first
 page again. It can reuse the rest of an inventory only if the pairing, Runtime

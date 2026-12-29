@@ -77,8 +77,38 @@ try {
     await fails(() => profiles.stage(collision, seed(), 3));
     expect(await profiles.list(3) === JSON.stringify(records));
 
+    step = "asset connection and durability";
+    const asset = new Uint8Array([3, 4, 5]);
+    const digest = await profiles.hashAsset(asset);
+    const read = metadata => profiles.readAsset(metadata, digest, asset.length);
+    const save = metadata => profiles.saveAsset(metadata, digest, asset, 2, 6);
+    const transactions = [];
+    const start = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode, options) {
+        transactions.push({ db: this, stores, durability: options?.durability });
+        return start.call(this, stores, mode, options);
+    };
+    try {
+        await Promise.all([save(first), save(other)]);
+        expect((await read(first)).bytes.join() === asset.join());
+        expect(!(await profiles.readAsset(first, digest, asset.length + 1)).bytes);
+        expect(transactions.length === 4 && transactions.every(t => t.db === transactions[0].db));
+        expect(transactions.slice(0, 2).every(t => t.durability === "relaxed" && t.stores.includes("assets")));
+        await profiles.setLocal(first, true);
+        profiles.clear(await profiles.open(first));
+        expect(transactions.length === 6);
+        expect(transactions.slice(4).every(t => t.durability === "strict" && t.db !== transactions[0].db));
+
+        step = "asset handle retirement";
+        window.dispatchEvent(new Event("pagehide"));
+        expect((await read(first)).bytes.join() === asset.join());
+        expect(transactions.at(-1).db !== transactions[0].db);
+        step = "forget uses strict storage";
+        await profiles.forget(first);
+        expect(transactions.at(-1).durability === "strict" && transactions.at(-1).stores.includes("keys"));
+    } finally { IDBDatabase.prototype.transaction = start; }
+
     step = "compare and forget";
-    await profiles.forget(first);
     expect(await envelope(first) === undefined);
     await fails(() => profiles.open(first));
     const replacement = JSON.parse(first);
@@ -87,11 +117,34 @@ try {
     await profiles.stage(current, seed(), 2);
     await fails(() => profiles.forget(first));
     await fails(() => profiles.open(first));
+    await fails(() => read(first));
+    await fails(() => save(first));
+    expect(!(await read(current)).bytes);
+    expect((await read(other)).bytes.join() === asset.join());
+    step = "asset eviction stays within the pairing";
+    const large = new Uint8Array(5);
+    const largeDigest = await profiles.hashAsset(large);
+    await save(current);
+    await profiles.saveAsset(current, largeDigest, large, 2, 6);
+    expect(!(await read(current)).bytes);
+    expect((await profiles.readAsset(current, largeDigest, 5)).bytes.length === 5);
+    expect((await read(other)).bytes.join() === asset.join());
     profiles.clear(await profiles.open(current));
     profiles.clear(await profiles.open(other));
     await profiles.forget(current);
     await profiles.forget(other);
     expect(await profiles.list(2) === "[]");
+    step = "storage deletion and reopen";
+    await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase("sunder.companions.v1");
+        request.onsuccess = resolve;
+        request.onblocked = request.onerror = reject;
+    });
+    await profiles.stage(current, seed(), 2);
+    expect(!(await read(current)).bytes);
+    await save(current);
+    expect((await read(current)).bytes.join() === asset.join());
+    await profiles.forget(current);
     step = "pass";
 } finally {
     await fetch(location.pathname, { method: "POST", headers: { "X-Check": step } });
