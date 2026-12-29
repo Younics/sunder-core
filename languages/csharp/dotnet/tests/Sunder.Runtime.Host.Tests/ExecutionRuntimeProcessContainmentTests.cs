@@ -137,6 +137,78 @@ public sealed class ExecutionRuntimeProcessContainmentTests
         Assert.False(File.Exists(scope.GetPath("containment-child.pid")));
     }
 
+    [UnixTheory]
+    [Trait("Capability", "Process")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Worker_ExecDuringTerminationRequiresFreshWorkerIdentity(bool loseIdentity)
+    {
+        using var scope = TemporaryDirectoryScope.Create("sunder-worker-exec");
+        await File.WriteAllTextAsync(scope.GetPath("mode.txt"), "containment-hang");
+        var start = TestWorkerFixture.CreateProcessStartInfo(scope.RootPath);
+        start.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+        var processes = new ExecTransition(loseIdentity);
+        var signals = 0;
+        var controller = new SystemExecutionRuntimeProcessContainmentController(processes, (group, signal) =>
+        {
+            Assert.False(loseIdentity);
+            Assert.Equal(processes.Gate.ProcessId, group);
+            Assert.Equal(UnixProcessGroups.SignalKill, signal);
+            Assert.Equal(1, ++signals);
+            UnixProcessGroups.Signal(group, signal);
+        });
+        await using var pending = await controller.StartAsync(Guid.NewGuid().ToString("N"), Guid.NewGuid(), start,
+            scope.GetPath("payload.report"), CancellationToken.None);
+        var worker = await pending.AuthorizePayloadAsync();
+        try
+        {
+            var drain = pending.TerminateAndDrainAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (loseIdentity)
+            {
+                await Assert.ThrowsAsync<IOException>(() => drain);
+                Assert.Equal(0, signals);
+                Assert.False(worker.Process.HasExited);
+            }
+            else
+            {
+                await drain;
+                Assert.Equal(1, signals);
+                await worker.WaitForPayloadExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(UnixProcessGroups.IsAbsent(worker.Process.Id));
+            }
+        }
+        finally
+        {
+            if (!worker.Process.HasExited) worker.Process.Kill();
+            await worker.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private sealed class ExecTransition(bool loseIdentity) : IExecutionRuntimeProcessController
+    {
+        private readonly SystemExecutionRuntimeProcessController _system = new();
+        private bool _gateObserved;
+        internal ExecutionRuntimeProcessObservation Gate { get; private set; } = null!;
+
+        public ExecutionRuntimeProcessObservation Observe(Process process)
+            => Gate = _system.Observe(process);
+
+        public ExecutionRuntimeProcessProbe Probe(int pid, string birth, string path)
+        {
+            // Replay the real pre-exec image until the controller checks the
+            // group. At the final check exec has replaced it under the same PID.
+            Assert.Equal(Gate.ProcessId, pid);
+            Assert.Equal(Gate.BirthIdentity, birth);
+            if (!_gateObserved)
+            {
+                if (path != Gate.ExecutablePath) return ExecutionRuntimeProcessProbe.AttachmentMismatch;
+                _gateObserved = true;
+                return ExecutionRuntimeProcessProbe.Matching;
+            }
+            return loseIdentity ? ExecutionRuntimeProcessProbe.BirthMismatch : _system.Probe(pid, birth, path);
+        }
+    }
+
     [WindowsFact]
     [Trait("Capability", "Process")]
     public async Task SuspendedWorker_RejectsAnotherJobAndDiesWithItsOwnLastJobHandle()

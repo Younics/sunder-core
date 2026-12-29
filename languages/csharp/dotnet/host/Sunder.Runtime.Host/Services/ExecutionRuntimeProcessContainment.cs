@@ -265,9 +265,15 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         }
     }
 
-    public async Task<bool> TerminateAndDrainAsync(
+    public Task<bool> TerminateAndDrainAsync(
         ExecutionRuntimeProcessLeaseV1 lease,
         CancellationToken cancellationToken)
+        => TerminateAndDrainCoreAsync(lease, cancellationToken, unixExecPath: null);
+
+    private async Task<bool> TerminateAndDrainCoreAsync(
+        ExecutionRuntimeProcessLeaseV1 lease,
+        CancellationToken cancellationToken,
+        string? unixExecPath)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var probe = Probe(lease);
@@ -275,9 +281,15 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         {
             return true;
         }
-        if (probe != ExecutionRuntimeContainmentProbe.Active)
+        if (probe != ExecutionRuntimeContainmentProbe.Active
+            || !OperatingSystem.IsWindows() && !HasVerifiedUnixGroupAnchor(lease, lease.ContainmentProcessId!.Value))
         {
-            return await ConfirmEmptyAfterTerminalRaceAsync(lease).ConfigureAwait(false);
+            if (await ConfirmEmptyAfterTerminalRaceAsync(lease).ConfigureAwait(false)) return true;
+            // Cancellation can race the launcher's exec after the recipe was
+            // sent. No signal has been sent yet. Only the live launch knows
+            // the approved replacement image; recheck birth and group too.
+            return unixExecPath is not null && await TerminateAndDrainAsync(
+                lease with { ContainmentExecutablePath = unixExecPath }, cancellationToken).ConfigureAwait(false);
         }
 
         if (OperatingSystem.IsWindows())
@@ -461,10 +473,6 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         CancellationToken cancellationToken)
     {
         var processGroupId = lease.ContainmentProcessId!.Value;
-        if (!HasVerifiedUnixGroupAnchor(lease, processGroupId))
-        {
-            return false;
-        }
         try
         {
             _signalUnixGroup(processGroupId, UnixProcessGroups.SignalKill);

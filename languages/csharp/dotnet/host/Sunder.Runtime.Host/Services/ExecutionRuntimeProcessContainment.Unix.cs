@@ -127,8 +127,8 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
     {
         private readonly Lock _gate = new();
         private Task? _termination;
-        private readonly string _workerPath = recipe.Path;
         private UnixWorkerLauncher.Recipe? _pendingRecipe = recipe;
+        private string? _submittedPath;
         public bool PreservesProcessIdentity => true;
         public string Kind => UnixProcessGroupKind;
         public string Identity => initial.ProcessId.ToString(CultureInfo.InvariantCulture);
@@ -152,6 +152,8 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
             if (streams[UnixWorkerChannel.Lifetime].Socket.Poll(0, SelectMode.SelectRead))
                 throw new IOException("The Worker supervisor or launch gate exited before authorization.");
             await control.WriteAsync(BitConverter.GetBytes(bytes.Length), deadline.Token).ConfigureAwait(false);
+            // A cancelled write can still have delivered the complete recipe.
+            _submittedPath = launch.Path;
             await control.WriteAsync(bytes, deadline.Token).ConfigureAwait(false);
             var status = new byte[1];
             await control.ReadExactlyAsync(status, deadline.Token).ConfigureAwait(false);
@@ -159,7 +161,7 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
                 throw new IOException("The Worker launch gate could not execute the selected runtime.");
             process.Refresh();
             var worker = ExecutionRuntimeProcessObservation.Capture(process);
-            if (worker.BirthIdentity != initial.BirthIdentity || worker.ExecutablePath != _workerPath
+            if (worker.BirthIdentity != initial.BirthIdentity || worker.ExecutablePath != launch.Path
                 || UnixProcessGroups.GetProcessGroupId(process.Id) != initial.ProcessId)
                 throw new InvalidDataException("The Worker does not match its exact launch identity.");
             return this;
@@ -194,14 +196,16 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
         {
             Interlocked.Exchange(ref _pendingRecipe, null);
             streams[UnixWorkerChannel.Control].Dispose();
-            var owner = controller.ProbeWorker(initial, _workerPath);
+            var submitted = _submittedPath;
+            var owner = submitted is null ? initial : controller.ProbeWorker(initial, submitted);
             var lease = new ExecutionRuntimeProcessLeaseV1(ExecutionRuntimeProcessLeaseV1.CurrentSchemaVersion,
                 generation.ToString("N"), generation, "containment.worker", "containment", generation,
                 new string('a', 64), DateTimeOffset.UtcNow, ContainmentGeneration: generation, ContainmentKind: Kind,
                 ContainmentIdentity: Identity, ContainmentProcessId: owner.ProcessId,
                 ContainmentProcessBirthIdentity: owner.BirthIdentity, ContainmentProcessStartedAtUtc: owner.StartedAtUtc,
                 ContainmentExecutablePath: owner.ExecutablePath);
-            if (!await controller.TerminateAndDrainAsync(lease, CancellationToken.None).ConfigureAwait(false))
+            var execPath = owner.ExecutablePath == submitted ? null : submitted;
+            if (!await controller.TerminateAndDrainCoreAsync(lease, CancellationToken.None, execPath).ConfigureAwait(false))
                 throw new IOException("The Worker process group could not be drained.");
         }
 
