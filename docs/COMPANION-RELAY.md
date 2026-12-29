@@ -417,6 +417,9 @@ can reject the first request, in which case the companion retries the same
 offset without compression for the rest of the connection. The companion
 checks that the stream consumes the entire reply and produces exactly the
 requested number of bytes. It verifies the complete file digest before reuse.
+Small files can share the eight outstanding range requests. When one of
+these transfers fails, the companion cancels and drains the remaining
+requests. It checks each completed file again before reusing it on retry.
 
 The companion rechecks access before showing a prepared view. A change of
 package generation, loss of access or a disconnect retires running documents.

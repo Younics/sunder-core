@@ -99,6 +99,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         internal Source Origin = source;
         internal int Offset = offset;
         internal long LastUse;
+        internal bool NeedsSave;
     }
 
     private readonly SemaphoreSlim _gate = new(1);
@@ -255,20 +256,22 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         if (await VerifiedAsync(file, item, token)) item.Offset = file.Size;
     }
 
-    private async Task<byte[]?> ReadFileAsync(IRemoteSession session, RuntimeBrowserPage first, Source source,
-        RuntimeBrowserFile file, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+    private async Task<Download?> ReadFileAsync(IRemoteSession session, RuntimeBrowserPage first, Source source,
+        RuntimeBrowserFile file, Download item, Action<int> report, Func<bool> shouldYield, CancellationToken token)
     {
-        var item = await GetAsync(session.Host, source, file, token);
-        item.LastUse = ++_use;
+        token.ThrowIfCancellationRequested();
         var resumed = item.Offset > 0 && item.Offset < file.Size;
         if (item.Offset == file.Size)
         {
-            if (await VerifiedAsync(file, item, token)) return item.Data;
+            if (await VerifiedAsync(file, item, token)) return item;
             if (file.Size == 0) throw Invalid();
             // A damaged complete entry gets one clean transfer.
             item.Offset = 0;
             item.Origin = source;
         }
+        // A sibling may fail after this file completes. Remember to persist
+        // it once a subsequent attempt verifies and accepts the same bytes.
+        item.NeedsSave = true;
         if (!resumed) await TryReuseModuleAsync(session, first, file, item, report, shouldYield, token);
         while (item.Offset < file.Size)
         {
@@ -280,13 +283,67 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             if (!resumed) throw Invalid();
             resumed = false;
         }
-        if (store is not null)
+        return item;
+    }
+
+    // Share the existing range budget across adjacent small files. Reserve for
+    // the entire file, even if it might be on disk: a damaged entry can require
+    // a full read. The first compression probe and large modules run alone.
+    private int WindowSize(IRemoteSession session, RuntimeBrowserFile[] files, int start)
+    {
+        if (!session.CanPrepare || session.ZlibRanges is null || session.DownloadWindow <= 1
+            || _cache.ContainsKey(files[start].Sha256)) return 1;
+        var remaining = Math.Min(session.DownloadWindow, CompanionMessage.MaxChunks);
+        var block = session.ZlibRanges == true ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
+        var hashes = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = start; i < files.Length; i++)
         {
-            try { await store.SaveAsync(session.Host, file.Sha256, item.Data, token); }
-            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
-            token.ThrowIfCancellationRequested();
+            var file = files[i];
+            remaining -= Math.Max(1, (file.Size + block - 1) / block);
+            if (remaining < 0 || _cache.ContainsKey(file.Sha256) || !hashes.Add(file.Sha256)) break;
         }
-        return item.Data;
+        return Math.Max(1, hashes.Count);
+    }
+
+    private async Task<Download?[]> ReadWindowAsync(IRemoteSession session, Inventory inventory, Source source,
+        int start, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+    {
+        var files = inventory.Files;
+        var count = WindowSize(session, files, start);
+        var first = await GetAsync(session.Host, source, files[start], token);
+        first.LastUse = ++_use;
+        if (count == 1)
+            return [await ReadFileAsync(session, inventory.First, source, files[start], first, report, shouldYield, token)];
+
+        // Only range reads and verification overlap. Allocate and publish in
+        // order, and drain every outstanding read before yielding the gate.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var reads = new List<Task<Download?>>(count);
+        try
+        {
+            reads.Add(FetchAsync(files[start], first));
+            for (var i = 1; i < count && !shouldYield(); i++)
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                var file = files[start + i];
+                var item = await GetAsync(session.Host, source, file, stop.Token);
+                item.LastUse = ++_use;
+                reads.Add(FetchAsync(file, item));
+            }
+        }
+        catch
+        {
+            stop.Cancel();
+            await Task.WhenAll(reads);
+            throw;
+        }
+        return await Task.WhenAll(reads);
+
+        async Task<Download?> FetchAsync(RuntimeBrowserFile file, Download item)
+        {
+            try { return await ReadFileAsync(session, inventory.First, source, file, item, static _ => { }, shouldYield, stop.Token); }
+            catch { stop.Cancel(); throw; }
+        }
     }
 
     internal async Task<IReadOnlyDictionary<string, byte[]>> DownloadAsync(IRemoteSession session, Inventory inventory,
@@ -329,12 +386,23 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
                 while (result.Count < inventory.Files.Length && !ShouldYield())
                 {
                     token.ThrowIfCancellationRequested();
-                    var file = inventory.Files[result.Count];
-                    var bytes = await ReadFileAsync(session, inventory.First, source, file, Report, ShouldYield, token);
-                    if (bytes is null) break;
-                    result.Add(file.Name, bytes);
-                    received += file.Size;
-                    Report(0);
+                    var reads = await ReadWindowAsync(session, inventory, source, result.Count, Report, ShouldYield, token);
+                    foreach (var item in reads)
+                    {
+                        if (item is null) break;
+                        token.ThrowIfCancellationRequested();
+                        var file = inventory.Files[result.Count];
+                        if (item.NeedsSave && store is not null)
+                        {
+                            try { await store.SaveAsync(session.Host, file.Sha256, item.Data, token); }
+                            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
+                            token.ThrowIfCancellationRequested();
+                            item.NeedsSave = false;
+                        }
+                        result.Add(file.Name, item.Data);
+                        received += file.Size;
+                        Report(0);
+                    }
                 }
             }
             finally { _gate.Release(); }

@@ -196,6 +196,121 @@ public sealed partial class RemoteHostsViewModelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task SmallFilesShareOneRangeWindowAndDuplicateDigestsUseTheVerifiedCopy(bool compress)
+    {
+        var block = compress ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
+        var data = new Dictionary<string, byte[]>();
+        RuntimeBrowserFile File(string name, int size)
+        {
+            var bytes = new byte[size];
+            var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            data.Add(hash, bytes);
+            return new(name, size, hash);
+        }
+        var first = File("a.wasm", block + 1234);
+        var second = File("b.wasm", 2048);
+        var third = File("c.wasm", 4096);
+        RuntimeBrowserFile[] files = [first, second, third, second with { Name = "d.wasm" }, File("index.html", 8192)];
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new List<(string, int)>();
+        var session = new Session(new Directory().First)
+        {
+            DownloadWindow = 4,
+            ZlibRanges = compress,
+            Metadata = _ => new(key, new('b', 64), 0, 1, files.Length, [Home], files),
+            ReadRange = async (request, token) =>
+            {
+                var bytes = data[request.FileSha256];
+                requested.Add((request.FileSha256, request.Offset));
+                Assert.Equal(compress, request.AcceptZlib);
+                if (request.FileSha256 == first.Sha256 && request.Offset == 0)
+                    await pending.Task.WaitAsync(token);
+                return compress ? Compressed(request, bytes)
+                    : new(request, bytes.Length, bytes.AsMemory(request.Offset, Math.Min(block, bytes.Length - request.Offset)));
+            },
+        };
+        var inventory = await CompanionPresentation.InspectAsync(session, key, default);
+        var assets = new Assets();
+        var progress = new List<int>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var download = new CompanionPresentation(assets).DownloadAsync(session, inventory, progress.Add, stop.Token);
+        try
+        {
+            Assert.Equal([(first.Sha256, 0), (first.Sha256, block), (second.Sha256, 0), (third.Sha256, 0)], requested);
+        }
+        finally { pending.SetResult(); }
+        var result = await download;
+        Assert.Equal(5, requested.Count);
+        Assert.Equal((files[^1].Sha256, 0), requested[^1]);
+        Assert.Equal(4, assets.Files.Count);
+        Assert.Equal(100, progress[^1]);
+        Assert.Equal(progress.Distinct().Order(), progress);
+        foreach (var file in files) Assert.Equal(data[file.Sha256], result[file.Name]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedFileDrainsOtherRangesAndRetainsVerifiedSiblingsForTheNextDownload(bool compress)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var first = new byte[2048];
+        var next = new byte[4096];
+        var a = new RuntimeBrowserFile("a.wasm", first.Length, Convert.ToHexStringLower(SHA256.HashData(first)));
+        var b = new RuntimeBrowserFile("b.wasm", next.Length, Convert.ToHexStringLower(SHA256.HashData(next)));
+        var wrong = next.ToArray();
+        wrong[0] = 1;
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drained = 0;
+        var session = new Session(new Directory().First)
+        {
+            DownloadWindow = 4,
+            ZlibRanges = compress,
+            Metadata = _ => new(key, new('b', 64), 0, 1, 3, [Home], [a, b, Entry]),
+            ReadRange = async (request, token) =>
+            {
+                if (request.FileSha256 == a.Sha256)
+                    return compress ? Compressed(request, first) : new(request, first.Length, first);
+                if (request.FileSha256 == b.Sha256)
+                {
+                    await fail.Task.WaitAsync(token);
+                    return compress ? Compressed(request, wrong) : new(request, wrong.Length, wrong);
+                }
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { Interlocked.Increment(ref drained); }
+                throw new InvalidOperationException();
+            },
+        };
+        var inventory = await CompanionPresentation.InspectAsync(session, key, timeout.Token);
+        var assets = new Assets();
+        var cache = new CompanionPresentation(assets);
+        var attempt = cache.DownloadAsync(session, inventory, _ => { }, timeout.Token);
+        fail.SetResult();
+        await Assert.ThrowsAsync<InvalidDataException>(() => attempt);
+        Assert.Equal(compress ? 1 : 2, drained);
+        Assert.Empty(assets.Files);
+
+        session.ReadRange = null;
+        session.Range = request =>
+        {
+            Assert.NotEqual(a.Sha256, request.FileSha256);
+            if (request.FileSha256 == b.Sha256)
+                return compress ? Compressed(request, next) : new(request, next.Length, next);
+            return compress ? Compressed(request, Index) : Range(request);
+        };
+        var result = await cache.DownloadAsync(session, inventory, _ => { }, timeout.Token);
+        Assert.Equal(first, result[a.Name]);
+        Assert.Equal(next, result[b.Name]);
+        Assert.Equal(Index, result[Entry.Name]);
+        Assert.Equal(3, assets.Files.Count);
+        Assert.Equal(next, assets.Files[(session.Host, b.Sha256)]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task SelectingAQueuedTransferDrainsOnlyTheCurrentWindowBeforeGivingItPriority(bool compress)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
