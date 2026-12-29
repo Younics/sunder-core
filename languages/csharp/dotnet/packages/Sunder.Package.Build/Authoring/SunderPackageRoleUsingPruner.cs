@@ -13,35 +13,9 @@ internal static class SunderPackageRoleUsingPruner
 
     internal static Result Prune(CSharpCompilation compilation, IReadOnlySet<string> authoredPaths)
     {
-        var namespaces = new HashSet<string>(StringComparer.Ordinal);
-        var types = new HashSet<string>(StringComparer.Ordinal);
-        var assemblies = new HashSet<string>(StringComparer.Ordinal);
-        var roleAssembly = compilation.Assembly;
-        foreach (var tree in compilation.SyntaxTrees)
-        {
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var node in tree.GetRoot().DescendantNodes(descendIntoChildren: node => node is not UsingDirectiveSyntax))
-            {
-                if (node is UsingDirectiveSyntax) continue;
-                if (node is TypeSyntax or ExpressionSyntax)
-                {
-                    var info = model.GetTypeInfo(node);
-                    Type(info.Type);
-                    Type(info.ConvertedType);
-                    Assembly(info.Type);
-                    Assembly(info.ConvertedType);
-                }
-                if (node is ExpressionSyntax or AttributeSyntax)
-                {
-                    var symbol = model.GetSymbolInfo(node).Symbol;
-                    Type(symbol as ITypeSymbol);
-                    Type(symbol?.ContainingType);
-                    Assembly(symbol?.ContainingType);
-                    if (symbol is IMethodSymbol method) foreach (var argument in method.TypeArguments) Assembly(argument);
-                    if (symbol?.ContainingNamespace is { IsGlobalNamespace: false } ns) namespaces.Add(ns.ToDisplayString());
-                }
-            }
-        }
+        var usage = CollectUsage(compilation);
+        var namespaces = usage.Namespaces.Select(ns => ns.ToDisplayString()).ToHashSet(StringComparer.Ordinal);
+        var types = usage.Definitions.Select(TypeKey).ToHashSet(StringComparer.Ordinal);
 
         var changes = new Dictionary<string, string>(StringComparer.Ordinal);
         var replacements = new List<(SyntaxTree Original, SyntaxTree Updated)>();
@@ -73,28 +47,78 @@ internal static class SunderPackageRoleUsingPruner
         // All lookups above use the original semantic frame. The final role still
         // undergoes full emission/reference-closure validation after these edits.
         foreach (var (original, updated) in replacements) compilation = compilation.ReplaceSyntaxTree(original, updated);
-        return new(compilation, changes, assemblies);
+        return new(compilation, changes, usage.Assemblies);
 
         bool NamespaceUsed(string name) => namespaces.Any(used => used == name || used.StartsWith(name + ".", StringComparison.Ordinal));
+    }
 
-        void Type(ITypeSymbol? type)
+    private sealed class Usage
+    {
+        internal readonly HashSet<INamespaceSymbol> Namespaces = new(ReferenceEqualityComparer.Instance);
+        internal readonly HashSet<INamedTypeSymbol> Definitions = new(ReferenceEqualityComparer.Instance);
+        internal readonly HashSet<string> Assemblies = new(StringComparer.Ordinal);
+    }
+
+    private static Usage CollectUsage(CSharpCompilation compilation)
+    {
+        var trees = compilation.SyntaxTrees;
+        if (trees.Length == 1) return Collect(compilation, trees[0]);
+
+        // Start large generated files early. Each tree owns its semantic model
+        // and results. Merge in source order to preserve dependency diagnostics.
+        var results = new Usage[trees.Length];
+        var order = Enumerable.Range(0, trees.Length).OrderByDescending(index => trees[index].Length);
+        Parallel.ForEach(order, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) },
+            index => results[index] = Collect(compilation, trees[index]));
+
+        var combined = new Usage();
+        foreach (var result in results)
         {
-            if (type is IArrayTypeSymbol array) { Type(array.ElementType); return; }
-            if (type is not INamedTypeSymbol named) return;
-            types.Add(TypeKey(named));
-            if (!named.ContainingNamespace.IsGlobalNamespace) namespaces.Add(named.ContainingNamespace.ToDisplayString());
-            foreach (var argument in named.TypeArguments) if (!SymbolEqualityComparer.Default.Equals(argument, type)) Type(argument);
+            combined.Namespaces.UnionWith(result.Namespaces);
+            combined.Definitions.UnionWith(result.Definitions);
+            combined.Assemblies.UnionWith(result.Assemblies);
         }
+        return combined;
+    }
 
-        // Dependency planning needs the same body-only semantic frame. Collect
-        // its assembly closure here instead of rebinding every body after import
-        // pruning. Method type arguments must not change import-pruning policy.
-        void Assembly(ITypeSymbol? type)
+    private static Usage Collect(CSharpCompilation compilation, SyntaxTree tree)
+    {
+        var usage = new Usage();
+        var roleAssembly = compilation.Assembly;
+        var model = compilation.GetSemanticModel(tree);
+        foreach (var node in tree.GetRoot().DescendantNodes(descendIntoChildren: node => node is not UsingDirectiveSyntax))
         {
-            if (type is IArrayTypeSymbol array) { Assembly(array.ElementType); return; }
+            if (node is UsingDirectiveSyntax) continue;
+            if (node is TypeSyntax or ExpressionSyntax)
+            {
+                var info = model.GetTypeInfo(node);
+                Record(info.Type);
+                if (!ReferenceEquals(info.Type, info.ConvertedType)) Record(info.ConvertedType);
+            }
+            if (node is ExpressionSyntax or AttributeSyntax)
+            {
+                var symbol = model.GetSymbolInfo(node).Symbol;
+                Record(symbol as ITypeSymbol, assemblies: false);
+                Record(symbol?.ContainingType);
+                if (symbol is IMethodSymbol method)
+                    foreach (var argument in method.TypeArguments) Record(argument, imports: false);
+                if (symbol?.ContainingNamespace is { IsGlobalNamespace: false } ns) usage.Namespaces.Add(ns);
+            }
+        }
+        return usage;
+
+        // The import key uses the original definition. Each construction still
+        // contributes its own arguments, including assembly-only method uses.
+        void Record(ITypeSymbol? type, bool imports = true, bool assemblies = true)
+        {
+            if (type is IArrayTypeSymbol array) { Record(array.ElementType, imports, assemblies); return; }
             if (type is not INamedTypeSymbol named) return;
-            if (!SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, roleAssembly)) assemblies.Add(named.ContainingAssembly.Identity.Name);
-            foreach (var argument in named.TypeArguments) if (!SymbolEqualityComparer.Default.Equals(argument, type)) Assembly(argument);
+            if (imports && usage.Definitions.Add(named.OriginalDefinition) && !named.ContainingNamespace.IsGlobalNamespace)
+                usage.Namespaces.Add(named.ContainingNamespace);
+            if (assemblies && !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, roleAssembly))
+                usage.Assemblies.Add(named.ContainingAssembly.Identity.Name);
+            foreach (var argument in named.TypeArguments)
+                if (!SymbolEqualityComparer.Default.Equals(argument, type)) Record(argument, imports, assemblies);
         }
     }
 
