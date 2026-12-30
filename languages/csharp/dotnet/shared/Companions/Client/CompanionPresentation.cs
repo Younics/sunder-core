@@ -162,7 +162,11 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
 
     private void Remove((RememberedHost Host, string Digest) key)
     {
-        if (_cache.Remove(key, out var entry)) _bytes -= entry.Data.Length;
+        if (!_cache.Remove(key, out var entry)) return;
+        _bytes -= entry.Data.Length;
+#if BROWSER
+        Browser.BrowserCompanionSurface.ReleaseAsset(entry.Data);
+#endif
     }
 
     // The menu and a projection can name the same artwork. As with a disk
@@ -296,7 +300,10 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     {
         var digest = await Browser.BrowserProfiles.HashAssetAsync(bytes);
         token.ThrowIfCancellationRequested();
-        return file.Sha256 == digest;
+        if (file.Sha256 == digest) return true;
+        // A damaged complete entry may be repaired in the same array.
+        Browser.BrowserCompanionSurface.ReleaseAsset(bytes);
+        return false;
     }
 #endif
 
@@ -409,6 +416,34 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         }
     }
 
+    private async Task SaveWindowAsync(IRemoteSession session, Inventory inventory, int start, Download?[] reads,
+        CancellationToken token)
+    {
+        if (store is null) return;
+        foreach (var item in reads)
+        {
+            if (item is null) break;
+            var file = inventory.Files[start++];
+            if (!item.NeedsSave || item.FailedSave is { } failed && failed.TryGetTarget(out var prior)
+                && ReferenceEquals(prior, session)) continue;
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                await store.SaveAsync(session.Host, file.Sha256, item.Data, token);
+                item.NeedsSave = false;
+                item.FailedSave = null;
+            }
+            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+            {
+                // Retry on reconnect without keeping a connection alive
+                // or hitting unavailable storage once per prepared view.
+                token.ThrowIfCancellationRequested();
+                item.FailedSave = new(session);
+            }
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
     internal async Task<IReadOnlyDictionary<string, byte[]>> DownloadAsync(IRemoteSession session, Inventory inventory,
         Action<int> progress, CancellationToken token, Func<bool>? selected = null)
     {
@@ -430,6 +465,9 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             if (selected()) return false;
             lock (_waiting) return _waiting.Any(visible => visible());
         }
+        Task<Download?[]> ReadNextAsync()
+            => ReadWindowAsync(session, inventory, source, result.Count, Report, ShouldYield, token);
+
         while (result.Count < inventory.Files.Length)
         {
             lock (_waiting) _waiting.Add(selected);
@@ -439,37 +477,34 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             {
                 if (ShouldYield()) continue;
                 await RevalidateAsync(session, inventory, token);
+                Task<Download?[]>? next = null;
                 while (result.Count < inventory.Files.Length && !ShouldYield())
                 {
                     token.ThrowIfCancellationRequested();
-                    var reads = await ReadWindowAsync(session, inventory, source, result.Count, Report, ShouldYield, token);
+                    var start = result.Count;
+                    var reads = await (next ?? ReadNextAsync());
+                    next = null;
                     foreach (var item in reads)
                     {
                         if (item is null) break;
                         token.ThrowIfCancellationRequested();
                         var file = inventory.Files[result.Count];
-                        if (item.NeedsSave && store is not null &&
-                            !(item.FailedSave is { } failed && failed.TryGetTarget(out var prior) && ReferenceEquals(prior, session)))
-                        {
-                            try
-                            {
-                                await store.SaveAsync(session.Host, file.Sha256, item.Data, token);
-                                item.NeedsSave = false;
-                                item.FailedSave = null;
-                            }
-                            catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
-                            {
-                                // Retry on reconnect without keeping a connection alive
-                                // or hitting unavailable storage once per prepared view.
-                                token.ThrowIfCancellationRequested();
-                                item.FailedSave = new(session);
-                            }
-                            token.ThrowIfCancellationRequested();
-                        }
                         result.Add(file.Name, item.Data);
                         received += file.Size;
                         Report(0);
                     }
+                    if (store is null || !reads.Any(item => item?.NeedsSave == true)) continue;
+
+                    // Queue the next cache lookup ahead of the write transaction
+                    // so a miss can transfer while the verified files commit.
+                    // Avoid reusing a digest mid-save. Drain both operations
+                    // before yielding, retrying or releasing the gate.
+                    if (result.Count < inventory.Files.Length && !ShouldYield()
+                        && !_cache.ContainsKey((session.Host, inventory.Files[result.Count].Sha256)))
+                        next = ReadNextAsync();
+                    var commit = SaveWindowAsync(session, inventory, start, reads, token);
+                    if (next is null) await commit;
+                    else await Task.WhenAll(next, commit);
                 }
             }
             finally { _gate.Release(); }

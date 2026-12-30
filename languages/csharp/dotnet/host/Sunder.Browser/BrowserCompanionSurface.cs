@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.JavaScript;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,6 +9,19 @@ namespace Sunder.Browser;
 
 internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface, ICompanionWorkspaceSurface
 {
+    // The verified asset cache already scopes byte arrays to an enrollment.
+    // Reuse a Blob only for the very same array and framework path, without
+    // extending the lifetime of those bytes or trusting an earlier hash.
+    private sealed record Attachment(string Name, JSObject Blob);
+    private static readonly ConditionalWeakTable<byte[], Attachment> Blobs = new();
+
+    internal static void ReleaseAsset(byte[] bytes)
+    {
+        // Queued rows and delivered frames have their own Blob references.
+        // Eviction can release the managed handle immediately.
+        if (Blobs.Remove(bytes, out var saved)) saved.Blob.Dispose();
+    }
+
     private readonly JSObject _surface = Create();
     private Rect? _bounds;
     private bool _disposed;
@@ -42,7 +56,15 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
         foreach (var (name, bytes) in files)
         {
             token.ThrowIfCancellationRequested();
-            Add(_surface, name, bytes);
+            if (Blobs.TryGetValue(bytes, out var saved) && name == saved.Name)
+            {
+                AddBlob(_surface, name, saved.Blob);
+            }
+            else if (Add(_surface, name, bytes) is { } blob)
+            {
+                // Different paths can name the same bytes. Only retain one.
+                if (!Blobs.TryAdd(bytes, new(name, blob))) blob.Dispose();
+            }
         }
         await Show(_surface, view.ViewId, _light ? "light" : "dark").WaitAsync(token);
     }
@@ -95,7 +117,9 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     [JSImport("create", "surface")]
     private static partial JSObject Create();
     [JSImport("add", "surface")]
-    private static partial void Add(JSObject surface, string name, byte[] bytes);
+    private static partial JSObject? Add(JSObject surface, string name, byte[] bytes);
+    [JSImport("add", "surface")]
+    private static partial void AddBlob(JSObject surface, string name, JSObject blob);
     [JSImport("place", "surface")]
     private static partial void Place(JSObject surface, double x, double y, double width, double height);
     [JSImport("drawer", "surface")]

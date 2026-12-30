@@ -40,9 +40,6 @@ internal sealed partial class RemoteHostsViewModel
     public bool ActivityOpen => Popup == "activity";
     public bool PopupOpen => Popup.Length != 0;
     public string DeviceNameLabel => Selected?.Name ?? "Devices";
-    public MenuRow? Suggested => Compact ? MenuViews.FirstOrDefault() : Middle.Items.FirstOrDefault();
-    public string SuggestedLabel => $"Open {Suggested?.Name}";
-    public bool HasSuggestion => Suggested is not null;
     public bool ShowWelcome => CompactShell && (!Connected || ShowHome && OnPackages && !ShowingPackages);
     public string DeviceActionLabel => Connected ? "Pair a device" : "Choose a device";
     [ObservableProperty] private DevicePickerViewModel? _picker;
@@ -136,9 +133,6 @@ internal sealed partial class RemoteHostsViewModel
     }
 
     [RelayCommand]
-    private Task OpenSuggestedAsync() => Suggested is { } item ? SelectViewAsync(item) : Task.CompletedTask;
-
-    [RelayCommand]
     internal async Task BrowseAsync(string destination)
     {
         if (destination is not ("packages" or "stacks") || !Connected || Busy) return;
@@ -206,8 +200,6 @@ internal sealed partial class RemoteHostsViewModel
             if (!pane.Items.SequenceEqual(rows)) pane.Items = rows;
         }
         if (changed) SaveLayout(_preferences with { Positions = next.Take(CompanionLayout.MaxPins).ToArray() });
-        OnPropertyChanged(nameof(SuggestedLabel));
-        OnPropertyChanged(nameof(HasSuggestion));
     }
 
     [RelayCommand]

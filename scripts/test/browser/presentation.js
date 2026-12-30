@@ -5,6 +5,57 @@ const profile = JSON.stringify({
     maximumContentReferenceBytes: 0,
 });
 let step = "start";
+
+// Exercise the shell's real transfer list. Sending rows without it would
+// silently clone the small files and miss a non-transferable Blob entry.
+async function exerciseTransfer(rows) {
+    step = "shell asset transfer";
+    const shell = await import("/surface.js");
+    const root = document.createElement("main");
+    root.id = "sunder";
+    document.body.append(root);
+    const surface = shell.create();
+    try {
+        shell.place(surface, 0, 0, 360, 624);
+        // Discard the first surface before it posts. A verified framework
+        // Blob can still be sent on a fresh port; buffers transfer only once.
+        const discarded = shell.create();
+        const blobs = new Map();
+        try {
+            for (const [path, bytes] of rows) {
+                const file = shell.add(discarded, path, bytes);
+                const binary = bytes.length >= 65536 && /^_framework\/.*\.(wasm|dat)$/.test(path);
+                if (binary) {
+                    if (!(file instanceof Blob) || file.size !== bytes.length) throw new Error();
+                    blobs.set(path, file);
+                } else if (file !== null) throw new Error();
+            }
+        } finally {
+            await shell.close(discarded);
+        }
+        if (discarded.rows.length || !blobs.size) throw new Error();
+        for (const [path, bytes] of rows) {
+            const file = blobs.get(path) ?? bytes;
+            if (shell.add(surface, path, file) !== null || surface.rows.at(-1)[1] !== file) throw new Error();
+        }
+        const small = rows.find(([name]) => name === "_framework/dotnet.js")[1];
+        if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
+        await Promise.all([
+            shell.show(surface, "example.presentation.home", "dark"),
+            shell.wait(surface).then(message => {
+                const [, call, body] = /^(\d+):submit:(.+)$/.exec(message);
+                if (JSON.parse(body).operation !== "rpc.profile") throw new Error();
+                shell.reply(surface, Number(call), "value", profile);
+            }),
+        ]);
+        if (small.byteLength || surface.rows.length || surface.frame.contentDocument !== null) throw new Error();
+        shell.reveal(surface);
+    } finally {
+        await shell.close(surface);
+        root.remove();
+    }
+}
+
 async function exercise(view, theme, width, expected, rows) {
     step = `${view} ${expected}`;
     const frame = document.createElement("iframe");
@@ -105,6 +156,7 @@ try {
     await exercise("home", "dark", 360, "bootstrap rejection", incomplete);
     const missing = rows.filter(([path]) => path !== "_content/Avalonia.Browser/storage.js");
     await exercise("picker", "dark", 360, "unavailable", missing);
+    await exerciseTransfer(rows);
     step = "pass";
 } finally {
     await fetch(location.pathname, { method: "POST", headers: { "X-Check": step } });

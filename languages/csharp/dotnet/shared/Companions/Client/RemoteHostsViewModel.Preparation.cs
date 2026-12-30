@@ -21,6 +21,7 @@ internal sealed partial class RemoteHostsViewModel
         internal BrowserViewLink[] Links = [];
         internal CompanionViewChannel? Navigation;
         internal bool FollowingLink;
+        internal readonly TaskCompletionSource Downloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task<CompanionPresentation.Inventory?> Startup = null!;
         internal TaskCompletionSource? Selected;
         internal long LastUse;
@@ -66,13 +67,8 @@ internal sealed partial class RemoteHostsViewModel
         // The restored panes already started outside the background queue.
         // Give them the UI thread through first reveal, while fetching one
         // projection ahead. Selection can still promote it immediately.
-        var restored = Task.WhenAll(_panes.Values.Select(pane => pane.Placement)
-            .Append(_opening?.Placement ?? Task.CompletedTask));
-        if (!restored.IsCompleted)
-        {
-            // A stalled pane must not prevent preparation of the rest of the menu.
-            restored = Task.WhenAny(restored, Task.Delay(TimeSpan.FromSeconds(5), attempt.Stop.Token));
-        }
+        var foreground = Prioritize(Task.WhenAll(_panes.Values.Select(pane => pane.Placement)
+            .Append(_opening?.Placement ?? Task.CompletedTask)), attempt.Stop.Token);
         const int parallelStarts = 2;
         var starting = new List<Task>(parallelStarts);
         var ordered = rows.Where(row => row.CanOpen)
@@ -81,6 +77,9 @@ internal sealed partial class RemoteHostsViewModel
         var preparing = new List<Task>(MaxDocuments);
         var requested = new HashSet<RuntimeBrowserPresentationKey>();
         var finished = 0;
+        // A stalled view must not prevent preparation of the rest of the menu.
+        static Task Prioritize(Task opening, CancellationToken token) => opening.IsCompleted
+            ? Task.CompletedTask : Task.WhenAny(opening, Task.Delay(TimeSpan.FromSeconds(5), token));
         bool Current() => _selection == attempt && _menu == rows && !session.ConnectionClosed.IsCancellationRequested;
         void Report()
         {
@@ -111,10 +110,19 @@ internal sealed partial class RemoteHostsViewModel
                     continue;
                 }
                 starting.RemoveAll(task => task.IsCompleted);
-                Task? available = !restored.IsCompleted ? restored
+                Task? available = !foreground.IsCompleted ? foreground
                     : starting.Count < parallelStarts ? null : Task.WhenAny(starting);
                 document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
+                // Discovery loads the entire payload into the Host's two-entry
+                // cache. Finish reading it before discovering the next one.
+                // Frame startup still overlaps the next background transfer.
+                await document.Downloaded.Task;
                 if (available is not null) await available;
+                // If the user selected this download, let it start alone while
+                // we fetch the next view. With another startup in flight we
+                // must wait for a slot even if priority expires or is cancelled.
+                if (starting.Count == 0 && document.Owner is { } owner && IsLive(owner))
+                    foreground = Prioritize(document.Startup, owner.Stop.Token);
                 starting.Add(document.Startup);
             }
             requested.Add(document.Key);
@@ -179,6 +187,7 @@ internal sealed partial class RemoteHostsViewModel
             if (!inventory.Views.Contains(document.View)) throw new InvalidDataException();
             var files = await _downloads.DownloadAsync(session, inventory,
                 percent => Status($"Loading view… {percent}%"), token, () => document.Owner is not null || document.FollowingLink);
+            document.Downloaded.TrySetResult();
             token.ThrowIfCancellationRequested();
             if (files.TryGetValue(BrowserViewLink.FileName, out var links))
                 document.Links = BrowserViewLink.Read(document.Key.PackageId,
@@ -207,6 +216,7 @@ internal sealed partial class RemoteHostsViewModel
             await RetireDocumentAsync(document);
             return null;
         }
+        finally { document.Downloaded.TrySetResult(); }
     }
 
     private async Task<CompanionPresentation.Inventory> AcquireAsync(Opening opening, IRemoteSession session,

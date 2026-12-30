@@ -16,6 +16,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Reads;
         internal int Saves;
         internal bool Offline;
+        internal Task Commit = Task.CompletedTask;
 
         public Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token)
         {
@@ -24,12 +25,12 @@ public sealed partial class RemoteHostsViewModelTests
             return Task.FromResult(Files.GetValueOrDefault((host, digest))?.ToArray());
         }
 
-        public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
+        public async Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
         {
             ++Saves;
             if (Offline) throw new IOException();
+            await Commit;
             Files[(host, digest)] = data.ToArray();
-            return Task.CompletedTask;
         }
     }
 
@@ -153,6 +154,48 @@ public sealed partial class RemoteHostsViewModelTests
         assets.Offline = true;
         await Open(host, "one", 'a');
         Assert.Equal(3, calls.Count);
+    }
+
+    [Fact]
+    public async Task ASlowAssetCommitAllowsOneMoreWindowAndDrainsBeforeCancellationReleasesTheCache()
+    {
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var assets = new Assets { Commit = commit.Task };
+        var cache = new CompanionPresentation(assets);
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var files = new[] { "a.js", "b.js", "index.html" }.Select((name, i) =>
+            new RuntimeBrowserFile(name, 1, Convert.ToHexStringLower(SHA256.HashData([(byte)i])))).ToArray();
+        var reads = new List<string>();
+        var session = new Session(new Directory().First)
+        {
+            Metadata = request => new(request.Key, new('b', 64), 0, 1, files.Length, [Home], files),
+            Range = request =>
+            {
+                var index = Array.FindIndex(files, file => file.Sha256 == request.FileSha256);
+                reads.Add(files[index].Name);
+                return new(request, 1, new byte[] { (byte)index });
+            },
+        };
+        var inventory = await cache.DiscoverAsync(session, key, default);
+        using var stop = new CancellationTokenSource();
+        var transfer = cache.DownloadAsync(session, inventory, _ => { }, stop.Token);
+        Task<IReadOnlyDictionary<string, byte[]>> retry;
+        try
+        {
+            Assert.Equal(["a.js", "b.js"], reads);
+            Assert.Equal(1, assets.Saves);
+            stop.Cancel();
+            retry = cache.DownloadAsync(session, inventory, _ => { }, default);
+            Assert.False(transfer.IsCompleted);
+            Assert.False(retry.IsCompleted);
+            Assert.Equal(1, assets.Saves);
+        }
+        finally { commit.SetResult(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfer);
+        Assert.Equal(3, (await retry.WaitAsync(TimeSpan.FromSeconds(5))).Count);
+        Assert.Equal(["a.js", "b.js", "index.html"], reads);
+        Assert.Equal(3, assets.Saves);
+        Assert.Equal(3, assets.Files.Count);
     }
 
     [Fact]
@@ -645,6 +688,91 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.False(primary.Revealed);
             Assert.Same(promoted.Content, model.PresentationContent);
             Assert.Equal(10, surfaces.Count);
+        });
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task BackgroundDiscoveryFollowsTheTransferAndGivesASelectedFramePriority(bool selectDuringTransfer, bool close)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            session.Snapshot = session.Snapshot with { Navigation = new() };
+            var metadata = session.Metadata!;
+            var discovered = new List<string>();
+            var prefetched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Metadata = request =>
+            {
+                if (request.ProjectionIdentity is null)
+                {
+                    discovered.Add(request.Key.PackageId);
+                    if (discovered.Count == 2) prefetched.TrySetResult();
+                    if (discovered.Count == 3) third.TrySetResult();
+                }
+                return metadata(request);
+            };
+            var transfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.ReadRange = async (request, token) =>
+            {
+                await transfer.Task.WaitAsync(token);
+                return Range(request);
+            };
+            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Startup = startup });
+                if (surfaces.Count == 2) secondStarted.SetResult();
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(["pkg.0"], discovered);
+            Assert.Empty(surfaces);
+            var selection = selectDuringTransfer ? model.SelectViewAsync(model.Pins[0]) : Task.CompletedTask;
+            transfer.SetResult();
+            await prefetched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (selectDuringTransfer)
+            {
+                Assert.Equal(["pkg.0", "pkg.1"], discovered);
+                Assert.Equal("pkg.0.main", Assert.Single(surfaces).View?.ViewId);
+                if (close)
+                {
+                    await model.CloseViewAsync();
+                    await selection.WaitAsync(TimeSpan.FromSeconds(2));
+                    Assert.Empty(session.Updates);
+                }
+            }
+            if (!selectDuringTransfer || close)
+            {
+                // Closing the selection releases priority before the fallback
+                // timeout. The parked startup still occupies one of two slots.
+                await Task.WhenAll(secondStarted.Task, third.Task).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(["pkg.0", "pkg.1", "pkg.2"], discovered);
+                Assert.Equal(2, surfaces.Count);
+            }
+            startup.SetResult();
+            if (selectDuringTransfer && !close)
+            {
+                await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var update = Assert.Single(session.Updates);
+                session.Receipt.SetResult(new(update.MutationId, 2, session.Snapshot with
+                    { Revision = 2, Navigation = update.Navigation, LastMutationId = update.MutationId }));
+                await selection.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Same(surfaces[0].Content, model.PresentationContent);
+            }
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(10, surfaces.Count);
+            Assert.Equal(9, discovered.Count);
+            if (close)
+            {
+                Assert.Null(model.PresentationContent);
+                Assert.All(surfaces, surface => Assert.False(surface.Revealed));
+            }
         });
 
     [Fact]

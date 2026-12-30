@@ -114,7 +114,14 @@ export function reply(surface, call, kind, body) {
 
 export function add(surface, name, bytes) {
     if (surface.closed || surface.port) throw new Error();
-    surface.rows.push([name, bytes]);
+    // A cross-process frame can read large immutable assets from a Blob
+    // without serializing every buffer into its startup message. Keep small
+    // files and module source as bytes for direct transfer and decoding.
+    const binary = bytes instanceof Uint8Array && bytes.byteLength >= 64 * 1024 && name.startsWith("_framework/") &&
+        (name.endsWith(".wasm") || name.endsWith(".dat"));
+    const file = binary ? new Blob([bytes]) : bytes;
+    surface.rows.push([name, file]);
+    return binary ? file : null;
 }
 
 export function place(surface, x, y, width, height) {
@@ -246,8 +253,11 @@ export async function show(surface, viewId, theme) {
             try {
                 // A sandboxed, opaque origin has no targetOrigin string.
                 surface.sentTheme = surface.theme;
-                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows}, "*",
-                    [port2, ...rows.map(([,bytes]) => bytes.buffer)]);
+                const transfers = [port2];
+                for (const [, file] of rows) {
+                    if (file instanceof Uint8Array) transfers.push(file.buffer);
+                }
+                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows}, "*", transfers);
             } catch { fail(); }
             finally { rows.length = 0; }
         };

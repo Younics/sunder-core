@@ -32,13 +32,35 @@ internal static class SunderArchiveExtractor
         try
         {
             await ExtractCoreAsync(archivePath, temporaryPath, options);
-            cancellationToken.ThrowIfCancellationRequested();
-            Directory.Move(temporaryPath, fullDestinationPath);
+            await PublishAsync(temporaryPath, fullDestinationPath, cancellationToken);
         }
         catch
         {
             SunderArchiveFileSystem.TryDeleteDirectory(temporaryPath);
             throw;
+        }
+    }
+
+    internal static async Task PublishAsync(string temporaryPath, string destinationPath, CancellationToken cancellationToken)
+    {
+        const int accessDenied = unchecked((int)0x80070005);
+        const int sharingViolation = unchecked((int)0x80070020);
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                Directory.Move(temporaryPath, destinationPath);
+                return;
+            }
+            catch (IOException error) when (OperatingSystem.IsWindows() && attempt < 4
+                                            && error.HResult is accessDenied or sharingViolation
+                                            && !Path.Exists(destinationPath))
+            {
+                // A reader of a newly closed entry can briefly prevent Windows
+                // from renaming its parent. Retry only the atomic move.
+                await Task.Delay(20 << attempt, cancellationToken);
+            }
         }
     }
 
@@ -62,6 +84,9 @@ internal static class SunderArchiveExtractor
         }
 
         var registry = new ArchivePathRegistry();
+        // Entries are extracted sequentially. Fill one buffer across short ZIP
+        // reads and write it directly instead of buffering each output file.
+        var buffer = new byte[CopyBufferSize];
         long declaredTotal = 0;
         long observedTotal = 0;
         foreach (var entry in archive.Entries)
@@ -104,12 +129,12 @@ internal static class SunderArchiveExtractor
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             await using var entryStream = entry.Open();
-            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var buffer = new byte[CopyBufferSize];
+            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
             long entryBytes = 0;
             while (true)
             {
-                var read = await entryStream.ReadAsync(buffer, cancellationToken);
+                var read = await entryStream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken);
                 if (read == 0)
                 {
                     break;

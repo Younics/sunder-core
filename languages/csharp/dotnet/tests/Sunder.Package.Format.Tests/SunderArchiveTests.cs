@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Xunit;
 
@@ -192,6 +193,64 @@ public sealed class SunderArchiveTests
             deepPathArchive,
             Path.Combine(root, "deep"),
             SunderArchiveExtractionOptions.Default with { MaxPathDepth = 3 }));
+    }
+
+    [Fact]
+    public async Task ExtractAtomicAsync_KeepsPartialWritesAndEmptyEntriesIndependent()
+    {
+        using var root = TemporaryDirectoryScope.Create("sunder-archive-mixed");
+        var archivePath = root.GetPath("mixed.zip");
+        var destination = root.GetPath("extracted");
+        var data = new byte[256 * 1024 + 17];
+        new Random(42).NextBytes(data);
+        using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        {
+            using (var stream = archive.CreateEntry("large.bin").Open())
+                stream.Write(data);
+            archive.CreateEntry("empty.bin");
+            using (var stream = archive.CreateEntry("small.bin").Open())
+                stream.Write(data.AsSpan(0, 7));
+        }
+
+        await SunderArchive.ExtractAtomicAsync(archivePath, destination);
+
+        Assert.Equal(data, await File.ReadAllBytesAsync(Path.Combine(destination, "large.bin")));
+        Assert.Empty(await File.ReadAllBytesAsync(Path.Combine(destination, "empty.bin")));
+        Assert.Equal(data[..7], await File.ReadAllBytesAsync(Path.Combine(destination, "small.bin")));
+    }
+
+    [Fact]
+    public async Task PublishAsync_MovesTheCompleteDirectoryAfterAReaderReleasesAnEntry()
+    {
+        using var root = TemporaryDirectoryScope.Create("sunder-archive-reader");
+        var staging = Directory.CreateDirectory(root.GetPath("staging")).FullName;
+        var destination = root.GetPath("published");
+        var file = Path.Combine(staging, "file");
+        await File.WriteAllTextAsync(file, "content");
+
+        Task publish;
+        using (File.OpenRead(file))
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var stop = new CancellationTokenSource();
+                var blocked = SunderArchiveExtractor.PublishAsync(staging, destination, stop.Token);
+                stop.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocked);
+                Assert.False(Directory.Exists(destination));
+            }
+
+            publish = SunderArchiveExtractor.PublishAsync(staging, destination, default);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.False(publish.IsCompleted);
+                Assert.False(Directory.Exists(destination));
+            }
+        }
+
+        await publish;
+        Assert.False(Directory.Exists(staging));
+        Assert.Equal("content", await File.ReadAllTextAsync(Path.Combine(destination, "file")));
     }
 
     [Fact]

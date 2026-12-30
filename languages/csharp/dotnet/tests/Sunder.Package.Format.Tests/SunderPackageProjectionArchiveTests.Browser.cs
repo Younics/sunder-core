@@ -7,7 +7,7 @@ namespace Sunder.Package.Format.Tests;
 
 public sealed partial class SunderPackageProjectionArchiveTests
 {
-    private static Task<PackageFixture> CreateBrowserPackageAsync()
+    private static Task<PackageFixture> CreateBrowserPackageAsync(int extraAssets = 0)
     {
         var targets = new List<SunderPackageTargetManifest>();
         var files = new Dictionary<string, byte[]>
@@ -18,6 +18,8 @@ public sealed partial class SunderPackageProjectionArchiveTests
             ["payload/app/browser-wasm/_framework/view.wasm"] = [0, 97, 115, 109, 1, 0, 0, 0],
             ["payload/app/browser-wasm/assets/icon.png"] = [3],
         };
+        for (var i = 0; i < extraAssets; i++)
+            files[$"payload/app/browser-wasm/assets/part-{i:D2}.dat"] = [(byte)i];
         foreach (var rid in SunderPackageFormat.SupportedRuntimeIdentifiers)
         {
             targets.Add(CreateTarget("app", rid, "avalonia", "app.dll"));
@@ -88,6 +90,42 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 var result = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
                 Assert.Contains(result.Errors, error => error.StartsWith("Browser method", StringComparison.Ordinal));
             }
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task BrowserProjection_ReportsAllStagedFileFailuresInIndexOrder()
+    {
+        var fixture = await CreateBrowserPackageAsync(extraAssets: 17);
+        try
+        {
+            var archive = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.App("browser-wasm"), "browser");
+            var staging = Path.Combine(fixture.Root, "staged");
+            SunderArchive.ExtractAtomic(archive, staging);
+            const string prefix = "payload/app/browser-wasm/assets/part-";
+            WriteFile(staging, prefix + "00.dat", [42]);
+            File.Delete(ToFilePath(staging, prefix + "07.dat"));
+            WriteFile(staging, prefix + "08.dat", [42, 43]);
+            WriteFile(staging, prefix + "16.dat", [42]);
+            MutateJson(staging, SunderPackageProjectionFormat.ContentIndexPath, json =>
+            {
+                var entry = json["files"]!.AsArray().Single(node => node!["path"]!.GetValue<string>() == prefix + "09.dat")!;
+                entry["sha256"] = "invalid";
+            });
+
+            var result = await SunderPackageProjectionArchiveInspector.ValidateExtractedProjectionAsync(staging);
+
+            Assert.Null(result.ExtractedProjection);
+            Assert.Equal([
+                "Projection content identity does not match projectionSha256.",
+                $"Projection payload file '{prefix}00.dat' SHA-256 mismatch.",
+                $"Projection content index references missing payload file '{prefix}07.dat'.",
+                $"Projection payload file '{prefix}08.dat' size mismatch.",
+                $"Projection payload file '{prefix}08.dat' SHA-256 mismatch.",
+                $"Projection content index path '{prefix}09.dat' must declare a lowercase SHA-256 hash.",
+                $"Projection payload file '{prefix}16.dat' SHA-256 mismatch.",
+            ], result.Errors);
         }
         finally { Directory.Delete(fixture.Root, recursive: true); }
     }
