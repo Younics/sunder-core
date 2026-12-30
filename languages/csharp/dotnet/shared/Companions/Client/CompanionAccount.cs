@@ -20,20 +20,21 @@ internal sealed class HubChallenge : IDisposable
 
     internal HubChallenge(string purpose, TimeProvider? clock = null)
     {
-        if (purpose is not ("host" or "device")) throw new ArgumentException(nameof(purpose));
+        if (purpose is not ("host" or "device" or "pairings")) throw new ArgumentException(nameof(purpose));
         _clock = clock ?? TimeProvider.System;
         _expires = _clock.GetUtcNow() + Lifetime;
         _started = _clock.GetTimestamp();
         _verifier = RandomNumberGenerator.GetBytes(32);
         Digest = Convert.ToHexStringLower(SHA256.HashData(_verifier));
-        Linking = purpose == "host";
+        Purpose = purpose;
         Address = new Uri($"{CompanionHub.Origin}/remote?purpose={purpose}&challenge={Digest}");
     }
 
     internal static readonly Uri Management = new($"{CompanionHub.Origin}/remote");
     internal Uri Address { get; }
     internal string Digest { get; }
-    private bool Linking { get; }
+    internal string Purpose { get; }
+    private bool Linking => Purpose == "host";
     internal bool Expired => _verifier is null || _clock.GetUtcNow() >= _expires
         || _clock.GetElapsedTime(_started) >= Lifetime;
 
@@ -73,9 +74,20 @@ internal sealed record DirectoryHost(Guid HostId, string Name, string Route, str
     Guid LinkId, Guid DeviceId = default, string? DeviceFingerprint = null);
 internal sealed record ConnectReply(DirectoryHost[] Hosts);
 
+// A label is an address book entry only. Never serialize a profile, route,
+// enrollment, local permissions or key material as part of this exchange.
+internal sealed record PairingLabel(string Name, string Fingerprint);
+internal sealed record PairingsRequest(string Approval, string Verifier, string Origin, PairingLabel[] Pairings)
+{
+    public override string ToString() => nameof(PairingsRequest);
+}
+internal sealed record PairingsReply(int Saved);
+
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(ConnectRequest))]
 [JsonSerializable(typeof(ConnectReply))]
+[JsonSerializable(typeof(PairingsRequest))]
+[JsonSerializable(typeof(PairingsReply))]
 internal sealed partial class AccountJson : JsonSerializerContext
 {
     internal static readonly AccountJson Strict = new(CompanionHub.StrictJson());
@@ -83,10 +95,29 @@ internal sealed partial class AccountJson : JsonSerializerContext
 
 internal sealed class CompanionAccount(ICompanionProfiles profiles, CompanionHub hub)
 {
+    internal Task SavePairingsAsync(HubReturn response, HubChallenge challenge, RememberedHost[] current, CancellationToken token)
+        => SavePairingsAsync(hub, response, challenge, current.Where(h => h.Profile.LinkId is null)
+            .Select(h => new PairingLabel(h.Name, h.Profile.Host.Fingerprint)).ToArray(), token);
+
+    internal static async Task SavePairingsAsync(CompanionHub destination, HubReturn response, HubChallenge challenge,
+        PairingLabel[] pairings, CancellationToken token)
+    {
+        if (challenge.Purpose != "pairings" || response.Account is not null || !CompanionHost.IsHex(response.Approval, 64)
+            || pairings.Length is 0 or > RememberedHost.Capacity
+            || pairings.Any(p => !CompanionHost.ValidName(p.Name) || !CompanionHost.IsHex(p.Fingerprint, 64))
+            || pairings.Select(p => p.Fingerprint).Distinct(StringComparer.Ordinal).Count() != pairings.Length)
+            throw CompanionHub.Invalid();
+        var request = new PairingsRequest(response.Approval, challenge.Consume(), CompanionOrigin.Current, pairings);
+        var reply = await destination.PostAsync("pairings", request, AccountJson.Strict.PairingsRequest,
+            AccountJson.Strict.PairingsReply, token).ConfigureAwait(false);
+        if (reply.Saved != pairings.Length) throw CompanionHub.Invalid();
+    }
+
     internal async Task<(int Synced, int Guests)> SyncAsync(string name, string approval, HubChallenge challenge,
         RememberedHost[] expected, CancellationToken token)
     {
-        if (!CompanionHost.ValidName(name) || !CompanionHost.IsHex(approval, 64)) throw CompanionHub.Invalid();
+        if (challenge.Purpose != "device" || !CompanionHost.ValidName(name) || !CompanionHost.IsHex(approval, 64))
+            throw CompanionHub.Invalid();
         // Compare pins and capacity before granting access. The only skipped
         // identifiers sent back are link IDs from this very directory.
         var remaining = await profiles.VerifySyncedAsync(expected, token).ConfigureAwait(false);

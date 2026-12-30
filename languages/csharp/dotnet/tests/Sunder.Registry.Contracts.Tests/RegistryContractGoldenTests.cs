@@ -10,6 +10,7 @@ public sealed class RegistryContractGoldenTests
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        NewLine = "\n",
     };
 
     public static TheoryData<string, object, Type> Cases => new()
@@ -98,14 +99,14 @@ public sealed class RegistryContractGoldenTests
     [MemberData(nameof(Cases))]
     public void V1Payload_MatchesGoldenJson(string fixtureName, object payload, Type payloadType)
     {
-        var actual = JsonSerializer.Serialize(payload, payloadType, JsonOptions).ReplaceLineEndings("\n");
+        var actual = JsonSerializer.Serialize(payload, payloadType, JsonOptions);
         var updateRoot = Environment.GetEnvironmentVariable("SUNDER_UPDATE_REGISTRY_CONTRACT_GOLDENS");
         var updateFixtures = Environment.GetEnvironmentVariable("SUNDER_UPDATE_REGISTRY_CONTRACT_FIXTURES")?
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (!string.IsNullOrWhiteSpace(updateRoot) && (updateFixtures is null || updateFixtures.Contains(fixtureName, StringComparer.Ordinal)))
         {
             Directory.CreateDirectory(updateRoot);
-            File.WriteAllText(Path.Combine(updateRoot, fixtureName), actual + Environment.NewLine);
+            File.WriteAllText(Path.Combine(updateRoot, fixtureName), actual + "\n");
             return;
         }
 

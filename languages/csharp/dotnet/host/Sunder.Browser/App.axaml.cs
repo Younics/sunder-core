@@ -66,7 +66,7 @@ public sealed partial class BrowserApp : Application
     private static partial void OpenHub(string url);
 
     [JSImport("waitForHub", "launch")]
-    private static partial Task<string> WaitForHub(string digest);
+    private static partial Task<string> WaitForHub(string digest, string purpose);
 
     [JSImport("stopHub", "launch")]
     private static partial void StopHub(string digest);
@@ -75,7 +75,7 @@ public sealed partial class BrowserApp : Application
     {
         try
         {
-            var value = await WaitForHub(challenge.Digest).WaitAsync(token);
+            var value = await WaitForHub(challenge.Digest, challenge.Purpose).WaitAsync(token);
             return challenge.ReadReturn(value) ?? throw CompanionHub.Invalid();
         }
         finally { StopHub(challenge.Digest); }

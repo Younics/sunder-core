@@ -155,8 +155,10 @@
             <TextBlock Classes="hint" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           <ContentControl Name="LocalContent" IsVisible="{Binding LocalDetails}" Margin="8,14,8,7" HorizontalContentAlignment="Stretch" />
+          <Button Classes="pick" IsVisible="{Binding LocalDetails}" Command="{Binding ActionCommand}" CommandParameter="saved"
+                  Content="Saved Hosts and sync…" />
           <Button Classes="pick" IsVisible="{Binding LocalDetails}" Command="{Binding ActionCommand}" CommandParameter="hub"
-                  Content="Sign in with Hub…" />
+                  Content="Connect linked Hosts…" />
           <StackPanel IsVisible="{Binding Details}" Margin="8,14,8,7" Spacing="10">
             <TextBlock Text="{Binding Detail.Availability}" FontWeight="SemiBold" />
             <StackPanel Spacing="6" IsVisible="{Binding !Detail.Local}">

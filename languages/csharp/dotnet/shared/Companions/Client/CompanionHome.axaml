@@ -147,9 +147,13 @@
           <StackPanel Spacing="8">
             <TextBlock Text="Sunder Hub" FontWeight="SemiBold" />
             <StackPanel IsVisible="{Binding !SigningIn}" Spacing="8">
+              <StackPanel IsVisible="{Binding HasGuestPairings}" Spacing="8">
+                <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding PairingsDescription}" />
+                <Button Classes="secondary-action" Command="{Binding SyncDevicesCommand}" Content="Sync devices" />
+              </StackPanel>
               <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding HubDescription}" />
               <WrapPanel ItemSpacing="10" LineSpacing="6">
-                <Button Classes="secondary-action" Command="{Binding SignInCommand}" Content="{Binding HubAction}" />
+                <Button Classes="secondary-action" Command="{Binding ConnectLinkedHostsCommand}" Content="{Binding HubAction}" />
                 <Button Classes="secondary-action" Command="{Binding OpenHubCommand}" Content="Manage in Hub" />
               </WrapPanel>
             </StackPanel>

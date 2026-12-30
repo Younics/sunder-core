@@ -101,7 +101,7 @@ function check(row, expected) {
 // Keep the route hint beside its exact enrollment, outside the sealed
 // metadata. A list refresh replaces the hints, including after a tab change.
 let localProfiles = new Set();
-export async function list(limit) {
+async function readProfiles(limit) {
     const rows = await transaction("readonly", ["hosts"], (hosts, _, on) => {
         on(hosts.getAll(undefined, limit + 1), rows => {
             if (rows.length > limit) throw invalid();
@@ -109,8 +109,32 @@ export async function list(limit) {
             return rows;
         });
     });
+    return rows;
+}
+
+export async function list(limit) {
+    const rows = await readProfiles(limit);
     localProfiles = new Set(rows.filter(row => row.local === true).map(row => row.metadata));
     return "[" + rows.map(row => row.metadata).join(",") + "]";
+}
+
+// Never change the canonical metadata authenticated by the sealed key.
+// The flag belongs to this enrollment and is discarded on forget.
+export async function confirmGuest(metadata) {
+    const expected = identity(metadata);
+    await transaction("readwrite", ["hosts"], (hosts, _, on) => {
+        on(hosts.get(expected.id), row => {
+            check(row, expected);
+            if (row.confirmed !== true) hosts.put({ ...row, confirmed: true });
+        });
+    });
+}
+
+export async function confirmedGuests(expected, limit) {
+    const rows = await readProfiles(limit);
+    if ("[" + rows.map(row => row.metadata).join(",") + "]" !== expected) throw invalid();
+    return "[" + rows.filter(row => row.confirmed === true && !JSON.parse(row.metadata).profile.linkId)
+        .map(row => row.metadata).join(",") + "]";
 }
 
 export function isLocal(metadata) {
@@ -179,12 +203,13 @@ export async function stageSynced(expected, additions, seeds, limit) {
 }
 
 // No credentials from the Hub tab accompany this single-use exchange.
-export async function connectHub(request) {
+export async function connectHub(request, pairings) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-        const url = "https://hub.sunderapp.io/api/v1/remote/connect";
-        if (!(request instanceof Uint8Array) || request.length > 8192) throw invalid();
+        const url = pairings ? "https://hub.sunderapp.io/api/v1/remote/pairings" : "https://hub.sunderapp.io/api/v1/remote/connect";
+        if (typeof pairings !== "boolean" || !(request instanceof Uint8Array) || request.length > (pairings ? 16384 : 8192))
+            throw invalid();
         const response = await fetch(url, {
             method: "POST", body: request, headers: { "Content-Type": "application/json" },
             cache: "no-store", credentials: "omit", mode: "cors", redirect: "error",

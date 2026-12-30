@@ -39,6 +39,7 @@ public sealed partial class CompanionIdentityTests : IDisposable
             Assert.Equal(request.DeviceFingerprint, saved.DeviceFingerprint);
             Assert.NotEqual(host.Fingerprint, saved.DeviceFingerprint);
             Assert.Empty(access.Devices);
+            Assert.Empty(await profiles.ConfirmedGuestsAsync([saved], Token));
             var device = await access.ApproveAsync(request, true);
             Assert.Equal(saved.Profile.DeviceId, device.Id);
             await using var session = await accepting;
@@ -82,6 +83,10 @@ public sealed partial class CompanionIdentityTests : IDisposable
         await using var reopened = new CompanionIdentityStore(_root, _id, _vault).Open();
         profiles = new NativeCompanionProfiles(AppRoot, _vault);
         Assert.Equal(saved, Assert.Single(profiles.List()));
+        Assert.Equal(saved, Assert.Single(await profiles.ConfirmedGuestsAsync([saved], Token)));
+        // A pre-sync profile has no record of the final handshake.
+        File.WriteAllText(entries, remembered.Replace(",\"confirmed\":true", ""));
+        Assert.Empty(await profiles.ConfirmedGuestsAsync([saved], Token));
         var updated = profiles.ChangeRoute(saved, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
         Assert.Equal(saved.Profile.Host.Fingerprint, updated.Profile.Host.Fingerprint);
         Assert.Throws<InvalidDataException>(() => profiles.Forget(saved));
@@ -92,6 +97,8 @@ public sealed partial class CompanionIdentityTests : IDisposable
         Assert.Equal(saved.Profile.DeviceId, resumed.Device.Id);
         Assert.True(resumed.Device.ManagePackages);
         Assert.Equal(host.Fingerprint, client.PeerFingerprint);
+        Assert.Equal(updated, Assert.Single(await profiles.ConfirmedGuestsAsync([updated], Token)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => profiles.ConfirmedGuestsAsync([saved], Token));
         profiles.Forget(updated);
         Assert.Empty(profiles.List());
         Assert.Single(reopened.Devices);

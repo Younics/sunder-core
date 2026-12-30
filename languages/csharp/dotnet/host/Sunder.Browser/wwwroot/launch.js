@@ -23,12 +23,13 @@ export async function start(origin, takeInvitation) {
         stopScan,
         origin: () => origin,
         openHub(url) {
-            if (!/^https:\/\/hub\.sunderapp\.io\/remote(?:\?purpose=device&challenge=[a-f0-9]{64})?$/.test(url))
+            if (!/^https:\/\/hub\.sunderapp\.io\/remote(?:\?purpose=(?:device|pairings)&challenge=[a-f0-9]{64})?$/.test(url))
                 throw new Error("Invalid Hub address.");
             window.open(url, "_blank", "noopener,noreferrer");
         },
-        waitForHub(digest) {
-            if (pending || !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid sign-in.");
+        waitForHub(digest, purpose) {
+            if (pending || !/^[a-f0-9]{64}$/.test(digest) || (purpose !== "device" && purpose !== "pairings"))
+                throw new Error("Invalid sign-in.");
             const channel = new BroadcastChannel("sunder-hub:" + digest);
             const prefix = "#hub-v1." + digest + ".";
             return new Promise(resolve => {
@@ -41,7 +42,7 @@ export async function start(origin, takeInvitation) {
                     pending = undefined;
                     resolve(event.data);
                 };
-                window.open("https://hub.sunderapp.io/remote?purpose=device&challenge=" + digest, "_blank", "noopener,noreferrer");
+                window.open(`https://hub.sunderapp.io/remote?purpose=${purpose}&challenge=${digest}`, "_blank", "noopener,noreferrer");
             });
         },
         stopHub(digest) {

@@ -49,6 +49,20 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     [JSImport("stage", "profiles")]
     private static partial Task Stage(string metadata, byte[] seed, int limit, bool local);
 
+    [JSImport("confirmGuest", "profiles")]
+    private static partial Task ConfirmGuest(string metadata);
+
+    [JSImport("confirmedGuests", "profiles")]
+    private static partial Task<string> ConfirmedGuests(string expected, int limit);
+
+    public async Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var text = await ConfirmedGuests(JsonSerializer.Serialize(expected, Json.RememberedHostArray), RememberedHost.Capacity);
+        token.ThrowIfCancellationRequested();
+        return JsonSerializer.Deserialize(text, Json.RememberedHostArray) ?? throw new InvalidDataException();
+    }
+
     [JSImport("isLocal", "profiles")]
     private static partial bool IsLocal(string metadata);
 
@@ -62,15 +76,16 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     private static partial Task StageSynced(string expected, string additions, byte[] seeds, int limit);
 
     [JSImport("connectHub", "profiles")]
-    private static partial Task<JSObject> ConnectHub(byte[] request);
+    private static partial Task<JSObject> ConnectHub(byte[] request, bool pairings);
 
     internal static async Task<byte[]> ExchangeAsync(Uri url, byte[] bytes, CancellationToken token)
     {
-        if (url.AbsoluteUri != CompanionHub.Origin + "/api/v1/remote/connect") throw CompanionHub.Invalid();
+        var pairings = url.AbsoluteUri == CompanionHub.Origin + "/api/v1/remote/pairings";
+        if (!pairings && url.AbsoluteUri != CompanionHub.Origin + "/api/v1/remote/connect") throw CompanionHub.Invalid();
         token.ThrowIfCancellationRequested();
         try
         {
-            using var result = await ConnectHub(bytes);
+            using var result = await ConnectHub(bytes, pairings);
             token.ThrowIfCancellationRequested();
             return result.GetPropertyAsByteArray("bytes") ?? throw CompanionHub.Invalid();
         }
@@ -197,7 +212,7 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
             if (hosts.Length >= RememberedHost.Capacity || !CompanionHost.ValidName(hostName)
                 || hosts.Any(h => h.Profile.Host.Id == invitation.Host.Id)) throw new InvalidDataException();
             var key = new CompanionKey(seed);
-            return await CompanionPairing.PairAsync(socket, key, invitation, deviceName, async (proposal, ct) =>
+            var result = await CompanionPairing.PairAsync(socket, key, invitation, deviceName, async (proposal, ct) =>
             {
                 var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
                 var metadata = Metadata(selected);
@@ -216,6 +231,8 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
                 }
                 staged?.Invoke(selected);
             }, token);
+            await ConfirmAsync(result.Channel, new(hostName, result.Profile, key.Fingerprint), token);
+            return result;
         }
         catch { socket.Dispose(); throw; }
         finally { CryptographicOperations.ZeroMemory(seed); }
@@ -232,9 +249,21 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
             finally { CryptographicOperations.ZeroMemory(seed); }
             if (key.Fingerprint != selected.DeviceFingerprint) throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
-            return await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token);
+            var channel = await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token);
+            await ConfirmAsync(channel, selected, token);
+            return channel;
         }
         catch { socket.Dispose(); throw; }
+    }
+
+    private static async Task ConfirmAsync(CompanionChannel channel, RememberedHost selected, CancellationToken token)
+    {
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (selected.Profile.LinkId is null) await ConfirmGuest(Metadata(selected));
+        }
+        catch { channel.Dispose(); throw; }
     }
 }
 

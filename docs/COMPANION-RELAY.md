@@ -88,11 +88,11 @@ For in-app QR scanning, permit the shell to request video from this device
 with `Permissions-Policy: camera=(self), microphone=()`. Keep camera and
 microphone disabled in package frames.
 Allow the shell origin and its WSS endpoint. Include the exact loopback
-path for direct Browser connections and the exact Hub exchange path for
-[optional Hub access](#sign-in-with-hub). For example, with both enabled:
+path for direct Browser connections and the exact Hub exchange paths for
+[optional Hub access](#sync-devices). For example, with both enabled:
 
 ```text
-connect-src 'self' wss://companion.invalid ws://127.0.0.1:5275/companion/v1/local https://hub.sunderapp.io/api/v1/remote/connect
+connect-src 'self' wss://companion.invalid ws://127.0.0.1:5275/companion/v1/local https://hub.sunderapp.io/api/v1/remote/connect https://hub.sunderapp.io/api/v1/remote/pairings
 ```
 
 Replace the example WSS origin with your own. The built-in Hub accepts only
@@ -191,7 +191,34 @@ The Browser checks again when you return to the list after going offline
 or hiding the tab. These checks do not open your workspace, load package
 views or send pairing requests. Choose **Connect** to open a Host.
 
-## Sign in with Hub
+## Sync devices
+
+QR and link pairings stay local, even when you're signed in. To save a list
+in Hub, select **Sync devices** from one of these places:
+
+- **Remote Hosts** or the connected **Profile** in Desktop or Browser saves
+  the names and public fingerprints of confirmed guest Hosts remembered on this device.
+  A pending or interrupted request is excluded until a successful connection
+  or availability check confirms the pairing. You can then sync it even while
+  that Host is offline.
+  From local Desktop, open **Devices → This device → Saved Hosts and sync**.
+- **Devices → Remote access** in Desktop saves the names and public
+  fingerprints of guest devices paired to this Host.
+
+Hub requires two-factor authentication. If prompted, open your Clerk profile,
+add an authenticator app under **Security** and sign in again with a code.
+Confirm **Sync devices** in Hub. Cancel before confirming to leave your
+account unchanged. You can continue using Desktop and guest pairing without
+setting up an authenticator.
+
+Each confirmation saves the current list once. Run sync again to add devices
+or update names. Hub matches entries by fingerprint. In **Manage in Hub →
+Saved pairings**, you can remove a saved entry independently of the local
+pairing. Forgetting or revoking a local pairing also leaves the saved entry
+in Hub until you remove it. Saved entries grant no access. On another device,
+pair again or use a linked Host.
+
+## Connect linked Hosts
 
 Use this option to make a Host available on other devices through your
 account. It requires compatible Host, companion and Hub versions and an
@@ -203,9 +230,10 @@ without it.
    verification with Clerk in your browser. Choose **Continue to Sunder** only
    if you started the request on this computer. Review the name and approve
    sharing on the local Desktop.
-2. On another device, choose **Sign in with Hub** in Remote Hosts or your
+2. On another device, choose **Connect linked Hosts** in Remote Hosts or your
    connected profile. From local Desktop, use **Devices → This device →
-   Sign in with Hub** and confirm the restart. Finish sign-in with Clerk.
+   Connect linked Hosts** and confirm the restart. Finish sign-in with Clerk
+   and confirm **Authorize this device** in Hub.
    Return to the original window. No code or account reference needs to be
    copied between windows.
 3. Select a linked Host to connect. **Refresh linked Hosts** can add newly
@@ -232,7 +260,7 @@ listing in Hub before linking it again. Guest pairings remain independent.
 
 ### What Hub can see and authorize
 
-Hub keeps account and session identifiers, Host and device names, routes,
+For linked Host access, Hub keeps account and session identifiers, Host and device names, routes,
 public key fingerprints and enrollment identifiers. A new client generates
 a separate private key for each Host. The Host checks that the key presented
 inside the encrypted connection matches the exact enrollment authorized by
@@ -246,8 +274,8 @@ origin or a temporary Desktop loopback listener. The initiating window holds
 a single-use verifier. The response expires within five minutes and the
 window stops waiting after ten minutes. Browser clears the URL fragment
 before loading other resources, forwards the response to the waiting window
-and skips application startup. Only the intended Hub exchange accepts a
-cross-origin POST. It sends no cookies, Clerk session token or referrer.
+and skips application startup. Only the two configured exchanges accept a
+cross-origin POST. Neither sends cookies, a Clerk session token or a referrer.
 
 ## Compact navigation
 

@@ -188,6 +188,7 @@ internal sealed partial class DevicePickerViewModel(
                 await choose(this, action, current);
                 break;
             case "forget" when CanForget:
+            case "saved" when LocalDetails:
             case "hub" when LocalDetails:
             case "link" when Adding || Scanning:
             case "disconnect" when Confirming:
