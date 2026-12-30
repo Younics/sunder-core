@@ -56,6 +56,7 @@ public sealed class RuntimeEventSubscriptionService(
 
     public event Action? ExecutionRuntimesChanged;
     internal event Action<RuntimePackageDownloadProgress>? DownloadProgress;
+    internal event Action? ShellNavigationInvalidated;
 
     private void NotifyExecutionRuntimesChanged()
     {
@@ -949,6 +950,9 @@ public sealed class RuntimeEventSubscriptionService(
                     }
                 }
 
+                // The snapshot has already advanced the common cursor past
+                // replayed events. Fetch navigation even when history was lost.
+                ShellNavigationInvalidated?.Invoke();
                 await foreach (var runtimeEvent in client.StreamRuntimeEventsAsync(sequenceId, cancellationToken).ConfigureAwait(false))
                 {
                     if (runtimeEvent.RuntimeInstanceId == runtimeInstanceId && runtimeEvent.SequenceId <= sequenceId)
@@ -962,6 +966,8 @@ public sealed class RuntimeEventSubscriptionService(
                         break;
                     }
                     sequenceId = runtimeEvent.SequenceId;
+                    if (runtimeEvent.Kind is RuntimeEventKind.ShellNavigationChanged or RuntimeEventKind.Snapshot)
+                        ShellNavigationInvalidated?.Invoke();
                     if (runtimeEvent is { Kind: RuntimeEventKind.PackageDownloadProgress, DownloadProgress: { } progress })
                     {
                         try { DownloadProgress?.Invoke(progress); }

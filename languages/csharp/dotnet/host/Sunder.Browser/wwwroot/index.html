@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#19191c">
+  <meta name="apple-mobile-web-app-title" content="Sunder">
+  <title>Sunder</title>
+  <script>
+  (() => {
+      const valid = location.protocol === "https:" && top === window && !location.search &&
+          !location.username && !location.password &&
+          (location.pathname === "/" || /^\/[0-9a-f]{32}$/.test(location.pathname));
+      const returning = location.pathname === "/" && location.hash.startsWith("#hub-v1.");
+      let link = location.hash ? (location.href.length < 320 ? returning ? location.hash : location.href : "invalid") : "";
+      const strip = () => history.replaceState(null, "", "/");
+      strip();
+      addEventListener("hashchange", strip);
+      const clear = () => { link = ""; };
+      addEventListener("pagehide", clear);
+      const expiry = setTimeout(clear, 120000);
+      addEventListener("DOMContentLoaded", async () => {
+          try {
+              if (!valid) throw new Error();
+              const response = await fetch("/companion-origin.txt", {
+                  cache: "no-store", credentials: "omit", mode: "same-origin", redirect: "error"
+              });
+              if (!response.ok) throw new Error();
+              const origin = (await response.text()).replace(/\r?\n$/, "");
+              if (origin !== location.origin || origin.length > 115) throw new Error();
+              if (returning) {
+                  const message = document.querySelector("#status p");
+                  if (!/^#hub-v1\.[a-f0-9]{64}\.[a-f0-9]{64}$/.test(link)) throw new Error();
+                  message.textContent = "Returning to Sunder…";
+                  const channel = new BroadcastChannel("sunder-hub:" + link.split(".")[1]);
+                  const timeout = setTimeout(() => {
+                      channel.close();
+                      message.textContent = "Sign-in expired. Start again in the original Sunder window.";
+                  }, 10000);
+                  channel.onmessage = event => {
+                      if (event.origin !== origin || event.data !== "received") return;
+                      clearTimeout(timeout);
+                      channel.close();
+                      message.textContent = "Return to Sunder. You can close this tab.";
+                      window.close();
+                  };
+                  channel.postMessage(link);
+                  clear();
+                  return;
+              }
+              const { start } = await import("/launch.js");
+              await start(origin, () => {
+                  const value = link;
+                  clear();
+                  clearTimeout(expiry);
+                  return value;
+              });
+          } catch {
+              clear();
+              document.querySelector("#status p").textContent =
+                  "Sunder couldn’t start. Check your connection and allow private site storage, then reload.";
+          }
+      }, { once: true });
+  })();
+  </script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/180.png">
+  <link rel="icon" href="/icons/192.png">
+  <link rel="stylesheet" href="/shell.css">
+</head>
+<body>
+  <main id="sunder" aria-label="Sunder"></main>
+  <div id="status" role="status"><img src="/icons/192.png" alt="" width="60" height="60"><p>Opening Sunder…</p></div>
+  <noscript>Sunder needs JavaScript and WebAssembly.</noscript>
+</body>
+</html>

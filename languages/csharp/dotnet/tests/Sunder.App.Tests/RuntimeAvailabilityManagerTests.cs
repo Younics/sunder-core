@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Sunder.App.Models;
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
+using Sunder.Core.TestSupport;
 using Sunder.Host.Client;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
@@ -474,6 +475,82 @@ public sealed class RuntimeAvailabilityManagerTests
         {
             Directory.Delete(rootPath, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task NonLoopbackSelectionNeverRebindsOrStopsTheLocalHost()
+    {
+        using var root = TemporaryDirectoryScope.Create("sunder-companion-host");
+        var path = root.GetPath("host.json");
+        var local = new Uri("http://127.0.0.1:5275/");
+        var remote = new Uri("https://remote.example/h/office/");
+        var published = new RuntimeConnectionInfo(local, "local-token");
+        RuntimeConnectionInfoStore.Save(published, path);
+        var localOperations = new List<string>();
+        var selection = new RuntimeConnectionState(remote, _ => null);
+        using var manager = new RuntimeAvailabilityManager(
+            new AppStartupOptions(), selection,
+            resolveRuntimeHostPath: () => { localOperations.Add("resolve executable"); return null; },
+            tryGetRuntimeHandshakeAsync: (_, _) => Task.FromResult<RuntimeHandshakeResponse?>(null),
+            isRuntimeHealthyAsync: (_, _) => Task.FromResult(false),
+            shutdownRuntimeAsync: (_, _) => { localOperations.Add("shutdown"); return Task.CompletedTask; },
+            connectionInfoPath: path,
+            tryGetHostHandshakeAsync: (_, _) =>
+            {
+                localOperations.Add("probe Supervisor");
+                return Task.FromResult<HostHandshakeResponse?>(CreateHostHandshake("1.0.0"));
+            });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ConnectForStartupAsync(remote, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.EnsureStartedAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.StopAsync(local));
+        Assert.Equal(remote, selection.RuntimeUrl);
+
+        Assert.Empty(localOperations);
+        Assert.Equal(published, RuntimeConnectionInfoStore.Load(path));
+    }
+
+    [Fact]
+    public async Task SwitchingHostsWhileCheckingAnOldAddressAbortsRebindAndQueuedStartup()
+    {
+        using var root = TemporaryDirectoryScope.Create("sunder-companion-host");
+        var path = root.GetPath("host.json");
+        var published = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:5275/"), "local-token");
+        var requested = new Uri("http://127.0.0.1:5276/");
+        var remote = new Uri("https://remote.example/office/");
+        var selection = new RuntimeConnectionState(requested, _ => null);
+        RuntimeConnectionInfoStore.Save(published, path);
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stops = 0;
+        using var manager = new RuntimeAvailabilityManager(new AppStartupOptions(), selection,
+            resolveRuntimeHostPath: () => null,
+            tryGetRuntimeHandshakeAsync: (_, _) => Task.FromResult<RuntimeHandshakeResponse?>(null),
+            isRuntimeHealthyAsync: (_, _) => Task.FromResult(false),
+            shutdownRuntimeAsync: (_, _) => { stops++; return Task.CompletedTask; },
+            connectionInfoPath: path,
+            tryGetHostHandshakeAsync: async (url, token) =>
+            {
+                Assert.Equal(published.RuntimeUrl, url);
+                checking.SetResult();
+                await resume.Task.WaitAsync(token);
+                return CreateHostHandshake("1.0.0");
+            });
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var start = manager.EnsureStartedAsync(requested, deadline.Token);
+        await checking.Task.WaitAsync(deadline.Token);
+        Assert.Equal(requested, selection.RuntimeUrl);
+        Assert.Null(selection.GetConnectionInfo());
+        var queued = manager.EnsureStartedAsync(requested, deadline.Token);
+        selection.RuntimeUrl = remote;
+        resume.SetResult();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => start);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queued);
+        Assert.Equal(0, stops);
+        Assert.Equal(remote, selection.RuntimeUrl);
+        Assert.Equal(published, RuntimeConnectionInfoStore.Load(path));
     }
 
     [Fact]

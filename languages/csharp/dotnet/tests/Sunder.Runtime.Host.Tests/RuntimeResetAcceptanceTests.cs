@@ -34,9 +34,10 @@ public sealed class RuntimeResetAcceptanceTests
         Directory.CreateDirectory(paths.CatalogRootPath);
         File.WriteAllText(paths.RpcPermissionFilePath, "capability-decisions");
         WriteSentinel(userFile, "user-file");
-        CreateExecutionRuntimeDerivedState(paths);
         var policySentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.PackagePolicyDirectory, new string('a', 64) + ".json");
         WriteSentinel(policySentinel, "disposable-policy");
+        var presentation = Path.Combine(paths.LocalBrowserProjectionRootPath, new string('c', 64) + ".zip");
+        WriteSentinel(presentation, "installed-presentation");
         var supervisionSentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory, new string('b', 32) + ".json");
         WriteSentinel(supervisionSentinel, "retained-loaded-process-evidence");
 
@@ -45,6 +46,36 @@ public sealed class RuntimeResetAcceptanceTests
         try
         {
             Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
+            Assert.True((await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero)).Success);
+            Assert.Equal("installed-presentation", File.ReadAllText(presentation));
+            var unknown = Path.Combine(paths.LocalBrowserProjectionRootPath, "user-file.zip");
+            WriteSentinel(unknown, "unknown");
+            await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero));
+            Assert.Equal("unknown", File.ReadAllText(unknown));
+            Assert.True(File.Exists(presentation));
+            File.Delete(unknown);
+            CreateExecutionRuntimeDerivedState(paths);
+
+            // macOS reports a physical executable path after exec. A configured
+            // state root using the trusted /var alias must give the launcher
+            // and its durable lease the same path, including before install.
+            if (OperatingSystem.IsMacOS())
+            {
+                var child = Guid.NewGuid().ToString("N");
+                Environment.SetEnvironmentVariable(RuntimeLocalState.StateRootEnvironmentVariable, $"/var/tmp/{child}");
+                var configuredPaths = new RuntimePackagePaths();
+                // Earlier versions stored absolute paths with the configured
+                // spelling in catalogs and in-flight package transactions.
+                Assert.Equal($"/var/tmp/{child}", configuredPaths.RootPath);
+                Assert.True(configuredPaths.IsCanonicalInstalledPath(PackageId, PackageVersion,
+                    $"/var/tmp/{child}/installed/{PackageId}/{PackageVersion}"));
+                Assert.Equal(new RuntimePackagePaths($"/private/var/tmp/{child}").ExecutionRuntimeRootsPath,
+                    configuredPaths.ExecutionRuntimeRootsPath);
+            }
+            var configured = OperatingSystem.IsMacOS() && runtimeRoot.StartsWith("/private/var/", StringComparison.Ordinal)
+                ? runtimeRoot["/private".Length..] : runtimeRoot;
+            Environment.SetEnvironmentVariable(RuntimeLocalState.StateRootEnvironmentVariable, configured);
+            Assert.Equal(paths.ExecutionRuntimeRootsPath, new RuntimePackagePaths().ExecutionRuntimeRootsPath);
             reset = await RuntimeStateReset.ResetAsync(TimeSpan.Zero);
         }
         finally
@@ -69,6 +100,7 @@ public sealed class RuntimeResetAcceptanceTests
             runtimeReset.RelativePaths);
         Assert.False(Directory.EnumerateFileSystemEntries(paths.ExecutionRuntimeStoreRootPath).Any());
         Assert.False(File.Exists(policySentinel));
+        Assert.False(File.Exists(presentation));
         Assert.Equal("retained-loaded-process-evidence", File.ReadAllText(supervisionSentinel));
         Assert.Equal("package-data", File.ReadAllText(packageDataSentinel));
         Assert.Equal("credentials", File.ReadAllText(credentialsSentinel));
@@ -145,6 +177,13 @@ public sealed class RuntimeResetAcceptanceTests
                 Permissions = Array.Empty<object>(),
             });
             File.WriteAllText(paths.RpcPermissionFilePath, rpcPermissionSentinel);
+            var navigation = Path.Combine(runtimeRoot, RuntimeStateDescriptor.ShellNavigationFile);
+            File.WriteAllText(navigation, "navigation-sentinel");
+            var stacks = Path.Combine(runtimeRoot, RuntimeStateDescriptor.StackLibraryDirectory);
+            Directory.CreateDirectory(stacks);
+            File.WriteAllText(Path.Combine(stacks, "index.json"), "saved-stacks");
+            var uncommitted = navigation + $".tmp-{Guid.NewGuid():N}";
+            File.WriteAllText(uncommitted, "interrupted-write");
             var userFile = Path.Combine(root, "user-file.txt");
             File.WriteAllText(userFile, "user-file-sentinel");
             CreateExecutionRuntimeDerivedState(paths);
@@ -172,6 +211,9 @@ public sealed class RuntimeResetAcceptanceTests
             Assert.False(Directory.Exists(paths.ExecutionRuntimeTombstoneRootPath));
             Assert.Equal("credential-sentinel", File.ReadAllText(credentialsSentinel));
             Assert.Equal(rpcPermissionSentinel, File.ReadAllText(paths.RpcPermissionFilePath));
+            Assert.Equal("navigation-sentinel", File.ReadAllText(navigation));
+            Assert.Equal("saved-stacks", File.ReadAllText(Path.Combine(stacks, "index.json")));
+            Assert.False(File.Exists(uncommitted));
             Assert.Equal("user-file-sentinel", File.ReadAllText(userFile));
             Assert.False(string.IsNullOrWhiteSpace(reset.ReceiptRelativePath));
             Assert.True(File.Exists(Path.Combine(runtimeRoot, reset.ReceiptRelativePath)));

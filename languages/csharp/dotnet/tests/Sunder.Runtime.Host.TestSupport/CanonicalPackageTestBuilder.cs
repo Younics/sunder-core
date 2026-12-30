@@ -211,6 +211,25 @@ internal static class CanonicalPackageTestBuilder
         }));
     }
 
+    public static void AddBrowserPresentation(string root, JsonObject manifest)
+    {
+        manifest["manifestVersion"] = 2;
+        manifest["targets"]!.AsArray().Add(new JsonObject
+        {
+            ["role"] = "app", ["rid"] = "browser-wasm", ["kind"] = "browser",
+            ["entryPoint"] = "index.html", ["sdkVersion"] = "1.0.0",
+            ["requiredHostCapabilities"] = new JsonArray("core.v1", "browser-bridge.v1"),
+            ["views"] = new JsonArray(new JsonObject
+            {
+                ["viewId"] = manifest["id"]!.GetValue<string>() + ".main", ["displayName"] = "Main", ["route"] = "/",
+                ["defaultPlacement"] = "middle", ["showInHotbar"] = true,
+            }),
+        });
+        var publication = Path.Combine(root, "payload", "app", "browser-wasm");
+        Directory.CreateDirectory(publication);
+        File.WriteAllText(Path.Combine(publication, "index.html"), "<!doctype html>");
+    }
+
     public static void WriteContentIndex(string root)
     {
         var indexPath = Path.Combine(root, "manifest", "content-index.json");

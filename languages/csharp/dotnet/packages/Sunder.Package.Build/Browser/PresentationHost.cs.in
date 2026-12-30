@@ -1,0 +1,186 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices.JavaScript;
+using System.Text.Json;
+using Avalonia.Controls;
+using Sunder.App.Bridge;
+
+namespace Sunder.Presentation;
+
+// This adapter lives inside the untrusted presentation. It has no Host credentials,
+// native service channel or ambient storage authority.
+internal sealed partial class PresentationHost(JsonElement profile, string? scope = null, JsonElement deadline = default,
+    PresentationTasks? tasks = null)
+    : IAppPackageHostV1, IAppContributionSinkV1
+{
+    private static int _last;
+    private bool _disposed;
+    internal Dictionary<string, Func<Control>> Views { get; } = new(StringComparer.Ordinal);
+    public string PackageId => Identity.PackageId;
+    public string PackageVersion => Identity.Version;
+    public string ContentRootPath => throw Unavailable();
+
+    // The SDK reads the profile synchronously during composition. Resolve it
+    // first, on the same service surface that owns all subsequent calls.
+    internal static async Task<PresentationHost> ConnectAsync(PresentationTasks tasks, CancellationToken token)
+    {
+        var none = JsonElement.Parse("null");
+        var host = new PresentationHost(none, tasks: tasks);
+        if (!Identity.UsesRpc || !HasServices()) return host;
+        var limits = await host.CallAsync("rpc.profile", none, token);
+        if (limits.ValueKind != JsonValueKind.Object) throw Unavailable();
+        return new PresentationHost(limits, tasks: tasks);
+    }
+
+    public void RegisterView(AppViewRegistrationV1 registration, Func<Control> factory)
+        => Views.Add(registration.Id, factory);
+    public void RegisterSettingsView(Func<Control> factory) => Views.Add(Identity.SettingsViewId, factory);
+
+    public JsonElement Get(string operation, JsonElement arguments) => operation switch
+    {
+        "views.owned-lifetime.v1" => JsonElement.Parse("true"),
+        "logging.enabled" or "callbacks.available" => JsonElement.Parse("false"),
+        "logging.write" => JsonElement.Parse("null"),
+        "background.list" => Tasks.List(arguments.GetProperty("groupKey").GetString()),
+        "background.cancel" => JsonSerializer.SerializeToElement(Tasks.Cancel(arguments.GetProperty("taskId").GetGuid())),
+        "rpc.profile" => profile,
+        "rpc.deadline" when scope is not null => deadline,
+        _ => throw Unavailable(),
+    };
+
+    private static NotSupportedException Unavailable() => new("This service is unavailable in the Browser presentation.");
+    public Task RunStateUpdateAsync(string key, Func<CancellationToken, CancellationToken, Task> update, CancellationToken token) => throw Unavailable();
+    private PresentationTasks Tasks => !_disposed && tasks is not null ? tasks : throw Unavailable();
+    public JsonElement QueueBackgroundTask(JsonElement request, Func<AppBackgroundTaskContextV1, Task> execute)
+        => Tasks.Enqueue(request, execute);
+    public IDisposable SubscribeBackgroundTasks(Action<JsonElement> changed) => Tasks.Subscribe(changed);
+
+    public ValueTask<JsonElement> InvokeAsync(string operation, JsonElement arguments, CancellationToken token)
+        => operation switch
+        {
+            "settings.get" or "settings.stored" or "settings.set" or "settings.delete"
+                when scope is null && HasServices() => CallAsync(operation, arguments, token),
+            "shell.open" or "navigation.package-settings" when scope is null => OpenViewAsync(arguments, token),
+            "rpc.discover" or "rpc.provider" or "rpc.invoke" => CallAsync(operation, arguments, token),
+            "rpc.report" => ValueTask.FromResult(JsonElement.Parse("false")),
+            _ => throw Unavailable(),
+        };
+
+    private static async ValueTask<JsonElement> OpenViewAsync(JsonElement arguments, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!JSHost.GlobalThis.HasProperty("sunderPresentationOpen")) return JsonElement.Parse("false");
+        var number = checked(++_lastViewRequest);
+        try
+        {
+            var opened = await RequestView(number, arguments.GetRawText()).WaitAsync(token);
+            return JsonElement.Parse(opened ? "true" : "false");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            CancelView(number);
+            throw;
+        }
+    }
+
+    private static int _lastViewRequest;
+    [JSImport("globalThis.sunderPresentationOpen")]
+    private static partial Task<bool> RequestView(int number, string body);
+    [JSImport("globalThis.sunderPresentationCancelOpen")]
+    private static partial void CancelView(int number);
+
+    public async ValueTask<IAppServiceChannelV1> OpenAsync(string operation, JsonElement arguments, CancellationToken token)
+    {
+        if (operation != "rpc.scope" || scope is not null) throw Unavailable();
+        token.ThrowIfCancellationRequested();
+        // Once submitted, collect the ID even if the caller cancels. A
+        // receiver-owned scope can otherwise live until the view closes.
+        var pending = OpenScopeAsync(arguments);
+        try { return await pending.WaitAsync(token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = CloseAbandonedScopeAsync(pending);
+            throw;
+        }
+    }
+
+    private async Task<PresentationHost> OpenScopeAsync(JsonElement arguments)
+    {
+        var result = await CallAsync("rpc.scope", arguments, CancellationToken.None);
+        return new PresentationHost(profile, result.GetProperty("id").GetString() ?? throw Unavailable(), result.GetProperty("deadlineUtc"));
+    }
+
+    private static async Task CloseAbandonedScopeAsync(Task<PresentationHost> pending)
+    {
+        try { await (await pending).DisposeAsync(); }
+        catch (Exception) { /* The Host retires all scopes on disconnect. */ }
+    }
+
+    public async IAsyncEnumerable<JsonElement> WatchAsync(string operation, JsonElement arguments,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        if (operation is not ("rpc.watch" or "rpc.subscribe")) throw Unavailable();
+        var (number, response) = Begin(operation, arguments, token);
+        try
+        {
+            while (true)
+            {
+                var reply = await response.WaitAsync(token);
+                if (reply == "end:") yield break;
+                yield return Read(reply, "item:");
+                token.ThrowIfCancellationRequested();
+                response = Advance(number);
+            }
+        }
+        finally { Cancel(number); }
+    }
+
+    private (int, Task<string>) Begin(string operation, JsonElement arguments, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        token.ThrowIfCancellationRequested();
+        // An older shell cannot supply upload fragments. Keep its original
+        // profile request so it continues to report zero content capacity.
+        var body = operation == "rpc.profile" && JSHost.GlobalThis.HasProperty("sunderPresentationSupply")
+            ? JsonSerializer.Serialize(new { operation, scope, arguments, content = true })
+            : JsonSerializer.Serialize(new { operation, scope, arguments });
+        if (System.Text.Encoding.UTF8.GetByteCount(body) > 1024 * 1024) throw Unavailable();
+        var number = checked(++_last);
+        return (number, Request(number, body));
+    }
+
+    private async ValueTask<JsonElement> CallAsync(string operation, JsonElement arguments, CancellationToken token)
+    {
+        var (number, response) = Begin(operation, arguments, token);
+        try { return Read(await response.WaitAsync(token), "value:"); }
+        finally { Cancel(number); }
+    }
+
+    private static JsonElement Read(string reply, string expected)
+    {
+        if (reply.StartsWith("error:", StringComparison.Ordinal))
+            throw new AppServiceExceptionV1("rpc", JsonElement.Parse(reply[6..]).GetProperty("error"),
+                "The package service rejected the operation.");
+        if (!reply.StartsWith(expected, StringComparison.Ordinal)) throw Unavailable();
+        return JsonElement.Parse(reply[expected.Length..]);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        try
+        {
+            if (scope is not null)
+                await CallAsync("rpc.close", JsonElement.Parse("null"), CancellationToken.None);
+        }
+        finally { _disposed = true; }
+    }
+
+    [JSImport("globalThis.sunderPresentationHasServices")]
+    private static partial bool HasServices();
+    [JSImport("globalThis.sunderPresentationRequest")]
+    private static partial Task<string> Request(int number, string body);
+    [JSImport("globalThis.sunderPresentationAdvance")]
+    private static partial Task<string> Advance(int number);
+    [JSImport("globalThis.sunderPresentationCancel")]
+    private static partial void Cancel(int number);
+}

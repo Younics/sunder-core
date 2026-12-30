@@ -90,7 +90,16 @@ public sealed partial class ImplementationFirstRpcBuildTests
             Assert.True(File.Exists(Path.Combine(source, "role-inputs.v1.json")));
             CopyDirectory(source, Path.Combine(handoff, rid));
             var evidence = await File.ReadAllBytesAsync(Path.Combine(handoff, rid, "role-inputs.v1.json"));
-            using (var json = JsonDocument.Parse(evidence)) AssertMatchesSchema(Path.Combine(FindRepositoryRoot(), "specs/package/v1/prebuilt-role-inputs/evidence.schema.json"), json.RootElement);
+            using (var json = JsonDocument.Parse(evidence))
+            {
+                AssertMatchesSchema(Path.Combine(FindRepositoryRoot(), "specs/package/v1/prebuilt-role-inputs/evidence.schema.json"), json.RootElement);
+                var files = json.RootElement.GetProperty("inputs").GetProperty("externalInputs").EnumerateArray()
+                    .Select(file => file.GetProperty("path").GetString()).ToArray();
+                // A clean restore can make the generated NuGet imports newer
+                // than every tooling target. Both still use the same toolset.
+                Assert.Contains("import:Sunder.Package.Build.Authoring.RoleInputs.targets", files);
+                Assert.Contains("import:Sunder.Package.Build.Authoring.Outer.targets", files);
+            }
             selections.Add(new JsonObject { ["runtimeIdentifier"] = rid, ["path"] = rid + "/role-inputs.v1.json", ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(evidence)) });
             Assert.DoesNotContain(native, System.Text.Encoding.UTF8.GetString(evidence), StringComparison.Ordinal);
         }
@@ -137,6 +146,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
         await File.WriteAllTextAsync(assetsPath, assets.ToJsonString()); await Reject(); await File.WriteAllBytesAsync(assetsPath, assetsBytes);
         var originalSelection = await File.ReadAllBytesAsync(selection);
         foreach (var property in new[] { "-p:RuntimeIdentifier=linux-musl-x64", "-p:BuildProjectReferences=true", "-p:SunderPackageBuildTaskSourceIsImmutable=false",
+                     "-p:SunderPackageBrowser=true",
                      "-p:SunderPackageComposeRuntimeIdentifiers=\"" + first + ";" + first + "\"" }) await Reject(property);
         var missing = JsonNode.Parse(originalSelection)!; missing["inputs"]!.AsArray().RemoveAt(1);
         await File.WriteAllTextAsync(selection, missing.ToJsonString()); await Reject(); await File.WriteAllBytesAsync(selection, originalSelection);
@@ -181,20 +191,34 @@ public sealed partial class ImplementationFirstRpcBuildTests
         };
         foreach (var cancel in new[] { true, false })
         {
-            var operation = Prepared(); var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            operation.BeforeInputLeaseAcquisition = () => entered.SetResult();
-            Task<bool> attempt;
-            using (GeneratedOutputLock.Acquire([evidencePath]))
+            var operation = Prepared();
+            using var holder = GeneratedOutputLock.Acquire([evidencePath]);
+            using var contender = OutputLockContenderBarrier<bool>.Start(attempting =>
             {
-                attempt = System.Threading.Tasks.Task.Run(operation.Execute);
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                if (cancel)
+                operation.WaitingForInputLease = path =>
                 {
-                    operation.Cancel(); Assert.False(await attempt.WaitAsync(TimeSpan.FromSeconds(10)));
+                    if (path == evidencePath + GeneratedOutputLock.LockSuffix) attempting();
+                };
+                return operation.Execute();
+            }, () => $"Waiting for native evidence: {evidencePath}; cancel={cancel}");
+            try
+            {
+                await contender.WaitForAttemptAsync(TimeSpan.FromSeconds(30));
+                if (cancel) operation.Cancel();
+                else
+                {
+                    await File.AppendAllTextAsync(sourcePath, "\n// source changed while the native-input lease was held\n");
+                    holder.Dispose();
                 }
-                else await File.AppendAllTextAsync(sourcePath, "\n// source changed while the native-input lease was held\n");
+                Assert.False(await contender.Completion.WaitAsync(TimeSpan.FromSeconds(30)));
             }
-            Assert.False(await attempt.WaitAsync(TimeSpan.FromSeconds(10)));
+            finally
+            {
+                // A timeout must not leave the packer releasing locks while
+                // the temporary checkout is being deleted.
+                operation.Cancel();
+                await contender.Completion;
+            }
             Assert.Equal(prior, await File.ReadAllBytesAsync(archive));
             await File.WriteAllBytesAsync(sourcePath, sourceBytes);
         }

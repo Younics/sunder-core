@@ -1,0 +1,129 @@
+using System.Runtime.InteropServices.JavaScript;
+using System.Text.Json;
+
+namespace Sunder.Presentation;
+
+internal sealed partial class PresentationHost
+{
+    private const int MaxFragment = 20 * 1024;
+
+    private int ContentLimit(string operation)
+    {
+        if (operation != "rpc.content" || scope is null) throw Unavailable();
+        var limit = profile.GetProperty("maximumContentReferenceBytes").GetInt32();
+        return limit > 0 ? limit : throw Unavailable();
+    }
+
+    public async ValueTask<JsonElement> WriteAsync(string operation, JsonElement arguments, Stream content, CancellationToken token)
+    {
+        var limit = ContentLimit(operation);
+        var (number, pending) = Begin("rpc.content.write", arguments, token);
+        try
+        {
+            var buffer = new byte[MaxFragment];
+            while (true)
+            {
+                var reply = await pending.WaitAsync(token);
+                if (!reply.StartsWith("item:", StringComparison.Ordinal)) return Read(reply, "value:");
+                var size = Read(reply, "item:").GetInt32();
+                if (size is <= 0 or > MaxFragment) throw Unavailable();
+                var count = await content.ReadAsync(buffer.AsMemory(0, size), token);
+                token.ThrowIfCancellationRequested();
+                if (count > limit) throw new InvalidDataException("Content exceeds the transfer limit.");
+                limit -= count;
+                pending = Supply(number, Convert.ToBase64String(buffer, 0, count));
+                if (count == 0) return Read(await pending.WaitAsync(token), "value:");
+            }
+        }
+        finally { Cancel(number); }
+    }
+
+    public async ValueTask<Stream?> OpenReadAsync(string operation, JsonElement arguments, CancellationToken token)
+    {
+        var limit = ContentLimit(operation);
+        var length = arguments.GetProperty("reference").GetProperty("length").GetInt64();
+        if (length < 0 || length > limit) throw Unavailable();
+        var (number, pending) = Begin("rpc.content.read", arguments, token);
+        try
+        {
+            // Acquire the reference now. Returning a lazy stream would defer
+            // single-use admission until after the caller has left this scope.
+            var stream = new ContentStream(number, length, token);
+            stream.Accept(await pending.WaitAsync(token));
+            return stream;
+        }
+        catch { Cancel(number); throw; }
+    }
+
+    private sealed class ContentStream(int number, long length, CancellationToken lifetime) : Stream
+    {
+        private ReadOnlyMemory<byte> _buffer;
+        private long _position;
+        private bool _end, _closed, _reading;
+
+        internal void Accept(string reply)
+        {
+            if (reply == "end:")
+            {
+                if (_position != length) throw new EndOfStreamException();
+                _end = true;
+                return;
+            }
+            _buffer = PresentationHost.Read(reply, "item:").GetBytesFromBase64();
+            if (_buffer.Length is <= 0 or > MaxFragment || _buffer.Length > length - _position)
+                throw new InvalidDataException("Unexpected content fragment.");
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_reading) throw new InvalidOperationException("A content read is already in progress.");
+            _reading = true;
+            try
+            {
+                lifetime.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (buffer.IsEmpty || _end) return 0;
+                if (_buffer.IsEmpty)
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken);
+                    Accept(await Advance(number).WaitAsync(linked.Token));
+                    if (_end) return 0;
+                }
+                var count = Math.Min(buffer.Length, _buffer.Length);
+                _buffer[..count].CopyTo(buffer);
+                _buffer = _buffer[count..];
+                _position += count;
+                return count;
+            }
+            catch { Dispose(); throw; }
+            finally { _reading = false; }
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
+            => ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !_closed)
+            {
+                _closed = true;
+                _buffer = default;
+                Cancel(number);
+            }
+            base.Dispose(disposing);
+        }
+        public override bool CanRead => !_closed;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [JSImport("globalThis.sunderPresentationSupply")]
+    private static partial Task<string> Supply(int number, string body);
+}

@@ -14,10 +14,14 @@ internal static class RemoteImageDecoder
         ReadOnlySpan<byte> content,
         string? contentType,
         out RemoteImageMetadata metadata)
+        => TryReadRasterMetadata(content, out metadata) && ContentTypeMatches(contentType, metadata.Format);
+
+    // Indexed shell artwork has a verified hash and no HTTP media type.
+    // Keep the media type check mandatory for the network image loader.
+    internal static bool TryReadRasterMetadata(ReadOnlySpan<byte> content, out RemoteImageMetadata metadata)
     {
         metadata = default;
         if (!TryReadMetadata(content, out var detected)
-            || !ContentTypeMatches(contentType, detected.Format)
             || detected.Width <= 0
             || detected.Height <= 0
             || detected.Width > MaxSourceDimension

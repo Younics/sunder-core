@@ -1,9 +1,11 @@
 # sunder-public-api-v2
 assembly Sunder.Package.Build, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null
-type public sealed class Sunder.Package.Build.Tasks.AggregateSunderPackageTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ITask
+type public sealed class Sunder.Package.Build.Tasks.AggregateSunderPackageTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ICancelableTask, Microsoft.Build.Framework.ITask
   method public .ctor()
   field public const System.String MarkerFileSuffix = ".sunder-aggregate-generated-output"
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserAppLeaves { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserRolePlans { public get; public set; }
   attribute Microsoft.Build.Framework.RequiredAttribute
   property Microsoft.Build.Framework.ITaskItem[] TargetLeaves { public get; public set; }
   property System.String ContractCacheRoot { public get; public set; }
@@ -20,6 +22,7 @@ type public sealed class Sunder.Package.Build.Tasks.AggregateSunderPackageTask :
   property System.String ProjectDirectory { public get; public set; }
   attribute Microsoft.Build.Framework.RequiredAttribute
   property System.String TargetDirectory { public get; public set; }
+  method public final virtual System.Void Cancel()
   method public override System.Boolean Execute()
 type public sealed class Sunder.Package.Build.Tasks.CleanSunderPackageOutputTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ITask
   method public .ctor()
@@ -260,6 +263,8 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageOperation
 type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ICancelableTask, Microsoft.Build.Framework.ITask
   method public .ctor()
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property System.Boolean BrowserApp { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BuildSdkInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }

@@ -1,0 +1,16 @@
+let port, attempts = 0;
+addEventListener("message", event => { [port] = event.ports; }, { once: true });
+document.addEventListener("click", event => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
+    event.preventDefault();
+    if (++attempts === 1) {
+        input.dispatchEvent(new Event("cancel"));
+    } else {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["From the browser"], "selection.txt", { type: "text/plain" }));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change"));
+    }
+    port.postMessage(document.querySelector("input[type=file]") ? "leaked input" : "input removed");
+}, true);

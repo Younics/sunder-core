@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sunder.Companions;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 
@@ -35,12 +36,33 @@ internal static class RuntimeHostStartInfoFactory
             WorkingDirectory = Path.GetDirectoryName(runtimeHostPath)!,
         };
         startInfo.Environment.Remove("SUNDER_EXECUTION_RUNTIME_DEVELOPMENT_STATE_ROOT");
+        startInfo.Environment.Remove(CompanionOrigin.Variable);
         if (managedSupervisor)
         {
             SanitizeManagedSupervisorEnvironment(startInfo.Environment);
+            try
+            {
+                startInfo.Environment[Sunder.Package.Hosting.RegistryBrowse.OriginVariable] = RegistryUrlHelper.DefaultRegistryUrl.AbsoluteUri;
+            }
+            catch (TypeInitializationException) { /* A missing marketplace must not prevent offline startup. */ }
+            // Launchers persist explicit settings. Never forward an arbitrary
+            // string (e.g. a pasted invitation); local use must still work.
+            try
+            {
+                if (CompanionOrigin.Current != CompanionOrigin.Reserved)
+                    startInfo.Environment[CompanionOrigin.Variable] = CompanionOrigin.Current;
+            }
+            catch (InvalidDataException) { /* Remote setup will report the invalid setting. */ }
             if (deploymentIdentity is not null)
             {
                 startInfo.Environment.Remove("SUNDER_HOST_RUNTIME_PATH");
+            }
+            // The service starts in the payload directory. Resolve development
+            // roots in the same working directory as the launcher's identity.
+            foreach (var variable in new[] { "SUNDER_HOST_STATE_ROOT", "SUNDER_RUNTIME_STATE_ROOT" })
+            {
+                if (startInfo.Environment.TryGetValue(variable, out var root) && !string.IsNullOrWhiteSpace(root))
+                    startInfo.Environment[variable] = Path.GetFullPath(root);
             }
         }
         startInfo.Environment["SUNDER_RUNTIME_CONNECTION_FILE"] = connectionInfoPath;

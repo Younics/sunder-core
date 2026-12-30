@@ -105,7 +105,7 @@ internal sealed class RegistryHttpClient(
         throw new HttpRequestException(message, inner: null, response.StatusCode);
     }
 
-    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken cancellationToken)
+    internal static async Task<byte[]> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken cancellationToken)
     {
         if (maxBytes < 0)
         {

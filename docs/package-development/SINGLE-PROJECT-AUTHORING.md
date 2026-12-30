@@ -324,6 +324,192 @@ module and host-supplied dependencies; it does not
 manually construct a substitute view model. Additional resource/generator cases
 are qualified when a supported package actually uses them.
 
+### Browser presentations (experimental)
+
+For a package with generated Avalonia views, add this property to the authored
+project and install the `wasm-tools` workload for the selected .NET 11 SDK:
+
+```xml
+<PropertyGroup>
+  <SunderPackageBrowser>true</SunderPackageBrowser>
+</PropertyGroup>
+```
+
+Run the usual Build or `PackSunderPackage` target. Build includes the presentation
+in `sunder-dev`. Pack produces one [Manifest V2 archive](../SUNDER-PACKAGE-STANDARD.md#browser-presentation-draft)
+with all selected native roles and a single `app/browser-wasm` target. The property
+defaults to false. Native-only packages keep Manifest V1 and require no WASM workload.
+
+Select the exact Worker methods and non-secret settings that the paired UI needs:
+
+```xml
+<ItemGroup>
+  <SunderBrowserRpcMethod Include="example.notes.search:notes:list" />
+  <SunderBrowserRpcMethod Include="example.notes.search:notes:watch" />
+  <SunderBrowserSetting Include="display.mode" />
+</ItemGroup>
+```
+
+Use the IDs from the App's contract descriptor, in `contract:service:method`
+order. The build sorts the items and rejects duplicates. An empty selection
+leaves that service unavailable. Keep native callbacks, executable paths and
+local file access out of these operations. For example, expose a method that
+changes just a timeout when the native settings form can also change a program
+path. Every Browser view in the package can call the selected RPC methods;
+only the package's settings view can use the selected settings keys.
+
+To make a [Stack contributor](STACKS.md) available on paired devices, select
+its Runtime **provider ID** in the same project:
+
+```xml
+<ItemGroup>
+  <SunderBrowserStackProvider Include="notes.stack" />
+</ItemGroup>
+```
+
+The Host uses this selection for both paired Desktop and Browser. Leave it
+out for local-only setup. Check everything the contributor can do, including
+its import and post-import handlers. Keep preview free of side effects,
+give selectable fields unique, stable IDs, and honor explicit deselections.
+Avoid putting private values in display names, labels, warnings or action IDs.
+Keep contributors that launch programs or configure credentials local until
+they have their own safe review flow.
+
+By default the first selected native RID supplies its compiled App assembly,
+including generated constructors, compiled XAML and embedded Avalonia resources.
+The assembly used for WebAssembly must contain portable IL without debug symbols.
+The build rejects platform binaries, P/Invoke, Worker assemblies and loose files
+under `lib/`.
+Localized dependencies can include resource-only satellites under
+`lib/<culture>/<dependency>.resources.dll`. Each satellite must come from the
+same selected App runtime assets as its parent and match the recorded hashes,
+assembly version, public key and culture. The frame loads these resources from
+the verified presentation, including when two cultures use the same filename.
+Put icons under `Assets/` and use `assets/` paths in view declarations. Only
+referenced view icons are copied into the presentation.
+
+For a user-selected file, open the Avalonia file picker from a user action
+and read `IStorageFile.OpenReadAsync()` with a byte limit and cancellation.
+Dispose the stream and the selected items. The file belongs to the client
+device. Its name is display metadata; it does not identify a path on the Host.
+Use a scoped content transfer when a Worker needs the bytes. The presentation
+loads the picker from its own verified assets and uses a browser file input.
+
+#### Keeping a native dependency on Desktop
+
+If a view depends on a native renderer or platform-specific dialog, set `SunderPackageBrowserCompile`
+alongside `SunderPackageBrowser`. The first RID builds a second App assembly
+from the same project. Use `$(SunderBrowserApp)` to select files and references
+and `#if SUNDER_BROWSER` for small code differences. The build sets both during
+the extra evaluation and compilation. For example, given two renderer files
+under the project directory:
+
+```xml
+<PropertyGroup>
+  <SunderPackageBrowser>true</SunderPackageBrowser>
+  <SunderPackageBrowserCompile>true</SunderPackageBrowserCompile>
+</PropertyGroup>
+<ItemGroup Condition="'$(SunderBrowserApp)' == 'true'">
+  <Compile Remove="DesktopRenderer.cs" />
+  <PackageReference Remove="Example.DesktopRenderer" />
+</ItemGroup>
+<ItemGroup Condition="'$(SunderBrowserApp)' != 'true'">
+  <Compile Remove="BrowserRenderer.cs" />
+</ItemGroup>
+```
+
+Place the `Remove` after the original reference. Both evaluations use the
+same restored graph. A Browser-only implementation may use libraries already
+restored by the project. Keep all source variants in the reviewed source root.
+For a linked replacement resource, remove the desktop item and give the
+replacement the same logical `Link`.
+
+The extra compilation has its own `sunder-roles/browser/<rid>` output and
+contributes only to WebAssembly. Desktop keeps its native assembly and symbols.
+The Worker is compiled once per native RID. Both Apps must agree on package
+identity, views, contracts, consumer permissions, RPC and settings requirements.
+Removing Desktop code can drop inferred requirements for services such as
+package development, storage and notifications from the second compilation.
+It cannot introduce new requirements. The native target keeps its complete
+requirements. Neither compile option grants Host access.
+With `SunderPackageBrowser=false` the extra compilation is inactive.
+
+#### View lifetime and services
+
+Use stable lowercase view IDs below the package ID. A settings control reserves
+`<package-id>.settings` and stays out of the hotbar. Declare 1–32 views including
+settings. Each frame starts one view in the selected Graphite theme. The initial
+navigation has empty parameters. A paired
+view can use [granted RPC operations](../COMPANION-RELAY.md#package-services).
+In the settings view, use `IPackageSettings` for the package's declared
+non-secret fields. Use typed Worker operations for credentials and shared
+application state. Standalone previews have no Host connection. Local files,
+raw storage and native services are unavailable to the presentation.
+
+`IBackgroundTaskQueue` schedules UI delegates in the current frame. The queue
+accepts up to 32 active requests (four running), keeps the last 32 terminal
+snapshots and limits each serialized request to 8,192 characters. Closing a frame
+cancels its queued and running delegates. A task ID, metadata and progress are
+private to that frame. For an operation that other devices can observe or that
+must continue after disconnect, start it in the Worker and expose its status
+and cancellation through your package API. Use the queue to observe that work.
+
+The producer generates a temporary `net11.0-browser` application, restores
+Browser, Fluent and Inter packages at the App's exact Avalonia version and
+publishes in Release. This additional restore can require network access even
+when the authored project was already restored. Managed trimming is disabled
+to preserve runtime serialization. The final uncompressed Browser files must
+fit the 64 MiB format limit. An invalid presentation or publish failure stops
+the build. For signed native inputs follow [prebuilt Pack](PREBUILT-ROLE-INPUTS.md#browser-inputs).
+
+#### Opening another view on a paired device
+
+To open a particular item from a search result, declare a link in the source
+and destination projects. For two views of the same package, declare it once.
+For example, put this exact item in both `example.search` and `example.notes`:
+
+```xml
+<ItemGroup>
+  <SunderBrowserViewLink Include="example.search:example.search.results:example.notes:example.notes.editor:noteId,line" />
+</ItemGroup>
+```
+
+The five parts are the source package ID, source view ID, destination package
+ID, destination view ID and a comma-separated list of permitted parameter
+names. Both views must be hotbar views. The two declarations must match,
+including case and key order. The build records up to 64 links in the verified
+Browser payload (`sunder-view-links.v1.txt`, up to 16 KiB).
+
+Call `IPackageShellViewService.OpenViewPanelAsync` from a click, tap or
+keyboard activation in the visible source view. For example:
+
+```csharp
+var opened = await shell.OpenViewPanelAsync("example.notes.editor",
+    new Dictionary<string, string?> { ["noteId"] = selectedId }, cancellationToken);
+```
+
+Supply at least one declared parameter. A link allows up to 16 distinct
+names. Each name starts with an ASCII letter, contains only ASCII letters,
+digits, `-` or `_`, and has at most 64 characters. Values are `null` or strings
+of up to 512 characters without control characters. The serialized request
+must fit in 8,192 characters. Treat all values as untrusted. Validate item
+identity and access in the destination before using them.
+
+The companion reuses the prepared view. Implement
+`IPackageViewNavigationPreparationTarget` to check the request and return
+`false` before the shell changes the selection. Finish positioning the view
+in `OnNavigationPresentedAsync`. For a view that needs only the final
+callback, implement `IPackageViewNavigationTarget`. Handle repeated requests
+and cancellation. A new selection or disconnect can interrupt delivery after
+the Host accepted a workspace change. If the call returns `false`, keep the
+source usable and let the user retry.
+
+To show an installed package's private settings view, call
+`IPackageSettingsNavigationService.OpenPackageSettingsAsync` without
+parameters. This requires no view link and cannot open the shell's
+credentials form. Standalone previews and older companions can decline
+either kind of request.
+
 ### Live editor integration
 
 Sunder is IDE-independent. The shared implementation uses a portable `netstandard2.0`

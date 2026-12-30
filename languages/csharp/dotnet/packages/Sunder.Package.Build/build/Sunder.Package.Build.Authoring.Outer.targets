@@ -1,8 +1,7 @@
 <Project>
   <Import Project="$(MSBuildThisFileDirectory)Sunder.Package.Build.Authoring.RoleInputs.targets" />
-  <!-- No mixed authoring assembly is compiled. The ordinary Build request plans
-       the complete source once, then compiles this same project with isolated
-       internal role properties. These are not developer-maintained projects. -->
+  <!-- No mixed authoring assembly is compiled. Each evaluation plans its full
+       source, then compiles the selected roles of the same project in isolation. -->
   <Target Name="Build" DependsOnTargets="BeforeBuild;_BuildSunderPackageRoles;AfterBuild" Returns="@(_SunderPackageRidResult)" />
   <Target Name="Compile" DependsOnTargets="_BuildSunderPackageRoles" />
   <Target Name="CoreCompile" DependsOnTargets="_BuildSunderPackageRoles" />
@@ -35,33 +34,67 @@
     <PropertyGroup><_SunderRoleHasApp>@(_SunderPackageRolePlan->'%(HasApp)')</_SunderRoleHasApp></PropertyGroup>
   </Target>
 
-  <Target Name="_BuildSunderPackageRoles" DependsOnTargets="_PlanSunderPackageRoles;_AcquireSunderPackageRoleBuildLease;_CleanSunderUnusedPackageApp" Returns="@(_SunderPackageRidResult)">
+  <Target Name="_CompileSunderPackageRoles" DependsOnTargets="_PlanSunderPackageRoles">
     <Error Condition="'$(SunderPackageRidBuild)' != 'true' or '$(RuntimeIdentifier)' == ''" Text="package-authoring.rid-required: Role analysis requires an evaluated exact-RID package request." />
+    <Error Condition="'$(SunderBrowserApp)' == 'true' and ('$(_SunderCompileBrowser)' != 'true' or '$(_SunderRoleHasApp)' != 'true')"
+           Text="package-authoring.browser-invalid: A separate Browser compilation requires an App role." />
     <PropertyGroup>
       <_SunderRolePlanPath>@(_SunderPackageRolePlan->'%(SnapshotPath)')</_SunderRolePlanPath>
       <_SunderRolePlanSha256>@(_SunderPackageRolePlan->'%(Sha256)')</_SunderRolePlanSha256>
       <_SunderRoleSnapshotRoot>@(_SunderPackageRolePlan->'%(SnapshotGeneratedDirectory)')</_SunderRoleSnapshotRoot>
+      <_SunderAppFolder>app</_SunderAppFolder>
+      <_SunderAppFolder Condition="'$(SunderBrowserApp)' == 'true'">browser</_SunderAppFolder>
     </PropertyGroup>
     <ItemGroup>
-      <_SunderPackageRole Include="worker" OutputType="Exe" AssemblyName="$(AssemblyName)" CompilationRoot="%(_SunderPackageRolePlan.WorkerCompilationRoot)" />
-      <_SunderPackageRole Include="app" OutputType="Library" AssemblyName="$(AssemblyName).App" CompilationRoot="%(_SunderPackageRolePlan.AppCompilationRoot)" Condition="'%(_SunderPackageRolePlan.HasApp)' == 'true'" />
+      <_SunderPackageRole Include="worker" Folder="worker" OutputType="Exe" AssemblyName="$(AssemblyName)" CompilationRoot="%(_SunderPackageRolePlan.WorkerCompilationRoot)" Condition="'$(SunderBrowserApp)' != 'true'" />
+      <_SunderPackageRole Include="app" Folder="$(_SunderAppFolder)" OutputType="Library" AssemblyName="$(AssemblyName).App" CompilationRoot="%(_SunderPackageRolePlan.AppCompilationRoot)" Condition="'%(_SunderPackageRolePlan.HasApp)' == 'true'" />
     </ItemGroup>
     <Error Condition="'%(_SunderPackageRole.CompilationRoot)' == ''"
            Text="package-authoring.build-tool-mismatch: The role plan lacks its compiler snapshot. Rebuild Sunder.Package.Build so the task assembly and imported targets come from the same generation." />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderRoleRid);SunderPackageCompilationRole=%(_SunderPackageRole.Identity);SunderPackageRolePlanPath=$(_SunderRolePlanPath);SunderPackageRolePlanSha256=$(_SunderRolePlanSha256);SunderPackageRoleCompilationRoot=%(_SunderPackageRole.CompilationRoot);SunderPackageAnalysisGlobalUsingsFile=$([System.IO.Path]::GetFullPath('$(GeneratedGlobalUsingsFile)', '$(MSBuildProjectDirectory)'));AssemblyName=%(_SunderPackageRole.AssemblyName);OutputType=%(_SunderPackageRole.OutputType);SunderPackageProject=true;IntermediateOutputPath=$(_SunderRoleIntermediateRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/;OutputPath=$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/;AppendRuntimeIdentifierToOutputPath=false;ProjectAssetsFile=%(_SunderPackageRole.CompilationRoot)/roles/%(_SunderPackageRole.Identity)/restore/project.assets.json;MSBuildProjectExtensionsPath=%(_SunderPackageRole.CompilationRoot)/roles/%(_SunderPackageRole.Identity)/restore/"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderRoleRid);SunderPackageCompilationRole=%(_SunderPackageRole.Identity);SunderPackageRolePlanPath=$(_SunderRolePlanPath);SunderPackageRolePlanSha256=$(_SunderRolePlanSha256);SunderPackageRoleCompilationRoot=%(_SunderPackageRole.CompilationRoot);SunderPackageAnalysisGlobalUsingsFile=$([System.IO.Path]::GetFullPath('$(GeneratedGlobalUsingsFile)', '$(MSBuildProjectDirectory)'));AssemblyName=%(_SunderPackageRole.AssemblyName);OutputType=%(_SunderPackageRole.OutputType);SunderPackageProject=true;IntermediateOutputPath=$(_SunderRoleIntermediateRoot)sunder-roles/%(_SunderPackageRole.Folder)/$(_SunderRoleRid)/;OutputPath=$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Folder)/$(_SunderRoleRid)/;AppendRuntimeIdentifierToOutputPath=false;ProjectAssetsFile=%(_SunderPackageRole.CompilationRoot)/roles/%(_SunderPackageRole.Identity)/restore/project.assets.json;MSBuildProjectExtensionsPath=%(_SunderPackageRole.CompilationRoot)/roles/%(_SunderPackageRole.Identity)/restore/"
              RemoveProperties="OutDir;StartupObject;SunderPackagePrimaryProject;SunderPackageInnerBuild">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPackageRoleOutput" />
+    </MSBuild>
+    <OnError ExecuteTargets="_ReleaseSunderPackageRoleBuildLease" />
+  </Target>
+
+  <!-- The caller holds the role output lease across both compilations. This
+       evaluation contributes one App input to WASM publication only. -->
+  <Target Name="_BuildSunderBrowserApp" DependsOnTargets="_CompileSunderPackageRoles" Returns="@(_SunderBrowserAppInput)">
+    <Error Condition="'$(SunderBrowserApp)' != 'true'" Text="package-authoring.browser-invalid: Expected the Browser App evaluation." />
+    <ItemGroup>
+      <_SunderBrowserAppInput Include="@(_SunderQualifiedRoleInputFrame)"
+                             LeafPath="$(_SunderRoleOutputRoot)sunder-roles/browser/$(_SunderRoleRid)/sunder-dev"
+                             DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/browser/$(_SunderRoleRid)/"
+                             RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)"
+                             GlobalUsingsFile="$(GeneratedGlobalUsingsFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_BuildSunderPackageRoles" DependsOnTargets="_ValidateSunderNativeEvaluation;_PlanSunderPackageRoles;_AcquireSunderPackageRoleBuildLease;_CleanSunderUnusedPackageApp;_CompileSunderPackageRoles" Returns="@(_SunderPackageRidResult)">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderBrowserApp" BuildInParallel="false" StopOnFirstFailure="true"
+             Condition="'$(_SunderCompileBrowser)' == 'true'"
+             Properties="SunderBrowserApp=true;IntermediateOutputPath=$(_SunderRoleIntermediateRoot)sunder-browser-analysis/$(_SunderRoleRid)/">
+      <Output TaskParameter="TargetOutputs" ItemName="_SunderBrowserAppInput" />
     </MSBuild>
     <ItemGroup>
       <_SunderRoleLeaf Include="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/sunder-dev"
                        DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/" />
+      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'"
+                          RpcMethods="@(SunderBrowserRpcMethod)" Settings="@(SunderBrowserSetting)"
+                          ViewLinks="@(SunderBrowserViewLink)"
+                          StackProviders="@(SunderBrowserStackProvider)" SeparateCompilation="$(_SunderCompileBrowser)" />
+      <_SunderBrowserAppLeaf Include="%(_SunderBrowserAppInput.LeafPath)" Condition="'@(_SunderBrowserAppInput)' != ''"
+                             DiscoveryRoot="%(_SunderBrowserAppInput.DiscoveryRoot)" SnapshotPath="%(_SunderBrowserAppInput.RolePlanPath)"
+                             Sha256="%(_SunderBrowserAppInput.RolePlanSha256)" />
     </ItemGroup>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderRoleLeaf)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                BrowserRolePlans="@(_SunderBrowserPlan)" BrowserAppLeaves="@(_SunderBrowserAppLeaf)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                 ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(SunderDevOutputDiscoveryRoot)" ExpectedPackageVersion="$(Version)" />
     <ManageSunderPackageRoleInputsTask Action="Export" ProjectDirectory="$(MSBuildProjectDirectory)" CapturedInputs="@(_SunderQualifiedRoleInputFrame)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
-                                      RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)" DevPackagePath="$(SunderDevOutputPath)" GeneratedGlobalUsingsFile="$(GeneratedGlobalUsingsFile)">
+                                      BrowserInputs="@(_SunderBrowserAppInput)" RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)" DevPackagePath="$(SunderDevOutputPath)" GeneratedGlobalUsingsFile="$(GeneratedGlobalUsingsFile)">
       <Output TaskParameter="Result" ItemName="_SunderExportedRoleInputs" />
     </ManageSunderPackageRoleInputsTask>
     <ItemGroup>

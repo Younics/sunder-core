@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using Sunder.Package.Hosting;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Client;
@@ -98,10 +97,8 @@ public sealed class RegistryApiClient : IRegistryApiClient
 
     public async Task<IReadOnlyList<RegistryPackageSummary>> SearchAsync(string? query, int skip, int take, RegistrySearchSort sort = RegistrySearchSort.Downloads, CancellationToken cancellationToken = default)
     {
-        var path = $"{RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Packages)}?skip={skip}&take={Math.Clamp(take, 1, 100)}&sort={FormatSort(sort)}&thumbnails=true";
-        if (!string.IsNullOrWhiteSpace(query)) path += $"&query={Uri.EscapeDataString(query.Trim())}";
-        return await GetJsonAsync<IReadOnlyList<RegistryPackageSummary>>(
-            $"{path}&{DeviceProfileQuery(AppPackageTargetEnvironment.CurrentRid)}", cancellationToken) ?? [];
+        var path = RegistryBrowse.Search(query, skip, take, sort, AppPackageTargetEnvironment.CurrentRid);
+        return await GetJsonAsync<IReadOnlyList<RegistryPackageSummary>>(path, cancellationToken) ?? [];
     }
 
     public Task<RegistryPackageDetails?> GetPackageAsync(string packageId, CancellationToken cancellationToken = default)
@@ -111,24 +108,12 @@ public sealed class RegistryApiClient : IRegistryApiClient
 
     public Task<RegistryPackageDetails?> GetPackageOverviewAsync(string packageId, string? version, string rid, CancellationToken cancellationToken)
     {
-        var path = RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Package(packageId))
-            + "?" + DeviceProfileQuery(rid);
-        if (version is not null) path += $"&version={Uri.EscapeDataString(version)}";
-        return GetOrNullAsync<RegistryPackageDetails>(path, cancellationToken);
-    }
-
-    private static string DeviceProfileQuery(string rid)
-    {
-        var device = PackageHostCompatibility.CreateRegistryProfile(rid);
-        var profiles = device.Profiles.Select(profile => RegistryClientCompatibilityProfile.ProfilesQueryParameter
-            + "=" + Uri.EscapeDataString(JsonSerializer.Serialize(profile, JsonOptions)));
-        return RegistryClientCompatibilityProfile.RidQueryParameter + "=" + Uri.EscapeDataString(device.Rid) + "&" + string.Join('&', profiles);
+        return GetOrNullAsync<RegistryPackageDetails>(RegistryBrowse.Package(packageId, rid, version), cancellationToken);
     }
 
     public async Task<IReadOnlyList<RegistryStackSummary>> SearchStacksAsync(string? query, int skip, int take, RegistrySearchSort sort = RegistrySearchSort.Downloads, CancellationToken cancellationToken = default)
     {
-        var path = $"{RegistryApiRoutes.ToHttpClientRelativePath(RegistryApiRoutes.Stacks)}?skip={skip}&take={Math.Clamp(take, 1, 100)}&sort={FormatSort(sort)}";
-        if (!string.IsNullOrWhiteSpace(query)) path += $"&query={Uri.EscapeDataString(query.Trim())}";
+        var path = RegistryBrowse.Search(query, skip, take, sort, packageRid: null);
         return await GetJsonAsync<IReadOnlyList<RegistryStackSummary>>(path, cancellationToken) ?? [];
     }
 
@@ -296,7 +281,6 @@ public sealed class RegistryApiClient : IRegistryApiClient
 
         return uri;
     }
-    private static string FormatSort(RegistrySearchSort sort) => sort switch { RegistrySearchSort.Downloads => "downloads", RegistrySearchSort.Stars => "stars", _ => "updated" };
 
     public void Dispose()
     {

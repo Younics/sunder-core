@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>$(SunderCurrentTargetFramework)-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <WasmBuildNative>true</WasmBuildNative>
+    <PublishTrimmed>true</PublishTrimmed>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(SunderCompanionOriginFile)" Link="wwwroot/companion-origin.txt" Condition="'$(SunderCompanionOriginFile)' != ''" />
+    <Content Remove="wwwroot/companion-origin.txt" Condition="'$(SunderCompanionOriginFile)' != ''" />
+    <PackageReference Include="Avalonia.Browser" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="ZXing.Net" />
+    <ProjectReference Include="..\Sunder.Runtime.Contracts\Sunder.Runtime.Contracts.csproj" />
+    <ProjectReference Include="..\..\packages\Sunder.Sdk.Avalonia\Sunder.Sdk.Avalonia.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\shared\Companions\*.cs" Link="Companions\%(Filename)%(Extension)" />
+    <Compile Include="..\..\shared\Companions\Client\*.cs" Link="Companions\Client\%(Filename)%(Extension)" />
+    <Compile Include="..\Sunder.App\Services\AppPackageUiFaultRouter.cs" Link="AppPackageUiFaultRouter.cs" />
+    <Compile Include="..\Sunder.App\Services\RemoteImageDecoder.cs" Link="RemoteImageDecoder.cs" />
+    <Compile Include="..\..\shared\Themes\*.cs" Link="Themes\%(Filename)%(Extension)" />
+    <Compile Include="..\..\shared\PackageSettingsNavigation.cs" Link="Presentation\PackageSettingsNavigation.cs" />
+    <AvaloniaResource Include="..\..\shared\Companions\Client\*.axaml" Link="Companions\Client\%(Filename)%(Extension)" />
+    <AvaloniaResource Include="..\Sunder.App\Styles\ManagementWindowStyles.axaml" Link="ManagementWindowStyles.axaml" />
+    <AvaloniaResource Include="..\Sunder.App\Styles\IconResources.axaml" Link="IconResources.axaml" />
+    <AvaloniaResource Include="wwwroot\icons\192.png" Link="Assets\logo.png" />
+    <AvaloniaResource Include="..\Sunder.App\Assets\Images\logo.png" Link="Assets\Images\logo.png" />
+  </ItemGroup>
+  <Import Project="../../shared/BrowserPublish.targets" />
+</Project>

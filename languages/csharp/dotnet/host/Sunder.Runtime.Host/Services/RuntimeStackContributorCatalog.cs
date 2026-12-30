@@ -8,31 +8,34 @@ internal static class RuntimeStackContributorCatalog
     public static async Task<Dictionary<string, StackContributorRegistration>> GetExportersAsync(
         ISunderRpcClient client,
         ICollection<string> errors,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CompanionStackScope? scope = null)
         => await GetContributorsAsync(
             client,
             static metadata => metadata.SupportsExport,
             "exporter",
             errors,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, scope).ConfigureAwait(false);
 
     public static async Task<Dictionary<string, StackContributorRegistration>> GetImportersAsync(
         ISunderRpcClient client,
         ICollection<string> errors,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CompanionStackScope? scope = null)
         => await GetContributorsAsync(
             client,
             static metadata => metadata.SupportsImport,
             "importer",
             errors,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, scope).ConfigureAwait(false);
 
     private static async Task<Dictionary<string, StackContributorRegistration>> GetContributorsAsync(
         ISunderRpcClient client,
         Func<StackContributorMetadata, bool> include,
         string kind,
         ICollection<string> errors,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CompanionStackScope? scope)
     {
         var result = new Dictionary<string, StackContributorRegistration>(StringComparer.OrdinalIgnoreCase);
         await using var callScope = await client.CreateCallScopeAsync(
@@ -42,6 +45,9 @@ internal static class RuntimeStackContributorCatalog
             cancellationToken).ConfigureAwait(false);
         foreach (var provider in catalog.Providers)
         {
+            // A device's Stack grant cannot expose local-only contributors,
+            // even when another provider from the same package is selected.
+            if (scope is not null && !scope.Providers.Contains((provider.PackageId, provider.ProviderId))) continue;
             var rpc = new StackTransport.StackDomainClient(callScope, provider.Endpoint);
             try
             {

@@ -1608,7 +1608,10 @@ public sealed partial class StacksWindowViewModelTests
             runtimeApiClient ?? new FakeRuntimeApiClient(),
             registryClientFactory: _ => registryClient,
             registrySearchThrottleDelay: registrySearchThrottleDelay,
-            registryDetailSpinnerDelay: registryDetailSpinnerDelay);
+            registryDetailSpinnerDelay: registryDetailSpinnerDelay)
+        {
+            BindHostReview = () => new(() => runtimeApiClient ?? throw new InvalidOperationException()),
+        };
 
     private static RegistryStackSummary CreateRegistryStackSummary(string stackId, string name, RegistryStackStats? stats = null)
         => new(
@@ -1930,7 +1933,7 @@ public sealed partial class StacksWindowViewModelTests
         }
     }
 
-    private sealed class FakeRuntimeApiClient : IRuntimeStacksClient, TestSupport.IReadyRuntimePrerequisiteTestClient
+    private sealed partial class FakeRuntimeApiClient : IRuntimeStacksClient, TestSupport.IReadyRuntimePrerequisiteTestClient
     {
         private string? _exportPath;
         private IReadOnlyList<PackageUiSnapshotDescriptor> _stagedPackageSources = [];
@@ -2220,6 +2223,8 @@ public sealed partial class StacksWindowViewModelTests
 
         public Task DownloadContentAsync(ContentDownloadDescriptor download, string destinationPath, CancellationToken cancellationToken = default)
         {
+            if (_shared is not null && download.ContentHash == _shared.Sha256)
+                return File.WriteAllBytesAsync(destinationPath, _sharedBytes, cancellationToken);
             File.Copy(_exportPath ?? throw new InvalidOperationException("No Stack export is available."), destinationPath, overwrite: true);
             return Task.CompletedTask;
         }

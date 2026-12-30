@@ -25,6 +25,10 @@ public sealed class RuntimeHostStartInfoFactoryTests
         Assert.True(identityOption >= 0);
         Assert.Equal(identity, startInfo.ArgumentList[identityOption + 1]);
         Assert.False(startInfo.Environment.ContainsKey("SUNDER_HOST_RUNTIME_PATH"));
+        Assert.Equal(RegistryUrlHelper.DefaultRegistryUrl.AbsoluteUri, startInfo.Environment["SUNDER_HOST_MARKETPLACE_ORIGIN"]);
+        Assert.Equal(Environment.GetEnvironmentVariable("SUNDER_COMPANION_ORIGIN") is { } origin
+                && origin != "https://companion.invalid" ? origin : null,
+            startInfo.Environment.TryGetValue("SUNDER_COMPANION_ORIGIN", out var value) ? value : null);
         Assert.Equal(
             Path.GetFullPath(policyPath),
             startInfo.Environment[RuntimeResourcePolicyEnvironment.PolicyFilePathVariable]);
@@ -40,6 +44,7 @@ public sealed class RuntimeHostStartInfoFactoryTests
             ["SUNDER_RUNTIME_BEARER_TOKEN"] = "inherited-secret",
             ["SUNDER_WAIT_FOR_DEBUGGER"] = "1",
             ["SUNDER_UNRELATED_SECRET"] = "secret",
+            ["SUNDER_HOST_MARKETPLACE_ORIGIN"] = "https://untrusted.invalid/",
             ["sunder_runtime_bearer_token"] = "mixed-case-secret",
             ["sunder_wait_for_debugger"] = "1",
             [RuntimeResourcePolicyEnvironment.PolicyFilePathVariable] = "/inherited/policy.json",
@@ -69,6 +74,7 @@ public sealed class RuntimeHostStartInfoFactoryTests
         Assert.DoesNotContain("SUNDER_RUNTIME_BEARER_TOKEN", environment.Keys);
         Assert.DoesNotContain("SUNDER_WAIT_FOR_DEBUGGER", environment.Keys);
         Assert.DoesNotContain("SUNDER_UNRELATED_SECRET", environment.Keys);
+        Assert.DoesNotContain("SUNDER_HOST_MARKETPLACE_ORIGIN", environment.Keys);
         Assert.DoesNotContain("sunder_runtime_bearer_token", environment.Keys);
         Assert.DoesNotContain("sunder_wait_for_debugger", environment.Keys);
         Assert.DoesNotContain("SUNDER_EXECUTION_RUNTIME_DEVELOPMENT_STATE_ROOT", environment.Keys);
@@ -89,6 +95,7 @@ public sealed class RuntimeHostStartInfoFactoryTests
                 : "/tmp/sunder/runtime-resource-policy.json");
 
         Assert.False(startInfo.Environment.ContainsKey(RuntimeResourcePolicyEnvironment.PolicyFilePathVariable));
+        Assert.False(startInfo.Environment.ContainsKey("SUNDER_COMPANION_ORIGIN"));
         Assert.False(startInfo.Environment.ContainsKey(RuntimeResourcePolicyEnvironment.LaunchPayloadVariable));
     }
 

@@ -1,5 +1,7 @@
 type Sunder.Package.Build.Tasks.AggregateSunderPackageTask
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserAppLeaves { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserRolePlans { public get; public set; }
   property System.String ContractCacheRoot { public get; public set; }
   property System.String ContractLockPath { public get; public set; }
   property System.String ExpectedPackageVersion { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
@@ -183,6 +185,8 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
   property System.String AssemblyName { public get; public set; }
   property System.String AssetsDirectory { public get; public set; }
+  property System.Boolean BrowserApp { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] BrowserInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BuildSdkInputs { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] CapturedInputs { public get; public set; }
   property System.String Configuration { public get; public set; }

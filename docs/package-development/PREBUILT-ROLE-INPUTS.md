@@ -42,6 +42,34 @@ evidence. Run native tests against these retained bytes and bind the evidence di
 into the owning CI/release provenance. The digest sidecar is convenient producer
 output; an unauthenticated sidecar alone is not release approval or native attestation.
 
+### Browser inputs
+
+For a [Browser-enabled package](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental),
+select the producer first in the RID list used for Pack. Run its native Build
+with `SunderPackageBrowser=true` and the WASM workload installed. Run each
+other native Build with `-p:SunderPackageBrowser=false`. For example, with
+`linux-x64;win-x64` in that order, retain the Linux bundle containing
+`payload/app/browser-wasm/` and a native-only Windows bundle.
+
+Use `SunderPackageBrowser=true` at fan-in. Select the same native RIDs in
+the same order. The producer's qualification records the option, the evaluated
+`SunderBrowserRpcMethod`, `SunderBrowserSetting`, `SunderBrowserStackProvider`
+and `SunderBrowserViewLink` items, and the complete presentation by path,
+size and hash. Fan-in checks the generated view link file against those
+declarations. Changing any selection requires a fresh producer build.
+There is no additional Browser
+selection entry. Missing, extra or misplaced presentations fail validation.
+Fan-in needs neither the WASM workload nor a second publication step.
+
+If the producer uses `SunderPackageBrowserCompile=true`, retain that property
+at fan-in too. Its existing `role-inputs.v1.json` includes `browserApp` with
+the evaluated source and resource items, compiler constants, dependency
+closure, App receipt and plan hashes. Fan-in evaluates the project a second
+time to check those inputs without compiling either App. Changing just the
+Browser source selection, resources or references invalidates the evidence.
+Transfer the same qualified bundle as above. The intermediate Browser App
+directory stays on the producer.
+
 ## Portable reviewed inputs
 
 `SunderPackageRoleInputSourceRoot` identifies the reviewed source tree. Its default
@@ -58,7 +86,7 @@ Evidence binds:
   configuration, TFM, RID, compiler/framework-generator properties and SDK version.
 - The exact restored framework/RID dependency graph, including transitive library
   versions, package content hashes and asset selection, with host-local restore paths removed.
-- The actual complete managed Sunder task toolset, generator inputs, external imports,
+- The managed Sunder task toolset, its shipped targets and props, generator inputs, external imports,
   explicit assembly references and source-reference project trees.
 - Native role-plan identity, generated-source/resource/restore-input hashes, library
   selection, compile/runtime reference closures and complete Worker/App RPC receipts.

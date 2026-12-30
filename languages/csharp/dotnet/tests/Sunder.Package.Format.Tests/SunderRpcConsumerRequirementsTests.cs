@@ -45,6 +45,31 @@ public sealed class SunderRpcConsumerRequirementsTests
     }
 
     [Fact]
+    public void BrowserSelectionCannotWidenTheImportedAppMethodSet()
+    {
+        var source = Parse(Fixture["baseline"]!);
+        var manifest = new SunderPackageManifest
+        {
+            ManifestVersion = SunderPackageFormat.BrowserManifestVersion,
+            Targets = [new()
+            {
+                Role = "app", Rid = "browser-wasm", Kind = "browser",
+                BrowserAccess = new([source.ContractId + ":main:watch"], []),
+            }],
+            UsesContracts = [new() { Role = "app", ContractId = source.ContractId, Actions = ["discover", "invoke", "subscribe"] }],
+        };
+        var descriptors = new Dictionary<string, SunderRpcContractDescriptor> { [source.ContractId] = source };
+        var selected = new Dictionary<string, SunderRpcConsumerRequirements>();
+        var errors = new List<string>();
+        selected[source.ContractId] = new(source, [new("main", "watch")]);
+        PackageBrowserAccessValidator.ValidateContracts(manifest, descriptors, selected, errors);
+        Assert.Empty(errors);
+        selected[source.ContractId] = new(source, [new("main", "call")]);
+        PackageBrowserAccessValidator.ValidateContracts(manifest, descriptors, selected, errors);
+        Assert.Contains("outside the App's selected RPC methods", Assert.Single(errors));
+    }
+
+    [Fact]
     public void Requirements_MatchTheSharedCanonicalSelectorBytes()
     {
         var source = Parse(Fixture["baseline"]!);

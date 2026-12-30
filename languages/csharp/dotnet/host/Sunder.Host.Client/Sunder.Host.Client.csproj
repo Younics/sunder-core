@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="..\..\shared\Companions\CompanionHost.cs" Link="Companions\CompanionHost.cs" />
+    <Compile Include="..\..\shared\Companions\CompanionFieldGrants.cs" Link="Companions\CompanionFieldGrants.cs" />
+    <Compile Include="..\..\shared\Companions\CompanionOrigin.cs" Link="Companions\CompanionOrigin.cs" />
     <ProjectReference Include="..\Sunder.Host.Contracts\Sunder.Host.Contracts.csproj" />
     <ProjectReference Include="..\Sunder.Runtime.LocalState\Sunder.Runtime.LocalState.csproj" />
   </ItemGroup>

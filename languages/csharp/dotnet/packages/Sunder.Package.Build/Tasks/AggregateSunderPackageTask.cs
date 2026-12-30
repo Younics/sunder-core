@@ -10,10 +10,14 @@ using Sunder.Package.Build.Rpc.Authoring;
 
 namespace Sunder.Package.Build.Tasks;
 
-/// <summary>Aggregates validated exact-target Manifest V1 leaves into one canonical package tree.</summary>
-public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
+/// <summary>Aggregates validated target leaves into one canonical package tree.</summary>
+public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task, ICancelableTask
 {
     public const string MarkerFileSuffix = ".sunder-aggregate-generated-output";
+    private readonly CancellationTokenSource _cancellation = new();
+
+    public AggregateSunderPackageTask() => CancellationToken = _cancellation.Token;
+    public void Cancel() => _cancellation.Cancel();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,6 +29,8 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
 
     [Required]
     public ITaskItem[] TargetLeaves { get; set; } = [];
+    public ITaskItem[] BrowserRolePlans { get; set; } = [];
+    public ITaskItem[] BrowserAppLeaves { get; set; } = [];
 
     [Required]
     public string OutputPath { get; set; } = string.Empty;
@@ -58,6 +64,7 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
         string? temporaryPath = null;
         string? temporaryMarkerPath = null;
         string? temporaryImportsPath = null;
+        string? browserBuild = null;
         try
         {
             CancellationToken.ThrowIfCancellationRequested();
@@ -80,7 +87,10 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
             }
 
             var markerPath = output + MarkerFileSuffix;
-            var leafInputs = TargetLeaves
+            var separateBrowserApp = BrowserRolePlans.Length == 1 && BrowserRolePlans[0].GetMetadata("SeparateCompilation") == "true";
+            if (BrowserAppLeaves.Length != (separateBrowserApp ? 1 : 0) || InputsAlreadyLeased && BrowserRolePlans.Length != 0)
+                throw BrowserError("The Browser compilation inputs do not match the requested publication.");
+            var leafInputs = TargetLeaves.Concat(BrowserAppLeaves)
                 .Select(item =>
                 {
                     var leafRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.ItemSpec));
@@ -124,7 +134,7 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
                 }
             }
 
-            var leaves = ReadLeaves();
+            var leaves = ReadLeaves(TargetLeaves);
             if (leaves is null)
             {
                 return false;
@@ -167,6 +177,26 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
             var importsPath = output + SunderPackageFormat.DevelopmentImportsSuffix;
             temporaryImportsPath = importsPath + ".stage-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(temporaryPath);
+            if (BrowserRolePlans.Length != 0)
+            {
+                if (BrowserRolePlans.Length != 1 || InputsAlreadyLeased)
+                    throw new InvalidDataException("Browser publication requires one source role plan.");
+                var candidate = Path.Combine(parent, "sunder-browser-" + Guid.NewGuid().ToString("N"));
+                GeneratedOutputPathSafety.EnsureSafeAncestors(candidate, true, "Browser publication");
+                if (GeneratedOutputPathSafety.PathExists(candidate)) throw BrowserError("The publication directory already exists.");
+                browserBuild = Directory.CreateDirectory(candidate).FullName;
+                // The second App is an input to WASM publication only. Never add
+                // it to the native union, shared layer or contract inventory.
+                Leaf? portable = null;
+                if (separateBrowserApp)
+                {
+                    portable = ReadLeaves(BrowserAppLeaves)?.Single();
+                    if (portable is null) return false;
+                    var native = leaves.Single(leaf => leaf.Targets.Any(target => target.Key.Role == SunderPackageFormat.AppHostRole));
+                    RequireMatchingAppManifests(native.Manifest, portable.Manifest);
+                }
+                targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets, portable)];
+            }
             WriteAggregate(
                 temporaryPath,
                 packageManifest,
@@ -223,16 +253,17 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
         }
         finally
         {
+            TryDeleteDirectory(browserBuild);
             TryDeleteDirectory(temporaryPath);
             TryDeleteFile(temporaryMarkerPath);
             TryDeleteFile(temporaryImportsPath);
         }
     }
 
-    private IReadOnlyList<Leaf>? ReadLeaves()
+    private IReadOnlyList<Leaf>? ReadLeaves(ITaskItem[] inputs)
     {
-        var leaves = new List<Leaf>(TargetLeaves.Length);
-        foreach (var item in TargetLeaves)
+        var leaves = new List<Leaf>(inputs.Length);
+        foreach (var item in inputs)
         {
             var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.ItemSpec));
             if (!Directory.Exists(root))
@@ -548,14 +579,22 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
             .ThenBy(static target => RidOrder(target.Key.Rid))
             .ToArray();
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var logicalPaths = orderedTargets
+        // A Browser projection has no shared layers. Exclude it from both
+        // the numerator and denominator of every native factoring decision.
+        var nativeTargets = orderedTargets.Where(target => target.Key.Rid != SunderPackageFormat.BrowserRid).ToArray();
+        if (orderedTargets.SingleOrDefault(target => target.Key.Rid == SunderPackageFormat.BrowserRid) is { } browser)
+        {
+            foreach (var (path, file) in browser.Files)
+                Copy(file, $"{SunderPackageFormat.AppPayloadRoot}{SunderPackageFormat.BrowserRid}/{path}", outputPath, destinations);
+        }
+        var logicalPaths = nativeTargets
             .SelectMany(static target => target.Files.Keys)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
         foreach (var logicalPath in logicalPaths)
         {
             if (logicalPath == SunderRpcAuthoringDocuments.ModelProjectionLogicalPath) continue;
-            var occurrences = orderedTargets
+            var occurrences = nativeTargets
                 .Where(target => target.Files.ContainsKey(logicalPath))
                 .ToArray();
             if (sourceManifest.ContractBundles?.Any(bundle => bundle!.DescriptorPath == logicalPath) == true)
@@ -580,13 +619,13 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
                 }
                 continue;
             }
-            if (occurrences.Length == orderedTargets.Length && HaveIdenticalFile(occurrences, logicalPath))
+            if (occurrences.Length == nativeTargets.Length && HaveIdenticalFile(occurrences, logicalPath))
             {
                 Copy(occurrences[0].Files[logicalPath], SunderPackageFormat.SharedPayloadRoot + logicalPath, outputPath, destinations);
                 continue;
             }
 
-            foreach (var roleGroup in orderedTargets.GroupBy(static target => target.Key.Role))
+            foreach (var roleGroup in nativeTargets.GroupBy(static target => target.Key.Role))
             {
                 var roleTargets = roleGroup.ToArray();
                 var roleOccurrences = roleTargets.Where(target => target.Files.ContainsKey(logicalPath)).ToArray();
@@ -757,7 +796,10 @@ public sealed class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task
         => new()
         {
             ArchiveFormatVersion = source.ArchiveFormatVersion,
-            ManifestVersion = source.ManifestVersion,
+            // The manifest version describes the selected target inventory.
+            // Comparisons of package-wide declarations project out all targets.
+            ManifestVersion = targets.Any(target => target?.Rid == SunderPackageFormat.BrowserRid)
+                ? SunderPackageFormat.BrowserManifestVersion : SunderPackageFormat.CurrentManifestVersion,
             Id = source.Id,
             Name = source.Name,
             Summary = source.Summary,

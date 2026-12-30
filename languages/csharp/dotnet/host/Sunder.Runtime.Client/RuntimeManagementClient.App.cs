@@ -107,6 +107,16 @@ public sealed partial class RuntimeManagementClient
         await _responses.EnsureSuccessAsync(response, token).ConfigureAwait(false);
     }
 
+    public Task<RuntimeShellNavigationSnapshot> GetShellNavigationAsync(
+        CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
+        => GetRequiredAsync<RuntimeShellNavigationSnapshot>(
+            "shell/navigation", RuntimeProtocolFeatures.ShellNavigationV1, token, expectedConnection);
+
+    public Task<RuntimeShellNavigationCommit> UpdateShellNavigationAsync(
+        RuntimeShellNavigationUpdate update, CancellationToken token = default, Func<RuntimeConnectionInfo>? expectedConnection = null)
+        => PostAsync<RuntimeShellNavigationUpdate, RuntimeShellNavigationCommit>(
+            "shell/navigation", update, RuntimeProtocolFeatures.ShellNavigationV1, token, expectedConnection);
+
     public Task<RuntimeEventSnapshot> GetRuntimeEventSnapshotAsync(
         long afterSequenceId = 0,
         CancellationToken token = default)
@@ -301,6 +311,35 @@ public sealed partial class RuntimeManagementClient
             token).ConfigureAwait(false);
         return await _responses.ReadRequiredJsonAsync<bool>(response, token).ConfigureAwait(false);
     }
+
+    public Task<RuntimeStackLibrarySnapshot> ListStackLibraryAsync(CancellationToken token = default)
+        => GetRequiredAsync<RuntimeStackLibrarySnapshot>("stacks/library", RuntimeProtocolFeatures.StackLibraryV1, token);
+
+    public async Task<RuntimeStackLibraryItem> ShareStackAsync(Guid instance, string id, string sha256, string path,
+        CancellationToken token = default)
+    {
+        // Pin the connection before preflight. The upload itself contains private
+        // data, so checking the instance only when saving would be too late.
+        const string feature = RuntimeProtocolFeatures.StackLibraryV1;
+        if (instance == Guid.Empty || sha256 is not { Length: 64 } || string.IsNullOrWhiteSpace(id))
+            throw new ArgumentException("Review the Stack before sharing it.");
+        var connection = _transport.GetConnectionInfo() ?? throw new InvalidOperationException("No connected Host.");
+        var library = await GetRequiredAsync<RuntimeStackLibrarySnapshot>("stacks/library", feature, token, () => connection)
+            .ConfigureAwait(false);
+        if (library.RuntimeInstanceId != instance || library.Items.Any(s => s.Id == id))
+            throw new InvalidOperationException("Refresh the Host library before sharing this Stack.");
+        var upload = await UploadAsync(path, "uploads/stacks", "application/vnd.sunder.stack", token, feature,
+            () => connection, sha256).ConfigureAwait(false);
+        if (upload.ContentHash != sha256) throw new InvalidDataException("Stack transfer failed validation.");
+        return await PostAsync<RuntimeStackLibrarySave, RuntimeStackLibraryItem>("stacks/library/save",
+            new(instance, id, upload.UploadId, sha256), feature, token, () => connection).ConfigureAwait(false);
+    }
+
+    public Task<ContentDownloadDescriptor> OpenStackAsync(RuntimeStackLibrarySelection request, CancellationToken token = default)
+        => PostAsync<RuntimeStackLibrarySelection, ContentDownloadDescriptor>("stacks/library/open", request, RuntimeProtocolFeatures.StackLibraryV1, token);
+
+    public Task<RuntimeStackLibraryItem> RemoveStackAsync(RuntimeStackLibrarySelection request, CancellationToken token = default)
+        => PostAsync<RuntimeStackLibrarySelection, RuntimeStackLibraryItem>("stacks/library/remove", request, RuntimeProtocolFeatures.StackLibraryV1, token);
 
     public Task<RuntimeStackExportDiscoveryResponse> ListStackExportItemsAsync(CancellationToken token = default)
         => GetRequiredAsync<RuntimeStackExportDiscoveryResponse>("stacks/export/items", token);

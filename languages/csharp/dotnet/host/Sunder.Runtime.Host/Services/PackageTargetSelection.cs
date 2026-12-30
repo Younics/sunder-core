@@ -22,7 +22,7 @@ internal static class PackageTargetSelection
         var roles = PackageHostRoles.None;
         foreach (var key in SunderPackageTargetResolver.EnumerateTargets(manifest))
         {
-            if (acquiredTargets is not null && !acquiredTargets.Contains(key)) continue;
+            if (!InstalledPackageProjection.Includes(acquiredTargets, key.Role, key.Rid)) continue;
             roles |= key.Role switch
             {
                 SunderPackageFormat.AppHostRole => PackageHostRoles.App,

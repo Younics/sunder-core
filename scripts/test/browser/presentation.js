@@ -1,0 +1,104 @@
+// The companion bootstrap asks for limits even when the view uses no services.
+const profile = JSON.stringify({
+    effectiveProfileHash: "0".repeat(64), maximumRpcValueBytes: 65536, maximumValueDepth: 32,
+    maximumValueNodes: 1000, maximumObjectMembers: 128, maximumInlineDecodedBytes: 0,
+    maximumContentReferenceBytes: 0,
+});
+let step = "start";
+async function exercise(view, theme, width, expected, rows) {
+    step = `${view} ${expected}`;
+    const frame = document.createElement("iframe");
+    frame.sandbox = "allow-scripts";
+    frame.width = width;
+    frame.height = 624;
+    frame.src = rows ? "/presentation.html" : "/package/index.html";
+    const { port1, port2 } = new MessageChannel();
+    try {
+        const loaded = new Promise(resolve => { frame.onload = resolve; });
+        document.body.appendChild(frame);
+        await loaded;
+        if (frame.contentDocument !== null) throw new Error("Expected an opaque origin");
+        function receive() {
+            return new Promise(resolve => { port1.onmessage = e => resolve(rows ? e.data : e.data.status); });
+        }
+        let next = receive();
+        frame.contentWindow.postMessage({ protocol: "browser-bridge.v1", viewId: `example.presentation.${view}`, theme, rows },
+            "*", [port2]);
+        if (rows) {
+            const first = await next;
+            if (first?.action === "submit") {
+                if (JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
+                next = receive();
+                port1.postMessage({ call: first.call, kind: "value", body: profile });
+            }
+            if (await next !== "ready") throw new Error();
+            next = receive();
+            if (view === "other") {
+                async function command(id, view, sessionId, answer) {
+                    step = `link ${id} ${view}`;
+                    port1.postMessage({id, view, body:JSON.stringify({sessionId})});
+                    const result = await next;
+                    if (result.id !== id || result.view !== answer || result.phase !== view) throw new Error();
+                    next = receive();
+                }
+                await command(1, "prepare", "discard", "yes");
+                port1.postMessage({id:1, view:"abort"});
+                await command(2, "prepare", "invalid", "no");
+                await command(3, "prepare", "session:1", "yes");
+                // The first reveal must wait for placement of the requested
+                // session. The same document accepts a second selection.
+                port1.postMessage("present");
+                await command(3, "present", null, "yes");
+                await command(4, "prepare", "session:2", "yes");
+                await command(4, "present", null, "yes");
+            } else {
+                port1.postMessage("present");
+            }
+            if (view === "picker" && expected === "ready") {
+                for (const decision of ["cancel", "select"]) {
+                    step = `picker ${decision} cleanup`;
+                    if (await next !== "input removed") throw new Error();
+                    next = receive();
+                }
+                step = "picker read";
+                // Preparation serializes behind the first navigation. Make
+                // sure the asynchronous picker read completed before close.
+                port1.postMessage({id:1, view:"prepare", body:"{}"});
+                const result = await next;
+                if (result.id !== 1 || result.view !== "yes") throw new Error();
+                next = receive();
+                port1.postMessage({id:1, view:"abort"});
+            }
+        }
+        if ((!rows && expected !== "closed") || (rows && expected === "unavailable")) {
+            if (await next !== expected) throw new Error();
+            next = receive();
+        }
+        step = `close ${view}`;
+        port1.postMessage("close");
+        if (await next !== "closed") throw new Error();
+    } finally {
+        port1.close();
+        frame.remove();
+    }
+}
+
+try {
+    await exercise("home", "dark", 360, "closed"); // Close while the runtime is loading.
+    await exercise("home", "dark", 360, "ready");
+    await exercise("other", "light", 1040, "ready");
+    await exercise("settings", "dark", 360, "ready");
+    await exercise("unknown", "dark", 360, "unavailable");
+    step = "transfer picker assets";
+    const paths = await (await fetch("/paths.json")).json();
+    const rows = await Promise.all(paths.map(async path => [
+        path.slice("/package/".length), new Uint8Array(await (await fetch(path)).arrayBuffer()),
+    ]));
+    await exercise("other", "dark", 360, "ready", rows);
+    await exercise("picker", "dark", 360, "ready", rows);
+    const missing = rows.filter(([path]) => path !== "_content/Avalonia.Browser/storage.js");
+    await exercise("picker", "dark", 360, "unavailable", missing);
+    step = "pass";
+} finally {
+    await fetch(location.pathname, { method: "POST", headers: { "X-Check": step } });
+}

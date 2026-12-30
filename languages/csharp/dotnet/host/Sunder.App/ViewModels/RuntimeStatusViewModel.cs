@@ -23,6 +23,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     private readonly Func<Uri, CancellationToken, Task> _startRuntimeAsync;
     private readonly SemaphoreSlim _operationSemaphore = new(1, 1);
     private int _failedObservations;
+    private RuntimeConnectionState.HostSession _observedSession;
     private long? _observedGeneration;
     private int _healthyObservations;
 
@@ -42,7 +43,8 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         _persistPreferredRuntimeUrl = persistPreferredRuntimeUrl;
         _startRuntimeAsync = startRuntimeAsync ?? _runtimeAvailabilityManager.EnsureStartedAsync;
         SystemStatusText = initialSystemStatusText;
-        RuntimeAddressText = _runtimeConnectionState.RuntimeUrl.AbsoluteUri;
+        _observedSession = _runtimeConnectionState.CurrentSession;
+        RuntimeAddressText = _observedSession.RuntimeUrl.AbsoluteUri;
         ApplyInitialRuntimeState(initialSystemStatus, startupErrors);
     }
 
@@ -54,11 +56,24 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
 
     public bool ShowApplyRuntimeButton => !IsRuntimeRunning;
 
-    public bool ShowStartRuntimeButton => IsHostOnline && !IsRuntimeRunning;
+    private bool CanManageLocalHost => _runtimeConnectionState.CurrentSession.CanManageLocalHost;
 
-    public bool ShowStopRuntimeButton => IsHostOnline && IsRuntimeRunning;
-    public bool ShowStartHostButton => !IsHostOnline && !IsRuntimeRunning && _runtimeConnectionState.RuntimeUrl.IsLoopback;
-    public bool ShowRestartRuntimeButton => IsHostOnline && IsRuntimeRunning;
+    public bool ShowStartRuntimeButton => CanManageLocalHost && IsHostOnline && !IsRuntimeRunning;
+
+    public bool ShowStopRuntimeButton => CanManageLocalHost && IsHostOnline && IsRuntimeRunning;
+    public bool ShowStartHostButton => CanManageLocalHost && !IsHostOnline && !IsRuntimeRunning;
+    public bool ShowRestartRuntimeButton => CanManageLocalHost && IsHostOnline && IsRuntimeRunning;
+    public bool ShowRemoteAccessButton => IsHostOnline && _observedSession == _runtimeConnectionState.CurrentSession
+        && _observedSession.RuntimeUrl is { IsLoopback: true, Scheme: "http", AbsolutePath: "/", UserInfo.Length: 0,
+            Query.Length: 0, Fragment.Length: 0 };
+
+    internal RuntimeConnectionState.LocalHostOperation? BindCompanionOwner()
+    {
+        if (!ShowRemoteAccessButton || IsRuntimeBusy) return null;
+        var selected = _observedSession;
+        var operation = _runtimeConnectionState.BindLocalOperation(selected.RuntimeUrl);
+        return selected == _runtimeConnectionState.CurrentSession ? operation : null;
+    }
 
     [ObservableProperty]
     private bool _isHostOnline;
@@ -115,34 +130,26 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowStopRuntimeButton));
         OnPropertyChanged(nameof(ShowStartHostButton));
         OnPropertyChanged(nameof(ShowRestartRuntimeButton));
+        OnPropertyChanged(nameof(ShowRemoteAccessButton));
     }
 
     partial void OnRuntimeLastErrorChanged(string value) => OnPropertyChanged(nameof(ShowRuntimeError));
 
-    public async Task RefreshRuntimeAsync(CancellationToken cancellationToken = default)
+    public Task RefreshRuntimeAsync(CancellationToken cancellationToken = default)
+        => RefreshAddressAsync(persistPreference: false, cancellationToken);
+
+    public Task ApplyRuntimeAddressAsync(CancellationToken cancellationToken = default)
+        => RefreshAddressAsync(persistPreference: true, cancellationToken);
+
+    private async Task RefreshAddressAsync(bool persistPreference, CancellationToken cancellationToken)
     {
+        var requested = _runtimeConnectionState.CurrentSession;
         await _operationSemaphore.WaitAsync(cancellationToken);
         try
         {
-            if (ShowRuntimeAddressEditor && !TrySyncRuntimeAddressFromText(persistPreference: false))
-            {
-                return;
-            }
-
-            await RefreshRuntimeStateAsync(cancellationToken);
-        }
-        finally
-        {
-            _operationSemaphore.Release();
-        }
-    }
-
-    public async Task ApplyRuntimeAddressAsync(CancellationToken cancellationToken = default)
-    {
-        await _operationSemaphore.WaitAsync(cancellationToken);
-        try
-        {
-            if (!TrySyncRuntimeAddressFromText(persistPreference: true))
+            if (requested != _runtimeConnectionState.CurrentSession) return;
+            ObserveSelection(requested);
+            if ((persistPreference || ShowRuntimeAddressEditor) && !TrySyncRuntimeAddressFromText(persistPreference))
             {
                 return;
             }
@@ -170,19 +177,27 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     private async Task RunLifecycleAsync(string status, Func<Uri, CancellationToken, Task> operation,
         CancellationToken cancellationToken, bool useAddressEditor = false)
     {
+        var requested = _runtimeConnectionState.CurrentSession;
         await _operationSemaphore.WaitAsync(cancellationToken);
         try
         {
+            if (requested != _runtimeConnectionState.CurrentSession) return;
+            ObserveSelection(requested);
             if (useAddressEditor && ShowRuntimeAddressEditor && !TrySyncRuntimeAddressFromText(persistPreference: true))
             {
                 return;
             }
 
-            var runtimeUrl = _runtimeConnectionState.RuntimeUrl;
+            var session = _runtimeConnectionState.CurrentSession;
+            if (!session.CanManageLocalHost)
+            {
+                RuntimeLastError = "Host controls require a local connection.";
+                return;
+            }
             SetBusyState(status);
             try
             {
-                await operation(runtimeUrl, cancellationToken);
+                await operation(session.RuntimeUrl, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -190,6 +205,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
             }
             catch (Exception ex)
             {
+                if (session != _runtimeConnectionState.CurrentSession) return;
                 SetRuntimeState(
                     isRunning: false,
                     isReady: false,
@@ -202,9 +218,11 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
             finally
             {
                 IsRuntimeBusy = false;
+                ObserveSelection(_runtimeConnectionState.CurrentSession);
             }
 
-            await RefreshRuntimeStateAsync(cancellationToken);
+            if (session == _runtimeConnectionState.CurrentSession)
+                await RefreshRuntimeStateAsync(cancellationToken);
         }
         finally
         {
@@ -217,6 +235,8 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         if (!await _operationSemaphore.WaitAsync(0, cancellationToken)) return;
         try
         {
+            var session = _runtimeConnectionState.CurrentSession;
+            ObserveSelection(session);
             // Supervision already checks the gateway and private Runtime every
             // second. Refresh display metadata every fifth two-second tick while
             // that proof is current. Loss, replacement and manual actions never wait.
@@ -226,7 +246,8 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
             _observedGeneration = null;
             // Never apply or overwrite an address being edited in the flyout.
             await RefreshRuntimeStateAsync(cancellationToken, passive: true, policyUnavailable);
-            if (!policyUnavailable && IsRuntimeReady) _observedGeneration = provenGeneration;
+            if (!policyUnavailable && IsRuntimeReady && session == _runtimeConnectionState.CurrentSession)
+                _observedGeneration = provenGeneration;
         }
         finally
         {
@@ -259,10 +280,12 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
 
     private async Task RefreshRuntimeStateAsync(CancellationToken cancellationToken, bool passive = false, bool policyUnavailable = false)
     {
+        var session = _runtimeConnectionState.CurrentSession;
         if (!passive) SetBusyState("Checking runtime...");
         try
         {
             var host = await _runtimeAvailabilityManager.GetHostStatusAsync(cancellationToken);
+            if (session != _runtimeConnectionState.CurrentSession) return;
             IsHostOnline = host is not null;
             HostStatusText = IsHostOnline ? "Online" : "Offline";
             if (host is not null && host.State != HostRuntimeState.Ready)
@@ -281,6 +304,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
             try
             {
                 var systemStatus = await runtimeApiClient.GetSystemStatusAsync(probe.Token);
+                if (session != _runtimeConnectionState.CurrentSession) return;
                 if (systemStatus is not null)
                 {
                     SetRuntimeState(
@@ -306,6 +330,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
             }
 
             var isRuntimeHealthy = false;
+            if (session != _runtimeConnectionState.CurrentSession) return;
             try
             {
                 if (!passive && host is null) isRuntimeHealthy = await runtimeApiClient.IsRuntimeHealthyAsync(probe.Token);
@@ -319,6 +344,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
                 statusException ??= ex;
             }
 
+            if (session != _runtimeConnectionState.CurrentSession) return;
             SetRuntimeState(
                 isRunning: isRuntimeHealthy,
                 isReady: false,
@@ -333,6 +359,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         finally
         {
             IsRuntimeBusy = false;
+            ObserveSelection(_runtimeConnectionState.CurrentSession);
         }
     }
 
@@ -349,14 +376,19 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     {
         if (!RuntimeUrlHelper.TryParse(RuntimeAddressText, out var runtimeUrl) || runtimeUrl is null)
         {
-            RuntimeLastError = $"'{RuntimeAddressText}' is not a valid HTTP runtime URL.";
+            if (RuntimeUrlHelper.ContainsInvitation(RuntimeAddressText))
+            {
+                RuntimeAddressText = ConnectedRuntimeAddress;
+                RuntimeLastError = "Paste the pairing link in Remote Hosts.";
+            }
+            else RuntimeLastError = $"'{RuntimeAddressText}' is not a valid HTTP runtime URL.";
             SystemStatusText = "Runtime address invalid";
             RuntimeStatusBrush = RuntimeErrorBrush;
             return false;
         }
 
         _runtimeConnectionState.RuntimeUrl = runtimeUrl;
-        OnPropertyChanged(nameof(ConnectedRuntimeAddress));
+        ObserveSelection(_runtimeConnectionState.CurrentSession);
         RuntimeAddressText = runtimeUrl.AbsoluteUri;
         NotifyLifecycleControls();
 
@@ -366,6 +398,23 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         }
 
         return true;
+    }
+
+    private void ObserveSelection(RuntimeConnectionState.HostSession session)
+    {
+        if (_observedSession == session) return;
+        var previous = _observedSession;
+        _observedSession = session;
+        _observedGeneration = null;
+        _failedObservations = 0;
+        _healthyObservations = 0;
+        if (RuntimeAddressText == previous.RuntimeUrl.AbsoluteUri)
+            RuntimeAddressText = session.RuntimeUrl.AbsoluteUri;
+        OnPropertyChanged(nameof(ConnectedRuntimeAddress));
+        IsHostOnline = false;
+        HostStatusText = "Checking...";
+        SetRuntimeState(false, false, "Sunder Server", "Unknown", "Runtime unavailable", string.Empty);
+        NotifyLifecycleControls();
     }
 
     private void SetBusyState(string statusText)

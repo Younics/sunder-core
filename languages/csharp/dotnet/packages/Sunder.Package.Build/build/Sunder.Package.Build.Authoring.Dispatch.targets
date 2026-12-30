@@ -18,7 +18,7 @@
     <Exec Command="&quot;$(RunCommand)&quot; $(RunArguments)" WorkingDirectory="$(RunWorkingDirectory)" />
   </Target>
 
-  <Target Name="_InitializeSunderPackageDispatch" DependsOnTargets="_PrepareSunderPackageBuildTasks">
+  <Target Name="_InitializeSunderPackageDispatch" DependsOnTargets="_ValidateSunderNativeEvaluation;_PrepareSunderPackageBuildTasks">
     <Error Condition="'$(TargetFramework)' == ''" Text="package-authoring.framework-required: Select an evaluated target framework." />
     <Error Condition="'$(SunderPackageUsePrebuiltLeaves)' == 'true'" Text="Single-project prebuilt operations require qualified role-input evidence and cannot rebuild signed inputs." />
     <PropertyGroup>
@@ -98,6 +98,10 @@
       <_SunderPackRid Include="$(_SunderPackRids)" />
       <_SunderUnknownPackRid Include="@(_SunderPackRid)" Exclude="@(_SunderDeclaredRid)" />
     </ItemGroup>
+    <PropertyGroup>
+      <_SunderPackRids>@(_SunderPackRid)</_SunderPackRids>
+      <_SunderPackCheckRid>$(_SunderPackRids.Split(';').GetValue(0))</_SunderPackCheckRid>
+    </PropertyGroup>
     <Error Condition="'@(_SunderPackRid)' == '' or '@(_SunderUnknownPackRid)' != ''" Text="package-authoring.rid-invalid: Pack must select at least one declared RID." />
     <Error Condition="'@(_SunderPackRid->Count())' != '@(_SunderPackRid->Distinct()->Count())'" Text="package-authoring.rid-invalid: Pack RID selection contains duplicates." />
     <ManageSunderPackageOperationLockTask Action="Acquire" ProjectDirectory="$(MSBuildProjectDirectory)" OutputDirectories="@(_SunderDispatchLock)"
@@ -105,14 +109,13 @@
       <Output TaskParameter="LeaseId" PropertyName="_SunderPackageDispatchLease" />
     </ManageSunderPackageOperationLockTask>
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build;CheckSunderContracts" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPackRid.Identity);SunderPackageRidBuild=true;SunderPackageAuthoringOutputRoot=$(_SunderDispatchOutput);SunderPackageAuthoringIntermediateRoot=$(_SunderDispatchIntermediate);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-analysis/%(_SunderPackRid.Identity)/;OutputPath=$(_SunderDispatchOutput);AppendRuntimeIdentifierToOutputPath=false"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPackRid.Identity);SunderPackageRidBuild=true;SunderPackageAuthoringOutputRoot=$(_SunderDispatchOutput);SunderPackageAuthoringIntermediateRoot=$(_SunderDispatchIntermediate);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-analysis/%(_SunderPackRid.Identity)/;OutputPath=$(_SunderDispatchOutput);AppendRuntimeIdentifierToOutputPath=false;_SunderBrowserProducerRid=$(_SunderPackCheckRid);SunderPackageBrowser=$(SunderPackageBrowser)"
              RemoveProperties="OutDir;SunderPackageCompilationRole;SunderPackageInnerBuild">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPackedRid" />
     </MSBuild>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderPackedRid)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                 ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" ExpectedPackageVersion="$(Version)" />
-    <PropertyGroup><_SunderPackCheckRid>$(_SunderPackRids.Split(';').GetValue(0))</_SunderPackCheckRid></PropertyGroup>
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_PackSunderPackageAggregateForRid" BuildInParallel="false" StopOnFirstFailure="true"
              Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderPackCheckRid);SunderPackageRidBuild=true;SunderPackageAuthoringOutputRoot=$(_SunderDispatchOutput);SunderPackageAuthoringIntermediateRoot=$(_SunderDispatchIntermediate);SunderPackageAuthoringPackInput=$(SunderDevOutputPath);SunderPackageAuthoringPackOutput=$(SunderPackageOutputPath);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-analysis/$(_SunderPackCheckRid)/;OutputPath=$(_SunderDispatchOutput);AppendRuntimeIdentifierToOutputPath=false"
              RemoveProperties="OutDir;SunderPackageCompilationRole;SunderPackageInnerBuild" />
@@ -161,7 +164,11 @@
     <ItemGroup>
       <_SunderRoleCleanRequest Include="$(MSBuildProjectFullPath)" AdditionalProperties="RuntimeIdentifier=%(_SunderDeclaredRid.Identity);SunderPackageCompilationRole=worker;OutputType=Exe;AssemblyName=$(AssemblyName);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-roles/worker/%(_SunderDeclaredRid.Identity)/;OutputPath=$(_SunderDispatchOutput)sunder-roles/worker/%(_SunderDeclaredRid.Identity)/" />
       <_SunderRoleCleanRequest Include="$(MSBuildProjectFullPath)" AdditionalProperties="RuntimeIdentifier=%(_SunderDeclaredRid.Identity);SunderPackageCompilationRole=app;OutputType=Library;AssemblyName=$(AssemblyName).App;IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-roles/app/%(_SunderDeclaredRid.Identity)/;OutputPath=$(_SunderDispatchOutput)sunder-roles/app/%(_SunderDeclaredRid.Identity)/" />
+      <_SunderRoleCleanRequest Include="$(MSBuildProjectFullPath)" AdditionalProperties="RuntimeIdentifier=%(_SunderDeclaredRid.Identity);SunderPackageCompilationRole=app;SunderBrowserApp=true;OutputType=Library;AssemblyName=$(AssemblyName).App;IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-roles/browser/%(_SunderDeclaredRid.Identity)/;OutputPath=$(_SunderDispatchOutput)sunder-roles/browser/%(_SunderDeclaredRid.Identity)/"
+                               Condition="Exists('$(_SunderDispatchIntermediate)sunder-roles/browser/%(_SunderDeclaredRid.Identity)') or Exists('$(_SunderDispatchOutput)sunder-roles/browser/%(_SunderDeclaredRid.Identity)')" />
       <_SunderRidAnalysisToClean Include="$(_SunderDispatchIntermediate)sunder-analysis/%(_SunderDeclaredRid.Identity)/sunder-rpc" DiscoveryRoot="$(_SunderDispatchIntermediate)sunder-analysis/%(_SunderDeclaredRid.Identity)/" />
+      <_SunderRidAnalysisToClean Include="$(_SunderDispatchIntermediate)sunder-browser-analysis/%(_SunderDeclaredRid.Identity)/sunder-rpc" DiscoveryRoot="$(_SunderDispatchIntermediate)sunder-browser-analysis/%(_SunderDeclaredRid.Identity)/"
+                                 Condition="Exists('$(_SunderDispatchIntermediate)sunder-browser-analysis/%(_SunderDeclaredRid.Identity)')" />
     </ItemGroup>
     <!-- The authored project's ordinary Clean already visits source references.
          Inner role cleanup owns only its generated files, including foreign RIDs.

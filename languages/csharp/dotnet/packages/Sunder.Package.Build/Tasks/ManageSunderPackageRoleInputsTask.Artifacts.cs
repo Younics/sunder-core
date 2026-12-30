@@ -5,6 +5,7 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Sunder.Companions;
 using Sunder.Package.Build.Authoring;
 using Sunder.Package.Build.Rpc.Authoring;
 using Sunder.Package.Format;
@@ -16,34 +17,79 @@ public sealed partial class ManageSunderPackageRoleInputsTask
 {
     private ITaskItem Export()
     {
-        var input = CapturedInputs.Single(); var frame = Frame(input);
+        var input = CaptureWithBrowser();
         var leaf = Full(DevPackagePath); var parent = Path.GetDirectoryName(leaf)!;
         if (Path.GetFileName(leaf) != "sunder-dev") throw Invalid("The native input must be a canonical sunder-dev leaf.");
         var output = Path.Combine(parent, FileName); var digest = output + ".sha256";
-        var planRoot = Path.GetDirectoryName(Full(RolePlanPath))!;
-        var planItem = new TaskItem(planRoot); planItem.SetMetadata("DiscoveryRoot", Path.GetDirectoryName(planRoot)!);
-        var planLease = new ManageSunderRpcGeneratedOutputLockTask { BuildEngine = BuildEngine, Action = "Acquire", ProjectDirectory = ProjectDirectory, OutputDirectories = [planItem] };
+        var plans = BrowserInputs.Select(item => item.GetMetadata("RolePlanPath")).Prepend(RolePlanPath).Select(path =>
+        {
+            var root = Path.GetDirectoryName(Full(path))!;
+            var item = new TaskItem(root); item.SetMetadata("DiscoveryRoot", Path.GetDirectoryName(root)!);
+            return item;
+        }).ToArray();
+        var planLease = new ManageSunderRpcGeneratedOutputLockTask { BuildEngine = BuildEngine, Action = "Acquire", ProjectDirectory = ProjectDirectory, OutputDirectories = plans };
         if (!planLease.Execute()) throw Invalid("Could not acquire the native role-plan lease.");
         try
         {
             using var lease = GeneratedOutputLock.Acquire([GeneratedOutputLock.TargetLeafDiscoveryKey(parent, leaf)], [leaf, output, digest], cancellationToken: _cancellation.Token);
-            RequireHash(RolePlanSha256);
-            var planBytes = SunderRpcDescriptorFileReader.ReadStableBytes(RolePlanPath, 32 * 1024 * 1024, "native role plan");
-            if (Hash(planBytes) != RolePlanSha256) throw Invalid("Native role plan changed.");
+            var native = CapturePlan(input, RolePlanPath, RolePlanSha256, GeneratedGlobalUsingsFile, browser: false);
+            SunderPrebuiltBrowserApp? browserApp = null;
+            if (BrowserInputs.SingleOrDefault() is { } browser)
+            {
+                var portable = CapturePlan(browser, browser.GetMetadata("RolePlanPath"), browser.GetMetadata("RolePlanSha256"),
+                    browser.GetMetadata("GlobalUsingsFile"), browser: true);
+                browserApp = new(portable.Frame, portable.Plan.InputFingerprint, portable.Plan.NativePlanSha256, portable.Plan.Roles.Single());
+            }
+            var files = Tree(leaf, source: false, _cancellation.Token);
+            var evidence = new SunderPrebuiltEvidence(1, native.Frame, native.Plan, "sunder-dev", files, browserApp);
+            _ = ValidateEvidence(evidence, input, leaf, requireFrozen: false);
+            var bytes = Write(evidence); var hash = Hash(bytes);
+            var stage = output + ".stage-" + Guid.NewGuid().ToString("N"); var digestStage = digest + ".stage-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                GeneratedOutputTransaction.RecoverAndCleanup(output, digest);
+                if (!System.IO.File.Exists(output) || !SunderRpcDescriptorFileReader.ReadStableBytes(output, MaximumDocumentBytes, "role-input evidence").AsSpan().SequenceEqual(bytes)
+                    || !System.IO.File.Exists(digest) || Encoding.UTF8.GetString(SunderRpcDescriptorFileReader.ReadStableBytes(digest, 65, "role-input digest")) != hash + "\n")
+                {
+                    System.IO.File.WriteAllBytes(stage, bytes); System.IO.File.WriteAllText(digestStage, hash + "\n", new UTF8Encoding(false));
+                    VerifyCapture(input);
+                    foreach (var capture in BrowserInputs) VerifyCapture(capture);
+                    Equal(files, Tree(leaf, source: false, _cancellation.Token), "Native payload");
+                    _cancellation.Token.ThrowIfCancellationRequested();
+                    GeneratedOutputTransaction.Commit(new(output, stage), new(digest, digestStage));
+                }
+            }
+            finally { if (System.IO.File.Exists(stage)) System.IO.File.Delete(stage); if (System.IO.File.Exists(digestStage)) System.IO.File.Delete(digestStage); }
+            var result = new TaskItem(output); result.SetMetadata("Sha256", hash); result.SetMetadata("RuntimeIdentifier", native.Frame.RuntimeIdentifier);
+            Log.LogMessage(MessageImportance.High, "Qualified role inputs: {0} sha256={1}", output, hash);
+            return result;
+        }
+        finally
+        {
+            var release = new ManageSunderRpcGeneratedOutputLockTask { BuildEngine = BuildEngine, Action = "Release", ProjectDirectory = ProjectDirectory, LeaseId = planLease.LeaseId };
+            if (!release.Execute()) throw Invalid("Could not release the native role-plan lease.");
+        }
+
+        (SunderPrebuiltFrame Frame, SunderPrebuiltPlan Plan) CapturePlan(ITaskItem capture, string planPath, string digest, string globalUsings, bool browser)
+        {
+            var planRoot = Path.GetDirectoryName(Full(planPath))!;
+            RequireHash(digest);
+            var planBytes = SunderRpcDescriptorFileReader.ReadStableBytes(planPath, 32 * 1024 * 1024, "role plan");
+            if (Hash(planBytes) != digest) throw Invalid("Role plan changed.");
             using var document = JsonDocument.Parse(planBytes); var plan = document.RootElement;
-            input = BindPrivatePackageIdentity(input, plan.GetProperty("packageId").GetString()!); frame = Frame(input);
+            var frame = Frame(BindPrivatePackageIdentity(capture, plan.GetProperty("packageId").GetString()!));
             // Qualification includes the reviewed tree's discovery envelope. Bind
             // it here to actual compiled inputs, rather than putting unrelated
             // tree membership into the role snapshot's compilation identity.
             var compiledPaths = plan.GetProperty("sourceFiles").EnumerateArray()
                 .Select(source => Full(Path.GetFullPath(source.GetProperty("path").GetString()!, ProjectDirectory))).ToHashSet(StringComparer.Ordinal);
-            var sdkUsings = string.IsNullOrWhiteSpace(GeneratedGlobalUsingsFile) ? null : Full(Path.GetFullPath(GeneratedGlobalUsingsFile, ProjectDirectory));
+            var sdkUsings = string.IsNullOrWhiteSpace(globalUsings) ? null : Full(Path.GetFullPath(globalUsings, ProjectDirectory));
             if (sdkUsings is not null && compiledPaths.Contains(sdkUsings))
             {
                 ValidateSdkGlobalUsings(sdkUsings, frame);
                 compiledPaths.Remove(sdkUsings);
             }
-            if (!compiledPaths.SetEquals(frame.Items.Where(item => item.Kind == "compile").Select(item => Child(input.GetMetadata("SourceRoot"), item.Identity))))
+            if (!compiledPaths.SetEquals(frame.Items.Where(item => item.Kind == "compile").Select(item => Child(capture.GetMetadata("SourceRoot"), item.Identity))))
                 throw Invalid("Compiled source membership differs from the captured authored inputs.");
             foreach (var source in plan.GetProperty("sourceFiles").EnumerateArray())
             {
@@ -57,9 +103,11 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             var defines = frame.Properties["DefineConstants"].Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
             if (!defines.SequenceEqual(plan.GetProperty("defineConstants").EnumerateArray().Select(value => value.GetString()), StringComparer.Ordinal)) throw Invalid("Role-plan compiler constants differ from the captured frame.");
             var roles = new List<SunderPrebuiltRole>();
-            foreach (var role in plan.GetProperty("hasApp").GetBoolean() ? new[] { "worker", "app" } : ["worker"])
+            var hasApp = plan.GetProperty("hasApp").GetBoolean();
+            string[] selectedRoles = browser ? ["app"] : hasApp ? ["worker", "app"] : ["worker"];
+            foreach (var role in selectedRoles)
             {
-                var reader = new ReadSunderPackageRoleInputsTask { BuildEngine = BuildEngine, PlanPath = RolePlanPath, ExpectedSha256 = RolePlanSha256,
+                var reader = new ReadSunderPackageRoleInputsTask { BuildEngine = BuildEngine, PlanPath = planPath, ExpectedSha256 = digest,
                     ProjectIdentity = frame.ProjectIdentity, Configuration = frame.Configuration, TargetFramework = frame.TargetFramework,
                     RuntimeIdentifier = frame.RuntimeIdentifier, PackageVersion = frame.PackageVersion, Role = role, OutputLockLeaseId = planLease.LeaseId };
                 if (!reader.Execute()) throw Invalid("Native role inputs no longer match their compiled plan.");
@@ -82,27 +130,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask
                 roles.Add(new(role, dependencies.ValueKind == JsonValueKind.Null ? [] : dependencies.GetProperty("libraries").EnumerateArray().Select(value => value.GetString()!).ToArray(),
                     generated, References(role + "References"), References(role + "RuntimeReferences"), receipt));
             }
-            var files = Tree(leaf, source: false, _cancellation.Token);
-            var evidence = new SunderPrebuiltEvidence(1, frame, new(plan.GetProperty("inputFingerprint").GetString()!, RolePlanSha256, roles.Count == 2, roles.ToArray()), "sunder-dev", files);
-            _ = ValidateEvidence(evidence, input, leaf, requireFrozen: false);
-            var bytes = Write(evidence); var hash = Hash(bytes);
-            var stage = output + ".stage-" + Guid.NewGuid().ToString("N"); var digestStage = digest + ".stage-" + Guid.NewGuid().ToString("N");
-            try
-            {
-                GeneratedOutputTransaction.RecoverAndCleanup(output, digest);
-                if (!System.IO.File.Exists(output) || !SunderRpcDescriptorFileReader.ReadStableBytes(output, MaximumDocumentBytes, "role-input evidence").AsSpan().SequenceEqual(bytes)
-                    || !System.IO.File.Exists(digest) || Encoding.UTF8.GetString(SunderRpcDescriptorFileReader.ReadStableBytes(digest, 65, "role-input digest")) != hash + "\n")
-                {
-                    System.IO.File.WriteAllBytes(stage, bytes); System.IO.File.WriteAllText(digestStage, hash + "\n", new UTF8Encoding(false));
-                    VerifyCapture(input); Equal(files, Tree(leaf, source: false, _cancellation.Token), "Native payload");
-                    _cancellation.Token.ThrowIfCancellationRequested();
-                    GeneratedOutputTransaction.Commit(new(output, stage), new(digest, digestStage));
-                }
-            }
-            finally { if (System.IO.File.Exists(stage)) System.IO.File.Delete(stage); if (System.IO.File.Exists(digestStage)) System.IO.File.Delete(digestStage); }
-            var result = new TaskItem(output); result.SetMetadata("Sha256", hash); result.SetMetadata("RuntimeIdentifier", frame.RuntimeIdentifier);
-            Log.LogMessage(MessageImportance.High, "Qualified role inputs: {0} sha256={1}", output, hash);
-            return result;
+            return (frame, new(plan.GetProperty("inputFingerprint").GetString()!, digest, hasApp, roles.ToArray()));
 
             SunderPrebuiltFile[] References(string name) => plan.GetProperty(name).EnumerateArray()
                 .Select(value => NativeFile(value.GetProperty("path").GetString()!, value.GetProperty("name").GetString()!, value.GetProperty("sha256").GetString()!))
@@ -114,11 +142,6 @@ public sealed partial class ManageSunderPackageRoleInputsTask
                 if (file.Sha256 != expectedHash) throw Invalid("Native input changed after role-plan validation.");
                 return file;
             }
-        }
-        finally
-        {
-            var release = new ManageSunderRpcGeneratedOutputLockTask { BuildEngine = BuildEngine, Action = "Release", ProjectDirectory = ProjectDirectory, LeaseId = planLease.LeaseId };
-            if (!release.Execute()) throw Invalid("Could not release the native role-plan lease.");
         }
     }
 
@@ -145,7 +168,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask
 
     private ITaskItem Validate()
     {
-        var input = CapturedInputs.Single(); var frame = Frame(input);
+        var input = CaptureWithBrowser(); var frame = Frame(input);
         var selectionPath = Full(SelectionFile);
         var selectionBytes = SunderRpcDescriptorFileReader.ReadStableBytes(selectionPath, 32768, "prebuilt selection");
         var selection = Read<SunderPrebuiltSelection>(selectionBytes, 32768);
@@ -177,8 +200,9 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         var leafPaths = ValidatedInputs.Select(input => Path.Combine(Path.GetDirectoryName(Full(input.ItemSpec))!, "sunder-dev")).ToArray();
         var keys = leafPaths.Select(leaf => GeneratedOutputLock.TargetLeafDiscoveryKey(Path.GetDirectoryName(leaf)!, leaf));
         var authoredPaths = ValidatedInputs.SelectMany(input => new[] { Child(input.GetMetadata("SourceRoot"), Frame(input).OwnedBaseline), Child(input.GetMetadata("SourceRoot"), Frame(input).ContractLock) });
-        BeforeInputLeaseAcquisition?.Invoke();
-        using var leases = GeneratedOutputLock.Acquire(keys, leafPaths.Concat(ValidatedInputs.Select(input => input.ItemSpec)).Concat(authoredPaths).Append(selectionPath), cancellationToken: _cancellation.Token);
+        using var leases = GeneratedOutputLock.Acquire(keys,
+            leafPaths.Concat(ValidatedInputs.Select(input => input.ItemSpec)).Concat(authoredPaths).Append(selectionPath),
+            cancellationToken: _cancellation.Token, waitingForOutput: WaitingForInputLease);
         var manifests = VerifyAll();
         var stage = Path.Combine(Path.GetTempPath(), "sunder-prebuilt-pack-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(stage);
         try
@@ -219,6 +243,28 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         }
     }
 
+    internal static void RequireBrowserAccess(IReadOnlyDictionary<string, string> properties, SunderPackageTargetManifest target)
+    {
+        if (!properties.TryGetValue("SunderBrowserRpcMethod", out var methods)
+            || !properties.TryGetValue("SunderBrowserSetting", out var settings)
+            || !properties.TryGetValue("SunderBrowserStackProvider", out var stackProviders))
+            throw Invalid("The source frame lacks the Browser method, settings or Stack provider selection.");
+        Equal(AggregateSunderPackageTask.BrowserAccess(methods, settings, stackProviders), target.BrowserAccess,
+            "Browser method, settings and Stack provider selections");
+    }
+
+    internal static void RequireBrowserLinks(string package, IReadOnlyDictionary<string, string> properties,
+        SunderPackageTargetManifest target, SunderPrebuiltFile[] files)
+    {
+        if (!properties.TryGetValue("SunderBrowserViewLink", out var links))
+            throw Invalid("The source frame lacks the Browser link selection.");
+        var expected = AggregateSunderPackageTask.BrowserLinks(package, target, links);
+        var path = "payload/app/" + SunderPackageFormat.BrowserRid + "/" + BrowserViewLink.FileName;
+        var file = files.SingleOrDefault(f => f.Path == path);
+        if (file != (expected.Length == 0 ? null : new SunderPrebuiltFile(path, expected.Length, Hash(expected))))
+            throw Invalid("The Browser links differ from the source frame.");
+    }
+
     private SunderPackageManifest ValidateEvidence(SunderPrebuiltEvidence evidence, ITaskItem input, string leaf, bool requireFrozen)
     {
         if (evidence.SchemaVersion != 1 || evidence.Leaf != "sunder-dev" || evidence.RolePlan is null || evidence.Inputs is null
@@ -235,10 +281,19 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         var validation = SunderPackageArchiveInspector.ValidateExtractedPackageAsync(leaf, _cancellation.Token).GetAwaiter().GetResult();
         if (!validation.Success) throw Invalid("Canonical native leaf validation failed: " + string.Join(" | ", validation.Errors));
         var manifest = validation.Manifest!;
+        var browser = frame.Properties.GetValueOrDefault("SunderPackageBrowser") == "true";
+        var native = manifest.Targets!.Where(target => target!.Rid != SunderPackageFormat.BrowserRid).ToArray();
         if (manifest.Id != frame.PackageId || manifest.Version != frame.PackageVersion
-            || manifest.Targets!.Any(target => target!.Rid != frame.RuntimeIdentifier || target.TargetFramework != frame.TargetFramework)
-            || !manifest.Targets!.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
+            || browser != (manifest.ManifestVersion == SunderPackageFormat.BrowserManifestVersion)
+            || native.Any(target => target!.Rid != frame.RuntimeIdentifier || target.TargetFramework != frame.TargetFramework)
+            || !native.Select(target => target!.Role!).Order(StringComparer.Ordinal).SequenceEqual((evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"])))
             throw Invalid("The native package/version/framework/RID/role closure differs from its source frame.");
+        if (browser)
+        {
+            var target = manifest.Targets!.Single(target => target!.Rid == SunderPackageFormat.BrowserRid)!;
+            RequireBrowserAccess(frame.Properties, target);
+            RequireBrowserLinks(frame.PackageId, frame.Properties, target, evidence.Files);
+        }
         var baselinePath = Child(input.GetMetadata("SourceRoot"), frame.OwnedBaseline);
         var baseline = GeneratedOutputPathSafety.PathExists(baselinePath) ? SunderRpcAuthoringDocuments.ReadOwnedPackageBaseline(baselinePath)
             : new SunderRpcOwnedPackageBaseline(frame.PackageId, new Dictionary<string, SunderRpcOwnedContractBaseline>(), [], Hash([]));
@@ -247,13 +302,11 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             throw Invalid($"rpc-authoring.private-baseline-unsupported: '{entry.Key}' requires the current reviewed baseline.");
         var currentLock = SunderRpcAuthoringDocuments.ReadContractLock(Child(input.GetMetadata("SourceRoot"), frame.ContractLock), AllowDevelopmentRegistryOrigin);
         var presentRoles = new HashSet<string>(evidence.RolePlan.HasApp ? new[] { "app", "runtime" } : ["runtime"], StringComparer.Ordinal);
+        if (ValidateBrowserCapture(input, frame, evidence) is { } portable)
+            ValidateRoleFiles(portable);
         var projections = evidence.RolePlan.Roles.Select(role =>
         {
-            ValidateFiles(role.GeneratedInputs, MaximumFiles, requireNonempty: true);
-            ValidateFiles(role.References, 4096, requireNonempty: false);
-            ValidateFiles(role.RuntimeReferences, 4096, requireNonempty: false);
-            if (role.Libraries is null || role.Libraries.Length > 8192 || role.Libraries.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 1024)
-                || role.Libraries.Distinct(StringComparer.OrdinalIgnoreCase).Count() != role.Libraries.Length) throw Invalid("Invalid role library closure.");
+            ValidateRoleFiles(role);
             using var receipt = JsonDocument.Parse(role.Receipt);
             var appReceipt = receipt.RootElement.TryGetProperty("role", out var receiptRole);
             if ((role.Role == "app") != appReceipt || appReceipt && receiptRole.GetString() != "app") throw Invalid("Mixed Worker/App receipt roles.");
@@ -293,6 +346,15 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             .SequenceEqual(SunderRpcAuthoringDocuments.PublicModelProjectionBytes(expected)))
             throw Invalid("Qualified role payload model projection differs from its original role receipts; requalify the changed source inputs.");
         return expected.Manifest;
+
+        static void ValidateRoleFiles(SunderPrebuiltRole role)
+        {
+            ValidateFiles(role.GeneratedInputs, MaximumFiles, requireNonempty: true);
+            ValidateFiles(role.References, 4096, requireNonempty: false);
+            ValidateFiles(role.RuntimeReferences, 4096, requireNonempty: false);
+            if (role.Libraries is null || role.Libraries.Length > 8192 || role.Libraries.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 1024)
+                || role.Libraries.Distinct(StringComparer.OrdinalIgnoreCase).Count() != role.Libraries.Length) throw Invalid("Invalid role library closure.");
+        }
 
         static void ValidateFiles(SunderPrebuiltFile[] files, int maximum, bool requireNonempty)
         {

@@ -247,6 +247,7 @@ internal sealed class RuntimeRpcContentReadStream : Stream
         }
     }
 
+    internal CancellationToken RevocationToken => _revocationToken;
     public override bool CanRead => _inner.CanRead;
     public override bool CanSeek => _inner.CanSeek;
     public override bool CanWrite => false;

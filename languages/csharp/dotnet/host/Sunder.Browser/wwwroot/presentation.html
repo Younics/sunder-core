@@ -1,0 +1,229 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
+  <title>Package view</title>
+  <style>
+    html,body,#out{height:100%;margin:0;overflow:hidden}
+    html{background:#19191c;color-scheme:dark}
+    html.light{background:#ededec;color-scheme:light}
+  </style>
+</head>
+<body>
+  <div id="out"></div>
+  <script>
+  // Only a fresh, opaque, script-only frame can consume this bootstrap.
+  // Never render a package's HTML in a trusted document or serve its scripts
+  // from the shell origin. All resource lookup is local to the transferred map.
+  async function start(event) {
+      if (self === parent || self.origin !== "null" || event.source !== parent ||
+          event.origin === "null" || event.origin !== new URL(location.href).origin ||
+          event.ports.length !== 1 || event.data?.protocol !== "browser-bridge.v1") return;
+      removeEventListener("message", start);
+      const [port] = event.ports;
+      const send = port.postMessage.bind(port);
+      const { rows, viewId, theme } = event.data;
+      document.documentElement.classList.toggle("light", theme === "light");
+      let close, changeTheme, present, retired = false;
+      let prepareLink, presentLink, abortLink, requested;
+      // Bind the port and capture real input before importing package code.
+      // The parent independently checks focus, visibility and user activation.
+      const now = performance.now.bind(performance);
+      let until = 0;
+      addEventListener("pointerup", e => {
+          if (e.isTrusted && e.isPrimary && e.button === 0) until = now() + 1500;
+      }, true);
+      addEventListener("keydown", e => {
+          if (e.isTrusted && !e.repeat && (e.key === "Enter" || e.key === " ")) until = now() + 1500;
+      }, true);
+      globalThis.sunderPresentationOpen = (number, body) => new Promise(resolve => {
+          if (retired || requested || !until || now() > until ||
+              typeof body !== "string" || body.length > 8192) return resolve(false);
+          until = 0;
+          requested = {number, resolve};
+          send({view:"open", body});
+      });
+      globalThis.sunderPresentationCancelOpen = number => {
+          if (requested && requested.number === number && !retired) send({view:"cancel"});
+      };
+      const pending = new Map();
+      const wait = (call, action, body = "") => new Promise(resolve => {
+          if (retired) return resolve("failed:");
+          pending.set(call, resolve);
+          send({ call, action, body });
+      });
+      globalThis.sunderPresentationHasServices = () => !retired;
+      globalThis.sunderPresentationRequest = (call, body) => wait(call, "submit", body);
+      globalThis.sunderPresentationAdvance = call => wait(call, "advance");
+      globalThis.sunderPresentationSupply = (call, body) => wait(call, "supply", body);
+      globalThis.sunderPresentationCancel = call => {
+          if (!pending.has(call)) return;
+          pending.get(call)?.("failed:");
+          pending.delete(call);
+          if (!retired) send({ call, action: "cancel", body: "" });
+      };
+      port.onmessage = async ({ data }) => {
+          if (retired) return;
+          if (data === "present") {
+              try { await present?.(); }
+              catch { if (!retired) send("unavailable"); }
+              return;
+          }
+          if (data?.view) {
+              const {view, id, body} = data;
+              if (view === "opened" || view === "denied") {
+                  const resolve = requested?.resolve;
+                  requested = null;
+                  resolve?.(view === "opened");
+                  return;
+              }
+              if (view === "abort") { abortLink?.(id); return; }
+              let ok = false;
+              try {
+                  if (view === "prepare") ok = await prepareLink?.(id, body);
+                  else if (view === "present") ok = await presentLink?.(id);
+              } catch { /* Send no package error details across the link. */ }
+              if (!retired) send({view:ok === true ? "yes" : "no", id, phase:view});
+              return;
+          }
+          if (data === "theme:light" || data === "theme:dark") {
+              // Earlier generated views only accept the startup argument.
+              if (changeTheme) {
+                  const light = data === "theme:light";
+                  try {
+                      changeTheme(light);
+                      document.documentElement.classList.toggle("light", light);
+                  } catch { /* A theme change must not close a running view. */ }
+              }
+              return;
+          }
+          if (data !== "close") {
+              const { call, kind, body } = data;
+              const resolve = pending.get(call);
+              if (resolve) {
+                  if (kind === "item") pending.set(call, null);
+                  else pending.delete(call);
+                  resolve(kind + ":" + body);
+              }
+              return;
+          }
+          retired = true;
+          requested?.resolve(false);
+          requested = null;
+          for (const resolve of pending.values()) resolve?.("failed:");
+          pending.clear();
+          try { await close?.(); }
+          catch { /* Never export package diagnostics. */ }
+          finally { send("closed"); port.close(); }
+      };
+      const status = value => {
+          if (!retired && (value === "ready" || value === "unavailable")) send(value);
+      };
+      try {
+          const files = new Map(rows);
+          rows.length = 0;
+          function resource(name) {
+              const bytes = files.get(name);
+              if (!(bytes instanceof Uint8Array)) throw new Error();
+              return bytes;
+          }
+          const modules = new Map();
+          const assetBase = "https://assets.invalid/";
+          function moduleUrl(name) {
+              if (modules.has(name)) return modules.get(name);
+              let source = resource(name);
+              // The generated loaders resolve relative names against import.meta
+              // before the resource hook runs. A blob URL has no directory.
+              // Give those operations an inert base inside this sandbox only.
+              if (name === "_framework/dotnet.js" || name === "_content/Avalonia.Browser/avalonia.js") {
+                  const base = JSON.stringify(assetBase + name);
+                  source = new TextDecoder("utf-8", {fatal:true}).decode(source)
+                      .replaceAll("import.meta.url", base)
+                      .replaceAll(/=\s*import\.meta;/g, `={url:${base}};`);
+              }
+              const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
+              modules.set(name, url);
+              files.delete(name);
+              return url;
+          }
+          // Avalonia imports its picker on first use, outside the .NET resource
+          // loader. Resolve only that exact module from this view's inventory.
+          const storage = "_content/Avalonia.Browser/storage.js";
+          const storageModule = files.has(storage) ? moduleUrl(storage) : null;
+          const map = document.createElement("script");
+          map.type = "importmap";
+          map.textContent = JSON.stringify({ imports: {
+              [assetBase + storage]: storageModule
+          } });
+          document.head.appendChild(map);
+          if (storageModule) {
+              // The file dialog adapter appends a single-use input to body
+              // and awaits change. A dismissed picker emits only cancel.
+              function finishPicker({ target, type }) {
+                  if (!(target instanceof HTMLInputElement) || target.type !== "file" ||
+                      target.parentNode !== document.body || target.webkitdirectory) return;
+                  target.remove();
+                  if (type === "cancel" && !target.files.length) target.dispatchEvent(new Event("change"));
+              }
+              document.addEventListener("change", finishPicker, true);
+              document.addEventListener("cancel", finishPicker, true);
+          }
+          globalThis.sunderPresentationAvalonia = () => moduleUrl("_content/Avalonia.Browser/avalonia.js");
+          const { dotnet } = await import(moduleUrl("_framework/dotnet.js"));
+          if (retired) return;
+          globalThis.sunderPresentationStatus = status;
+          const loaded = new Set();
+          const runtime = await dotnet.withApplicationArguments(viewId, theme)
+              .withConfig({ loadAllSatelliteResources: true })
+              .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
+                  let key = "_framework/" + name;
+                  // Satellite filenames can repeat across cultures. Read only
+                  // the exact culture path from this frame's verified files.
+                  if (behavior === "resource") {
+                      const url = new URL(defaultUri);
+                      const [, root, culture, file, ...extra] = url.pathname.split("/");
+                      if (url.origin !== "https://assets.invalid" || root !== "_framework" ||
+                          !culture || !/^[A-Za-z0-9-]+$/.test(culture) || file !== name ||
+                          extra.length || url.search || url.hash) throw new Error();
+                      key = "_framework/" + culture + "/" + file;
+                  }
+                  if (name.endsWith(".js")) return moduleUrl(key);
+                  loaded.add(key);
+                  return Promise.resolve(new Response(resource(key), {headers:{
+                      "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
+                  }}));
+              }).create();
+          if (retired) return;
+          // The runtime has consumed these assemblies. Keep lazy resources
+          // available without retaining a second full payload per live view.
+          for (const key of loaded) files.delete(key);
+          loaded.clear();
+          const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
+          close = exports.Sunder.Presentation.PresentationApp.Close;
+          changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
+          present = exports.Sunder.Presentation.PresentationApp.Present;
+          prepareLink = exports.Sunder.Presentation.PresentationApp.PrepareLink;
+          presentLink = exports.Sunder.Presentation.PresentationApp.PresentLink;
+          abortLink = exports.Sunder.Presentation.PresentationApp.AbortLink;
+          const defer = exports.Sunder.Presentation.PresentationApp.DeferPresentation;
+          if (defer) defer();
+          else {
+              // Older generated Avalonia applications request WebGL first.
+              // Use their own software target inside this frame so starting a
+              // later view cannot evict a live workspace's graphics context.
+              const { WebRenderTargetRegistry, SoftwareRenderTarget } =
+                  await import(globalThis.sunderPresentationAvalonia());
+              if (typeof WebRenderTargetRegistry?.createRenderTarget === "function" &&
+                  typeof SoftwareRenderTarget === "function")
+                  WebRenderTargetRegistry.createRenderTarget = canvas => new SoftwareRenderTarget(canvas);
+          }
+          if (!retired) await runtime.runMain();
+      } catch { status("unavailable"); }
+  }
+  addEventListener("message", start);
+  </script>
+</body>
+</html>

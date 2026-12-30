@@ -14,7 +14,8 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
         CancellationToken cancellationToken = default,
         InstalledPackageProvenanceRecord? provenance = null,
         string? consentManifestSha256 = null,
-        IReadOnlyList<SunderPackageTargetKey>? registryProjectionTargets = null)
+        IReadOnlyList<SunderPackageTargetKey>? registryProjectionTargets = null,
+        bool stageBrowserProjection = true)
     {
         if (string.IsNullOrWhiteSpace(packagePath))
         {
@@ -38,6 +39,7 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
         Directory.CreateDirectory(paths.StagingRootPath);
         var sourceStagingPath = paths.CreateStagingPath();
         var stagingPath = paths.CreateStagingPath();
+        string? browserStagingDirectory = null;
         try
         {
             if (registryProjectionTargets is not null && provenance.SourceKind != InstalledPackageSourceKind.Registry)
@@ -83,6 +85,17 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                 currentRid,
                 cancellationToken,
                 registryProjectionTargets);
+            string? browserArchiveSha256 = null;
+            if (stageBrowserProjection && provenance.SourceKind == InstalledPackageSourceKind.LocalArchive
+                && sourceValidation.Manifest.ManifestVersion == SunderPackageFormat.BrowserManifestVersion)
+            {
+                if (provenance.SourceIdentity != await ComputeFileHashAsync(packagePath, cancellationToken))
+                    throw new InvalidDataException("Local Browser presentation source archive changed during installation.");
+                browserStagingDirectory = paths.CreateStagingPath();
+                browserArchiveSha256 = await LocalBrowserProjectionStore.StageAsync(
+                    paths, browserStagingDirectory, sourceStagingPath, sourceValidation.Manifest,
+                    sourceValidation.ContentIndex, provenance.SourceIdentity, cancellationToken);
+            }
             TryDeleteDirectory(sourceStagingPath);
             var manifest = validation.Manifest!;
             var sourceManifestSha256 = PackageSensitiveCapabilityPolicy.GetManifestSha256(
@@ -105,6 +118,7 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
             {
                 SourcePackageContentIdentity = provenance.SourceKind == InstalledPackageSourceKind.Registry
                     ? provenance.SourceIdentity : sourceContentIdentity,
+                LocalBrowserArchiveSha256 = browserArchiveSha256,
                 AcquiredTargets = (registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(manifest)
                     .Where(key => key.Rid == currentRid).ToArray())
                     .OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal)
@@ -118,17 +132,20 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                     installedRecord,
                     consentManifestSha256,
                     activeManifestSha256,
-                    PackageSensitiveCapabilityPolicy.GetRequiredCapabilities(manifest, InstalledPackageProjection.Keys(installedRecord))),
+                    PackageSensitiveCapabilityPolicy.GetRequiredCapabilities(manifest, InstalledPackageProjection.Keys(installedRecord)),
+                    browserStagingDirectory),
                 null);
         }
         catch (OperationCanceledException)
         {
+            TryDeleteDirectory(browserStagingDirectory);
             TryDeleteDirectory(sourceStagingPath);
             TryDeleteDirectory(stagingPath);
             throw;
         }
         catch (Exception ex)
         {
+            TryDeleteDirectory(browserStagingDirectory);
             TryDeleteDirectory(sourceStagingPath);
             TryDeleteDirectory(stagingPath);
             return PreparationFailure($"Failed to prepare package '{packagePath}': {ex.Message}");

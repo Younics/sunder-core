@@ -80,6 +80,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     )
     {
         _windowLauncher = windowLauncher;
+        _connections = runtimeConnectionState;
+        _clients = runtimeApiClientFactory;
+        _layoutStore = shellStateService;
         _registryAuthService = registryAuthService;
         _externalBrowserService = externalBrowserService;
         _remoteImageService = remoteImageService;
@@ -166,7 +169,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             OpenPackageViewPanelAsync,
             RebuildRailCollections,
             UpdateRailCollections,
-            PersistShellState
+            PersistSelection
         );
         _packagePanelCoordinator = new ShellPackagePanelCoordinator(
             _viewsById,
@@ -181,7 +184,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             ObserveViewNavigation,
             RebuildRailCollections,
             NotifyLayoutStateChanged,
-            PersistShellState,
+            PersistSelection,
             PresentPackageViewAsync,
             QueueViewNavigationCancellation,
             ObservePanelClose,
@@ -218,10 +221,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             GetPanel,
             ApplyPanelContent,
             NotifyLayoutStateChanged,
-            PersistShellState,
+            PersistSelection,
             _uiDispatcher,
             IsDeveloperMode
-        );
+        ) { IsCatalogCurrent = IsCatalogCurrent };
         _subscriptionScope = new MainWindowSubscriptionScope(
             this,
             _windowLauncher,
@@ -369,6 +372,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // Capture live drag preferences before the persistence owner is disposed.
         PersistShellState();
         _disposed = true;
+        StopNavigation();
+        DisconnectNavigation();
+        _navigationEvents = null;
         CancelPackageViewPreloading();
         _packageViewPresentationCoordinator.Dispose();
         _registryAuthRequest.Dispose();
@@ -414,25 +420,40 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Func<CancellationToken, Task>? refreshAuxiliaryPackageViewsAsync = null
     )
     {
-        if (_disposed)
+        if (_disposed || _navigationStopped)
         {
             return;
         }
 
         SuspendPackageViewPreloading();
+        ShellNavigationSession? candidate = null;
         try
         {
+            var host = _connections.CurrentSession;
+            if (_navigationEvents is not null && _navigation?.Matches(snapshot.RuntimeInstanceId) != true)
+            {
+                candidate = new(_connections, host, snapshot.RuntimeInstanceId, _clients, _uiDispatcher);
+                await candidate.ReadInitialAsync(cancellationToken);
+                _connections.EnsureCurrent(host);
+            }
             await _packageViewPresentationCoordinator.ApplyPackageLifecycleChangesAsync(
                 snapshot,
                 packageSources,
                 retryDisabledPackageIds,
                 cancellationToken,
                 detachAuxiliaryPackageViews,
-                refreshAuxiliaryPackageViewsAsync
+                refreshAuxiliaryPackageViewsAsync,
+                state => PrepareCatalogNavigation(state, host, snapshot.RuntimeInstanceId, candidate),
+                () => _connections.EnsureCurrent(host),
+                () =>
+                {
+                    if (CommitCatalogNavigation(host, snapshot.RuntimeInstanceId, candidate)) candidate = null;
+                }
             );
         }
         finally
         {
+            candidate?.Dispose();
             ResumePackageViewPreloading();
         }
     }
@@ -486,6 +507,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
 
         _shellRevealed = true;
+        StartNavigation();
         _layoutStateCoordinator.EnablePersistence();
         if (_shellPersistencePending)
         {
@@ -641,7 +663,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         bool openPanel = false,
         IReadOnlyDictionary<string, string?>? parameters = null
     )
-        => await _hotbarCoordinator.AddViewToDefaultHotbarAsync(
+        => IsCatalogCurrent() && await _hotbarCoordinator.AddViewToDefaultHotbarAsync(
             viewId,
             openPanel,
             parameters);
@@ -653,7 +675,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         bool openPanel = false,
         IReadOnlyDictionary<string, string?>? parameters = null
     )
-        => await _hotbarCoordinator.AddViewToHotbarAsync(
+        => IsCatalogCurrent() && await _hotbarCoordinator.AddViewToHotbarAsync(
             viewId,
             placement,
             index,
@@ -662,6 +684,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public bool RemovePackageViewFromHotbar(string viewId)
     {
+        if (!IsCatalogCurrent()) return false;
         var placement = _viewsById.TryGetValue(viewId, out var packageView)
             ? packageView.Placement
             : (RailPlacement?)null;
@@ -685,7 +708,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public async ValueTask<bool> ReloadPackageViewAsync(string viewId)
     {
-        if (!_viewsById.ContainsKey(viewId))
+        if (!IsCatalogCurrent() || !_viewsById.ContainsKey(viewId))
         {
             return false;
         }
@@ -735,6 +758,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void MovePackageView(string viewId, RailPlacement placement, int? targetIndex)
     {
+        if (!IsCatalogCurrent()) return;
         if (_viewsById.TryGetValue(viewId, out var view) && view.Placement != placement && GetPanel(placement).HasHostedView)
         {
             var control = _packageViewHostService.GetOrCreateView(viewId);
@@ -811,6 +835,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         if (_packageViewPresentationCoordinator.CanStartPackageViewInteraction)
         {
+            if (!allowToggle && GetPanel(RailPlacement.Middle).ActiveViewId == item.Id)
+                _navigation?.LocalSelectionChanged(CaptureSelection(), item.Id);
             _packagePanelCoordinator.SelectItem(item, allowToggle);
         }
     }

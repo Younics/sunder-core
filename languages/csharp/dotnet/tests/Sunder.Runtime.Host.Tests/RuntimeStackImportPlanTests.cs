@@ -440,7 +440,7 @@ public sealed partial class RuntimeStackImportPlanTests
                         package.Descriptor.PackageId,
                         package.Descriptor.DisplayName,
                         package.Descriptor.Version,
-                        PackageHostRoles.Runtime,
+                        package.Descriptor.HostRoles,
                         null,
                         true,
                         PackageReadinessState.Ready,
@@ -567,6 +567,12 @@ public sealed partial class RuntimeStackImportPlanTests
                 Id = contributor.PackageId,
                 Name = contributor.PackageId,
                 Version = contributor.PackageVersion,
+                ManifestVersion = contributor.Installed ? 2 : 1,
+                Targets = contributor.Installed ? [new()
+                {
+                    Role = "app", Kind = "browser", Rid = "browser-wasm", EntryPoint = "index.html",
+                    BrowserAccess = contributor.Paired ? new([], []) { StackProviders = [providerId] } : new([], []),
+                }] : [],
                 ContractBundles =
                 [
                     new SunderPackageContractBundleManifest
@@ -586,15 +592,16 @@ public sealed partial class RuntimeStackImportPlanTests
             };
             var source = new RuntimePackageSource(
                 contributor.PackageId,
-                PackageSourceKind.Dev,
+                contributor.Installed ? PackageSourceKind.Installed : PackageSourceKind.Dev,
                 Paths.RootPath,
+                ContentIdentity: contributor.Installed ? new string('c', 64) : null,
                 Manifest: manifest);
             return new ActiveLoadedPackage(
                 new ActivePackageDescriptor(
                     contributor.PackageId,
                     contributor.PackageId,
                     contributor.PackageVersion,
-                    PackageHostRoles.Runtime,
+                    contributor.Installed ? PackageHostRoles.App | PackageHostRoles.Runtime : PackageHostRoles.Runtime,
                     null,
                     true,
                     PackageReadinessState.Ready,
@@ -647,6 +654,14 @@ public sealed partial class RuntimeStackImportPlanTests
         private readonly Func<CancellationToken, Task>? _appliedAction = appliedAction;
 
         public string PackageId => "test.package." + contributorId;
+        public bool Installed { get; init; }
+        public bool Paired { get; init; } = true;
+        public string ItemName { get; set; } = "Item";
+        public IReadOnlyList<StackExportItemDetail>? Details { get; set; }
+        public StackExportRequest? LastExport { get; private set; }
+        public Action? DuringExport { get; set; }
+        public StackImportActionKind ActionKind { get; set; } = StackImportActionKind.Create;
+        public bool EchoInput { get; init; }
         public string PackageVersion => packageVersion;
         public string ContributorId => contributorId;
         public string DisplayName => contributorId;
@@ -658,10 +673,14 @@ public sealed partial class RuntimeStackImportPlanTests
         public IReadOnlyList<string> LastSelectedActionIds { get; private set; } = [];
 
         public ValueTask<IReadOnlyList<StackExportItemDescriptor>> ListExportItemsAsync(StackExportDiscoveryContext context, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<IReadOnlyList<StackExportItemDescriptor>>([new("item", "Item", "test")]);
+            => ValueTask.FromResult<IReadOnlyList<StackExportItemDescriptor>>([new("item", ItemName, "test", Details: Details)]);
 
         public ValueTask<StackExportContribution> ExportAsync(StackExportRequest request, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult(new StackExportContribution([new("fragment", "test/item", 1, "Item", "{}", SourceItemId: "item")], exportRequirements ?? [], []));
+        {
+            LastExport = request;
+            DuringExport?.Invoke();
+            return ValueTask.FromResult(new StackExportContribution([new("fragment", "test/item", 1, "Item", "{}", SourceItemId: "item")], exportRequirements ?? [], []));
+        }
 
         public ValueTask<StackImportPreview> PreviewImportAsync(
             StackImportPreviewRequest request,
@@ -672,7 +691,8 @@ public sealed partial class RuntimeStackImportPlanTests
                         new StackImportAction(ActionId, "Import " + ContributorId, StackImportActionKind.Create),
                         new StackImportAction(ActionId, "Import duplicate " + ContributorId, StackImportActionKind.Create),
                     ]
-                    : [new StackImportAction(ActionId, "Import " + ContributorId, StackImportActionKind.Create)],
+                : [new StackImportAction(ActionId, "Import " + ContributorId, ActionKind,
+                    Description: EchoInput ? request.InputValues.GetValueOrDefault(InputId) : null)],
                 duplicateInput
                     ? [
                         new StackRequiredInputDescriptor(InputId, "Input", StackValueSensitivity.Secret),
@@ -689,7 +709,8 @@ public sealed partial class RuntimeStackImportPlanTests
             ImportCount++;
             LastSelectedActionIds = request.SelectedActionIds;
             Assert.Equal("preview-bound", request.InputValues[InputId]);
-            Assert.Equal("target", request.IdRemaps["source"]);
+            if (Installed) Assert.Empty(request.IdRemaps);
+            else Assert.Equal("target", request.IdRemaps["source"]);
             return ValueTask.FromResult(succeeds
                 ? new StackImportResult(
                     StackImportOutcome.Completed,

@@ -395,7 +395,8 @@ internal sealed class AtomicFileTransaction(
         return fileSystem.ReadAllBytes(filePath);
     }
 
-    internal void Write(byte[] contents) => WriteFile(filePath, contents, sensitive, commitPhase);
+    internal void Write(byte[] contents, Action<Action>? commit = null)
+        => WriteFile(filePath, contents, sensitive, commitPhase, commit);
 
     internal string RetainMigrationBackup(byte[] contents)
     {
@@ -478,14 +479,18 @@ internal sealed class AtomicFileTransaction(
         }
     }
 
-    private void WriteFile(string destinationPath, byte[] contents, bool destinationSensitive, StorageCommitPhase phase)
+    private void WriteFile(string destinationPath, byte[] contents, bool destinationSensitive, StorageCommitPhase phase,
+        Action<Action>? commit = null)
     {
         var tempPath = $"{destinationPath}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
         try
         {
             fileSystem.WriteTempFile(tempPath, contents, destinationSensitive);
             fileSystem.BeforeCommit(phase, destinationPath);
-            fileSystem.ReplaceFile(tempPath, destinationPath);
+            // The optional generation check encloses only the atomic rename.
+            // Encryption, temporary writes and directory sync can block.
+            if (commit is null) fileSystem.ReplaceFile(tempPath, destinationPath);
+            else commit(() => fileSystem.ReplaceFile(tempPath, destinationPath));
             fileSystem.SyncDirectory(directoryPath);
         }
         finally

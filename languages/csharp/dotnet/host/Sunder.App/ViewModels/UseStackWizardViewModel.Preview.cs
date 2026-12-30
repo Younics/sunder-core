@@ -363,6 +363,8 @@ public sealed partial class UseStackWizardViewModel
         drained?.TrySetResult();
     }
 
+    internal bool OwnsRuntimeClient { get; init; }
+
     private Task StartCleanup()
     {
         TaskCompletionSource<(Task OwnedTasks, Exception? Failure)> localCleanupStarted;
@@ -411,8 +413,15 @@ public sealed partial class UseStackWizardViewModel
             failure = CombineCleanupFailures(failure, exception);
         }
 
-        await TryDiscardImportPlanAsync(importPlanId).ConfigureAwait(false);
-        await TryDiscardImportPlanAsync(DetachCurrentImportPlan()).ConfigureAwait(false);
+        try
+        {
+            await TryDiscardImportPlanAsync(importPlanId).ConfigureAwait(false);
+            await TryDiscardImportPlanAsync(DetachCurrentImportPlan()).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (OwnsRuntimeClient) runtimeApiClient.Dispose();
+        }
 
         if (failure is null)
         {

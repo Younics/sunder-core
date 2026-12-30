@@ -96,6 +96,29 @@ public sealed class SunderPackageTargetManifest
 
     [JsonPropertyName("views")]
     public IReadOnlyList<SunderPackageWebViewManifest?>? Views { get; init; }
+
+    [JsonPropertyName("browserAccess")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SunderPackageBrowserAccessManifest? BrowserAccess
+    {
+        get;
+        init => field = value ?? throw new System.Text.Json.JsonException("browserAccess cannot be null.");
+    }
+}
+
+// An additional restriction on App authority. Omission selects no methods or fields.
+public sealed record SunderPackageBrowserAccessManifest(
+    [property: JsonPropertyName("rpcMethods")] IReadOnlyList<string> RpcMethods,
+    [property: JsonPropertyName("settings")] IReadOnlyList<string> Settings)
+{
+    // Host-mediated Stack operations are independent of App RPC permission.
+    [JsonPropertyName("stackProviders")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? StackProviders
+    {
+        get;
+        init => field = value ?? throw new System.Text.Json.JsonException("stackProviders cannot be null.");
+    }
 }
 
 public sealed record SunderPackageExecutionRuntimeManifest

@@ -34,7 +34,7 @@ internal static class PackageContractValidator
                     errors.Add($"Scoped package API imports require package-api.selection.v1 on every {role} target.");
         }
         var targetRoles = (manifest.Targets ?? [])
-            .Take(SunderPackageFormat.MaxTargets)
+            .Take(SunderPackageFormat.TargetLimit(manifest))
             .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
             .Select(static target => target!.Role!)
             .ToHashSet(StringComparer.Ordinal);
@@ -46,6 +46,7 @@ internal static class PackageContractValidator
                 ContractKey(reference.ContractId ?? string.Empty, reference.ContractVersion ?? string.Empty)))
             .ToHashSet(StringComparer.Ordinal);
         ValidateUses(manifest.UsesContracts, localContracts, targetRoles, packageApiUses, errors);
+        var appSelectors = new Dictionary<string, SunderRpcConsumerRequirements>(StringComparer.Ordinal);
         foreach (var use in (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses).OfType<SunderPackageContractUseManifest>().Where(use => use.ConsumerRequirements is not null))
         {
             try
@@ -60,7 +61,8 @@ internal static class PackageContractValidator
                         throw new InvalidDataException("Consumer requirements must be gated by rpc.consumer-requirements.v1 on every consuming target.");
                     if (!descriptors.TryGetValue(use.ContractId!, out var descriptor))
                         throw new InvalidDataException("Consumer requirements lack their exact source descriptor.");
-                    _ = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptor);
+                    var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptor);
+                    if (use.Role == SunderPackageFormat.AppHostRole) appSelectors[descriptor.ContractId] = requirements;
                 }
             }
             catch (Exception error) when (error is InvalidDataException or InvalidOperationException or KeyNotFoundException)
@@ -68,6 +70,7 @@ internal static class PackageContractValidator
                 errors.Add($"Contract use '{use.ContractId}' has invalid consumer requirements: {error.Message}");
             }
         }
+        PackageBrowserAccessValidator.ValidateContracts(manifest, validateDescriptorPayload ? descriptors : null, appSelectors, errors);
         ValidateProviders(manifest.Provides, localContracts, targetRoles, errors);
     }
 

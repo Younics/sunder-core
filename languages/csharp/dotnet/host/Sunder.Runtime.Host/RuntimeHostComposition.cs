@@ -100,6 +100,7 @@ internal static class RuntimeHostComposition
         services.AddHostedService<RuntimeContentTransferCleanupService>();
         services.AddSingleton<RuntimeContentTransferService>();
         services.AddSingleton<RuntimeEventStreamService>();
+        services.AddSingleton<ShellNavigationStore>();
         services.AddSingleton<RuntimePackageRecoveryQueue>();
         services.AddSingleton<RuntimeRpcCatalog>();
         services.AddSingleton<RuntimeRpcPermissionStore>();
@@ -171,6 +172,18 @@ internal static class RuntimeHostComposition
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Sunder-Runtime/1.0");
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<RegistryHttpClient>();
+        services.AddHttpClient("companion-marketplace").ConfigurePrimaryHttpMessageHandler(
+            () => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddSingleton(_ => new CompanionMarketplaceOrigin(
+            Environment.GetEnvironmentVariable(Sunder.Package.Hosting.RegistryBrowse.OriginVariable)));
+        services.AddSingleton<CompanionMarketplace>();
+        services.AddSingleton<CompanionPackageChanges>();
+        services.AddSingleton<RuntimeStackLibrary>();
+        services.AddSingleton<StackLibraryOperations>();
+        services.AddSingleton<CompanionStackSetup>();
+        services.AddSingleton<CompanionStacks>();
+        services.AddSingleton<CompanionManagement>();
+        services.AddSingleton<CompanionWorkerSettings>();
         services.AddSingleton<RegistryCredentialStore>();
         services.AddSingleton<RegistryAuthCoordinator>();
         services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<RegistryAuthCoordinator>());
@@ -193,6 +206,11 @@ internal static class RuntimeHostComposition
         services.AddSingleton<HostExecutionRuntimeBindingPreparer>();
         services.AddSingleton<IHostExecutionRuntimeBindingPreparer>(provider => provider.GetRequiredService<HostExecutionRuntimeBindingPreparer>());
         services.AddSingleton<RegistryPackageArtifactDownloader>();
+        services.AddSingleton<BrowserPresentationSource>();
+        services.AddSingleton<CompanionBrowserAccess>();
+        services.AddSingleton<CompanionBrowserDelivery>();
+        services.AddSingleton<CompanionBrowserServices>();
+        services.AddSingleton(new CompanionServicePeer(0));
         services.AddSingleton<RegistryPackagePlanResolver>();
         services.AddSingleton<RegistryPackageChangeOrchestrator>();
         services.AddSingleton<RegistryAuthenticatedOperations>();

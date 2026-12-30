@@ -68,6 +68,7 @@ public sealed class HostSupervisorProcessIntegrationTests
                 timeout.Token);
             Assert.NotNull(hostHandshake);
             Assert.Equal(HostProtocol.Identity, hostHandshake.ProtocolIdentity);
+            await VerifyLocalCompanionControlsAsync(authenticated, hostHandshake, hostStateRoot, timeout.Token);
             Assert.Equal(deploymentIdentity, hostHandshake.DeploymentIdentity);
             Assert.Null(connection.AppManagedSupervisorInstanceId);
             Assert.DoesNotContain(HostProtocolFeatures.AppManagedQuitV1, hostHandshake.SupportedFeatures);
@@ -293,6 +294,51 @@ public sealed class HostSupervisorProcessIntegrationTests
         using var store = new HostLifecycleStore(hostRoot);
         Assert.Equal(manuallyStopped ? HostRuntimeDesiredState.Stopped : HostRuntimeDesiredState.Running, store.LoadOrCreate().DesiredState);
     });
+
+    private static async Task VerifyLocalCompanionControlsAsync(HttpClient local, HostHandshakeResponse handshake,
+        string root, CancellationToken token)
+    {
+        Assert.Contains(HostProtocolFeatures.CompanionManagementV1, handshake.SupportedFeatures);
+        var path = $"api/host/v1/companions/{handshake.SupervisorInstanceId:D}";
+        using var anonymous = new HttpClient { BaseAddress = local.BaseAddress };
+        using (var denied = await anonymous.GetAsync(path, token))
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var read = await local.GetAsync(path, token);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.True(read.Headers.CacheControl?.NoStore);
+        var status = await read.Content.ReadFromJsonAsync<HostCompanionStatus>(token);
+        Assert.NotNull(status);
+        Assert.Equal(handshake.HostId, status.HostId);
+        Assert.Equal(handshake.SupervisorInstanceId, status.SupervisorInstanceId);
+        Assert.Null(status.Identity);
+        using (var wrong = await local.GetAsync($"api/host/v1/companions/{Guid.NewGuid():D}", token))
+            Assert.Equal(HttpStatusCode.Conflict, wrong.StatusCode);
+        using var browser = new HttpRequestMessage(HttpMethod.Get, path);
+        browser.Headers.Add("Origin", "https://companion.invalid");
+        using (var denied = await local.SendAsync(browser, token))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        var command = new HostCompanionCommand(status.HostId, status.OwnerRevision, HostCompanionActions.Invite);
+        using (var closed = await local.PostAsJsonAsync(path, command, token))
+            Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode);
+        using (var malformed = await local.PostAsJsonAsync(path, command with { DeviceId = Guid.NewGuid() }, token))
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        var json = JsonSerializer.Serialize(command, JsonSerializerOptions.Web);
+        foreach (var name in new[] { "action", "unknown" })
+        {
+            using var body = new StringContent(json.Insert(1, $"\"{name}\":\"invite\","), System.Text.Encoding.UTF8, "application/json");
+            using var bad = await local.PostAsync(path, body, token);
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        }
+        foreach (var chunked in new[] { false, true })
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, path);
+            message.Content = new StringContent(json.PadRight(4097), System.Text.Encoding.UTF8, "application/json");
+            message.Headers.TransferEncodingChunked = chunked;
+            using var oversized = await local.SendAsync(message, token);
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+        }
+        Assert.False(Directory.Exists(Path.Combine(root, "companions")));
+    }
 
     [Fact]
     public async Task SupervisorProcess_ForwardsTransferClassesAndRejectsOversizedOrdinaryBodiesBeforeRuntimeProxy()

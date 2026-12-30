@@ -15,7 +15,7 @@ public readonly record struct SunderPackageTargetKey
         {
             throw new ArgumentException($"Unknown package target role '{role}'.", nameof(role));
         }
-        if (!SunderPackageFormat.IsRuntimeIdentifier(rid))
+        if (!SunderPackageFormat.IsTargetRid(role, rid))
         {
             throw new ArgumentException($"Unknown package target RID '{rid}'.", nameof(rid));
         }
@@ -30,7 +30,7 @@ public readonly record struct SunderPackageTargetKey
 
     public static bool TryCreate(string? role, string? rid, out SunderPackageTargetKey key)
     {
-        if (SunderPackageFormat.IsHostRole(role) && SunderPackageFormat.IsRuntimeIdentifier(rid))
+        if (SunderPackageFormat.IsTargetRid(role, rid))
         {
             key = new SunderPackageTargetKey(role!, rid!);
             return true;
@@ -73,15 +73,17 @@ public static class SunderPackageTargetResolver
     public static IReadOnlyList<SunderPackageTargetKey> EnumerateTargets(SunderPackageManifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        if (manifest.Targets is { Count: > SunderPackageFormat.MaxTargets })
+        var limit = SunderPackageFormat.TargetLimit(manifest);
+        if (manifest.Targets?.Count > limit)
         {
-            throw new InvalidDataException($"Package manifest declares more than {SunderPackageFormat.MaxTargets} targets.");
+            throw new InvalidDataException($"Package manifest declares more than {limit} targets.");
         }
         var keys = new List<SunderPackageTargetKey>(manifest.Targets?.Count ?? 0);
         var seen = new HashSet<SunderPackageTargetKey>();
         foreach (var target in manifest.Targets ?? [])
         {
-            if (target is null || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out var key))
+            if (target is null || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out var key)
+                || key.Rid == SunderPackageFormat.BrowserRid && manifest.ManifestVersion != SunderPackageFormat.BrowserManifestVersion)
             {
                 throw new InvalidDataException("Package manifest contains an invalid target key.");
             }
@@ -102,8 +104,8 @@ public static class SunderPackageTargetResolver
     {
         ArgumentNullException.ThrowIfNull(manifest);
         target = null;
-        if (!SunderPackageFormat.IsHostRole(key.Role)
-            || !SunderPackageFormat.IsRuntimeIdentifier(key.Rid))
+        if (!SunderPackageFormat.IsTargetRid(key.Role, key.Rid)
+            || key.Rid == SunderPackageFormat.BrowserRid && manifest.ManifestVersion != SunderPackageFormat.BrowserManifestVersion)
         {
             return false;
         }
@@ -181,8 +183,7 @@ public static class SunderPackageTargetResolver
         out ArchiveRelativePath logicalPath,
         out SunderPackagePayloadLayer layer)
     {
-        if (!SunderPackageFormat.IsHostRole(key.Role)
-            || !SunderPackageFormat.IsRuntimeIdentifier(key.Rid))
+        if (!SunderPackageFormat.IsTargetRid(key.Role, key.Rid))
         {
             logicalPath = default;
             layer = default;
@@ -194,6 +195,7 @@ public static class SunderPackageTargetResolver
                 out var role,
                 out var rid,
                 out var logical)
+            && (key.Rid != SunderPackageFormat.BrowserRid || layer == SunderPackagePayloadLayer.Target)
             && (layer == SunderPackagePayloadLayer.Shared
                 || string.Equals(role, key.Role, StringComparison.Ordinal)
                 && (layer == SunderPackagePayloadLayer.RoleShared
@@ -240,8 +242,7 @@ public static class SunderPackageTargetResolver
 
     private static void EnsureValidKey(SunderPackageTargetKey key)
     {
-        if (!SunderPackageFormat.IsHostRole(key.Role)
-            || !SunderPackageFormat.IsRuntimeIdentifier(key.Rid))
+        if (!SunderPackageFormat.IsTargetRid(key.Role, key.Rid))
         {
             throw new ArgumentException("Package target key must contain an exact supported role and RID.", nameof(key));
         }

@@ -10,12 +10,19 @@ public static class AppStartupOptionsParser
         // paths, URLs or activation requests from the login environment.
         if (args is [LoginStartup.BackgroundArgument]) return new() { Login = LoginMode.Background };
         if (args is [LoginStartup.WindowArgument]) return new() { Login = LoginMode.Window };
+        if (args is [DesktopHostChoice.Remote]) return new() { RemoteHosts = true };
+        if (args is [DesktopHostChoice.Local]) return new() { RemoteHosts = false };
+        if (args.Any(RuntimeUrlHelper.ContainsInvitation) || args.Contains(DesktopHostChoice.Remote))
+            return new() { RemoteHosts = true, ParseErrors = ["Start with --remote alone. Paste pairing links only in Remote Hosts."] };
 
         var parseErrors = new List<string>();
         var devPackageFolders = new List<string>();
         var watchDevPackages = false;
+        var localLaunch = false;
         var runtimeHostPath = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH");
         var environmentRuntimeUrl = Environment.GetEnvironmentVariable("SUNDER_RUNTIME_URL");
+        if (RuntimeUrlHelper.ContainsInvitation(environmentRuntimeUrl))
+            return new() { RemoteHosts = true, ParseErrors = ["Paste the pairing link in Remote Hosts."] };
         var hasExplicitRuntimeUrl = !string.IsNullOrWhiteSpace(environmentRuntimeUrl);
         var launchRequest = new AppLaunchRequest(AppLaunchRequestKind.None);
         var runtimeUrl = TryParseRuntimeUrl(environmentRuntimeUrl, parseErrors)
@@ -32,6 +39,7 @@ public static class AppStartupOptionsParser
 
             if (TryReadOptionValue(args, ref index, argument, "--dev-package", out var devPackageFolder))
             {
+                localLaunch = true;
                 if (string.IsNullOrWhiteSpace(devPackageFolder))
                 {
                     parseErrors.Add("--dev-package requires a folder path.");
@@ -52,6 +60,7 @@ public static class AppStartupOptionsParser
 
             if (TryReadOptionValue(args, ref index, argument, "--runtime-url", out var runtimeUrlValue))
             {
+                localLaunch = true;
                 hasExplicitRuntimeUrl = true;
                 var parsedRuntimeUrl = TryParseRuntimeUrl(runtimeUrlValue, parseErrors);
                 if (parsedRuntimeUrl is not null)
@@ -64,6 +73,7 @@ public static class AppStartupOptionsParser
 
             if (TryReadOptionValue(args, ref index, argument, "--runtime-host-path", out var runtimeHostPathValue))
             {
+                localLaunch = true;
                 if (string.IsNullOrWhiteSpace(runtimeHostPathValue))
                 {
                     parseErrors.Add("--runtime-host-path requires a file or directory path.");
@@ -108,6 +118,7 @@ public static class AppStartupOptionsParser
         return new AppStartupOptions
         {
             RuntimeUrl = runtimeUrl,
+            HasLocalLaunchArguments = localLaunch,
             HasExplicitRuntimeUrl = hasExplicitRuntimeUrl,
             RuntimeHostPath = string.IsNullOrWhiteSpace(runtimeHostPath) ? null : Path.GetFullPath(runtimeHostPath),
             DevPackageFolders = normalizedDevPackageFolders,

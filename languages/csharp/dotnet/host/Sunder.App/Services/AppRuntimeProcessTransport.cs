@@ -32,7 +32,11 @@ internal sealed class AppRuntimeProcessTransport : IDisposable
         RuntimeConnectionInfo? Connection()
         {
             var gatewayConnection = gateway.GetConnectionInfo();
-            var worker = gatewayConnection is null ? null : loadWorker(gatewayConnection);
+            // A development server on another machine cannot identify a worker
+            // on this machine, even when local discovery metadata is present.
+            if (gatewayConnection is null
+                || gatewayConnection.IpcEndpoint is null && !gatewayConnection.RuntimeUrl.IsLoopback) return null;
+            var worker = loadWorker(gatewayConnection);
             return worker?.IpcEndpoint is not null && worker.RuntimeUrl == RuntimeIpcEndpoint.LogicalRuntimeUrl ? worker : null;
         }
         var heartbeatGatewayHandler = handlerFactory is null

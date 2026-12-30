@@ -170,7 +170,12 @@ public sealed class RuntimeRegistryContractCompatibilityTests
         Assert.Equal(3, compatibility.Profiles.Count);
         var profile = Assert.Single(compatibility.Profiles, value => value.Role == "runtime");
 
-        Assert.Equal([SunderPackageFormat.CurrentManifestVersion], profile.ManifestVersions);
+        Assert.All(compatibility.Profiles, implementation =>
+        {
+            Assert.Equal([1, 2], implementation.ManifestVersions);
+            Assert.NotEqual(SunderPackageFormat.BrowserTargetKind, implementation.Kind);
+            Assert.DoesNotContain(SunderPackageFormat.BrowserBridgeV1Capability, implementation.HostCapabilities);
+        });
         Assert.Equal(SunderPackageFormat.WorkerTargetKind, profile.Kind);
         Assert.Equal(
             SunderSdkCompatibilityProfile.WorkerV2CapabilityClassification

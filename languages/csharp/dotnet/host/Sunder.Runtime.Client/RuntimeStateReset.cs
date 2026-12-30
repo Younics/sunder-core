@@ -249,6 +249,8 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.PackageDataDirectory,
         RuntimeStateDescriptor.CredentialsDirectory,
         RuntimeStateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.ShellNavigationFile,
+        RuntimeStateDescriptor.StackLibraryDirectory,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
         RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
@@ -277,6 +279,7 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.ConnectionFile,
         RuntimeStateDescriptor.ConnectionLockFile,
         RuntimeStateDescriptor.RpcPermissionFile,
+        RuntimeStateDescriptor.ShellNavigationFile,
         RuntimeLocalState.SchemaFileName,
         RuntimeLocalState.LeaseFileName,
         RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile,
@@ -503,10 +506,28 @@ public static class RuntimeStateReset
         {
             ValidateNotReparsePoint(root, entry);
             var name = Path.GetFileName(entry);
+            if (name == Path.GetFileName(RuntimeStateDescriptor.StackLibraryDirectory))
+            {
+                // Saved Stacks are user data, independent of installed packages.
+                ValidateDirectory(root, entry);
+                continue;
+            }
             if (name == Path.GetFileName(RuntimeStateDescriptor.AppPolicySessionsDirectory))
             {
                 // Preserve loaded-process evidence across a data-safe reset.
                 ValidateDirectory(root, entry);
+                continue;
+            }
+            if (name == Path.GetFileName(RuntimeStateDescriptor.LocalBrowserProjectionDirectory))
+            {
+                ValidateDirectory(root, entry);
+                foreach (var projection in Directory.EnumerateFileSystemEntries(entry))
+                {
+                    ValidateDeletionRegularFile(root, projection);
+                    if (!RuntimeStateDescriptor.IsLocalBrowserProjectionFile(Path.GetFileName(projection)))
+                        throw UnsafePath(root, projection, "is not a local Browser projection archive");
+                }
+                relativePaths.Add(RelativePath(root, entry));
                 continue;
             }
             if (name == Path.GetFileName(RuntimeStateDescriptor.PackagePolicyDirectory))
@@ -526,12 +547,14 @@ public static class RuntimeStateReset
                 continue;
             }
             ValidateRegularFile(root, entry);
-            if (name == "rpc-permissions.json")
+            var navigationFile = Path.GetFileName(RuntimeStateDescriptor.ShellNavigationFile);
+            if (name == "rpc-permissions.json" || name == navigationFile)
             {
                 continue;
             }
             if (name == "installed-packages.json"
-                || IsDurableJsonTemporaryFile(name, "installed-packages.json"))
+                || IsDurableJsonTemporaryFile(name, "installed-packages.json")
+                || IsDurableJsonTemporaryFile(name, navigationFile))
             {
                 ValidateDeletionRegularFile(root, entry);
                 relativePaths.Add(RelativePath(root, entry));

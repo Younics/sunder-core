@@ -174,9 +174,11 @@ public static class SunderPackageArchiveInspector
             return new SunderPackageArchiveValidationResult(null, warnings, errors);
         }
 
+        // Installed sets describe the native Host. Browser publications use
+        // standalone projections and never add an acquired native role.
         if (acquiredTargets is not null && (acquiredTargets.Count > SunderPackageFormat.MaxTargets
             || acquiredTargets.Distinct().Count() != acquiredTargets.Count
-            || acquiredTargets.Any(key => !SunderPackageTargetKey.TryCreate(key.Role, key.Rid, out _))))
+            || acquiredTargets.Any(key => !SunderPackageFormat.IsHostRole(key.Role) || !SunderPackageFormat.IsRuntimeIdentifier(key.Rid))))
         {
             errors.Add("Installed projection acquisition targets are invalid or duplicated.");
         }
@@ -186,6 +188,7 @@ public static class SunderPackageArchiveInspector
             stagingPath,
             errors,
             cancellationToken,
+            acquiredTargets is null && manifest?.ManifestVersion == SunderPackageFormat.BrowserManifestVersion,
             ioObserver);
         string? identity = null;
         if (inspect && errors.Count == 0)

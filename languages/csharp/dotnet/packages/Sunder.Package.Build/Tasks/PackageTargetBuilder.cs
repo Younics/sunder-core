@@ -131,6 +131,13 @@ internal static class PackageTargetBuilder
         var result = new List<SunderPackageTargetManifest>(targets.Count);
         foreach (var target in targets)
         {
+            // A previously published Browser leaf has its own reviewed subset
+            // of App capabilities and services. Preserve it through RID fan-in.
+            if (target.Rid == SunderPackageFormat.BrowserRid)
+            {
+                result.Add(target);
+                continue;
+            }
             var capabilities = (target.RequiredHostCapabilities ?? [])
                 .Where(static value => value is not null)
                 .Select(static value => value!)

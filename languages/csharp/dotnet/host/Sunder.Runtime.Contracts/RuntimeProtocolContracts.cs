@@ -33,6 +33,18 @@ public static class RuntimeProtocolFeatures
     public const string QueuedPackageApprovalsV1 = "queued-package-approvals.v1";
     public const string BulkPackageUpdateDiscoveryV1 = "bulk-package-update-discovery.v1";
     public const string AppSessionReconnectV1 = "app-session-reconnect.v1";
+    public const string ShellNavigationV1 = "shell-navigation.v1";
+    public const string CompanionPackagesV1 = "companion-packages.v1";
+    public const string CompanionBrowserV1 = "companion-browser.v1";
+    public const string CompanionBrowserFileBatchesV1 = "companion-browser-file-batches.v1";
+    public const string CompanionBrowserZlibV1 = "companion-browser-zlib.v1";
+    public const string CompanionServicesV1 = "companion-services.v1";
+    public const string CompanionMenuV1 = "companion-menu.v1";
+    public const string CompanionSettingsGroupsV1 = "companion-settings-groups.v1";
+    public const string CompanionManagementV1 = "companion-management.v1";
+    public const string CompanionStacksV1 = "companion-stacks.v1";
+    public const string CompanionWorkerSettingsV1 = "companion-worker-settings.v1";
+    public const string StackLibraryV1 = "stack-library.v1";
 }
 
 public sealed record RuntimeProductVersionDiagnostics(

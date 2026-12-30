@@ -121,6 +121,8 @@ internal sealed class MacOsSessionRuntimeLauncher : RuntimePersistentLauncherBas
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (receipt.Backend != "launchd" || receipt.ServiceName != _label)
+            return new HostServiceObservation(HostServiceState.Absent, receipt.ProcessId, result: "launchd-service-mismatch");
         if (receipt.InstanceId is not null
             && !string.Equals(
                 receipt.InstanceId,
@@ -198,7 +200,7 @@ internal sealed class MacOsSessionRuntimeLauncher : RuntimePersistentLauncherBas
         HostServiceLaunchReceipt receipt,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(receipt.ServiceName, _label, StringComparison.Ordinal))
+        if (receipt.Backend != "launchd" || receipt.ServiceName != _label)
         {
             return false;
         }

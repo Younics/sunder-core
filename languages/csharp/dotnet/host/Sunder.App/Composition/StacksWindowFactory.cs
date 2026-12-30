@@ -9,6 +9,7 @@ namespace Sunder.App.Composition;
 public sealed class StacksWindowFactory(
     LocalStackLibraryService localStackLibrary,
     IRuntimeApiClientFactory runtimeApiClientFactory,
+    RuntimeConnectionState connectionState,
     RegistryPackageInstallService registryPackageInstallService,
     StackWizardWindowFactory stackWizardWindowFactory,
     ShellStateService shellStateService,
@@ -26,7 +27,10 @@ public sealed class StacksWindowFactory(
             runtimeApiClientFactory.CreateClient<IRuntimeStacksClient>(),
             packageInstallService ?? registryPackageInstallService,
             waitUntilPresentationAppliedAsync,
-            remoteImageService: remoteImageService);
+            remoteImageService: remoteImageService)
+        {
+            BindHostReview = () => StackLibrarySession.Bind(connectionState),
+        };
         return window;
     }
 }

@@ -1,0 +1,319 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" x:Class="Sunder.App.Views.CompanionDrawer" x:DataType="vm:RemoteHostsViewModel"
+             Background="{DynamicResource Sunder.Brush.Surface.Base}" ClipToBounds="True">
+  <UserControl.Resources>
+    <StreamGeometry x:Key="Close">M6 6L18 18M18 6L6 18</StreamGeometry>
+    <StreamGeometry x:Key="Screen">M4 3.5H20Q22 3.5 22 5.5V15Q22 17 20 17H4Q2 17 2 15V5.5Q2 3.5 4 3.5ZM12 17V21M8 21H16</StreamGeometry>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Path.pin">
+      <Setter Property="StrokeThickness" Value="1.2" />
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+      <Setter Property="Width" Value="13" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="RenderTransform" Value="rotate(38deg)" />
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Path.pin.pinned">
+      <Setter Property="IsVisible" Value="True" />
+      <Setter Property="Fill" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+    </Style>
+    <Style Selector="ItemsControl.editing Path.pin">
+      <Setter Property="IsVisible" Value="True" />
+      <Setter Property="Width" Value="15" />
+      <Setter Property="Height" Value="16" />
+    </Style>
+    <Style Selector="ItemsControl.editing Path.pin.pinned">
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Focus}" />
+      <Setter Property="Fill" Value="{DynamicResource Sunder.Brush.Focus}" />
+    </Style>
+    <Style Selector="Button.system">
+      <Setter Property="Padding" Value="12,0" />
+    </Style>
+    <Style Selector="Button.system StackPanel">
+      <Setter Property="Spacing" Value="16" />
+      <Setter Property="Orientation" Value="Horizontal" />
+    </Style>
+    <Style Selector="Button.system TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.machine">
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Height" Value="58" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+    <Style Selector="Button.machine.open">
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Accent}" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Hover}" />
+    </Style>
+    <Style Selector="Button.person">
+      <Setter Property="Height" Value="52" />
+      <Setter Property="Padding" Value="6,0" />
+    </Style>
+    <Style Selector="Border.identity">
+      <Setter Property="Margin" Value="4,10,4,0" />
+      <Setter Property="Padding" Value="0,7,0,0" />
+    </Style>
+    <Style Selector="Grid.short Button.system, Grid.short Button.view, Grid.short Button.mark, Grid.short Grid.heading">
+      <Setter Property="Height" Value="42" />
+    </Style>
+    <Style Selector="Grid.short Border.identity">
+      <Setter Property="Margin" Value="4,5,4,0" />
+      <Setter Property="Padding" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="Grid.short Button.person">
+      <Setter Property="Height" Value="48" />
+    </Style>
+    <Style Selector="Grid.short Button.machine">
+      <Setter Property="Height" Value="52" />
+      <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="Grid.low Button.system">
+      <Setter Property="Height" Value="48" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="Grid.low Button.system StackPanel">
+      <Setter Property="Orientation" Value="Vertical" />
+      <Setter Property="Spacing" Value="3" />
+    </Style>
+    <Style Selector="Grid.low Button.system Path">
+      <Setter Property="Height" Value="17" />
+      <Setter Property="Width" Value="17" />
+    </Style>
+    <Style Selector="Grid.low Button.person TextBlock.name, Grid.low Button.person Path">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid.low Button.person">
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Grid.low Button.machine">
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="Height" Value="44" />
+    </Style>
+    <Style Selector="Grid.heading">
+      <Setter Property="Height" Value="48" />
+    </Style>
+    <Style Selector="Button.choice">
+      <Setter Property="Height" Value="56" />
+      <Setter Property="Padding" Value="12,0" />
+    </Style>
+    <Style Selector="Button.action">
+      <Setter Property="Padding" Value="13,0" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="Button.action StackPanel">
+      <Setter Property="Orientation" Value="Horizontal" />
+      <Setter Property="Spacing" Value="14" />
+    </Style>
+    <Style Selector="Button.action TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="Margin" Value="10,6,10,12" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+  </UserControl.Styles>
+  <Grid x:Name="Layout" RowDefinitions="56,Auto,*,Auto">
+    <Border BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="0,0,0,1" Padding="17,0,10,0">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+        <Image Source="/Assets/Images/logo.png" Width="31" Height="31" />
+        <TextBlock Grid.Column="1" FontSize="18" FontWeight="SemiBold" LetterSpacing="-0.45" VerticalAlignment="Center" Text="Sunder" />
+        <Button Grid.Column="2" Classes="compact square" Command="{Binding ToggleDrawerCommand}" AutomationProperties.Name="Close menu"
+                x:Name="CloseMenu">
+          <Path Classes="line" Data="{StaticResource Close}" Width="13" Height="13" />
+        </Button>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" Classes="heading" ColumnDefinitions="*,Auto" Margin="20,0,11,0">
+      <TextBlock Text="PACKAGE VIEWS" FontWeight="SemiBold" FontSize="11" LetterSpacing="1.1" VerticalAlignment="Center"
+                 IsVisible="{Binding PreparationStatus, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                 Foreground="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+      <TextBlock Text="{Binding PreparationStatus}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+      <Button Grid.Column="1" Classes="compact gold" Command="{Binding EditPinsCommand}" Height="42" MinWidth="54"
+              Padding="10,0" FontSize="13" Content="{Binding EditLabel}" />
+    </Grid>
+    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" Margin="10,0,10,0">
+      <StackPanel Margin="0,0,0,10">
+        <Button Classes="compact" Padding="10,4" Height="NaN" MinHeight="44" Command="{Binding ReloadMenuCommand}"
+                IsVisible="{Binding MenuNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+          <TextBlock Text="{Binding MenuNotice}" TextWrapping="Wrap" Classes="secondary" />
+        </Button>
+        <ItemsControl ItemsSource="{Binding MenuViews}" Classes.editing="{Binding EditingPins}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
+              <Border CornerRadius="8" Classes.activeRow="{Binding Current}">
+                <Grid ColumnDefinitions="*,44">
+                  <Button Classes="compact view" Classes.active="{Binding Current}" Padding="6,0,0,0"
+                          Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}"
+                          CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}">
+                    <Grid ColumnDefinitions="31,*" ColumnSpacing="11">
+                      <Border Width="28" Height="28" Classes="glyph" IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Glyph}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Icon}" Width="31" Height="31" />
+                      <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </Button>
+                  <Button Grid.Column="1" Classes="compact mark" CommandParameter="{Binding}" AutomationProperties.Name="{Binding PinLabel}"
+                          Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).TogglePinCommand}">
+                    <Path Classes="line pin" Classes.pinned="{Binding Pinned}" Data="M7 3h10v2l-1.5 1.4.7 5.1 2.8 2.9V16H5v-1.6l2.8-2.9.7-5.1L7 5ZM12 16v6" />
+                  </Button>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="3" Padding="10,8,10,12" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}">
+      <StackPanel>
+        <UniformGrid Columns="1" x:Name="SystemButtons">
+          <Button Classes="compact system" Classes.active="{Binding PackagesSelected}" Command="{Binding NavigateCommand}" CommandParameter="packages">
+            <StackPanel>
+              <Path Classes="line" Width="18" Height="18" Data="M12 2L21 7V17L12 22L3 17V7ZM3.5 7.2L12 12.1L20.5 7.2M12 12V22M7.7 4.5L16.5 9.5" />
+              <TextBlock Text="Packages" />
+            </StackPanel>
+          </Button>
+          <Button Classes="compact system" Classes.active="{Binding OnStacks}" Command="{Binding NavigateCommand}" CommandParameter="stacks">
+            <StackPanel>
+              <Path Classes="line" Width="18" Height="18" Data="M12 2L22 7L12 12L2 7ZM2 12L12 17L22 12M2 17L12 22L22 17" />
+              <TextBlock Text="Stacks" />
+            </StackPanel>
+          </Button>
+          <Button Classes="compact system" Classes.active="{Binding OnSettings}" Command="{Binding NavigateCommand}" CommandParameter="settings">
+            <StackPanel>
+              <Path Classes="line" Width="18" Height="18" Data="M15.1 12A3.1 3.1 0 1 0 8.9 12A3.1 3.1 0 1 0 15.1 12ZM10.2 2h3.6l.7 2.3 1.9.8 2.2-1.2 2.5 2.6-1.1 2.1.8 2 2.2.6v3.5l-2.2.7-.8 1.9 1.1 2.2-2.5 2.5-2.2-1.1-1.9.8-.7 2.3h-3.6l-.7-2.3-1.9-.8L5.4 22l-2.5-2.5L4 17.3l-.8-1.9-2.2-.7v-3.5l2.2-.6.8-2-1.1-2.1 2.5-2.6 2.2 1.2 1.9-.8Z" />
+              <TextBlock Text="Settings" />
+            </StackPanel>
+          </Button>
+        </UniformGrid>
+        <Border Classes="identity" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}">
+          <Grid x:Name="Identity" RowDefinitions="Auto,Auto" ColumnDefinitions="*,0">
+            <Button Classes="compact person" Command="{Binding NavigateCommand}" CommandParameter="profile" AutomationProperties.Name="{Binding ProfileName}">
+              <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="11">
+                <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True" Background="{DynamicResource Sunder.Brush.Focus}">
+                  <Grid>
+                    <TextBlock FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource Sunder.Brush.Surface.Base}"
+                               Text="{Binding Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+                  </Grid>
+                </Border>
+                <TextBlock Classes="name" Grid.Column="1" Text="{Binding ProfileName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Path Classes="line" Grid.Column="2" Width="7" Height="11" Margin="5" Data="M9 6L15 12L9 18" />
+              </Grid>
+            </Button>
+            <Button x:Name="DeviceButton" Grid.Row="1" Classes="compact machine" Classes.open="{Binding ShowingSheet}"
+                    ZIndex="2" Command="{Binding ShowDevicesCommand}" AutomationProperties.Name="Switch or add a device">
+              <Grid ColumnDefinitions="22,*,17" ColumnSpacing="13">
+                <Path Classes="line" Data="{StaticResource Screen}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                  <TextBlock Text="{Binding Selected.Name}" FontSize="14" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource Sunder.Brush.Success}" />
+                    <TextBlock Classes="secondary" Text="Connected" />
+                  </StackPanel>
+                </StackPanel>
+                <Path Classes="line" Grid.Column="2" Width="9" Height="13" Data="M7.5 9L12 4.5L16.5 9M7.5 15L12 19.5L16.5 15" />
+              </Grid>
+            </Button>
+          </Grid>
+        </Border>
+      </StackPanel>
+    </Border>
+    <Grid Grid.RowSpan="4" IsVisible="{Binding ShowingSheet}" KeyboardNavigation.TabNavigation="Cycle">
+      <Button Classes="compact" Height="NaN" VerticalAlignment="Stretch" Background="#80050606" CornerRadius="0"
+              Focusable="False" Command="{Binding DismissCommand}" />
+      <Border x:Name="Sheet" Margin="11,16,11,78" VerticalAlignment="Bottom" Padding="6" CornerRadius="14"
+              Background="{DynamicResource Sunder.Brush.Surface.Popover}" BorderThickness="1"
+              BorderBrush="{DynamicResource Sunder.Brush.Border.Strong}" BoxShadow="0 8 32 0 #77000000">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" x:Name="SheetScroll">
+          <StackPanel>
+            <Grid Height="40" ColumnDefinitions="*,38" Margin="10,0,0,0">
+              <TextBlock Text="{Binding SheetTitle}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="compact" Height="38" Command="{Binding DismissCommand}" AutomationProperties.Name="Close device menu"
+                      x:Name="CloseSheet">
+                <Path Classes="line" Data="{StaticResource Close}" Width="11" Height="11" />
+              </Button>
+            </Grid>
+            <StackPanel IsVisible="{Binding ShowingDevices}">
+              <Button Classes="compact choice" Command="{Binding DeviceActionCommand}" CommandParameter="local"
+                      IsVisible="{Binding HasLocalDevice}">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="13">
+                  <Path Classes="line" Data="{StaticResource Screen}" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock FontSize="14" Text="{Binding LocalDeviceName}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="secondary" Text="This device" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Classes="compact choice" Command="{Binding ShowDevicesCommand}">
+                <Grid ColumnDefinitions="22,*,18" ColumnSpacing="13">
+                  <Path Classes="line" Data="{StaticResource Screen}" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="{Binding Selected.Name}" FontSize="14" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource Sunder.Brush.Success}" />
+                      <TextBlock Classes="secondary" Text="{Binding ConnectionLabel}" />
+                    </StackPanel>
+                  </StackPanel>
+                  <Path Classes="line" Grid.Column="2" Width="15" Height="15" Stroke="{DynamicResource Sunder.Brush.Focus}" Data="M4 12L9 17L20 6" />
+                </Grid>
+              </Button>
+              <ItemsControl ItemsSource="{Binding OtherDevices}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:RemoteHostsViewModel+ProfileRow">
+                    <Button Classes="compact choice" CommandParameter="{Binding}"
+                            Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SwitchDeviceCommand}">
+                      <Grid ColumnDefinitions="22,*" ColumnSpacing="13">
+                        <Path Classes="line" Data="{StaticResource Screen}" />
+                        <StackPanel Grid.Column="1" Spacing="2">
+                          <TextBlock FontSize="14" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <WrapPanel ItemSpacing="6">
+                            <TextBlock Classes="secondary" IsVisible="{Binding Local}" Text="This device" />
+                            <TextBlock Classes="secondary" Text="{Binding Availability}" />
+                          </WrapPanel>
+                        </StackPanel>
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Border Margin="8,5" Height="1" Background="{DynamicResource Sunder.Brush.Border.Strong}" />
+              <Button Classes="compact action gold" Command="{Binding DeviceActionCommand}" CommandParameter="add">
+                <StackPanel><Path Classes="line" Width="15" Height="15" Data="M12 4V20M4 12H20" /><TextBlock Text="Add device" /></StackPanel>
+              </Button>
+              <Button Classes="compact action" Command="{Binding DeviceActionCommand}" CommandParameter="disconnect">
+                <StackPanel><Path Classes="line" Width="16" Height="16" Data="M10 4H5Q3 4 3 6V18Q3 20 5 20H10M9 12H21M16 7L21 12L16 17" /><TextBlock Text="Disconnect" /></StackPanel>
+              </Button>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding AddingDevice}">
+              <TextBlock Classes="secondary note" Text="Open Remote access on the other device to get a QR code or pairing link." />
+              <Button Classes="compact action" Command="{Binding DeviceActionCommand}" CommandParameter="qr">
+                <StackPanel><Path Classes="line" Width="16" Height="16" Data="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 4h3m4 0v-.3M21 14v.3" /><TextBlock Text="Scan QR code" /></StackPanel>
+              </Button>
+              <Button Classes="compact action" Command="{Binding DeviceActionCommand}" CommandParameter="link">
+                <StackPanel><Path Classes="line" Width="16" Height="16" Data="M10 13a5 5 0 0 0 7.3.4l3.1-3.3a5 5 0 0 0-7-7l-1.8 1.8m2.4 6.2a5 5 0 0 0-7.3-.4L3.6 14a5 5 0 0 0 7 7l1.8-1.8" /><TextBlock Text="Use pairing link" /></StackPanel>
+              </Button>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding ShowingQrHelp}">
+              <TextBlock Classes="secondary note" Text="Scan the Host’s QR code with your camera and open the pairing link. Compare both fingerprints before approving." />
+              <Button Classes="compact action gold" Content="Paste a link instead" Command="{Binding DeviceActionCommand}" CommandParameter="link" />
+            </StackPanel>
+            <StackPanel IsVisible="{Binding ConfirmDisconnect}">
+              <TextBlock Classes="secondary note" Text="Return to your devices? You can reconnect using this saved pairing." />
+              <Button Classes="primary-action" Margin="8" Content="Disconnect" Command="{Binding DeviceActionCommand}" CommandParameter="leave" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

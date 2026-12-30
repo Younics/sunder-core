@@ -96,15 +96,17 @@ internal sealed class RuntimeSessionOwner
 
     public RuntimePackageStamp Stamp => new(_events.RuntimeInstanceId, Generation);
 
-    public RuntimePackageSnapshot GetSnapshot()
+    public RuntimePackageSnapshot GetSnapshot() => CaptureSnapshot().Snapshot;
+
+    internal (RuntimePackageSnapshot Snapshot, RuntimeOperationPhase Phase) CaptureSnapshot()
     {
         lock (_snapshotPublicationGate)
         {
-            return _events.Capture(sequenceId =>
+            return _events.Capture((sequenceId, phase) =>
             {
                 lock (_snapshotGate)
                 {
-                    return _snapshot with { EventSequence = sequenceId };
+                    return (_snapshot with { EventSequence = sequenceId }, phase);
                 }
             });
         }
@@ -1165,6 +1167,12 @@ internal sealed class RuntimeSessionOwner
 internal sealed class RuntimeSnapshotService(RuntimeSessionOwner sessions)
 {
     public RuntimePackageSnapshot GetSnapshot() => sessions.GetSnapshot();
+
+    public RuntimeCompanionPackagePage GetCompanionPackages(int page)
+        => CompanionPackageCatalog.Read(sessions, page);
+
+    public Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+        => CompanionPackageCatalog.ReadMenuAsync(sessions, request, token);
 
     public RuntimeStartupDiagnostic? GetStartupFailure() => sessions.GetStartupFailure();
 

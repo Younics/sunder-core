@@ -4,21 +4,26 @@ namespace Sunder.Runtime.Host.Services;
 
 internal static class InstalledPackageProjection
 {
+    // A Browser publication can appear in source metadata. It is never
+    // acquired into a native installation or a source of local permissions.
+    private static bool IsNative(string? role, string? rid)
+        => SunderPackageFormat.IsHostRole(role) && SunderPackageFormat.IsRuntimeIdentifier(rid);
+
     internal static IReadOnlyList<SunderPackageTargetKey>? Keys(InstalledPackageRecord package)
     {
         if (package.AcquiredTargets is not { } targets) return null;
         if (targets.Count > SunderPackageFormat.MaxTargets
-            || targets.Any(target => target is null || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
+            || targets.Any(target => target is null || !IsNative(target.Role, target.Rid))
             || targets.Distinct().Count() != targets.Count)
             throw new InvalidDataException("Installed package acquisition scope is invalid or duplicated.");
         return targets.Select(target => target.ToKey()).ToArray();
     }
 
     internal static bool Includes(IReadOnlyList<SunderPackageTargetKey>? targets, string? role, string? rid)
-        => targets is null || SunderPackageTargetKey.TryCreate(role, rid, out var key) && targets.Contains(key);
+        => IsNative(role, rid) && (targets is null || targets.Contains(new SunderPackageTargetKey(role!, rid!)));
 
     internal static bool IncludesRole(RuntimePackageSource source, string role)
-        => source.AcquiredTargets is null || source.AcquiredTargets.Any(key => key.Role == role);
+        => source.AcquiredTargets is null || source.AcquiredTargets.Any(key => key.Role == role && IsNative(key.Role, key.Rid));
 
     internal static IEnumerable<SunderPackageTargetManifest> Targets(InstalledPackageRecord package, SunderPackageManifest manifest)
     {
@@ -46,7 +51,7 @@ internal static class InstalledPackageProjection
     {
         if (keys is null) return;
         if (keys.Count > SunderPackageFormat.MaxTargets || keys.Distinct().Count() != keys.Count
-            || keys.Any(key => !SunderPackageTargetKey.TryCreate(key.Role, key.Rid, out _)
+            || keys.Any(key => !IsNative(key.Role, key.Rid)
                 || !SunderPackageTargetResolver.TryResolveTarget(manifest, key, out _)))
             throw new InvalidDataException("Installed projection acquisition targets do not match the complete source manifest.");
     }

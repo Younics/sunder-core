@@ -7,11 +7,27 @@
              AssemblyFile="$(_SunderPackageBuildTaskShadowAssemblyFullPath)"
              Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' == 'true'" />
 
+  <Target Name="_ValidateSunderNativeEvaluation">
+    <Error Condition="'$(SunderBrowserApp)' != '' and '$(SunderBrowserApp)' != 'false'"
+           Text="package-authoring.browser-invalid: SunderBrowserApp is assigned by the Browser producer." />
+  </Target>
+
   <!-- Capture the evaluated authored set before compiler/resource generation adds
        intermediate Compile items or inferred resource metadata. No restore runs. -->
-  <Target Name="_CaptureSunderQualifiedRoleInputs" DependsOnTargets="_PrepareSunderPackageBuildTasks;ResolveLockFileAnalyzers;AddImplicitDefineConstants;_CaptureSunderPackageResourceItems">
+  <Target Name="_CaptureSunderQualifiedRoleInputs" DependsOnTargets="_PrepareSunderPackageBuildTasks;ResolveLockFileAnalyzers;AddImplicitDefineConstants;_CaptureSunderPackageResourceItems"
+          Returns="@(_SunderQualifiedRoleInputFrame)">
+    <Error Condition="'$(SunderPackageBrowser)' != '' and '$(SunderPackageBrowser)' != 'true' and '$(SunderPackageBrowser)' != 'false'"
+           Text="package-authoring.browser-invalid: SunderPackageBrowser must be true or false." />
+    <Error Condition="'$(SunderPackageBrowserCompile)' != '' and '$(SunderPackageBrowserCompile)' != 'true' and '$(SunderPackageBrowserCompile)' != 'false'"
+           Text="package-authoring.browser-invalid: SunderPackageBrowserCompile must be true or false." />
     <ItemGroup>
       <_SunderQualificationProperty Remove="@(_SunderQualificationProperty)" />
+      <_SunderQualificationProperty Include="SunderPackageBrowser" Value="true" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderPackageBrowserCompile" Value="true" Condition="'$(_SunderCompileBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderBrowserRpcMethod" Value="@(SunderBrowserRpcMethod)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderBrowserSetting" Value="@(SunderBrowserSetting)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderBrowserStackProvider" Value="@(SunderBrowserStackProvider)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
+      <_SunderQualificationProperty Include="SunderBrowserViewLink" Value="@(SunderBrowserViewLink)" Condition="'$(_SunderIncludeBrowser)' == 'true'" />
       <_SunderQualificationProperty Include="RootNamespace" Value="$(RootNamespace)" />
       <_SunderQualificationProperty Include="DefineConstants" Value="$(DefineConstants)" />
       <_SunderQualificationProperty Include="Nullable" Value="$(Nullable)" />
@@ -30,8 +46,12 @@
       <_SunderQualificationProperty Include="SunderPackageRuntimeIdentifiers" Value="$(SunderPackageRuntimeIdentifiers)" />
       <_SunderQualificationProperty Include="@(_SunderGeneratorProperty)" />
       <_SunderQualifiedAuthoredCompile Include="@(Compile)" Exclude="$(GeneratedGlobalUsingsFile);$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath);$(AssemblyAttributesPath)" />
-      <!-- The project SDK is resolved outside the restore graph. MSBuildAllProjects
-           can omit its imports, including the outer dispatch targets in RID builds. -->
+      <!-- MSBuildAllProjects can omit shipped imports after restore. Bind them
+           in both native and Browser evaluations, preserving the separate
+           identity of project SDK inputs when the SDK owns the imports. -->
+      <_SunderQualificationImports Include="$(MSBuildAllProjects)" />
+      <_SunderQualificationImports Include="$(MSBuildThisFileDirectory)Sunder.Package.Build*.targets;$(MSBuildThisFileDirectory)Sunder*.props"
+                                   Condition="'$(_SunderPackageBuildSdkDirectory)' == ''" />
       <_SunderBuildSdkInput Include="$(MSBuildThisFileDirectory)Sunder.*.props;$(MSBuildThisFileDirectory)Sunder.*.targets"
                             Condition="'$(_SunderPackageBuildSdkDirectory)' != ''" />
     </ItemGroup>
@@ -40,13 +60,13 @@
                                       Configuration="$(Configuration)" TargetFramework="$(TargetFramework)" RuntimeIdentifier="$(RuntimeIdentifier)" AssemblyName="$(AssemblyName)" AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                       OwnedContractsPath="$(SunderOwnedContractsPath)" ContractLockPath="$(SunderContractLockPath)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                       SourceFiles="@(_SunderQualifiedAuthoredCompile)" ResourceItems="@(_SunderResourceInputs)" PackageReferences="@(PackageReference)"
-                                      ProjectReferences="@(ProjectReference)" References="@(Reference)" ProjectImports="$(MSBuildAllProjects)" BuildSdkInputs="@(_SunderBuildSdkInput)"
-                                      GeneratorAnalyzers="@(Analyzer)" Properties="@(_SunderQualificationProperty)" Usings="@(Using)">
+                                      ProjectReferences="@(ProjectReference)" References="@(Reference)" ProjectImports="@(_SunderQualificationImports)" BuildSdkInputs="@(_SunderBuildSdkInput)"
+                                      GeneratorAnalyzers="@(Analyzer)" Properties="@(_SunderQualificationProperty)" Usings="@(Using)" BrowserApp="$(SunderBrowserApp)">
       <Output TaskParameter="Result" ItemName="_SunderQualifiedRoleInputFrame" />
     </ManageSunderPackageRoleInputsTask>
   </Target>
 
-  <Target Name="_ValidateSunderPrebuiltPackMode">
+  <Target Name="_ValidateSunderPrebuiltPackMode" DependsOnTargets="_ValidateSunderNativeEvaluation">
     <Error Condition="'$(SunderPackageUsePrebuiltLeaves)' != 'true' or '$(BuildProjectReferences)' != 'false'"
            Text="package-authoring.prebuilt-input-invalid: Qualified prebuilt Pack requires SunderPackageUsePrebuiltLeaves=true and BuildProjectReferences=false." />
     <Error Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' != 'true'"
@@ -56,8 +76,12 @@
   </Target>
 
   <Target Name="_ValidateSunderPrebuiltRoleInput" DependsOnTargets="_ValidateSunderPrebuiltPackMode;_CaptureSunderQualifiedRoleInputs" Returns="@(_SunderValidatedRoleInput)">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_CaptureSunderQualifiedRoleInputs" BuildInParallel="false" StopOnFirstFailure="true"
+             Condition="'$(_SunderCompileBrowser)' == 'true'" Properties="SunderBrowserApp=true">
+      <Output TaskParameter="TargetOutputs" ItemName="_SunderBrowserAppInput" />
+    </MSBuild>
     <ManageSunderPackageRoleInputsTask Action="Validate" ProjectDirectory="$(MSBuildProjectDirectory)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
-                                      CapturedInputs="@(_SunderQualifiedRoleInputFrame)" SelectionFile="$(SunderPackagePrebuiltRoleInputsFile)">
+                                      CapturedInputs="@(_SunderQualifiedRoleInputFrame)" BrowserInputs="@(_SunderBrowserAppInput)" SelectionFile="$(SunderPackagePrebuiltRoleInputsFile)">
       <Output TaskParameter="Result" ItemName="_SunderValidatedRoleInput" />
     </ManageSunderPackageRoleInputsTask>
   </Target>
@@ -79,12 +103,16 @@
       <_SunderPrebuiltUnsupportedRid Include="@(_SunderPrebuiltDeclaredRid)" Exclude="win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64" />
       <_SunderPrebuiltUnknownRid Include="@(_SunderPrebuiltRid)" Exclude="@(_SunderPrebuiltDeclaredRid)" />
     </ItemGroup>
+    <PropertyGroup>
+      <_SunderPrebuiltRids>@(_SunderPrebuiltRid)</_SunderPrebuiltRids>
+      <_SunderBrowserProducerRid>$(_SunderPrebuiltRids.Split(';').GetValue(0))</_SunderBrowserProducerRid>
+    </PropertyGroup>
     <Error Condition="'@(_SunderPrebuiltUnsupportedRid)' != '' or '@(_SunderPrebuiltUnknownRid)' != '' or '@(_SunderPrebuiltRid)' == ''"
            Text="package-authoring.prebuilt-input-invalid: Prebuilt Pack must select supported declared RIDs." />
     <Error Condition="'@(_SunderPrebuiltRid->Count())' != '@(_SunderPrebuiltRid->Distinct()->Count())'"
            Text="package-authoring.prebuilt-input-invalid: Prebuilt Pack RID selection contains duplicates." />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_ValidateSunderPrebuiltRoleInput" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPrebuiltRid.Identity);SunderPackageRidBuild=true;SunderPackagePrebuiltRoleInputsFile=$(SunderPackagePrebuiltRoleInputsFile)"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=%(_SunderPrebuiltRid.Identity);SunderPackageRidBuild=true;SunderPackagePrebuiltRoleInputsFile=$(SunderPackagePrebuiltRoleInputsFile);_SunderBrowserProducerRid=$(_SunderBrowserProducerRid);SunderPackageBrowser=$(SunderPackageBrowser)"
              RemoveProperties="SunderPackageCompilationRole;SunderPackageReferenceRole;OutDir">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPrebuiltValidatedInput" />
     </MSBuild>

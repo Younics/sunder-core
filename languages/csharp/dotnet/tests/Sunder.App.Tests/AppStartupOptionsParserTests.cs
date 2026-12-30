@@ -7,6 +7,77 @@ namespace Sunder.App.Tests;
 public sealed class AppStartupOptionsParserTests
 {
     [Fact]
+    public void RestartSelectionRequiresTheExactSavedPairingAndIsConsumedOnlyOnce()
+    {
+        using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-desktop-restart");
+        var root = temp.RootPath;
+        AppLocalState.EnsureInitialized(root);
+        var host = new Sunder.Companions.RememberedHost("Studio",
+            new(new(Guid.NewGuid(), new('c', 64), new('a', 32)), Guid.NewGuid()), new('b', 64));
+        var ticket = DesktopHostChoice.Save(root, true, host, false)!.Value;
+        Assert.Null(DesktopHostChoice.Consume(root, Guid.NewGuid(), [host]).Host);
+        Assert.Equal(host, DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        ticket = DesktopHostChoice.Save(root, true, host, false)!.Value;
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host with { DeviceFingerprint = new('d', 64) }]).Host);
+        Assert.Null(DesktopHostChoice.Consume(root, ticket, [host]).Host);
+        ticket = DesktopHostChoice.Save(root, true, null, true)!.Value;
+        Assert.True(DesktopHostChoice.Consume(root, ticket, []).Add);
+        Assert.False(DesktopHostChoice.Consume(root, ticket, []).Add);
+        ticket = DesktopHostChoice.Save(root, true, null, false, signIn: true)!.Value;
+        Assert.Equal((null, false, true), DesktopHostChoice.Consume(root, ticket, [host]));
+        Assert.False(DesktopHostChoice.Consume(root, ticket, [host]).SignIn);
+        Assert.Throws<ArgumentException>(() => DesktopHostChoice.Save(root, true, host, false, signIn: true));
+        Assert.Throws<ArgumentException>(() => DesktopHostChoice.Save(root, false, null, false, signIn: true));
+    }
+
+    [Fact]
+    public void RemoteChoiceDoesNotPassAConnectionOrPairingSecretToLocalStartup()
+    {
+        using var environment = PreserveRuntimeEnvironment();
+        using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-desktop-choice");
+        var root = temp.RootPath;
+        AppLocalState.EnsureInitialized(root);
+        bool Remote(params string[] args) => DesktopHostChoice.UseRemote(root, AppStartupOptionsParser.Parse(args));
+        Assert.False(Remote());
+        Assert.True(Remote("--remote"));
+        Assert.False(Directory.Exists(Path.Combine(root, "companions")));
+        DesktopHostChoice.Save(root, true);
+        Assert.True(Remote());
+        Assert.True(Remote("--open-at-login"));
+        Assert.False(Remote("--background"));
+        Assert.False(Remote("--local"));
+        Assert.False(Remote("--dev-package", "."));
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", "http://127.0.0.1:5000");
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "inherited");
+        Assert.True(Remote());
+        Assert.False(Remote("--runtime-url=http://localhost:4000"));
+        var local = AppStartupOptionsParser.Parse(["--local"]);
+        Uri Resolve(string preference) => ShellStartupCoordinator.ResolveRuntimeUrl(
+            local, new ShellState { PreferredRuntimeUrl = preference }, []);
+        Assert.Equal(new Uri("http://localhost:6000/"), Resolve("http://localhost:6000"));
+        Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, Resolve("https://remote.invalid/"));
+        Assert.Null(local.RuntimeHostPath);
+        DesktopHostChoice.Save(root, false);
+        Assert.False(Remote());
+        File.WriteAllText(Path.Combine(root, "companions", "desktop.v1"), "bad");
+        Assert.True(Remote());
+
+        const string link = "https://companion.invalid/example#pair-v1.private";
+        Assert.False(RuntimeUrlHelper.TryParse(link, out _));
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", link);
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "test");
+        foreach (var options in new[] { AppStartupOptionsParser.Parse(["--remote"]), AppStartupOptionsParser.Parse([]),
+                     AppStartupOptionsParser.Parse(["--runtime-url", link]), AppStartupOptionsParser.Parse([link]) })
+        {
+            Assert.True(options.RemoteHosts);
+            Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, options.RuntimeUrl);
+            Assert.Null(options.RuntimeHostPath);
+            Assert.DoesNotContain(options.ParseErrors, error => error.Contains("private", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     public void LoginModesAreExclusiveAndIgnoreDevelopmentEnvironment()
     {
         using var environment = PreserveRuntimeEnvironment();

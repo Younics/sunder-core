@@ -12,7 +12,7 @@ internal sealed record RegistryArtifactAcquisition(
     Uri Origin, RegistryPackageInstallPlanItem Item, IReadOnlyList<RegistryPackageTargetRequest> Targets,
     IReadOnlyList<string> TrustedOrigins);
 
-internal sealed class RegistryPackageArtifactDownloader(
+internal sealed partial class RegistryPackageArtifactDownloader(
     RegistryHttpClient registryClient,
     RuntimeContentTransferStore transfers,
     PackageSessionLifecycleService packageSessions,
@@ -133,7 +133,7 @@ internal sealed class RegistryPackageArtifactDownloader(
                     var started = Stopwatch.GetTimestamp();
                     try
                     {
-                        uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item, artifact, token, reportBytes);
+                        uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item.PackageId, item.Version, artifact, token, reportBytes);
                     }
                     finally { _transfers.Release(); }
                     logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
@@ -156,7 +156,7 @@ internal sealed class RegistryPackageArtifactDownloader(
                     lease.FilePath,
                     inspectionPath,
                     cancellationToken);
-                ValidateProjection(item, artifact, inspection);
+                ValidateProjection(item.PackageId, item.Version, artifact, inspection);
                 projections.Add(inspection);
                 transfers.DiscardUpload(uploads[index]!.UploadId);
                 uploads[index] = null;
@@ -207,7 +207,8 @@ internal sealed class RegistryPackageArtifactDownloader(
     private async Task<ContentUploadDescriptor> DownloadProjectionAsync(
         Uri registryOrigin,
         IReadOnlySet<string> allowedOrigins,
-        RegistryPackageInstallPlanItem item,
+        string packageId,
+        string? version,
         RegistryPackageProjectionArtifact artifact,
         CancellationToken cancellationToken,
         Action<int>? reportBytes)
@@ -225,27 +226,27 @@ internal sealed class RegistryPackageArtifactDownloader(
             if (response.Content.Headers.ContentLength is > MaxArtifactBytes)
             {
                 throw new RegistryArtifactTooLargeException(
-                    $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds the {MaxArtifactBytes} byte download limit.");
+                    $"Package '{packageId}' projection '{ProjectionKey(artifact)}' exceeds the {MaxArtifactBytes} byte download limit.");
             }
             if (response.Content.Headers.ContentLength is { } contentLength
                 && contentLength != artifact.Size)
             {
                 throw new InvalidDataException(
-                    $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' has an invalid content length.");
+                    $"Package '{packageId}' projection '{ProjectionKey(artifact)}' has an invalid content length.");
             }
 
             await using var source = await response.Content.ReadAsStreamAsync(linked.Token);
             await using var bounded = new BoundedReadStream(
                 source,
                 artifact.Size,
-                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' exceeds its declared {artifact.Size} byte size.",
+                $"Package '{packageId}' projection '{ProjectionKey(artifact)}' exceeds its declared {artifact.Size} byte size.",
                 reportBytes);
             var upload = await transfers.CreateUploadAsync(
                 RuntimeUploadKind.Package,
                 bounded,
                 response.Content.Headers.ContentLength,
                 artifact.Sha256,
-                $"{item.PackageId}.{item.Version}.{artifact.Kind}.{artifact.Rid ?? "none"}.sunderpkg",
+                $"{packageId}.{version}.{artifact.Kind}.{artifact.Rid ?? "none"}.sunderpkg",
                 "application/vnd.sunder.package",
                 packageSessions.Generation,
                 linked.Token);
@@ -253,7 +254,7 @@ internal sealed class RegistryPackageArtifactDownloader(
             {
                 transfers.DiscardUpload(upload.UploadId);
                 throw new InvalidDataException(
-                    $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' size verification failed.");
+                    $"Package '{packageId}' projection '{ProjectionKey(artifact)}' size verification failed.");
             }
             return upload;
         }
@@ -352,7 +353,7 @@ internal sealed class RegistryPackageArtifactDownloader(
         string currentRid)
     {
         if (item.Targets is null
-            || item.Targets.Count > SunderPackageFormat.MaxTargets)
+            || item.Targets.Count > SunderPackageFormat.MaxTargetsWithBrowser)
         {
             throw new InvalidDataException(
                 $"Package '{item.PackageId}' has an invalid install-plan target inventory.");
@@ -364,6 +365,7 @@ internal sealed class RegistryPackageArtifactDownloader(
         {
             if (target is null
                 || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out var key)
+                || (target.Kind == SunderPackageFormat.BrowserTargetKind) != (key.Rid == SunderPackageFormat.BrowserRid)
                 || target.RequiredHostCapabilities is null
                 || !uniqueTargetKeys.Add(key))
             {
@@ -429,18 +431,19 @@ internal sealed class RegistryPackageArtifactDownloader(
     }
 
     private static void ValidateProjection(
-        RegistryPackageInstallPlanItem item,
+        string packageId,
+        string? version,
         RegistryPackageProjectionArtifact artifact,
         SunderPackageProjectionArchiveValidationResult validation)
     {
         if (!validation.Success || validation.Descriptor is null || validation.Manifest is null)
         {
             throw new InvalidDataException(
-                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' failed strict inspection: {string.Join(" | ", validation.Errors)}");
+                $"Package '{packageId}' projection '{ProjectionKey(artifact)}' failed strict inspection: {string.Join(" | ", validation.Errors)}");
         }
         var descriptor = validation.Descriptor;
-        if (!string.Equals(descriptor.PackageId, item.PackageId, StringComparison.Ordinal)
-            || !string.Equals(descriptor.PackageVersion, item.Version, StringComparison.Ordinal)
+        if (!string.Equals(descriptor.PackageId, packageId, StringComparison.Ordinal)
+            || !string.Equals(descriptor.PackageVersion, version, StringComparison.Ordinal)
             || !string.Equals(descriptor.Kind, artifact.Kind, StringComparison.Ordinal)
             || !string.Equals(descriptor.Rid, artifact.Rid, StringComparison.Ordinal)
             || !string.Equals(descriptor.SourceArchiveSha256, artifact.SourceArchiveSha256, StringComparison.Ordinal)
@@ -449,7 +452,7 @@ internal sealed class RegistryPackageArtifactDownloader(
             || descriptor.ProjectionFormatVersion != artifact.ProjectionFormatVersion)
         {
             throw new InvalidDataException(
-                $"Package '{item.PackageId}' projection '{ProjectionKey(artifact)}' does not match the Registry descriptor.");
+                $"Package '{packageId}' projection '{ProjectionKey(artifact)}' does not match the Registry descriptor.");
         }
     }
 

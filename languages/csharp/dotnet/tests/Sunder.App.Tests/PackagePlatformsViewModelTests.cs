@@ -40,6 +40,18 @@ public sealed class PackagePlatformsViewModelTests
     }
 
     [Fact]
+    public void BrowserPresentationIsSeparateFromNativePlatformSupport()
+    {
+        var targets = new[] { ("app", "osx-arm64"), ("app", "browser-wasm") };
+        var view = PackagePlatformsViewModel.Create(targets, "osx-x64", "2.0.0");
+        Assert.True(view.IsUnsupported);
+        Assert.Equal("macOS Apple Silicon", view.Summary);
+        Assert.Equal(["Desktop UI", "Browser UI"], view.Roles.Select(r => r.Role));
+        Assert.DoesNotContain("browser-wasm", view.Roles[0].Platforms);
+        Assert.Null(PackagePlatformsViewModel.Create([("app", "browser-wasm")], "linux-arm64", "2.0.0").SupportsCurrentPlatform);
+    }
+
+    [Fact]
     public void MissingInformationDoesNotClaimPlatformIndependence()
     {
         var unknown = PackagePlatformsViewModel.Create(null, "linux-arm64", "1.0.0");

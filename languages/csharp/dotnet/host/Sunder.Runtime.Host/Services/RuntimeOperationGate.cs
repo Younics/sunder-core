@@ -91,8 +91,7 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
             throw rejection;
         }
 
-        _eventStream?.PublishOperationPhase(Sunder.Runtime.Contracts.RuntimeOperationPhase.PackageOperation);
-        return new Lease(this, linkedCancellation);
+        return new Lease(this, linkedCancellation, _eventStream?.BeginPackageOperation());
     }
 
     private RuntimeOperationRejectedException RejectionUnderLock()
@@ -137,11 +136,11 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
         var gateEntered = false;
         try
         {
-            _shutdown.Cancel();
             if (publishShutdown)
             {
                 _eventStream?.PublishOperationPhase(Sunder.Runtime.Contracts.RuntimeOperationPhase.ShuttingDown);
             }
+            _shutdown.Cancel();
             try
             {
                 await _gate.WaitAsync(deadline.Token);
@@ -215,16 +214,16 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
             _integrityFenced = true;
             publishShutdown = !_stopping;
         }
+        if (publishShutdown)
+        {
+            _eventStream?.PublishOperationPhase(Sunder.Runtime.Contracts.RuntimeOperationPhase.ShuttingDown);
+        }
         try
         {
             _shutdown.Cancel();
         }
         catch (ObjectDisposedException)
         {
-        }
-        if (publishShutdown)
-        {
-            _eventStream?.PublishOperationPhase(Sunder.Runtime.Contracts.RuntimeOperationPhase.ShuttingDown);
         }
     }
 
@@ -239,30 +238,17 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
         }
     }
 
-    private void ReleaseLease(CancellationTokenSource cancellation)
-    {
-        bool stopping;
-        lock (_syncRoot)
-        {
-            stopping = _stopping || _integrityFenced;
-        }
-        if (!stopping)
-        {
-            _eventStream?.PublishOperationPhase(Sunder.Runtime.Contracts.RuntimeOperationPhase.Idle);
-        }
-        cancellation.Dispose();
-        _gate.Release();
-    }
-
     internal sealed class Lease : IAsyncDisposable
     {
         private RuntimeOperationGate? _owner;
         private readonly CancellationTokenSource _cancellation;
+        private readonly IDisposable? _activity;
 
-        internal Lease(RuntimeOperationGate owner, CancellationTokenSource cancellation)
+        internal Lease(RuntimeOperationGate owner, CancellationTokenSource cancellation, IDisposable? activity)
         {
             _owner = owner;
             _cancellation = cancellation;
+            _activity = activity;
         }
 
         public CancellationToken CancellationToken => _cancellation.Token;
@@ -272,7 +258,9 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
             var owner = Interlocked.Exchange(ref _owner, null);
             if (owner is not null)
             {
-                owner.ReleaseLease(_cancellation);
+                _activity?.Dispose();
+                _cancellation.Dispose();
+                owner._gate.Release();
             }
 
             return ValueTask.CompletedTask;

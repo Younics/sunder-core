@@ -40,6 +40,8 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
     public ITaskItem[] Properties { get; set; } = [];
     public ITaskItem[] Usings { get; set; } = [];
     public ITaskItem[] CapturedInputs { get; set; } = [];
+    public bool BrowserApp { get; set; }
+    public ITaskItem[] BrowserInputs { get; set; } = [];
     public string RolePlanPath { get; set; } = string.Empty;
     public string RolePlanSha256 { get; set; } = string.Empty;
     /// <summary>Gets or sets the SDK-generated global-using source included in the native compilation plan.</summary>
@@ -51,7 +53,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
     public ITaskItem[] ValidatedInputs { get; set; } = [];
     [Output] public ITaskItem[] Result { get; private set; } = [];
     internal System.Action? BeforeArchivePublication { get; set; }
-    internal System.Action? BeforeInputLeaseAcquisition { get; set; }
+    internal System.Action<string>? WaitingForInputLease { get; set; }
     public void Cancel() => _cancellation.Cancel();
 
     public override bool Execute()
@@ -189,6 +191,8 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
         foreach (var item in Usings) Add("using", item);
         var properties = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in Properties) properties.Add(property.ItemSpec, property.GetMetadata("Value"));
+        if (CompilerSymbols(properties).Contains(BrowserSymbol) != BrowserApp)
+            throw Invalid($"The build reserves {BrowserSymbol} for the separate Browser App compilation.");
         var toolDirectory = Path.GetDirectoryName(typeof(ManageSunderPackageRoleInputsTask).Assembly.Location)!;
         var tools = new[] { "Sunder.Package.Build.dll", "Sunder.Package.Build.Editor.dll", "Sunder.Package.Format.dll", "Sunder.Sdk.dll",
             "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll" }

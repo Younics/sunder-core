@@ -74,7 +74,11 @@ def validation_scope(rows, changed):
                     row["selected"] = True
         elif path.startswith(dotnet):
             relative = path[len(dotnet):]
-            if relative.startswith(("host/Sunder.App/", "tests/Sunder.App.", "libraries/Sunder.App.Bridge/")):
+            if relative.startswith("host/Sunder.Browser/"):
+                scopes.add("app")
+                if relative == "host/Sunder.Browser/wwwroot/presentation.html":
+                    scopes.add("dotnet")
+            elif relative.startswith(("host/Sunder.App/", "tests/Sunder.App.", "libraries/Sunder.App.Bridge/")):
                 scopes.add("app")
             elif relative.startswith(("host/Sunder.Cli/", "tests/Sunder.Cli.")):
                 scopes.add("cli")
@@ -86,6 +90,8 @@ def validation_scope(rows, changed):
             else:
                 # Shared contracts, hosting, props, code generators and new roots.
                 scopes.add("all")
+        elif path.startswith("scripts/test/browser/"):
+            scopes.update(("app", "dotnet"))
         elif path.startswith(("scripts/release/", "scripts/test/", "scripts/ci/", "scripts/test-oracles/")):
             if path.startswith(("scripts/release/app", "scripts/test/release/test_app", "scripts/test/release/test_macos")):
                 scopes.add("app")

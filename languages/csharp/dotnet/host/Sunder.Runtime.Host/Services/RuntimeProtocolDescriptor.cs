@@ -29,6 +29,18 @@ internal sealed class RuntimeProtocolDescriptor
         RuntimeProtocolFeatures.QueuedPackageApprovalsV1,
         RuntimeProtocolFeatures.BulkPackageUpdateDiscoveryV1,
         RuntimeProtocolFeatures.AppSessionReconnectV1,
+        RuntimeProtocolFeatures.ShellNavigationV1,
+        RuntimeProtocolFeatures.CompanionPackagesV1,
+        RuntimeProtocolFeatures.CompanionBrowserV1,
+        RuntimeProtocolFeatures.CompanionBrowserFileBatchesV1,
+        RuntimeProtocolFeatures.CompanionBrowserZlibV1,
+        RuntimeProtocolFeatures.CompanionServicesV1,
+        RuntimeProtocolFeatures.CompanionMenuV1,
+        RuntimeProtocolFeatures.CompanionSettingsGroupsV1,
+        RuntimeProtocolFeatures.CompanionManagementV1,
+        RuntimeProtocolFeatures.CompanionStacksV1,
+        RuntimeProtocolFeatures.CompanionWorkerSettingsV1,
+        RuntimeProtocolFeatures.StackLibraryV1,
     });
 
     public RuntimeProtocolDescriptor(RuntimeResourcePolicy? resourcePolicy = null)

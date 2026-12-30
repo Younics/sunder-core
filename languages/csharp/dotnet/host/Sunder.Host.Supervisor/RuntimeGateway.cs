@@ -67,6 +67,9 @@ internal sealed class RuntimeGateway : IDisposable
         }
 
         CopyRequestHeaders(context.Request, request);
+        // The OS peer on the private pipe is the Supervisor in both cases.
+        // Mark loopback forwards after filtering user and Connection headers.
+        request.Headers.Add("X-Sunder-Host-Forwarded", "1");
         request.Headers.Authorization = new AuthenticationHeaderValue(
             "Bearer",
             connection.ConnectionInfo.BearerToken);

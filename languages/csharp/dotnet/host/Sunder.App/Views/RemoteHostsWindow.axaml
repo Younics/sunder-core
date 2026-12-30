@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Sunder.App.ViewModels" xmlns:controls="using:Sunder.App.Views.Controls"
+        xmlns:views="using:Sunder.App.Views"
+        x:Class="Sunder.App.Views.RemoteHostsWindow" x:DataType="vm:RemoteHostsViewModel"
+        Width="1194" Height="880" MinWidth="360" MinHeight="360" WindowStartupLocation="CenterScreen"
+        Title="Sunder · Remote Hosts" Icon="avares://Sunder.App/Assets/Images/app.ico"
+        WindowDecorations="BorderOnly" ExtendClientAreaToDecorationsHint="True" Classes="management-window">
+  <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
+    <controls:WindowTitleBar Height="52" IsVisible="{Binding !Connected}">
+      <controls:WindowTitleBar.LeadingContent>
+        <TextBlock Classes="section-title" Text="Sunder" />
+      </controls:WindowTitleBar.LeadingContent>
+    </controls:WindowTitleBar>
+    <views:RemoteHostsView Grid.Row="1" x:Name="HostsView" />
+    <Border Grid.Row="2" Classes="window-footer" IsVisible="{Binding !Connected}">
+      <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="6">
+        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Click="Local_OnClick" Content="Use local Host…" />
+        <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" Content="Refresh" />
+        <Button Classes="secondary-action" IsVisible="{Binding CanCancel}" Command="{Binding BackCommand}" Content="Cancel" />
+      </WrapPanel>
+    </Border>
+  </Grid>
+</Window>

@@ -4,6 +4,7 @@ using Sunder.Host.Client;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
+using HostSession = Sunder.App.Services.RuntimeConnectionState.HostSession;
 
 namespace Sunder.App.Services;
 
@@ -15,9 +16,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     private readonly AppStartupOptions _startupOptions;
     private readonly RuntimeConnectionState _runtimeConnectionState;
     private readonly Func<string?> _resolveRuntimeHostPath;
-    private readonly Func<Uri, CancellationToken, Task<RuntimeHandshakeResponse?>> _tryGetRuntimeHandshakeAsync;
     private readonly Func<Uri, CancellationToken, Task<bool>> _isRuntimeHealthyAsync;
-    private readonly Func<Uri, CancellationToken, Task> _shutdownRuntimeAsync;
     private readonly IHostServiceManager _hostServiceManager;
     private readonly IDisposable? _ownedHostServiceManager;
     private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
@@ -26,13 +25,25 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _startupTimeout;
     private readonly Func<bool> _isRuntimeLeaseAvailable;
-    private readonly Func<Uri, CancellationToken, Task<HostHandshakeResponse?>> _tryGetHostHandshakeAsync;
-    private readonly Func<Uri, CancellationToken, Task<HostRuntimeStatus?>> _tryGetHostStatusAsync;
-    private readonly Func<Uri, CancellationToken, Task<bool>> _tryEnsureSupervisedRuntimeStartedAsync;
     private readonly Func<bool> _isHostInstanceLockAvailable;
     private readonly UserHostPayloadStore? _userHostPayloadStore;
     private readonly SemaphoreSlim _startupSemaphore = new(1, 1);
-    private readonly RuntimeHealthProbe? _healthProbe;
+    private readonly HostProbes _selected;
+    private readonly Func<RuntimeConnectionState, HostProbes> _createLocalProbes;
+
+    // Rebinding and rollback need to reach a second local address without
+    // publishing its credentials to the shell, package clients or policy loop.
+    private sealed record HostProbes(
+        RuntimeConnectionState State,
+        RuntimeHealthProbe? Client,
+        Func<Uri, CancellationToken, Task<RuntimeHandshakeResponse?>> RuntimeHandshake,
+        Func<Uri, CancellationToken, Task<HostHandshakeResponse?>> HostHandshake,
+        Func<Uri, CancellationToken, Task<HostRuntimeStatus?>> Status,
+        Func<Uri, CancellationToken, Task<bool>> Start,
+        Func<Uri, CancellationToken, Task> Shutdown) : IDisposable
+    {
+        public void Dispose() => Client?.Dispose();
+    }
 
     public RuntimeAvailabilityManager(AppStartupOptions startupOptions)
         : this(startupOptions, runtimeConnectionState: null, resolveRuntimeHostPath: null)
@@ -81,52 +92,24 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     {
         _startupOptions = startupOptions;
         _runtimeConnectionState = runtimeConnectionState ?? new RuntimeConnectionState(startupOptions.RuntimeUrl);
-        var healthProbe = tryGetRuntimeHandshakeAsync is null
-                          || isRuntimeHealthyAsync is null
-                          || shutdownRuntimeAsync is null
-            ? new RuntimeHealthProbe(_runtimeConnectionState, runtimeTransport)
-            : null;
-        _healthProbe = healthProbe;
+        HostProbes CreateProbes(RuntimeConnectionState state, RuntimeClientTransport? transport)
+        {
+            var client = tryGetRuntimeHandshakeAsync is null || isRuntimeHealthyAsync is null || shutdownRuntimeAsync is null
+                ? new RuntimeHealthProbe(state, transport) : null;
+            return new(state, client,
+                tryGetRuntimeHandshakeAsync ?? client!.TryGetRuntimeHandshakeAsync,
+                tryGetHostHandshakeAsync ?? ((url, token) => client?.TryGetHostHandshakeAsync(url, token)
+                    ?? Task.FromResult<HostHandshakeResponse?>(null)),
+                tryGetHostStatusAsync ?? ((url, token) => client?.TryGetHostStatusAsync(url, token)
+                    ?? Task.FromResult<HostRuntimeStatus?>(null)),
+                tryEnsureSupervisedRuntimeStartedAsync ?? ((url, token) => client?.TryEnsureSupervisedRuntimeStartedAsync(url, token)
+                    ?? Task.FromResult(false)),
+                shutdownRuntimeAsync ?? client!.ShutdownRuntimeAsync);
+        }
+        _selected = CreateProbes(_runtimeConnectionState, runtimeTransport);
+        _createLocalProbes = state => CreateProbes(state, null);
         _resolveRuntimeHostPath = resolveRuntimeHostPath ?? ResolveRuntimeHostPath;
-        _tryGetRuntimeHandshakeAsync = tryGetRuntimeHandshakeAsync ?? healthProbe!.TryGetRuntimeHandshakeAsync;
-        _isRuntimeHealthyAsync = isRuntimeHealthyAsync ?? healthProbe!.IsRuntimeHealthyAsync;
-        _shutdownRuntimeAsync = shutdownRuntimeAsync ?? healthProbe!.ShutdownRuntimeAsync;
-        if (tryGetHostHandshakeAsync is not null)
-        {
-            _tryGetHostHandshakeAsync = tryGetHostHandshakeAsync;
-        }
-        else if (healthProbe is not null)
-        {
-            _tryGetHostHandshakeAsync = healthProbe.TryGetHostHandshakeAsync;
-        }
-        else
-        {
-            _tryGetHostHandshakeAsync = static (_, _) => Task.FromResult<HostHandshakeResponse?>(null);
-        }
-        if (tryGetHostStatusAsync is not null)
-        {
-            _tryGetHostStatusAsync = tryGetHostStatusAsync;
-        }
-        else if (healthProbe is not null)
-        {
-            _tryGetHostStatusAsync = healthProbe.TryGetHostStatusAsync;
-        }
-        else
-        {
-            _tryGetHostStatusAsync = static (_, _) => Task.FromResult<HostRuntimeStatus?>(null);
-        }
-        if (tryEnsureSupervisedRuntimeStartedAsync is not null)
-        {
-            _tryEnsureSupervisedRuntimeStartedAsync = tryEnsureSupervisedRuntimeStartedAsync;
-        }
-        else if (healthProbe is not null)
-        {
-            _tryEnsureSupervisedRuntimeStartedAsync = healthProbe.TryEnsureSupervisedRuntimeStartedAsync;
-        }
-        else
-        {
-            _tryEnsureSupervisedRuntimeStartedAsync = static (_, _) => Task.FromResult(false);
-        }
+        _isRuntimeHealthyAsync = isRuntimeHealthyAsync ?? _selected.Client!.IsRuntimeHealthyAsync;
         if (hostServiceManager is not null)
         {
             _hostServiceManager = hostServiceManager;
@@ -166,7 +149,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
     public void Dispose()
     {
-        _healthProbe?.Dispose();
+        _selected.Dispose();
         _ownedHostServiceManager?.Dispose();
         _startupSemaphore.Dispose();
         GC.SuppressFinalize(this);
@@ -175,7 +158,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     private enum ConnectionIntent { Startup, StartHost, StartRuntime }
 
     public async Task EnsureStartedAsync(CancellationToken cancellationToken = default)
-        => await EnsureStartedAsync(_startupOptions.RuntimeUrl, cancellationToken);
+        => await EnsureStartedAsync(_runtimeConnectionState.RuntimeUrl, cancellationToken);
 
     public async Task EnsureStartedAsync(Uri runtimeUrl, CancellationToken cancellationToken = default)
         => await ConnectAsync(runtimeUrl, ConnectionIntent.StartRuntime, cancellationToken).ConfigureAwait(false);
@@ -186,8 +169,13 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     internal Task<bool> ConnectForStartupAsync(Uri runtimeUrl, CancellationToken cancellationToken)
         => ConnectAsync(runtimeUrl, ConnectionIntent.Startup, cancellationToken);
 
-    internal Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
-        => _tryGetHostStatusAsync(_runtimeConnectionState.RuntimeUrl, token);
+    internal async Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
+    {
+        var session = _runtimeConnectionState.CurrentSession;
+        if (!session.CanManageLocalHost) return null;
+        var result = await _selected.Status(session.RuntimeUrl, token).ConfigureAwait(false);
+        return session == _runtimeConnectionState.CurrentSession ? result : null;
+    }
 
     internal MacOsAppManagementGuide? CreateAppManagementGuide() =>
         OperatingSystem.IsMacOSVersionAtLeast(10, 15)
@@ -200,26 +188,45 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     internal Task<bool?> CheckSupervisorPermissionAsync(string permission, CancellationToken token)
     {
         if (_startupOptions.HasExplicitRuntimeUrl || _runtimeConnectionState.RuntimeUrl != _startupOptions.RuntimeUrl
-            || _healthProbe is null || _userHostPayloadStore?.CommittedDeploymentIdentity is not { } deployment)
+            || _selected.Client is null || _userHostPayloadStore?.CommittedDeploymentIdentity is not { } deployment)
             throw new InvalidOperationException("No local App-managed Supervisor.");
-        return _healthProbe.CheckSupervisorPermissionAsync(_startupOptions.RuntimeUrl, deployment, permission, token);
+        return _selected.Client.CheckSupervisorPermissionAsync(_startupOptions.RuntimeUrl, deployment, permission, token);
     }
 
     internal async Task RestartAsync(Uri runtimeUrl, CancellationToken token)
     {
-        if (_healthProbe is null || !await _healthProbe.TryRestartSupervisedRuntimeAsync(runtimeUrl, token).ConfigureAwait(false))
+        if (!runtimeUrl.IsLoopback || _selected.Client is null
+            || !await _selected.Client.TryRestartSupervisedRuntimeAsync(runtimeUrl, token).ConfigureAwait(false))
             throw new InvalidOperationException("Restart requires a connected Sunder Host.");
     }
 
     private async Task<bool> ConnectAsync(Uri runtimeUrl, ConnectionIntent intent, CancellationToken cancellationToken)
     {
         runtimeUrl = RuntimeUrlHelper.Normalize(runtimeUrl);
-        _runtimeConnectionState.RuntimeUrl = runtimeUrl;
+        var requested = _runtimeConnectionState.CurrentSession;
         await _startupSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            var session = _runtimeConnectionState.SelectForStartup(requested, runtimeUrl);
+            if (!session.CanManageLocalHost)
+            {
+                // Explicit development connections can reuse an authenticated Runtime.
+                // They must never reconcile the local Supervisor or its published address.
+                if (intent != ConnectionIntent.StartHost
+                    && CanReuseRunningRuntime(await _selected.RuntimeHandshake(runtimeUrl, cancellationToken).ConfigureAwait(false)))
+                {
+                    _runtimeConnectionState.EnsureCurrent(session);
+                    return true;
+                }
+
+                throw new InvalidOperationException(
+                    "This address requires an already running, authenticated Runtime. Only a local Host can be launched here.");
+            }
+
             // Payload verification can hash local files before the first network await.
-            return await Task.Run(() => EnsureStartedCoreAsync(runtimeUrl, intent, cancellationToken), cancellationToken).ConfigureAwait(false);
+            var ready = await Task.Run(() => EnsureStartedCoreAsync(session, intent, cancellationToken), cancellationToken).ConfigureAwait(false);
+            _runtimeConnectionState.EnsureCurrent(session);
+            return ready;
         }
         finally
         {
@@ -230,30 +237,32 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     public async Task StopAsync(Uri runtimeUrl, CancellationToken cancellationToken = default)
     {
         runtimeUrl = RuntimeUrlHelper.Normalize(runtimeUrl);
-        _runtimeConnectionState.RuntimeUrl = runtimeUrl;
-        RefreshPublishedConnection(runtimeUrl);
-        if (_healthProbe is not null)
+        var session = _runtimeConnectionState.CurrentSession;
+        if (!session.CanManageLocalHost || runtimeUrl != session.RuntimeUrl)
+            throw new InvalidOperationException("Stop Runtime requires a local Sunder Host.");
+        RefreshPublishedConnection(_selected, session);
+        if (_selected.Client is not null)
         {
-            if (!await _healthProbe.TryStopSupervisedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
+            if (!await _selected.Client.TryStopSupervisedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
                 throw new InvalidOperationException("Stop Runtime requires a connected Sunder Host.");
             return;
         }
-        await _shutdownRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+        await _selected.Shutdown(runtimeUrl, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> EnsureStartedCoreAsync(Uri runtimeUrl, ConnectionIntent intent, CancellationToken cancellationToken)
+    private async Task<bool> EnsureStartedCoreAsync(HostSession session, ConnectionIntent intent, CancellationToken cancellationToken)
     {
+        _runtimeConnectionState.EnsureCurrent(session);
+        var runtimeUrl = session.RuntimeUrl;
         var startStoppedRuntime = intent == ConnectionIntent.StartRuntime;
         // A user opening the desktop during background sign-in can race its
         // deployment. Wait for that transaction, then inspect the published Host.
-        using var payload = runtimeUrl.IsLoopback
-            ? _userHostPayloadStore?.Prepare(_startupTimeout, cancellationToken)
-            : null;
+        using var payload = _userHostPayloadStore?.Prepare(_startupTimeout, cancellationToken);
         var runtimeHostPath = payload?.ExecutablePath ?? _resolveRuntimeHostPath();
-        RefreshPublishedConnection(runtimeUrl);
+        RefreshPublishedConnection(_selected, session);
         var hostHandshake = payload is null
             ? null
-            : await _tryGetHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            : await _selected.HostHandshake(runtimeUrl, cancellationToken).ConfigureAwait(false);
         var runningPayloadMatches = payload is not null
                                     && !payload.ReplacesCurrent
                                     && hostHandshake is not null
@@ -271,12 +280,13 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         HostServiceLaunchReceipt? acceptedLaunchReceipt = null;
         try
         {
+            _runtimeConnectionState.EnsureCurrent(session);
             if (replacingPayload && hostHandshake is not null)
             {
                 AppSessionLog.WriteInfo(
                     $"Replacing current-user Sunder Host {hostHandshake.Product.InformationalVersion} with {payload!.Version}.");
                 rollbackPayload = payload.Previous;
-                await _shutdownRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+                await _selected.Shutdown(runtimeUrl, cancellationToken).ConfigureAwait(false);
                 if (!await WaitForStoppedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
                 {
                     throw new InvalidOperationException(
@@ -290,7 +300,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             }
 
             var stoppedPublishedHostUrl = await RejectOrRemoveMismatchedPublishedRuntimeAsync(
-                    runtimeUrl,
+                    session,
                     allowRebind: intent != ConnectionIntent.Startup || _startupOptions.Login == LoginMode.Disabled,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -300,8 +310,9 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 rollbackRuntimeUrl = stoppedPublishedHostUrl;
                 previousHostStoppedForReplacement = true;
             }
-            RefreshPublishedConnection(runtimeUrl);
-            var runningHandshake = await _tryGetRuntimeHandshakeAsync(runtimeUrl, cancellationToken);
+            RefreshPublishedConnection(_selected, session);
+            var runningHandshake = await _selected.RuntimeHandshake(runtimeUrl, cancellationToken);
+            _runtimeConnectionState.EnsureCurrent(session);
             if (CanReuseRunningRuntime(runningHandshake))
             {
                 if (payload is not null && hostHandshake is null)
@@ -317,21 +328,21 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             }
 
             if (runningHandshake is null && (startStoppedRuntime
-                ? await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken).ConfigureAwait(false)
-                : await _tryGetHostStatusAsync(runtimeUrl, cancellationToken).ConfigureAwait(false) is not null))
+                ? await _selected.Start(runtimeUrl, cancellationToken).ConfigureAwait(false)
+                : await _selected.Status(runtimeUrl, cancellationToken).ConfigureAwait(false) is not null))
             {
-                var outcome = await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken,
+                var outcome = await WaitForAcceptableRuntimeAsync(_selected, session, cancellationToken,
                     respectStopped: !startStoppedRuntime).ConfigureAwait(false);
                 if (outcome != StartupOutcome.TimedOut)
                 {
                     if (payload is not null)
                     {
-                        await ValidateAndCommitPayloadAsync(payload, runtimeUrl, cancellationToken)
+                        await ValidateAndCommitPayloadAsync(payload, _selected, session, cancellationToken)
                             .ConfigureAwait(false);
                     }
                     else
                     {
-                        await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+                        await GetCompatibleHostHandshakeAsync(_selected, session, cancellationToken).ConfigureAwait(false);
                     }
                     return outcome == StartupOutcome.Ready;
                 }
@@ -356,11 +367,6 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 );
             }
 
-            if (!runtimeUrl.IsLoopback)
-            {
-                throw new InvalidOperationException(
-                    $"The managed Runtime cannot be launched at non-loopback URL '{runtimeUrl}'. Connect only with matching authenticated connection information, or launch the Runtime manually with the explicit development-only non-loopback override.");
-            }
             var launchingSupervisor = payload is not null || IsSupervisorExecutable(runtimeHostPath);
 
             if (!_isRuntimeLeaseAvailable())
@@ -377,9 +383,12 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             var staleConnection = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
             if (staleConnection is not null)
             {
-                RefreshPublishedConnection(runtimeUrl);
-                var lateHostHandshake = await _tryGetHostHandshakeAsync(runtimeUrl, cancellationToken)
+                if (!staleConnection.Matches(runtimeUrl))
+                    throw new InvalidOperationException("A different Sunder Host published a connection during startup.");
+                RefreshPublishedConnection(_selected, session);
+                var lateHostHandshake = await _selected.HostHandshake(runtimeUrl, cancellationToken)
                     .ConfigureAwait(false);
+                _runtimeConnectionState.EnsureCurrent(session);
                 if (lateHostHandshake is not null)
                 {
                     if (payload is not null
@@ -389,26 +398,27 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                         throw new InvalidOperationException(
                             $"A different managed Sunder Host became ready at '{runtimeUrl}' while its replacement was being prepared. Retry to reconcile that Host safely.");
                     }
-                    var outcome = !startStoppedRuntime || await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, cancellationToken).ConfigureAwait(false)
-                        ? await WaitForAcceptableRuntimeAsync(runtimeUrl, cancellationToken, respectStopped: !startStoppedRuntime).ConfigureAwait(false)
+                    var outcome = !startStoppedRuntime || await _selected.Start(runtimeUrl, cancellationToken).ConfigureAwait(false)
+                        ? await WaitForAcceptableRuntimeAsync(_selected, session, cancellationToken, respectStopped: !startStoppedRuntime).ConfigureAwait(false)
                         : StartupOutcome.TimedOut;
                     if (outcome != StartupOutcome.TimedOut)
                     {
                         if (payload is not null)
                         {
-                            await ValidateAndCommitPayloadAsync(payload, runtimeUrl, cancellationToken)
+                            await ValidateAndCommitPayloadAsync(payload, _selected, session, cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         else
                         {
-                            await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken)
+                            await GetCompatibleHostHandshakeAsync(_selected, session, cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         return outcome == StartupOutcome.Ready;
                     }
                 }
-                var lateRuntimeHandshake = await _tryGetRuntimeHandshakeAsync(runtimeUrl, cancellationToken)
+                var lateRuntimeHandshake = await _selected.RuntimeHandshake(runtimeUrl, cancellationToken)
                     .ConfigureAwait(false);
+                _runtimeConnectionState.EnsureCurrent(session);
                 if (CanReuseRunningRuntime(lateRuntimeHandshake))
                 {
                     if (payload is null)
@@ -432,13 +442,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 }
                 RuntimeConnectionInfoStore.DeleteIfMatches(staleConnection, _connectionInfoPath);
             }
-            _runtimeConnectionState.RuntimeUrl = runtimeUrl;
+            _runtimeConnectionState.RefreshConnection(session, null);
             var launchStopwatch = Stopwatch.StartNew();
             if (replacingPayload)
             {
                 rollbackPayload = payload!.Previous;
             }
             if (payload is not null) runtimeHostPath = _userHostPayloadStore!.PrepareExecutableForLaunch(payload);
+            _runtimeConnectionState.EnsureCurrent(session);
             payloadLaunchAttempted = payload is not null;
             var launchReceipt = await LaunchHostServiceAsync(RuntimeHostStartInfoFactory.Create(
                 runtimeHostPath,
@@ -454,14 +465,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
             var readinessStopwatch = Stopwatch.StartNew();
             var started = await WaitForAcceptableRuntimeAsync(
-                runtimeUrl,
+                _selected, session,
                 cancellationToken,
                 ensureSupervisedRuntime: launchingSupervisor && startStoppedRuntime,
                 launchReceipt: launchReceipt,
                 respectStopped: !startStoppedRuntime);
             if (started == StartupOutcome.TimedOut)
             {
-                _runtimeConnectionState.RuntimeUrl = runtimeUrl;
+                _runtimeConnectionState.RefreshConnection(session, null);
                 throw new InvalidOperationException(
                     $"Sunder Host did not publish a compatible authenticated Runtime connection at '{runtimeUrl}' within {_startupTimeout.TotalSeconds:0} seconds."
                     + (payload is null ? " The managed Runtime may still be starting; Retry will reuse it." : string.Empty));
@@ -470,12 +481,12 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 $"Runtime authenticated connection became available at '{runtimeUrl}' in {readinessStopwatch.ElapsedMilliseconds} ms.");
             if (payload is not null)
             {
-                await ValidateAndCommitPayloadAsync(payload, runtimeUrl, cancellationToken)
+                await ValidateAndCommitPayloadAsync(payload, _selected, session, cancellationToken)
                     .ConfigureAwait(false);
             }
             else if (launchingSupervisor)
             {
-                await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+                await GetCompatibleHostHandshakeAsync(_selected, session, cancellationToken).ConfigureAwait(false);
             }
             return started == StartupOutcome.Ready;
         }
@@ -552,8 +563,12 @@ public sealed class RuntimeAvailabilityManager : IDisposable
             var published = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
             if (published is not null)
             {
+                if (!published.Matches(runtimeUrl))
+                    throw new InvalidOperationException("Another Host owns the published connection.");
                 RuntimeConnectionInfoStore.DeleteIfMatches(published, _connectionInfoPath);
             }
+            using var restored = _createLocalProbes(new RuntimeConnectionState(runtimeUrl, _ => RuntimeConnectionInfoStore.Load(_connectionInfoPath)));
+            var session = restored.State.CurrentSession;
             var launchReceipt = await LaunchHostServiceAsync(
                     RuntimeHostStartInfoFactory.Create(
                         _userHostPayloadStore!.PrepareExecutableForLaunch(previous),
@@ -566,11 +581,11 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                  cancellationToken)
                 .ConfigureAwait(false);
             if (await WaitForAcceptableRuntimeAsync(
-                    runtimeUrl,
+                    restored, session,
                     cancellationToken,
                      launchReceipt: launchReceipt, respectStopped: true).ConfigureAwait(false) != StartupOutcome.TimedOut)
             {
-                await ValidateAndCommitPayloadAsync(previous, runtimeUrl, cancellationToken)
+                await ValidateAndCommitPayloadAsync(previous, restored, session, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -588,7 +603,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     {
         try
         {
-            var handshake = await _tryGetHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            using var failed = _createLocalProbes(new RuntimeConnectionState(runtimeUrl, _ => RuntimeConnectionInfoStore.Load(_connectionInfoPath)));
+            var handshake = await failed.HostHandshake(runtimeUrl, cancellationToken).ConfigureAwait(false);
             if (handshake is null)
             {
                 if (launchReceipt is not null
@@ -618,7 +634,7 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                     "Preserving an uncommitted Host payload because a different authenticated Host owns the Runtime URL.");
                 return false;
             }
-            await _shutdownRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            await failed.Shutdown(runtimeUrl, cancellationToken).ConfigureAwait(false);
             if (await WaitForStoppedRuntimeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false))
             {
                 return true;
@@ -636,10 +652,11 @@ public sealed class RuntimeAvailabilityManager : IDisposable
 
     private async Task ValidateAndCommitPayloadAsync(
         UserHostPayload payload,
-        Uri runtimeUrl,
+        HostProbes probes,
+        HostSession session,
         CancellationToken cancellationToken)
     {
-        var handshake = await GetCompatibleHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+        var handshake = await GetCompatibleHostHandshakeAsync(probes, session, cancellationToken).ConfigureAwait(false);
         if (!_userHostPayloadStore!.Matches(payload, handshake))
         {
             throw new InvalidOperationException(
@@ -648,11 +665,14 @@ public sealed class RuntimeAvailabilityManager : IDisposable
         _userHostPayloadStore.Commit(payload);
     }
 
-    private async Task<HostHandshakeResponse> GetCompatibleHostHandshakeAsync(
-        Uri runtimeUrl,
+    private static async Task<HostHandshakeResponse> GetCompatibleHostHandshakeAsync(
+        HostProbes probes,
+        HostSession session,
         CancellationToken cancellationToken)
     {
-        var handshake = await _tryGetHostHandshakeAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+        probes.State.EnsureCurrent(session);
+        var handshake = await probes.HostHandshake(session.RuntimeUrl, cancellationToken).ConfigureAwait(false);
+        probes.State.EnsureCurrent(session);
         var incompatibility = HostProtocolCompatibility.GetManagedSupervisorIncompatibility(handshake);
         if (incompatibility is not null)
         {
@@ -662,68 +682,62 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     }
 
     private async Task<Uri?> RejectOrRemoveMismatchedPublishedRuntimeAsync(
-        Uri runtimeUrl,
+        HostSession session,
         bool allowRebind,
         CancellationToken cancellationToken)
     {
+        _runtimeConnectionState.EnsureCurrent(session);
+        var runtimeUrl = session.RuntimeUrl;
         var published = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
         if (published is null || published.Matches(runtimeUrl))
         {
             return null;
         }
+        if (!published.RuntimeUrl.IsLoopback)
+            throw new InvalidOperationException("The published address belongs to a nonlocal Runtime and cannot be rebound.");
 
-        _runtimeConnectionState.SetConnection(published);
-        try
+        using var previous = _createLocalProbes(new RuntimeConnectionState(published.RuntimeUrl, _ => published));
+        var hostHandshake = await previous.HostHandshake(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);
+        _runtimeConnectionState.EnsureCurrent(session);
+        if (hostHandshake?.ProtocolIdentity == HostProtocol.Identity)
         {
-            var hostHandshake = await _tryGetHostHandshakeAsync(published.RuntimeUrl, cancellationToken)
-                .ConfigureAwait(false);
-            if (hostHandshake is not null
-                && string.Equals(
-                    hostHandshake.ProtocolIdentity,
-                    HostProtocol.Identity,
-                    StringComparison.Ordinal))
-            {
-                if (!allowRebind)
-                    throw new InvalidOperationException($"Sunder Host is already running at '{published.RuntimeUrl}'. Sign-in startup cannot change its address.");
-                AppSessionLog.WriteInfo(
-                    $"Stopping the managed Sunder Host at '{published.RuntimeUrl}' before rebinding to '{runtimeUrl}'.");
-                await _shutdownRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);
-                if (!await WaitForStoppedRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new InvalidOperationException(
-                        $"The managed Sunder Host at '{published.RuntimeUrl}' did not stop before rebinding to '{runtimeUrl}'.");
-                }
-                RuntimeConnectionInfoStore.DeleteIfMatches(published, _connectionInfoPath);
-                return published.RuntimeUrl;
-            }
-
-            var handshake = await _tryGetRuntimeHandshakeAsync(published.RuntimeUrl, cancellationToken)
-                .ConfigureAwait(false);
-            if (handshake is not null
-                || await _isRuntimeHealthyAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false))
+            if (!allowRebind)
+                throw new InvalidOperationException($"Sunder Host is already running at '{published.RuntimeUrl}'. Sign-in startup cannot change its address.");
+            if (RuntimeConnectionInfoStore.Load(_connectionInfoPath) != published)
+                throw new InvalidOperationException("The published Sunder Host changed before rebinding.");
+            AppSessionLog.WriteInfo(
+                $"Stopping the managed Sunder Host at '{published.RuntimeUrl}' before rebinding to '{runtimeUrl}'.");
+            await previous.Shutdown(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);
+            if (!await WaitForStoppedRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(
-                    $"A Runtime published at '{published.RuntimeUrl}' is still running. Stop it before starting the managed Runtime at '{runtimeUrl}'.");
+                    $"The managed Sunder Host at '{published.RuntimeUrl}' did not stop before rebinding to '{runtimeUrl}'.");
             }
-
-            if (!_isRuntimeLeaseAvailable())
-            {
-                var stopped = await WaitForStoppedRuntimeAsync(published.RuntimeUrl, cancellationToken)
-                    .ConfigureAwait(false);
-                if (!stopped)
-                {
-                    throw new InvalidOperationException(
-                        $"The Runtime previously published at '{published.RuntimeUrl}' is still releasing local state. Retry after it finishes shutting down.");
-                }
-            }
-
             RuntimeConnectionInfoStore.DeleteIfMatches(published, _connectionInfoPath);
-            return null;
+            return published.RuntimeUrl;
         }
-        finally
+
+        var handshake = await previous.RuntimeHandshake(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);
+        if (handshake is not null
+            || await _isRuntimeHealthyAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false))
         {
-            _runtimeConnectionState.RuntimeUrl = runtimeUrl;
+            throw new InvalidOperationException(
+                $"A Runtime published at '{published.RuntimeUrl}' is still running. Stop it before starting the managed Runtime at '{runtimeUrl}'.");
         }
+
+        if (!_isRuntimeLeaseAvailable())
+        {
+            var stopped = await WaitForStoppedRuntimeAsync(published.RuntimeUrl, cancellationToken).ConfigureAwait(false);
+            if (!stopped)
+            {
+                throw new InvalidOperationException(
+                    $"The Runtime previously published at '{published.RuntimeUrl}' is still releasing local state. Retry after it finishes shutting down.");
+            }
+        }
+
+        _runtimeConnectionState.EnsureCurrent(session);
+        RuntimeConnectionInfoStore.DeleteIfMatches(published, _connectionInfoPath);
+        return null;
     }
 
     private async Task<HostServiceLaunchReceipt> LaunchHostServiceAsync(
@@ -752,24 +766,28 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     private enum StartupOutcome { Ready, Stopped, TimedOut }
 
     private async Task<StartupOutcome> WaitForAcceptableRuntimeAsync(
-        Uri runtimeUrl,
+        HostProbes probes,
+        HostSession session,
         CancellationToken cancellationToken,
         bool ensureSupervisedRuntime = false,
         HostServiceLaunchReceipt? launchReceipt = null,
         bool respectStopped = false)
     {
+        var runtimeUrl = session.RuntimeUrl;
         var startedAt = _timeProvider.GetTimestamp();
         var loggedProcessId = launchReceipt?.ProcessId;
         while (true)
         {
-            RefreshPublishedConnection(runtimeUrl);
-            var handshake = await _tryGetRuntimeHandshakeAsync(runtimeUrl, cancellationToken);
+            RefreshPublishedConnection(probes, session);
+            var handshake = await probes.RuntimeHandshake(runtimeUrl, cancellationToken);
+            probes.State.EnsureCurrent(session);
             if (CanReuseRunningRuntime(handshake))
             {
                 return StartupOutcome.Ready;
             }
 
-            var hostStatus = await _tryGetHostStatusAsync(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            var hostStatus = await probes.Status(runtimeUrl, cancellationToken).ConfigureAwait(false);
+            probes.State.EnsureCurrent(session);
             if (respectStopped && hostStatus?.DesiredState == HostRuntimeDesiredState.Stopped)
                 return StartupOutcome.Stopped;
             if (hostStatus?.State is HostRuntimeState.Failed or HostRuntimeState.CrashLoop)
@@ -821,7 +839,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                 startDeadline.CancelAfter(remaining);
                 try
                 {
-                    if (await _tryEnsureSupervisedRuntimeStartedAsync(runtimeUrl, startDeadline.Token)
+                    probes.State.EnsureCurrent(session);
+                    if (await probes.Start(runtimeUrl, startDeadline.Token)
                         .ConfigureAwait(false))
                     {
                         ensureSupervisedRuntime = false;
@@ -889,16 +908,13 @@ public sealed class RuntimeAvailabilityManager : IDisposable
                && hostServiceManager is null;
     }
 
-    private void RefreshPublishedConnection(Uri runtimeUrl)
+    private void RefreshPublishedConnection(HostProbes probes, HostSession session)
     {
         var published = RuntimeConnectionInfoStore.Load(_connectionInfoPath);
-        if (published is null
-            || !published.Matches(runtimeUrl))
-        {
-            return;
-        }
-
-        _runtimeConnectionState.SetConnection(published);
+        if (published?.Matches(session.RuntimeUrl) == true)
+            probes.State.RefreshConnection(session, published);
+        else
+            probes.State.EnsureCurrent(session);
     }
 
     private static InvalidOperationException CreateRuntimeUrlOccupiedException(Uri runtimeUrl, string? serviceName)

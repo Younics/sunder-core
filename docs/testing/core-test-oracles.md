@@ -254,6 +254,37 @@ LF source edits and invalid conformance JSON remain testable. Ordinary app setti
 NuGet `packages.lock.json`, ignored dependency/output files and authored deletions
 do not acquire a new canonical-byte gate. Existing byte/hash assertions remain.
 
+### Browser companion checks
+
+The portable App job publishes the Browser shell for a reserved test origin
+and checks its assets, profile storage and QR scanner. The portable .NET job
+checks a generated presentation. These steps run in the existing Linux jobs.
+The shell output stays on the runner.
+
+For a local run, set `CHROMIUM` to the executable path. Each Chromium check
+starts a fresh profile and serves only the selected files on loopback. The storage and
+scanner checks need Node and Chromium. The presentation check also needs the .NET
+SDK, `wasm-tools`, the Release task binaries and access to the fixture's NuGet
+dependencies. From the repository root:
+
+```sh
+dotnet workload install wasm-tools --skip-manifest-update
+CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope app
+dotnet build languages/csharp/dotnet/packages/Sunder.Package.Build -c Release
+CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope dotnet
+```
+
+The scanner check substitutes a synthetic video stream for the camera and
+tests permission denial, late grants, cancellation and track cleanup.
+
+The presentation check builds a disposable [single-project package](../package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental)
+for two RIDs, compares source and prebuilt archives, checks the indexed
+Browser files and launches each declared view in an opaque sandbox. The picker
+view uses the companion loader with in-memory files, dismisses one selection
+and reads a synthetic file on the second attempt. The check verifies input
+cleanup after both decisions, rejection when the picker module is absent,
+early shutdown and a rejected view ID. It needs no installed Host.
+
 ### Owning-job CI evidence
 
 `run-dotnet-tests-with-results.mjs` executes selected .NET projects serially and

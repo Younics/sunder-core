@@ -109,6 +109,20 @@ test("selection is toolchain-free and PR checks never receive a write-capable jo
   }
 });
 
+test("portable App and .NET jobs qualify the Browser without configuring a deployment", () => {
+  const tools = workflowStep(jobs.components, "Install Browser build tools");
+  const checks = workflowStep(jobs.components, "Test Browser shell or package presentation");
+  for (const step of [tools, checks]) {
+    assert.match(step, /if: matrix.scope == 'app' \|\| matrix.scope == 'dotnet'/u);
+    assert.doesNotMatch(step, /continue-on-error|SunderCompanionOriginFile|--no-sandbox/u);
+  }
+  assert.match(tools, /dotnet workload install wasm-tools --skip-manifest-update/u);
+  assert.match(checks, /core_ci.py browser --scope "\$CI_COMPONENT"/u);
+  assert.ok(jobs.components.indexOf(tools) < jobs.components.indexOf(checks));
+  assert.ok(jobs.components.indexOf(checks) < jobs.components.indexOf("core_ci.py pack"));
+  assert.doesNotMatch(jobs.platform + jobs["native-consumers"], /wasm-tools/u);
+});
+
 test("no-op pushes stop after selection and failed selection cannot start validation", () => {
   const needs = state();
   for (const name of Object.keys(jobs).filter(name => !["select", "select-checks"].includes(name))) {

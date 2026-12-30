@@ -71,6 +71,105 @@ public sealed class RuntimeClientTransportTests
     }
 
     [Fact]
+    public async Task SwitchingHostsDuringNegotiationPreventsDispatchOfThePendingSelection()
+    {
+        var original = new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret");
+        var selected = original;
+        var handshake = CreateHandshake();
+        var handler = new RecordingHandler(_ =>
+        {
+            selected = new RuntimeConnectionInfo(new Uri("http://other.test/"), "other");
+            return Json(handshake with { SupportedFeatures = [.. handshake.SupportedFeatures, RuntimeProtocolFeatures.ShellNavigationV1] });
+        });
+        using var client = new RuntimeManagementClient(() => original, handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.UpdateShellNavigationAsync(
+            new(handshake.RuntimeInstanceId, 0, Guid.NewGuid(), new(Middle: new("example.agent", "chat"))),
+            expectedConnection: () => selected));
+        Assert.Equal(["/api/handshake"], handler.Paths);
+    }
+
+    [Fact]
+    public async Task StackLibrarySharesOnlyTheReviewedFileWithTheOriginalHost()
+    {
+        using var temp = TemporaryDirectoryScope.Create("stack-share");
+        var path = temp.GetPath("private-name.sunderstack");
+        byte[] bytes = [1, 2, 3];
+        await File.WriteAllBytesAsync(path, bytes);
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var original = new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret");
+        var selected = original;
+        var handshake = CreateHandshake();
+        var instance = handshake.RuntimeInstanceId;
+        var item = new RuntimeStackLibraryItem("shared", "Shared", Guid.NewGuid(), sha, bytes.Length, 1, 0, null);
+        var changeHost = false;
+        var afterUpload = false;
+        var duplicate = false;
+        var uploads = 0;
+        var saves = 0;
+        var handler = new RecordingHandler(request =>
+        {
+            Assert.Equal("runtime.test", request.RequestUri!.Host);
+            switch (request.RequestUri.AbsolutePath)
+            {
+                case "/api/handshake": return Json(handshake);
+                case "/api/v1/stacks/library":
+                    if (changeHost) selected = new(new Uri("http://other.test/"), "other");
+                    return Json(new RuntimeStackLibrarySnapshot(instance, duplicate ? [item] : []));
+                case "/api/v1/uploads/stacks":
+                    uploads++;
+                    Assert.Equal("shared.sunderstack", request.Content!.Headers.ContentDisposition!.FileNameStar);
+                    Assert.Equal(sha, Assert.Single(request.Content.Headers.GetValues("X-Content-SHA256")));
+                    if (afterUpload) selected = new(new Uri("http://other.test/"), "other");
+                    return Json(new ContentUploadDescriptor(Guid.NewGuid().ToString("N"), sha, 3, "shared.sunderstack", "application/vnd.sunder.stack"));
+                case "/api/v1/stacks/library/save":
+                    saves++;
+                    return Json(item);
+                default: throw new InvalidDataException();
+            }
+        });
+        var legacyHandler = new RecordingHandler(_ => Json(handshake));
+        using (var older = new RuntimeManagementClient(() => selected, legacyHandler))
+        {
+            await Assert.ThrowsAsync<RuntimeProtocolException>(() => older.ShareStackAsync(instance, item.Id, sha, path));
+            Assert.Equal(["/api/handshake"], legacyHandler.Paths);
+        }
+        handshake = handshake with { SupportedFeatures = [.. handshake.SupportedFeatures, RuntimeProtocolFeatures.StackLibraryV1] };
+        using var client = new RuntimeManagementClient(() => selected, handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ShareStackAsync(Guid.NewGuid(), item.Id, sha, path));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ShareStackAsync(instance, item.Id, new('a', 64), path));
+        duplicate = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ShareStackAsync(instance, item.Id, sha, path));
+        duplicate = false;
+        changeHost = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ShareStackAsync(instance, item.Id, sha, path));
+        Assert.Equal(0, uploads);
+        selected = original;
+        changeHost = false;
+        afterUpload = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ShareStackAsync(instance, item.Id, sha, path));
+        Assert.Equal(1, uploads);
+        Assert.Equal(0, saves);
+        selected = original;
+        afterUpload = false;
+        Assert.Equal(item, await client.ShareStackAsync(instance, item.Id, sha, path));
+        Assert.Equal(2, uploads);
+        Assert.Equal(1, saves);
+    }
+
+    [Fact]
+    public async Task OlderHostReceivesNoShellSelectionsWithoutNegotiatedNavigation()
+    {
+        var handshake = CreateHandshake();
+        var handler = new RecordingHandler(_ => Json(handshake));
+        using var client = new RuntimeManagementClient(
+            () => new RuntimeConnectionInfo(new Uri("http://runtime.test/"), "secret"), handler);
+        await Assert.ThrowsAsync<RuntimeProtocolException>(() => client.GetShellNavigationAsync());
+        await Assert.ThrowsAsync<RuntimeProtocolException>(() => client.UpdateShellNavigationAsync(
+            new(handshake.RuntimeInstanceId, 0, Guid.NewGuid(), new(Middle: new("example.agent", "chat")))));
+        Assert.Equal(["/api/handshake"], handler.Paths);
+    }
+
+    [Fact]
     public async Task OlderHostCannotReceiveAReleaseStageThatRequiresAppCyclePreflight()
     {
         var handshake = CreateHandshake();

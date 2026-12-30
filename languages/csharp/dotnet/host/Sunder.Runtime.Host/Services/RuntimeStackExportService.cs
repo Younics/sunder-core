@@ -28,9 +28,11 @@ internal sealed class RuntimeStackExportService
             policy ?? new RuntimeStackPolicyOptions());
     }
 
-    public async Task<RuntimeStackExportDiscoveryResponse> ListItemsAsync(CancellationToken cancellationToken = default)
+    public async Task<RuntimeStackExportDiscoveryResponse> ListItemsAsync(CancellationToken cancellationToken = default,
+        CompanionStackScope? scope = null)
     {
         using var lease = _sessions.State.AcquireLease();
+        scope?.Check(lease.Generation);
         using var linked = lease.CreateLinkedCancellation(cancellationToken);
         await using var callScope = await _rpcClient.CreateCallScopeAsync(
             cancellationToken: linked.Token).ConfigureAwait(false);
@@ -39,7 +41,7 @@ internal sealed class RuntimeStackExportService
         var exporters = await RuntimeStackContributorCatalog.GetExportersAsync(
             _rpcClient,
             errors,
-            linked.Token).ConfigureAwait(false);
+            linked.Token, scope).ConfigureAwait(false);
         foreach (var registration in exporters.Values)
         {
             try
@@ -67,9 +69,11 @@ internal sealed class RuntimeStackExportService
 
     public async Task<RuntimeStackOperationResult<RuntimeStackExportResponse>> ExportAsync(
         RuntimeStackExportRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CompanionStackScope? scope = null)
     {
         using var lease = _sessions.State.AcquireLease();
+        scope?.Check(lease.Generation);
         using var linked = lease.CreateLinkedCancellation(cancellationToken);
         if (string.IsNullOrWhiteSpace(request.StackId)) return Failed("Stack id is required.");
         if (string.IsNullOrWhiteSpace(request.Name)) return Failed("Stack name is required.");
@@ -86,7 +90,7 @@ internal sealed class RuntimeStackExportService
         var contributors = await RuntimeStackContributorCatalog.GetExportersAsync(
             _rpcClient,
             errors,
-            linked.Token).ConfigureAwait(false);
+            linked.Token, scope).ConfigureAwait(false);
         foreach (var group in request.SelectedItems.GroupBy(
                      item => RuntimeStackContributorCatalog.Key(item.OwnerPackageId, item.ContributorId),
                      StringComparer.OrdinalIgnoreCase))
@@ -118,9 +122,29 @@ internal sealed class RuntimeStackExportService
                 {
                     continue;
                 }
+                void CheckSelection(IReadOnlyList<StackExportItemDescriptor> items)
+                {
+                    if (scope is null) return;
+                    foreach (var selection in selections)
+                    {
+                        var current = items.Single(i => i.ItemId == selection.ItemId);
+                        if (current.Details?.Any(d => string.IsNullOrWhiteSpace(d.DetailId)) == true)
+                            throw new InvalidDataException("This item requires local review.");
+                        scope.CheckExport(RuntimeStackContractMapper.ToExportItem(registration.PackageId, registration.ContributorId, current));
+                    }
+                }
+                CheckSelection(discovered);
                 var contribution = await scopedClient.ExportAsync(
                     new StackExportRequest(selections),
                     linked.Token).ConfigureAwait(false);
+                if (scope is not null)
+                {
+                    // An exporter can read its catalog again when assembling
+                    // the payload. Reject changes made during that read too.
+                    var after = await scopedClient.ListExportItemsAsync(new StackExportDiscoveryContext(registration.PackageId), linked.Token);
+                    CheckSelection(after.Items);
+                }
+                var exported = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var fragment in contribution.Fragments)
                 {
                     var owned = RuntimeStackContractMapper.OwnExportFragment(
@@ -133,12 +157,17 @@ internal sealed class RuntimeStackExportService
                     var sourceItemId = string.IsNullOrWhiteSpace(fragment.SourceItemId) && selections.Length == 1 && contribution.Fragments.Count == 1
                         ? selections[0].ItemId
                         : fragment.SourceItemId;
+                    if (scope is not null && (sourceItemId is null || !selections.Any(s => s.ItemId == sourceItemId)))
+                        throw new InvalidDataException("Unexpected Stack export item.");
                     if (!string.IsNullOrWhiteSpace(sourceItemId))
                     {
+                        exported.Add(sourceItemId);
                         var item = discovered.FirstOrDefault(value => string.Equals(value.ItemId, sourceItemId, StringComparison.OrdinalIgnoreCase));
                         if (item is not null) previews[ownedFragment.FragmentId] = RuntimeStackContractMapper.ToPreview(sourceItemId, item, selections.First(value => string.Equals(value.ItemId, sourceItemId, StringComparison.OrdinalIgnoreCase)));
                     }
                 }
+                if (scope is not null && exported.Count != selections.Length)
+                    throw new InvalidDataException("Incomplete Stack export.");
                 packageRequirements.AddRange(contribution.PackageRequirements);
                 warnings.AddRange(contribution.Warnings);
             }

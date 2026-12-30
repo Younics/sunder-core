@@ -11,7 +11,8 @@ public sealed class AppSingleInstanceCoordinatorTests
         var normal = AppSingleInstanceCoordinator.BuildCurrentUserScope(null);
         Assert.Equal(string.Join('\n', Environment.UserName,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), normal);
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, OperatingSystem.IsLinux()
+                ? Environment.SpecialFolderOption.DoNotVerify : Environment.SpecialFolderOption.None)), normal);
         Assert.Equal(normal, AppSingleInstanceCoordinator.BuildCurrentUserScope(" "));
         Assert.Equal(normal, AppSingleInstanceCoordinator.BuildCurrentUserScope(AppLocalState.ResolveRootPath(null)));
         var first = Path.Combine(Path.GetTempPath(), "sunder-profile-one");

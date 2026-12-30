@@ -244,6 +244,11 @@ internal sealed class PackageStoreCoordinator
             }
             throw;
         }
+        finally
+        {
+            foreach (var archive in stage.PreparedArchives)
+                SunderPackageArchiveInstaller.TryDeleteDirectory(archive.BrowserStagingDirectory);
+        }
         if (result.Disposition == PackageStoreCommitDisposition.Committed)
         {
             Interlocked.Increment(ref _catalogGeneration);

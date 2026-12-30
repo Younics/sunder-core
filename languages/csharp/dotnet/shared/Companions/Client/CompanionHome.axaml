@@ -1,0 +1,195 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" xmlns:views="using:Sunder.App.Views"
+             x:Class="Sunder.App.Views.CompanionHome" x:DataType="vm:RemoteHostsViewModel"
+             Background="{DynamicResource Sunder.Brush.Surface.Raised}">
+  <UserControl.Styles>
+    <Style Selector="Border.rows">
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="14,0" />
+    </Style>
+    <Style Selector="Button.entry">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="MinHeight" Value="56" />
+      <Setter Property="Padding" Value="0,14" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Subtle}" />
+    </Style>
+    <Style Selector="Path.arrow">
+      <Setter Property="Data" Value="M9 6L15 12L9 18" />
+      <Setter Property="Height" Value="11" />
+      <Setter Property="Width" Value="7" />
+      <Setter Property="Margin" Value="6,0" />
+      <Setter Property="Stroke" Value="{DynamicResource Sunder.Brush.Foreground.Muted}" />
+    </Style>
+    <Style Selector="Button.compact.theme">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="16,18" Spacing="14" MaxWidth="840">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,0,0,6" IsVisible="{Binding !OnSettings}">
+        <Image Source="/Assets/Images/logo.png" Width="30" Height="30" />
+        <TextBlock Grid.Column="1" Text="{Binding HomeTitle}" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="compact square" Width="32" Height="32" IsVisible="{Binding CanCloseHome}"
+                AutomationProperties.Name="Close" Command="{Binding ShowViewsCommand}">
+          <Path Classes="line" Width="14" Height="14" Data="M5 5L19 19M5 19L19 5" />
+        </Button>
+      </Grid>
+      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                 IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Catalog.Activity}" TextWrapping="Wrap"
+                 IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <views:CompanionMarket DataContext="{Binding Market}" IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <StackPanel IsVisible="{Binding OnPackages}">
+      <StackPanel IsVisible="{Binding PackagesMarket.Active}" Spacing="12">
+        <TextBlock Text="{Binding Catalog.Range}" IsVisible="{Binding !Catalog.Rows.Count}" />
+        <Border Classes="rows">
+          <ItemsControl ItemsSource="{Binding Catalog.Rows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RemoteHostsViewModel+PackageRow">
+                <Button Classes="compact entry" CommandParameter="{Binding}" IsEnabled="{Binding CanOpen}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).InspectPackageCommand}">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Grid Width="36" Height="36" Margin="0,0,12,0">
+                      <Border Classes="glyph" IsVisible="{Binding Artwork.Image, Converter={x:Static ObjectConverters.IsNull}}">
+                        <TextBlock Text="{Binding Artwork.Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <Image Source="{Binding Artwork.Image}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                      <TextBlock Classes="secondary" FontSize="13" Text="{Binding Summary}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Path Grid.Column="2" Classes="line arrow" IsVisible="{Binding CanOpen}" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+        <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding Catalog.MultiplePages}" IsEnabled="{Binding !ChangingPage}">
+          <Button Classes="compact gold" Content="Previous" IsEnabled="{Binding Catalog.HasPrevious}"
+                  Command="{Binding PreviousPageCommand}" CommandParameter="{Binding Catalog}" />
+          <TextBlock Grid.Column="1" Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center" Text="{Binding Catalog.Range}" />
+          <Button Grid.Column="2" Classes="compact gold" Content="Next" IsEnabled="{Binding Catalog.HasNext}"
+                  Command="{Binding NextPageCommand}" CommandParameter="{Binding Catalog}" />
+        </Grid>
+      </StackPanel>
+      </StackPanel>
+      <StackPanel IsVisible="{Binding OnStacks}">
+      <StackPanel Spacing="10" IsVisible="{Binding StacksMarket.Active}">
+        <TextBlock Classes="section-label" Text="STACK CONTRIBUTORS" />
+        <TextBlock Text="No packages on this Host contribute to Stacks." TextWrapping="Wrap" IsVisible="{Binding !StackPackages.Count}" />
+        <Border Classes="rows">
+          <ItemsControl ItemsSource="{Binding StackPackages}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RemoteHostsViewModel+MenuRow">
+                <Button Classes="compact entry" IsEnabled="{Binding CanOpen}" CommandParameter="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:RemoteHostsViewModel)DataContext).SelectViewCommand}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding PackageName}" TextWrapping="Wrap" />
+                    <Path Grid.Column="1" Classes="line arrow" IsVisible="{Binding CanOpen}" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+        <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Open Library to create a Stack or apply setup on this Host." />
+      </StackPanel>
+      </StackPanel>
+      <StackPanel Spacing="14" IsVisible="{Binding ShowAppearance}">
+        <Border Classes="rows" Padding="14,12">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto" MinHeight="44">
+              <TextBlock Text="Graphite theme" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="compact gold" Padding="8,0" Content="Reset"
+                      AutomationProperties.Name="Reset appearance" IsVisible="{Binding CustomAppearance}"
+                      Command="{Binding ResetAppearanceCommand}" />
+            </Grid>
+            <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" CornerRadius="10" Padding="3">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button Classes="compact theme" Classes.active="{Binding !LightTheme}"
+                        AutomationProperties.Name="Graphite Dark" Command="{Binding ChooseThemeCommand}" CommandParameter="dark">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="line" Width="16" Height="16" Data="M21 13A9 9 0 1 1 11 3A7 7 0 0 0 21 13Z" />
+                    <TextBlock Text="Dark" />
+                    <Path Classes="line" Width="12" Height="10" Data="M4 12L10 18L21 5" IsVisible="{Binding !LightTheme}" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Classes="compact theme" Classes.active="{Binding LightTheme}"
+                        AutomationProperties.Name="Graphite Light" Command="{Binding ChooseThemeCommand}" CommandParameter="light">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="line" Width="17" Height="17"
+                          Data="M12 7A5 5 0 1 0 12 17A5 5 0 1 0 12 7M12 1V3M12 21V23M1 12H3M21 12H23M4 4L5.5 5.5M18.5 18.5L20 20M4 20L5.5 18.5M18.5 5.5L20 4" />
+                    <TextBlock Text="Light" />
+                    <Path Classes="line" Width="12" Height="10" Data="M4 12L10 18L21 5" IsVisible="{Binding LightTheme}" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </Border>
+            <CheckBox MinHeight="44" Content="Reduce drawer motion" IsEnabled="{Binding !SystemReduceMotion}"
+                      IsChecked="{Binding ReduceMotion, Mode=TwoWay}" />
+            <TextBlock Classes="secondary" IsVisible="{Binding SystemReduceMotion}" TextWrapping="Wrap"
+                       Text="Reduced motion is on in your device settings." />
+            <TextBlock Classes="secondary" TextWrapping="Wrap"
+                       Text="Appearance is saved on this device for this Host. Older views may need to be reopened." />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+      <StackPanel IsVisible="{Binding OnProfile}" Spacing="12">
+        <Border Classes="rows" IsVisible="{Binding HubAvailable}" Padding="14">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Sunder Hub" FontWeight="SemiBold" />
+            <StackPanel IsVisible="{Binding !SigningIn}" Spacing="8">
+              <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding HubDescription}" />
+              <WrapPanel ItemSpacing="10" LineSpacing="6">
+                <Button Classes="secondary-action" Command="{Binding SignInCommand}" Content="{Binding HubAction}" />
+                <Button Classes="secondary-action" Command="{Binding OpenHubCommand}" Content="Manage in Hub" />
+              </WrapPanel>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding SigningIn}" Spacing="8">
+              <TextBlock Text="{Binding HubPrompt}" TextWrapping="Wrap" />
+              <WrapPanel ItemSpacing="10" LineSpacing="6">
+                <Button Classes="secondary-action" IsVisible="{Binding CanReopenHub}" Command="{Binding OpenHubCommand}" Content="Reopen Hub" />
+                <Button Classes="secondary-action" Command="{Binding CancelSignInCommand}" Content="Cancel" />
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="64,*" ColumnSpacing="14">
+          <Border CornerRadius="32" ClipToBounds="True" Width="64" Height="64" Background="{DynamicResource Sunder.Brush.Focus}">
+            <Grid>
+              <TextBlock Text="{Binding Initials}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
+                         HorizontalAlignment="Center" Foreground="{DynamicResource Sunder.Brush.Surface.Base}" />
+              <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+            </Grid>
+          </Border>
+          <WrapPanel Grid.Column="1" VerticalAlignment="Center" ItemSpacing="14">
+            <Button Classes="compact gold" Click="ChoosePhoto" Content="Choose photo" />
+            <Button Classes="compact" Content="Remove photo" IsVisible="{Binding Avatar, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    Command="{Binding RemovePhotoCommand}" />
+          </WrapPanel>
+        </Grid>
+        <TextBlock Text="Display name" FontWeight="SemiBold" />
+        <TextBox Text="{Binding NameDraft, Mode=TwoWay}" MaxLength="64" AutomationProperties.Name="Display name" PlaceholderText="Your name" />
+        <TextBlock Text="Your name and photo stay on this device and appear in the menu for this Host." TextWrapping="Wrap" Classes="secondary" />
+        <Button Classes="primary-action" Command="{Binding SaveProfileCommand}" Content="Save profile" />
+        <Expander Header="Connection details">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding Selected.Access}" />
+            <TextBlock Text="Host fingerprint" Classes="section-label" />
+            <SelectableTextBlock Classes="code-value" Text="{Binding Selected.HostKey}" />
+            <TextBlock Text="Device fingerprint" Classes="section-label" />
+            <SelectableTextBlock Classes="code-value" Text="{Binding Selected.DeviceKey}" />
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

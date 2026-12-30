@@ -292,7 +292,11 @@ public sealed class ShellSession : IAsyncDisposable
         }
     }
 
-    internal void BeginShutdown() => MainWindowViewModel.StopPackageViewPreloading();
+    internal void BeginShutdown()
+    {
+        MainWindowViewModel.StopNavigation();
+        MainWindowViewModel.StopPackageViewPreloading();
+    }
 
     public async ValueTask DisposeAsync()
     {

@@ -1,0 +1,70 @@
+using System.Runtime.InteropServices.JavaScript;
+using System.Text.Json;
+
+namespace Sunder.Presentation;
+
+internal sealed partial class PresentationApp
+{
+    private sealed class Link(int id)
+    {
+        internal readonly int Id = id;
+        internal readonly CancellationTokenSource Stop = CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token);
+        internal readonly TaskCompletionSource<bool> Prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Visible = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task<bool> Result = null!;
+    }
+
+    private Link? _link;
+    private bool _needsPreparation;
+
+    [JSExport]
+    internal static Task<bool> PrepareLink(int id, string body)
+    {
+        if (Lifetime.IsCancellationRequested || Current is not PresentationApp { _link: null, _callbacks: not null } app)
+            return Task.FromResult(false);
+        var link = app._link = new Link(id);
+        app._presenting = link.Result = app.FollowAsync(link, body, app._presenting);
+        return link.Prepared.Task;
+    }
+
+    [JSExport]
+    internal static Task<bool> PresentLink(int id)
+    {
+        if (Current is not PresentationApp { _link: { } link } || link.Id != id
+            || !link.Prepared.Task.IsCompletedSuccessfully || !link.Prepared.Task.Result || !link.Visible.TrySetResult())
+            return Task.FromResult(false);
+        return link.Result;
+    }
+
+    [JSExport]
+    internal static void AbortLink(int id)
+    {
+        if (Current is PresentationApp { _link: { } link } && link.Id == id) link.Stop.Cancel();
+    }
+
+    private async Task<bool> FollowAsync(Link link, string body, Task previous)
+    {
+        var token = link.Stop.Token;
+        try
+        {
+            await previous;
+            token.ThrowIfCancellationRequested();
+            var parameters = JsonSerializer.Deserialize<Dictionary<string, string?>>(body);
+            if (parameters is null || _callbacks is not { } callbacks) return false;
+            _needsPreparation = true;
+            if (callbacks.SupportsPreparation && !await callbacks.PrepareAsync(_viewId, parameters, token)) return false;
+            token.ThrowIfCancellationRequested();
+            link.Prepared.TrySetResult(true);
+            await link.Visible.Task.WaitAsync(token);
+            await NotifyPresentedAsync(parameters, token);
+            return !token.IsCancellationRequested;
+        }
+        catch (Exception) { return false; }
+        finally
+        {
+            _link = null;
+            link.Stop.Dispose();
+            link.Prepared.TrySetResult(false);
+        }
+    }
+}

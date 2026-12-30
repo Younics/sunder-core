@@ -87,10 +87,60 @@ public sealed class SunderPackageRoleUsingPrunerTests
         Assert.DoesNotContain("using Used;", otherRole.UpdatedSources[other.FilePath], StringComparison.Ordinal);
     }
 
-    private static PortableExecutableReference Reference(string name, string source)
+    [Fact]
+    public void GeneratedBodiesRetainEveryConstructedArgumentAndPreserveDependencyOrder()
+    {
+        var first = Reference("FirstModel", "namespace Models.First; public sealed class Value { }");
+        var second = Reference("SecondModel", "namespace Models.Second; public sealed class Value { }");
+        var unused = Reference("UnusedModel", "namespace Models.Other; public sealed class Value { }");
+        var factory = Reference("Factory", """
+            namespace Factory;
+            public sealed class Box<T> { }
+            public static class Create
+            {
+                public static Box<Models.First.Value[]> First() => null;
+                public static Box<Models.Second.Value[]> Second() => null;
+            }
+            """, first, second);
+        var imports = CSharpSyntaxTree.ParseText("""
+            global using Factory;
+            using Models;
+            using FirstAlias = Models.First.Value;
+            using SecondAlias = Models.Second.Value;
+            using OtherAlias = Models.Other.Value;
+            """, path: "imports.cs");
+        // Both model types appear only in the return types of calls. The larger
+        // tree is last so scheduling by size differs from dependency order.
+        var generated = CSharpSyntaxTree.ParseText("""
+            public static class Calls
+            {
+                public static void Run() { Create.First(); Create.Second(); }
+            }
+            """, path: "calls.g.cs");
+        var large = CSharpSyntaxTree.ParseText("public static class MoreCalls { public static void Run() { "
+            + string.Concat(Enumerable.Repeat("Create.Second(); ", 64)) + "} }", path: "more.g.cs");
+        var compilation = Compile(imports, generated, large).AddReferences(factory, first, second, unused);
+        var paths = new HashSet<string> { imports.FilePath };
+        var result = SunderPackageRoleUsingPruner.Prune(compilation, paths);
+
+        var updated = Assert.Single(result.UpdatedSources).Value;
+        Assert.Contains("global using Factory;", updated);
+        Assert.Contains("using Models;", updated);
+        Assert.Contains("using FirstAlias", updated);
+        Assert.Contains("using SecondAlias", updated);
+        Assert.DoesNotContain("OtherAlias", updated);
+        Assert.Equal(new[] { "Factory", "FirstModel", "SecondModel" },
+            result.SemanticAssemblies.Where(name => name != typeof(object).Assembly.GetName().Name));
+        Assert.Same(generated, result.Compilation.SyntaxTrees[1]);
+        Assert.Same(large, result.Compilation.SyntaxTrees[2]);
+        using var image = new MemoryStream();
+        Assert.True(result.Compilation.Emit(image).Success);
+    }
+
+    private static PortableExecutableReference Reference(string name, string source, params MetadataReference[] references)
     {
         using var image = new MemoryStream();
-        Assert.True(Compile(CSharpSyntaxTree.ParseText(source)).WithAssemblyName(name).Emit(image).Success);
+        Assert.True(Compile(CSharpSyntaxTree.ParseText(source)).AddReferences(references).WithAssemblyName(name).Emit(image).Success);
         return MetadataReference.CreateFromImage(image.ToArray());
     }
 

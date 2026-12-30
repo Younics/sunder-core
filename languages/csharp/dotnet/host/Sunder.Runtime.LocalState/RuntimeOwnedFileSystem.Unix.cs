@@ -58,6 +58,20 @@ internal static partial class RuntimeOwnedFileSystem
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+    // macOS reports the physical executable name after exec. Expand only
+    // the trusted system prefix so Worker leases use that same name. Check
+    // the remaining components before any state directories are created.
+    internal static string ExpandMacOsSystemAlias(string fullPath)
+    {
+        if (!OperatingSystem.IsMacOS() || !fullPath.StartsWith("/var/", StringComparison.Ordinal))
+            return fullPath;
+        if (!IsTrustedMacOsSystemAlias(fullPath, "/var"))
+            throw new InvalidDataException("The Runtime state root uses an untrusted /var alias.");
+        var physical = "/private" + fullPath;
+        ValidateNoReparsePointAncestors(physical);
+        return physical;
+    }
+
     private static bool IsTrustedMacOsSystemAlias(string requestedPath, string componentPath)
     {
         if (!OperatingSystem.IsMacOS() || string.Equals(Path.GetFullPath(requestedPath), componentPath, StringComparison.Ordinal)

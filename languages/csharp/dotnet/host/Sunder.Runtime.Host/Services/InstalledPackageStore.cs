@@ -30,6 +30,11 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
         }
 
         var json = await File.ReadAllTextAsync(paths.StateFilePath, cancellationToken);
+        return ParseCatalog(json);
+    }
+
+    private IReadOnlyList<InstalledPackageRecord> ParseCatalog(string json)
+    {
         int schemaVersion;
         try
         {
@@ -75,6 +80,25 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
     public async Task<InstalledPackageRecord?> GetAsync(string packageId, CancellationToken cancellationToken = default)
         => (await ListAsync(cancellationToken)).FirstOrDefault(package =>
             string.Equals(package.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
+
+    // A single presentation can require thousands of small reads. Reuse the
+    // validated parse only for exactly identical catalog content. Do not infer
+    // currency from timestamps, size, session generation or an earlier lease.
+    private sealed record PresentationCatalog(string Json, IReadOnlyList<InstalledPackageRecord> Records);
+    private PresentationCatalog? _presentation;
+
+    internal async Task<InstalledPackageRecord?> ReadForPresentationAsync(string packageId, CancellationToken token)
+    {
+        if (!File.Exists(paths.StateFilePath)) return null;
+        var json = await File.ReadAllTextAsync(paths.StateFilePath, token);
+        var parsed = Volatile.Read(ref _presentation);
+        if (parsed?.Json != json)
+        {
+            parsed = new(json, ParseCatalog(json));
+            Volatile.Write(ref _presentation, parsed);
+        }
+        return parsed.Records.FirstOrDefault(p => p.PackageId == packageId);
+    }
 
     internal async Task WriteAsync(
         IReadOnlyList<InstalledPackageRecord> packages,
@@ -124,6 +148,10 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
                 throw new InvalidDataException("Installed package acquisition scope is invalid or disagrees with its runtime bindings.");
             if (package.SourcePackageContentIdentity is not null && !IsCanonicalHash(package.SourcePackageContentIdentity))
                 throw new InvalidDataException("Installed source package content identity is invalid.");
+            if (package.LocalBrowserArchiveSha256 is { } hash
+                && (!IsCanonicalHash(hash) || package.Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+                    || package.SourcePackageContentIdentity is null || package.AcquiredTargets is null))
+                throw new InvalidDataException("Invalid local Browser projection reference.");
             package.Policy?.Validate(package);
             package.Compatibility?.Validate(package);
 

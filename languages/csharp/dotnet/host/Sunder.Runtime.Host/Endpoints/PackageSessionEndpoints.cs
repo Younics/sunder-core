@@ -12,6 +12,49 @@ internal static class PackageSessionEndpoints
             "snapshot",
             (RuntimeSnapshotService snapshots) => Results.Ok(snapshots.GetSnapshot()));
 
+        group.MapGet("companion/{page:int}", (int page, HttpResponse response, RuntimeSnapshotService snapshots) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(snapshots.GetCompanionPackages(page));
+        });
+
+        group.MapPost("companion/menu", async (RuntimeCompanionMenuRequest request, HttpResponse response,
+            RuntimeSnapshotService snapshots, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(await snapshots.GetCompanionMenuAsync(request, token));
+        });
+
+        group.MapPost("companion/manage", async (RuntimeCompanionManagementCall call, HttpContext context,
+            CompanionServicePeer peer, CompanionManagement management, CancellationToken token) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!peer.IsSupervisor(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Ok(await management.ExchangeAsync(call, token));
+        });
+
+        group.MapPost("companion/browser/page", async (RuntimeBrowserPageRequest request, HttpResponse response,
+            CompanionBrowserDelivery delivery, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(await delivery.PageAsync(request, token));
+        });
+
+        group.MapPost("companion/browser/chunk", async (RuntimeBrowserChunkRequest request, HttpResponse response,
+            CompanionBrowserDelivery delivery, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return Results.Ok(await delivery.ChunkAsync(request, token));
+        });
+
+        group.MapPost("companion/browser/service", async (RuntimeBrowserServiceRequest request, HttpContext context,
+            CompanionServicePeer peer, CompanionBrowserServices services, CancellationToken token) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!peer.IsSupervisor(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Ok(await services.ExchangeAsync(request, token));
+        });
+
         group.MapGet(
             "stages/{stageId}",
             (string stageId, RuntimeSnapshotService snapshots) => Results.Ok(

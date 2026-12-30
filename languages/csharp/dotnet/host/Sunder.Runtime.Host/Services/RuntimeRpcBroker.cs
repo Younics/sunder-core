@@ -458,7 +458,8 @@ internal sealed partial class RuntimeRpcBroker
         long afterRevision,
         long afterSequence,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        RuntimeRpcCallerScopeState? scope = null)
+        RuntimeRpcCallerScopeState? scope = null,
+        Action<CancellationToken>? observeLifetime = null)
     {
         if (afterRevision < 0 || afterSequence < 0)
         {
@@ -540,6 +541,7 @@ internal sealed partial class RuntimeRpcBroker
             if (scope is not null) cancellationTokens.Add(scope.RevocationToken);
             cancellationTokens.AddRange(permissionLeases.Select(static lease => lease.RevocationToken));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationTokens.ToArray());
+            observeLifetime?.Invoke(linked.Token);
             await using var events = _catalog.WatchAsync(afterRevision, afterSequence, linked.Token).GetAsyncEnumerator();
             while (true)
             {
@@ -847,7 +849,8 @@ internal sealed partial class RuntimeRpcBroker
         JsonElement request,
         SunderRpcCallOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        RuntimeRpcCallerScopeState? scope = null)
+        RuntimeRpcCallerScopeState? scope = null,
+        Action<CancellationToken>? observeLifetime = null)
     {
         RuntimeRpcCallLease call;
         try
@@ -871,6 +874,7 @@ internal sealed partial class RuntimeRpcBroker
         }
         using (call)
         {
+            observeLifetime?.Invoke(call.CancellationToken);
             var previous = CurrentCall.Value;
             CurrentCall.Value = call.Frame;
             var eventCount = 0;
@@ -1084,6 +1088,11 @@ internal sealed partial class RuntimeRpcBroker
                           ?? throw NotFound("rpc.service.not-found", "The RPC service was not found in the bundled contract.");
             var method = service.FindMethod(methodId)
                          ?? throw NotFound("rpc.method.not-found", "The RPC method was not found in the bundled contract.");
+            // The endpoint resolves the contract. Check the exact method for
+            // scoped and direct calls, including the package's own providers.
+            if (caller is RuntimeRpcAppCallerSession { BrowserMethods: { } allowed }
+                && !allowed.Contains($"{providerSnapshot.ContractId}:{serviceId}:{methodId}"))
+                throw PermissionDenied(providerSnapshot.ContractId, action);
             var selectors = FindUse(caller, providerSnapshot.ContractId, action)?.ConsumerRequirements;
             var requirements = selectors is { } selected ? SunderRpcConsumerRequirements.Parse(selected, callerContract) : null;
             if (requirements is not null && !requirements.Methods.Contains(new(serviceId, methodId)))
@@ -1309,6 +1318,12 @@ internal sealed partial class RuntimeRpcBroker
         RuntimeRpcCallerScopeState scope,
         SunderRpcContentReference reference,
         CancellationToken cancellationToken)
+        => ValueTask.FromResult<Stream>(OpenScopeContent(scope, reference, cancellationToken));
+
+    private RuntimeRpcContentReadStream OpenScopeContent(
+        RuntimeRpcCallerScopeState scope,
+        SunderRpcContentReference reference,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reference);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1348,7 +1363,7 @@ internal sealed partial class RuntimeRpcBroker
         {
             var authority = (scope.Caller as RuntimeRpcAppCallerSession)?.Authority;
             streamLifetime = authority?.Acquire();
-            Stream stream = new RuntimeRpcContentReadStream(
+            return new RuntimeRpcContentReadStream(
                 lease.Content,
                 () =>
                 {
@@ -1360,7 +1375,6 @@ internal sealed partial class RuntimeRpcBroker
                 () => ValidateActiveContentProvider(scope.Caller, provider, providerEndpoint),
                 authority is null ? null : authority.Acquire,
                 authority is null ? null : authority.RecordCleanupFailure);
-            return ValueTask.FromResult(stream);
         }
         catch
         {

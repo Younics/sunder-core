@@ -13,6 +13,7 @@ public enum StackBrowserMode
 {
     Local,
     Marketplace,
+    Host,
 }
 
 public sealed partial class StacksWindowViewModel : ViewModelBase, IDisposable
@@ -321,6 +322,7 @@ public sealed partial class StacksWindowViewModel : ViewModelBase, IDisposable
 
     private void LocalSelectionChanged(LocalStackLibraryItemViewModel? value)
     {
+        ShareReview = null;
         ShowStatusError = false;
         _localSelectionRequest = _selection.BeginLocal(value is not null && !_disposed);
         ApplySelectedStackSummary(value);
@@ -337,6 +339,8 @@ public sealed partial class StacksWindowViewModel : ViewModelBase, IDisposable
 
     partial void OnBrowserModeChanged(StackBrowserMode value)
     {
+        ShareReview = null;
+        RemoveReview = null;
         ShowStatusError = false;
         NotifyBrowserModeChanged();
         NotifySelectionChanged();
@@ -451,6 +455,7 @@ public sealed partial class StacksWindowViewModel : ViewModelBase, IDisposable
         {
             await SearchRegistryStacksCoreAsync(cancellationToken);
         }
+        if (IsHostMode) await RefreshHostLibraryAsync();
     }
 
     public CreateStackWizardViewModel CreateCreateStackWizardViewModel()

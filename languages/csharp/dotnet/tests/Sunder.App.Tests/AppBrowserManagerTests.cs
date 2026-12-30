@@ -11,6 +11,142 @@ namespace Sunder.App.Tests;
 public sealed class AppBrowserManagerTests
 {
     [Fact]
+    public void RemotePackageFileScriptsBatchSmallAssetsAndPreserveOrderedFragments()
+    {
+        const int block = 192 * 1024;
+        var bytes = new byte[block * 2 + 1];
+        bytes[0] = 251;
+        bytes[block] = 255;
+        bytes[^1] = 1;
+        var path = new string('a', 195) + ".wasm";
+        var files = new Dictionary<string, byte[]> { [path] = bytes, ["empty"] = [], ["last"] = [2, 3] };
+        var address = new Uri("http://127.0.0.1:51111/snapshot/index.html");
+        const string guard = "location.href === \"http://127.0.0.1:51111/snapshot/index.html\" && ";
+        var scripts = DesktopCompanionSurface.FileScripts(files, address).ToArray();
+
+        Assert.Equal(3, scripts.Length);
+        Assert.All(scripts, script => Assert.InRange(script.Length - guard.Length, 1, 256 * 1024 + 256));
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(guard + $"companion.append(\"{path}\",{bytes.Length},'{Convert.ToBase64String(bytes, i * block, block)}')", scripts[i]);
+        Assert.Equal(guard + $"companion.append(\"{path}\",{bytes.Length},'AQ==')"
+            + "&&companion.append(\"empty\",0,'')&&companion.append(\"last\",2,'AgM=')", scripts[2]);
+
+        var tiny = Enumerable.Range(0, 33).ToDictionary(i => $"asset{i}", _ => Array.Empty<byte>());
+        var batches = DesktopCompanionSurface.FileScripts(tiny, address).ToArray();
+        Assert.Equal(2, batches.Length);
+        Assert.Equal(guard + string.Join("&&", tiny.Keys.Take(32).Select(name => $"companion.append(\"{name}\",0,'')")), batches[0]);
+        Assert.Equal(guard + "companion.append(\"asset32\",0,'')", batches[1]);
+        Assert.Empty(DesktopCompanionSurface.FileScripts(new Dictionary<string, byte[]>(), address));
+    }
+
+    [Fact]
+    public Task RejectedPackageFragmentStopsTransferBeforeOpeningTheView() => RunAsync(async () =>
+    {
+        var browser = new Browser();
+        Uri? address = null;
+        browser.OnNavigate = uri => browser.CompleteNavigation(address = uri);
+        var fragments = new List<string>();
+        var opened = false;
+        browser.Script = script =>
+        {
+            if (script.Contains("companion.open(")) opened = true;
+            if (script.Contains("companion.status")) return "2";
+            if (!script.Contains("companion.append(")) return "true";
+            fragments.Add(script);
+            return fragments.Count == 1 ? "true" : "false";
+        };
+        await using var surface = new DesktopCompanionSurface(
+            new AppBrowserManager(new InlineDispatcher(), _ => browser), Timeout.Infinite);
+        var files = new Dictionary<string, byte[]> { ["part.wasm"] = new byte[2 * 192 * 1024 + 1] };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => surface.ShowAsync(new("transcript", "Transcript"), files, deadline.Token));
+        Assert.False(opened);
+        Assert.Equal(2, fragments.Count);
+        Assert.All(fragments, script => Assert.Contains($"location.href === \"{address!.AbsoluteUri}\" && companion.append(", script));
+    });
+
+    [Fact]
+    public Task ParkedLinkWakesTheReaderAndCanRequestServicesBeforeAcknowledging() => RunAsync(async () =>
+    {
+        var browser = new Browser();
+        browser.OnNavigate = browser.CompleteNavigation;
+        var queue = new Queue<string>();
+        browser.Script = script =>
+        {
+            if (script.Contains("companion.status")) return "2";
+            if (script.Contains("companion?.next()")) return queue.TryDequeue(out var entry) ? entry : "null";
+            if (script.Contains("companion.viewCommand("))
+            {
+                queue.Enqueue("\"link\"");
+                queue.Enqueue("\"1:submit:request\"");
+            }
+            if (script.Contains("companion.reply("))
+            {
+                queue.Enqueue("\"link\"");
+                queue.Enqueue("\"view:1:yes:prepare\"");
+            }
+            return "true";
+        };
+        // An idle timer must not be needed to make progress, even on a
+        // destination that has never been visible.
+        await using var surface = new DesktopCompanionSurface(
+            new AppBrowserManager(new InlineDispatcher(), _ => browser), Timeout.Infinite);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var token = deadline.Token;
+        surface.Cover(null, false, false, hidden: true);
+        await surface.ShowAsync(new("transcript", "Transcript"), new Dictionary<string, byte[]>(), token);
+        var reading = surface.NextAsync(token);
+        Assert.False(reading.IsCompleted);
+        await surface.ViewCommandAsync(1, "prepare", "{}", token);
+        Assert.Equal("1:submit:request", await reading);
+        await surface.ReplyAsync(1, "value", "{}", token);
+        Assert.Equal("view:1:yes:prepare", await surface.NextAsync(token));
+        Assert.False(surface.Content.IsVisible);
+        var idle = surface.NextAsync(token);
+        Assert.False(idle.IsCompleted);
+        deadline.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => idle);
+    });
+
+    [Fact]
+    public async Task RemotePackageSurfaceServesOnlyEmbeddedShellFilesWithSeparateFramePolicies()
+    {
+        await using var server = AppWebContentServer.StartCompanion();
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = server.SnapshotEntry };
+        using var page = await client.GetAsync(server.SnapshotEntry);
+        using var frame = await client.GetAsync("presentation.html");
+        page.EnsureSuccessStatusCode();
+        frame.EnsureSuccessStatusCode();
+        var shellPolicy = Assert.Single(page.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("frame-ancestors 'none'", shellPolicy);
+        Assert.Contains("frame-src 'self'", shellPolicy);
+        Assert.DoesNotContain("wasm-unsafe-eval", shellPolicy);
+        var framePolicy = Assert.Single(frame.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("sandbox allow-scripts;", framePolicy);
+        Assert.Contains("frame-ancestors 'self'", framePolicy);
+        Assert.DoesNotContain("allow-same-origin", framePolicy);
+        foreach (var response in new[] { page, frame })
+        {
+            Assert.Contains("connect-src 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
+            Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+            Assert.True(response.Headers.CacheControl!.NoStore);
+        }
+        foreach (var name in new[] { "desktop.js", "surface.js" })
+        {
+            using var script = await client.GetAsync(name);
+            script.EnsureSuccessStatusCode();
+            Assert.Equal("text/javascript", script.Content.Headers.ContentType!.MediaType);
+            Assert.False(server.ContainsSnapshotFile(new Uri(server.SnapshotEntry, name), document: true));
+        }
+        foreach (var name in new[] { "/desktop.html", "desktop.html?other", "index.html", "profiles.js", "_framework/dotnet.js" })
+        {
+            using var other = await client.GetAsync(name);
+            Assert.Equal(System.Net.HttpStatusCode.NotFound, other.StatusCode);
+        }
+    }
+
+    [Fact]
     public Task ChildNavigationChecksPolicyWithoutChangingAnInFlightParent() => RunAsync(async () =>
     {
         var ui = new InlineDispatcher();
@@ -256,7 +392,7 @@ public sealed class AppBrowserManagerTests
         var created = new List<Browser>();
         await using var manager = new AppBrowserManager(new InlineDispatcher(), _ =>
         {
-            var browser = new Browser { DocumentDrain = reset.Task, OnNavigate = () => navigated.TrySetResult() };
+            var browser = new Browser { DocumentDrain = reset.Task, OnNavigate = _ => navigated.TrySetResult() };
             created.Add(browser); return browser;
         });
         var key = Path.Combine(Path.GetTempPath(), "browser-pending-reopen");
@@ -382,11 +518,12 @@ public sealed class AppBrowserManagerTests
         internal Task NativeDrain = Task.CompletedTask;
         internal Task DocumentDrain = Task.CompletedTask;
         internal Task<bool> History = Task.FromResult(false);
-        internal Action? OnNavigate;
+        internal Action<Uri>? OnNavigate;
+        internal Func<string, string>? Script;
         public Task ResetAsync() { Resets++; return FailReset ? Task.FromException(new InvalidOperationException("reset failed")) : DocumentDrain; }
         public Task DrainNativeRetirementAsync() => NativeDrain;
         public void Dispose() => Closed = true;
-        public void Navigate(Uri uri) => OnNavigate?.Invoke();
+        public void Navigate(Uri uri) => OnNavigate?.Invoke(uri);
         public Task<bool> TryNavigateHistoryAsync(AppNativeBrowserHistoryActionV1 action) => History;
         private Action? _documentStarted;
         public void ConfigureNativeTab(Action documentStarted) => _documentStarted = documentStarted;
@@ -399,7 +536,7 @@ public sealed class AppBrowserManagerTests
         }
         internal void CompleteNavigation(Uri uri) => NavigationCompleted?.Invoke(this, new(uri, true));
         public void Stop() { }
-        public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>("true");
+        public Task<string?> InvokeScriptAsync(string script) => Task.FromResult<string?>(Script?.Invoke(script) ?? "true");
         public event EventHandler<AppWebNavigationStartingEventArgs>? NavigationStarting;
         public event EventHandler<AppWebNavigationCompletedEventArgs>? NavigationCompleted;
         public event EventHandler<AppWebNewWindowRequestedEventArgs>? NewWindowRequested { add { } remove { } }

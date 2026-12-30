@@ -11,12 +11,31 @@ namespace Sunder.App.Tests;
 public sealed class RuntimePersistentLauncherTests
 {
     [Fact]
+    public void CustomHostRootScopesServiceNamesAndLauncherFiles()
+    {
+        Assert.Null(HostServiceScope.FromOverride(null));
+        Assert.Null(HostServiceScope.FromOverride(" "));
+        var root = Path.Combine(Path.GetTempPath(), "test host");
+        var first = HostServiceScope.FromOverride(root)!;
+        var second = HostServiceScope.FromOverride(root + "-other")!;
+        Assert.Equal(first.Id, HostServiceScope.FromOverride(Path.Combine(root, ".") + Path.DirectorySeparatorChar)!.Id);
+        Assert.NotEqual(first.Unit, second.Unit);
+        Assert.NotEqual(first.LaunchLabel, second.LaunchLabel);
+        Assert.Matches(@"^sunder-host-[0-9a-f]{32}\.service$", first.Unit);
+        Assert.Matches(@"^dev\.sunder\.host\.[0-9a-f]{32}$", first.LaunchLabel);
+        Assert.Equal(Path.Combine(first.Root, "launchd", first.LaunchLabel + ".plist"), first.LaunchAgentPath);
+        Assert.Equal(Path.Combine(first.Root, "launcher", "detached.json"), first.MarkerPath);
+    }
+
+    [Fact]
     public void ServiceEnvironmentPersistsPublicDevelopmentTrustButNotPrivateOrUnrelatedSunderValues()
     {
         var startInfo = new ProcessStartInfo("sunder-host");
         startInfo.Environment[RuntimeResourcePolicyEnvironment.PolicyFilePathVariable] = "/app/v1/policy.json";
         startInfo.Environment[RuntimeResourcePolicyEnvironment.LaunchPayloadVariable] = "stale-payload";
         startInfo.Environment["SUNDER_REGISTRY_TOKEN"] = "secret";
+        startInfo.Environment["SUNDER_COMPANION_ORIGIN"] = "https://companion.invalid:8443";
+        startInfo.Environment["SUNDER_HOST_MARKETPLACE_ORIGIN"] = "https://registry.invalid/";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_RELEASE_KEY_ID"] = "development-release-key";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_RELEASE_PUBLIC_KEY_BASE64"] = "public-key";
         startInfo.Environment["SUNDER_RUNTIME_DEVELOPMENT_TRUST_GENERATION"] = "2";
@@ -26,6 +45,10 @@ public sealed class RuntimePersistentLauncherTests
         startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
 
         var environment = RuntimeLauncherProcess.GetServiceEnvironment(startInfo).ToArray();
+        Assert.Contains(environment, pair => pair is
+            { Key: "SUNDER_COMPANION_ORIGIN", Value: "https://companion.invalid:8443" });
+        Assert.Contains(environment, pair => pair is
+            { Key: "SUNDER_HOST_MARKETPLACE_ORIGIN", Value: "https://registry.invalid/" });
 
         Assert.Contains(environment, pair =>
             string.Equals(
@@ -312,10 +335,10 @@ public sealed class RuntimePersistentLauncherTests
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-launchd-integration", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var label = $"dev.sunder.host.tests.{Guid.NewGuid():N}";
-        var launcher = new MacOsSessionRuntimeLauncher(
-            launchAgentPath: Path.Combine(root, "launchd", $"{label}.plist"),
-            label: label);
+        var scope = HostServiceScope.FromOverride(root)!;
+        using var launcher = Assert.IsType<MacOsSessionRuntimeLauncher>(RuntimePersistentLauncher.Create(scope));
+        Assert.EndsWith("/" + scope.LaunchLabel, launcher.ServiceTarget);
+        Assert.NotEqual("dev.sunder.host", scope.LaunchLabel);
         var startInfo = new ProcessStartInfo("/bin/sh")
         {
             UseShellExecute = false,
@@ -328,6 +351,12 @@ public sealed class RuntimePersistentLauncherTests
         try
         {
             var first = await launcher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
+            Assert.Equal(scope.LaunchLabel, first.ServiceName);
+            Assert.True(File.Exists(scope.LaunchAgentPath));
+            Assert.True(File.Exists(scope.LaunchAgentPath + ".lock"));
+            var foreign = new HostServiceLaunchReceipt("launchd", "dev.sunder.host", first.ProcessId);
+            Assert.Equal(HostServiceState.Absent, (await launcher.ObserveAsync(foreign, CancellationToken.None)).State);
+            Assert.False(await launcher.TryStopAsync(foreign, CancellationToken.None));
             var current = first;
             for (var attempt = 0; attempt < 10; attempt++)
             {
@@ -412,10 +441,14 @@ public sealed class RuntimePersistentLauncherTests
         }
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [SupportedOSPlatform("linux")]
-    public async Task LinuxSessionLauncher_ReplacementClearsExistingUnitBeforeRun()
+    public async Task LinuxSessionLauncher_ReplacementClearsExistingUnitBeforeRun(bool custom)
     {
+        var scope = HostServiceScope.FromOverride(custom ? Path.Combine(Path.GetTempPath(), "other host") : null);
+        var unit = scope?.Unit ?? "sunder-host.service";
         var commands = new List<(string FileName, string[] Arguments)>();
         var unitLoaded = true;
         var generation = "existing-generation";
@@ -447,7 +480,7 @@ public sealed class RuntimePersistentLauncherTests
                     unitLoaded = true;
                 }
                 return Task.FromResult(CommandResult());
-            });
+            }, scope: scope);
         var startInfo = CreateLinuxStartInfo();
 
         var receipt = await launcher.ReconcileAndLaunchAsync(
@@ -465,15 +498,24 @@ public sealed class RuntimePersistentLauncherTests
         Assert.True(resetIndex > stopIndex);
         Assert.True(absentIndex > resetIndex);
         Assert.True(launchIndex > absentIndex);
-        Assert.Contains("--unit=sunder-host.service", commands[launchIndex].Arguments);
+        Assert.Contains($"--unit={unit}", commands[launchIndex].Arguments);
+        Assert.Contains(unit, commands[stopIndex].Arguments);
+        Assert.Contains(unit, commands[resetIndex].Arguments);
         Assert.DoesNotContain("--collect", commands[launchIndex].Arguments);
         Assert.Contains("--property=KillMode=mixed", commands[launchIndex].Arguments);
         Assert.Contains(startInfo.FileName, commands[launchIndex].Arguments);
         Assert.Contains($"--working-directory={startInfo.WorkingDirectory}", commands[launchIndex].Arguments);
         Assert.Equal("systemd-user", receipt.Backend);
-        Assert.Equal("sunder-host.service", receipt.ServiceName);
+        Assert.Equal(unit, receipt.ServiceName);
         Assert.Equal(4242, receipt.ProcessId);
         Assert.Equal(generation, receipt.InstanceId);
+        if (custom)
+        {
+            var other = new HostServiceLaunchReceipt("systemd-user", "sunder-host.service", 4242, generation);
+            Assert.False(await launcher.TryStopAsync(other, CancellationToken.None));
+            Assert.Equal(HostServiceState.Absent, (await launcher.ObserveAsync(other, CancellationToken.None)).State);
+            Assert.True(unitLoaded);
+        }
     }
 
     [Fact]
@@ -907,6 +949,19 @@ public sealed class RuntimePersistentLauncherTests
         }
     }
 
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public async Task LinuxDetachedFallback_RejectsOtherRootsBeforeLookingUpAProcess()
+    {
+        var scope = HostServiceScope.FromOverride(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")))!;
+        using var launcher = new LinuxSystemdRuntimeLauncher(
+            (_, _, _) => throw new InvalidOperationException("Unexpected systemd lookup."), scope: scope);
+        var other = new HostServiceLaunchReceipt("setsid", "sunder-host", 4242, Guid.NewGuid().ToString("N"));
+        Assert.Equal(HostServiceState.Absent, (await launcher.ObserveAsync(other, CancellationToken.None)).State);
+        Assert.False(await launcher.TryStopAsync(other, CancellationToken.None));
+        Assert.False(Directory.Exists(scope.Root));
+    }
+
     [LinuxFact]
     [SupportedOSPlatform("linux")]
     public async Task LinuxDetachedFallback_ReconcilesAcrossLauncherInstances()
@@ -919,7 +974,7 @@ public sealed class RuntimePersistentLauncherTests
 
         var root = Path.Combine(Path.GetTempPath(), "sunder-detached-launcher-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var markerPath = Path.Combine(root, "launcher.json");
+        var scope = HostServiceScope.FromOverride(root)!;
         var startInfo = new ProcessStartInfo(sleep!)
         {
             WorkingDirectory = root,
@@ -927,11 +982,13 @@ public sealed class RuntimePersistentLauncherTests
         };
         startInfo.ArgumentList.Add("30");
         HostServiceLaunchReceipt? replacement = null;
-        using var firstLauncher = new UnixDetachedRuntimeLauncher(markerPath);
-        using var secondLauncher = new UnixDetachedRuntimeLauncher(markerPath);
+        using var firstLauncher = new UnixDetachedRuntimeLauncher(scope.MarkerPath, scope.DetachedName);
+        using var secondLauncher = new UnixDetachedRuntimeLauncher(scope.MarkerPath, scope.DetachedName);
         try
         {
             var first = await firstLauncher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
+            Assert.Equal(scope.DetachedName, first.ServiceName);
+            Assert.True(File.Exists(scope.MarkerPath));
             firstLauncher.Dispose();
             var adopted = await secondLauncher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
             replacement = await secondLauncher.ReconcileAndLaunchAsync(startInfo, true, CancellationToken.None);

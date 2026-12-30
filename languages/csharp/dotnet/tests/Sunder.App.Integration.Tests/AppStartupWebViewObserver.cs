@@ -30,7 +30,7 @@ internal static class StartupHook
     public static void Initialize()
     {
         var mode = Environment.GetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW");
-        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "withdraw-send" or "upgrade-keep" or "upgrade-quit")) return;
+        if (mode is not ("1" or "offline" or "react" or "browser-failure" or "reconnect" or "withdraw-send" or "upgrade-keep" or "upgrade-quit" or "remote")) return;
         Environment.SetEnvironmentVariable("SUNDER_TEST_STARTUP_WEBVIEW", null);
         _mainThread = Environment.CurrentManagedThreadId;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -38,6 +38,39 @@ internal static class StartupHook
             foreach (var entry in AppSessionLog.Snapshot())
                 Console.Error.WriteLine(entry.Message + Environment.NewLine + entry.ExceptionText);
         };
+        if (mode == "remote")
+        {
+            Console.WriteLine("startup: watching for remote window");
+            Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) =>
+            {
+                Require(window is RemoteHostsWindow, "A local window opened in remote mode.");
+                Dispatcher.UIThread.Post(async () =>
+                {
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                        var model = (RemoteHostsViewModel)window.DataContext!;
+                        await UntilAsync(() => model.Choosing && !model.Busy, timeout.Token);
+                        Require(model.Profiles.Count == 0 && model.Notice.Length == 0, "Unexpected initial selection.");
+                        Require(Sunder.App.Program.SingleInstanceCoordinator is { IsPrimary: true },
+                            "The chooser did not acquire its launch scope.");
+                        Console.WriteLine("startup: remote chooser ready");
+                        await UntilAsync(() => model.Notice.Contains("require local mode", StringComparison.Ordinal), timeout.Token);
+                        var lifetime = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+                        Require(lifetime.Windows.Single() == window && model.Choosing && !model.Connected,
+                            "Forwarded activation changed the selected Host.");
+                        Console.WriteLine("startup: local activation refused");
+                        window.Close();
+                    }
+                    catch (Exception error)
+                    {
+                        Console.Error.WriteLine(error);
+                        RequestShutdown(1);
+                    }
+                });
+            });
+            return;
+        }
         if (mode == "offline")
         {
             Require(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) == Environment.GetEnvironmentVariable("HOME"),
@@ -173,7 +206,14 @@ internal static class StartupHook
             flyout.ShowAt(trigger);
             try
             {
-                var button = ((Control)flyout.Content!).GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
+                var picker = (DevicePicker)flyout.Content!;
+                await UntilAsync(() => picker.DataContext is DevicePickerViewModel { Listing: true, Rows.Count: > 0 }, token);
+                var devices = (DevicePickerViewModel)picker.DataContext!;
+                var local = devices.Rows.Single(d => d.Local && d.Selected);
+                await devices.SelectCommand.ExecuteAsync(local).WaitAsync(token);
+                Require(devices.LocalDetails, "Local device details did not open.");
+                picker.UpdateLayout();
+                var button = picker.GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
                 await UntilAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Command is IAsyncRelayCommand, token);
                 await ((IAsyncRelayCommand)button.Command!).ExecuteAsync(button.CommandParameter).WaitAsync(token);
                 Require(string.IsNullOrEmpty(model.RuntimeLastError), $"{caption}: {model.RuntimeLastError}");

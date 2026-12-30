@@ -107,6 +107,7 @@
       "sunder.host.supervisor": {
         "type": "Project",
         "dependencies": {
+          "BouncyCastle.Cryptography": "[2.7.0, )",
           "Sunder.Host.Contracts": "[1.0.0, )",
           "Sunder.Host.ProcessDisplay": "[1.0.0, )",
           "Sunder.Runtime.Client": "[1.0.0, )",
@@ -179,6 +180,12 @@
         "dependencies": {
           "Sunder.Sdk": "[1.3.0, )"
         }
+      },
+      "BouncyCastle.Cryptography": {
+        "type": "CentralTransitive",
+        "requested": "[2.7.0, )",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
       },
       "System.Security.Cryptography.ProtectedData": {
         "type": "CentralTransitive",

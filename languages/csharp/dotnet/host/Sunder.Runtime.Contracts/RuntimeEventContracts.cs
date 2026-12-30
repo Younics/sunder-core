@@ -14,6 +14,7 @@ public enum RuntimeEventKind
     PackageRecoverySuspended = 9,
     ExecutionRuntimesChanged = 10,
     PackageDownloadProgress = 11,
+    ShellNavigationChanged = 12,
 }
 
 public sealed record RuntimePackageDownloadProgress(

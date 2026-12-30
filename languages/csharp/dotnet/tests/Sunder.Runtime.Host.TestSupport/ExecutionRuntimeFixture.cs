@@ -68,7 +68,8 @@ internal static partial class ExecutionRuntimeFixture
         internal RuntimeExecutionRuntimeEnsureRequest EnsureRequest { get; }
 
         internal static async Task<ManagementFixture> CreateAsync(string version = "11.0.1", byte payloadByte = 0x42,
-            IPackageStoreFaultInjector? packageFault = null, TimeProvider? timeProvider = null)
+            IPackageStoreFaultInjector? packageFault = null, TimeProvider? timeProvider = null,
+            Action<IServiceCollection>? configure = null)
         {
             var root = Path.Combine(Path.GetTempPath(), "SunderExecutionRuntimeManagementTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -102,6 +103,7 @@ internal static partial class ExecutionRuntimeFixture
                 services.AddHttpClient(OfficialRuntimeHttpClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
                 services.AddSingleton<PackagePolicyHandler>();
                 services.AddHttpClient("registry").ConfigurePrimaryHttpMessageHandler(provider => provider.GetRequiredService<PackagePolicyHandler>());
+                configure?.Invoke(services);
                 var provider = services.BuildServiceProvider();
                 await provider.GetRequiredService<ExecutionRuntimeStore>().InitializeAsync();
                 return new(root, paths, provider, handler, artifact, archiveBytes.LongLength, payloadByte);

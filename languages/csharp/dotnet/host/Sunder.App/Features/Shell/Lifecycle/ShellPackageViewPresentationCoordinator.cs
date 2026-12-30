@@ -76,13 +76,15 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         _isDeveloperMode = isDeveloperMode;
     }
 
+    internal Func<bool>? IsCatalogCurrent { get; init; }
+
     public bool CanStartPackageViewInteraction
     {
         get
         {
             lock (_requestSyncRoot)
             {
-                return !_disposed && !_requestsSuspended;
+                return !_disposed && !_requestsSuspended && IsCatalogCurrent?.Invoke() != false;
             }
         }
     }
@@ -118,7 +120,10 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         IReadOnlyCollection<string>? retryDisabledPackageIds = null,
         CancellationToken cancellationToken = default,
         Action? detachAuxiliaryPackageViews = null,
-        Func<CancellationToken, Task>? refreshAuxiliaryPackageViewsAsync = null)
+        Func<CancellationToken, Task>? refreshAuxiliaryPackageViewsAsync = null,
+        Func<ShellState, RuntimeShellNavigation?>? prepareNavigation = null,
+        Action? validateCatalog = null,
+        Action? catalogCommitted = null)
     {
         using var lifetimeCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -145,11 +150,11 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
                     var presentation = _uiDispatcher.CheckAccess()
                         ? _packageLifecyclePresenter.PrepareLifecycleChanges(
                             activePackages,
-                            snapshot.ActivePackages, snapshot.SessionPackages)
+                            snapshot.ActivePackages, snapshot.SessionPackages, prepareNavigation)
                         : await _uiDispatcher.InvokeAsync(
                             () => _packageLifecyclePresenter.PrepareLifecycleChanges(
                                 activePackages,
-                                snapshot.ActivePackages, snapshot.SessionPackages));
+                                snapshot.ActivePackages, snapshot.SessionPackages, prepareNavigation));
                     var stabilizedViewIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var viewId in presentation.SelectedViewIds)
                     {
@@ -164,6 +169,7 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
 
                     return () =>
                     {
+                        validateCatalog?.Invoke();
                         BeginLifecyclePresentationCommit();
                         try
                         {
@@ -195,6 +201,10 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
                             resetCancellationToken).ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);
+            // The publisher can still roll back after committing the candidate
+            // views. Switch navigation sessions only once publication succeeds.
+            if (catalogCommitted is not null && shellPresentationCommitted)
+                await _uiDispatcher.InvokeAsync(catalogCommitted).ConfigureAwait(false);
         }
         finally
         {
@@ -334,6 +344,13 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         _applyPanelContent(placement, null, false);
         _notifyLayoutStateChanged();
         LogPresentationStage(viewId, "close detach/geometry", requestedAt);
+    }
+
+    public void SupersedeSelection(RailPlacement placement)
+    {
+        BeginRequest(placement);
+        if (_navigationStages.TryGetValue(placement, out var stage))
+            ClearNavigationStage(placement, stage, unstageView: true);
     }
 
     public void QueueViewNavigationCancellation(string viewId)
@@ -860,6 +877,7 @@ internal sealed class ShellPackageViewPresentationCoordinator : IDisposable
         lock (_requestSyncRoot)
         {
             return !_disposed
+                && IsCatalogCurrent?.Invoke() != false
                 && _requestRevisions.TryGetValue(
                     request.Placement,
                     out var currentRevision)

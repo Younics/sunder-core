@@ -308,13 +308,18 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
         IReadOnlyList<SunderPackageContractUseManifest> contractUses,
         IReadOnlyDictionary<string, SunderRpcContractDescriptor> contracts,
         long sessionGeneration,
-        Guid appGenerationId)
+        Guid appGenerationId,
+        IReadOnlyList<string>? browserMethods = null)
     {
         _source = source;
         PackageId = packageId;
         PackageVersion = packageVersion;
         ManifestSha256 = manifestSha256;
-        RpcContractUses = contractUses.Where(use => PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)).ToArray();
+        BrowserMethods = browserMethods?.ToHashSet(StringComparer.Ordinal);
+        var selected = BrowserMethods?.Select(name => name.Split(':')[0]).ToHashSet(StringComparer.Ordinal);
+        RpcContractUses = contractUses.Where(use =>
+            (selected is null || selected.Contains(use.ContractId!))
+            && PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)).ToArray();
         RpcContracts = contracts;
         SessionGeneration = sessionGeneration;
         AppGenerationId = appGenerationId;
@@ -323,6 +328,9 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     public string SessionId { get; set; } = string.Empty;
     internal RuntimePackageSource Source => _source;
     internal Action? EnsureProcessPolicy { get; init; }
+    // Native App sessions may renew across unchanged generations. A Browser
+    // session always has a method selection, even when it is empty.
+    internal IReadOnlySet<string>? BrowserMethods { get; }
     internal AppPolicyActivationAuthority? Authority { get; private set; }
     internal bool IsRetired { get { lock (_gate) return _retired; } }
 
@@ -362,7 +370,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     public bool IsCurrent(PackageSessionLease sessionLease)
     {
         EnsureProcessPolicy?.Invoke();
-        return MatchesSession(sessionLease.Session);
+        return (BrowserMethods is null || sessionLease.Generation == SessionGeneration) && MatchesSession(sessionLease.Session);
     }
 
     public bool TryAcquireCaller(int maximumCalls, out RuntimeRpcActivationLease? lease, bool observation = false)

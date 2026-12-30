@@ -114,6 +114,41 @@ public sealed partial class SunderRpcCSharpSourceCompilerTests
     }
 
     [Fact]
+    public void OwnedClientDiscoveryDefersBodyErrorsUntilTheGeneratedInterfaceIsAvailable()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using Sunder.Sdk.Services;
+            using Sunder.Generated.Packages.Example_Natural_Services;
+            [SunderService]
+            internal sealed partial class GreetingService
+            {
+                public Task GreetAsync() => Task.CompletedTask;
+            }
+            internal static class Caller
+            {
+                public static Task Run(IGreetingService service) => service.MissingAsync();
+            }
+            """;
+        var input = new SunderRpcCSharpCompilerInput("example.natural", "1.0.0",
+            [new("Caller.cs", source)], CompilationReferences(), GenerateServiceInterfaces: true);
+        var compiler = new SunderRpcCSharpSourceCompiler();
+        var discovered = compiler.DiscoverForOwnedClientPrepass(input);
+        Assert.True(discovered.Success, string.Join(Environment.NewLine, discovered.Diagnostics));
+        Assert.Single(discovered.Contracts);
+
+        var planned = SunderRpcCSharpOwnedClientPrepass.Compile(compiler, input);
+        Assert.False(planned.Compilation.Success);
+        Assert.Empty(planned.Sources);
+        var error = Assert.Single(planned.Compilation.Diagnostics);
+        Assert.Equal("rpc-authoring.unsupported-source", error.Id);
+        Assert.StartsWith("CS1061:", error.Message);
+        Assert.Contains("MissingAsync", error.Message);
+        Assert.Equal("Caller.cs", error.Path);
+        Assert.Equal(11, error.Line);
+    }
+
+    [Fact]
     public void OptionalMethodAnnotationPreservesTheOrdinaryPublicCanonicalBytes()
     {
         var explicitMethod = SimpleServiceSource.Replace("SunderServiceExposure.Package", "SunderServiceExposure.Public", StringComparison.Ordinal);

@@ -6,7 +6,7 @@ using Sunder.Runtime.LocalState;
 
 namespace Sunder.Host.Client;
 
-public sealed class HostManagementClient : IDisposable
+public sealed partial class HostManagementClient : IDisposable
 {
     private const long MaxJsonResponseBytes = 1024 * 1024;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
@@ -20,12 +20,22 @@ public sealed class HostManagementClient : IDisposable
     public HostManagementClient(
         Func<RuntimeConnectionInfo?> getConnection,
         HttpMessageHandler? handler = null)
+        : this(getConnection, handler, disposeHandler: true)
+    {
+    }
+
+    public HostManagementClient(
+        Func<RuntimeConnectionInfo?> getConnection,
+        HttpMessageHandler? handler,
+        bool disposeHandler)
     {
         _getConnection = getConnection ?? throw new ArgumentNullException(nameof(getConnection));
-        _client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
+        _client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null || disposeHandler)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+        _ownerClient = handler is null ? CreateLocalOwnerClient() : _client;
     }
 
     public Task<HostHandshakeResponse> GetHandshakeAsync(CancellationToken cancellationToken = default)
@@ -173,13 +183,14 @@ public sealed class HostManagementClient : IDisposable
     private async Task<T> SendAsync<T>(
         HttpRequestMessage request,
         Func<HttpResponseMessage, CancellationToken, Task<T>> readAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HttpClient? transport = null)
     {
         using var timeout = new CancellationTokenSource(RequestTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            using var response = await _client.SendAsync(
+            using var response = await (transport ?? _client).SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 linked.Token).ConfigureAwait(false);
@@ -251,6 +262,11 @@ public sealed class HostManagementClient : IDisposable
     {
         var connection = _getConnection()
             ?? throw new InvalidOperationException("Authenticated Sunder Host connection information is not available.");
+        return CreateRequest(method, path, connection);
+    }
+
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string path, RuntimeConnectionInfo connection)
+    {
         var request = new HttpRequestMessage(
             method,
             new Uri(RuntimeConnectionInfo.Normalize(connection.RuntimeUrl), $"api/host/{path}"));
@@ -258,5 +274,9 @@ public sealed class HostManagementClient : IDisposable
         return request;
     }
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        if (_ownerClient != _client) _ownerClient.Dispose();
+        _client.Dispose();
+    }
 }

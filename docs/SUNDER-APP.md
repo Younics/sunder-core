@@ -21,11 +21,34 @@
 
 App-to-Runtime HTTP endpoints are versioned under `/api/v1` and reached through the authenticated Supervisor gateway. The Supervisor publishes its loopback URL and generated bearer token through the per-user private Host connection file after binding. It gives each nested Runtime worker a separate credential and private IPC endpoint. The App passes only the external connection-file path through the launcher environment; tokens are never command-line arguments.
 
-The App stages the bundled Supervisor and Runtime worker under current-user application data and starts the Supervisor independently from the App UI. It uses a transient `launchctl` job on macOS, a user `systemd` transient service with a detached fallback on Linux, and an independent breakaway process on Windows. Closing a window hides it. **Quit Sunder** exits the desktop and closes package views. The Host, Runtime and background package workers keep running. Use **Stop Runtime** in **Sunder Server** to pause workers.
+The App stages the bundled Supervisor and Runtime worker under current-user application data and starts the Supervisor independently from the App UI. It uses a transient `launchctl` job on macOS, a user `systemd` transient service with a detached fallback on Linux, and an independent breakaway process on Windows. Closing a window hides it. **Quit Sunder** exits the desktop and closes package views. The Host, Runtime and background package workers keep running. Use **Devices → This device → Stop Runtime** to pause workers.
 
 **Settings → General** opens first. **Start Sunder when I sign in** is off by default. Enable it and save to start the local Host in the background at your next sign-in. Select **Also open the Sunder window** to launch the desktop too. Turning off startup clears the window option. An explicit **Stop Runtime** remains in effect until **Start Runtime**, including across sign-ins. Background startup skips remote addresses. Login registration belongs to the current user and can be removed by turning startup off and saving.
 
-The **Sunder Server** flyout shows the Host, Runtime and address. Use **Start Host** to reconnect a disconnected local Host, or **Start Runtime**, **Stop Runtime** and **Restart Runtime** to control its worker. While Runtime is running, the displayed address and the **Stop**, **Restart** and **Refresh** actions use the current connection, even if the address editor has an unapplied edit. An explicit Stop persists across desktop launches. During connection loss the status bar shows an amber dot and `Runtime reconnecting...`. Open views remain interactive. After reconnect, the App obtains fresh permits and RPC clients for unchanged package views; changed, disabled or removed views retire. Actions can wait for a connection before dispatch, subject to cancellation, deadline, target availability and Quit. An action whose delivery is uncertain reports an interruption.
+Open **Devices** beside the bell and select **This device** to see the Host, Runtime and address. Use **Start Host** to reconnect a disconnected local Host, or **Start Runtime**, **Stop Runtime** and **Restart Runtime** to control its worker. While Runtime is running, the displayed address and the **Stop**, **Restart** and **Refresh** actions use the current connection, even if the address editor has an unapplied edit. An explicit Stop persists across desktop launches. During connection loss the status bar shows an amber dot and `Runtime reconnecting...`. Open views remain interactive. After reconnect, the App obtains fresh permits and RPC clients for unchanged package views; changed, disabled or removed views retire. Actions can wait for a connection before dispatch, subject to cancellation, deadline, target availability and Quit. An action whose delivery is uncertain reports an interruption.
+
+**Devices → Add device** opens guest pairing after you confirm the switch to
+paired Desktop. Scan the QR code with your device camera or use a private
+link, then approve the request on the other computer. **Remote access**
+manages incoming connections, per-device package and Stack permissions
+and [access to individual settings](COMPANION-RELAY.md#share-individual-settings)
+on this computer. **Stacks → Host library** shows the archives shared with
+this Host. Select **Share with Host…** to copy a private local Stack after
+review. [Manage Stacks](COMPANION-RELAY.md#manage-stacks) explains how
+paired devices use these archives.
+See [pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect).
+
+To use the Browser app on this computer, open **Remote access** in Desktop
+and choose **Find local Host** in the Browser. The default Host supports
+[direct Browser pairing](COMPANION-RELAY.md#connect-on-this-device) while
+the relay is unavailable. The Browser uses the permissions of its paired
+device. Closing access ends both direct and relayed sessions.
+
+To use [Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub),
+choose **Devices → This device → Sign in with Hub**. Remote Hosts and the
+connected profile also offer this action. Clerk handles sign-in and the
+authenticator code in your browser. Choose a Host after you return. Local
+Desktop needs no pairing, account or network service.
 
 An unoccupied custom loopback URL can host the managed Runtime during development; non-loopback URLs are connect-only and require matching authenticated connection information.
 
@@ -47,6 +70,10 @@ The Runtime and App own separate profiles under the current user's local applica
 - `Sunder/runtime/v2` owns the installed catalog and payloads, transactions/tombstones, package state/files/secrets/logs, uploads, persistent immutable package UI snapshot objects under `cache`, Registry credentials, Runtime lease, and Runtime connection document.
 - `Sunder/app/v1` owns shell/UI state, notifications and update settings, local Stack library data, package workspaces, validated package content under `package-content-cache`, image caches, and App logs.
 - Runtime and App package snapshot/session materialization uses explicitly named `V1` temporary roots.
+
+The shared Stack library lives under `Sunder/runtime/v2/catalog/stack-library`.
+Runtime reset preserves the library. To delete a shared archive, remove it
+from the Host library.
 
 Each profile's `schema.json` identifies the product `Sunder` and the owning API. The Runtime expects schema `2`; the App expects schema `1`. A fresh empty root is initialized with an atomic create. A non-empty root with missing, malformed, or incompatible metadata is rejected. Startup never imports a previous profile.
 
@@ -210,6 +237,7 @@ Sunder.App.exe --runtime-host-path C:\Sunder\Sunder.Host.Supervisor.exe
 
 Argument forms:
 
+- `--local` or `--remote` (use alone to open the local Desktop or the saved Host chooser)
 - `--dev-package <folder>`
 - `--dev-package=<folder>`
 - `--watch` (requires at least one `--dev-package`)

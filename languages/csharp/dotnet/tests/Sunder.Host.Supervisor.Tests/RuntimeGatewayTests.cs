@@ -69,6 +69,7 @@ public sealed partial class HostSupervisorFoundationTests
         Assert.Equal("http://127.0.0.1:5276/api/v1/packages/demo/operations/run?mode=test", forwarded.RequestUri!.AbsoluteUri);
         Assert.Equal("Bearer worker-secret", forwarded.Headers.Authorization!.ToString());
         Assert.False(forwarded.Headers.Contains("X-Sunder-Client-Id"));
+        Assert.Equal("1", Assert.Single(forwarded.Headers.GetValues("X-Sunder-Host-Forwarded")));
         Assert.Equal([1, 2, 3, 4], forwardedBody);
         Assert.Equal(StatusCodes.Status202Accepted, context.Response.StatusCode);
         context.Response.Body.Position = 0;

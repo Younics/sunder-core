@@ -14,7 +14,10 @@ public static class RuntimeStateDescriptor
     public const string RootVersionDirectory = "v2";
     public const string CatalogDirectory = "catalog";
     public const string InstalledPackageCatalogFile = "catalog/installed-packages.json";
+    public const string LocalBrowserProjectionDirectory = "catalog/browser-projections";
     public const string RpcPermissionFile = "catalog/rpc-permissions.json";
+    public const string ShellNavigationFile = "catalog/shell-navigation.json";
+    public const string StackLibraryDirectory = "catalog/stack-library";
     public const string PackagePolicyDirectory = "catalog/package-policy";
     public const string AppPolicySessionsDirectory = "catalog/app-policy-sessions";
     public const string InstalledDirectory = "installed";
@@ -54,9 +57,13 @@ public static class RuntimeStateDescriptor
     public const string MacOsMasterKeyService = "io.sunder.runtime.v2.package-storage.master-key";
     public const string LinuxMasterKeyAttribute = "sunder-runtime-v2-master-key";
 
+    public static bool IsLocalBrowserProjectionFile(string name)
+        => name.Length == 68 && name.EndsWith(".zip", StringComparison.Ordinal)
+           && name[..64].All(static character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
     public static IReadOnlyList<RuntimeStateCategoryDescriptor> ResetCategories { get; } = Array.AsReadOnly<RuntimeStateCategoryDescriptor>(
     [
-        new("installed-catalog-and-payloads", [InstalledPackageCatalogFile, InstalledDirectory, PackagePolicyDirectory]),
+        new("installed-catalog-and-payloads", [InstalledPackageCatalogFile, InstalledDirectory, PackagePolicyDirectory, LocalBrowserProjectionDirectory]),
         new("package-transactions-and-derived-state", [StagingDirectory, TransactionsDirectory, TombstonesDirectory]),
         new("execution-runtime-derived-state", [
             ExecutionRuntimeArtifactsDirectory,

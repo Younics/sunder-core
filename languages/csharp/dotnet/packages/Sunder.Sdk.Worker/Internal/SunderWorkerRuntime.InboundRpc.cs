@@ -6,6 +6,36 @@ namespace Sunder.Sdk.Worker.Internal;
 
 internal sealed partial class SunderWorkerRuntime
 {
+    private bool InboundLaneFullUnderGate(InboundInvocationKind kind)
+    {
+        var separate = _environment.OperationalOutcomesV1;
+        var observation = separate && kind == InboundInvocationKind.ServerStream;
+        var count = _invocations.Values.Count(call => !call.PublishingTerminal && (!separate || call.Kind == kind));
+        if (observation) return count >= _limits.MaximumInboundStreams;
+        return count + _contributions.Values.Count(call => !call.PublishingTerminal) >= _limits.MaximumInboundCalls;
+    }
+
+    private Task SealCancellation(InboundCall call)
+    {
+        lock (Gate)
+        {
+            call.CancellationSealed = true;
+            return call.CancellationOperation ?? Task.CompletedTask;
+        }
+    }
+
+    private async ValueTask WriteInboundTerminalAsync(InboundCall call, byte[] body)
+    {
+        // Finish package work before reusing the slot. Keep the ID and the
+        // completion task live through flush for duplicate detection and shutdown.
+        await SealCancellation(call).ConfigureAwait(false);
+        if (call is InboundInvocation invocation) invocation.Authority.Revoke();
+        await _output.WriteAsync(body, () =>
+        {
+            lock (Gate) call.PublishingTerminal = true;
+        }).ConfigureAwait(false);
+    }
+
     private void BeginInvocation(JsonElement root)
     {
         WorkerJson.RequireOnlyProperties(
@@ -132,10 +162,7 @@ internal sealed partial class SunderWorkerRuntime
                 cancellation.Dispose();
                 throw new WorkerProtocolException($"Host reused duplicate invocation id '{id}'.");
             }
-            var laneLimit = kind == InboundInvocationKind.ServerStream
-                ? _limits.MaximumInboundStreams
-                : _limits.MaximumInboundCalls;
-            if (_invocations.Values.Count(item => item.Kind == kind) >= laneLimit)
+            if (InboundLaneFullUnderGate(kind))
             {
                 authority.Revoke();
                 cancellation.Dispose();
@@ -197,13 +224,7 @@ internal sealed partial class SunderWorkerRuntime
         finally
         {
             _currentInvocationId.Value = previousInvocationId;
-            Task cancellation;
-            lock (Gate)
-            {
-                invocation.CancellationSealed = true;
-                cancellation = invocation.CancellationOperation ?? Task.CompletedTask;
-            }
-            await cancellation.ConfigureAwait(false);
+            await SealCancellation(invocation).ConfigureAwait(false);
             invocation.Authority.Revoke();
             invocation.Cancellation.Dispose();
             lock (Gate)
@@ -257,7 +278,7 @@ internal sealed partial class SunderWorkerRuntime
         }
         try
         {
-            await _output.WriteAsync(body).ConfigureAwait(false);
+            await WriteInboundTerminalAsync(invocation, body).ConfigureAwait(false);
         }
         catch (WorkerTransportResourceException exception)
         {
@@ -293,6 +314,7 @@ internal sealed partial class SunderWorkerRuntime
             return;
         }
 
+        Exception? serializationFailure = null;
         try
         {
             await foreach (var item in stream
@@ -307,8 +329,9 @@ internal sealed partial class SunderWorkerRuntime
                 }
                 catch (Exception exception)
                 {
-                    await WriteProviderFailureAsync(invocation, exception).ConfigureAwait(false);
-                    return;
+                    // Dispose the iterator before publishing a terminal error.
+                    serializationFailure = exception;
+                    break;
                 }
                 await _output.WriteAsync(body).ConfigureAwait(false);
             }
@@ -323,6 +346,11 @@ internal sealed partial class SunderWorkerRuntime
             return;
         }
 
+        if (serializationFailure is not null)
+        {
+            await WriteProviderFailureAsync(invocation, serializationFailure).ConfigureAwait(false);
+            return;
+        }
         if (ShouldSuppressResponse(invocation)) return;
         var complete = WorkerJson.Serialize(_limits, writer =>
         {
@@ -331,7 +359,7 @@ internal sealed partial class SunderWorkerRuntime
             writer.WriteString("id", invocation.Id);
             writer.WriteEndObject();
         });
-        await _output.WriteAsync(complete).ConfigureAwait(false);
+        await WriteInboundTerminalAsync(invocation, complete).ConfigureAwait(false);
     }
 
     private async ValueTask WriteProviderFailureAsync(InboundInvocation invocation, Exception exception)
@@ -438,7 +466,7 @@ internal sealed partial class SunderWorkerRuntime
             writer.WriteEndObject();
             writer.WriteEndObject();
         });
-        await _output.WriteAsync(body).ConfigureAwait(false);
+        await WriteInboundTerminalAsync(invocation, body).ConfigureAwait(false);
     }
 
     private void HandleInvocationCancellation(JsonElement root)
@@ -455,6 +483,7 @@ internal sealed partial class SunderWorkerRuntime
                 throw new WorkerProtocolException(
                     $"Host sent an unsolicited invocation cancellation for '{id}'.");
             }
+            if (invocation.CancellationSealed) return;
             if (invocation.HostCancelled)
             {
                 throw new WorkerProtocolException(
@@ -462,7 +491,7 @@ internal sealed partial class SunderWorkerRuntime
             }
             invocation.HostCancelled = true;
         }
-        CancelInvocation(invocation);
+        _ = CancelInboundAsync(invocation);
     }
 
     private byte[] SerializeResult(string type, string id, JsonElement value)
@@ -501,6 +530,18 @@ internal sealed partial class SunderWorkerRuntime
         ServerStream,
     }
 
+    private abstract class InboundCall(string id, CancellationTokenSource cancellation)
+    {
+        public string Id { get; } = id;
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Operation => Completion.Task;
+        public Task? CancellationOperation { get; set; }
+        public bool CancellationSealed { get; set; }
+        public bool PublishingTerminal { get; set; }
+        public bool HostCancelled { get; set; }
+    }
+
     private sealed class InboundInvocation(
         string id,
         InboundInvocationKind kind,
@@ -509,20 +550,13 @@ internal sealed partial class SunderWorkerRuntime
         WorkerInvocationAuthority authority,
         SunderRpcInvocationContext context,
         string serviceId,
-        string methodId)
+        string methodId) : InboundCall(id, cancellation)
     {
-        public string Id { get; } = id;
         public InboundInvocationKind Kind { get; } = kind;
         public SunderWorkerProviderRegistration Registration { get; } = registration;
-        public CancellationTokenSource Cancellation { get; } = cancellation;
         public WorkerInvocationAuthority Authority { get; } = authority;
         public SunderRpcInvocationContext Context { get; } = context;
         public string ServiceId { get; } = serviceId;
         public string MethodId { get; } = methodId;
-        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task Operation => Completion.Task;
-        public Task? CancellationOperation { get; set; }
-        public bool CancellationSealed { get; set; }
-        public bool HostCancelled { get; set; }
     }
 }

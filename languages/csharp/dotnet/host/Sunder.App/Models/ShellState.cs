@@ -26,6 +26,9 @@ public sealed class ShellState
 
     public bool HasInitializedLayout { get; set; }
 
+    // Keep the local Host's layout on disk while displaying another catalog.
+    internal bool IsRemoteProjection { get; set; }
+
     public Dictionary<string, RailPlacement> ViewPlacements { get; set; } = [];
 
     // App view ids are opaque; Runtime's package catalog does not enumerate all

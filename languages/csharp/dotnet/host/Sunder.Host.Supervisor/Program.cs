@@ -61,12 +61,28 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.RuntimeLifecycleV1,
     HostProtocolFeatures.DurableOperationsV1,
     HostProtocolFeatures.RuntimeStartupDiagnosticsV1,
+    HostProtocolFeatures.CompanionManagementV1,
+    HostProtocolFeatures.CompanionStacksV1,
+    HostProtocolFeatures.CompanionWorkerSettingsV1,
+    HostProtocolFeatures.CompanionSyncV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
+var localBrowser = new Uri(listenUrl) == new Uri(HostListenUrlValidator.DefaultListenUrl);
+if (localBrowser) hostFeatures.Add(HostProtocolFeatures.CompanionLoopbackV1);
 if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
     hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
 builder.Services.AddSingleton(new HostBearerTokenValidator(externalToken));
+builder.Services.AddSingleton(provider =>
+{
+    var worker = provider.GetRequiredService<RuntimeWorkerCoordinator>();
+    var log = provider.GetRequiredService<ILogger<CompanionTunnel>>();
+    var tunnel = new CompanionTunnel(() => worker.GetWorkerConnection() is not null,
+        reportFailure: kind => log.LogWarning("A companion session ended unexpectedly ({FailureKind}).", kind),
+        workers: worker);
+    return new CompanionOwner(hostId, supervisorInstanceId, () => new CompanionIdentityStore(hostStateRoot, hostId),
+        tunnel: tunnel);
+});
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
 builder.Services.AddSingleton(provider => new RuntimeWorkerCoordinator(
     options.RuntimeHostPath,
@@ -84,6 +100,7 @@ builder.Services.AddSingleton<RuntimeGateway>();
 builder.Services.AddSingleton<HostRuntimeResetChallengeService>();
 
 await using var app = builder.Build();
+if (localBrowser) app.UseCompanionLoopback();
 app.Use(async (context, next) =>
 {
     try
@@ -130,6 +147,7 @@ app.MapGet("/api/host/handshake", () => Results.Ok(new HostHandshakeResponse(
     DeploymentIdentity = options.DeploymentIdentity,
 }));
 app.MapGet("/api/host/v1/status", (RuntimeWorkerCoordinator worker) => Results.Ok(worker.GetStatus()));
+app.MapCompanionOwner(supervisorInstanceId);
 if (hostFeatures.Contains(HostProtocolFeatures.PermissionChecksV1))
 {
     app.MapGet("/api/host/v1/permissions/{instanceId:guid}/{permission}", (Guid instanceId, string permission, HttpContext context) =>

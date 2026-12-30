@@ -35,10 +35,12 @@ internal sealed class RuntimeStackImportService : IDisposable
 
     public async Task<RuntimeStackOperationResult<RuntimeStackImportPreviewResponse>> PreviewAsync(
         RuntimeStackImportPreviewRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CompanionStackScope? scope = null)
     {
         SweepExpired();
         using var lease = _sessions.State.AcquireLease();
+        scope?.Check(lease.Generation);
         using var linked = lease.CreateLinkedCancellation(cancellationToken);
         var upload = _transfers.AcquireUpload(request.UploadId, RuntimeUploadKind.Stack, lease.Generation, consume: true);
         if (upload is null)
@@ -70,7 +72,7 @@ internal sealed class RuntimeStackImportService : IDisposable
             var contributors = await RuntimeStackContributorCatalog.GetImportersAsync(
                 _rpcClient,
                 errors,
-                linked.Token).ConfigureAwait(false);
+                linked.Token, scope).ConfigureAwait(false);
             CaptureFailureCategory(
                 errors,
                 priorErrorCount,
@@ -113,33 +115,9 @@ internal sealed class RuntimeStackImportService : IDisposable
                         registration.PackageId,
                         registration.ContributorId,
                         fragment)).ToArray());
-                RegisteredStackImportFragments? registered = null;
-                await using var callScope = await _rpcClient.CreateCallScopeAsync(
-                    cancellationToken: linked.Token).ConfigureAwait(false);
                 try
                 {
-                    registered = await RegisterImportFragmentsAsync(
-                        fragments,
-                        registration,
-                        callScope,
-                        linked.Token).ConfigureAwait(false);
-                    var scopedClient = new StackTransport.StackDomainClient(
-                        callScope,
-                        registration.Provider.Endpoint);
-                    var preview = await scopedClient.PreviewImportAsync(
-                        new StackRpcImportPreviewRequest(
-                            registered.Fragments,
-                            RuntimeStackContractMapper.ToContributorValues(
-                                inputValues,
-                                RuntimeStackScopedKey.InputKind,
-                                registration.PackageId,
-                                registration.ContributorId),
-                            RuntimeStackContractMapper.ToContributorValues(
-                                idRemaps,
-                                RuntimeStackScopedKey.RemapKind,
-                                registration.PackageId,
-                                registration.ContributorId)),
-                        linked.Token).ConfigureAwait(false);
+                    var preview = await PreviewContributorAsync(registration, fragments, inputValues, idRemaps, linked.Token);
                     priorErrorCount = errors.Count;
                     if (!RuntimeStackContributorCatalog.ValidatePreviewIds(preview, registration.ContributorId, errors))
                     {
@@ -157,7 +135,7 @@ internal sealed class RuntimeStackImportService : IDisposable
                     inputs.AddRange(preview.RequiredInputs.Select(value => RuntimeStackContractMapper.ToRequiredInput(registration.PackageId, registration.ContributorId, value)));
                     conflicts.AddRange(preview.Conflicts.Select(value => RuntimeStackContractMapper.ToConflict(registration.PackageId, registration.ContributorId, value)));
                     warnings.AddRange(preview.Warnings);
-                    bindings.Add(new StackContributorBinding(registration, fragments, contributorActions));
+                    bindings.Add(new StackContributorBinding(registration, fragments, contributorActions, scope is null ? null : preview));
                 }
                 catch (Exception) when (!linked.IsCancellationRequested)
                 {
@@ -211,6 +189,21 @@ internal sealed class RuntimeStackImportService : IDisposable
                 _transfers.ReleaseUpload(upload);
             }
         }
+    }
+
+    private async Task<StackImportPreview> PreviewContributorAsync(StackContributorRegistration registration,
+        IReadOnlyList<StackFragmentImport> fragments, IReadOnlyDictionary<string, string> inputs,
+        IReadOnlyDictionary<string, string> remaps, CancellationToken token)
+    {
+        await using var scope = await _rpcClient.CreateCallScopeAsync(cancellationToken: token).ConfigureAwait(false);
+        var registered = await RegisterImportFragmentsAsync(fragments, registration, scope, token).ConfigureAwait(false);
+        var client = new StackTransport.StackDomainClient(scope, registration.Provider.Endpoint);
+        var package = registration.PackageId;
+        var contributor = registration.ContributorId;
+        return await client.PreviewImportAsync(new StackRpcImportPreviewRequest(registered.Fragments,
+            RuntimeStackContractMapper.ToContributorValues(inputs, RuntimeStackScopedKey.InputKind, package, contributor),
+            RuntimeStackContractMapper.ToContributorValues(remaps, RuntimeStackScopedKey.RemapKind, package, contributor)), token)
+            .ConfigureAwait(false);
     }
 
     private static RuntimeStackOperationResult<RuntimeStackImportPreviewResponse> FailedPreview(
@@ -295,6 +288,16 @@ internal sealed class RuntimeStackImportService : IDisposable
                 if (current != binding.Registration.Provider)
                 {
                     return ImportFailure("Stack import plan is stale because a contributor changed.", plan.IdRemaps);
+                }
+                // A second device can change package data without replacing a
+                // Worker. Check all previews before dispatching the first write.
+                if (binding.CompanionPreview is { } reviewed)
+                {
+                    var now = await PreviewContributorAsync(binding.Registration, binding.Fragments,
+                        plan.InputValues, plan.IdRemaps, linked.Token);
+                    if (!reviewed.Actions.SequenceEqual(now.Actions) || !reviewed.RequiredInputs.SequenceEqual(now.RequiredInputs)
+                        || !reviewed.Conflicts.SequenceEqual(now.Conflicts) || !reviewed.Warnings.SequenceEqual(now.Warnings))
+                        return ImportFailure("Stack setup changed. Review the actions again.", plan.IdRemaps);
                 }
             }
 

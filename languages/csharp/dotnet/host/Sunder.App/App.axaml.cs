@@ -6,8 +6,10 @@ using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Sunder.App.Composition;
 using Sunder.App.Services;
+using Sunder.App.Themes;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
+using Sunder.Companions;
 using Sunder.Runtime.Client;
 using Sunder.Sdk.Notifications;
 
@@ -23,6 +25,8 @@ public partial class App : Application
     private ServiceProvider? _serviceProvider;
     private AppProcessPolicyLifetime? _processPolicy;
     private ShellSession? _session;
+    private RemoteHostsViewModel? _remoteHosts;
+    private Task? _remoteCleanup;
     private IClassicDesktopStyleApplicationLifetime? _desktopLifetime;
     private Window? _shutdownWindow;
     private Task? _desktopShutdownTask;
@@ -58,6 +62,21 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         RegisterExceptionHandlers();
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+        {
+            _desktopLifetime = lifetime;
+            lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            lifetime.ShutdownRequested += OnDesktopShutdownRequested;
+            if (OperatingSystem.IsMacOS() && this.TryGetFeature<IActivatableLifetime>() is { } activatableLifetime)
+                activatableLifetime.Activated += OnMacOsActivated;
+
+            if (DesktopHostChoice.UseRemote(AppLocalState.RootPath, Program.StartupOptions))
+            {
+                InitializeRemoteDesktop(lifetime);
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+        }
         _serviceProvider = SunderAppComposition.CreateServiceProvider(
             this,
             Program.StartupOptions,
@@ -68,17 +87,6 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            _desktopLifetime = desktop;
-            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            desktop.ShutdownRequested += OnDesktopShutdownRequested;
-            if (
-                OperatingSystem.IsMacOS()
-                && this.TryGetFeature<IActivatableLifetime>() is { } activatableLifetime
-            )
-            {
-                activatableLifetime.Activated += OnMacOsActivated;
-            }
-
             var loadingViewModel = new LoadingWindowViewModel();
             var loadingWindow = new LoadingWindow { DataContext = loadingViewModel };
             _shutdownWindow = loadingWindow;
@@ -118,6 +126,44 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void InitializeRemoteDesktop(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        // No local gateway, development lease, package loader or process-policy
+        // session is created on this startup path. A failed dial stays here.
+        using var state = new ShellStateService();
+        var themes = new ThemeManager(this, state.Load());
+        themes.Initialize();
+        // The normal native menu routes to local package and settings windows.
+        NativeMenu.SetMenu(this, new NativeMenu());
+        var profiles = new NativeCompanionProfiles(AppLocalState.RootPath);
+        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles),
+            () => new DesktopCompanionSurface(), new DesktopCompanionLayout(), new CompanionAccount(profiles, new CompanionHub()))
+        {
+            DefaultLightTheme = themes.ActiveTheme.Id == SunderThemeDefinition.GraphiteLightId,
+            ApplyTheme = light => themes.ApplyTheme(light ? SunderThemeDefinition.GraphiteLightId : SunderThemeDefinition.GraphiteDarkId),
+        };
+        _remoteHosts = hosts;
+        ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
+        if (Program.StartupOptions.ParseErrors.Count != 0)
+            hosts.Notice = "Start with --remote alone. Paste pairing links only in Remote Hosts.";
+        var window = new RemoteHostsWindow(hosts, Program.InitialSelection);
+        _shutdownWindow = desktop.MainWindow = window;
+        window.Closing += OnDesktopMainWindowClosing;
+        Program.SingleInstanceCoordinator?.SetLaunchRequestHandler((request, token) =>
+            AvaloniaUiDispatcher.Instance.InvokeAsync(() =>
+            {
+                if (_desktopShutdownTask is not null) return;
+                ReportRemoteLaunch(request);
+                window.Activate();
+            }, token));
+    }
+
+    private void ReportRemoteLaunch(AppLaunchRequest request)
+    {
+        if (_remoteHosts is { } hosts && request.Kind != AppLaunchRequestKind.None)
+            hosts.Notice = "Package and stack links require local mode. Nothing was opened.";
     }
 
     private async Task<bool> CompleteStartupSafelyAsync(
@@ -423,10 +469,15 @@ public partial class App : Application
             {
                 _tasks.Run(token => active.WindowLauncher.HandleLaunchRequestAsync(request, token), "opening Sunder link");
             }
+            else ReportRemoteLaunch(request);
         }
         else if (e.Kind == ActivationKind.Reopen && _session is { } session)
         {
             session.WindowLauncher.ActivateMainWindow();
+        }
+        else if (e.Kind == ActivationKind.Reopen && _remoteHosts is not null)
+        {
+            _desktopLifetime?.MainWindow?.Activate();
         }
     }
 
@@ -471,6 +522,13 @@ public partial class App : Application
         RequestDesktopShutdown(desktop);
     }
 
+    internal void RestartForHostChoice(bool remote)
+    {
+        if (_desktopLifetime is not { } desktop || _desktopShutdownTask is not null) return;
+        Program.RestartRemoteHosts = remote;
+        RequestDesktopShutdown(desktop);
+    }
+
     internal void RequestDesktopShutdown(
         IClassicDesktopStyleApplicationLifetime desktop,
         int exitCode = 0
@@ -483,6 +541,11 @@ public partial class App : Application
 
         _processPolicy?.BeginShutdown();
         _session?.BeginShutdown();
+        if (_remoteHosts is { } remote)
+        {
+            _remoteHosts = null;
+            _remoteCleanup = remote.DisposeAsync().AsTask();
+        }
         var shutdownTask = _shutdown.ShutdownAsync(ShutdownCoreAsync);
         if (Interlocked.CompareExchange(ref _desktopShutdownTask, shutdownTask, null) is not null)
         {
@@ -536,6 +599,9 @@ public partial class App : Application
     private async Task ShutdownCoreAsync()
     {
         _allowWindowClose = true;
+        if (_remoteCleanup is { } cleanup)
+            await BoundedCleanup.RunAsync("closing the remote Host connection", () => cleanup,
+                AppShutdownBudgets.RuntimeSubscription).ConfigureAwait(false);
         var session = Interlocked.Exchange(ref _session, null);
         if (session is not null)
         {

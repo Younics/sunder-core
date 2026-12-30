@@ -19,8 +19,13 @@ public sealed class PackageInformationLayoutTests
     {
         await HeadlessAppCollection.Session.Dispatch(() =>
         {
-            var targets = new[] { "app", "runtime" }.SelectMany(role => SunderPackageFormat.SupportedRuntimeIdentifiers.Select(rid => (role, rid)));
-            var view = new PackagePlatformsView { DataContext = PackagePlatformsViewModel.Create(targets, "osx-arm64", "2.0.0") };
+            var targets = new[] { "app", "runtime" }.SelectMany(role => SunderPackageFormat.SupportedRuntimeIdentifiers.Select(rid => (role, rid)))
+                .Append(("app", SunderPackageFormat.BrowserRid));
+            var platforms = PackagePlatformsViewModel.Create(targets, "osx-arm64", "2.0.0");
+            Assert.True(platforms.SupportsCurrentPlatform);
+            Assert.DoesNotContain(SunderPackageFormat.BrowserRid, platforms.Summary);
+            Assert.Equal("Browser UI", Assert.Single(platforms.Roles, r => r.Platforms.Contains(SunderPackageFormat.BrowserRid)).Role);
+            var view = new PackagePlatformsView { DataContext = platforms };
             var scroll = new ScrollViewer { Content = view, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
             var window = new Window { Width = 360, Height = 500, Content = scroll };
             window.Show();

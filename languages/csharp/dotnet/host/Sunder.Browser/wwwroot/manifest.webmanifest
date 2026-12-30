@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Sunder",
+  "short_name": "Sunder",
+  "description": "Connect to your Sunder Host.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#19191c",
+  "theme_color": "#19191c",
+  "icons": [
+    { "src": "/icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

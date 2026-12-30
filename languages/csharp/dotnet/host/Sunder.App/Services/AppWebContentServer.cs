@@ -488,7 +488,7 @@ internal sealed partial class AppWebContentServer : IAsyncDisposable
         return content;
     }
 
-    private static async Task<string?> ReadHeaderAsync(NetworkStream stream, CancellationToken cancellationToken)
+    internal static async Task<string?> ReadHeaderAsync(NetworkStream stream, CancellationToken cancellationToken)
     {
         var bytes = new byte[MaxHeaderBytes];
         var length = 0;

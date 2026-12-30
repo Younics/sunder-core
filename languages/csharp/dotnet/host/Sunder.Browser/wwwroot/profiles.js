@@ -1,0 +1,301 @@
+// Only the trusted Browser shell runs at this origin. A non-extractable key
+// protects stored bytes; code executing as this origin could still use the key.
+const database = "sunder.companions.v1";
+const invalid = () => new Error("Device storage unavailable.");
+
+// Only local display preferences. Never copy an invitation, saved profile,
+// credential, endpoint or package content into this store.
+export function readLayout(device) {
+    const text = localStorage.getItem(`sunder.layout.v1.${device}`);
+    return text?.length <= 65536 ? text : null;
+}
+
+export function writeLayout(device, text) {
+    const key = `sunder.layout.v1.${device}`;
+    if (text === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, text);
+}
+
+function connect() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(database, 2);
+        let blocked = false;
+        request.onblocked = () => { blocked = true; reject(invalid()); };
+        request.onerror = () => reject(invalid());
+        request.onupgradeneeded = event => {
+            if (!event.oldVersion) {
+                const hosts = request.result.createObjectStore("hosts", { keyPath: "id" });
+                hosts.createIndex("device", "device", { unique: true });
+                request.result.createObjectStore("keys");
+            }
+            request.result.createObjectStore("assets");
+            request.result.createObjectStore("sizes");
+        };
+        request.onsuccess = () => {
+            const db = request.result;
+            db.onversionchange = () => db.close();
+            if (blocked) db.close();
+            else resolve(db);
+        };
+    });
+}
+
+// Hundreds of files can arrive during a single connection. Share only the
+// database handle; every operation still looks up its exact enrollment.
+let assetConnection;
+function connectAssets() {
+    if (assetConnection) return assetConnection;
+    const pending = connect();
+    assetConnection = pending;
+    const release = () => {
+        if (assetConnection === pending) assetConnection = undefined;
+    };
+    pending.then(db => {
+        db.onclose = release;
+        db.onversionchange = () => { release(); db.close(); };
+    }, release);
+    return pending;
+}
+
+window.addEventListener("pagehide", () => {
+    const pending = assetConnection;
+    assetConnection = undefined;
+    pending?.then(db => db.close(), () => {});
+});
+
+// Keep related requests inside the same transaction, including count/add and
+// compare/delete. Resolve only on commit, never on an individual request.
+async function transaction(mode, stores, run, { cache = false } = {}) {
+    const db = await (cache ? connectAssets() : connect());
+    try {
+        return await new Promise((resolve, reject) => {
+            // Only replaceable presentation files can be lost on power loss.
+            // Profile, key, route and forget operations keep strict commits.
+            const tx = db.transaction(stores, mode, { durability: cache ? "relaxed" : "strict" });
+            let value;
+            tx.oncomplete = () => resolve(value);
+            tx.onabort = () => reject(invalid());
+            const on = (request, accept) => {
+                request.onsuccess = () => {
+                    try { value = accept(request.result); }
+                    catch { tx.abort(); }
+                };
+            };
+            try { run(tx.objectStore("hosts"), stores.includes("keys") && tx.objectStore("keys"), on, tx); }
+            catch { tx.abort(); }
+        });
+    } finally { if (!cache) db.close(); }
+}
+
+function identity(metadata) {
+    if (typeof metadata !== "string" || metadata.length > 1024) throw invalid();
+    const { profile, deviceFingerprint } = JSON.parse(metadata);
+    return { id: profile.host.id, device: deviceFingerprint, metadata };
+}
+
+function check(row, expected) {
+    if (!row || row.id !== expected.id || row.metadata !== expected.metadata || row.device !== expected.device)
+        throw invalid();
+}
+
+// Keep the route hint beside its exact enrollment, outside the sealed
+// metadata. A list refresh replaces the hints, including after a tab change.
+let localProfiles = new Set();
+export async function list(limit) {
+    const rows = await transaction("readonly", ["hosts"], (hosts, _, on) => {
+        on(hosts.getAll(undefined, limit + 1), rows => {
+            if (rows.length > limit) throw invalid();
+            for (const row of rows) check(row, identity(row.metadata));
+            return rows;
+        });
+    });
+    localProfiles = new Set(rows.filter(row => row.local === true).map(row => row.metadata));
+    return "[" + rows.map(row => row.metadata).join(",") + "]";
+}
+
+export function isLocal(metadata) {
+    return localProfiles.has(metadata);
+}
+
+export async function setLocal(metadata, local) {
+    const expected = identity(metadata);
+    await transaction("readwrite", ["hosts"], (hosts, _, on) => {
+        on(hosts.get(expected.id), row => {
+            check(row, expected);
+            hosts.put({ ...row, local: local === true });
+        });
+    });
+    if (local) localProfiles.add(metadata);
+    else localProfiles.delete(metadata);
+}
+
+function parameters(metadata, iv) {
+    const additionalData = new TextEncoder().encode("sunder/browser/device/v1\0" + metadata);
+    return { name: "AES-GCM", iv, additionalData, tagLength: 128 };
+}
+
+async function protect(metadata, seed) {
+    if (!(seed instanceof Uint8Array) || seed.length !== 32) throw invalid();
+    const row = identity(metadata);
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt(parameters(metadata, iv), key, seed);
+    return { row, envelope: { key, iv, sealed } };
+}
+
+export async function stage(metadata, seed, limit, local = false) {
+    try {
+        const { row, envelope } = await protect(metadata, seed);
+        await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
+            on(hosts.count(), count => {
+                if (count >= limit) throw invalid();
+                hosts.add({ ...row, local: local === true });
+                keys.add(envelope, row.id);
+            });
+        });
+    } finally { seed.fill(0); }
+}
+
+// Compare the exact list seen before sign-in. A forget or pairing in a
+// different tab wins over a late directory response.
+export async function stageSynced(expected, additions, seeds, limit) {
+    try {
+        const metadata = JSON.parse(additions);
+        if (!Array.isArray(metadata) || metadata.length > limit || !(seeds instanceof Uint8Array) ||
+            seeds.length !== 32 * metadata.length) throw invalid();
+        const items = await Promise.all(metadata.map((text, i) => protect(text, seeds.subarray(32 * i, 32 * (i + 1)))));
+        await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
+            on(hosts.getAll(undefined, limit + 1), rows => {
+                if (rows.length + items.length > limit ||
+                    "[" + rows.map(r => r.metadata).join(",") + "]" !== expected) throw invalid();
+                for (const row of rows) check(row, identity(row.metadata));
+                for (const { row, envelope } of items) {
+                    hosts.add(row);
+                    keys.add(envelope, row.id);
+                }
+            });
+        });
+    } finally { seeds.fill(0); }
+}
+
+// No credentials from the Hub tab accompany this single-use exchange.
+export async function connectHub(request) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+        const url = "https://hub.sunderapp.io/api/v1/remote/connect";
+        if (!(request instanceof Uint8Array) || request.length > 8192) throw invalid();
+        const response = await fetch(url, {
+            method: "POST", body: request, headers: { "Content-Type": "application/json" },
+            cache: "no-store", credentials: "omit", mode: "cors", redirect: "error",
+            referrerPolicy: "no-referrer", signal: controller.signal
+        });
+        if (response.url !== url || response.status !== 200 || !response.body ||
+            response.headers.get("Content-Type")?.split(";")[0] !== "application/json") throw invalid();
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(32768);
+        let size = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) return { bytes: bytes.slice(0, size) };
+            if (size + value.length > bytes.length) throw invalid();
+            bytes.set(value, size);
+            size += value.length;
+        }
+    } finally {
+        clearTimeout(timeout);
+        controller.abort();
+        request.fill(0);
+    }
+}
+
+export async function open(metadata) {
+    const row = identity(metadata);
+    const { key, iv, sealed } = await transaction("readonly", ["hosts", "keys"], (hosts, keys, on) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            on(keys.get(row.id), envelope => envelope);
+        });
+    });
+    if (!(key instanceof CryptoKey) || key.extractable || key.type !== "secret" ||
+        key.algorithm.name !== "AES-GCM" || key.algorithm.length !== 256 ||
+        !(iv instanceof Uint8Array) || iv.length !== 12 ||
+        !(sealed instanceof ArrayBuffer) || sealed.byteLength !== 48) throw invalid();
+    return { seed: new Uint8Array(await crypto.subtle.decrypt(parameters(metadata, iv), key, sealed)) };
+}
+
+export function clear(result) { result.seed.fill(0); }
+
+export async function hashAsset(bytes) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Only immutable UI files belong here. Look up the exact enrollment in the
+// same transaction so a late download cannot recreate a forgotten library.
+const library = id => IDBKeyRange.bound([id], [id, []]);
+export async function readAsset(metadata, digest, size) {
+    const row = identity(metadata);
+    const file = await transaction("readonly", ["hosts", "assets"], (hosts, _, on, tx) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            on(tx.objectStore("assets").get([row.id, digest]), value => value);
+        });
+    }, { cache: true });
+    if (!(file instanceof Blob) || file.size !== size) return {};
+    return { bytes: new Uint8Array(await file.arrayBuffer()) };
+}
+
+export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {
+    const row = identity(metadata);
+    const file = new Blob([bytes]);
+    return transaction("readwrite", ["hosts", "assets", "sizes"], (hosts, _, on, tx) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            const assets = tx.objectStore("assets"), sizes = tx.objectStore("sizes");
+            on(sizes.getAll(library(row.id), maxFiles + 1), entries => {
+                if (entries.length > maxFiles || file.size > maxBytes) throw invalid();
+                entries = entries.filter(e => e.digest !== digest);
+                let total = file.size;
+                for (const entry of entries) {
+                    if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > maxBytes) throw invalid();
+                    total += entry.size;
+                }
+                if (entries.length >= maxFiles || total > maxBytes) entries.sort((a, b) => a.time - b.time);
+                while (entries.length >= maxFiles || total > maxBytes) {
+                    const oldest = entries.shift();
+                    total -= oldest.size;
+                    assets.delete([row.id, oldest.digest]);
+                    sizes.delete([row.id, oldest.digest]);
+                }
+                assets.put(file, [row.id, digest]);
+                sizes.put({ digest, size: file.size, time: Date.now() }, [row.id, digest]);
+            });
+        });
+    }, { cache: true });
+}
+
+export async function forget(metadata) {
+    const row = identity(metadata);
+    await transaction("readwrite", ["hosts", "keys", "assets", "sizes"], (hosts, keys, on, tx) => {
+        on(hosts.get(row.id), current => {
+            check(current, row);
+            hosts.delete(row.id);
+            keys.delete(row.id);
+            tx.objectStore("assets").delete(library(row.id));
+            tx.objectStore("sizes").delete(library(row.id));
+        });
+    });
+    localProfiles.delete(metadata);
+    const channel = new BroadcastChannel(database);
+    channel.postMessage(JSON.parse(metadata).profile.deviceId);
+    channel.close();
+}
+
+export function watch(callback) {
+    const channel = new BroadcastChannel(database);
+    channel.onmessage = event => {
+        if (typeof event.data === "string" && event.data.length === 36) callback(event.data);
+    };
+    return () => channel.close();
+}

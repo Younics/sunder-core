@@ -1,0 +1,75 @@
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Packaging;
+
+[assembly: SunderPackage(Id = "example.presentation", Name = "Presentation")]
+
+namespace Example;
+
+[SunderPackageView("example.presentation.home", "Home", ViewModel = typeof(MainViewModel))]
+public sealed partial class MainView : UserControl
+{
+    public MainView() => InitializeComponent();
+}
+
+public sealed class MainViewModel
+{
+    public string Greeting { get; }
+
+    public MainViewModel()
+    {
+        using var reader = new StreamReader(AssetLoader.Open(new Uri("avares://Example.App/greeting.txt")));
+        Greeting = reader.ReadToEnd().Trim();
+        if (Greeting != "Shared Avalonia view") throw new InvalidDataException();
+    }
+}
+
+[SunderPackageView("example.presentation.other", "Other")]
+public sealed class Secondary : UserControl, IPackageViewNavigationPreparationTarget
+{
+    private int _presented;
+    private string? _prepared;
+    public Secondary() => Content = new TextBlock { Text = "Second panel" };
+
+    public ValueTask<bool> PrepareNavigationAsync(PackageViewNavigationContext context, CancellationToken token)
+    {
+        _prepared = context.Parameters.GetValueOrDefault("sessionId");
+        return ValueTask.FromResult(_prepared is null or "discard" || _prepared == $"session:{_presented + 1}");
+    }
+
+    public ValueTask OnNavigationPresentedAsync(PackageViewNavigationContext context, CancellationToken token)
+    {
+        if (context.Parameters.GetValueOrDefault("sessionId") != _prepared || _prepared == "discard")
+            throw new InvalidDataException();
+        _presented++;
+        return ValueTask.CompletedTask;
+    }
+}
+
+[SunderPackageView("example.presentation.picker", "Picker")]
+public sealed class Picker : UserControl, IPackageViewNavigationTarget
+{
+    public async ValueTask OnNavigatedToAsync(PackageViewNavigationContext context, CancellationToken cancellationToken)
+    {
+        var storage = TopLevel.GetTopLevel(this)!.StorageProvider;
+        if ((await storage.OpenFilePickerAsync(new())).Count != 0) throw new InvalidDataException();
+        using var file = (await storage.OpenFilePickerAsync(new())).Single();
+        await using var stream = await file.OpenReadAsync();
+        using var reader = new StreamReader(stream);
+        if (file.Name != "selection.txt" || await reader.ReadToEndAsync(cancellationToken) != "From the browser")
+            throw new InvalidDataException();
+    }
+}
+
+[SunderPackageSettingsView]
+public sealed class Settings : UserControl
+{
+    public Settings() => Content = new TextBlock { Text = "Settings panel" };
+}
+
+[SunderPackageCodeRole(SunderPackageCodeRole.Worker)]
+public sealed class Backend
+{
+    public string Read() => "Backend isolation marker";
+}

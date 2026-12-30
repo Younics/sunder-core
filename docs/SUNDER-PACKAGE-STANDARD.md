@@ -1,6 +1,6 @@
 # Sunder Package Standard
 
-This document is the normative archive format V1 and package manifest V1 contract implemented by `Sunder.Package.Build`, `Sunder.Package.Format`, the Sunder Hosts, and the Registry.
+This document describes archive format V1 and package manifest V1. It also specifies the draft manifest V2 extension for Browser presentations. [Single-project Avalonia authoring](package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental) supports experimental V2 builds. Publication and companion activation require compatible services.
 
 Source authoring and reviewed imports generate the manifest and contract evidence.
 Format validation establishes structural integrity; Registry/Host admission separately
@@ -156,7 +156,7 @@ Package-wide fields are `archiveFormatVersion`, `manifestVersion`, `id`, `name`,
 
 The four root import-group arrays may be absent or empty when unused; explicit JSON `null` is rejected. Bundle provenance and dependency presence are mandatory, not reader-defaulted. Conditional provenance members must be absent when forbidden, not present as `null`.
 
-Each target is keyed by exact `(role, rid)` and contains its own activation and compatibility metadata:
+Each native target is keyed by exact `(role, rid)` and contains its own activation and compatibility metadata:
 
 - `role`: `app` or `runtime`;
 - `rid`: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, or `osx-arm64`;
@@ -166,7 +166,7 @@ Each target is keyed by exact `(role, rid)` and contains its own activation and 
 - `sdkVersion`: exact project-resolved SDK SemVer, admitted by supported SDK major;
 - `avaloniaVersion`: required resolved Avalonia SemVer for managed App targets;
 - `requiredHostCapabilities`: distinct capabilities validated before target loading;
-- `views`: optional declarations for web App targets.
+- `views`: required declarations for web App targets.
 
 An exact target key may appear only once. Payload layers without a matching declared role or target are invalid.
 
@@ -180,6 +180,84 @@ Managed App targets require `app-bridge.v1`; web App targets require `web-bridge
 Each target must fit one complete Host implementation profile, including its SDK
 major and capabilities. Managed App admission also checks an implemented target
 framework and same-major Avalonia at least as new as the package requirement.
+
+### Browser presentation (draft)
+
+Packages with a Browser presentation use `manifestVersion: 2`. All other packages
+keep `manifestVersion: 1`. The archive, index and projection encodings stay at V1.
+A V2 package contains at least one native App target and exactly one additional
+`app/browser-wasm` target, for a maximum of thirteen targets. The Browser target
+has `kind: "browser"`, a nonempty `index.html` at its root, an SDK version and
+one to 32 declarative views. View IDs, routes, placement, icons and consistency
+across declarations follow the web view rules. The existing `web` kind remains
+a native App target.
+
+The Browser target requires `browser-bridge.v1`. Other permitted capabilities
+are `core.v1`, `views.v1`, `settings.v1`, `rpc.v1`, `rpc.consumer-requirements.v1`,
+`rpc.call-ownership.v1` and `rpc.extended-deadline.v1`. It declares no
+`executionRuntime`, `targetFramework` or `avaloniaVersion`. Omit all three
+fields from the Browser target, including when their value would be `null`. A declaration
+grants no permissions. The native Host's compatibility profiles can read
+both manifest versions and continue to select exact native RIDs only.
+Only the Browser target may include `browserAccess`. Omission selects no RPC
+methods, settings or Stack contributors. When present, the object requires
+`rpcMethods` and `settings`. `stackProviders` is optional. Sort each array
+in ordinal order without duplicates, wildcards or nulls. For example:
+
+```json
+"browserAccess": {
+  "rpcMethods": ["example.notes.search:notes:list", "example.notes.search:notes:watch"],
+  "settings": ["display.mode"],
+  "stackProviders": ["notes.stack"]
+}
+```
+
+`rpcMethods` selects up to 512 exact `contractId:serviceId:methodId` entries.
+Nonempty selections require `rpc.v1`, a corresponding App contract use with
+`invoke` for unary or `subscribe` for streams, and membership in any consumer
+requirements. Validation uses the bundled descriptor. The Host checks the
+selection again for every call, including calls to owner-only providers.
+
+`settings` selects up to 256 exact storage keys. Nonempty selections require
+`settings.v1` and the hidden `<package-id>.settings` view. The
+[settings channel](COMPANION-RELAY.md#package-services) also requires a
+matching non-secret field in the active Worker's schema.
+
+`stackProviders` selects up to 128 exact provider IDs declared by this
+package's Runtime role for `sunder.stack.contributor`. Omission or an empty
+array keeps all contributors local. The Host checks both the installed
+package ID and provider ID before asking for contributor metadata, exporting
+items or previewing setup. The [Stack management permission](COMPANION-RELAY.md#manage-stacks)
+controls which paired devices can use these providers through the shell.
+The selection grants no direct RPC access to a package view.
+
+The Browser projection gets its entire payload from `payload/app/browser-wasm/`.
+Keep the entry point, view icons and all dependencies there. Shared layers are
+excluded, including files with identical names or contents. Asset paths use
+ASCII letters, digits, `.`, `-`, `_`, `~` and `/` separators, subject to the
+ordinary archive and logical path rules. The uncompressed limits are 512 files,
+32 MiB per file and 64 MiB total. These rules apply to the full archive and
+the independently validated projection. Keep projection metadata on the Host
+when delivering assets to a companion.
+
+### Browser presentation sources on the Host (draft)
+
+The Host installs only the selected native targets. For a local V2 archive it
+also keeps a compressed Browser projection outside the installed payload.
+The catalog records its SHA-256 when the native transaction commits. A startup
+cache reset preserves this source. A full package reset removes it. If the
+retained archive is missing or corrupt, reinstall the original local package.
+
+For a Registry installation, the Host requests the installed version from the
+recorded origin. It checks the release content identity, manifest, complete
+target inventory and original native projection fingerprint before downloading
+`app/browser-wasm`. Changes to a tag cannot change this selection. A missing
+fingerprint requires a new verified installation. Both sources require strict
+projection inspection and per-file validation. Only logical Browser payload
+paths are available to the presentation reader.
+
+These checks establish the source of presentation files. Device authorization,
+view activation and package service access require separate checks.
 
 ## Layered Payload
 
@@ -202,6 +280,7 @@ payload/
     linux-arm64/
     osx-x64/
     osx-arm64/
+    browser-wasm/  (manifest V2 only)
   runtime/
     shared/
     win-x64/
@@ -214,7 +293,7 @@ payload/
 
 Only directories containing files need to exist. Every path beneath a payload layer maps to a logical path by removing the layer prefix.
 
-For exact target `(role, rid)`, the Host constructs one immutable logical projection from:
+For each exact native target `(role, rid)`, the Host constructs one immutable logical projection from:
 
 1. `payload/shared/<logical-path>`
 2. `payload/<role>/shared/<logical-path>`
@@ -222,7 +301,7 @@ For exact target `(role, rid)`, the Host constructs one immutable logical projec
 
 These layers form a union, not an override chain. Duplicate, case-colliding, or directory/file-colliding logical paths fail validation. A target sees no files belonging only to another role or RID.
 
-Build aggregation factors byte-identical files upward into the broadest valid layer. It rejects duplicate target keys and requires matching package-wide manifest metadata, subject only to the owned-only App export projection described under Build Outputs.
+Build aggregation factors byte-identical native files upward into the broadest valid layer. It rejects duplicate target keys and requires matching package-wide manifest metadata, subject only to the owned-only App export projection described under Build Outputs.
 
 ## Content Index
 
