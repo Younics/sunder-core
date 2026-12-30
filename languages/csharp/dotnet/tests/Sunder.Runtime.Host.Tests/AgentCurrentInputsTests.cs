@@ -24,6 +24,7 @@ public sealed class AgentCurrentInputsTests
     [InlineData("profile")]
     [InlineData("installed-acceptance")]
     [InlineData("catalog-bytes")]
+    [InlineData("candidate-bytes")]
     [InlineData("archive-bytes")]
     [InlineData("missing-archive")]
     [InlineData("missing-handoff-input")]
@@ -41,21 +42,24 @@ public sealed class AgentCurrentInputsTests
         }
         var catalog = temporary.GetPath("catalog.json");
         File.WriteAllText(catalog, "synthetic catalog input bytes");
+        var imports = new AgentFamilyImports(temporary.GetPath("selected.sunderpkg"), catalog);
+        File.WriteAllText(imports.Candidate, "synthetic selected owner input bytes");
         var package = new ActivePackageDescriptor("agent", "Agent", "2.0.0", PackageHostRoles.App, null, true, PackageReadinessState.Ready, []);
         var snapshot = new PackageUiSnapshotDescriptor("agent", PackageSourceKind.Dev, 1,
             new("app", "win-x64", "dotnet", "Agent.dll", "net11.0", null, []), "snapshot-hash", "old-alias", "old-uri");
-        var handoff = new AgentFamilyArtifactHandoff(2, AgentFamilyArtifactHandoff.DevelopmentProfile, false, package, snapshot,
-            "inventory-hash", "contracts-hash", AgentFamilyArtifactHandoff.Hash(catalog),
+        var handoff = new AgentFamilyArtifactHandoff(AgentFamilyArtifactHandoff.CurrentSchema, AgentFamilyArtifactHandoff.DevelopmentProfile,
+            false, package, snapshot, "inventory-hash", "contracts-hash", AgentFamilyArtifactHandoff.Hash(catalog), AgentFamilyArtifactHandoff.Hash(imports.Candidate),
             archives.Select(pair => AgentFamilyArchiveInput.Read(pair.Key, pair.Value)).ToArray());
         // Exercise the wire representation, including separately allocated target collections.
         handoff = JsonSerializer.Deserialize<AgentFamilyArtifactHandoff>(JsonSerializer.SerializeToUtf8Bytes(handoff, AgentFamilyArtifactHandoff.Json), AgentFamilyArtifactHandoff.Json)!;
-        handoff.VerifyInputs(archives, catalog, "inventory-hash", "contracts-hash");
+        handoff.VerifyInputs(archives, imports, "inventory-hash", "contracts-hash");
         switch (mutation)
         {
-            case "schema": handoff = handoff with { SchemaVersion = 1 }; break;
+            case "schema": handoff = handoff with { SchemaVersion = 2 }; break;
             case "profile": handoff = handoff with { Profile = "published-installed" }; break;
             case "installed-acceptance": handoff = handoff with { InstalledAcceptance = true }; break;
             case "catalog-bytes": File.AppendAllText(catalog, "changed"); break;
+            case "candidate-bytes": File.AppendAllText(imports.Candidate, "changed"); break;
             case "archive-bytes": File.AppendAllText(archives["maker"], "changed"); break;
             case "missing-archive": archives.Remove("maker"); break;
             case "missing-handoff-input": handoff = handoff with { Archives = handoff.Archives.Take(1).ToArray() }; break;
@@ -63,7 +67,7 @@ public sealed class AgentCurrentInputsTests
             case "contracts": handoff = handoff with { ContractsSha256 = "changed" }; break;
             default: throw new ArgumentOutOfRangeException(nameof(mutation));
         }
-        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => handoff.VerifyInputs(archives, catalog, "inventory-hash", "contracts-hash"));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => handoff.VerifyInputs(archives, imports, "inventory-hash", "contracts-hash"));
     }
 
     [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_CURRENT_INPUTS", "SUNDER_AGENT_CURRENT_BASELINE_ROOT", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR")]
@@ -89,6 +93,8 @@ public sealed class AgentCurrentInputsTests
             ZipFile.ExtractToDirectory(archive, root);
             var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
             Assert.True(validation.Success, string.Join(" | ", validation.Errors));
+            if (validation.Manifest!.Id == "younics.ai.agent.tools.shell")
+                RejectChangedContractSelections(baseline, File.ReadAllBytes(Path.Combine(root, SunderPackageFormat.ManifestPath)));
             var worker = CanonicalPackageTestBuilder.CreateTargetSource(root, PackageSourceKind.Dev, SunderPackageFormat.RuntimeHostRole);
             Assert.Empty(SunderSdkCompatibilityProfile.Validate(worker.Source.PackageId, worker.TargetKey, worker.Target));
             if (worker.Source.PackageId == "younics.ai.agent.execution.docker")
@@ -121,12 +127,39 @@ public sealed class AgentCurrentInputsTests
         finally { await owner.State.ClearActiveSessionAsync(); }
     }
 
+    private static void RejectChangedContractSelections(AgentCurrentBaseline baseline, byte[] manifest)
+    {
+        // Mutate only the decoded observation, leaving the reviewed inputs and
+        // archive untouched. These checks must fail independently of ZIP validation.
+        void Reject(Action<JsonNode> edit)
+        {
+            var observed = JsonNode.Parse(manifest)!;
+            edit(observed);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => baseline.VerifyContractSelection(observed.Deserialize<SunderPackageManifest>()!));
+        }
+        static JsonNode RuntimeUse(JsonNode node) => node["usesContracts"]!.AsArray()
+            .First(use => use!["role"]!.GetValue<string>() == "runtime")!;
+        Reject(m => m["packageApiImports"]![0]!["bundleRefs"]![0]!["contractVersion"] = "0.0.0");
+        Reject(m => m["packageApiImports"]![0]!["useRefs"]!.AsArray().RemoveAt(0));
+        Reject(m => RuntimeUse(m)["actions"] = new JsonArray("discover"));
+        Reject(m => RuntimeUse(m)["required"] = true);
+        Reject(m => m["usesContracts"]!.AsArray().Add(RuntimeUse(m).DeepClone()));
+        Reject(m => m["contractBundles"]!.AsArray().Add(m["contractBundles"]![0]!.DeepClone()));
+    }
+
     [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_CURRENT_INPUTS", "SUNDER_AGENT_CURRENT_BASELINE_ROOT")]
     public void ObservedInventoryCannotRedefineCurrentPackageOrProviderMembership()
     {
         var inputs = AgentCurrentInputs.Load(Root());
         var observed = JsonNode.Parse(File.ReadAllBytes(Path.Combine(Root(), "packages.json")))!;
         inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(observed));
+        var changed = observed.DeepClone();
+        var capabilities = changed["capabilities"]!["younics.ai.agent.tools.shell"]!.AsArray();
+        var selection = capabilities.SingleOrDefault(value => value!.GetValue<string>() == SunderSdkCapabilities.PackageApiSelectionV1);
+        if (selection is null) capabilities.Add(SunderSdkCapabilities.PackageApiSelectionV1);
+        else capabilities.Remove(selection);
+        Assert.Contains("selection capability", Assert.Throws<InvalidDataException>(() =>
+            inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(changed))).Message);
         observed["releaseVersion"] = "0.0.0-invalid";
         Assert.Throws<InvalidDataException>(() => inputs.ValidatePackageInventory(JsonSerializer.SerializeToElement(observed)));
         observed["releaseVersion"] = inputs.PackageVersionFor(AgentCurrentInputs.AgentId);

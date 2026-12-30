@@ -9,7 +9,7 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed partial class AgentPackageReleaseSmokeTests
 {
-    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_PACKAGE_RELEASE", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR", "SUNDER_AGENT_PLATFORM_CATALOG", "SUNDER_AGENT_UI_SNAPSHOT_DIR")]
+    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_PACKAGE_RELEASE", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR", "SUNDER_AGENT_PLATFORM_CATALOG", "SUNDER_AGENT_IMPORT_CANDIDATE", "SUNDER_AGENT_UI_SNAPSHOT_DIR")]
     [Trait("Category", "ExternalArtifact")]
     [Trait("Capability", "Process")]
     public async Task DevelopmentArchives_ActivateUnloadReloadAndReplaceAsOneFamily()
@@ -19,9 +19,11 @@ public sealed partial class AgentPackageReleaseSmokeTests
         var archives = Directory.GetFiles(Environment.GetEnvironmentVariable("SUNDER_AGENT_PACKAGE_ARCHIVE_DIR")!, "*.sunderpkg")
             .ToDictionary(path => baseline.VerifyArchive(path), Path.GetFullPath, StringComparer.Ordinal);
         Assert.Equal(baseline.Packages.Select(package => package.PackageId).Order(StringComparer.Ordinal), archives.Keys.Order(StringComparer.Ordinal));
-        var catalog = Environment.GetEnvironmentVariable("SUNDER_AGENT_PLATFORM_CATALOG")!;
+        var imports = AgentFamilyImports.Load();
+        var catalogHash = AgentFamilyArtifactHandoff.Hash(imports.Catalog);
+        var candidateHash = AgentFamilyArtifactHandoff.Hash(imports.Candidate);
         var inputs = archives.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => AgentFamilyArchiveInput.Read(pair.Key, pair.Value)).ToArray();
-        await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, catalog, archives.Keys.Order(StringComparer.Ordinal).ToArray(), deadline.Token);
+        await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, imports, archives.Keys.Order(StringComparer.Ordinal).ToArray(), deadline.Token);
         await host.LoadAsync(deadline.Token);
         VerifyFamily();
         var initial = host.CaptureWorkers();
@@ -36,7 +38,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
         Assert.True(stage.Success, string.Join(" | ", stage.Errors));
         var staged = Assert.IsType<ActivePackageSession>(host.Sessions.GetStagedSession(stage.StageId!));
         var replacements = staged.LoadedPackageMap.ToDictionary(pair => pair.Key, pair => Assert.IsType<ProcessRuntimeWorker>(pair.Value.Worker), StringComparer.Ordinal);
-        Assert.Equal(15, replacements.Count);
+        Assert.Equal(archives.Keys.Order(StringComparer.Ordinal), replacements.Keys.Order(StringComparer.Ordinal));
         Assert.All(replacements, pair =>
         {
             Assert.NotSame(host.Owner.State.ActiveSession.LoadedPackageMap[pair.Key].Worker, pair.Value);
@@ -47,7 +49,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
         // Staging prepares the replacement objects; commit starts/activates them.
         // Retain native identities only after that boundary, never assume a staged PID.
         Assert.All(replacements, pair => Assert.Same(pair.Value, host.Owner.State.ActiveSession.LoadedPackageMap[pair.Key].Worker));
-        Assert.Equal(15, host.CaptureWorkers().Length);
+        Assert.Equal(archives.Count, host.CaptureWorkers().Length);
         await DevelopmentPackageFamilyHost.AssertStoppedAsync(reloaded);
         VerifyFamily();
 
@@ -61,18 +63,19 @@ public sealed partial class AgentPackageReleaseSmokeTests
         await using (var destination = new FileStream(snapshotPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             await lease.Stream.CopyToAsync(destination, deadline.Token);
         Assert.Equal(snapshot.ContentHash, AgentFamilyArtifactHandoff.Hash(snapshotPath));
-        var handoff = new AgentFamilyArtifactHandoff(2, AgentFamilyArtifactHandoff.DevelopmentProfile, false, package, snapshot,
-            baseline.InventorySha256, baseline.ContractsSha256, AgentFamilyArtifactHandoff.Hash(catalog), inputs);
-        handoff.VerifyInputs(archives, catalog, baseline.InventorySha256, baseline.ContractsSha256);
+        var handoff = new AgentFamilyArtifactHandoff(AgentFamilyArtifactHandoff.CurrentSchema, AgentFamilyArtifactHandoff.DevelopmentProfile,
+            false, package, snapshot, baseline.InventorySha256, baseline.ContractsSha256, catalogHash, candidateHash, inputs);
+        handoff.VerifyInputs(archives, imports, baseline.InventorySha256, baseline.ContractsSha256);
         await using var metadata = new FileStream(Path.Combine(output, "metadata.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await JsonSerializer.SerializeAsync(metadata, handoff, AgentFamilyArtifactHandoff.Json, deadline.Token);
 
         void VerifyFamily()
         {
-            Assert.Equal(15, host.Owner.State.ActiveSession.LoadedPackageMap.Count);
+            Assert.Equal(archives.Keys.Order(StringComparer.Ordinal), host.Owner.State.ActiveSession.LoadedPackageMap.Keys.Order(StringComparer.Ordinal));
             Assert.Equal(baseline.AppPackageIds, host.Ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()).Select(source => source.PackageId).Order(StringComparer.Ordinal));
             baseline.VerifyProviders(host.Services.GetRequiredService<RuntimeRpcCatalog>().GetSnapshot().Providers);
-            VerifyReleasedSqliteBytes(archives.Values.ToArray(), baseline.PackageVersion, host.Folders[SemanticMemoryPackageId]);
+            VerifyReleasedSqliteBytes(archives.Values.ToArray(), baseline.PackageVersionFor(SemanticMemoryPackageId),
+                host.Folders[SemanticMemoryPackageId]);
         }
     }
 }

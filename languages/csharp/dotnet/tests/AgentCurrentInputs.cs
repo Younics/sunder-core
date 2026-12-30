@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Sunder.Sdk.Compatibility;
 using Sunder.Sdk.Packaging;
 using Sunder.Sdk.Rpc;
 
@@ -24,7 +25,8 @@ internal sealed class AgentCurrentInputs
         _root = root;
         InventorySha256 = Convert.ToHexStringLower(SHA256.HashData(inventoryBytes));
         ContractsSha256 = Convert.ToHexStringLower(SHA256.HashData(recordBytes));
-        Expected = JsonSerializer.Deserialize<Inventory>(inventoryBytes, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        using var inventory = JsonDocument.Parse(inventoryBytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        Expected = inventory.RootElement.Deserialize<Inventory>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Current Agent inventory is empty.");
         Require(Expected.SchemaVersion == 1 && Expected.PackageVersion == "2.0.0" && Expected.PublicVersion == "1.0.0",
             "Unsupported current Agent inventory/version.");
@@ -44,6 +46,10 @@ internal sealed class AgentCurrentInputs
                 && Expected.Contracts.Select(c => c.ContractId).Distinct(StringComparer.Ordinal).Count() == Expected.Contracts.Length,
             "Current Agent inventory requires 20 public / 15 private contracts.");
         Require(Expected.Platform == new Platform(StackId, "platform", "sunder.core", "2.0.0"), "Current platform authority differs.");
+        var scoped = Packages.Any(p => p.SelectedContracts is not null);
+        foreach (var row in inventory.RootElement.GetProperty("packages").EnumerateArray())
+            Require(row.TryGetProperty("selectedContracts", out _) == scoped && row.TryGetProperty("packageApi", out _) != scoped,
+                "Expected one consistent package API inventory.");
         foreach (var package in Packages)
         {
             SafeRelative(package.ProjectPath);
@@ -53,9 +59,24 @@ internal sealed class AgentCurrentInputs
             Require(package.RequiredRuntime.Distinct(StringComparer.Ordinal).Count() == package.RequiredRuntime.Length,
                 "Duplicate required Runtime expectation.");
             foreach (var id in package.RequiredRuntime)
-                Require(Contract(id).Exposure == "public", "Required Runtime contract must be public.");
+                Require(Contract(id).Exposure == "public" && (package.PackageId != AgentId || Contract(id).Runtime),
+                    "Required Runtime contract must be a public Runtime use.");
             foreach (var id in package.Providers.Values)
                 Require(id == StackId || Expected.Contracts.Any(c => c.ContractId == id), "Unknown current provider contract.");
+            Require(scoped ? package.SelectedContracts is not null && package.PackageApi is null : package.PackageApi.HasValue,
+                "Expected one consistent package API inventory.");
+            if (package.SelectedContracts is not { } roots) continue;
+            Require(roots.Keys.SequenceEqual(roots.Keys.Order(StringComparer.Ordinal))
+                    && (package.PackageId == AgentId ? roots.Count == 0 : package.RequiredRuntime.All(roots.ContainsKey)),
+                "Invalid current Runtime contract selection.");
+            foreach (var (id, actions) in roots)
+            {
+                var contract = Expected.Contracts.SingleOrDefault(c => c.ContractId == id);
+                string[] allowed = contract?.Streams.Length > 0 ? ["discover", "invoke", "subscribe"] : ["discover", "invoke"];
+                Require(contract?.Exposure == "public" && actions is { Length: > 0 }
+                        && actions.SequenceEqual(allowed.Where(action => actions.Contains(action, StringComparer.Ordinal))),
+                    $"Invalid reviewed actions for {package.Key}: {id}.");
+            }
         }
         foreach (var contract in Expected.Contracts)
         {
@@ -116,9 +137,11 @@ internal sealed class AgentCurrentInputs
         Require(projected.AbiSha256 == reviewed.AbiSha256, "Private version projection changed the reviewed ABI.");
         return projected;
     }
+    internal XDocument ProjectFor(string id) => XDocument.Load(RequiredPath(_root, Package(id).ProjectPath));
+
     internal string PackageVersionFor(string id)
     {
-        var project = XDocument.Load(RequiredPath(_root, Package(id).ProjectPath));
+        var project = ProjectFor(id);
         var version = project.Root!.Elements("PropertyGroup").Elements("Version").Single().Value;
         Require(SemanticVersion.TryParse(version, out _), "Expected one authored strict package Version.");
         return version;
@@ -143,6 +166,9 @@ internal sealed class AgentCurrentInputs
             Require(package.GetProperty("key").GetString() == expected.Key && package.GetProperty("projectPath").GetString() == expected.ProjectPath
                     && package.GetProperty("artifactType").GetString() == "sunderpkg", "Observed package/project pair differs from current expectations.");
             SameSet(package.GetProperty("providerIds").EnumerateArray().Select(p => p.GetString()!), expected.Providers.Keys, "current provider inventory");
+            var capabilities = actual.GetProperty("capabilities").GetProperty(expected.PackageId).EnumerateArray();
+            Require(capabilities.Any(c => c.GetString() == SunderSdkCapabilities.PackageApiSelectionV1)
+                    == (expected.SelectedContracts is { Count: > 0 }), $"Current API selection capability differs: {expected.PackageId}.");
         }
     }
 
@@ -166,7 +192,8 @@ internal sealed class AgentCurrentInputs
     }
 
     internal sealed record ExpectedPackage(string Key, string PackageId, string ProjectPath, bool HasApp,
-        bool PackageApi, string[] RequiredRuntime, Dictionary<string, string> Providers);
+        string[] RequiredRuntime, Dictionary<string, string> Providers,
+        bool? PackageApi = null, Dictionary<string, string[]>? SelectedContracts = null);
     internal sealed record ExpectedContract(string ContractId, string PackageId, string Exposure, string Source,
         string Service, string[] Methods, string[] Streams, bool Runtime, bool App, string? ContractVersion = null);
     internal sealed record Platform(string ContractId, string AuthorityKind, string AuthorityId, string Version);

@@ -1000,6 +1000,7 @@ internal sealed class PackageSessionState(
             exception,
             action,
             committed,
+            out _,
             out _);
 
     internal bool HandleRuntimeGenerationFault(
@@ -1010,7 +1011,8 @@ internal sealed class PackageSessionState(
         Exception exception,
         string action,
         Func<long, Task>? committed,
-        out RuntimePackageRecoveryRequest? recoveryRequest)
+        out RuntimePackageRecoveryRequest? recoveryRequest,
+        out Task cleanupCompletion)
         => HandlePackageFaultCore(
             packageId,
             PackageFaultTarget.ForRuntimeGeneration(runtimeGeneration),
@@ -1020,24 +1022,6 @@ internal sealed class PackageSessionState(
             action,
             committed,
             out recoveryRequest,
-            out _);
-
-    internal bool HandlePackageExecutionFault(
-        string packageId,
-        RuntimePackageGeneration runtimeGeneration,
-        long expectedGeneration,
-        Exception exception,
-        Func<long, Task>? committed,
-        out Task cleanupCompletion)
-        => HandlePackageFaultCore(
-            packageId,
-            PackageFaultTarget.ForRuntimeGeneration(runtimeGeneration),
-            expectedGeneration,
-            PackageFailureOrigin.RuntimeActivation,
-            exception,
-            "comply with exact execution-runtime lifecycle policy",
-            committed,
-            out _,
             out cleanupCompletion);
 
     private bool HandlePackageFaultCore(
