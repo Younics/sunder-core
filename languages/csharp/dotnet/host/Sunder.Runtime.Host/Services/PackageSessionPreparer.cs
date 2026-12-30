@@ -428,7 +428,7 @@ internal sealed class PackageSessionPreparer
                 {
                     if (sourceKind == PackageSourceKind.Installed)
                     {
-                        startupTrace?.BeginProjectionCache();
+                        startupTrace?.BeginProjectionCache(runtimeTargetKey);
                         var request = PackageProjectionRequestFactory.Create(
                             physicalSourceRoot,
                             manifest.Id!,

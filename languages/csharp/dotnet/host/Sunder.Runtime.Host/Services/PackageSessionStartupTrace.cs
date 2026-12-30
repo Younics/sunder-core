@@ -761,6 +761,64 @@ internal sealed class PackageSessionStartupTraceAttempt
         : StringComparer.Ordinal;
 }
 
+// Only the provider scheduler loop updates these counters. A later wave can
+// start while an unrelated Worker in an earlier wave is still starting.
+internal sealed class WorkerStartupWaveTrace
+{
+    private readonly Dictionary<string, Wave> _byPackage = new(StringComparer.OrdinalIgnoreCase);
+
+    public WorkerStartupWaveTrace(
+        PackageSessionStartupTraceAttempt trace,
+        IReadOnlyList<IReadOnlyList<string>> waves,
+        IEnumerable<string> pending,
+        int concurrency)
+    {
+        var starting = pending.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < waves.Count; index++)
+        {
+            var members = waves[index].Where(starting.Contains).ToArray();
+            var wave = new Wave(trace, index, waves.Count, members.Length, concurrency);
+            foreach (var id in members) _byPackage.Add(id, wave);
+        }
+    }
+
+    public void Starting(string id) => _byPackage[id].Start();
+
+    public void Ready(string id) => _byPackage[id].Ready();
+
+    public void Abort(string? failedPackageId)
+    {
+        var failed = failedPackageId is null ? null : _byPackage[failedPackageId];
+        foreach (var wave in _byPackage.Values.Distinct())
+            wave.Complete(wave == failed ? "failed" : "canceled");
+    }
+
+    private sealed class Wave(PackageSessionStartupTraceAttempt trace, int index, int count, int size, int concurrency)
+    {
+        private int _ready;
+        private bool _started;
+
+        public void Start()
+        {
+            if (_started) return;
+            _started = true;
+            trace.RecordWorkerWaveStarted(index, count, size, concurrency);
+        }
+
+        public void Ready()
+        {
+            if (++_ready == size) Complete("succeeded");
+        }
+
+        public void Complete(string outcome)
+        {
+            if (!_started) return;
+            _started = false;
+            trace.RecordWorkerWaveCompleted(index, count, size, concurrency, outcome);
+        }
+    }
+}
+
 internal sealed class PackageSessionStartupTracePackage : ISunderPackageValidationIoObserver
 {
     private readonly object _syncRoot = new();
@@ -848,9 +906,14 @@ internal sealed class PackageSessionStartupTracePackage : ISunderPackageValidati
             _attempt.Elapsed(started, completed));
     }
 
-    public void BeginProjectionCache()
+    public void BeginProjectionCache(SunderPackageTargetKey target)
     {
-        lock (_syncRoot) _projectionCacheStartedTimestamp ??= _attempt.GetTimestamp();
+        lock (_syncRoot)
+        {
+            _targetRole = target.Role;
+            _runtimeIdentifier = target.Rid;
+            _projectionCacheStartedTimestamp ??= _attempt.GetTimestamp();
+        }
     }
 
     public void CompleteProjectionCache(string result, string outcome = "succeeded")
