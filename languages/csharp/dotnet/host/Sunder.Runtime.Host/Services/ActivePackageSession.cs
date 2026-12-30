@@ -285,6 +285,9 @@ internal sealed partial class ActivePackageSession
         var ready = GetActivePackageSources().Select(source => source.PackageId).Where(id => !pending.Contains(id)).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _loadedPackageMap.Keys.Where(id => !pending.Contains(id))) CandidateProviderReady?.Invoke(id, true);
         var running = new Dictionary<string, Task>(StringComparer.Ordinal);
+        var waves = StartupTrace is null ? null : new WorkerStartupWaveTrace(
+            StartupTrace, _workerStartupWaves, pending, _maximumWorkerStartupConcurrency);
+        string? completing = null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
@@ -296,44 +299,41 @@ internal sealed partial class ActivePackageSession
                     pending.Remove(id);
                     var package = _loadedPackageMap[id];
                     attempted.Add((id, package.Worker));
-                    running.Add(id, StartAsync(package, attempted.Count - 1));
+                    waves?.Starting(id);
+                    running.Add(id, StartAsync(package));
                 }
                 if (running.Count == 0) throw plan.Stalled(pending);
                 await Task.WhenAny(running.Values).WaitAsync(token);
                 foreach (var id in running.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray())
                 {
+                    completing = id;
                     await running[id];
                     running.Remove(id);
                     RefreshWorkerMetadata(id, _loadedPackageMap[id]);
                     ready.Add(id);
                     CandidateProviderReady?.Invoke(id, true);
+                    waves?.Ready(id);
+                    completing = null;
                 }
             }
         }
-        catch
+        catch (Exception error)
         {
             cancellation.Cancel();
             await Task.WhenAll(running.Values.Select(ObserveAsync));
+            waves?.Abort(error is OperationCanceledException ? null : completing);
             throw;
         }
 
-        async Task StartAsync(ActiveLoadedPackage package, int frontierIndex)
+        async Task StartAsync(ActiveLoadedPackage package)
         {
-            StartupTrace?.RecordWorkerWaveStarted(frontierIndex, _loadedPackageMap.Count, 1, _maximumWorkerStartupConcurrency);
-            var outcome = "failed";
-            try
-            {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
-                deadline.CancelAfter(timeout);
-                var compose = package.Worker.ComposeAsync(deadline.Token);
-                TrackLifecycleOperation(compose);
-                await compose.WaitAsync(deadline.Token);
-                CandidateProviderReady?.Invoke(package.Descriptor.PackageId, false);
-                await StartWorkerAsync(package, logger, timeout, deadline.Token);
-                outcome = "succeeded";
-            }
-            catch (OperationCanceledException) { outcome = "canceled"; throw; }
-            finally { StartupTrace?.RecordWorkerWaveCompleted(frontierIndex, _loadedPackageMap.Count, 1, _maximumWorkerStartupConcurrency, outcome); }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+            deadline.CancelAfter(timeout);
+            var compose = package.Worker.ComposeAsync(deadline.Token);
+            TrackLifecycleOperation(compose);
+            await compose.WaitAsync(deadline.Token);
+            CandidateProviderReady?.Invoke(package.Descriptor.PackageId, false);
+            await StartWorkerAsync(package, logger, timeout, deadline.Token);
         }
     }
 

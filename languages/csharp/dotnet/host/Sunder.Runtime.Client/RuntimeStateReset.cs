@@ -266,6 +266,7 @@ public static class RuntimeStateReset
         RuntimeStateDescriptor.TombstonesDirectory,
         RuntimeStateDescriptor.PackageDataDirectory,
         RuntimeStateDescriptor.TransfersDirectory,
+        RuntimeStateDescriptor.DevelopmentImportAuthorityDirectory,
         RuntimeStateDescriptor.ExecutionRuntimeArtifactsDirectory,
         RuntimeStateDescriptor.ExecutionRuntimeRootsDirectory,
         RuntimeStateDescriptor.ExecutionRuntimeReceiptsDirectory,
@@ -405,10 +406,10 @@ public static class RuntimeStateReset
                 break;
             case "uploads-and-snapshots":
                 PlanTransfers(root, relativePaths);
-                PlanCache(root, relativePaths);
+                PlanCache(root, relativePaths, startupCacheOnly: false);
                 break;
             case "startup-cache":
-                PlanCache(root, relativePaths);
+                PlanCache(root, relativePaths, startupCacheOnly: true);
                 PlanStartupRuntimeHealth(root, relativePaths);
                 break;
             case "runtime-connection":
@@ -712,7 +713,7 @@ public static class RuntimeStateReset
         }
     }
 
-    private static void PlanCache(string root, ICollection<string> relativePaths)
+    private static void PlanCache(string root, ICollection<string> relativePaths, bool startupCacheOnly)
     {
         var cacheRoot = ContainedPath(root, RuntimeStateDescriptor.CacheDirectory);
         if (!Directory.Exists(cacheRoot))
@@ -726,6 +727,11 @@ public static class RuntimeStateReset
         foreach (var entry in Directory.EnumerateFileSystemEntries(cacheRoot))
         {
             ValidateDirectory(root, entry);
+            if (RelativePath(root, entry) == RuntimeStateDescriptor.DevelopmentImportAuthorityFamilyDirectory)
+            {
+                PlanDevelopmentImports(root, entry, relativePaths, startupCacheOnly);
+                continue;
+            }
             if (!string.Equals(entry, snapshotsRoot, PathComparison)
                 && !string.Equals(entry, projectionsRoot, PathComparison))
             {
@@ -741,6 +747,33 @@ public static class RuntimeStateReset
             "package projection",
             relativePaths,
             Path.GetFileName(RuntimeStateDescriptor.PackageProjectionCacheCoordinationFile));
+    }
+
+    private static void PlanDevelopmentImports(
+        string root, string family, ICollection<string> relativePaths, bool startupCacheOnly)
+    {
+        RuntimeOwnedFileSystem.ValidateMutableDirectory(root, family);
+        foreach (var revision in Directory.EnumerateFileSystemEntries(family))
+        {
+            ValidateDirectory(root, revision);
+            if (RelativePath(root, revision) != RuntimeStateDescriptor.DevelopmentImportAuthorityDirectory)
+                throw UnsafePath(root, revision, "is not a known development import revision");
+
+            RuntimeOwnedFileSystem.ValidateMutableDirectory(root, revision);
+            foreach (var file in Directory.EnumerateFileSystemEntries(revision))
+            {
+                ValidateDeletionRegularFile(root, file);
+                var name = Path.GetFileName(file);
+                if (name.Length < 64 || !name[..64].All(static c => c is >= 'a' and <= 'f' or >= '0' and <= '9')
+                    || (name[64..] is not (".json" or ".json.lock")
+                        && !IsDurableJsonTemporaryFile(name, name[..64] + ".json")))
+                    throw UnsafePath(root, file, "is not a recognized development import receipt, lock or temporary file");
+            }
+
+            // Offline activation needs the original import evidence after startup-cache cleanup.
+            if (!startupCacheOnly)
+                relativePaths.Add(RuntimeStateDescriptor.DevelopmentImportAuthorityDirectory);
+        }
     }
 
     private static void PlanStartupRuntimeHealth(string root, ICollection<string> relativePaths)

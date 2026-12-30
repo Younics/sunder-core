@@ -312,6 +312,11 @@ public sealed class LocalStateTests
         var cacheRevision = Path.Combine(runtimeRoot, "cache", "package-ui-snapshots", "r2");
         Directory.CreateDirectory(Path.Combine(cacheRevision, "objects"));
         File.WriteAllText(Path.Combine(cacheRevision, "objects", "snapshot"), "cache");
+        var imports = Directory.CreateDirectory(Path.Combine(runtimeRoot, "cache", "development-import-authority", "v1"));
+        var evidence = Path.Combine(imports.FullName, new string('a', 64) + ".json");
+        File.WriteAllText(evidence, "receipt");
+        File.WriteAllText(evidence + ".lock", "");
+        File.WriteAllText(evidence + $".tmp-{Guid.NewGuid():N}", "interrupted");
         var packageFiles = Path.Combine(runtimeRoot, "package-data", "demo", "files");
         Directory.CreateDirectory(packageFiles);
         File.WriteAllText(Path.Combine(packageFiles, "ordinary.key"), "package-owned-data");
@@ -342,6 +347,8 @@ public sealed class LocalStateTests
         Assert.Contains($"staging/{stageId}", resetPaths);
         Assert.Contains($"transactions/{stageId}", resetPaths);
         Assert.Contains("cache/package-ui-snapshots/r2", resetPaths);
+        Assert.Contains("cache/development-import-authority/v1", resetPaths);
+        Assert.False(Directory.Exists(imports.FullName));
         Assert.DoesNotContain("installed", resetPaths);
         Assert.DoesNotContain("transactions", resetPaths);
         Assert.True(Directory.Exists(runtimeRoot));
@@ -383,7 +390,9 @@ public sealed class LocalStateTests
         var executionRuntimeHealth = Path.Combine(runtimeRoot, "execution-runtimes", "health", "runtime.json");
         var credential = Path.Combine(runtimeRoot, "credentials", "registry", "credentials.enc.json");
         var transfer = Path.Combine(runtimeRoot, "transfers", $"{Guid.NewGuid():N}.sunderpkg");
-        foreach (var path in new[] { installed, packageData, executionRuntime, executionRuntimeHealth, credential, transfer })
+        const string imports = "cache/development-import-authority/v1";
+        var evidence = Path.Combine(runtimeRoot, imports, new string('b', 64) + ".json");
+        foreach (var path in new[] { installed, packageData, executionRuntime, executionRuntimeHealth, credential, transfer, evidence, evidence + ".lock" })
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, "keep");
@@ -430,6 +439,11 @@ public sealed class LocalStateTests
         Assert.Contains("cache/package-ui-snapshots/r2", resetPaths);
         Assert.Contains("cache/package-projections/r1", resetPaths);
         Assert.Contains("execution-runtimes/health", resetPaths);
+        Assert.DoesNotContain(imports, resetPaths);
+        Assert.Equal("keep", File.ReadAllText(evidence));
+        Assert.Equal("keep", File.ReadAllText(evidence + ".lock"));
+        using var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(runtimeRoot, first.ReceiptRelativePath!)));
+        Assert.Contains(imports, receipt.RootElement.GetProperty("preservedPaths").EnumerateArray().Select(item => item.GetString()));
         Assert.Equal("already-empty", Assert.Single(second.Categories).Status);
         Assert.False(Directory.Exists(snapshotRevision));
         Assert.False(Directory.Exists(projectionCache.RootPath));
@@ -535,6 +549,10 @@ public sealed class LocalStateTests
     [InlineData("cache/unreviewed", true)]
     [InlineData("cache/package-ui-snapshots/r999", true)]
     [InlineData("cache/package-projections/r999", true)]
+    [InlineData("cache/development-import-authority/v2", true)]
+    [InlineData("cache/development-import-authority/v1/unreviewed.json", false)]
+    [InlineData("cache/development-import-authority/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json.bak", false)]
+    [InlineData("cache/development-import-authority/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json", true)]
     public async Task Reset_refuses_unknown_nested_names_without_mutation(string relativePath, bool directory)
     {
         var runtimeRoot = Path.Combine(CreateTempDirectory(), "runtime", "v2");

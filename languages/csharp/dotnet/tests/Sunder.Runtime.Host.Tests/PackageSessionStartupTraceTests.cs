@@ -318,6 +318,12 @@ public sealed class PackageSessionStartupTraceTests
         attempt.TryFail("test-complete");
 
         using var trace = ReadTrace(writer, output);
+        var cache = Assert.Single(trace, record =>
+            record.RootElement.GetProperty("event").GetString()
+            == PackageSessionStartupTraceEvents.ProjectionCacheCompleted);
+        var target = Assert.IsType<SunderPackageTargetKey>(prepared.SelectedTargetKey);
+        Assert.Equal(target.Role, cache.RootElement.GetProperty("targetRole").GetString());
+        Assert.Equal(target.Rid, cache.RootElement.GetProperty("runtimeIdentifier").GetString());
         var projection = Assert.Single(trace, record =>
             record.RootElement.GetProperty("event").GetString()
             == PackageSessionStartupTraceEvents.ProjectionPrepared);

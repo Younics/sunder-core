@@ -72,6 +72,13 @@ internal sealed class RuntimeResetCommandHandler(
         }
 
         output.Success($"Runtime V2 reset complete: {reset} reset, {alreadyEmpty} already empty.");
+        if (command.Scope == RuntimeResetScope.StartupCache)
+        {
+            output.Info(
+                "Startup-cache reset clears execution runtime health markers. Run 'sunder runtime start', "
+                + "then 'sunder runtime list --json'. Use 'sunder runtime verify' with each affected identity. "
+                + "After verification succeeds, run 'sunder runtime restart' to load dependent packages.");
+        }
         return CliExitCodes.Success;
     }
 }

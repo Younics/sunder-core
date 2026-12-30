@@ -244,7 +244,9 @@ Desktop preserves the local Host's saved package layout on disk.
 
 ## Package Session Startup
 
-The Runtime worker validates the complete package dependency graph before activation. It prepares independent packages concurrently, partitions valid packages into stable dependency waves, and starts Workers concurrently only within the current wave. A dependent wave cannot start until every Worker in the preceding wave is candidate-ready. Publication remains sequential, and Runtime commits the candidate generation only after the complete graph is ready. A candidate failure cancels pending starts, strictly stops started candidate Workers in reverse plan order, and leaves the previous generation recoverable.
+The Runtime worker validates the complete package dependency graph before activation. It prepares independent packages concurrently and partitions valid packages into stable dependency waves. The required-provider scheduler can start a Worker as soon as its package dependencies and required providers are ready. It need not wait for unrelated Workers or additional provider alternatives. The trace records each wave from the first new Worker start through the last new Worker becoming ready, so waves can overlap. Continuing Workers do not count as new starts.
+
+Publication remains sequential, and Runtime commits the candidate generation only after the complete graph is ready. A candidate failure cancels pending starts, stops attempted Workers in reverse order, and leaves the previous generation recoverable.
 
 Package preparation and Worker startup have separate conservative concurrency limits. Both default to `2`, accept integers from `1` through `8`, and can be configured for the Runtime process with:
 

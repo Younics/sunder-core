@@ -182,16 +182,37 @@ public sealed class RuntimeRpcRequiredProviderTests
         var slow = CreatePackage("slow.package", descriptor, new TestHandler(), false, providerId: "slow.provider") with
         { Worker = new RequiredStartWorker(token => releaseSlow.Task.WaitAsync(token)) };
         var prepared = CreateSession(consumer, fast, slow);
+        using var output = new MemoryStream();
+        using var writer = PackageSessionStartupTraceWriter.Create(output);
         var session = new ActivePackageSession(null, prepared.LoadedPackageMap.ToDictionary(pair => pair.Key, pair => pair.Value),
-            prepared.GetSessionPackages().ToDictionary(value => value.PackageId), workersStarted: false, readySources: prepared.GetActivePackageSources(), maximumWorkerStartupConcurrency: 2);
+            prepared.GetSessionPackages().ToDictionary(value => value.PackageId), workersStarted: false, readySources: prepared.GetActivePackageSources(),
+            workerStartupWaves: [["fast.package", "slow.package", "consumer.package"]], maximumWorkerStartupConcurrency: 2)
+        {
+            StartupTrace = writer.BeginAttempt(0),
+        };
         session.RequiredProviderPlan = readiness.Plan(session);
         var startup = session.StartWorkersAsync(NullLogger.Instance, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2));
         try
         {
             await consumerStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.False(startup.IsCompleted);
+            await writer.FlushAsync();
+            Assert.DoesNotContain(PackageSessionStartupTraceEvents.WorkerWaveCompleted, System.Text.Encoding.UTF8.GetString(output.ToArray()));
         }
         finally { releaseSlow.TrySetResult(); await startup; await session.DisposeAsync(); }
+
+        await writer.FlushAsync();
+        var waves = System.Text.Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
+            .Where(item => item.TryGetProperty("waveIndex", out _)).ToArray();
+        Assert.Equal(["started", "succeeded"], waves.Select(item => item.GetProperty("outcome").GetString()));
+        Assert.All(waves, item =>
+        {
+            Assert.Equal(1, item.GetProperty("waveIndex").GetInt32());
+            Assert.Equal(1, item.GetProperty("waveCount").GetInt32());
+            Assert.Equal(3, item.GetProperty("wavePackageCount").GetInt32());
+            Assert.Equal(2, item.GetProperty("workerStartupConcurrency").GetInt32());
+        });
     }
 
     [Fact]

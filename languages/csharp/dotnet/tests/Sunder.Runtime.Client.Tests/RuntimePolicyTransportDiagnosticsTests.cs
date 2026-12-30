@@ -152,7 +152,13 @@ public sealed class RuntimePolicyTransportDiagnosticsTests
         Assert.False(stream.CanTimeout); // No mutable kernel timeout options.
         Assert.Throws<TimeoutException>(() =>
         {
-            if (write) stream.Write(new byte[512 * 1024]); // Peer deliberately does not drain its small buffer.
+            if (write)
+            {
+                // Windows loopback can accept a whole write even with small socket
+                // buffers. Fill the undrained connection under one exchange deadline.
+                var block = new byte[64 * 1024];
+                for (var i = 0; i < 128; i++) stream.Write(block);
+            }
             else Assert.Equal(1, stream.Read(new byte[1])); // Peer deliberately sends nothing.
         });
         Assert.InRange(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 1500, 3000);

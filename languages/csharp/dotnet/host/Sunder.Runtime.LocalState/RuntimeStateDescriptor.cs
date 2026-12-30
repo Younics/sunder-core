@@ -27,6 +27,8 @@ public static class RuntimeStateDescriptor
     public const string PackageDataDirectory = "package-data";
     public const string TransfersDirectory = "transfers";
     public const string CacheDirectory = "cache";
+    internal const string DevelopmentImportAuthorityFamilyDirectory = "cache/development-import-authority";
+    internal const string DevelopmentImportAuthorityDirectory = DevelopmentImportAuthorityFamilyDirectory + "/v1";
     public const string PackageUiSnapshotCacheDirectory = "cache/package-ui-snapshots/r2";
     public const string PackageProjectionCacheFamilyDirectory = "cache/package-projections";
     public const string PackageProjectionCacheCoordinationFile = "cache/package-projections/coordination.lock";

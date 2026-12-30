@@ -102,6 +102,24 @@ sunder runtime reset --yes
 
 Reset is rejected without `--yes`. It acquires a one-time authenticated challenge from the default local Host. The Host durably stops Runtime, retains lifecycle ownership while it holds the exclusive state lease, validates the exact V2 root identity, and operates only on fixed reset categories. It never scans legacy roots. The response contains bounded category summaries; the durable receipt contains detailed paths. Partial reset results retain schema/key metadata and are safe to retry.
 
+To clear only package UI snapshots, projections and execution runtime health
+markers, use `sunder runtime reset --scope startup-cache --yes`. This preserves
+installed packages, official runtime files, prepared development imports,
+package data and credentials. A full reset removes the prepared imports.
+
+After clearing health markers, run `sunder runtime start`. Dependent Workers
+stay unavailable until you explicitly verify their execution runtimes.
+Use `sunder runtime list --json` to find each affected `data[].identity`,
+then run the following command once per identity:
+
+```text
+sunder runtime verify <source-id> <runtime-id> <vendor-version> <rid> <module-abi> <checksum-algorithm> <checksum-digest>
+```
+
+Verification checks the installed files locally. Once it succeeds, run
+`sunder runtime restart` to load the packages. If verification fails,
+review the reported integrity error before considering repair.
+
 Manage official .NET/Node runtimes used by package Workers:
 
 ```powershell
