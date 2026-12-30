@@ -817,11 +817,16 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
 
     private static async Task StartPendingReloadAsync(DevPackageWatchService watcher, string first, string second, Task entered)
     {
-        // macOS can deliver creation events for the second fixture in the same
-        // batch as the first edit. Register it once that batch is in flight.
-        await watcher.SynchronizeAsync([new("first", first)]);
+        // End a single publication after registration. Separate size and write
+        // notifications for an in-place edit can otherwise cancel the blocked
+        // stage before the test withdraws its owner or edits the second package.
+        var journal = first + ".sunder-output-transaction.json";
+        await File.WriteAllTextAsync(journal, "publication in progress");
         await File.AppendAllTextAsync(GetDevPackagePayloadPath(first), "first edit");
+        await watcher.SynchronizeAsync([new("first", first)]);
+        File.Delete(journal);
         await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        // Keep macOS creation events for the second fixture out of the first batch.
         await watcher.SynchronizeAsync([new("first", first), new("second", second)]);
     }
 
