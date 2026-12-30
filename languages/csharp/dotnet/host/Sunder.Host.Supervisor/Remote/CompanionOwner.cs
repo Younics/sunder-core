@@ -12,15 +12,18 @@ internal sealed record CompanionListener(
 internal sealed class CompanionControlConflictException : Exception;
 
 internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<CompanionIdentityStore> identity,
-    TimeProvider? clock = null, CompanionTunnel? tunnel = null) : IAsyncDisposable
+    TimeProvider? clock = null, CompanionTunnel? tunnel = null, bool localBrowser = false) : IAsyncDisposable
 {
     private sealed record Recovery(HostCompanionRecovery Challenge, long Started, CompanionIdentityStore.RecoveryState State);
     private static readonly TimeSpan RecoveryLifetime = TimeSpan.FromSeconds(30);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly List<Task> _localConnections = [];
+    private readonly List<Task> _workspaceConnections = [];
+    private BrowserWorkspace? _workspace;
     private Guid _revision = Guid.NewGuid();
     private CompanionAccess? _access;
+    private CompanionNetwork? _network;
     private Recovery? _recovery;
     private bool _disposed;
 
@@ -40,12 +43,22 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
 
     // Capture and register the handler together. A close cancels pending
     // upgrades and joins this activation's handlers before reopening the vault.
-    internal Task? TryServeBrowser(Func<CompanionListener, CompanionTunnel, Task> serve)
+    internal Task? TryServeBrowser(Func<CompanionListener, CompanionTunnel, Task> serve, bool workspace = false)
     {
         if (!_gate.Wait(0)) return null;
         try
         {
-            if (_disposed || _access is not { Closed: false } || tunnel is null) return null;
+            if (_disposed || tunnel is null) return null;
+            if (workspace)
+            {
+                if (_workspace is null) return null;
+                _workspaceConnections.RemoveAll(t => t.IsCompleted);
+                if (_workspaceConnections.Count >= 2 * CompanionRelayProtocol.MaxAdmissions) return null;
+                var task = serve(_workspace.Listener, tunnel);
+                _workspaceConnections.Add(task);
+                return task;
+            }
+            if (_access is not { Closed: false }) return null;
             _localConnections.RemoveAll(t => t.IsCompleted);
             if (_localConnections.Count >= CompanionRelayProtocol.MaxAdmissions + CompanionRelayProtocol.MaxSessions)
                 return null;
@@ -57,7 +70,8 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     }
 
     private HostCompanionStatus Snapshot() => (_access?.Describe(instanceId, _revision)
-        ?? new(hostId, instanceId, _revision, null, [], null, null)) with { RelayOrigin = CompanionOrigin.Current };
+        ?? new(hostId, instanceId, _revision, null, [], null, null)) with
+        { RelayOrigin = CompanionOrigin.Current, Direct = _network?.Addresses };
 
     // Never queue an owner action behind vault UI, revocation or shutdown.
     // A competing caller must get fresh status before making a new decision.
@@ -77,12 +91,14 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                 ? command.WorkerSettings == "" || CompanionFieldGrants.Valid(command.WorkerSettings)
                 : command.WorkerSettings is null)
             && (command.Action == HostCompanionActions.LinkHub) == (command.HubLink is not null)
+            && (command.Action == HostCompanionActions.EnableDirect
+                ? CompanionDirect.Valid(command.Direct) : command.Direct is null)
             && (command.Action == HostCompanionActions.Recover) == (command.RecoveryChallengeId is not null)
             && command.Action switch
             {
                 HostCompanionActions.Provision or HostCompanionActions.Open or HostCompanionActions.Close
                     or HostCompanionActions.Invite or HostCompanionActions.Cancel or HostCompanionActions.PrepareRecovery
-                    or HostCompanionActions.UnlinkHub
+                    or HostCompanionActions.UnlinkHub or HostCompanionActions.EnableDirect or HostCompanionActions.LaunchBrowser
                     => command.Approval is null && command.DeviceId is null,
                 HostCompanionActions.LinkHub => command.Approval is null && command.DeviceId is null
                     && command.HubLink is { } link && CompanionHost.ValidName(link.Name)
@@ -110,6 +126,12 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
             token.ThrowIfCancellationRequested();
             if (command.HostId != hostId || command.ExpectedOwnerRevision != _revision)
                 throw new CompanionControlConflictException();
+            if (command.Action == HostCompanionActions.LaunchBrowser)
+            {
+                if (!localBrowser || tunnel is null) throw new CompanionControlConflictException();
+                _workspace ??= new BrowserWorkspace(hostId, instanceId, _clock);
+                return new(Snapshot(), null) { BrowserLink = _workspace.Launch() };
+            }
 
             string? link = null;
             var recovery = _recovery;
@@ -154,8 +176,13 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                     _revision = Guid.NewGuid();
                     await _access.UnlinkAsync().ConfigureAwait(false);
                     break;
+                case HostCompanionActions.EnableDirect when _access is not null && tunnel is not null
+                    && _network is null && Snapshot().InvitationExpiresAt is null:
+                    _network = await CompanionNetwork.OpenAsync(command.Direct!, _access.Listener, tunnel, token)
+                        .ConfigureAwait(false);
+                    break;
                 case HostCompanionActions.Invite when _access is not null:
-                    var (invitation, _) = _access.Invite();
+                    var (invitation, _) = _access.Invite(_network?.Addresses);
                     using (invitation) link = invitation.CreateLink();
                     break;
                 case HostCompanionActions.Cancel when _access is not null:
@@ -207,6 +234,11 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         var previous = _access;
         _access = null;
         if (previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
+        if (_network is { } network)
+        {
+            _network = null;
+            await network.DisposeAsync().ConfigureAwait(false);
+        }
         await Task.WhenAll(_localConnections).ConfigureAwait(false);
         _localConnections.Clear();
     }
@@ -218,6 +250,8 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         {
             _disposed = true;
             _recovery = null;
+            if (_workspace is not null) await _workspace.DisposeAsync().ConfigureAwait(false);
+            await Task.WhenAll(_workspaceConnections).ConfigureAwait(false);
             await CloseAsync().ConfigureAwait(false);
         }
         finally { _gate.Release(); }

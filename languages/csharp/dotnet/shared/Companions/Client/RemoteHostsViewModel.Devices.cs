@@ -8,10 +8,6 @@ namespace Sunder.App.ViewModels;
 
 internal sealed partial class RemoteHostsViewModel
 {
-    public bool HasLocalDevice => SwitchToLocal is not null ||
-        SupportsLocalBrowser && Selected?.Local != true && OtherDevices.All(row => !row.Local);
-    public string LocalDeviceName => SwitchToLocal is not null ? Environment.MachineName : "Sunder Desktop";
-    public string ConnectionLabel => Selected?.Local == true ? "Connected · This device" : "Connected";
     internal Func<CancellationToken, Task<(CompanionInvitation? Invitation, bool Paste)>>? ScanInvitation { get; init; }
     public bool CanScan => ScanInvitation is not null;
     private CancellationTokenSource? _scan;
@@ -19,23 +15,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private string _nameDraft = "";
     [ObservableProperty] private string _initials = "";
     [ObservableProperty] private Bitmap? _avatar;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLocalDevice))]
-    private IReadOnlyList<ProfileRow> _otherDevices = [];
-    private CancellationTokenSource? _deviceCheck;
     private Task _checkingDevices = Task.CompletedTask;
     private bool _chooserActive = true;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowingSheet), nameof(ShowingDevices),
-        nameof(AddingDevice), nameof(ConfirmDisconnect), nameof(ShowingQrHelp), nameof(SheetTitle))]
-    private string _sheet = "";
-    public bool ShowingSheet => Sheet.Length != 0;
-    public bool ShowingDevices => Sheet == "devices";
-    public bool AddingDevice => Sheet == "add";
-    public bool ShowingQrHelp => Sheet == "qr";
-    public bool ConfirmDisconnect => Sheet == "disconnect";
-    public string SheetTitle => Sheet switch
-    {
-        "add" => "Add device", "qr" => "Scan QR code", "disconnect" => "Disconnect?", _ => "Devices",
-    };
 
     private void UpdateProfile()
     {
@@ -138,47 +119,9 @@ internal sealed partial class RemoteHostsViewModel
         if (!value)
         {
             EditingPins = false;
-            Sheet = "";
+            if (DevicesOpen) ClosePopup();
             if (_pendingFollow) FollowPrimary();
         }
-    }
-
-    partial void OnSheetChanged(string value)
-    {
-        if (_selection is not null) _scan?.Cancel();
-        RefreshAvailability();
-    }
-
-    private void RefreshAvailability()
-    {
-        _deviceCheck?.Cancel();
-        OtherDevices = [];
-        if (_chooserActive && ShowingDevices && _selection is { Connection: { } connection } attempt)
-        {
-            var stop = _deviceCheck = CancellationTokenSource.CreateLinkedTokenSource(attempt.Stop.Token);
-            _checkingDevices = CheckOtherDevicesAsync(connection.Host, stop, _checkingDevices);
-        }
-    }
-
-    private async Task CheckOtherDevicesAsync(RememberedHost current, CancellationTokenSource stop, Task prior)
-    {
-        try
-        {
-            await prior;
-            stop.Token.ThrowIfCancellationRequested();
-            var saved = await companions.ListAsync(stop.Token);
-            if (stop.IsCancellationRequested) return;
-            OtherDevices = saved.Where(h => h.Profile.DeviceId != current.Profile.DeviceId)
-                .Select(SavedRow).ToArray();
-            await CheckDevicesAsync(OtherDevices, stop.Token);
-        }
-        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
-        {
-            if (stop.IsCancellationRequested) return;
-            Sheet = "";
-            MenuNotice = "Couldn’t load saved devices. Check device storage.";
-        }
-        finally { EndDeviceCheck(stop); }
     }
 
     internal void SetChooserActive(bool active)
@@ -186,109 +129,64 @@ internal sealed partial class RemoteHostsViewModel
         if (_disposed || _chooserActive == active) return;
         _chooserActive = active;
         if (Picker is { } picker) _checkingDevices = picker.SetActive(active);
-        if (ShowingDevices) RefreshAvailability();
-        if (!Choosing) return;
-        if (active) CheckSavedHosts();
-        else
-        {
-            _deviceCheck?.Cancel();
-            foreach (var row in Profiles) row.Availability = "Not checked";
-        }
-    }
-
-    internal void CheckSavedHosts()
-    {
-        if (_disposed || !_chooserActive || !Choosing || Busy || _scan is not null || Profiles.Count == 0) return;
-        _deviceCheck?.Cancel();
-        var stop = _deviceCheck = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _checkingDevices = CheckProfilesAsync(Profiles, stop, _checkingDevices);
     }
 
     private Task DrainDeviceChecksAsync(CancellationToken token)
     {
-        _deviceCheck?.Cancel();
+        if (Picker is { } picker) _checkingDevices = picker.Stop();
         return _checkingDevices.WaitAsync(TimeSpan.FromSeconds(5), token);
     }
 
     private async Task StopCheckingAsync()
     {
         try { await DrainDeviceChecksAsync(CancellationToken.None); }
-        catch (TimeoutException) { /* A native prompt may outlive the chooser. Later checks still wait for it. */ }
-    }
-
-    // The native profile vault uses an exclusive lease. Probe one saved peer
-    // at a time, only for the visible chooser, and drain before switching.
-    private async Task CheckProfilesAsync(IReadOnlyList<ProfileRow> rows, CancellationTokenSource stop, Task prior)
-    {
-        try
-        {
-            await prior;
-            if (!stop.IsCancellationRequested) await CheckDevicesAsync(rows, stop.Token);
-        }
-        finally { EndDeviceCheck(stop); }
-    }
-
-    private void EndDeviceCheck(CancellationTokenSource stop)
-    {
-        if (_deviceCheck == stop) _deviceCheck = null;
-        stop.Dispose();
-    }
-
-    private async Task CheckDevicesAsync(IReadOnlyList<ProfileRow> rows, CancellationToken token)
-    {
-        foreach (var row in rows) row.Availability = "Checking…";
-        foreach (var row in rows)
-        {
-            if (token.IsCancellationRequested) return;
-            var status = !_online && !row.Local ? "Offline"
-                : await CompanionAvailability.CheckAsync(Route(row.Local), row.Host, token);
-            if (!token.IsCancellationRequested) row.Availability = status;
-        }
+        catch (TimeoutException) { /* A native prompt may outlive the picker. Later checks still wait for it. */ }
     }
 
     [RelayCommand]
     internal void ToggleDrawer()
     {
-        if (CompactConnected && !Busy) DrawerOpen = !DrawerOpen;
+        if (!CompactShell || Busy) return;
+        if (!Connected && !DrawerOpen) _ = ShowDevicesAsync();
+        else DrawerOpen = !DrawerOpen;
     }
 
     [RelayCommand]
     internal void Dismiss()
     {
-        if (ShowingSheet) Sheet = Sheet switch { "qr" => "add", "devices" => "", _ => "devices" };
+        if (Picker is { Listing: false } picker) picker.ActionCommand.Execute("back");
+        else if (DevicesOpen) CloseDevices();
         else if (EditingPins) EditingPins = false;
         else DrawerOpen = false;
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]
-    internal Task ShowDevicesAsync()
+    internal async Task ShowDevicesAsync()
     {
-        if (!CompactConnected || Busy || _selection?.Connection is null) return Task.CompletedTask;
-        if (ShowingSheet) { Sheet = ""; return Task.CompletedTask; }
-        DrawerOpen = true;
-        Sheet = "devices";
-        return _checkingDevices;
+        if (_disposed || Busy || ShowStandard) return;
+        if (DevicesOpen) { CloseDevices(); return; }
+        // A slow local resume must never overtake a manual device choice.
+        if (OpeningWorkspace) await LeaveAsync("");
+        if (_disposed || Busy || !Choosing && !Connected) return;
+        if (Compact) DrawerOpen = true;
+        Popup = "devices";
+        await _checkingDevices;
     }
 
-    [RelayCommand]
-    internal async Task SwitchDeviceAsync(ProfileRow row)
+    private void CloseDevices()
     {
-        if (!ShowingDevices || !CompactConnected || Busy || !OtherDevices.Contains(row)) return;
-        await SwitchSavedAsync(row.Host, row.Local);
+        ClosePopup();
+        if (!Connected) DrawerOpen = false;
     }
 
     private async Task SwitchSavedAsync(RememberedHost expected, bool local)
     {
         // Close and drain the original peer first, then check the exact saved
         // enrollment again. Never retarget a click to a replacement by name.
-        await LeaveAsync("", checkAvailability: false);
+        await LeaveAsync("");
         if (!Choosing || _disposed || Busy || StorageUnavailable) return;
         var target = Profiles.FirstOrDefault(p => p.Host == expected);
-        if (target is null)
-        {
-            Notice = "That device is no longer saved.";
-            CheckSavedHosts();
-        }
+        if (target is null) Notice = "That device is no longer saved.";
         else await ConnectSavedAsync(target, local);
     }
 
@@ -296,14 +194,9 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task ScanAsync()
     {
         if (_disposed || Busy || StorageUnavailable || SigningIn || ScanInvitation is null || _scan is not null
-            || !(Choosing || CompactConnected && AddingDevice || WideConnected && Picker?.Adding == true)) return;
+            || !(Choosing || Connected && Picker?.Adding == true)) return;
         var session = _selection;
         using var stop = _scan = new CancellationTokenSource();
-        if (Choosing)
-        {
-            _deviceCheck?.Cancel();
-            foreach (var row in Profiles.Where(p => p.Availability == "Checking…")) row.Availability = "Not checked";
-        }
         CompanionInvitation? invitation = null;
         try
         {
@@ -315,10 +208,11 @@ internal sealed partial class RemoteHostsViewModel
             // Cancel and camera errors leave the current workspace open. Only a
             // valid invitation or an explicit switch to the link editor leaves it.
             // Keep the scan cancellable by suspension and cross-tab removal
-            // while the previous connection drains and the chooser refreshes.
-            if (session is not null) await LeaveAsync("", completingScan: stop, checkAvailability: false);
+            // while the previous connection drains and the saved list refreshes.
+            if (session is not null) await LeaveAsync("", completingScan: stop);
             if (stop.IsCancellationRequested || _disposed || !Choosing || Busy || StorageUnavailable) return;
             _scan = null;
+            CloseDevices();
             if (invitation is null) Add();
             else
             {
@@ -334,43 +228,7 @@ internal sealed partial class RemoteHostsViewModel
         finally
         {
             invitation?.Dispose();
-            // A decoded invitation, even one for an already remembered Host,
-            // must never trigger a dial. Resume checks after a cancelled scan.
-            if (_scan == stop)
-            {
-                _scan = null;
-                CheckSavedHosts();
-            }
-        }
-    }
-
-    [RelayCommand]
-    internal async Task DeviceActionAsync(string action)
-    {
-        if (!CompactConnected || !ShowingSheet || Busy) return;
-        switch (action)
-        {
-            case "local" when ShowingDevices && SwitchToLocal is not null:
-                DrawerOpen = false;
-                await SwitchToLocal();
-                break;
-            case "local" when ShowingDevices && HasLocalDevice:
-                await ThisDeviceAsync();
-                break;
-            case "qr" when AddingDevice && CanScan:
-                await ScanAsync();
-                break;
-            case "add" or "disconnect" when ShowingDevices:
-            case "qr" when AddingDevice:
-                Sheet = action;
-                break;
-            case "link" when AddingDevice || ShowingQrHelp:
-                await LeaveAsync("", checkAvailability: false);
-                Add();
-                break;
-            case "leave" when ConfirmDisconnect:
-                await BackAsync();
-                break;
+            if (_scan == stop) _scan = null;
         }
     }
 }

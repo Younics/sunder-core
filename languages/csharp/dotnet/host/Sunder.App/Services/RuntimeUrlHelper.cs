@@ -3,7 +3,10 @@ namespace Sunder.App.Services;
 public static class RuntimeUrlHelper
 {
     internal static bool ContainsInvitation(string? value)
-        => value?.Contains("#pair-v1.", StringComparison.OrdinalIgnoreCase) == true;
+        => value is not null && (value.Contains("#pair-v1.", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("#pair-v2.", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("#local-v1.", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("#hub-v1.", StringComparison.OrdinalIgnoreCase));
 
     public static bool TryParse(string? value, out Uri? uri)
     {

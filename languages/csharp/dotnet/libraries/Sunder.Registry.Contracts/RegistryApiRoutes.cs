@@ -18,7 +18,6 @@ public static class RegistryApiRoutes
     public const string CurrentUserRemoteRevoke = CurrentUser + "/remote/revoke";
     public const string RemoteLink = Root + "/remote/link";
     public const string RemoteConnect = Root + "/remote/connect";
-    public const string RemotePairings = Root + "/remote/pairings";
     public const string RemoteCheck = Root + "/remote/check";
     public const string CurrentUserProfile = CurrentUser + "/profile";
     public const string CurrentUserPackages = CurrentUser + "/packages";

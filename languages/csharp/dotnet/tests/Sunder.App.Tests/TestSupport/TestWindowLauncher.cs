@@ -5,6 +5,7 @@ namespace Sunder.App.Tests.TestSupport;
 internal sealed class TestWindowLauncher : IWindowLauncher
 {
     public int StacksOpened { get; private set; }
+    public int PackagesOpened { get; private set; }
 
     public void ShowSettings(IReadOnlyDictionary<string, string?>? parameters = null) { }
 
@@ -14,7 +15,7 @@ internal sealed class TestWindowLauncher : IWindowLauncher
         CancellationToken cancellationToken = default
     ) => Task.FromResult(false);
 
-    public void ShowPackages() { }
+    public void ShowPackages() => PackagesOpened++;
 
     public void ShowStacks() => StacksOpened++;
 

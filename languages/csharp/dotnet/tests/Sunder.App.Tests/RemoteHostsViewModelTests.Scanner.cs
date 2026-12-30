@@ -27,21 +27,14 @@ public sealed partial class RemoteHostsViewModelTests
             await model.ConnectAsync(Assert.Single(model.Profiles));
             await model.ScanAsync();
             Assert.Equal(0, scans);
-            if (compact)
-            {
-                await model.ShowDevicesAsync();
-                await model.DeviceActionAsync("add");
-            }
-            else
-            {
-                model.TogglePopup("devices");
-                await model.Picker!.ActionCommand.ExecuteAsync("add");
-            }
-            Task Scan() => compact ? model.DeviceActionAsync("qr") : model.Picker!.ActionCommand.ExecuteAsync("qr");
+            await model.ShowDevicesAsync();
+            Assert.Equal(compact, model.DrawerOpen);
+            await model.Picker!.ActionCommand.ExecuteAsync("add");
+            Task Scan() => model.Picker!.ActionCommand.ExecuteAsync("qr");
             await Scan();
             Assert.True(model.Connected);
             Assert.False(session.Disposed);
-            Assert.True(compact ? model.AddingDevice : model.Picker!.Adding);
+            Assert.True(model.Picker!.Adding);
             await Scan();
             Assert.Equal(2, scans);
             Assert.True(session.Disposed);
@@ -73,8 +66,8 @@ public sealed partial class RemoteHostsViewModelTests
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             await model.ShowDevicesAsync();
-            await model.DeviceActionAsync("add");
-            var scan = model.DeviceActionAsync("qr");
+            await model.Picker!.ActionCommand.ExecuteAsync("add");
+            var scan = model.Picker.ActionCommand.ExecuteAsync("qr");
             try
             {
                 await started.Task.WaitAsync(TimeSpan.FromSeconds(5));

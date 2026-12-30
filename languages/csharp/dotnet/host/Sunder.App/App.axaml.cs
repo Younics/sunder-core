@@ -70,7 +70,7 @@ public partial class App : Application
             if (OperatingSystem.IsMacOS() && this.TryGetFeature<IActivatableLifetime>() is { } activatableLifetime)
                 activatableLifetime.Activated += OnMacOsActivated;
 
-            if (DesktopHostChoice.UseRemote(AppLocalState.RootPath, Program.StartupOptions))
+            if (Program.StartupOptions.RemoteHosts == true)
             {
                 InitializeRemoteDesktop(lifetime);
                 base.OnFrameworkInitializationCompleted();
@@ -147,7 +147,7 @@ public partial class App : Application
         _remoteHosts = hosts;
         ReportRemoteLaunch(Program.StartupOptions.LaunchRequest);
         if (Program.StartupOptions.ParseErrors.Count != 0)
-            hosts.Notice = "Start with --remote alone. Paste pairing links only in Remote Hosts.";
+            hosts.Notice = "Start with --remote alone. Paste pairing links in Devices → Add device.";
         var window = new RemoteHostsWindow(hosts, Program.InitialSelection);
         _shutdownWindow = desktop.MainWindow = window;
         window.Closing += OnDesktopMainWindowClosing;
@@ -163,7 +163,9 @@ public partial class App : Application
     private void ReportRemoteLaunch(AppLaunchRequest request)
     {
         if (_remoteHosts is { } hosts && request.Kind != AppLaunchRequestKind.None)
-            hosts.Notice = "Package and stack links require local mode. Nothing was opened.";
+            hosts.Notice = request.Kind == AppLaunchRequestKind.BrowserWorkspace
+                ? "Switch to This device, then choose Open in browser in Devices."
+                : "Package and stack links require local mode. Nothing was opened.";
     }
 
     private async Task<bool> CompleteStartupSafelyAsync(

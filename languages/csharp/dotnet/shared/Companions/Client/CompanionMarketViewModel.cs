@@ -71,7 +71,9 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     public bool HasOutcome => Decision?.State is "done" or "error";
     public bool CanUpdate => Page is { ManagePackages: true, Request.Operation: "installed" };
     public bool ReadOnly => stacks ? Page is { ManageStacks: false } : Page is { ManagePackages: false };
-    public string PermissionHint => stacks
+    public string PermissionHint => session.Host.Workspace
+        ? "Use Sunder Desktop on this computer to install packages or apply Stacks."
+        : stacks
         ? "View only. To use the Host library, allow Stack management in Remote access on the Host."
         : "View only. To make changes, allow package management in Remote access on the Host.";
     public bool Empty => Page is { Items.Count: 0, Request.Id: null };

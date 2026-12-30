@@ -3,17 +3,14 @@
              x:Class="Sunder.Browser.BrowserShell" x:DataType="vm:RemoteHostsViewModel"
              Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}">
   <Grid RowDefinitions="Auto,*" Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
-    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8" IsVisible="{Binding !Connected}"
+    <Border Background="{DynamicResource Sunder.Brush.Surface.Base}" Padding="18,8" IsVisible="{Binding ShowStandard}"
             BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
           <Image Source="/Assets/logo.png" Width="28" Height="28" />
           <TextBlock Classes="section-title" Text="Sunder" VerticalAlignment="Center" />
         </StackPanel>
-        <StackPanel Grid.Column="2">
-          <Button Classes="secondary-action" IsVisible="{Binding Choosing}" IsEnabled="{Binding !Busy}" Content="Refresh" Command="{Binding RefreshCommand}" />
-          <Button Classes="secondary-action" IsVisible="{Binding CanCancel}" Content="Cancel" Command="{Binding BackCommand}" />
-        </StackPanel>
+        <Button Grid.Column="2" Classes="secondary-action" IsVisible="{Binding CanCancel}" Content="Cancel" Command="{Binding BackCommand}" />
       </Grid>
     </Border>
     <views:RemoteHostsView Grid.Row="1" x:Name="HostsView" />

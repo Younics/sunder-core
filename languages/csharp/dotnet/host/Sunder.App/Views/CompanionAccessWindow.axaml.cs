@@ -38,5 +38,11 @@ public partial class CompanionAccessWindow : Window
             await access.OpenHubAsync(uri => Launcher.LaunchUriAsync(uri));
     }
 
+    private async void Browser_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is CompanionAccessViewModel access)
+            await access.OpenBrowserAsync(uri => Launcher.LaunchUriAsync(uri));
+    }
+
     private void Done_OnClick(object? sender, RoutedEventArgs e) => Close();
 }

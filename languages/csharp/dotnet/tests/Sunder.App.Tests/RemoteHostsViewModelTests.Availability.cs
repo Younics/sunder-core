@@ -36,21 +36,38 @@ public sealed partial class RemoteHostsViewModelTests
             {
                 await model.RefreshAsync();
                 Assert.False(model.Busy);
+                Assert.Empty(calls);
+                var opening = model.ShowDevicesAsync();
+                var picker = model.Picker!;
                 Assert.Equal([store.First], calls);
-                Assert.All(model.Profiles, row => Assert.Equal("Checking…", row.Availability));
+                Assert.All(picker.Rows, row => Assert.Equal("Checking…", row.Availability));
                 first.SetResult(true);
-                await AsyncAssert.WaitForConditionAsync(() => model.Profiles.Last().Availability == "Offline");
+                await opening;
                 Assert.Equal(store.Saved, calls);
-                Assert.Equal(["Available", "Runtime stopped", "Offline"], model.Profiles.Select(row => row.Availability));
+                Assert.Equal(["Available", "Runtime stopped", "Offline"], picker.Rows.Select(row => row.Availability));
                 Assert.True(model.Choosing);
                 Assert.Empty(model.Notice);
                 Assert.Null(model.Selected);
                 Assert.Equal(0, store.Enrollments);
+                model.ClosePopup();
                 await ManagementWindowAssert.CheckLayoutsAsync(window, () =>
                 {
+                    Assert.False(model.DevicesOpen || model.DrawerOpen || model.ShowStandard);
+                    var welcome = Assert.Single(window.GetVisualDescendants().OfType<CompanionWelcome>(), c => c.IsEffectivelyVisible);
+                    Assert.Contains(welcome.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Welcome to Sunder");
+                    Assert.DoesNotContain(welcome.GetVisualDescendants().OfType<Button>(), b =>
+                        b.IsEffectivelyVisible && b.Command == model.BrowseCommand);
+                    var choose = Assert.Single(welcome.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible);
+                    Assert.Equal("Choose a device", choose.Content);
+                    ManagementWindowAssert.Click(window, choose);
+                    Assert.Equal(model.Compact, model.DrawerOpen);
+                    Assert.True(model.DevicesOpen);
+                    window.UpdateLayout();
                     var visible = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)
                         .Select(t => t.Text).ToArray();
-                    foreach (var row in model.Profiles) Assert.Contains(row.Availability, visible);
+                    foreach (var row in model.Picker!.Rows) Assert.Contains(row.Availability, visible);
+                    Assert.DoesNotContain("Connected", visible);
+                    model.Dismiss();
                 }, "saved-hosts");
             }
             finally { window.Close(); }
@@ -68,13 +85,14 @@ public sealed partial class RemoteHostsViewModelTests
             var session = store.Next = new Session(store.First);
             await using var model = new RemoteHostsViewModel(store);
             await model.RefreshAsync();
-            var row = Assert.Single(model.Profiles);
-            var connecting = model.ConnectAsync(row);
+            var opening = model.ShowDevicesAsync();
+            var row = Assert.Single(model.Picker!.Rows);
+            var connecting = model.Picker.SelectCommand.ExecuteAsync(row);
             Assert.True(pending.IsCancellationRequested);
-            Assert.True(model.Connecting);
+            Assert.False(model.DevicesOpen);
             Assert.Equal(0, session.Reads);
             delayed.SetResult(true);
-            await connecting;
+            await Task.WhenAll(opening, connecting);
             Assert.True(model.Connected);
             Assert.Equal("Checking…", row.Availability);
             Assert.Equal(1, session.Reads);
@@ -101,7 +119,7 @@ public sealed partial class RemoteHostsViewModelTests
             listing.SetResult([store.First]);
             await compact;
             await AsyncAssert.WaitForConditionAsync(() => reads == 2);
-            Assert.Empty(model.OtherDevices);
+            Assert.False(model.DrawerOpen);
             Assert.True(Assert.Single(model.Picker!.Rows).Selected);
         });
 
@@ -139,12 +157,10 @@ public sealed partial class RemoteHostsViewModelTests
             reply.SetResult(true);
             await AsyncAssert.WaitForConditionAsync(() => calls.Count == 2);
             Assert.Equal([lab, lab], calls);
-            Assert.Equal("Runtime stopped", compact ? Assert.Single(model.OtherDevices).Availability
-                : Assert.Single(model.Picker!.Rows, row => !row.Selected).Availability);
+            Assert.Equal("Runtime stopped", Assert.Single(model.Picker!.Rows, row => !row.Selected).Availability);
             store.Saved.Remove(lab);
             await model.ProfileRemovedAsync(lab.Profile.DeviceId.ToString("D"));
-            if (compact) Assert.Empty(model.OtherDevices);
-            else Assert.True(Assert.Single(model.Picker!.Rows).Selected);
+            Assert.True(Assert.Single(model.Picker!.Rows).Selected);
             Assert.False(model.HasSyncedHosts);
             Assert.Equal(store.First, Assert.Single(model.Profiles).Host);
             Assert.Equal(2, calls.Count);
@@ -167,8 +183,10 @@ public sealed partial class RemoteHostsViewModelTests
                 ScanInvitation = _ => Task.FromResult<(CompanionInvitation?, bool)>((invitation, false)),
             };
             await model.RefreshAsync();
+            await model.ShowDevicesAsync();
             Assert.Equal(1, probes);
-            await model.ScanAsync();
+            await model.Picker!.ActionCommand.ExecuteAsync("add");
+            await model.Picker.ActionCommand.ExecuteAsync("qr");
             Assert.True(model.Choosing);
             Assert.Contains("already saved", model.Notice);
             Assert.Equal(1, probes);
@@ -210,12 +228,13 @@ public sealed partial class RemoteHostsViewModelTests
             store.Probe = (_, token) => { pending = token; return response.Task; };
             await using var model = new RemoteHostsViewModel(store);
             await model.RefreshAsync();
-            var profile = Assert.Single(model.Profiles);
+            var opening = model.ShowDevicesAsync();
+            var profile = Assert.Single(model.Picker!.Rows);
             var stopping = dispose ? model.DisposeAsync().AsTask() : model.SuspendAsync();
             await AsyncAssert.WaitForConditionAsync(() => pending.IsCancellationRequested);
             Assert.False(stopping.IsCompleted);
             response.SetResult(true);
-            await stopping;
+            await Task.WhenAll(opening, stopping);
             Assert.NotEqual("Available", profile.Availability);
             Assert.True(model.Choosing);
         });
@@ -236,14 +255,14 @@ public sealed partial class RemoteHostsViewModelTests
                 return pending.Task;
             };
             await using var model = new RemoteHostsViewModel(store);
-            await model.LoadProfilesAsync(checkAvailability: false);
+            await model.RefreshAsync();
             using var invitation = new CompanionInvitation(new(Guid.NewGuid(), new('d', 64), new('e', 32)), new byte[32]);
             model.OfferInvitation(invitation.CreateLink());
             Assert.True(model.HasInvitation);
             await model.SuspendAsync();
             await model.RefreshAsync();
-            var saved = Assert.Single(model.Profiles);
-            Assert.Equal("Not checked", saved.Availability);
+            await model.ShowDevicesAsync();
+            Assert.Empty(model.Picker!.Rows);
             Assert.Equal(0, probes);
             model.SetChooserActive(true);
             Assert.Equal(1, probes);
@@ -252,10 +271,12 @@ public sealed partial class RemoteHostsViewModelTests
             model.SetChooserActive(true);
             Assert.Equal(1, probes);
             pending.SetResult(true);
-            await AsyncAssert.WaitForConditionAsync(() => saved.Availability == "Runtime stopped");
+            await AsyncAssert.WaitForConditionAsync(() => model.Picker.Rows.SingleOrDefault()?.Availability == "Runtime stopped");
             Assert.Equal(2, probes);
             Assert.Equal(0, store.Enrollments);
-            model.ReviewForget(saved);
+            model.Picker.InspectCommand.Execute(Assert.Single(model.Picker.Rows));
+            await model.Picker.ActionCommand.ExecuteAsync("forget");
+            Assert.True(model.Reviewing);
             await model.ForgetAsync();
             Assert.Empty(model.Profiles);
             Assert.Equal(2, probes);

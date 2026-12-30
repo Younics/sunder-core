@@ -9,7 +9,6 @@ public sealed class NativeHubSignInTests
 {
     [Theory]
     [InlineData("device")]
-    [InlineData("pairings")]
     [InlineData("host")]
     public async Task OnlyThePendingReturnCanCompleteTheLoopbackHandoff(string purpose)
     {

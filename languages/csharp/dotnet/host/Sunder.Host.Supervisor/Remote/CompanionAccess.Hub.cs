@@ -71,6 +71,7 @@ internal sealed partial class CompanionAccess
                     if (_closed || _store.Hub is not null || _invitation is not null) throw Denied();
                     Save(_devices, new(reply.LinkId, approval.Name, approval.Account, envelope, []));
                     _credential = bytes.ToArray();
+                    StartRelay();
                 }
             }
             catch
@@ -86,17 +87,25 @@ internal sealed partial class CompanionAccess
     internal async Task UnlinkAsync()
     {
         CompanionSession[] retired;
+        CancellationTokenSource? relayStop;
+        Task? tunnel;
         string account;
         lock (_gate)
         {
             if (_closed || _store.Hub is not { } registration) throw Denied();
             account = HubAccount(registration.LinkId);
             Save(_devices.Where(d => !d.Synced).ToArray(), null);
+            relayStop = _relayStop;
+            tunnel = _tunnel;
+            _relayStop = null;
+            _tunnel = null;
             ClearHubCredential();
             retired = _sessions.Where(s => s.Device.Synced).ToArray();
             foreach (var session in retired) _sessions.Remove(session);
         }
-        await RetireAsync(retired).ConfigureAwait(false);
+        if (relayStop is not null) await relayStop.CancelAsync().ConfigureAwait(false);
+        await Task.WhenAll(RetireAsync(retired), tunnel ?? Task.CompletedTask).ConfigureAwait(false);
+        relayStop?.Dispose();
         _vault?.Delete(account);
     }
 

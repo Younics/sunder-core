@@ -33,6 +33,14 @@ public sealed partial class HostManagementClient
         var connection = RequireLocalOwner(host);
         if (command.HostId != host.HostId || command.ExpectedOwnerRevision == Guid.Empty)
             throw new ArgumentException("The command needs a current local Host selection.", nameof(command));
+        if (command.Action == HostCompanionActions.LaunchBrowser
+            && HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.BrowserWorkspaceV1) is not null)
+            throw new InvalidOperationException("This Host cannot open a local Browser workspace.");
+        if (command.Action == HostCompanionActions.EnableDirect
+            ? !CompanionDirect.Valid(command.Direct)
+                || HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.CompanionDirectV1) is not null
+            : command.Direct is not null)
+            throw new InvalidOperationException("This Host cannot open the selected network addresses.");
         if (command.Action == HostCompanionActions.SetWorkerSettings
             ? command.DeviceId is null || command.DeviceId == Guid.Empty || command.Approval is not null
                 || command.ManagePackages || command.ManageStacks || command.RecoveryChallengeId is not null
@@ -63,14 +71,24 @@ public sealed partial class HostManagementClient
         var reply = await SendAsync(request, ReadOwnerResponseAsync<HostCompanionReply>,
             cancellationToken, _ownerClient).ConfigureAwait(false);
         var expected = CheckStatus(host, connection, reply.Status);
+        if (command.Action == HostCompanionActions.LaunchBrowser)
+        {
+            if (reply.InvitationLink is not null || reply.Recovery is not null || reply.BrowserLink is not { } address
+                || reply.Status.OwnerRevision != command.ExpectedOwnerRevision || reply.Status.RelayOrigin != CompanionOrigin.Current
+                || CompanionHost.ParseWorkspace(address, out _) is not { } workspace || workspace.Id != host.HostId
+                || workspace.Route != host.SupervisorInstanceId.ToString("N"))
+                throw new InvalidDataException("Unexpected local Browser workspace.");
+            return reply;
+        }
         var closed = command.Action is HostCompanionActions.Close or HostCompanionActions.PrepareRecovery
             or HostCompanionActions.Recover;
-        if (reply.Status.OwnerRevision == command.ExpectedOwnerRevision
+        if (reply.BrowserLink is not null || reply.Status.OwnerRevision == command.ExpectedOwnerRevision
             || closed != (expected is null)
             || (command.Action == HostCompanionActions.Invite) != (reply.InvitationLink is not null)
             || (command.Action == HostCompanionActions.PrepareRecovery) != (reply.Recovery is not null)
             || reply.Recovery is { } recovery && (recovery.ChallengeId == Guid.Empty || recovery.ExpiresAt == default)
             || command.Action == HostCompanionActions.Cancel && reply.Status.InvitationExpiresAt is not null
+            || command.Action == HostCompanionActions.EnableDirect && reply.Status.Direct != command.Direct
             || command.Action == HostCompanionActions.LinkHub && (reply.Status.HubName != command.HubLink!.Name
                 || reply.Status.HubAccount != command.HubLink.Account)
             || command.Action == HostCompanionActions.UnlinkHub && reply.Status.HubName is not null
@@ -88,7 +106,7 @@ public sealed partial class HostManagementClient
             throw new InvalidDataException("Unexpected companion command response.");
         if (reply.InvitationLink is { } link && (reply.Status.InvitationExpiresAt is null
             || reply.Status.RelayOrigin != CompanionOrigin.Current
-            || CompanionHost.ParseLink(link, out _) != expected))
+            || CompanionHost.ParseLink(link, out _, out var direct) != expected || direct != reply.Status.Direct))
             throw new InvalidDataException("The invitation does not identify this Host.");
         return reply;
     }
@@ -110,6 +128,7 @@ public sealed partial class HostManagementClient
     {
         if (_getConnection() != connection || status is null || status.HostId != host.HostId
             || status.SupervisorInstanceId != host.SupervisorInstanceId || status.OwnerRevision == Guid.Empty
+            || status.Direct is not null && (status.Identity is null || !CompanionDirect.Valid(status.Direct))
             || status.Devices.Count > 32 || (status.HubAccount is null) != (status.HubName is null)
             || status.HubName is not null && (!CompanionHost.ValidName(status.HubName)
                 || !CompanionHost.IsHex(status.HubAccount, 12)))

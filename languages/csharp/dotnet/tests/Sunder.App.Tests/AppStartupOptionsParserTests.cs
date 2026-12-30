@@ -38,19 +38,19 @@ public sealed class AppStartupOptionsParserTests
         using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-desktop-choice");
         var root = temp.RootPath;
         AppLocalState.EnsureInitialized(root);
-        bool Remote(params string[] args) => DesktopHostChoice.UseRemote(root, AppStartupOptionsParser.Parse(args));
+        static bool Remote(params string[] args) => AppStartupOptionsParser.Parse(args).RemoteHosts == true;
         Assert.False(Remote());
         Assert.True(Remote("--remote"));
         Assert.False(Directory.Exists(Path.Combine(root, "companions")));
-        DesktopHostChoice.Save(root, true);
-        Assert.True(Remote());
-        Assert.True(Remote("--open-at-login"));
+        DesktopHostChoice.Save(root, true, null, true);
+        Assert.False(Remote());
+        Assert.False(Remote("--open-at-login"));
         Assert.False(Remote("--background"));
         Assert.False(Remote("--local"));
         Assert.False(Remote("--dev-package", "."));
         Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", "http://127.0.0.1:5000");
         Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "inherited");
-        Assert.True(Remote());
+        Assert.False(Remote());
         Assert.False(Remote("--runtime-url=http://localhost:4000"));
         var local = AppStartupOptionsParser.Parse(["--local"]);
         Uri Resolve(string preference) => ShellStartupCoordinator.ResolveRuntimeUrl(
@@ -58,23 +58,49 @@ public sealed class AppStartupOptionsParserTests
         Assert.Equal(new Uri("http://localhost:6000/"), Resolve("http://localhost:6000"));
         Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, Resolve("https://remote.invalid/"));
         Assert.Null(local.RuntimeHostPath);
-        DesktopHostChoice.Save(root, false);
-        Assert.False(Remote());
         File.WriteAllText(Path.Combine(root, "companions", "desktop.v1"), "bad");
-        Assert.True(Remote());
+        Assert.False(Remote());
+        Assert.True(Remote("--remote"));
 
-        const string link = "https://companion.invalid/example#pair-v1.private";
-        Assert.False(RuntimeUrlHelper.TryParse(link, out _));
-        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", link);
-        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "test");
-        foreach (var options in new[] { AppStartupOptionsParser.Parse(["--remote"]), AppStartupOptionsParser.Parse([]),
-                     AppStartupOptionsParser.Parse(["--runtime-url", link]), AppStartupOptionsParser.Parse([link]) })
+        foreach (var fragment in new[] { "pair-v1", "pair-v2", "local-v1", "hub-v1" })
         {
-            Assert.True(options.RemoteHosts);
-            Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, options.RuntimeUrl);
-            Assert.Null(options.RuntimeHostPath);
-            Assert.DoesNotContain(options.ParseErrors, error => error.Contains("private", StringComparison.Ordinal));
+            var link = $"https://companion.invalid/#{fragment}.private";
+            Assert.False(RuntimeUrlHelper.TryParse(link, out _));
+            Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", link);
+            Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "test");
+            foreach (var options in new[] { AppStartupOptionsParser.Parse(["--remote"]), AppStartupOptionsParser.Parse([]),
+                         AppStartupOptionsParser.Parse(["--runtime-url", link]), AppStartupOptionsParser.Parse([link]) })
+            {
+                Assert.True(options.RemoteHosts);
+                Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, options.RuntimeUrl);
+                Assert.Null(options.RuntimeHostPath);
+                Assert.DoesNotContain(options.ParseErrors, error => error.Contains("private", StringComparison.Ordinal));
+            }
         }
+    }
+
+    [Fact]
+    public void BrowserWorkspaceRequestIsFixedAndCannotConfigureTheHostOrReturnAddress()
+    {
+        using var environment = PreserveRuntimeEnvironment();
+        const string link = "sunder://workspace/open";
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", "http://127.0.0.1:6000");
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_HOST_PATH", "custom");
+        var options = AppStartupOptionsParser.Parse([link]);
+        Assert.False(options.RemoteHosts);
+        Assert.Equal(AppStartupOptions.DefaultRuntimeUrl, options.RuntimeUrl);
+        Assert.Null(options.RuntimeHostPath);
+        Assert.Equal(new AppLaunchRequest(AppLaunchRequestKind.BrowserWorkspace), options.LaunchRequest);
+        foreach (var suffix in new[] { "/", "?return=https://example.invalid", "#secret", "/../open" })
+            Assert.Equal(AppLaunchRequestKind.Invalid, AppLaunchRequestParser.Parse(link + suffix).Kind);
+        foreach (var argument in new[] { "--remote", "https://companion.invalid/#local-v1.private" })
+        {
+            var mixed = AppStartupOptionsParser.Parse([link, argument]);
+            Assert.True(mixed.RemoteHosts);
+            Assert.Equal(AppLaunchRequestKind.Invalid, mixed.LaunchRequest.Kind);
+            Assert.Null(mixed.RuntimeHostPath);
+        }
+        Assert.Equal(AppLaunchRequestKind.Invalid, AppLaunchRequestParser.Parse(["--dev-package", "test", link]).Kind);
     }
 
     [Fact]

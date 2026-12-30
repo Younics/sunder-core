@@ -47,6 +47,9 @@ public sealed partial class BrowserApp : Application
     [JSImport("takeInvitation", "launch")]
     private static partial string TakeInvitation();
 
+    [JSImport("requestWorkspace", "launch")]
+    private static partial void RequestWorkspace();
+
     [JSImport("chooserActive", "launch")]
     private static partial bool ChooserActive();
 
@@ -66,7 +69,7 @@ public sealed partial class BrowserApp : Application
     private static partial void OpenHub(string url);
 
     [JSImport("waitForHub", "launch")]
-    private static partial Task<string> WaitForHub(string digest, string purpose);
+    private static partial Task<string> WaitForHub(string digest);
 
     [JSImport("stopHub", "launch")]
     private static partial void StopHub(string digest);
@@ -75,7 +78,7 @@ public sealed partial class BrowserApp : Application
     {
         try
         {
-            var value = await WaitForHub(challenge.Digest, challenge.Purpose).WaitAsync(token);
+            var value = await WaitForHub(challenge.Digest).WaitAsync(token);
             return challenge.ReadReturn(value) ?? throw CompanionHub.Invalid();
         }
         finally { StopHub(challenge.Digest); }
@@ -102,6 +105,8 @@ public sealed partial class BrowserApp : Application
             new CompanionAccount(profiles, new CompanionHub(BrowserProfiles.ExchangeAsync)))
         {
             Loopback = new CompanionConnections(profiles, loopback: CompanionRelaySocket.OpenLocalAsync),
+            Workspace = profiles.OpenWorkspaceAsync,
+            RequestWorkspace = RequestWorkspace,
             LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
             Authenticate = SignInAsync,
             ScanInvitation = ScanInvitationAsync,
@@ -123,10 +128,11 @@ public sealed partial class BrowserApp : Application
     {
         hosts.SetChooserActive(ChooserActive());
         await hosts.NetworkChangedAsync(Online());
-        await hosts.LoadProfilesAsync(checkAvailability: false);
         var invitation = TakeInvitation();
-        if (invitation.Length != 0) hosts.OfferInvitation(invitation);
-        else hosts.CheckSavedHosts();
         Ready();
+        await hosts.RefreshAsync();
+        if (invitation.Length == 0 || invitation.StartsWith(CompanionHost.WorkspacePrefix, StringComparison.Ordinal))
+            await hosts.OpenWorkspaceAsync(invitation.Length == 0 ? null : invitation);
+        else hosts.OfferInvitation(invitation);
     }
 }

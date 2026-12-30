@@ -7,7 +7,7 @@ namespace Sunder.App.ViewModels;
 
 internal sealed partial class RemoteHostsViewModel
 {
-    // Capture the chooser's theme once. Switching Hosts must not inherit a
+    // Capture the default theme once. Switching Hosts must not inherit a
     // previous pairing's override or write the local Desktop shell state.
     internal bool DefaultLightTheme { get; init; }
     internal Action<bool>? ApplyTheme { get; init; }
@@ -177,11 +177,11 @@ internal sealed partial class RemoteHostsViewModel
     public bool WideSettings => OnSettings && WideConnected;
     public bool ShowAppearance => OnSettings && ShowHome && FieldPage is null && (WideConnected || AppearanceRequested);
     public bool ShowSettingsMenu => WideSettings || OnSettings && ShowHome && FieldPage is null && !AppearanceRequested;
-    public bool ShowHomeContent => ShowHome && (!OnSettings || ShowAppearance);
+    public bool ShowHomeContent => ShowHome && !ShowWelcome && (!OnSettings || ShowAppearance);
     public bool ShowPresentationHeader => !WideSettings && (ShowAppearance || FieldPage is not null
         || ShowingPresentation && (WideConnected || PrivateView));
     public string DetailTitle => ShowAppearance ? "Appearance" : FieldPage?.Row.PackageName ?? PresentationTitle;
-    public bool CanCloseHome => WideConnected || OnSettings && CompactConnected && PrimaryPane() is not null;
+    public bool CanCloseHome => WideConnected || CompactConnected && !ShowWelcome;
 
     [RelayCommand]
     private void OpenAppearance()

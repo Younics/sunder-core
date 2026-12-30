@@ -69,14 +69,10 @@ public sealed partial class RemoteHostsViewModelTests
                 };
                 var before = surfaces.Count;
                 if (previous is null) await model.ConnectAsync(model.Profiles.Single(p => p.Host == host));
-                else if (compact)
-                {
-                    await model.ShowDevicesAsync();
-                    await model.SwitchDeviceAsync(Assert.Single(model.OtherDevices));
-                }
                 else
                 {
-                    model.TogglePopup("devices");
+                    await model.ShowDevicesAsync();
+                    Assert.Equal(compact, model.DrawerOpen);
                     var picker = model.Picker!;
                     await picker.SelectCommand.ExecuteAsync(picker.Rows.Single(d => d.Host == host));
                 }

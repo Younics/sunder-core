@@ -51,10 +51,11 @@ internal static class StartupHook
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
                         var model = (RemoteHostsViewModel)window.DataContext!;
                         await UntilAsync(() => model.Choosing && !model.Busy, timeout.Token);
-                        Require(model.Profiles.Count == 0 && model.Notice.Length == 0, "Unexpected initial selection.");
+                        Require(model.Profiles.Count == 0 && model.Notice.Length == 0 && !model.ShowStandard && !model.DevicesOpen,
+                            "Unexpected initial selection.");
                         Require(Sunder.App.Program.SingleInstanceCoordinator is { IsPrimary: true },
-                            "The chooser did not acquire its launch scope.");
-                        Console.WriteLine("startup: remote chooser ready");
+                            "The remote workspace did not acquire its launch scope.");
+                        Console.WriteLine("startup: remote workspace ready");
                         await UntilAsync(() => model.Notice.Contains("require local mode", StringComparison.Ordinal), timeout.Token);
                         var lifetime = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
                         Require(lifetime.Windows.Single() == window && model.Choosing && !model.Connected,

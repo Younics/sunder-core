@@ -8,6 +8,127 @@ namespace Sunder.App.Tests;
 public sealed partial class RemoteHostsViewModelTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task LocalWorkspaceNeverEnrollsAndOnlyAnExplicitFirstVisitCanAskDesktop(bool compact)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var direct = store.First with { Profile = store.First.Profile with { Direct = "100.64.1.2" } };
+            var synced = new RememberedHost("Studio", new(direct.Profile.Host, Guid.NewGuid())
+                { LinkId = Guid.NewGuid() }, new('e', 64));
+            store.Saved.AddRange([direct, synced]);
+            var probes = new List<RememberedHost>();
+            store.Probe = (host, _) => { probes.Add(host); return Task.FromResult(true); };
+            var local = new RememberedHost("This device", new(direct.Profile.Host, Guid.Empty), new('d', 64));
+            var requests = 0;
+            Session? workspace = null;
+            await using var model = new RemoteHostsViewModel(store)
+            {
+                Loopback = store, Compact = compact, RequestWorkspace = () => ++requests,
+                Workspace = (launch, _) => Task.FromResult<IRemoteSession?>(launch is null ? workspace : workspace = new(local)),
+            };
+            await model.RefreshAsync();
+            await model.OpenWorkspaceAsync(null);
+            Assert.True(model.Choosing);
+            Assert.False(model.ShowStandard || model.DevicesOpen);
+            Assert.Equal(0, requests);
+            Assert.Empty(probes);
+            if (compact) model.ToggleDrawer();
+            else model.TogglePopup("devices");
+            Assert.Equal(compact, model.DrawerOpen);
+            Assert.Equal(synced, Assert.Single(probes));
+            Assert.Equal(synced, Assert.Single(model.Profiles).Host);
+            await model.Picker!.SelectCommand.ExecuteAsync(Assert.Single(model.Picker.Rows, row => row.Local));
+            Assert.False(model.DevicesOpen || model.DrawerOpen);
+            Assert.Equal(1, requests);
+            Assert.False(model.Pairing);
+            await model.OpenWorkspaceAsync("launch");
+            Assert.True(model.Selected!.Host.Workspace);
+            Assert.Equal("Local workspace", model.Selected.Access);
+            await model.NetworkChangedAsync(false);
+            Assert.True(model.Connected);
+            await model.ShowDevicesAsync();
+            var picker = model.Picker!;
+            Assert.Equal(2, picker.Rows.Count);
+            var here = Assert.Single(picker.Rows, d => d.ThisDevice);
+            Assert.Same(local, here.Host);
+            Assert.True(here.Local);
+            var other = Assert.Single(picker.Rows, row => !row.Selected);
+            Assert.Equal(synced, other.Host);
+            Assert.Equal("Offline", other.Availability);
+            picker.InspectCommand.Execute(here);
+            Assert.True(picker.Details);
+            Assert.False(picker.LocalDetails || picker.CanSwitch);
+            Assert.False(picker.CanForget);
+            await model.BackAsync();
+            Assert.True(workspace!.Disposed);
+            await model.ProfileRemovedAsync(synced.Profile.DeviceId.ToString("D"));
+            store.Saved.Remove(synced);
+            await model.RefreshAsync();
+            await model.ShowDevicesAsync();
+            var restored = Assert.Single(model.Picker!.Rows, d => !d.Local);
+            Assert.Equal(direct, restored.Host);
+            Assert.Equal("Available", restored.Availability);
+            store.Next = new(direct);
+            await model.Picker.SelectCommand.ExecuteAsync(restored);
+            await model.NetworkChangedAsync(true);
+            await model.NetworkChangedAsync(false);
+            Assert.True(model.Connected);
+            Assert.Equal(0, store.Enrollments);
+            Assert.Empty(store.Local);
+            Assert.Equal(1, requests);
+        });
+
+    [Fact]
+    public Task LosingInternetWhileAwaitingDirectApprovalDoesNotCancelPairing()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            await using var model = new RemoteHostsViewModel(store);
+            using var invite = new CompanionInvitation(store.First.Profile.Host, new byte[32], "100.64.1.2");
+            model.OfferInvitation(invite.CreateLink());
+            var opening = model.PairAsync();
+            await WaitForUiAsync();
+            Assert.True(model.Verifying);
+            await model.NetworkChangedAsync(false);
+            Assert.True(model.Verifying);
+            store.Admission.SetResult(new Session(store.First with
+                { Profile = store.First.Profile with { Direct = invite.Direct } }));
+            await opening;
+            Assert.True(model.Connected);
+            Assert.Equal(1, store.Enrollments);
+            Assert.Empty(store.Connections);
+        });
+
+    [Fact]
+    public Task CancelledWorkspaceCannotTakeOverTheNextSelectionOrPromptDesktop()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var pending = new TaskCompletionSource<IRemoteSession?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requests = 0;
+            await using var model = new RemoteHostsViewModel(store)
+            {
+                Loopback = store, Workspace = (_, _) => pending.Task, RequestWorkspace = () => ++requests,
+            };
+            var opening = model.ThisDeviceAsync();
+            Assert.True(model.Connecting);
+            Assert.True(model.WideShell);
+            await model.ShowDevicesAsync();
+            await model.Picker!.ActionCommand.ExecuteAsync("add");
+            await model.Picker.ActionCommand.ExecuteAsync("link");
+            var late = new Session(new("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64)));
+            pending.SetResult(late);
+            await opening;
+            Assert.True(late.Disposed);
+            Assert.Equal(0, late.Reads);
+            Assert.True(model.Pairing);
+            Assert.Equal(0, requests);
+            Assert.Empty(store.Saved);
+        });
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task ThisDeviceUsesTheMatchedEnrollmentAcrossSwitchesAndNetworkChanges(bool compact)
@@ -39,19 +160,10 @@ public sealed partial class RemoteHostsViewModelTests
             await model.ConnectAsync(model.Profiles[0]);
             Assert.False(model.Selected!.Local);
             direct.Next = new Session(local);
-            if (compact)
-            {
-                await model.ShowDevicesAsync();
-                Assert.True(model.HasLocalDevice);
-                await model.DeviceActionAsync("local");
-            }
-            else
-            {
-                model.TogglePopup("devices");
-                var picker = model.Picker!;
-                Assert.False(picker.Rows.Single(d => d.Selected).ThisDevice);
-                await picker.SelectCommand.ExecuteAsync(Assert.Single(picker.Rows, d => d.Local));
-            }
+            await model.ShowDevicesAsync();
+            var picker = model.Picker!;
+            Assert.False(picker.Rows.Single(d => d.Selected).ThisDevice);
+            await picker.SelectCommand.ExecuteAsync(Assert.Single(picker.Rows, d => d.Local));
             Assert.True(relay.Next.Disposed);
             Assert.True(model.Selected!.Local);
             Assert.Equal(local, model.Selected.Host);
@@ -61,30 +173,21 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.True(model.Connected);
             Assert.False(direct.Next.Disposed);
             await model.BackAsync();
-            Assert.Equal("Available", model.Profiles.Single(p => p.Local).Availability);
-            Assert.Equal("Offline", model.Profiles.Single(p => !p.Local).Availability);
+            await model.ShowDevicesAsync();
+            Assert.Equal("Available", model.Picker!.Rows.Single(p => p.ThisDevice).Availability);
+            Assert.Equal("Offline", model.Picker.Rows.Single(p => !p.ThisDevice).Availability);
             Assert.Equal(local, Assert.Single(probes));
+            model.Dismiss();
             await model.NetworkChangedAsync(true);
             relay.Next = new Session(remote);
             await model.ConnectAsync(model.Profiles[0]);
             direct.Next = new Session(local);
-            if (compact)
-            {
-                await model.ShowDevicesAsync();
-                Assert.False(model.HasLocalDevice);
-                var row = Assert.Single(model.OtherDevices);
-                Assert.True(row.Local);
-                await model.SwitchDeviceAsync(row);
-            }
-            else
-            {
-                model.TogglePopup("devices");
-                var picker = model.Picker!;
-                Assert.Equal(2, picker.Rows.Count);
-                var row = Assert.Single(picker.Rows, d => d.ThisDevice);
-                Assert.Equal(local, row.Host);
-                await picker.SelectCommand.ExecuteAsync(row);
-            }
+            await model.ShowDevicesAsync();
+            picker = model.Picker!;
+            Assert.Equal(2, picker.Rows.Count);
+            var row = Assert.Single(picker.Rows, d => d.ThisDevice);
+            Assert.Equal(local, row.Host);
+            await picker.SelectCommand.ExecuteAsync(row);
             Assert.True(model.Selected!.Local);
             Assert.Equal(1, discoveries);
             Assert.Equal([local, local], direct.Connections);

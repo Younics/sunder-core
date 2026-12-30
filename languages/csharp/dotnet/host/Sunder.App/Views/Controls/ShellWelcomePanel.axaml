@@ -10,7 +10,7 @@
     <Grid RowDefinitions="Auto,Auto,Auto,Auto"
           RowSpacing="18">
       <Border Classes="welcome-logo-frame">
-        <Image Source="avares://Sunder.App/Assets/Images/icon.png"
+        <Image Source="avares://Sunder.App/Assets/Images/logo.png"
                RenderOptions.BitmapInterpolationMode="HighQuality"
                Stretch="Uniform" />
       </Border>
@@ -18,29 +18,24 @@
       <StackPanel Grid.Row="1"
                   Spacing="8"
                   HorizontalAlignment="Center">
-        <TextBlock Classes="welcome-eyebrow"
-                   Text="YOUR NEW WORKSPACE" />
         <TextBlock Classes="welcome-title"
-                   Text="Welcome to Sunder" />
+                   Text="Welcome to Sunder" TextWrapping="Wrap" />
         <TextBlock Classes="welcome-subtitle"
-                   Text="Start with a Stack or move package views into the middle bar to set up your workspace."
+                   Text="Install a Stack to get a set of packages and settings, or choose individual packages for this computer."
                    TextWrapping="Wrap" />
       </StackPanel>
 
-      <Border Grid.Row="2"
-              Height="1"
-              Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
-
-      <StackPanel Grid.Row="3"
-                  Orientation="Horizontal"
-                  Spacing="12"
-                  HorizontalAlignment="Center">
+      <WrapPanel Grid.Row="2" ItemSpacing="10" LineSpacing="8" HorizontalAlignment="Center">
         <Button Classes="primary-action"
                 Content="Browse Stacks"
                 Command="{Binding OpenStacksCommand}" />
         <Button Classes="secondary-action"
-                Content="Open Settings"
-                Command="{Binding OpenSettingsCommand}" />
+                Content="Browse Packages"
+                Command="{Binding OpenPackagesCommand}" />
+      </WrapPanel>
+      <StackPanel Grid.Row="3" Spacing="6" HorizontalAlignment="Center">
+        <TextBlock Classes="caption" Text="Already using Sunder on another computer?" TextAlignment="Center" TextWrapping="Wrap" />
+        <Button Classes="secondary-action" HorizontalAlignment="Center" Content="Pair a device" Click="OpenDevices" />
       </StackPanel>
     </Grid>
   </Border>

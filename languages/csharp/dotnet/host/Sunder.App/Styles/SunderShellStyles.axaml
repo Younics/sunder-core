@@ -796,14 +796,6 @@
     <Setter Property="BoxShadow" Value="{DynamicResource Sunder.Shadow.WelcomeLogo}" />
   </Style>
 
-  <Style Selector="TextBlock.welcome-eyebrow">
-    <Setter Property="HorizontalAlignment" Value="Center" />
-    <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Accent}" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LetterSpacing" Value="3" />
-  </Style>
-
   <Style Selector="TextBlock.welcome-title">
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Primary}" />

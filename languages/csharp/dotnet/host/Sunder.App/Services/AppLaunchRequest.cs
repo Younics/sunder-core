@@ -28,14 +28,18 @@ public enum AppLaunchRequestKind
     StackDetails,
     StackUse,
     StackFile,
+    BrowserWorkspace,
 }
 
 public static class AppLaunchRequestParser
 {
+    internal const string BrowserWorkspaceLink = "sunder://workspace/open";
     private static readonly Regex StackIdRegex = new("^[a-z0-9]+([.-][a-z0-9]+)*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public static AppLaunchRequest Parse(IReadOnlyList<string> args)
     {
+        if (args.Count > 1 && args.Contains(BrowserWorkspaceLink))
+            return AppLaunchRequest.Invalid("Open the local workspace separately.");
         foreach (var arg in args)
         {
             var request = Parse(arg);
@@ -56,6 +60,9 @@ public static class AppLaunchRequestParser
         }
 
         var trimmed = value.Trim();
+        // The link can only ask Desktop to show a confirmation. It can never
+        // choose a destination, pass credentials or select a different Host.
+        if (value == BrowserWorkspaceLink) return new(AppLaunchRequestKind.BrowserWorkspace);
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && string.Equals(uri.Scheme, "sunder", StringComparison.OrdinalIgnoreCase))
         {
             return ParseSunderUri(uri);

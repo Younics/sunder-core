@@ -15,7 +15,7 @@
     </StackPanel>
     <Button.Flyout>
       <Flyout FlyoutPresenterClasses="device-picker" Placement="BottomEdgeAlignedRight" Opened="Opened" Closed="Closed">
-        <views:DevicePicker />
+        <views:DevicePicker Width="370" />
       </Flyout>
     </Button.Flyout>
   </Button>

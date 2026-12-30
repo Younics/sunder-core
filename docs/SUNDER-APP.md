@@ -27,9 +27,23 @@ The App stages the bundled Supervisor and Runtime worker under current-user appl
 
 Open **Devices** beside the bell and select **This device** to see the Host, Runtime and address. Use **Start Host** to reconnect a disconnected local Host, or **Start Runtime**, **Stop Runtime** and **Restart Runtime** to control its worker. While Runtime is running, the displayed address and the **Stop**, **Restart** and **Refresh** actions use the current connection, even if the address editor has an unapplied edit. An explicit Stop persists across desktop launches. During connection loss the status bar shows an amber dot and `Runtime reconnecting...`. Open views remain interactive. After reconnect, the App obtains fresh permits and RPC clients for unchanged package views; changed, disabled or removed views retire. Actions can wait for a connection before dispatch, subject to cancellation, deadline, target availability and Quit. An action whose delivery is uncertain reports an interruption.
 
-**Devices → Add device** opens guest pairing after you confirm the switch to
-paired Desktop. Scan the QR code with your device camera or use a private
-link, then approve the request on the other computer. **Remote access**
+Desktop opens **This device** on every normal launch, including offline.
+When the main pane is empty, **Welcome to Sunder** offers **Browse Stacks**
+and **Browse Packages**. Choose **Pair a device** to open the same **Devices**
+popover as the toolbar. On compact screens this opens the menu and popover
+together.
+
+To open the [local workspace in Browser](COMPANION-RELAY.md#connect-on-this-device),
+choose **Devices → This device → Open in browser**. You can also choose
+**Devices → This device** in Browser and confirm in Desktop. No pairing or
+account is needed. Browser resumes the workspace while the same Host is running.
+
+**Devices → Add device** opens direct pairing after you confirm the switch
+to a remote workspace. On the other computer, open **Remote access**, select the
+private LAN or VPN addresses to share and choose **Allow direct connections**.
+Scan its QR code or use the private link and approve the request there.
+Direct pairings work on reachable networks, including Tailscale, without Hub
+or Sunder Tunnel. **Remote access**
 manages incoming connections, per-device package and Stack permissions
 and [access to individual settings](COMPANION-RELAY.md#share-individual-settings)
 on this computer. **Stacks → Host library** shows the archives shared with
@@ -38,21 +52,11 @@ review. [Manage Stacks](COMPANION-RELAY.md#manage-stacks) explains how
 paired devices use these archives.
 See [pairing and the wide workspace](COMPANION-RELAY.md#pair-and-disconnect).
 
-To use the Browser app on this computer, open **Remote access** in Desktop
-and choose **Find local Host** in the Browser. The default Host supports
-[direct Browser pairing](COMPANION-RELAY.md#connect-on-this-device) while
-the relay is unavailable. The Browser uses the permissions of its paired
-device. Closing access ends both direct and relayed sessions.
-
-Pairing stays local even if you are signed in. Use [Sync devices](COMPANION-RELAY.md#sync-devices)
-to save guest device names and public fingerprints in Hub after two-factor
-verification. This leaves guest access and permissions unchanged.
-
-To use [Hosts linked to your account](COMPANION-RELAY.md#connect-linked-hosts),
-choose **Devices → This device → Connect linked Hosts**. Remote Hosts and the
-connected profile also offer this action. Clerk handles sign-in and the
-authenticator code in your browser. Choose a Host after you return. Local
-Desktop needs no pairing, account or network service.
+Signing in leaves your direct pairings on this device. To use
+[Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub), link
+each Host in **Remote access**, then choose **Sync devices** on your client.
+Hub requires authenticator verification. Synced Hosts automatically connect
+through Sunder Tunnel and have their own permissions.
 
 An unoccupied custom loopback URL can host the managed Runtime during development; non-loopback URLs are connect-only and require matching authenticated connection information.
 
@@ -241,7 +245,7 @@ Sunder.App.exe --runtime-host-path C:\Sunder\Sunder.Host.Supervisor.exe
 
 Argument forms:
 
-- `--local` or `--remote` (use alone to open the local Desktop or the saved Host chooser)
+- `--local` or `--remote` (use alone to open the local Desktop or an empty remote workspace for this session)
 - `--dev-package <folder>`
 - `--dev-package=<folder>`
 - `--watch` (requires at least one `--dev-package`)

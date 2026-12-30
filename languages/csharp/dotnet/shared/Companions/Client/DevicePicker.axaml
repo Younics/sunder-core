@@ -1,6 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Sunder.App.ViewModels" x:Class="Sunder.App.Views.DevicePicker"
-             x:DataType="vm:DevicePickerViewModel" Width="370" MaxHeight="620"
+             x:DataType="vm:DevicePickerViewModel" MaxHeight="620"
              Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}" KeyboardNavigation.TabNavigation="Cycle">
   <UserControl.Styles>
     <Style Selector="Button.pick">
@@ -72,6 +72,16 @@
       <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Focus}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Grid.small Button.pick:not(.icon)">
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector="Grid.small Button.pick.icon">
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Width" Value="34" />
+    </Style>
+    <Style Selector="Grid.small Border.device TextBlock.badge">
+      <Setter Property="FontSize" Value="10" />
+    </Style>
     <Style Selector="TextBlock.hint">
       <Setter Property="Foreground" Value="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
       <Setter Property="FontSize" Value="12" />
@@ -86,7 +96,7 @@
   </UserControl.Styles>
   <Border Padding="9,7,9,8" Background="{DynamicResource Sunder.Brush.Surface.Popover}" CornerRadius="18"
           BorderBrush="{DynamicResource Sunder.Brush.Border.Strong}" BorderThickness="1">
-    <Grid RowDefinitions="40,1,*,Auto">
+    <Grid RowDefinitions="44,1,*,Auto" Classes.small="{Binding Compact}">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,0,4,6">
         <Button Classes="pick icon" Command="{Binding ActionCommand}" CommandParameter="back"
                 IsVisible="{Binding !Listing}" Margin="2,0,-4,0" AutomationProperties.Name="Back">
@@ -125,12 +135,12 @@
                                   Data="M4 16V6Q4 4 6 4H18Q20 4 20 6V16ZM4 16L2 19V20H22V19L20 16" />
                           </Grid>
                           <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                               <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
                                          FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                              <Border Grid.Column="1" IsVisible="{Binding ThisDevice}" BorderThickness="1" CornerRadius="5"
+                              <Border Grid.Column="1" IsVisible="{Binding ShowBadge}" BorderThickness="1" CornerRadius="5"
                                       BorderBrush="{DynamicResource Sunder.Brush.Border.Strong}" Padding="5,1">
-                                <TextBlock Classes="hint" Text="This device" FontSize="11" />
+                                <TextBlock Classes="hint badge" Text="This device" FontSize="11" />
                               </Border>
                             </Grid>
                             <Grid ColumnDefinitions="6,*" ColumnSpacing="6">
@@ -153,14 +163,23 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Classes="hint" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <Button Classes="pick" IsVisible="{Binding HubAvailable}" Content="Sunder Hub" Command="{Binding ActionCommand}" CommandParameter="hub" />
+          </StackPanel>
+          <StackPanel IsVisible="{Binding Hub}" Margin="8,14,8,7" Spacing="8">
+            <TextBlock Classes="hint" FontSize="13" LineHeight="20"
+                       Text="Sync linked Hosts through Sunder Tunnel with an authenticator app. Your direct pairings stay on this device." />
+            <Button Classes="pick amber" Content="{Binding HubAction}" Command="{Binding ActionCommand}" CommandParameter="sync" IsEnabled="{Binding CanAdd}" />
+            <Button Classes="pick" Content="Manage in Hub" Command="{Binding ActionCommand}" CommandParameter="manage" />
           </StackPanel>
           <ContentControl Name="LocalContent" IsVisible="{Binding LocalDetails}" Margin="8,14,8,7" HorizontalContentAlignment="Stretch" />
-          <Button Classes="pick" IsVisible="{Binding LocalDetails}" Command="{Binding ActionCommand}" CommandParameter="saved"
-                  Content="Saved Hosts and sync…" />
-          <Button Classes="pick" IsVisible="{Binding LocalDetails}" Command="{Binding ActionCommand}" CommandParameter="hub"
-                  Content="Connect linked Hosts…" />
+          <StackPanel IsVisible="{Binding LocalDetails}">
+            <Button Classes="pick" IsVisible="{Binding RemoteAccess}" Command="{Binding ActionCommand}" CommandParameter="browser"
+                    Content="Open in browser" />
+            <Button Classes="pick" Command="{Binding ActionCommand}" CommandParameter="hub" Content="Sync devices…" />
+          </StackPanel>
           <StackPanel IsVisible="{Binding Details}" Margin="8,14,8,7" Spacing="10">
             <TextBlock Text="{Binding Detail.Availability}" FontWeight="SemiBold" />
+            <TextBlock Classes="hint" Text="{Binding Detail.Access}" />
             <StackPanel Spacing="6" IsVisible="{Binding !Detail.Local}">
               <TextBlock Classes="hint" Text="Host fingerprint" />
               <SelectableTextBlock Text="{Binding Detail.Key}" TextWrapping="Wrap" FontSize="12" />
@@ -179,7 +198,7 @@
                     Command="{Binding ActionCommand}" CommandParameter="forget" />
           </StackPanel>
           <StackPanel IsVisible="{Binding Adding}" Margin="8,14,8,7" Spacing="6">
-            <TextBlock Classes="hint" FontSize="13" LineHeight="20" Text="On the computer you want to connect to, open Devices → Remote access and choose Pair a device." />
+            <TextBlock Classes="hint" FontSize="13" LineHeight="20" Text="On the other computer, open Devices → Remote access. Allow direct connections over your LAN or VPN, then choose Pair a device." />
             <Button Classes="pick" Height="44" Command="{Binding ActionCommand}" CommandParameter="qr" Padding="3,0">
               <Grid ColumnDefinitions="18,*,8" ColumnSpacing="12">
                 <Path Classes="stroke" Data="M1 1H8V8H1ZM14 1H21V8H14ZM1 14H8V21H1ZM14 14H17V17H21M14 21H17M21 13V14" />
@@ -208,7 +227,7 @@
       <StackPanel Grid.Row="3" IsVisible="{Binding Listing}" Spacing="7">
         <Border Classes="rule" />
         <Grid ColumnDefinitions="*,Auto,Auto">
-          <Button Classes="pick amber" Command="{Binding ActionCommand}" CommandParameter="add">
+          <Button Classes="pick amber" Command="{Binding ActionCommand}" CommandParameter="add" IsEnabled="{Binding CanAdd}">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <Path Classes="stroke" Width="14" Height="14" Data="M4 12H20M12 4V20" />
               <TextBlock Text="Add device" FontSize="14" />
@@ -220,7 +239,7 @@
               <TextBlock Text="Remote access" />
             </StackPanel>
           </Button>
-          <Button Classes="pick" Grid.Column="2" IsVisible="{Binding Paired}" Command="{Binding ActionCommand}" CommandParameter="confirm">
+          <Button Classes="pick" Grid.Column="2" IsVisible="{Binding HasSession}" Command="{Binding ActionCommand}" CommandParameter="confirm">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Path Classes="stroke" Data="M10 3H3V21H10M9 12H23M17 6L23 12L17 18" />
               <TextBlock Text="Disconnect" />

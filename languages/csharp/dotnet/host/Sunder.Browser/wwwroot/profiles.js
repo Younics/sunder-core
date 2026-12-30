@@ -87,10 +87,15 @@ async function transaction(mode, stores, run, { cache = false } = {}) {
     } finally { if (!cache) db.close(); }
 }
 
+const workspace = "workspace";
 function identity(metadata) {
     if (typeof metadata !== "string" || metadata.length > 1024) throw invalid();
     const { profile, deviceFingerprint } = JSON.parse(metadata);
-    return { id: profile.host.id, device: deviceFingerprint, metadata };
+    // Keep an independent sealed key and view library for a direct pairing.
+    // Existing synced/legacy records retain their original storage keys.
+    const id = profile.deviceId === "00000000-0000-0000-0000-000000000000" ? workspace :
+        profile.direct === undefined ? profile.host.id : "direct:" + profile.host.id;
+    return { id, device: deviceFingerprint, metadata };
 }
 
 function check(row, expected) {
@@ -101,7 +106,7 @@ function check(row, expected) {
 // Keep the route hint beside its exact enrollment, outside the sealed
 // metadata. A list refresh replaces the hints, including after a tab change.
 let localProfiles = new Set();
-async function readProfiles(limit) {
+export async function list(limit) {
     const rows = await transaction("readonly", ["hosts"], (hosts, _, on) => {
         on(hosts.getAll(undefined, limit + 1), rows => {
             if (rows.length > limit) throw invalid();
@@ -109,32 +114,8 @@ async function readProfiles(limit) {
             return rows;
         });
     });
-    return rows;
-}
-
-export async function list(limit) {
-    const rows = await readProfiles(limit);
     localProfiles = new Set(rows.filter(row => row.local === true).map(row => row.metadata));
     return "[" + rows.map(row => row.metadata).join(",") + "]";
-}
-
-// Never change the canonical metadata authenticated by the sealed key.
-// The flag belongs to this enrollment and is discarded on forget.
-export async function confirmGuest(metadata) {
-    const expected = identity(metadata);
-    await transaction("readwrite", ["hosts"], (hosts, _, on) => {
-        on(hosts.get(expected.id), row => {
-            check(row, expected);
-            if (row.confirmed !== true) hosts.put({ ...row, confirmed: true });
-        });
-    });
-}
-
-export async function confirmedGuests(expected, limit) {
-    const rows = await readProfiles(limit);
-    if ("[" + rows.map(row => row.metadata).join(",") + "]" !== expected) throw invalid();
-    return "[" + rows.filter(row => row.confirmed === true && !JSON.parse(row.metadata).profile.linkId)
-        .map(row => row.metadata).join(",") + "]";
 }
 
 export function isLocal(metadata) {
@@ -170,6 +151,7 @@ async function protect(metadata, seed) {
 export async function stage(metadata, seed, limit, local = false) {
     try {
         const { row, envelope } = await protect(metadata, seed);
+        if (row.id === workspace) throw invalid();
         await transaction("readwrite", ["hosts", "keys"], (hosts, keys, on) => {
             on(hosts.count(), count => {
                 if (count >= limit) throw invalid();
@@ -194,6 +176,7 @@ export async function stageSynced(expected, additions, seeds, limit) {
                     "[" + rows.map(r => r.metadata).join(",") + "]" !== expected) throw invalid();
                 for (const row of rows) check(row, identity(row.metadata));
                 for (const { row, envelope } of items) {
+                    if (row.id === workspace) throw invalid();
                     hosts.add(row);
                     keys.add(envelope, row.id);
                 }
@@ -203,13 +186,12 @@ export async function stageSynced(expected, additions, seeds, limit) {
 }
 
 // No credentials from the Hub tab accompany this single-use exchange.
-export async function connectHub(request, pairings) {
+export async function connectHub(request) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-        const url = pairings ? "https://hub.sunderapp.io/api/v1/remote/pairings" : "https://hub.sunderapp.io/api/v1/remote/connect";
-        if (typeof pairings !== "boolean" || !(request instanceof Uint8Array) || request.length > (pairings ? 16384 : 8192))
-            throw invalid();
+        const url = "https://hub.sunderapp.io/api/v1/remote/connect";
+        if (!(request instanceof Uint8Array) || request.length > 8192) throw invalid();
         const response = await fetch(url, {
             method: "POST", body: request, headers: { "Content-Type": "application/json" },
             cache: "no-store", credentials: "omit", mode: "cors", redirect: "error",
@@ -242,11 +224,38 @@ export async function open(metadata) {
             on(keys.get(row.id), envelope => envelope);
         });
     });
+    return decrypt(metadata, { key, iv, sealed });
+}
+
+async function decrypt(metadata, { key, iv, sealed }) {
     if (!(key instanceof CryptoKey) || key.extractable || key.type !== "secret" ||
         key.algorithm.name !== "AES-GCM" || key.algorithm.length !== 256 ||
         !(iv instanceof Uint8Array) || iv.length !== 12 ||
         !(sealed instanceof ArrayBuffer) || sealed.byteLength !== 48) throw invalid();
     return { seed: new Uint8Array(await crypto.subtle.decrypt(parameters(metadata, iv), key, sealed)) };
+}
+
+// A local launch is separate from the paired Host index. Only the running
+// Supervisor can resume it. Never retain the single-use launch ticket.
+export async function saveWorkspace(metadata, seed) {
+    try {
+        const { row, envelope } = await protect(metadata, seed);
+        if (row.id !== workspace) throw invalid();
+        await transaction("readwrite", ["hosts", "keys", "assets", "sizes"], (_, keys, on, tx) => {
+            keys.put({ ...row, ...envelope }, workspace);
+            tx.objectStore("assets").delete(library(workspace));
+            tx.objectStore("sizes").delete(library(workspace));
+        });
+    } finally { seed.fill(0); }
+}
+
+export async function loadWorkspace() {
+    const row = await transaction("readonly", ["hosts", "keys"], (_, keys, on) => {
+        on(keys.get(workspace), value => value);
+    });
+    if (!row) return {};
+    check(row, identity(row.metadata));
+    return { metadata: row.metadata, ...await decrypt(row.metadata, row) };
 }
 
 export function clear(result) { result.seed.fill(0); }
@@ -261,8 +270,9 @@ export async function hashAsset(bytes) {
 const library = id => IDBKeyRange.bound([id], [id, []]);
 export async function readAsset(metadata, digest, size) {
     const row = identity(metadata);
-    const file = await transaction("readonly", ["hosts", "assets"], (hosts, _, on, tx) => {
-        on(hosts.get(row.id), current => {
+    const local = row.id === workspace;
+    const file = await transaction("readonly", local ? ["hosts", "keys", "assets"] : ["hosts", "assets"], (hosts, keys, on, tx) => {
+        on((local ? keys : hosts).get(row.id), current => {
             check(current, row);
             on(tx.objectStore("assets").get([row.id, digest]), value => value);
         });
@@ -274,8 +284,10 @@ export async function readAsset(metadata, digest, size) {
 export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {
     const row = identity(metadata);
     const file = new Blob([bytes]);
-    return transaction("readwrite", ["hosts", "assets", "sizes"], (hosts, _, on, tx) => {
-        on(hosts.get(row.id), current => {
+    const local = row.id === workspace;
+    const stores = local ? ["hosts", "keys", "assets", "sizes"] : ["hosts", "assets", "sizes"];
+    return transaction("readwrite", stores, (hosts, keys, on, tx) => {
+        on((local ? keys : hosts).get(row.id), current => {
             check(current, row);
             const assets = tx.objectStore("assets"), sizes = tx.objectStore("sizes");
             on(sizes.getAll(library(row.id), maxFiles + 1), entries => {

@@ -51,6 +51,10 @@ public sealed class HostManagementClientTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host, command));
         }
         selected = local;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host,
+            command with { Action = HostCompanionActions.LaunchBrowser }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host,
+            command with { Action = HostCompanionActions.EnableDirect, Direct = "100.64.1.2" }));
         await Assert.ThrowsAsync<ArgumentException>(() =>
             client.SubmitCompanionCommandAsync(host, command with { HostId = Guid.NewGuid() }));
         Assert.Equal(0, calls);
@@ -82,6 +86,25 @@ public sealed class HostManagementClientTests
         reply = issued;
         await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
         Assert.Equal(12, calls);
+        host = host with { SupportedFeatures = [.. host.SupportedFeatures, HostProtocolFeatures.BrowserWorkspaceV1,
+            HostProtocolFeatures.CompanionDirectV1] };
+        switchDuringRequest = false;
+        selected = local;
+        command = command with { Action = HostCompanionActions.LaunchBrowser };
+        var launch = $"{origin}/#local-v1.{host.HostId:N}.{host.SupervisorInstanceId:N}.{new string('a', 64)}.{new string('c', 64)}";
+        reply = new(initial, null) { BrowserLink = launch };
+        Assert.Equal(launch, (await client.SubmitCompanionCommandAsync(host, command)).BrowserLink);
+        foreach (var invalid in new[] { launch.Replace(origin, "https://other.invalid"), launch + ".extra", link,
+                     launch.Replace(host.SupervisorInstanceId.ToString("N"), Guid.NewGuid().ToString("N")) })
+        {
+            reply = reply with { BrowserLink = invalid };
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        }
+        command = command with { Action = HostCompanionActions.EnableDirect, Direct = "100.64.1.2" };
+        reply = new(initial with { OwnerRevision = Guid.NewGuid(), Direct = "100.64.1.3" }, null);
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host,
+            command with { Direct = "127.0.0.1" }));
     }
 
     [Fact]

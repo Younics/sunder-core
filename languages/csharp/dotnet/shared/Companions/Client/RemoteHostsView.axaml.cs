@@ -127,14 +127,15 @@ public partial class RemoteHostsView : UserControl
         {
             case nameof(model.ModalOpen):
             case nameof(model.PopupOpen):
-            case nameof(model.WideConnected):
+            case nameof(model.WideShell):
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (_model == model)
                         this.FindControl<CompanionWorkspace>("Wide")!.UpdateOverlayFocus();
                 }, DispatcherPriority.Background);
                 break;
-            case nameof(model.CompactConnected):
+            case nameof(model.CompactShell):
+                if (model.CompactShell && model.DrawerOpen) break;
                 ++_animation;
                 _pointer = null;
                 _dragging = false;
@@ -142,14 +143,14 @@ public partial class RemoteHostsView : UserControl
                 break;
             case nameof(model.DrawerOpen):
                 Settle();
-                if (model.DrawerOpen) _drawer.FocusMenu(model.ShowingSheet);
+                if (model.DrawerOpen) _drawer.FocusMenu(model.DevicesOpen);
                 else this.FindControl<Button>("MenuButton")!.Focus();
                 break;
             case nameof(model.ReduceMotion):
                 if (model.ReduceMotion && !_dragging) Settle();
                 break;
-            case nameof(model.Sheet):
-                if (model.DrawerOpen) _drawer.FocusMenu(model.ShowingSheet);
+            case nameof(model.DevicesOpen):
+                if (model.DrawerOpen) _drawer.FocusMenu(model.DevicesOpen);
                 break;
             case nameof(model.Pins):
             case nameof(model.PresentationTitle):
@@ -203,17 +204,17 @@ public partial class RemoteHostsView : UserControl
 
     internal void DragDrawer(double distance, bool released)
     {
-        if (_model is not { CompactConnected: true, DrawerOpen: false } || _push.DrawerWidth <= 0) return;
+        if (_model is not { CompactShell: true, DrawerOpen: false, Busy: false } || _push.DrawerWidth <= 0) return;
         ++_animation;
         if (!released) Move(distance / _push.DrawerWidth);
-        else if (distance > Math.Min(70, _push.DrawerWidth * .24)) _model.DrawerOpen = true;
+        else if (distance > Math.Min(70, _push.DrawerWidth * .24)) _model.ToggleDrawer();
         else Settle();
     }
 
     private void StartDrag(object? sender, PointerPressedEventArgs e)
     {
-        if (_model is not { CompactConnected: true } model || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (model.ShowingSheet)
+        if (_model is not { CompactShell: true, Busy: false } model || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (model.DevicesOpen)
         {
             if (e.Source == _shade) model.Dismiss();
             return;
@@ -268,7 +269,7 @@ public partial class RemoteHostsView : UserControl
         var epoch = ++_animation;
         var start = _push.Progress;
         var end = _model?.DrawerOpen == true ? 1 : 0;
-        if (_model is not { CompactConnected: true, ReduceMotion: false } || TopLevel.GetTopLevel(this) is not { } root || start == end)
+        if (_model is not { CompactShell: true, ReduceMotion: false } || TopLevel.GetTopLevel(this) is not { } root || start == end)
         {
             Move(end);
             return;

@@ -33,15 +33,14 @@ internal sealed class CompanionHub(Func<Uri, byte[], CancellationToken, Task<byt
     internal async Task<T> PostAsync<TRequest, T>(string action, TRequest request,
         JsonTypeInfo<TRequest> input, JsonTypeInfo<T> output, CancellationToken token) where T : class
     {
-        if (action is not ("link" or "connect" or "check" or "pairings")) throw new ArgumentException(nameof(action));
+        if (action is not ("link" or "connect" or "check")) throw new ArgumentException(nameof(action));
         var url = new Uri($"{Origin}/api/v1/remote/{action}");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(13));
         var bytes = JsonSerializer.SerializeToUtf8Bytes(request, input);
         try
         {
-            if (bytes.Length > (action == "pairings" ? 16384 : 8192)) throw Invalid();
-            deadline.Token.ThrowIfCancellationRequested();
+            if (bytes.Length > 8192) throw Invalid();
             var result = await (send ?? SendNativeAsync)(url, bytes, deadline.Token).ConfigureAwait(false);
             try
             {

@@ -17,6 +17,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     {
         internal readonly CancellationTokenSource Stop = new();
         internal bool Local;
+        internal bool Workspace;
+        internal bool RequiresInternet;
         internal Guid? Enrollment;
         // A forget notification can arrive after storage commits the pairing
         // but before either the posted approval prompt or admission runs.
@@ -33,22 +35,23 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private readonly CancellationTokenSource _lifetime = new();
     private Selection? _selection;
     private long _profileRevision;
+    private RememberedHost[] _inventory = [];
     private CompanionInvitation? _invitation;
     private CancellationTokenSource? _expiry;
     private bool _disposed;
 
-    public sealed partial class ProfileRow(RememberedHost host, bool local = false) : ObservableObject
+    public sealed class ProfileRow(RememberedHost host, bool local = false)
     {
         internal RememberedHost Host => host;
-        [ObservableProperty] private string _availability = "Not checked";
         public string Name => Host.Name;
         public bool Local => local;
         public string HostKey => Fingerprint(Host.Profile.Host.Fingerprint);
         public string DeviceKey => Fingerprint(Host.DeviceFingerprint);
-        public string Access => Host.Profile.LinkId is null ? "Guest pairing" : "Linked through Hub";
+        public string Access => Host.Workspace ? "Local workspace" : Host.Profile.LinkId.HasValue ? "Synced · Sunder Tunnel"
+            : Host.Profile.Direct is not null ? "Direct · LAN or VPN" : "Legacy pairing";
         public string ForgetHelp => Host.Profile.LinkId is null
             ? "This removes the saved key from this device. Revoke this device on the Host to end its access. You’ll need a new invitation to connect again."
-            : "This removes the saved key here. Revoke this device in Hub to end access across linked Hosts. You can authorize this device again to add this Host back.";
+            : "This removes the saved key here. Revoke this device in Hub to end access across linked Hosts. Signing in again can add this Host back.";
     }
 
     public sealed class ViewRow(string panel, RuntimeShellView view, bool primary)
@@ -63,9 +66,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty] private string _deviceName = "";
     [ObservableProperty] private string _link = "";
     [ObservableProperty] private string _notice = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasProfiles), nameof(HasSyncedHosts), nameof(HasGuestPairings), nameof(HubAction), nameof(HubDescription))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedHosts), nameof(HubAction), nameof(HubDescription))]
     private IReadOnlyList<ProfileRow> _profiles = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel), nameof(HasLocalDevice), nameof(ConnectionLabel), nameof(HasGuestPairings))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel))]
     private ProfileRow? _selected;
     [ObservableProperty] private ProfileRow? _forgetting;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCancel))] private bool _busy;
@@ -80,16 +83,14 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     public bool Verifying => Connecting && Selected is not null;
     public bool Reviewing => Forgetting is not null;
     public bool CanCancel => SigningIn || !Busy && (Pairing || Connecting || Reviewing);
-    public bool HasProfiles => Profiles.Count > 0;
     public bool HasSyncedHosts => Profiles.Any(row => row.Host.Profile.LinkId is not null);
     public bool HasInvitation => _invitation is not null;
     public string InvitationKey => Fingerprint(_invitation?.Host.Fingerprint);
+    public string InvitationAddresses => _invitation?.Direct ?? "";
     public bool NoViews => Views.Count == 0;
     public string Title => Connected ? Selected!.Name : Verifying ? "Waiting for approval" : Connecting ? "Connecting…"
         : Reviewing ? "Forget this Host?" : Pairing ? PairingHere ? "Pair on this device" : "Pair a device"
-        : SyncingPairings ? "Sync devices" : SigningIn ? HubAction : SupportsLocalBrowser ? "Devices" : "Remote Hosts";
-    public string ProfileLabel => StorageUnavailable ? "Saved Hosts unavailable"
-        : Profiles.Count == 0 ? "No Hosts saved on this device" : "Saved on this device";
+        : SigningIn ? "Sign in with Hub" : "Sunder";
 
     internal static string Fingerprint(string? key)
         => key is null ? "" : string.Join(" ", Enumerable.Range(0, 8).Select(i => key.Substring(i * 8, 8)));
@@ -114,7 +115,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         if (Profiles.Any(p => p.Host.Profile.Host.Id == invitation.Host.Id))
         {
             invitation.Dispose();
-            Notice = "This Host is already saved. Connect from the saved Hosts list.";
+            Notice = "This Host is already saved. Connect from Devices.";
             return;
         }
         Add();
@@ -127,6 +128,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         _expiry = new();
         OnPropertyChanged(nameof(HasInvitation));
         OnPropertyChanged(nameof(InvitationKey));
+        OnPropertyChanged(nameof(InvitationAddresses));
         _ = ExpireAsync(_expiry.Token);
     }
 
@@ -147,13 +149,12 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         _expiry = null;
         OnPropertyChanged(nameof(HasInvitation));
         OnPropertyChanged(nameof(InvitationKey));
+        OnPropertyChanged(nameof(InvitationAddresses));
         return result;
     }
 
-    [RelayCommand]
-    internal Task RefreshAsync() => LoadProfilesAsync(checkAvailability: true);
-
-    internal async Task LoadProfilesAsync(bool checkAvailability)
+    // Load only local metadata. Presence checks belong to the visible device picker.
+    internal async Task RefreshAsync()
     {
         if (_disposed || Busy || !Choosing) return;
         Busy = true;
@@ -174,20 +175,21 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             if (StorageUnavailable) Notice = "";
             StorageUnavailable = false;
             _downloads.Retain(profiles.ToHashSet());
-            Profiles = profiles.Select(SavedRow).ToArray();
+            SetInventory(profiles);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            Profiles = [];
+            SetInventory([]);
             StorageUnavailable = true;
-            Notice = "Check this device’s private app storage, then select Refresh to load saved Hosts.";
+            Notice = "Check private app storage, then refresh Devices to load saved Hosts.";
         }
-        finally
-        {
-            Busy = false;
-            OnPropertyChanged(nameof(ProfileLabel));
-        }
-        if (checkAvailability) CheckSavedHosts();
+        finally { Busy = false; }
+    }
+
+    private void SetInventory(RememberedHost[] saved)
+    {
+        _inventory = saved;
+        Profiles = RememberedHost.Preferred(saved).Select(SavedRow).ToArray();
     }
 
     [RelayCommand]
@@ -196,7 +198,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private void AddDevice(bool local)
     {
         if (_disposed || Busy || StorageUnavailable || !Choosing) return;
-        if (Profiles.Count >= RememberedHost.Capacity)
+        if (_inventory.Length >= RememberedHost.Capacity)
         {
             Notice = "Forget a saved Host before adding another one.";
             return;
@@ -272,7 +274,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
                 Notice = "This Host is already saved. Connect to it or forget the previous pairing first.";
                 return;
             }
-            var attempt = Begin(PairingHere);
+            var attempt = Begin(PairingHere, invitation.Direct);
             void Staged(RememberedHost profile) => Dispatcher.UIThread.Post(() =>
             {
                 if (_selection != attempt || !Connecting) return;
@@ -295,18 +297,19 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private async Task ConnectSavedAsync(ProfileRow profile, bool local)
     {
         if (_disposed || Busy || !Choosing || !Profiles.Contains(profile)) return;
-        var attempt = Begin(local);
+        var attempt = Begin(local, profile.Host.Profile.Direct);
         attempt.Enrollment = profile.Host.Profile.DeviceId;
         await OpenAsync(attempt, token => Route(local).ConnectAsync(profile.Host, token));
     }
 
-    private Selection Begin(bool local)
+    private Selection Begin(bool local, string? direct = null, bool workspace = false)
     {
+        var attempt = _selection = new Selection { Local = local, Workspace = workspace, RequiresInternet = !local && direct is null };
         Notice = "";
         Pairing = false;
         Connecting = true;
         Changed();
-        return _selection = new Selection { Local = local };
+        return attempt;
     }
 
     private async Task OpenAsync(Selection attempt, Func<CancellationToken, Task<IRemoteSession>> open)
@@ -464,7 +467,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         CompanionRequestException { Code: CompanionMessage.Stale } => "The Runtime restarted. Reconnect to refresh the selection.",
         CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share views and installed packages.",
         _ when Profiles.Any(row => row.Host.Profile.LinkId is not null && row.Host.Profile.DeviceId == _selection?.Enrollment)
-            => "Check remote access on the Host and your connection. If your Hub session expired, refresh linked Hosts.",
+            => "Check remote access on the Host and your connection. If your Hub session expired, sign in with Hub again.",
+        _ when _selection?.Connection?.Host.Workspace == true => WorkspaceHelp,
         _ when _selection?.Local == true && !Verifying => LocalUnavailable,
         _ when Connected => "Connection lost. Check remote access on the Host, then reconnect.",
         _ when Verifying => "Approval was interrupted. If the Host approved this device, connect using its saved entry.",
@@ -489,7 +493,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         Link = "";
         if (Busy) _signIn?.Cancel();
         if (_disposed || Busy) return;
-        if (Choosing) await StopCheckingAsync();
+        if (Choosing)
+        {
+            CloseDevices();
+            await StopCheckingAsync();
+        }
         else await LeaveAsync(Connected || Connecting ? "Connection closed. Reconnect to refresh the Host state." : "");
     }
 
@@ -497,7 +505,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     internal Task ProfileRemovedAsync(string enrollment)
     {
-        if (_disposed || !Guid.TryParseExact(enrollment, "D", out var removed)) return Task.CompletedTask;
+        if (_disposed || !Guid.TryParseExact(enrollment, "D", out var removed) || removed == Guid.Empty) return Task.CompletedTask;
         ++_profileRevision;
         _scan?.Cancel();
         _downloads.Forget(removed);
@@ -510,7 +518,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             CancelSignIn();
             Notice = "Saved Hosts changed in another tab. Sign in again.";
         }
-        if (Choosing) return RefreshAsync();
+        if (Choosing && Picker is null) return RefreshAsync();
         if (_selection is { Enrollment: null } pending)
         {
             var removals = pending.RemovedBeforeEnrollment ??= [];
@@ -522,25 +530,21 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         {
             // The next Hub sign-in compares this inventory with private storage.
             // Drop the removed enrollment even when the picker is closed.
-            Profiles = Profiles.Where(row => row.Host.Profile.DeviceId != removed).ToArray();
-            if (ShowingDevices) RefreshAvailability();
-            if (Picker?.Detail?.Host?.Profile.DeviceId == removed) ClosePopup();
+            SetInventory(_inventory.Where(h => h.Profile.DeviceId != removed).ToArray());
+            if (Picker?.Detail?.Host?.Profile.DeviceId == removed) CloseDevices();
             else if (Picker is { } picker) _checkingDevices = picker.SetActive(_chooserActive);
             return Task.CompletedTask;
         }
         return LeaveAsync(Selected?.Host.Profile.LinkId is not null || Forgetting?.Host.Profile.LinkId is not null
-            ? "Another tab forgot this Host. Connect linked Hosts to restore access."
+            ? "Another tab forgot this Host. Sign in with Hub to restore access."
             : ForgottenPairing);
     }
 
-    private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null, bool checkAvailability = true)
+    private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null)
     {
         if (_scan != completingScan) _scan?.Cancel();
         ClearSignIn();
         var previous = _selection;
-        // A failed or cancelled local attempt must not probe the previously
-        // saved route (which may still be the relay) as it returns to Devices.
-        if (Connecting && previous?.Local == true || Pairing && PairingHere) checkAvailability = false;
         if (PackagesMarket?.Applying == true)
             message = "A package change may have been applied. Check Installed when you reconnect.";
         if (StacksMarket?.Applying == true)
@@ -584,18 +588,20 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             finally { previous.Stop.Dispose(); }
         }
         Busy = false;
-        if (!_disposed) await LoadProfilesAsync(checkAvailability);
+        if (!_disposed && previous?.Workspace != true) await RefreshAsync();
     }
 
     private void Changed()
     {
         if (!Choosing && !Connected)
         {
-            _deviceCheck?.Cancel();
+            CloseDevices();
             _scan?.Cancel();
         }
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Choosing));
+        OnPropertyChanged(nameof(ShowStandard));
+        OnPropertyChanged(nameof(WorkspaceHint));
         OnPropertyChanged(nameof(Verifying));
         OnPropertyChanged(nameof(Reviewing));
         OnPropertyChanged(nameof(CanCancel));

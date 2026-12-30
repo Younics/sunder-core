@@ -65,10 +65,12 @@ var hostFeatures = new List<string>
     HostProtocolFeatures.CompanionStacksV1,
     HostProtocolFeatures.CompanionWorkerSettingsV1,
     HostProtocolFeatures.CompanionSyncV1,
+    HostProtocolFeatures.CompanionDirectV1,
 };
 if (options.AppManaged) hostFeatures.Add(HostProtocolFeatures.AppManagedQuitV1);
 var localBrowser = new Uri(listenUrl) == new Uri(HostListenUrlValidator.DefaultListenUrl);
 if (localBrowser) hostFeatures.Add(HostProtocolFeatures.CompanionLoopbackV1);
+if (localBrowser) hostFeatures.Add(HostProtocolFeatures.BrowserWorkspaceV1);
 if (options.AppManaged && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
     hostFeatures.Add(HostProtocolFeatures.PermissionChecksV1);
 
@@ -81,7 +83,7 @@ builder.Services.AddSingleton(provider =>
         reportFailure: kind => log.LogWarning("A companion session ended unexpectedly ({FailureKind}).", kind),
         workers: worker);
     return new CompanionOwner(hostId, supervisorInstanceId, () => new CompanionIdentityStore(hostStateRoot, hostId),
-        tunnel: tunnel);
+        tunnel: tunnel, localBrowser: localBrowser);
 });
 builder.Services.AddSingleton(new HostLifecycleStore(hostStateRoot));
 builder.Services.AddSingleton(provider => new RuntimeWorkerCoordinator(

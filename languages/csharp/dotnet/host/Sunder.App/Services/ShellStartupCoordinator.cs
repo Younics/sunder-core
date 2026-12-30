@@ -1003,7 +1003,7 @@ public sealed class ShellStartupCoordinator
 
         if (startupOptions.RemoteHosts == false)
         {
-            // Returning from the chooser preserves a custom local port. An
+            // Returning from a remote session preserves a custom local port. An
             // old external API preference must never redirect a local launch.
             return RuntimeUrlHelper.TryParse(shellState.PreferredRuntimeUrl, out var local)
                 && local is { IsLoopback: true, Scheme: "http", AbsolutePath: "/", UserInfo.Length: 0,
@@ -1022,7 +1022,7 @@ public sealed class ShellStartupCoordinator
         {
             warnings.Add(
                 RuntimeUrlHelper.ContainsInvitation(shellState.PreferredRuntimeUrl)
-                    ? "Use Remote Hosts for pairing links. The default runtime address is being used."
+                    ? "Use Devices → Add device for pairing links. The default runtime address is being used."
                     : $"Saved runtime URL '{shellState.PreferredRuntimeUrl}' is invalid, so the default runtime address is being used."
             );
         }

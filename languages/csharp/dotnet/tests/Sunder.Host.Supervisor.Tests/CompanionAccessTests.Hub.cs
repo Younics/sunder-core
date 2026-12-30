@@ -9,7 +9,7 @@ namespace Sunder.Host.Supervisor.Tests;
 
 public sealed partial class CompanionAccessTests
 {
-    private static HostCompanionLink Approval() => new("Studio", CompanionOrigin.Current, new('c', 64), new('b', 64), "abcd12340000");
+    internal static HostCompanionLink Approval() => new("Studio", CompanionOrigin.Current, new('c', 64), new('b', 64), "abcd12340000");
     private static byte[] SyncRequest(CompanionProfile profile) =>
         [CompanionPairing.Synced, .. profile.DeviceId.ToByteArray(true), .. profile.LinkId!.Value.ToByteArray(true)];
 
@@ -239,7 +239,7 @@ public sealed partial class CompanionAccessTests
     private CompanionAccess OpenSynced(DirectoryStub hub, TimeProvider? clock = null)
         => new(_root, _hostId, _host, new('a', 32), clock, vault: hub.Vault, hub: new CompanionHub(hub.SendAsync));
 
-    private sealed class DirectoryStub
+    internal sealed class DirectoryStub
     {
         internal readonly CompanionIdentityTests.Vault Vault = new();
         internal readonly Guid Link = Guid.NewGuid();

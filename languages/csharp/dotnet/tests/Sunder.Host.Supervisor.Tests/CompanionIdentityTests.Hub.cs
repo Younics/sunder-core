@@ -105,6 +105,41 @@ public sealed partial class CompanionIdentityTests
     }
 
     [Fact]
+    public async Task DirectPairing_SyncUsesIndependentTunnelKeyAndKeepsDirectGrantPrivate()
+    {
+        var store = new CompanionIdentityStore(_root, _id, _vault);
+        var host = store.Provision(Token);
+        await using var owner = store.Open();
+        var profiles = new NativeCompanionProfiles(AppRoot, _vault);
+        var (invitation, pending) = owner.Invite("192.168.10.2,100.64.10.2");
+        using var invite = invitation;
+        using var wire = await CompanionTestLink.OpenAsync(Token);
+        var accepting = owner.Listener.AcceptAsync(wire.Relay, Token);
+        var pairing = profiles.PairAsync(wire.End, invite, "LAN", "Tablet", Token);
+        await owner.ApproveAsync(await RequestAsync(pending, pairing, accepting), true);
+        await using var session = await accepting;
+        using var channel = (await pairing).Channel;
+        var direct = Assert.Single(profiles.List());
+        Assert.Equal(invite.Direct, direct.Profile.Direct);
+        var overlay = new DirectoryHost(host.Id, "Studio", host.Route, host.Fingerprint, Guid.NewGuid());
+        var directory = new DirectoryExchange(overlay);
+        Assert.Equal((1, 0), await SignInAsync(profiles, directory));
+        Assert.Empty(directory.Known);
+        var saved = profiles.List();
+        Assert.Equal(2, saved.Length);
+        var synced = Assert.Single(RememberedHost.Preferred(saved));
+        Assert.Equal(overlay.LinkId, synced.Profile.LinkId);
+        Assert.Null(synced.Profile.Direct);
+        Assert.NotEqual(direct.DeviceFingerprint, synced.DeviceFingerprint);
+        Assert.Equal((1, 0), await SignInAsync(profiles, directory));
+        Assert.Equal(synced.DeviceFingerprint, Assert.Single(directory.Known).Fingerprint);
+        Assert.True(session.Device.ManagePackages);
+        profiles.Forget(synced);
+        Assert.Equal(direct, Assert.Single(RememberedHost.Preferred(profiles.List())));
+        session.EnsureActive();
+    }
+
+    [Fact]
     public async Task HubSignIn_PreservesApprovedGuestsAndRefreshesOnlyKeysHeldByThisClient()
     {
         var store = new CompanionIdentityStore(_root, _id, _vault);

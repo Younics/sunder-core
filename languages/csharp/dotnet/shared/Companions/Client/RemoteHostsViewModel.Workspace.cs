@@ -39,9 +39,12 @@ internal sealed partial class RemoteHostsViewModel
     public bool ViewsOpen => Popup == "views";
     public bool ActivityOpen => Popup == "activity";
     public bool PopupOpen => Popup.Length != 0;
-    public string DeviceNameLabel => Selected?.Name ?? "";
-    public MenuRow? Suggested => Middle.Items.FirstOrDefault();
-    public string SuggestedLabel => Suggested is { } item ? $"Open {item.Name}" : "Packages";
+    public string DeviceNameLabel => Selected?.Name ?? "Devices";
+    public MenuRow? Suggested => Compact ? MenuViews.FirstOrDefault() : Middle.Items.FirstOrDefault();
+    public string SuggestedLabel => $"Open {Suggested?.Name}";
+    public bool HasSuggestion => Suggested is not null;
+    public bool ShowWelcome => CompactShell && (!Connected || ShowHome && OnPackages && !ShowingPackages);
+    public string DeviceActionLabel => Connected ? "Pair a device" : "Choose a device";
     [ObservableProperty] private DevicePickerViewModel? _picker;
     internal Func<Task>? SwitchToLocal { get; set; }
     internal CompanionDimensions Dimensions => _preferences.Dimensions ?? new();
@@ -71,29 +74,37 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal void TogglePopup(string kind)
     {
-        if (WideConnected && kind is "views" or "activity" or "devices")
+        if (WideShell && kind == "devices") _ = ShowDevicesAsync();
+        else if (WideConnected && kind is "views" or "activity")
             Popup = Popup == kind ? "" : kind;
     }
 
     partial void OnPopupChanged(string value)
     {
         if (value.Length > 0) _selection?.Link?.Stop.Cancel();
-        if (_selection is not null) _scan?.Cancel();
+        if (!Busy) _scan?.Cancel();
         if (Picker is { } prior) _checkingDevices = prior.Stop();
         Picker = null;
-        if (value != "devices" || _selection?.Connection is not { } session) return;
-        var picker = Picker = new DevicePickerViewModel(companions, session.Host,
+        if (value != "devices") return;
+        var picker = Picker = new DevicePickerViewModel(companions, _selection?.Connection?.Host,
             SwitchToLocal is null ? null : Environment.MachineName, PickAsync,
-            SupportsLocalBrowser ? _selection.Local : _preferences.ThisDevice)
+            SupportsLocalBrowser ? _selection?.Local == true : _preferences.ThisDevice)
         {
-            CanScan = CanScan, Loopback = Loopback, Online = () => _online,
+            CanScan = CanScan, Loopback = Loopback, HasWorkspace = Workspace is not null, Online = () => _online,
+            HubAvailable = HubAvailable, Compact = Compact,
+            Loaded = saved =>
+            {
+                if (StorageUnavailable) Notice = "";
+                StorageUnavailable = false;
+                SetInventory(saved);
+            },
         };
         _checkingDevices = picker.StartAsync(_checkingDevices, _chooserActive);
     }
 
     private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
     {
-        if (!WideConnected || Picker != source || Busy) return;
+        if (Picker != source || Busy || _disposed) return;
         if (action == "qr") { await ScanAsync(); return; }
         if (action == "find") { await ThisDeviceAsync(); return; }
         if (action == "label")
@@ -101,23 +112,41 @@ internal sealed partial class RemoteHostsViewModel
             SaveLayout(_preferences with { ThisDevice = !_preferences.ThisDevice });
             return;
         }
-        ClosePopup();
+        CloseDevices();
         switch (action)
         {
-            case "local" when SwitchToLocal is not null: await SwitchToLocal(); break;
+            case "local" when SwitchToLocal is not null:
+                DrawerOpen = false;
+                await SwitchToLocal();
+                break;
+            case "sync" or "manage" when HubAvailable:
+                if (Connected) await NavigateAsync("profile");
+                if (action == "sync") await SignInAsync();
+                else await OpenHubAsync();
+                break;
             case "disconnect": await BackAsync(); break;
-            case "link": await LeaveAsync("", checkAvailability: false); Add(); break;
+            case "link": await LeaveAsync(""); Add(); break;
             case "switch" or "direct" when host is not null: await SwitchSavedAsync(host, action == "direct"); break;
             case "forget" when host is not null:
-                await LeaveAsync("", checkAvailability: false);
+                await LeaveAsync("");
                 if (Profiles.FirstOrDefault(p => p.Host == host) is { } profile) ReviewForget(profile);
-                else CheckSavedHosts();
+                else Notice = "That device is no longer saved.";
                 break;
         }
     }
 
     [RelayCommand]
-    private Task OpenSuggestedAsync() => Suggested is { } item ? SelectViewAsync(item) : NavigateAsync("packages");
+    private Task OpenSuggestedAsync() => Suggested is { } item ? SelectViewAsync(item) : Task.CompletedTask;
+
+    [RelayCommand]
+    internal async Task BrowseAsync(string destination)
+    {
+        if (destination is not ("packages" or "stacks") || !Connected || Busy) return;
+        var market = destination == "packages" ? PackagesMarket : StacksMarket;
+        await NavigateAsync(destination);
+        if (market is not null && Market == market && ShowHome && (!market.Marketplace || market.Details))
+            await market.SwitchAsync("marketplace");
+    }
 
     private static RuntimeShellView? Get(RuntimeShellNavigation nav, string region) => region switch
     {
@@ -178,6 +207,7 @@ internal sealed partial class RemoteHostsViewModel
         }
         if (changed) SaveLayout(_preferences with { Positions = next.Take(CompanionLayout.MaxPins).ToArray() });
         OnPropertyChanged(nameof(SuggestedLabel));
+        OnPropertyChanged(nameof(HasSuggestion));
     }
 
     [RelayCommand]
