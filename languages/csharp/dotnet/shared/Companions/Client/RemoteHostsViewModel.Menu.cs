@@ -72,11 +72,6 @@ internal sealed partial class RemoteHostsViewModel
         if (e.PropertyName is nameof(CompactShell) or nameof(ShowHome) or nameof(ShowingPackages) or nameof(OnPackages))
             OnPropertyChanged(nameof(ShowWelcome));
         if (e.PropertyName == nameof(Connected)) OnPropertyChanged(nameof(DeviceActionLabel));
-        if (e.PropertyName is nameof(Compact) or nameof(MenuViews))
-        {
-            OnPropertyChanged(nameof(HasSuggestion));
-            OnPropertyChanged(nameof(SuggestedLabel));
-        }
         if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected) or nameof(ShowWelcome)) OnPropertyChanged(nameof(ShowContent));
         if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(WideSettings));
         if (e.PropertyName is nameof(WideSettings) or nameof(ShowWelcome) or nameof(AppearanceRequested) or nameof(FieldPage))

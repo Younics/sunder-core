@@ -23,14 +23,10 @@
         <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource Sunder.Brush.Focus}"
                    IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       </StackPanel>
-      <StackPanel IsVisible="{Binding Connected}" Spacing="12">
-        <Button IsVisible="{Binding HasSuggestion}" Content="{Binding SuggestedLabel}"
-                Classes="primary-action" Command="{Binding OpenSuggestedCommand}" />
-        <StackPanel Spacing="10" HorizontalAlignment="Center" Orientation="Horizontal" x:Name="Browse">
-          <Button Classes.primary-action="{Binding !HasSuggestion}" Classes.secondary-action="{Binding HasSuggestion}"
-                  Content="Browse Stacks" Command="{Binding BrowseCommand}" CommandParameter="stacks" />
-          <Button Classes="secondary-action" Content="Browse Packages" Command="{Binding BrowseCommand}" CommandParameter="packages" />
-        </StackPanel>
+      <StackPanel x:Name="Browse" IsVisible="{Binding Connected}" Spacing="10"
+                  HorizontalAlignment="Center" Orientation="Horizontal">
+        <Button Classes="primary-action" Content="Browse Stacks" Command="{Binding BrowseCommand}" CommandParameter="stacks" />
+        <Button Classes="secondary-action" Content="Browse Packages" Command="{Binding BrowseCommand}" CommandParameter="packages" />
       </StackPanel>
       <StackPanel Spacing="8">
         <TextBlock Classes="secondary" IsVisible="{Binding Connected}" Text="Already using Sunder on another computer?" />

@@ -32,15 +32,17 @@ public sealed partial class RemoteHostsViewModelTests
         return new(request, "page", "Packages", "", [item], ManagePackages: allowed);
     }
 
-    [Fact]
-    public Task LocalWelcomeBrowsesBothMarketplacesAndOpensTheLayoutDevicePicker()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task LocalWelcomeBrowsesBothMarketplacesAndOpensTheLayoutDevicePicker(bool installedViews)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
-            var session = new Session(new("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64)))
-            {
-                Management = request => Task.FromResult(MarketPage(request, false)),
-            };
+            var local = new RememberedHost("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64));
+            var session = installedViews ? MenuSession(local) : new Session(local);
+            session.Snapshot = session.Snapshot with { Navigation = new() };
+            session.Management = request => Task.FromResult(MarketPage(request, false));
             await using var model = new RemoteHostsViewModel(store)
             {
                 Workspace = (_, _) => Task.FromResult<IRemoteSession?>(session), Loopback = store, SystemReduceMotion = true,
@@ -58,6 +60,11 @@ public sealed partial class RemoteHostsViewModelTests
                     await WaitForUiAsync();
                     window.UpdateLayout();
                     var welcome = Assert.Single(window.GetVisualDescendants().OfType<CompanionWelcome>(), c => c.IsEffectivelyVisible);
+                    Assert.Equal(installedViews, model.MenuViews.Count > 0);
+                    if (!model.Compact) Assert.Equal(installedViews, model.Middle.Items.Count > 0);
+                    var actions = welcome.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                    Assert.Equal(["Browse Stacks", "Browse Packages", "Pair a device"], actions.Select(b => b.Content));
+                    Assert.Same(actions[0], Assert.Single(actions, b => b.Classes.Contains("primary-action")));
                     void Click(string label)
                     {
                         window.UpdateLayout();
