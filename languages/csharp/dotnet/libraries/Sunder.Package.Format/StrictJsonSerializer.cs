@@ -33,6 +33,8 @@ internal static class StrictJsonSerializer
         var objects = new Stack<HashSet<string>?>();
         string? rootProperty = null;
         string? propertyName = null;
+        var browserTarget = false;
+        string? nullNativeField = null;
         while (reader.Read())
         {
             switch (reader.TokenType)
@@ -43,7 +45,22 @@ internal static class StrictJsonSerializer
                 case JsonTokenType.StartArray:
                     objects.Push(null);
                     break;
+                case JsonTokenType.String when isPackageManifest && rootProperty == "targets"
+                    && reader.CurrentDepth == 3 && propertyName == "kind":
+                    browserTarget = reader.GetString() == SunderPackageFormat.BrowserTargetKind;
+                    break;
                 case JsonTokenType.EndObject:
+                    // The discriminator may follow a null field. Deserialization would
+                    // lose the distinction between an omitted field and explicit null.
+                    if (rootProperty == "targets" && reader.CurrentDepth == 2)
+                    {
+                        if (browserTarget && nullNativeField is not null)
+                            throw new JsonException($"Browser target must omit '{nullNativeField}', even when null.");
+                        browserTarget = false;
+                        nullNativeField = null;
+                    }
+                    objects.Pop();
+                    break;
                 case JsonTokenType.EndArray:
                     objects.Pop();
                     break;
@@ -61,6 +78,9 @@ internal static class StrictJsonSerializer
                     }
                     break;
                 case JsonTokenType.Null when isPackageManifest:
+                    if (rootProperty == "targets" && reader.CurrentDepth == 3
+                        && propertyName is "targetFramework" or "avaloniaVersion" or "executionRuntime")
+                        nullNativeField = propertyName;
                     // Import groups forbid null recursively; older sections retain their existing null policy.
                     var isImportGroup = rootProperty is "packageArtifactImports" or "packageApiImports"
                         or "providerImports" or "platformImports";

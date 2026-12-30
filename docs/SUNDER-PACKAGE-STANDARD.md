@@ -195,7 +195,8 @@ a native App target.
 The Browser target requires `browser-bridge.v1`. Other permitted capabilities
 are `core.v1`, `views.v1`, `settings.v1`, `rpc.v1`, `rpc.consumer-requirements.v1`,
 `rpc.call-ownership.v1` and `rpc.extended-deadline.v1`. It declares no
-`executionRuntime`, `targetFramework` or `avaloniaVersion`. A declaration
+`executionRuntime`, `targetFramework` or `avaloniaVersion`. Omit all three
+fields from the Browser target, including when their value would be `null`. A declaration
 grants no permissions. The native Host's compatibility profiles can read
 both manifest versions and continue to select exact native RIDs only.
 Only the Browser target may include `browserAccess`. Omission selects no RPC

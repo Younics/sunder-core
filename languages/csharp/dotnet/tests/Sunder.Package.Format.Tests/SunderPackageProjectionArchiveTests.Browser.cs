@@ -156,6 +156,9 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("worker", "cannot require 'worker-protocol.v2'")]
     [InlineData("permissions", "cannot require 'system-permissions.v1'")]
     [InlineData("framework", "cannot require a Host targetFramework")]
+    [InlineData("null-framework", "targetFramework")]
+    [InlineData("null-avalonia", "avaloniaVersion")]
+    [InlineData("null-runtime", "executionRuntime")]
     [InlineData("entry", "requires index.html")]
     [InlineData("views", "must declare at least one view")]
     [InlineData("outside", "does not resolve")]
@@ -228,6 +231,14 @@ public sealed partial class SunderPackageProjectionArchiveTests
                     case "worker": browser["requiredHostCapabilities"]!.AsArray().Add("worker-protocol.v2"); break;
                     case "permissions": browser["requiredHostCapabilities"]!.AsArray().Add("system-permissions.v1"); break;
                     case "framework": browser["targetFramework"] = "net11.0"; break;
+                    case "null-framework": browser["targetFramework"] = null; break;
+                    case "null-avalonia": browser["avaloniaVersion"] = null; break;
+                    case "null-runtime":
+                        // Member order must not let a native field precede the Browser discriminator.
+                        browser["executionRuntime"] = null;
+                        browser.AsObject().Remove("kind");
+                        browser["kind"] = "browser";
+                        break;
                     case "entry": browser["entryPoint"] = "other.html"; break;
                     case "views": browser["views"] = new JsonArray(); break;
                     case "missing-desktop":
@@ -245,6 +256,29 @@ public sealed partial class SunderPackageProjectionArchiveTests
             var result = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
             Assert.False(result.Success);
             Assert.Contains(result.Errors, e => e.Contains(expected, StringComparison.Ordinal));
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task BrowserProjection_PreservesOptionalNullsOnAdjacentNativeTargets()
+    {
+        var fixture = await CreateBrowserPackageAsync();
+        try
+        {
+            var root = fixture.ExtractedPath;
+            MutateJson(root, SunderPackageFormat.ManifestPath, manifest =>
+            {
+                var targets = manifest["targets"]!.AsArray();
+                targets[^2]!["avaloniaVersion"] = null;
+                var app = targets[0]!;
+                app["executionRuntime"] = null;
+                targets.RemoveAt(0);
+                targets.Add(app);
+            });
+            RewriteInstalledIndex(root);
+            var result = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         }
         finally { Directory.Delete(fixture.Root, recursive: true); }
     }
