@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
+using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -73,7 +74,7 @@ internal sealed class DevelopmentImportAuthorityStore(RuntimePackagePaths paths)
     internal string PathFor(string hash)
     {
         if (!RegistryActivePolicyClient.Hash(hash)) throw Invalid("Development manifest hash is invalid.");
-        var path = Path.Combine(paths.CacheRootPath, "development-import-authority", "v1", hash + ".json");
+        var path = Path.Combine(paths.RootPath, RuntimeStateDescriptor.DevelopmentImportAuthorityDirectory, hash + ".json");
         PackageStorePathGuard.EnsureSafe(path, paths.RootPath);
         return path;
     }

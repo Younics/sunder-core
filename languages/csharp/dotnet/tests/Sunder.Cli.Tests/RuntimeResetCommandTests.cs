@@ -44,7 +44,7 @@ public sealed class RuntimeResetCommandTests
                 calls.Add("drain");
                 calls.Add("startup-cache");
                 return Task.FromResult(new RuntimeResetResult([
-                    new("startup-cache", "reset", ["cache/package-projections/r1"]),
+                    new("startup-cache", "reset"),
                 ]));
             },
         };
@@ -56,6 +56,9 @@ public sealed class RuntimeResetCommandTests
         Assert.Equal(CliExitCodes.Success, result.ExitCode);
         Assert.Equal(["prepare", "drain", "startup-cache"], calls);
         Assert.Contains("startup-cache: reset", result.Output, StringComparison.Ordinal);
+        Assert.Contains("sunder runtime list --json", result.Output, StringComparison.Ordinal);
+        Assert.Contains("sunder runtime verify", result.Output, StringComparison.Ordinal);
+        Assert.Contains("sunder runtime restart", result.Output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,6 +95,7 @@ public sealed class RuntimeResetCommandTests
         Assert.Equal(["prepare", "drain", "delete"], calls);
         Assert.Contains("catalog/installed-packages.json", result.Output, StringComparison.Ordinal);
         Assert.Contains("reset-receipts/receipt.json", result.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("sunder runtime verify", result.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("\\", result.Output, StringComparison.Ordinal);
     }
 

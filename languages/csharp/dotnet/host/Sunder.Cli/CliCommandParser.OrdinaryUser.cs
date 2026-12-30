@@ -16,7 +16,7 @@ internal sealed partial class CliCommandParser
         var yes = Flag("--yes", "Confirm the destructive reset.");
         var resetScope = ValueOption(
             "--scope",
-            "Limit the reset to one reviewed state scope. Supported: startup-cache.",
+            "Use startup-cache to clear package projections and runtime health markers. Installed execution runtimes will need verification.",
             "SCOPE");
         reset.Options.Add(yes);
         reset.Options.Add(resetScope);
