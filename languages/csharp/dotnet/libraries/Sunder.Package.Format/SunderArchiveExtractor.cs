@@ -62,6 +62,9 @@ internal static class SunderArchiveExtractor
         }
 
         var registry = new ArchivePathRegistry();
+        // Entries are extracted sequentially. Fill one buffer across short ZIP
+        // reads and write it directly instead of buffering each output file.
+        var buffer = new byte[CopyBufferSize];
         long declaredTotal = 0;
         long observedTotal = 0;
         foreach (var entry in archive.Entries)
@@ -104,12 +107,12 @@ internal static class SunderArchiveExtractor
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             await using var entryStream = entry.Open();
-            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var buffer = new byte[CopyBufferSize];
+            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
             long entryBytes = 0;
             while (true)
             {
-                var read = await entryStream.ReadAsync(buffer, cancellationToken);
+                var read = await entryStream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken);
                 if (read == 0)
                 {
                     break;

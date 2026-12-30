@@ -392,7 +392,7 @@ public static class SunderPackageProjectionArchiveInspector
         SunderPackageProjectionKey? key,
         SunderPackageManifest? manifest,
         string stagingPath,
-        ICollection<string> errors,
+        List<string> errors,
         CancellationToken cancellationToken)
     {
         IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> actualFiles;
@@ -464,6 +464,9 @@ public static class SunderPackageProjectionArchiveInspector
             string? previousPath = null;
             long declaredBytes = 0;
             var indexedRegistry = new ArchivePathRegistry();
+            List<BrowserFile>? browserFiles = key?.Rid == SunderPackageFormat.BrowserRid
+                && actualContentIsBounded && contentIndex.Files.Count is > 1 and <= SunderPackageFormat.MaxBrowserFiles
+                ? new(contentIndex.Files.Count) : null;
             foreach (var entry in contentIndex.Files.Take(SunderPackageFormat.MaxContentIndexEntries))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -533,6 +536,11 @@ public static class SunderPackageProjectionArchiveInspector
                 }
 
                 actualByPath.TryGetValue(pathText, out var filePath);
+                if (browserFiles is not null)
+                {
+                    browserFiles.Add(new(entry, pathText, filePath, errors.Count));
+                    continue;
+                }
                 await ValidateIndexedFileAsync(
                     entry,
                     pathText,
@@ -541,6 +549,8 @@ public static class SunderPackageProjectionArchiveInspector
                     errors,
                     cancellationToken);
             }
+            if (browserFiles is not null)
+                await ValidateBrowserFilesAsync(browserFiles, errors, cancellationToken);
         }
 
         var payloadPaths = new List<ArchiveRelativePath>();
@@ -632,6 +642,34 @@ public static class SunderPackageProjectionArchiveInspector
             }
         }
         return bounded;
+    }
+
+    private readonly record struct BrowserFile(
+        SunderPackageContentIndexEntry Entry, string Path, string? FilePath, int ErrorIndex)
+    {
+        public List<string> Errors { get; } = [];
+    }
+
+    private static async Task ValidateBrowserFilesAsync(
+        List<BrowserFile> files,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        // Opening hundreds of freshly extracted framework files serially dominates
+        // cold preparation. Each read writes only to its own list of errors.
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken };
+        await Parallel.ForEachAsync(files, options, static async (file, token) =>
+        {
+            await ValidateIndexedFileAsync(file.Entry, file.Path, file.FilePath, true, file.Errors, token);
+        });
+
+        // Insert after the corresponding index checks. Work backwards so later
+        // errors never shift an earlier insertion point.
+        for (var i = files.Count - 1; i >= 0; i--)
+        {
+            var file = files[i];
+            if (file.Errors.Count > 0) errors.InsertRange(file.ErrorIndex, file.Errors);
+        }
     }
 
     private static async Task ValidateIndexedFileAsync(
