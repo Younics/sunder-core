@@ -71,7 +71,7 @@ public partial class CompanionWorkspace : UserControl
     internal Border? Modal { get; set; }
     internal void UpdateOverlayFocus()
     {
-        if (Model is not { WideConnected: true } model)
+        if (Model is not { WideShell: true } model)
         {
             _opener = null;
             return;

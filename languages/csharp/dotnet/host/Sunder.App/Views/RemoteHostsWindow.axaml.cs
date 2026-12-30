@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
 using Sunder.Companions;
@@ -24,13 +23,14 @@ public partial class RemoteHostsWindow : Window
         DataContext = hosts;
         Opened += async (_, _) =>
         {
-            await hosts.LoadProfilesAsync(checkAvailability: ticket is null);
-            if (ticket is not { } id || !IsVisible || !hosts.Choosing || hosts.StorageUnavailable) return;
+            if (ticket is not { } id) return;
             ticket = null;
+            await hosts.RefreshAsync();
+            if (!IsVisible || !hosts.Choosing || hosts.StorageUnavailable) return;
             try
             {
                 var (target, add, signIn) = DesktopHostChoice.Consume(AppLocalState.RootPath, id, hosts.Profiles.Select(p => p.Host));
-                if (signIn) { await hosts.ConnectLinkedHostsAsync(); return; }
+                if (signIn) { await hosts.SignInAsync(); return; }
                 if (add) hosts.Add();
                 else if (target is not null) { await hosts.ConnectAsync(hosts.Profiles.Single(p => p.Host == target)); return; }
                 else hosts.Notice = "The saved pairing changed or the switch expired. Choose a device.";
@@ -39,14 +39,7 @@ public partial class RemoteHostsWindow : Window
             {
                 hosts.Notice = "Couldn’t restore your selection. Check saved devices and try again.";
             }
-            if (hosts.Choosing) hosts.CheckSavedHosts();
         };
-    }
-
-    private async void Local_OnClick(object? sender, RoutedEventArgs args)
-    {
-        if (DataContext is RemoteHostsViewModel { Choosing: true, Busy: false })
-            await ChangeModeAsync(this, remote: false);
     }
 
     internal static async Task ChangeModeAsync(Window owner, bool remote, RememberedHost? target = null, bool add = false,
@@ -54,11 +47,11 @@ public partial class RemoteHostsWindow : Window
     {
         if (Application.Current is not App app) return;
         var confirmation = new RuntimeConfirmationViewModel(
-            target is not null ? $"Switch to {target.Name}?" : remote ? "Switch to Remote Hosts?" : "Use the local Host?",
-            "Sunder will restart Desktop and remember this choice for the next launch.",
+            target is not null ? $"Switch to {target.Name}?" : remote ? "Open a remote workspace?" : "Use the local Host?",
+            "Sunder will restart Desktop for this session. Normal launches open this device.",
             "Restart Desktop",
             remote ? ["Close local package views.", target is not null ? $"Connect to the saved pairing for {target.Name}."
-                : add ? "Open the pairing form." : signIn ? "Open Hub to authorize this device for linked Hosts." : "Open the saved Hosts list."]
+                : add ? "Open the pairing form." : signIn ? "Verify your authenticator in Hub to sync linked Hosts through Sunder Tunnel." : "Choose a Host from Devices."]
                 : ["Open the local Desktop.", "Start or reconnect to this computer’s Host."],
             "Local and remote modes use separate Desktop processes so package permissions stay with their original Host.",
             Impact: remote ? "Save any unfinished edits first. Your local Host will keep running." : null);

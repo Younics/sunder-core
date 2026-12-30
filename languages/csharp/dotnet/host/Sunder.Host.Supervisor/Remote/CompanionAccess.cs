@@ -20,6 +20,8 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly byte[] _registration;
     private Task? _tunnel;
+    private CompanionTunnel? _transport;
+    private CancellationTokenSource? _relayStop;
     private volatile bool _relayReady;
     private PairedDevice[] _devices;
     private Window? _invitation;
@@ -37,7 +39,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         _host = new(hostId, key.Fingerprint, route);
         _vault = vault;
         _hub = hub ?? new CompanionHub();
-        Listener = new(_host, _stopping.Token, AcceptAsync);
+        Listener = new(_host, _stopping.Token, (socket, token) => AcceptAsync(socket, token, synced: false));
         _store = new PairedDeviceStore(hostRoot, _host);
         try { _devices = _store.Load(); }
         catch
@@ -53,10 +55,21 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            if (_tunnel is not null) throw new InvalidOperationException("Companion tunnel is already running.");
-            if (_registration.Length == 0) return; // A pre-relay identity can only be managed locally.
-            _tunnel = Task.Run(() => tunnel.RunAsync(Listener, _registration, ready => _relayReady = ready));
+            if (_transport is not null) throw new InvalidOperationException("Companion transport is already running.");
+            _transport = tunnel;
+            StartRelay();
         }
+    }
+
+    // Called under _gate after loading or committing a Hub link. Opening
+    // direct access neither registers a route nor contacts the relay.
+    private void StartRelay()
+    {
+        if (_transport is not { } tunnel || _registration.Length == 0 || _store.Hub is null) return;
+        _relayStop = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        var relay = new CompanionListener(_host, _relayStop.Token,
+            (socket, token) => AcceptAsync(socket, token, synced: true));
+        _tunnel = Task.Run(() => tunnel.RunAsync(relay, _registration, ready => _relayReady = ready));
     }
 
     internal PairedDevice[] Devices
@@ -88,7 +101,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         }
     }
 
-    internal (CompanionInvitation Invitation, Task<HostCompanionClaim> Request) Invite()
+    internal (CompanionInvitation Invitation, Task<HostCompanionClaim> Request) Invite(string? direct = null)
     {
         lock (_gate)
         {
@@ -101,7 +114,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
             {
                 _invitation = new Window(SHA256.HashData(secret), _clock);
                 _invitation.Timer = _clock.CreateTimer(ExpireInvitation, _invitation, Lifetime, Timeout.InfiniteTimeSpan);
-                return (new CompanionInvitation(_host, secret), _invitation.Request.Task);
+                return (new CompanionInvitation(_host, secret, direct), _invitation.Request.Task);
             }
             finally { CryptographicOperations.ZeroMemory(secret); }
         }
@@ -206,7 +219,10 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
         _devices = next;
     }
 
-    internal async Task<CompanionSession> AcceptAsync(WebSocket socket, CancellationToken token)
+    internal Task<CompanionSession> AcceptAsync(WebSocket socket, CancellationToken token)
+        => AcceptAsync(socket, token, synced: null);
+
+    private async Task<CompanionSession> AcceptAsync(WebSocket socket, CancellationToken token, bool? synced)
     {
         lock (_gate)
         {
@@ -234,6 +250,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
             HubLease? lease = null;
             try
             {
+                if (synced is { } required && required != (request is [CompanionPairing.Synced, ..])) throw Denied();
                 if (request is [CompanionPairing.Resume, ..] && request.Length == 17)
                     id = new Guid(request.AsSpan(1), bigEndian: true);
                 else if (request is [CompanionPairing.Synced, ..] && request.Length == 33)
@@ -279,7 +296,7 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
                 var device = _devices.SingleOrDefault(d => d.Id == id && d.Fingerprint == channel.PeerFingerprint);
                 if (lease is not null) device = AdmitHub(lease, id, channel.PeerFingerprint, device);
                 if (device is null || device.Synced != (lease is not null)) throw Denied();
-                session = new CompanionSession(this, device, channel);
+                session = new CompanionSession(device, channel, EnsureActive, Detach);
                 _sessions.Add(session);
                 if (lease is not null) _leases.Add(session, lease);
             }
@@ -407,14 +424,15 @@ internal sealed partial class CompanionAccess : IAsyncDisposable
     }
 }
 
-internal sealed class CompanionSession(CompanionAccess owner, PairedDevice device, CompanionChannel channel)
+internal sealed class CompanionSession(PairedDevice device, CompanionChannel channel,
+    Action<CompanionSession> ensureActive, Action<CompanionSession> detach)
     : IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     internal PairedDevice Device => device;
     internal CancellationToken Lifetime => _lifetime.Token;
     internal void LimitLifetime(TimeSpan remaining) => _lifetime.CancelAfter(remaining);
-    internal void EnsureActive() => owner.EnsureActive(this);
+    internal void EnsureActive() => ensureActive(this);
 
     internal async Task<byte[]> ReadAsync(CancellationToken token)
     {
@@ -448,7 +466,7 @@ internal sealed class CompanionSession(CompanionAccess owner, PairedDevice devic
 
     public ValueTask DisposeAsync()
     {
-        owner.Detach(this);
+        detach(this);
         channel.Dispose();
         return new ValueTask(_lifetime.CancelAsync());
     }

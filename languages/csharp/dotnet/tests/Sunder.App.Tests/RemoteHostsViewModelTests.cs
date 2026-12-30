@@ -13,68 +13,6 @@ namespace Sunder.App.Tests;
 [Collection(HeadlessAppCollection.Name)]
 public sealed partial class RemoteHostsViewModelTests
 {
-    [Fact]
-    public Task SyncDevicesOnlySavesLocalGuestLabelsAfterExplicitConsentToAnUnchangedList()
-        => HeadlessAppCollection.DispatchAsync(async () =>
-        {
-            using var temp = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-account");
-            var profiles = new NativeCompanionProfiles(temp.RootPath);
-            var store = new Directory();
-            var linked = new RememberedHost("Linked", new(new(Guid.NewGuid(), new('d', 64), new('e', 32)), Guid.NewGuid())
-                { LinkId = Guid.NewGuid() }, new('f', 64));
-            store.Saved.Add(linked);
-            var requests = new List<(Uri Url, byte[] Body)>();
-            var hub = new CompanionHub((url, bytes, _) =>
-            {
-                requests.Add((url, bytes.ToArray()));
-                return Task.FromResult("{\"saved\":1}"u8.ToArray());
-            });
-            await using var model = new RemoteHostsViewModel(store, account: new(profiles, hub));
-            var response = new HubReturn(new('1', 64), null);
-            var approvals = 0;
-            model.Authenticate = (challenge, _) =>
-            {
-                approvals++;
-                Assert.Equal("pairings", challenge.Purpose);
-                return Task.FromResult(response);
-            };
-            await model.RefreshAsync();
-            Assert.False(model.HasGuestPairings);
-            await model.SyncDevicesAsync();
-            store.Saved.Add(store.First);
-            await model.RefreshAsync();
-            Assert.True(model.HasGuestPairings);
-            Assert.True(model.HasSyncedHosts);
-            Assert.Equal(0, approvals);
-            var authenticate = model.Authenticate;
-            var waiting = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
-            model.Authenticate = (_, _) => waiting.Task;
-            var pending = model.SyncDevicesAsync();
-            Assert.Equal("Sync devices", model.Title);
-            await model.BackAsync();
-            waiting.SetResult(response);
-            await pending;
-            model.Authenticate = authenticate;
-            store.Saved[1] = store.First with { Name = "Renamed" };
-            await model.SyncDevicesAsync();
-            Assert.Empty(requests);
-            store.Unconfirmed.Add(store.Saved[1]);
-            await model.SyncDevicesAsync();
-            Assert.Empty(requests);
-            Assert.Contains("No confirmed pairings", model.Notice);
-            store.Unconfirmed.Clear();
-            await model.SyncDevicesAsync();
-            var request = Assert.Single(requests);
-            Assert.Equal(CompanionHub.Origin + "/api/v1/remote/pairings", request.Url.AbsoluteUri);
-            var json = System.Text.Json.JsonSerializer.Deserialize(request.Body, AccountJson.Strict.PairingsRequest)!;
-            Assert.Equal(new PairingLabel("Renamed", store.First.Profile.Host.Fingerprint), Assert.Single(json.Pairings));
-            Assert.Equal(3, approvals);
-            Assert.Contains("saved in Hub", model.Notice);
-            Assert.True(model.Choosing);
-            Assert.Equal(store.Saved, model.Profiles.Select(p => p.Host));
-            Assert.Empty(store.Connections);
-        });
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -95,7 +33,7 @@ public sealed partial class RemoteHostsViewModelTests
             await using var model = new RemoteHostsViewModel(new CompanionConnections(profiles), account: new(profiles, hub));
             await model.RefreshAsync();
             model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
-            var sync = model.ConnectLinkedHostsAsync();
+            var sync = model.SignInAsync();
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(model.Busy);
             if (otherTab) await model.ProfileRemovedAsync(Guid.NewGuid().ToString("D"));
@@ -125,14 +63,16 @@ public sealed partial class RemoteHostsViewModelTests
                 Uri? opened = null;
                 model.LaunchHub = url => { opened = url; return Task.FromResult(true); };
                 model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
-                await model.ConnectLinkedHostsAsync();
+                await model.SignInAsync();
                 Assert.Contains("Check your devices", model.Notice);
                 Assert.False(model.HasSyncedHosts);
+                await model.ShowDevicesAsync();
+                await model.Picker!.ActionCommand.ExecuteAsync("hub");
                 dialog.UpdateLayout();
                 var manage = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(),
                     button => button.IsEffectivelyVisible && button.Content as string == "Manage in Hub");
-                Assert.Same(model.OpenHubCommand, manage.Command);
-                await model.OpenHubAsync();
+                Assert.Same(model.Picker.ActionCommand, manage.Command);
+                await model.Picker.ActionCommand.ExecuteAsync(manage.CommandParameter);
                 Assert.Equal(HubChallenge.Management, opened);
                 Assert.Equal(2, requests);
             }
@@ -166,7 +106,7 @@ public sealed partial class RemoteHostsViewModelTests
                 HubChallenge? launched = null;
                 var returned = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
                 model.Authenticate = (challenge, _) => { launched = challenge; return returned.Task; };
-                var signIn = model.ConnectLinkedHostsAsync();
+                var signIn = model.SignInAsync();
                 Assert.True(model.SigningIn);
                 Assert.True(model.CanCancel);
                 Assert.False(model.Choosing);
@@ -184,10 +124,10 @@ public sealed partial class RemoteHostsViewModelTests
                 Assert.True(launched.Expired);
                 Assert.Equal(0, requests);
                 model.Authenticate = (_, _) => Task.FromResult(new HubReturn("123456", null));
-                await model.ConnectLinkedHostsAsync();
+                await model.SignInAsync();
                 Assert.Equal(0, requests);
                 model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('c', 64), null));
-                await model.ConnectLinkedHostsAsync();
+                await model.SignInAsync();
                 Assert.Equal(2, requests);
                 Assert.True(model.Choosing);
                 Assert.Contains("No Hosts linked", model.Notice);
@@ -220,7 +160,7 @@ public sealed partial class RemoteHostsViewModelTests
             await model.NavigateAsync("profile");
             var response = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
             model.Authenticate = (_, _) => response.Task;
-            var signIn = model.ConnectLinkedHostsAsync();
+            var signIn = model.SignInAsync();
             Assert.True(model.SigningIn);
             Assert.True(model.Connected);
             Assert.True(model.ShowHome);
@@ -235,7 +175,7 @@ public sealed partial class RemoteHostsViewModelTests
             model.Authenticate = (_, _) => Task.FromResult(new HubReturn(new('d', 64), null));
             // A changed local directory must fail before any exchange.
             store.Saved.Clear();
-            await model.ConnectLinkedHostsAsync();
+            await model.SignInAsync();
             Assert.Equal(0, requests);
             Assert.True(model.OnProfile);
             Assert.True(model.Connected);
@@ -569,7 +509,6 @@ public sealed partial class RemoteHostsViewModelTests
         internal (string Host, string Device) Names;
         internal bool DenyStorage;
         internal readonly HashSet<RememberedHost> Local = [];
-        internal readonly HashSet<RememberedHost> Unconfirmed = [];
         internal readonly List<RememberedHost> Connections = [];
         internal Func<IReadOnlyList<RememberedHost>, CancellationToken, Task<RememberedHost?>> Find = (_, _) =>
             throw new InvalidOperationException("Unexpected local discovery.");
@@ -589,11 +528,6 @@ public sealed partial class RemoteHostsViewModelTests
         public Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token) => Probe(host, token);
         public Task<RememberedHost[]> ListAsync(CancellationToken token) => DenyStorage
             ? throw new UnauthorizedAccessException("sensitive-marker") : ReadProfiles?.Invoke() ?? Task.FromResult(Saved.ToArray());
-        public Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token)
-        {
-            Assert.Equal(Saved, expected);
-            return Task.FromResult(expected.Where(h => h.Profile.LinkId is null && !Unconfirmed.Contains(h)).ToArray());
-        }
         public Task ForgetAsync(RememberedHost host, CancellationToken token)
         {
             Saved.Remove(host);

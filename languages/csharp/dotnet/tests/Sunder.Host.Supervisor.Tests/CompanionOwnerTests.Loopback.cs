@@ -17,6 +17,62 @@ namespace Sunder.Host.Supervisor.Tests;
 public sealed partial class CompanionOwnerTests
 {
     [Fact]
+    public async Task BrowserWorkspace_RequiresOwnerLaunchButNoPairingOrRemoteAccess()
+    {
+        var clock = new CompanionAccessTests.TestClock();
+        await WithBrowserAsync(null, async (owner, address) =>
+        {
+            var endpoint = new Uri(address, CompanionLoopback.WorkspacePath);
+            var before = owner.Status();
+            await Assert.ThrowsAsync<WebSocketException>(() => LocalSocketAsync(endpoint, Token, CompanionLoopback.WorkspaceProtocol));
+            var issued = await ChangeAsync(owner, LaunchBrowser);
+            Assert.Null(issued.Status.Identity);
+            Assert.Equal(before.OwnerRevision, issued.Status.OwnerRevision);
+            var host = CompanionHost.ParseWorkspace(issued.BrowserLink!, out var ticket);
+            Assert.Equal(_id, host.Id);
+            Assert.Equal(_instance.ToString("N"), host.Route);
+            Assert.DoesNotContain(ticket, issued.ToString());
+            Assert.DoesNotContain(ticket, owner.Status().ToString());
+            Assert.Null(owner.CaptureListener());
+            var key = new CompanionKey(RandomNumberGenerator.GetBytes(32));
+            var other = new CompanionKey(RandomNumberGenerator.GetBytes(32));
+            async Task<CompanionChannel> Open(CompanionKey client, string? code)
+            {
+                var socket = await LocalSocketAsync(endpoint, Token, CompanionLoopback.WorkspaceProtocol);
+                var channel = await CompanionChannel.ConnectAsync(socket, client, host.Fingerprint, Token);
+                try
+                {
+                    await channel.WriteAsync(code is null ? new byte[] { 2 } : new byte[] { 1 }.Concat(Convert.FromHexString(code)).ToArray(), Token);
+                    Assert.Equal(_id, new Guid(await channel.ReadAsync(Token, 16), true));
+                    return channel;
+                }
+                catch { channel.Dispose(); throw; }
+            }
+            await DisconnectedAsync(() => Open(key, null));
+            await DisconnectedAsync(() => Open(key, new('0', 64)));
+            clock.AdvanceMonotonicTime();
+            await DisconnectedAsync(() => Open(key, ticket));
+            CompanionHost.ParseWorkspace((await ChangeAsync(owner, LaunchBrowser)).BrowserLink!, out ticket);
+            var superseded = ticket;
+            CompanionHost.ParseWorkspace((await ChangeAsync(owner, LaunchBrowser)).BrowserLink!, out ticket);
+            await DisconnectedAsync(() => Open(key, superseded));
+            using var first = await Open(key, ticket);
+            await DisconnectedAsync(() => Open(other, ticket));
+            await DisconnectedAsync(() => Open(other, null));
+            using var resumed = await Open(key, null);
+            Assert.False(await CompanionPresence.RuntimeReadyAsync(resumed, Token));
+            Assert.Empty(owner.Status().Devices);
+            Assert.Empty(_vault.Values);
+            var next = await ChangeAsync(owner, LaunchBrowser);
+            CompanionHost.ParseWorkspace(next.BrowserLink!, out var replacement);
+            using var current = await Open(other, replacement);
+            await DisconnectedAsync(() => first.ReadAsync(Token));
+            await DisconnectedAsync(() => Open(key, null));
+            Assert.False(await CompanionPresence.RuntimeReadyAsync(current, Token));
+        }, clock);
+    }
+
+    [Fact]
     public async Task LocalBrowser_RequiresOpenAccessExactOriginAndAnIsolatedUpgrade()
     {
         Assert.Equal(new Uri(HostListenUrlValidator.DefaultListenUrl).Authority, CompanionLoopback.Endpoint.Authority);
@@ -139,26 +195,27 @@ public sealed partial class CompanionOwnerTests
         Assert.True(error is WebSocketException or IOException, $"Unexpected result: {error}");
     }
 
-    private static async Task<WebSocket> LocalSocketAsync(Uri address, CancellationToken token)
+    private static async Task<WebSocket> LocalSocketAsync(Uri address, CancellationToken token,
+        string protocol = CompanionLoopback.Protocol)
     {
         var socket = new ClientWebSocket();
         try
         {
             socket.Options.Proxy = null;
             socket.Options.SetRequestHeader("Origin", CompanionOrigin.Current);
-            socket.Options.AddSubProtocol(CompanionLoopback.Protocol);
+            socket.Options.AddSubProtocol(protocol);
             await socket.ConnectAsync(address, token);
-            Assert.Equal(CompanionLoopback.Protocol, socket.SubProtocol);
+            Assert.Equal(protocol, socket.SubProtocol);
             return socket;
         }
         catch { socket.Dispose(); throw; }
     }
 
-    private async Task WithBrowserAsync(RuntimeWorkerCoordinator? worker, Func<CompanionOwner, Uri, Task> run)
+    private async Task WithBrowserAsync(RuntimeWorkerCoordinator? worker, Func<CompanionOwner, Uri, Task> run, TimeProvider? clock = null)
     {
         var tunnel = new CompanionTunnel(() => worker?.GetWorkerConnection() is not null,
             (_, _) => throw new WebSocketException(), workers: worker);
-        await using var owner = new CompanionOwner(_id, _instance, () => new(_root, _id, _vault), tunnel: tunnel);
+        await using var owner = new CompanionOwner(_id, _instance, () => new(_root, _id, _vault), clock, tunnel, localBrowser: true);
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));

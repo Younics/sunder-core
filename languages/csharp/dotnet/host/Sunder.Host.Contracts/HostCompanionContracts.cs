@@ -18,6 +18,8 @@ public static class HostCompanionActions
     public const string Recover = "recover";
     public const string LinkHub = "link-hub";
     public const string UnlinkHub = "unlink-hub";
+    public const string EnableDirect = "enable-direct";
+    public const string LaunchBrowser = "launch-browser";
 }
 
 public sealed record HostCompanionIdentity(string Fingerprint, string Route);
@@ -46,6 +48,8 @@ public sealed record HostCompanionStatus(
 {
     private IReadOnlyList<HostCompanionDevice> _devices = Array.AsReadOnly(Devices.ToArray());
     public bool RelayReady { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Direct { get; init; }
     public string? RelayOrigin { get; init; }
     public string? HubName { get; init; }
     public string? HubAccount { get; init; }
@@ -73,6 +77,8 @@ public sealed record HostCompanionCommand(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HostCompanionLink? HubLink { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Direct { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ManageStacks { get; init; }
     // Only SetWorkerSettings accepts this field. An empty string revokes all.
@@ -86,5 +92,7 @@ public sealed record HostCompanionCommand(
 // status, URLs of management requests, activity logs or diagnostic formatting.
 public sealed record HostCompanionReply(HostCompanionStatus Status, string? InvitationLink, HostCompanionRecovery? Recovery = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserLink { get; init; }
     public override string ToString() => $"Host companion reply (revision {Status.OwnerRevision})";
 }

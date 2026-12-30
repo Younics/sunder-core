@@ -73,7 +73,7 @@ sealed class Program
             Environment.ExitCode = StartBackgroundAsync().GetAwaiter().GetResult();
             return;
         }
-        // Invitation secrets are only accepted by the masked field in the chooser.
+        // Invitation secrets are only accepted by the masked pairing field.
         if (args.Any(RuntimeUrlHelper.ContainsInvitation)) args = [DesktopHostChoice.Remote];
         if (TryForwardLaunchToPrimaryInstanceAsync(args).GetAwaiter().GetResult())
         {

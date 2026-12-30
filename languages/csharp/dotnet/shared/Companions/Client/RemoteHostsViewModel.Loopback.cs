@@ -13,18 +13,63 @@ internal sealed partial class RemoteHostsViewModel
     // Only Browser supplies this transport. Desktop's existing local destination
     // starts the native workspace and never uses a companion enrollment.
     internal ICompanionLoopback? Loopback { get; init; }
+    internal Func<string?, CancellationToken, Task<IRemoteSession?>>? Workspace { get; init; }
+    internal Action? RequestWorkspace { get; init; }
     public bool SupportsLocalBrowser => Loopback is not null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title))] private bool _pairingHere;
     private bool _online = true;
 
-    private ProfileRow SavedRow(RememberedHost host) => new(host, Loopback?.IsLocal(host) == true);
+    private ProfileRow SavedRow(RememberedHost host) => new(host, host.Profile.LinkId is null && Loopback?.IsLocal(host) == true);
+
+    internal async Task OpenWorkspaceAsync(string? launch, bool requested = false)
+    {
+        if (Workspace is null || _disposed || Busy || !Choosing) return;
+        var attempt = Begin(true, workspace: true);
+        try
+        {
+            await DrainDeviceChecksAsync(attempt.Stop.Token);
+            if (_selection != attempt) return;
+            var session = await Workspace(launch, attempt.Stop.Token);
+            if (session is null)
+            {
+                if (_selection == attempt)
+                {
+                    await LeaveAsync(requested ? WorkspaceHelp : Notice);
+                    if (requested) AskDesktop();
+                }
+                return;
+            }
+            if (_selection != attempt || !session.Host.Workspace)
+            {
+                await session.DisposeAsync();
+                if (_selection == attempt) await LeaveAsync(WorkspaceHelp);
+                return;
+            }
+            await OpenAsync(attempt, _ => Task.FromResult(session));
+        }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (_selection != attempt) return;
+            await LeaveAsync(error is RemoteRuntimeOfflineException ? Reason(error) : WorkspaceHelp);
+            if (requested && error is not RemoteRuntimeOfflineException) AskDesktop();
+        }
+    }
+
+    private const string WorkspaceHelp = "In Sunder Desktop, choose Devices → This device → Open in browser. Allow local access if your browser asks.";
+
+    private void AskDesktop()
+    {
+        if (_disposed || Busy || !Choosing || !_chooserActive) return;
+        try { RequestWorkspace?.Invoke(); }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { Notice = WorkspaceHelp; }
+    }
 
     private ICompanionConnections Route(bool local)
         => local ? Loopback ?? throw new InvalidOperationException() : companions;
 
     private async Task RememberRouteAsync(Selection attempt, RememberedHost host)
     {
-        if (Loopback is null || Loopback.IsLocal(host) == attempt.Local) return;
+        if (host.Workspace || Loopback is null || Loopback.IsLocal(host) == attempt.Local) return;
         try { await Loopback.SetLocalAsync(host, attempt.Local); }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
@@ -40,9 +85,14 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal async Task ThisDeviceAsync()
     {
-        if (Loopback is null || _disposed || Busy || StorageUnavailable || _scan is not null) return;
-        if (Connected && (ShowingDevices || DevicesOpen))
-            await LeaveAsync("", checkAvailability: false);
+        if (Loopback is null || _disposed || Busy || _scan is not null) return;
+        if (Connected && DevicesOpen) await LeaveAsync("");
+        else if (Choosing) CloseDevices();
+        if (Workspace is not null)
+        {
+            await OpenWorkspaceAsync(null, requested: true);
+            return;
+        }
         if (!Choosing || _disposed || Busy || StorageUnavailable) return;
         if (Profiles.Count == 0)
         {
@@ -63,7 +113,7 @@ internal sealed partial class RemoteHostsViewModel
             if (_selection != attempt) return;
             if (host is null)
             {
-                await LeaveAsync("", checkAvailability: false);
+                await LeaveAsync("");
                 AddDevice(true);
                 return;
             }
@@ -77,19 +127,17 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    // Connectivity events are hints about the relay. A signed-in Host still
-    // enforces its own Hub lease, including during a local browser connection.
+    // An offline hint says nothing about loopback or a private LAN or VPN.
+    // Synced connections still require internet access and a current Hub lease.
     internal async Task NetworkChangedAsync(bool online)
     {
         if (_disposed || _online == online) return;
         _online = online;
-        if (!online && _selection is { Local: false })
+        if (!online && _selection is { RequiresInternet: true })
         {
             if (!Busy) await LeaveAsync("Connection closed. Reconnect when the network is available.");
             return;
         }
         if (Picker is { } picker) _checkingDevices = picker.SetActive(_chooserActive);
-        if (ShowingDevices) RefreshAvailability();
-        if (Choosing) CheckSavedHosts();
     }
 }

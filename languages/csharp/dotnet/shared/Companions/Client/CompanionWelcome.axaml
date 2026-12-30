@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Sunder.App.ViewModels" x:Class="Sunder.App.Views.CompanionWelcome"
+             x:DataType="vm:RemoteHostsViewModel">
+  <UserControl.Styles>
+    <Style Selector="Button">
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="MinWidth" Value="152" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="TextAlignment" Value="Center" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="22,24" MaxWidth="460" VerticalAlignment="Center" Spacing="18">
+      <Image Source="/Assets/Images/logo.png" Width="68" Height="68" RenderOptions.BitmapInterpolationMode="HighQuality" />
+      <StackPanel Spacing="8">
+        <TextBlock Text="Welcome to Sunder" FontSize="26" FontWeight="SemiBold" LetterSpacing="-0.6" />
+        <TextBlock Text="{Binding WorkspaceHint}" FontSize="15" LineHeight="22"
+                   Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+        <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                   IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+      <StackPanel IsVisible="{Binding Connected}" Spacing="12">
+        <Button IsVisible="{Binding HasSuggestion}" Content="{Binding SuggestedLabel}"
+                Classes="primary-action" Command="{Binding OpenSuggestedCommand}" />
+        <StackPanel Spacing="10" HorizontalAlignment="Center" Orientation="Horizontal" x:Name="Browse">
+          <Button Classes.primary-action="{Binding !HasSuggestion}" Classes.secondary-action="{Binding HasSuggestion}"
+                  Content="Browse Stacks" Command="{Binding BrowseCommand}" CommandParameter="stacks" />
+          <Button Classes="secondary-action" Content="Browse Packages" Command="{Binding BrowseCommand}" CommandParameter="packages" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Spacing="8">
+        <TextBlock Classes="secondary" IsVisible="{Binding Connected}" Text="Already using Sunder on another computer?" />
+        <Button Classes.primary-action="{Binding !Connected}" Classes.secondary-action="{Binding Connected}"
+                Content="{Binding DeviceActionLabel}" IsEnabled="{Binding !Busy}" Command="{Binding ShowDevicesCommand}" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

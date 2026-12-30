@@ -15,8 +15,8 @@ public partial class CompanionDrawer : UserControl
 
     internal void FocusMenu(bool sheet)
     {
-        this.FindControl<ScrollViewer>("SheetScroll")!.Offset = default;
-        this.FindControl<Button>(sheet ? "CloseSheet" : "CloseMenu")!.Focus();
+        if (sheet) this.FindControl<DevicePicker>("Devices")!.FindControl<Button>("CloseButton")!.Focus();
+        else this.FindControl<Button>("CloseMenu")!.Focus();
     }
 
     private void Resize(Size size)
@@ -32,6 +32,6 @@ public partial class CompanionDrawer : UserControl
         var device = this.FindControl<Button>("DeviceButton")!;
         Grid.SetRow(device, low ? 0 : 1);
         Grid.SetColumn(device, low ? 1 : 0);
-        this.FindControl<Border>("Sheet")!.Margin = new Thickness(11, 12, 11, low ? 66 : size.Height <= 708 ? 72 : 78);
+        this.FindControl<Border>("Sheet")!.Margin = new Thickness(8, 12, 8, low ? 66 : size.Height <= 708 ? 72 : 78);
     }
 }

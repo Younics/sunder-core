@@ -6,6 +6,7 @@ using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.App.Views.Controls;
+using Sunder.Companions;
 using Sunder.Core.TestSupport;
 using Velopack;
 using Velopack.Locators;
@@ -33,6 +34,16 @@ public sealed partial class MainWindowViewModelShellViewTests
                     window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, label));
                 ManagementWindowAssert.Click(window, ButtonWithLabel("Browse Stacks"));
                 Assert.Equal(1, launcher.StacksOpened);
+                ManagementWindowAssert.Click(window, ButtonWithLabel("Browse Packages"));
+                Assert.Equal(1, launcher.PackagesOpened);
+                var runtime = Assert.Single(window.GetVisualDescendants().OfType<RuntimeStatusButton>());
+                runtime.Connections = new CompanionConnections(new NativeCompanionProfiles(temp.RootPath));
+                var devices = Assert.IsType<Flyout>(Assert.IsType<Button>(runtime.Content).Flyout);
+                ManagementWindowAssert.Click(window, ButtonWithLabel("Pair a device"));
+                Assert.True(devices.IsOpen);
+                var picker = Assert.IsType<DevicePickerViewModel>(Assert.IsType<DevicePicker>(devices.Content).DataContext);
+                Assert.True(Assert.Single(picker.Rows).Selected);
+                devices.Hide();
 
                 var reminder = Assert.Single(window.GetVisualDescendants().OfType<Button>(),
                     button => button.Command == shell.ViewModel.ReopenAppUpdatePromptCommand);
@@ -42,7 +53,6 @@ public sealed partial class MainWindowViewModelShellViewTests
                 ManagementWindowAssert.Click(window, later);
                 Assert.True(reminder.IsEffectivelyVisible);
                 Assert.False(later.IsEffectivelyVisible);
-                var runtime = Assert.Single(window.GetVisualDescendants().OfType<RuntimeStatusButton>());
                 Assert.InRange(runtime.TranslatePoint(default, window)!.Value.X
                     - reminder.TranslatePoint(new Point(reminder.Bounds.Width, 0), window)!.Value.X, 0, 10);
 

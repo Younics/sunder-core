@@ -20,6 +20,11 @@ public partial class RuntimeStatusButton : UserControl
         LocalName.Text = Environment.MachineName;
     }
 
+    internal void OpenDevices()
+    {
+        if (Content is Button { Flyout: { } picker } trigger) picker.ShowAt(trigger);
+    }
+
     private void Opened(object? sender, EventArgs args)
     {
         if (sender is not Flyout { Content: DevicePicker picker } || DataContext is not MainWindowViewModel shell) return;
@@ -32,7 +37,8 @@ public partial class RuntimeStatusButton : UserControl
         ((Button)Content!).Classes.Add("open");
         Arrow.RenderTransform = new RotateTransform(180);
         picker.DataContext = _picker = new DevicePickerViewModel(Connections ??
-            new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)), null, Environment.MachineName, ChooseAsync);
+            new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)), null, Environment.MachineName, ChooseAsync)
+            { NativeWorkspace = true };
         _shell = shell;
         shell.PropertyChanged += ShellChanged;
         UpdateLocalDevice(shell);
@@ -78,12 +84,17 @@ public partial class RuntimeStatusButton : UserControl
             return;
         }
         if (Content is Button button) button.Flyout?.Hide();
-        if (action == "access" && shell.CanManageRuntime)
+        if (action is "access" or "browser" && shell.CanManageRuntime)
         {
             await using var access = shell.CreateCompanionAccess();
+            if (access is not null && action == "browser")
+            {
+                await access.RefreshAsync();
+                if (await access.OpenBrowserAsync(uri => window.Launcher.LaunchUriAsync(uri))) return;
+            }
             if (access is not null) await new CompanionAccessWindow(access).ShowDialog(window);
         }
-        else if (action is "switch" or "link" or "hub" or "saved")
+        else if (action is "switch" or "link" or "hub")
             await RemoteHostsWindow.ChangeModeAsync(window, remote: true, host, add: action == "link", signIn: action == "hub");
     }
 }

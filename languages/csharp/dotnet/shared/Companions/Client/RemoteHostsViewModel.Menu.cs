@@ -42,7 +42,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty] private string _menuNotice = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EditLabel))] private bool _editingPins;
     [ObservableProperty] private bool _drawerOpen;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected))] private bool _compact;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected),
+        nameof(CompactShell), nameof(WideShell), nameof(WorkspaceHint))] private bool _compact;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OnPackages), nameof(OnStacks), nameof(OnSettings),
         nameof(OnProfile), nameof(HomeTitle), nameof(PackagesSelected), nameof(Market), nameof(ShowHome),
         nameof(ShowStandard))] private string _destination = "packages";
@@ -59,13 +60,26 @@ internal sealed partial class RemoteHostsViewModel
     public bool OnProfile => Destination == "profile";
     public bool ShowHome => Connected && (Compact || ShowingPackages || WideDialog) && !ShowingPresentation;
     public bool ModalOpen => WideConnected && (ShowHome || ShowingPresentation);
-    public bool ShowContent => CompactConnected || ModalOpen;
+    public bool ShowContent => CompactConnected && !ShowWelcome || ModalOpen;
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected)) OnPropertyChanged(nameof(ShowContent));
+        if (e.PropertyName == nameof(ShowStandard))
+        {
+            OnPropertyChanged(nameof(CompactShell));
+            OnPropertyChanged(nameof(WideShell));
+        }
+        if (e.PropertyName is nameof(CompactShell) or nameof(ShowHome) or nameof(ShowingPackages) or nameof(OnPackages))
+            OnPropertyChanged(nameof(ShowWelcome));
+        if (e.PropertyName == nameof(Connected)) OnPropertyChanged(nameof(DeviceActionLabel));
+        if (e.PropertyName is nameof(Compact) or nameof(MenuViews))
+        {
+            OnPropertyChanged(nameof(HasSuggestion));
+            OnPropertyChanged(nameof(SuggestedLabel));
+        }
+        if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected) or nameof(ShowWelcome)) OnPropertyChanged(nameof(ShowContent));
         if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(WideSettings));
-        if (e.PropertyName is nameof(WideSettings) or nameof(ShowHome) or nameof(AppearanceRequested) or nameof(FieldPage))
+        if (e.PropertyName is nameof(WideSettings) or nameof(ShowWelcome) or nameof(AppearanceRequested) or nameof(FieldPage))
         {
             OnPropertyChanged(nameof(ShowSettingsMenu));
             OnPropertyChanged(nameof(ShowAppearance));
@@ -73,19 +87,28 @@ internal sealed partial class RemoteHostsViewModel
             OnPropertyChanged(nameof(ShowPresentationHeader));
         }
         if (e.PropertyName is nameof(ShowAppearance) or nameof(PresentationTitle)) OnPropertyChanged(nameof(DetailTitle));
-        if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(CanCloseHome));
+        if (e.PropertyName is nameof(WideConnected) or nameof(ShowWelcome)) OnPropertyChanged(nameof(CanCloseHome));
     }
-    public bool ShowStandard => !Connected;
-    public bool PackagesSelected => OnPackages && _opening?.View?.ShowInHotbar != true;
+    // Only a requested action (pair, approve, sign in, forget or connect)
+    // replaces the workspace. Local startup stays in the normal shell.
+    private bool OpeningWorkspace => Connecting && _selection?.Workspace == true;
+    public bool ShowStandard => !Connected && !Choosing && !OpeningWorkspace;
+    public bool CompactShell => Compact && !ShowStandard;
+    public bool WideShell => !Compact && !ShowStandard;
+    public string WorkspaceHint => OpeningWorkspace ? "Connecting to this device…"
+        : !Connected ? "Open Sunder on this device or connect to another computer."
+        : Selected?.Host.Workspace == true ? "Browse Stacks and packages here, then install them in Sunder Desktop on this computer."
+        : "Start with a Stack or choose individual packages for this workspace.";
+    public bool PackagesSelected => OnPackages && ShowingPackages && _opening?.View?.ShowInHotbar != true;
 
     partial void OnCompactChanged(bool value)
     {
+        DrawerOpen = EditingPins = false;
+        ClosePopup();
         if (!Connected || _selection is null) return;
         _selection.Link?.Stop.Cancel();
         ++_selectionTicket;
         _pendingFollow = false;
-        DrawerOpen = EditingPins = false;
-        ClosePopup();
         CoverPanes(null, false, false, force: true);
         UpdatePins();
         if (value)
@@ -100,7 +123,7 @@ internal sealed partial class RemoteHostsViewModel
         else
         {
             _follow = false;
-            WideDialog = _opening?.View?.ShowInHotbar != true && (ShowingPresentation || ShowingPackages || !OnPackages || PackagesMarket?.Active == false);
+            WideDialog = _opening?.View?.ShowInHotbar != true && (ShowingPresentation || ShowingPackages || !OnPackages);
             MoveToWide();
             SyncWorkspace();
         }

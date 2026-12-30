@@ -39,6 +39,7 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
     private StacksWindow? _stacksWindow;
     private DeveloperLogWindow? _developerLogWindow;
     private MainWindowViewModel? _mainWindowViewModel;
+    private bool _reviewingWorkspace;
     private bool _disposed;
 
     public WindowLauncher(
@@ -180,6 +181,8 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             case AppLaunchRequestKind.None:
                 ActivateMainWindow();
                 return true;
+            case AppLaunchRequestKind.BrowserWorkspace:
+                return await ReviewWorkspaceAsync(cancellationToken);
             case AppLaunchRequestKind.PackageDetails:
             case AppLaunchRequestKind.PackageInstall:
                 _packagesWindow ??= CreatePackagesWindow();
@@ -219,6 +222,34 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             default:
                 return false;
         }
+    }
+
+    private async Task<bool> ReviewWorkspaceAsync(CancellationToken token)
+    {
+        if (_disposed || _reviewingWorkspace || _mainWindowViewModel is not { } shell ||
+            Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } window })
+            return false;
+        _reviewingWorkspace = true;
+        try
+        {
+            ActivateMainWindow();
+            await using var access = shell.CanManageRuntime ? shell.CreateCompanionAccess() : null;
+            if (access is not null) await access.RefreshAsync();
+            if (token.IsCancellationRequested || _disposed || shell != _mainWindowViewModel) return false;
+            var ready = access?.CanOpenBrowser == true;
+            var review = new RuntimeConfirmationWindow(new(
+                "Open this workspace in your browser?",
+                ready ? "Only continue if you just chose This device in Sunder in your browser."
+                    : "Start the default local Host and Runtime in Devices, then choose Open in browser.",
+                "Open in browser", ready ? [access!.RelayAddress] : [],
+                "Your default browser can use this workspace until the Host restarts or another browser takes its place. No device is paired.",
+                CanConfirm: ready));
+            if (!await review.ShowDialog<bool>(window) || !ready || token.IsCancellationRequested || _disposed
+                || shell != _mainWindowViewModel || !shell.CanManageRuntime) return false;
+            return await access!.OpenBrowserAsync(uri => token.IsCancellationRequested || _disposed || shell != _mainWindowViewModel
+                ? Task.FromResult(false) : window.Launcher.LaunchUriAsync(uri), token);
+        }
+        finally { _reviewingWorkspace = false; }
     }
 
     public void ShowDeveloperLogs()

@@ -10,23 +10,27 @@ internal sealed class CompanionInvitation : IDisposable
 {
     private byte[]? _secret;
 
-    internal CompanionInvitation(CompanionHost host, ReadOnlySpan<byte> secret)
+    internal CompanionInvitation(CompanionHost host, ReadOnlySpan<byte> secret, string? direct = null)
     {
         host.Validate();
         if (secret.Length != 32) throw new ArgumentException("Invalid invitation.", nameof(secret));
         Host = host;
+        if (direct is not null && !CompanionDirect.Valid(direct)) throw new InvalidDataException();
+        Direct = direct;
         _secret = secret.ToArray();
     }
 
     internal CompanionHost Host { get; }
+    internal string? Direct { get; }
     private byte[] Secret => _secret ?? throw new ObjectDisposedException(nameof(CompanionInvitation));
-    internal string CreateLink() => Host.InvitationPrefix + Convert.ToHexStringLower(Secret);
+    internal string CreateLink() => Direct is null ? Host.InvitationPrefix + Convert.ToHexStringLower(Secret)
+        : $"{CompanionHost.Origin}#pair-v2.{Host.Id:N}.{Host.Fingerprint}.{Host.Route}.{Convert.ToHexStringLower(Secret)}.{Direct}";
 
     internal static CompanionInvitation ParseLink(string link)
     {
-        var host = CompanionHost.ParseLink(link, out var secret);
+        var host = CompanionHost.ParseLink(link, out var secret, out var direct);
         var bytes = Convert.FromHexString(secret);
-        try { return new CompanionInvitation(host, bytes); }
+        try { return new CompanionInvitation(host, bytes, direct); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
@@ -49,6 +53,8 @@ internal sealed record CompanionProfile(CompanionHost Host, Guid DeviceId)
     // of an existing browser profile's sealed key.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? LinkId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Direct { get; init; }
 }
 
 internal static class CompanionPairing
@@ -69,7 +75,7 @@ internal static class CompanionPairing
         Func<CompanionProfile, CancellationToken, Task> stage, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(stage);
-        return OpenAsync(socket, key, new CompanionProfile(invitation.Host, Guid.Empty),
+        return OpenAsync(socket, key, new CompanionProfile(invitation.Host, Guid.Empty) { Direct = invitation.Direct },
             invitation.CreateRequest(name), stage, token);
     }
 

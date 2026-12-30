@@ -56,7 +56,8 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Market))] private CompanionMarketViewModel? _stacksMarket;
     public CompanionMarketViewModel? Market => OnPackages ? PackagesMarket : OnStacks ? StacksMarket : null;
     [ObservableProperty] private PackagePage? _catalog;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen))] private bool _showingPackages;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHome), nameof(ShowStandard), nameof(ModalOpen),
+        nameof(PackagesSelected))] private bool _showingPackages;
     [ObservableProperty] private bool _changingPage;
 
     [RelayCommand]
@@ -72,7 +73,7 @@ internal sealed partial class RemoteHostsViewModel
     internal void ShowViews()
     {
         if (OnSettings) CloseDetail();
-        if (CompactConnected && OnSettings && !ShowingPresentation)
+        if (CompactConnected && !ShowingPresentation)
         {
             _follow = true;
             MoveToCompact();
@@ -80,6 +81,7 @@ internal sealed partial class RemoteHostsViewModel
         ShowingPackages = false;
         Destination = "packages";
         WideDialog = false;
+        if (CompactConnected && !ShowingPresentation) FollowPrimary();
     }
 
     [RelayCommand]

@@ -26,11 +26,12 @@
                      IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
 
+        <Button Classes="secondary-action" IsVisible="{Binding CanOpenBrowser}" Content="Open in browser" Click="Browser_OnClick" />
         <StackPanel Spacing="18" IsVisible="{Binding ShowSetup}">
           <StackPanel Spacing="6">
-            <TextBlock TextWrapping="Wrap" Text="This makes the Host reachable over the internet and lets a browser on this computer request a connection. You can pair devices individually or link a Hub account. The relay sees connection details. Your data stays encrypted between devices." />
+            <TextBlock TextWrapping="Wrap" Text="Use this computer locally without pairing. For other devices, open access and choose a LAN or VPN address. If you have already linked this Host to Hub, opening access also reconnects Sunder Tunnel." />
             <CheckBox IsEnabled="{Binding RelayMatches}" IsChecked="{Binding Confirmed, Mode=TwoWay}">
-              <TextBlock Text="Allow remote connections through this relay" TextWrapping="Wrap" />
+              <TextBlock Text="Enable access from other devices" TextWrapping="Wrap" />
             </CheckBox>
           </StackPanel>
           <StackPanel Spacing="6" IsEnabled="{Binding Confirmed}">
@@ -41,7 +42,7 @@
           </StackPanel>
           <StackPanel Spacing="6" IsEnabled="{Binding Confirmed}">
             <TextBlock Classes="section-title" Text="First time on this Host?" />
-            <TextBlock TextWrapping="Wrap" Text="Create a key in your system key store and connect to the relay. Existing keys are preserved." />
+            <TextBlock TextWrapping="Wrap" Text="Create a key in your system key store. Existing keys are preserved." />
             <Button Classes="secondary-action" Content="Set up remote access" Command="{Binding ApplyCommand}"
                     CommandParameter="{x:Static host:HostCompanionActions.Provision}" />
           </StackPanel>
@@ -109,23 +110,28 @@
             </WrapPanel>
           </StackPanel>
           <StackPanel Spacing="10" IsVisible="{Binding ShowDevices}">
+            <StackPanel Spacing="8" IsVisible="{Binding CanEnableDirect}">
+              <TextBlock Classes="section-title" Text="LAN or VPN" />
+              <TextBlock TextWrapping="Wrap" Text="Use this computer’s private addresses, including Tailscale. Only approved devices can connect. Direct connections are encrypted and never use Hub or Tunnel." />
+              <TextBox Text="{Binding Addresses, Mode=TwoWay}" PlaceholderText="Private IP addresses, separated by commas"
+                       AutomationProperties.Name="LAN or VPN addresses" MaxLength="170" />
+              <WrapPanel ItemSpacing="8" LineSpacing="6">
+                <Button Classes="secondary-action" Content="Find addresses" Command="{Binding FindAddressesCommand}" />
+                <Button Classes="primary-action" Content="Allow direct connections" Command="{Binding ApplyCommand}"
+                        CommandParameter="{x:Static host:HostCompanionActions.EnableDirect}" />
+              </WrapPanel>
+            </StackPanel>
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding DirectAddresses}"
+                       IsVisible="{Binding DirectAddresses, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <WrapPanel ItemSpacing="8" LineSpacing="6">
               <Button Classes="primary-action" Content="Pair a device" IsVisible="{Binding CanInvite}"
                       Command="{Binding ApplyCommand}" CommandParameter="{x:Static host:HostCompanionActions.Invite}" />
             </WrapPanel>
-            <TextBlock TextWrapping="Wrap" Text="Guest pairings stay local, even when you’re signed in." />
-            <StackPanel Spacing="8" IsVisible="{Binding CanSyncDevices}">
-              <TextBlock TextWrapping="Wrap" Text="Sync once to save guest device names and public fingerprints in Hub. Requires two-factor authentication and grants no access." />
-              <Button Classes="secondary-action" Content="Sync devices" Command="{Binding SyncDevicesCommand}" />
-            </StackPanel>
             <Border Classes="detail-row" IsVisible="{Binding CanLink}">
               <StackPanel Spacing="8">
                 <TextBlock Classes="section-title" Text="Sunder Hub" />
-                <TextBlock TextWrapping="Wrap" Text="Link this Host to allow devices you authorize in Hub to connect." />
-                <WrapPanel ItemSpacing="8" LineSpacing="6">
-                  <Button Classes="secondary-action" Content="Link to Hub…" Command="{Binding ReviewHubCommand}" />
-                  <Button Classes="secondary-action" Content="Manage in Hub" Click="Hub_OnClick" />
-                </WrapPanel>
+                <TextBlock TextWrapping="Wrap" Text="Link this Host to reach it through Sunder Tunnel from your synced devices. Requires an authenticator app. Your direct pairings stay private." />
+                <Button Classes="secondary-action" Content="Link to Hub…" Command="{Binding ReviewHubCommand}" />
               </StackPanel>
             </Border>
             <StackPanel Spacing="6" IsVisible="{Binding Linked}">
@@ -167,10 +173,6 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-          </StackPanel>
-          <StackPanel Spacing="8" IsVisible="{Binding SyncingDevices}">
-            <TextBlock TextWrapping="Wrap" Text="Confirm Sync devices in Hub. If prompted, set up an authenticator app first." />
-            <Button Classes="secondary-action" Content="Cancel" Command="{Binding BackCommand}" />
           </StackPanel>
           <StackPanel Spacing="8" IsVisible="{Binding Linking}">
             <TextBlock TextWrapping="Wrap" IsVisible="{Binding !LinkReady}" Text="Complete sign-in in your browser to continue." />

@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Sunder.Companions;
 using Sunder.Host.Contracts;
@@ -53,28 +55,33 @@ public sealed class CompanionRelayTests
                 RuntimeIpcHttpMessageHandlerFactory.Create(active.Endpoint));
             var hostId = Guid.NewGuid();
             var vault = new TestVault();
-            var store = new CompanionIdentityStore(hostRoot, hostId, vault);
+            var hub = new CompanionAccessTests.DirectoryStub();
+            var store = new CompanionIdentityStore(hostRoot, hostId, vault, new CompanionHub(hub.SendAsync));
             var host = store.Provision(token);
             await using var owner = store.Open();
-            owner.Start(new CompanionTunnel(() => worker.GetWorkerConnection() is not null,
-                (uri, ct) => relay.OpenAsync(uri, ct), workers: worker));
-
-            async Task<CompanionApplicationClient> PairAsync(string name)
+            var transport = new CompanionTunnel(() => worker.GetWorkerConnection() is not null,
+                (uri, ct) => relay.OpenAsync(uri, ct), workers: worker);
+            owner.Start(transport);
+            await owner.LinkAsync(CompanionAccessTests.Approval(), token);
+            var key = new CompanionKey(RandomNumberGenerator.GetBytes(32));
+            var profile = new CompanionProfile(host, Guid.NewGuid()) { LinkId = hub.Link };
+            hub.Devices.Add(profile.DeviceId, key.Fingerprint);
+            using var phoneSocket = await CompanionRelaySocket.ConnectAsync(host, token, relay.OpenAsync);
+            await using var phone = new CompanionApplicationClient(await CompanionPairing.ReconnectAsync(phoneSocket, key, profile, token));
+            var links = new List<CompanionTestLink>();
+            var serving = new List<Task>();
+            async Task<WebSocket> DirectAsync(Uri endpoint, CancellationToken ct)
             {
-                var (invitation, pending) = owner.Invite();
-                using var link = invitation;
-                var socket = await CompanionRelaySocket.ConnectAsync(host, token, (uri, ct) => relay.OpenAsync(uri, ct));
-                var pairing = CompanionPairing.PairAsync(socket, new CompanionKey(RandomNumberGenerator.GetBytes(32)),
-                    link, name, (_, _) => Task.CompletedTask, token);
-                await owner.ApproveAsync(await pending.WaitAsync(token));
-                return new((await pairing).Channel);
+                Assert.Equal(new Uri("ws://100.64.1.2:5276/companion/v1/direct"), endpoint);
+                var pair = await CompanionTestLink.OpenAsync(ct);
+                links.Add(pair);
+                serving.Add(transport.ServeAsync(owner.Listener, pair.Relay, owner.Listener.Lifetime));
+                return pair.End;
             }
-
-            await using var phone = await PairAsync("Phone");
             var desktop = new CompanionConnections(
                 new NativeCompanionProfiles(Directory.CreateDirectory(Path.Combine(relay.Root, "app")).FullName, vault),
-                (uri, ct) => relay.OpenAsync(uri, ct));
-            var (invitation, pending) = owner.Invite();
+                DirectAsync);
+            var (invitation, pending) = owner.Invite("100.64.1.2");
             using var link = invitation;
             RememberedHost? staged = null;
             var pairing = desktop.PairAsync(link, "Office", "Tablet", profile => staged = profile, token);
@@ -123,6 +130,9 @@ public sealed class CompanionRelayTests
             await desktop.ForgetAsync(saved, token);
             await Assert.ThrowsAsync<InvalidDataException>(() => desktop.ConnectAsync(saved, token));
             Assert.Contains(owner.Devices, d => d.Id == saved.Profile.DeviceId);
+            Assert.Equal(1, hub.Checks);
+            foreach (var pair in links) pair.Dispose();
+            await Task.WhenAll(serving).WaitAsync(token);
         });
 
     [Fact]
@@ -149,7 +159,8 @@ public sealed class CompanionRelayTests
                 Volatile.Write(ref waiting, socket);
                 return socket;
             }, failures.Add);
-            await using var owner = new CompanionOwner(hostId, Guid.NewGuid(), () => new(relay.Root, hostId, vault),
+            var hub = new CompanionAccessTests.DirectoryStub();
+            await using var owner = new CompanionOwner(hostId, Guid.NewGuid(), () => new(relay.Root, hostId, vault, new CompanionHub(hub.SendAsync)),
                 tunnel: tunnel);
             Task<HostCompanionReply> Change(string action, HostCompanionClaim? claim = null, Guid? device = null)
                 => owner.ApplyAsync(new(hostId, owner.Status().OwnerRevision, action, claim, device), token);
@@ -163,6 +174,9 @@ public sealed class CompanionRelayTests
             Assert.Equal(BrowserOrigin, owner.Status().RelayOrigin);
             Assert.Equal(0, attempts);
             var provisioned = await Change(Provision);
+            Assert.Equal(0, attempts);
+            await owner.ApplyAsync(new(hostId, owner.Status().OwnerRevision, LinkHub)
+                { HubLink = CompanionAccessTests.Approval() }, token);
             await WaitForListenerAsync();
             Assert.True(Volatile.Read(ref attempts) >= 2);
             var invitation = await Change(Invite);
@@ -181,22 +195,17 @@ public sealed class CompanionRelayTests
                 return relay.OpenAsync(uri, ct);
             });
             Assert.Equal(2, dials);
-            CompanionProfile? staged = null;
-            var pairing = CompanionPairing.PairAsync(wire, key, link, "Tablet", (profile, _) =>
-            {
-                staged = profile;
-                return Task.CompletedTask;
-            }, token);
-            while (owner.Status().Pending is null)
-            {
-                if (pairing.IsCompleted) await pairing;
-                await Task.Delay(10, token);
-            }
-            Assert.NotNull(staged);
-            await Change(Approve, owner.Status().Pending);
-            var (profile, channel) = await pairing;
-            using var first = channel;
-            Assert.Equal(staged, profile);
+            await DisconnectedAsync(() => CompanionPairing.PairAsync(wire, key, link, "Tablet",
+                (_, _) => throw new InvalidOperationException("Guest enrollment crossed the relay"), token));
+            Assert.Null(owner.Status().Pending);
+            Assert.Empty(owner.Status().Devices);
+            Assert.Equal(0, hub.Checks);
+            await Change(Cancel);
+            await WaitForListenerAsync(previous);
+            previous = Volatile.Read(ref waiting);
+            var profile = new CompanionProfile(link.Host, Guid.NewGuid()) { LinkId = hub.Link };
+            hub.Devices.Add(profile.DeviceId, key.Fingerprint);
+            using var first = await CompanionPairing.ReconnectAsync(await relay.OpenAsync(dial, token), key, profile, token);
             Assert.False(await CompanionPresence.RuntimeReadyAsync(first, token));
             await WaitForListenerAsync(previous);
             previous = Volatile.Read(ref waiting)!;
@@ -234,7 +243,56 @@ public sealed class CompanionRelayTests
             Assert.Equal(provisioned.Status.Identity, reopened.Status.Identity);
             Assert.Empty(reopened.Status.Devices);
             await WaitForListenerAsync();
+            await Change(UnlinkHub);
+            Assert.False(owner.Status().RelayReady);
         });
+
+    [Fact]
+    public async Task PrivateInvitations_RestrictTargetsAndNeverFallBackToTunnel()
+    {
+        var host = new CompanionHost(Guid.NewGuid(), new('a', 64), new('c', 32));
+        const string addresses = "192.168.1.7,100.100.1.7,fd7a:115c:a1e0::1";
+        using var invite = new CompanionInvitation(host, RandomNumberGenerator.GetBytes(32), addresses);
+        var link = invite.CreateLink();
+        Assert.Equal(CompanionHost.Origin, link.Split('#')[0]);
+        using var parsed = CompanionInvitation.ParseLink(link);
+        Assert.Equal(addresses, parsed.Direct);
+        Assert.Equal(host, parsed.Host);
+        Assert.Equal(link, parsed.CreateLink());
+        foreach (var bad in new[] { "host.invalid", "10.1", "127.0.0.1", "0.0.0.0", "169.254.169.254", "10.1.2.3:80",
+                     "192.168.0.2/", "172.32.0.1", "100.63.1.7", "100.128.0.1", "10.1.1.1,10.1.1.1", "10.0.0.1,8.8.8.8",
+                     "::1", "fe80::1%1", "::ffff:10.1.2.3", "fd00::1%2", "fd00::1#extra", "192.168.1.1\n" })
+            Assert.Throws<InvalidDataException>(() => CompanionInvitation.ParseLink(link.Replace(addresses, bad)));
+        var tried = new List<string>();
+        Task<WebSocket> Unavailable(Uri endpoint, CancellationToken token)
+        {
+            tried.Add(endpoint.AbsoluteUri);
+            throw new WebSocketException();
+        }
+        await Assert.ThrowsAsync<WebSocketException>(() => CompanionRelaySocket.OpenDirectAsync(addresses, default, Unavailable));
+        await Assert.ThrowsAsync<InvalidDataException>(() => CompanionRelaySocket.OpenDirectAsync(null, default, Unavailable));
+        Assert.Equal(["ws://192.168.1.7:5276/companion/v1/direct", "ws://100.100.1.7:5276/companion/v1/direct",
+            "ws://[fd7a:115c:a1e0::1]:5276/companion/v1/direct"], tried);
+        var context = new DefaultHttpContext();
+        context.Connection.LocalIpAddress = IPAddress.Parse("100.100.1.7");
+        context.Connection.LocalPort = 5276;
+        context.Connection.RemoteIpAddress = IPAddress.Parse("100.100.1.8");
+        context.Request.Protocol = "HTTP/1.1";
+        context.Request.Method = "GET";
+        context.Request.Host = new("100.100.1.7", 5276);
+        var raw = context.Features.Get<IHttpRequestFeature>()!;
+        raw.RawTarget = CompanionDirect.Path;
+        Assert.True(CompanionNetwork.Valid(context));
+        context.Request.Headers.Origin = "https://other.invalid";
+        Assert.False(CompanionNetwork.Valid(context));
+        context.Request.Headers.Origin = CompanionOrigin.Current;
+        Assert.True(CompanionNetwork.Valid(context));
+        raw.RawTarget += "?url=local";
+        Assert.False(CompanionNetwork.Valid(context));
+        raw.RawTarget = CompanionDirect.Path;
+        context.Request.Headers.Authorization = "test";
+        Assert.False(CompanionNetwork.Valid(context));
+    }
 
     private static async Task DisconnectedAsync(Func<Task> read)
     {

@@ -68,12 +68,11 @@ public sealed partial class AppStartupProcessTests
     [Fact]
     [Trait("Capability", "NativeUI")]
     [Trait("Capability", "Process")]
-    public async Task RemoteDesktopStaysInTheChooserWhenAnotherLaunchRequestsALocalPackage()
+    public async Task RemoteDesktopStaysInTheWorkspaceWhenAnotherLaunchRequestsALocalPackage()
     {
         using var root = TemporaryDirectoryScope.Create("remote-app");
         var appState = root.GetPath("app-state");
         AppLocalState.EnsureInitialized(appState);
-        DesktopHostChoice.Save(appState, remote: true);
         var output = Path.GetDirectoryName(File.ReadAllText(Path.Combine(
             AppContext.BaseDirectory, "sunder-policy-app-target-path.txt")).Trim())!;
         var image = OperatingSystem.IsMacOS() ? output : CopyAppWithoutInstallers(root, output);
@@ -95,8 +94,9 @@ public sealed partial class AppStartupProcessTests
         }
         start.Environment["DOTNET_STARTUP_HOOKS"] = Path.Combine(AppContext.BaseDirectory, "startup-webview-observer", "Sunder.App.Tests.dll");
         start.Environment["SUNDER_TEST_STARTUP_WEBVIEW"] = "remote";
+        start.ArgumentList.Add("--remote");
         await using var primary = CapturedProcess.Start(start);
-        await primary.WaitForOutputAsync(output => output.Contains("startup: remote chooser ready"), TimeSpan.FromSeconds(45));
+        await primary.WaitForOutputAsync(output => output.Contains("startup: remote workspace ready"), TimeSpan.FromSeconds(45));
         if (OperatingSystem.IsLinux())
         {
             // The secondary must still find the same primary after first use.
@@ -105,6 +105,7 @@ public sealed partial class AppStartupProcessTests
         }
         start.Environment.Remove("DOTNET_STARTUP_HOOKS");
         start.Environment.Remove("SUNDER_TEST_STARTUP_WEBVIEW");
+        start.ArgumentList.Clear();
         start.ArgumentList.Add("sunder://packages/test.remote.install/install");
         await using var forwarded = CapturedProcess.Start(start);
         await forwarded.EnsureSuccessAsync(TimeSpan.FromSeconds(20));

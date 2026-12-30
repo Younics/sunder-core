@@ -8,14 +8,17 @@ namespace Sunder.Companions;
 internal sealed record RememberedHost(string Name, CompanionProfile Profile, string DeviceFingerprint)
 {
     internal const int Capacity = 32;
+    internal bool Workspace => Profile.DeviceId == Guid.Empty;
+
+    // Both grants can exist locally. Use Tunnel for synced Hosts until the
+    // user removes the synced key; never fail over to a different authority.
+    internal static IEnumerable<RememberedHost> Preferred(RememberedHost[] all)
+        => all.Where(h => h.Profile.Direct is null || !all.Any(p => p.Profile.LinkId.HasValue && p.Profile.Host == h.Profile.Host));
 }
 
 internal interface ICompanionProfiles
 {
     Task<RememberedHost[]> ListAsync(CancellationToken token);
-    // A proposed key is durable before the owner can approve it. Only a
-    // completed guest handshake makes its label eligible for an upload.
-    Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token);
     // The native store can also contain profiles for a different relay.
     Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token);
     Task AddSyncedAsync(RememberedHost[] expected, IReadOnlyList<(RememberedHost Host, byte[] Seed)> additions,
@@ -39,7 +42,6 @@ internal interface ICompanionConnections
 {
     ICompanionAssetStore? Assets => null;
     Task<RememberedHost[]> ListAsync(CancellationToken token);
-    Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token);
     Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token);
     Task ForgetAsync(RememberedHost host, CancellationToken token);
     Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
@@ -89,15 +91,14 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 {
     public ICompanionAssetStore? Assets => profiles as ICompanionAssetStore;
     public Task<RememberedHost[]> ListAsync(CancellationToken token) => profiles.ListAsync(token);
-    public Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token)
-        => profiles.ConfirmedGuestsAsync(expected, token);
 
     public Task ForgetAsync(RememberedHost host, CancellationToken token) => profiles.ForgetAsync(host, token);
 
     public async Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
         Action<RememberedHost> staged, CancellationToken token)
     {
-        var socket = await DialAsync(invitation.Host, token).ConfigureAwait(false);
+        var socket = await (loopback is null ? CompanionRelaySocket.OpenDirectAsync(invitation.Direct, token, open)
+            : loopback(token)).ConfigureAwait(false);
         RememberedHost? pending = null;
         var result = await profiles.PairAsync(socket, invitation, hostName, deviceName, host =>
         {
@@ -129,12 +130,20 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
     private async Task<CompanionChannel> OpenSavedAsync(RememberedHost host, CancellationToken token)
     {
         if (!(await ListAsync(token).ConfigureAwait(false)).Contains(host)) throw new InvalidDataException("Unknown Host.");
-        var socket = await DialAsync(host.Profile.Host, token).ConfigureAwait(false);
+        var socket = await DialAsync(host.Profile, token).ConfigureAwait(false);
         return await profiles.ReconnectAsync(socket, host, token).ConfigureAwait(false);
     }
 
-    private Task<WebSocket> DialAsync(CompanionHost host, CancellationToken token)
-        => loopback is null ? CompanionRelaySocket.ConnectAsync(host, token, open) : loopback(token);
+    private Task<WebSocket> DialAsync(CompanionProfile profile, CancellationToken token)
+    {
+        if (profile.LinkId.HasValue)
+        {
+            if (profile.LinkId == Guid.Empty || profile.Direct is not null || loopback is not null)
+                throw new InvalidDataException();
+            return CompanionRelaySocket.ConnectAsync(profile.Host, token, open);
+        }
+        return loopback is null ? CompanionRelaySocket.OpenDirectAsync(profile.Direct, token, open) : loopback(token);
+    }
 
     public bool IsLocal(RememberedHost host)
         => loopback is not null && profiles is ICompanionRoutePreferences routes && routes.IsLocal(host);

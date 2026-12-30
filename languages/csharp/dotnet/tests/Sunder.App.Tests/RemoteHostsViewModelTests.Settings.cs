@@ -286,8 +286,11 @@ public sealed partial class RemoteHostsViewModelTests
             await session.ObservedAgain.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(primary.Covered);
             Assert.Equal(0, primary.Disposals);
-            Assert.False(model.CanCloseHome);
+            Assert.True(model.CanCloseHome);
             Assert.True(model.OnSettings && model.ShowHome);
+            Assert.Empty(session.Updates);
+            model.ShowViews();
+            Assert.NotSame(primary.Content, model.PresentationContent);
             Assert.Empty(session.Updates);
         });
 
@@ -400,7 +403,7 @@ public sealed partial class RemoteHostsViewModelTests
             model.ReduceMotion = true;
             await model.ShowDevicesAsync();
             store.Next = MenuSession(other);
-            await model.SwitchDeviceAsync(Assert.Single(model.OtherDevices));
+            await model.Picker!.SelectCommand.ExecuteAsync(Assert.Single(model.Picker.Rows, row => !row.Selected));
             Assert.False(model.LightTheme);
             Assert.False(model.ReduceMotion);
             Assert.False(model.CustomAppearance);
@@ -414,7 +417,7 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.False(model.ReduceMotion);
             await model.ShowDevicesAsync();
             store.Next = MenuSession(store.First);
-            await model.SwitchDeviceAsync(Assert.Single(model.OtherDevices));
+            await model.Picker!.SelectCommand.ExecuteAsync(Assert.Single(model.Picker.Rows, row => !row.Selected));
             Assert.True(model.LightTheme && model.ReduceMotion);
             await model.BackAsync();
             Assert.False(model.LightTheme || model.ReduceMotion);

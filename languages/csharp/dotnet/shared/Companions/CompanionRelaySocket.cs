@@ -35,6 +35,30 @@ internal static class CompanionRelaySocket
     internal static Task<WebSocket> OpenLocalAsync(CancellationToken token)
         => OpenAsync(CompanionLoopback.Endpoint, null, CompanionLoopback.Protocol, token);
 
+    internal static Task<WebSocket> OpenWorkspaceAsync(CancellationToken token)
+        => OpenAsync(CompanionLoopback.WorkspaceEndpoint, null, CompanionLoopback.WorkspaceProtocol, token);
+
+    internal static async Task<WebSocket> OpenDirectAsync(string? addresses, CancellationToken token,
+        Func<Uri, CancellationToken, Task<WebSocket>>? open = null)
+    {
+        var targets = CompanionDirect.Parse(addresses);
+        for (var i = 0; ; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var endpoint = new UriBuilder("ws", targets[i].ToString(), CompanionDirect.Port, CompanionDirect.Path).Uri;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(i + 1 == targets.Length ? 12 : 3));
+            try
+            {
+                if (open is not null) return await open(endpoint, timeout.Token).ConfigureAwait(false);
+                return await OpenAsync(endpoint, OperatingSystem.IsBrowser() ? null : Native.Direct,
+                    CompanionDirect.Protocol, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (i + 1 < targets.Length && !token.IsCancellationRequested
+                && error is WebSocketException or OperationCanceledException or HttpRequestException) { }
+        }
+    }
+
     private static async Task<WebSocket> OpenAsync(Uri address, HttpMessageInvoker? transport, string protocol, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -67,6 +91,12 @@ internal static class CompanionRelaySocket
     [UnsupportedOSPlatform("browser")]
     private static class Native
     {
+        internal static readonly HttpMessageInvoker Direct = new(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+        });
         internal static readonly HttpMessageInvoker Transport = new(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -82,6 +112,9 @@ internal static class CompanionLoopback
     internal const string Path = "/companion/v1/local";
     internal const string Protocol = "sunder-companion-local-v1";
     internal static readonly Uri Endpoint = new("ws://127.0.0.1:5275" + Path);
+    internal const string WorkspacePath = "/companion/v1/workspace";
+    internal const string WorkspaceProtocol = "sunder-workspace-v1";
+    internal static readonly Uri WorkspaceEndpoint = new("ws://127.0.0.1:5275" + WorkspacePath);
 }
 
 internal static class CompanionPresence

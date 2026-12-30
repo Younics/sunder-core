@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
+using Sunder.App.Views;
 using Sunder.Companions;
 using Sunder.Runtime.Contracts;
 using Xunit;
@@ -28,6 +31,61 @@ public sealed partial class RemoteHostsViewModelTests
         };
         return new(request, "page", "Packages", "", [item], ManagePackages: allowed);
     }
+
+    [Fact]
+    public Task LocalWelcomeBrowsesBothMarketplacesAndOpensTheLayoutDevicePicker()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = new Session(new("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64)))
+            {
+                Management = request => Task.FromResult(MarketPage(request, false)),
+            };
+            await using var model = new RemoteHostsViewModel(store)
+            {
+                Workspace = (_, _) => Task.FromResult<IRemoteSession?>(session), Loopback = store, SystemReduceMotion = true,
+            };
+            var window = new RemoteHostsWindow { DataContext = model };
+            window.Show();
+            try
+            {
+                await model.OpenWorkspaceAsync(null);
+                Assert.True(model.Connected);
+                foreach (var width in new[] { 1040, 360 })
+                {
+                    window.Width = width;
+                    window.Height = 640;
+                    await WaitForUiAsync();
+                    window.UpdateLayout();
+                    var welcome = Assert.Single(window.GetVisualDescendants().OfType<CompanionWelcome>(), c => c.IsEffectivelyVisible);
+                    void Click(string label)
+                    {
+                        window.UpdateLayout();
+                        ManagementWindowAssert.Click(window, Assert.Single(welcome.GetVisualDescendants().OfType<Button>(),
+                            button => button.IsEffectivelyVisible && Equals(button.Content, label)));
+                    }
+                    foreach (var destination in new[] { "Stacks", "Packages" })
+                    {
+                        Click($"Browse {destination}");
+                        Assert.True(model.ShowHomeContent && model.CanCloseHome);
+                        Assert.Equal(destination, model.HomeTitle);
+                        Assert.True(model.Market!.Marketplace && model.Market.ReadOnly);
+                        model.ShowViews();
+                    }
+                    Click("Pair a device");
+                    window.UpdateLayout();
+                    Assert.True(model.DevicesOpen);
+                    Assert.Equal(width == 360, model.DrawerOpen);
+                    var popover = Assert.Single(window.GetVisualDescendants().OfType<DevicePicker>(), c => c.IsEffectivelyVisible);
+                    Assert.Same(model.Picker, popover.DataContext);
+                    Assert.True(Assert.Single(model.Picker!.Rows).Selected);
+                    Assert.True(model.Picker.CanAdd);
+                }
+                Assert.Empty(session.Updates);
+                Assert.Equal(0, store.Enrollments);
+            }
+            finally { window.Close(); }
+        });
 
     [Fact]
     public Task ReadOnlyPairingCanInspectPackagesAndStacksWithoutChangingSharedNavigation()

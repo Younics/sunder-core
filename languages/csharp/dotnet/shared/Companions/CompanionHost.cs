@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Sunder.Companions;
 
 internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
@@ -6,6 +8,18 @@ internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
     private const string Marker = "#pair-v1.";
     internal string Address => Origin + Route;
     internal string InvitationPrefix => $"{Address}{Marker}{Id:N}.{Fingerprint}.";
+    internal static string WorkspacePrefix => Origin + "#local-v1.";
+
+    internal static CompanionHost ParseWorkspace(string link, out string ticket)
+    {
+        if (link is not { Length: < 512 } || !link.StartsWith(WorkspacePrefix, StringComparison.Ordinal)
+            || link[WorkspacePrefix.Length..].Split('.') is not [var id, var instance, var pin, var value]
+            || !IsHex(id, 32) || !IsHex(value, 64)) throw new InvalidDataException("Invalid Browser launch.");
+        var host = new CompanionHost(Guid.ParseExact(id, "N"), pin, instance);
+        host.Validate();
+        ticket = value;
+        return host;
+    }
 
     internal void Validate()
     {
@@ -23,7 +37,25 @@ internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
     // Match the single canonical encoding before showing a QR code or using a
     // link. Keep the invitation secret out of diagnostics and Host profiles.
     internal static CompanionHost ParseLink(string link, out string secret)
+        => ParseLink(link, out secret, out _);
+
+    internal static CompanionHost ParseLink(string link, out string secret, out string? direct)
     {
+        direct = null;
+        var prefix = Origin + "#pair-v2.";
+        if (link is { Length: < 512 } && link.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            // Keep the entire private address list and Host identity in the
+            // fragment. No lookup of a public route is needed to pair.
+            if (link[prefix.Length..].Split('.', 5) is not [var hostId, var key, var path, var code, var addresses]
+                || !IsHex(hostId, 32) || !IsHex(code, 64) || !CompanionDirect.Valid(addresses))
+                throw new InvalidDataException("Invalid direct invitation.");
+            var target = new CompanionHost(Guid.ParseExact(hostId, "N"), key, path);
+            target.Validate();
+            secret = code;
+            direct = addresses;
+            return target;
+        }
         if (link is not { Length: < 320 } || !link.StartsWith(Origin, StringComparison.Ordinal)
             || link[Origin.Length..].Split(Marker, StringSplitOptions.None) is not [var route, var fragment]
             || fragment.Split('.') is not [var id, var pin, var value]
@@ -34,4 +66,30 @@ internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
         secret = value;
         return host;
     }
+}
+
+// Invitations can select only a short list of canonical private IP literals.
+// No DNS, redirects, public destinations, zone IDs or caller-selected ports.
+internal static class CompanionDirect
+{
+    internal const int Port = 5276;
+    internal const string Path = "/companion/v1/direct";
+    internal const string Protocol = "sunder-companion-direct-v1";
+
+    internal static bool Private(IPAddress? address) => address is not null &&
+        (address.GetAddressBytes() is [10, _, _, _] or [172, >= 16 and <= 31, _, _]
+            or [192, 168, _, _] or [100, >= 64 and <= 127, _, _] || address.IsIPv6UniqueLocal);
+
+    internal static bool Valid(string? addresses)
+    {
+        if (addresses is not { Length: > 0 and <= 159 }) return false;
+        var parts = addresses.Split(',');
+        return parts.Length <= 4 && parts.Distinct(StringComparer.Ordinal).Count() == parts.Length
+            && parts.All(s => !s.Contains('%') && IPAddress.TryParse(s, out var address)
+                && Private(address) && s == address.ToString());
+    }
+
+    internal static IPAddress[] Parse(string? addresses)
+        => Valid(addresses) ? addresses!.Split(',').Select(IPAddress.Parse).ToArray()
+            : throw new InvalidDataException("A private LAN or VPN address is required.");
 }

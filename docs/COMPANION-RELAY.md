@@ -1,12 +1,15 @@
 # Self-hosting the companion relay
 
-**Preview.** [Sunder Tunnel](https://github.com/Younics/sunder-tunnel)
-connects paired Desktop and Browser devices to a
-[Sunder Host](SUNDER-HOST-SERVICE.md). It runs independently. The Host makes
-an outbound connection only when the local owner opens remote access. A
-[Browser on the same computer](#connect-on-this-device) can also connect
-directly while access is open. Leave access off to use Desktop locally,
-including offline.
+**Preview.** Desktop and Browser offer three ways to use a
+[Sunder Host](SUNDER-HOST-SERVICE.md):
+
+- **This device** opens the local workspace without pairing or an account.
+  Desktop works offline. See [local Browser access](#connect-on-this-device).
+- **Pair a device** uses a private LAN or VPN connection. The pairing stays
+  on the endpoints. No account or relay is involved.
+- **Sync devices** uses [Sunder Tunnel](https://github.com/Younics/sunder-tunnel)
+  for Hosts explicitly linked to Hub. Linking and syncing require an
+  authenticator app. Signing in alone does neither.
 
 This preview supports pairing, shared navigation, the installed package
 catalog and isolated Browser presentations on both companions. Compatible
@@ -53,7 +56,8 @@ a public address or an installed Sunder instance.
    the relay. Preserve the exact path and `Origin` header, keep TLS enabled,
    and send both sides of a route to the same process. The relay stores
    waiting sockets and active pairs in memory. Restarting it disconnects
-   pairs; an open Host registers again automatically.
+   pairs; an open, linked Host registers again automatically. A Host that
+   only allows direct access never registers with Tunnel.
 
 The relay has bounded registrations and buffers. Anyone can create a fresh
 route with their own credential. Limit connection and registration rates at
@@ -87,18 +91,20 @@ as a child, for example `frame-src https://companion.invalid/presentation.html`.
 For in-app QR scanning, permit the shell to request video from this device
 with `Permissions-Policy: camera=(self), microphone=()`. Keep camera and
 microphone disabled in package frames.
-Allow the shell origin and its WSS endpoint. Include the exact loopback
-path for direct Browser connections and the exact Hub exchange paths for
-[optional Hub access](#sync-devices). For example, with both enabled:
+Allow the shell origin, the local workspace endpoint and the direct
+WebSocket port and path. The `/local` path supports older loopback pairings.
+Include WSS and the Hub exchange for [optional Hub access](#sign-in-with-hub).
+For example:
 
 ```text
-connect-src 'self' wss://companion.invalid ws://127.0.0.1:5275/companion/v1/local https://hub.sunderapp.io/api/v1/remote/connect https://hub.sunderapp.io/api/v1/remote/pairings
+connect-src 'self' wss://companion.invalid ws://127.0.0.1:5275/companion/v1/workspace ws://127.0.0.1:5275/companion/v1/local ws://*:5276/companion/v1/direct https://hub.sunderapp.io/api/v1/remote/connect
 ```
 
 Replace the example WSS origin with your own. The built-in Hub accepts only
-its configured companion origin. A privately hosted relay can support guest
-pairing independently. Omit paths for features you do not offer. Keep all
-of these destinations out of the package frame policy.
+its configured companion origin. Direct pairing needs no Hub configuration.
+CSP cannot restrict the wildcard to private addresses. The client accepts
+only canonical private IP literals from the invitation. Omit paths for
+features you do not offer. Keep these destinations out of the package frame policy.
 
 Serve `/presentation.html` directly, without redirects, on the shell origin.
 This is a trusted bootstrap for an **opaque** frame. Give this one resource
@@ -113,18 +119,29 @@ scripts or documents on this origin. The companion transfers verified bytes
 directly to the isolated frame. Desktop uses the same bootstrap inside a
 private loopback document with native messaging disabled.
 
-The bootstrap clears the invitation from the address bar before it fetches
+The bootstrap clears the invitation or local launch from the address bar before it fetches
 the origin file. It verifies that the file matches the current origin before
 loading the application. A link cannot change the configured destination.
 
 ## Pair and disconnect
 
-1. On the local Desktop, open **Devices → Remote access**. Check the
-   relay address and confirm you want to allow connections. Choose **Set up
-   remote access** once, then **Open access** on subsequent starts.
-2. When the Host is ready, choose **Pair a device**. Scan the QR code or
-   privately share the link. Each invitation works once for up to two minutes.
-3. In the Browser chooser or **Devices → Add device**, select **Scan QR code**
+Sunder opens the workspace directly. If the main pane is empty, **Welcome
+to Sunder** shows **Browse Stacks** and **Browse Packages** when connected.
+Use **Pair a device** there, or **Choose a device** when disconnected, to
+open **Devices**. The same popover is available from the top bar. On compact
+screens the welcome action opens the menu with the popover already visible.
+You can also open the menu and select the device name.
+
+1. On the Host computer, open **Devices → Remote access**. Check the
+   companion origin and confirm you want to allow other devices. Choose
+   **Set up remote access** once, then **Open access** on subsequent starts.
+2. Select **Find addresses** or enter up to four comma-separated private
+   IP addresses belonging to this Host. Keep only the LAN and VPN interfaces
+   you want to share. Choose **Allow direct connections**, then **Pair a
+   device**. Each QR code or private link works once for up to two minutes.
+   The fragment holds the addresses, Host identity and invitation secret.
+   Share it only with the intended device.
+3. In Browser, open **Devices → Add device**, select **Scan QR code**
    and allow camera access. Center the entire code in the preview. Scanning
    happens on this device and stops when you leave the page. You can also
    open the private link or paste it under **Use pairing link**. Choose
@@ -137,10 +154,25 @@ loading the application. A link cannot change the configured destination.
    management unchecked unless you trust this device to install and run code
    on the Host. Leave Stack management unchecked unless you trust the device
    to share package data and change setup.
-5. Reconnect through **Devices** or the Browser chooser. **Forget** removes
+5. Reconnect through **Devices**. **Forget device** removes
    a saved profile on one device. **Revoke** on the Host disconnects all
    sessions for that enrollment. **Turn off remote access** closes every
-   session and preserves pairings.
+   remote session and preserves pairings. When reopening access, enable
+   the desired interfaces again. If none of the saved addresses still
+   reaches this Host, revoke the old grant, forget it and pair again.
+
+Direct access supports private IPv4 networks (`10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`), shared addresses (`100.64.0.0/10`, including Tailscale)
+and IPv6 unique-local addresses. Enter IP literals without a port, DNS name
+or scope ID. To use a VPN away from home, include the Host's VPN address
+when pairing and allow the client's VPN traffic to reach TCP port 5276.
+Keep that port private. The listener serves only the direct WebSocket path.
+The peers verify pinned keys inside TLS 1.3 before sending the invitation
+secret or application data. A failed direct connection never tries Tunnel.
+
+Browser may ask for local network permission. Some browsers block WebSockets
+from an HTTPS page to a private address. If the browser blocks this connection,
+use Desktop for direct access.
 
 To change relays, turn off access, update the settings, restart Desktop and
 the Supervisor, and verify the new address. Use **Replace keys or change
@@ -150,96 +182,68 @@ restore the original setting before replacing keys.
 
 ### Connect on this device
 
-1. In **Devices → Remote access** on Desktop, open access. Use the default
-   Host address `http://127.0.0.1:5275/`. A compatible Host can issue an
-   invitation for a browser on this computer even while waiting for the relay.
-2. Open the configured HTTPS Browser app on that computer. Choose **Find
-   local Host** and allow local network access if your browser asks. If you
-   already paired this Host or linked it through Hub, the Browser checks its
-   saved fingerprint and authenticates the pairing again.
-3. For a new pairing, choose **Pair a device** in Desktop and paste the
-   private link in the Browser. If you opened the link or scanned the QR
-   code instead, select **Connect on this device** before **Pair device**.
-   Approve the request in Desktop. A phone scanning a computer's QR code
-   should leave this option off: “this device” means the device running the
-   browser.
-4. Use **Connect** on the saved **This device** entry next time. To switch
-   that pairing back to the relay, choose **Use relay**. A successful
-   connection saves your choice for that pairing. If a direct connection
-   fails, check the Host address, remote access and browser permissions.
-   Sunder won't switch the connection to the relay automatically.
+Normal Desktop launches open the local workspace, including after a remote
+session. Keep **Remote access** off
+if you only want to use this computer. Use the default local Host address
+`http://127.0.0.1:5275/` to make the workspace available in Browser.
 
-The Browser checks one fixed loopback address. It does not scan the network.
-The Supervisor accepts `sunder-companion-local-v1` WebSocket upgrades only
-from the configured shell origin on the default listener. The direct path
-uses the same encrypted, authenticated companion protocol, per-device grants
-and revocation as a relay connection. It exposes no local bearer token, Host
-administration or Runtime lifecycle commands.
+Choose **Devices → This device → Open in browser** in Desktop. You can
+also choose **Devices → This device** in Browser and confirm in Desktop
+when the system has registered Sunder links. This request has no arguments
+or return address. Only confirm a request you just made. Desktop opens
+the configured HTTPS origin in your default browser. Allow local network
+access if prompted. Never share the launch link.
 
-An open Browser session can keep using a local guest pairing when the
-internet connection drops. Opening the Browser app or a new presentation
-still requires its HTTPS shell resources. Hub-linked access requires an
-active Hub lease. For offline startup, open Desktop locally.
+The Supervisor issues a single-use ticket valid for two minutes through
+authenticated local management. The Browser presents it over an encrypted
+loopback channel pinned to that Supervisor. A sealed browser key resumes
+the workspace automatically while that Supervisor runs. A new accepted
+launch replaces the previous browser. Restarting the Host requires a fresh
+launch. This creates no paired device and grants no remote management,
+package installation, Stack management or protected settings permissions.
+The local session is independent of remote access and Hub.
+
+An open workspace can stay connected without internet. Opening Browser
+or a new presentation still needs the HTTPS shell resources. For offline
+startup, open Desktop locally.
 
 ### Saved Host availability
 
-Opening the saved Hosts list checks each pairing in turn. **Available**
+Opening **Devices** checks each saved Host in turn. Opening Sunder alone
+doesn't contact your saved remote Hosts. **Available**
 means the Host authenticated and its Runtime is running. **Runtime stopped**
 means you need to start the Runtime on that computer. **Offline** means
 the check couldn't confirm access. Choose **Refresh** to try again.
 The Browser checks again when you return to the list after going offline
 or hiding the tab. These checks do not open your workspace, load package
-views or send pairing requests. Choose **Connect** to open a Host.
+views or send pairing requests. Select a Host to connect, or open its
+details and choose **Switch device**.
 
-## Sync devices
+## Sign in with Hub
 
-QR and link pairings stay local, even when you're signed in. To save a list
-in Hub, select **Sync devices** from one of these places:
-
-- **Remote Hosts** or the connected **Profile** in Desktop or Browser saves
-  the names and public fingerprints of confirmed guest Hosts remembered on this device.
-  A pending or interrupted request is excluded until a successful connection
-  or availability check confirms the pairing. You can then sync it even while
-  that Host is offline.
-  From local Desktop, open **Devices → This device → Saved Hosts and sync**.
-- **Devices → Remote access** in Desktop saves the names and public
-  fingerprints of guest devices paired to this Host.
-
-Hub requires two-factor authentication. If prompted, open your Clerk profile,
-add an authenticator app under **Security** and sign in again with a code.
-Confirm **Sync devices** in Hub. Cancel before confirming to leave your
-account unchanged. You can continue using Desktop and guest pairing without
-setting up an authenticator.
-
-Each confirmation saves the current list once. Run sync again to add devices
-or update names. Hub matches entries by fingerprint. In **Manage in Hub →
-Saved pairings**, you can remove a saved entry independently of the local
-pairing. Forgetting or revoking a local pairing also leaves the saved entry
-in Hub until you remove it. Saved entries grant no access. On another device,
-pair again or use a linked Host.
-
-## Connect linked Hosts
-
-Use this option to make a Host available on other devices through your
-account. It requires compatible Host, companion and Hub versions and an
-authenticator app enrolled with Clerk. Local Desktop and guest pairing work
-without it.
+Sync is optional, including when you are already signed in. Hub requires
+verified authenticator MFA for linking, device authorization and management.
+If you have no authenticator, set one up in Hub before continuing. This
+requirement applies to sync operations. Local and direct access work without
+an account.
 
 1. On the computer you want to share, open **Devices → Remote access**,
    open access and choose **Link to Hub**. Finish sign-in and two-factor
    verification with Clerk in your browser. Choose **Continue to Sunder** only
    if you started the request on this computer. Review the name and approve
    sharing on the local Desktop.
-2. On another device, choose **Connect linked Hosts** in Remote Hosts or your
+2. On another device, choose **Sync devices** in **Devices → Sunder Hub** or your
    connected profile. From local Desktop, use **Devices → This device →
-   Connect linked Hosts** and confirm the restart. Finish sign-in with Clerk
-   and confirm **Authorize this device** in Hub.
+   Sync devices** and confirm the restart. Finish sign-in with Clerk.
    Return to the original window. No code or account reference needs to be
    copied between windows.
-3. Select a linked Host to connect. **Refresh linked Hosts** can add newly
-   linked Hosts or renew access. An existing guest pairing to the same Host
-   keeps its local name, key and permissions. Signing in while connected
-   leaves the current workspace open.
+3. Select a linked Host. The connection automatically uses Sunder Tunnel.
+   **Refresh linked Hosts** adds newly linked Hosts or renews access.
+   If the same Host was paired directly, sync creates a separate key,
+   view library and permission grant. **Devices** prefers the synced entry
+   and an active direct connection switches to it. Removing the synced key
+   reveals the independent direct pairing again. A Tunnel outage never
+   switches permissions or falls back to another grant.
 
 **Manage in Hub** lets you unlink a Host or revoke a device across linked
 Hosts. It is available even if a first sign-in was interrupted. To tell two
@@ -260,8 +264,9 @@ listing in Hub before linking it again. Guest pairings remain independent.
 
 ### What Hub can see and authorize
 
-For linked Host access, Hub keeps account and session identifiers, Host and device names, routes,
-public key fingerprints and enrollment identifiers. A new client generates
+Hub keeps account and session identifiers, linked Host and synced device names,
+routes, public key fingerprints and enrollment identifiers. Sync never uploads
+the list of direct pairings, their addresses or device keys. A new client generates
 a separate private key for each Host. The Host checks that the key presented
 inside the encrypted connection matches the exact enrollment authorized by
 Hub. The relay and directory do not receive package data, conversations,
@@ -274,8 +279,8 @@ origin or a temporary Desktop loopback listener. The initiating window holds
 a single-use verifier. The response expires within five minutes and the
 window stops waiting after ten minutes. Browser clears the URL fragment
 before loading other resources, forwards the response to the waiting window
-and skips application startup. Only the two configured exchanges accept a
-cross-origin POST. Neither sends cookies, a Clerk session token or a referrer.
+and skips application startup. Only the intended Hub exchange accepts a
+cross-origin POST. It sends no cookies, Clerk session token or referrer.
 
 ## Compact navigation
 
@@ -314,8 +319,8 @@ The device name beside the bell opens **Devices**. Desktop always offers
 **This device**. Returning to it or leaving it requires a confirmed Desktop
 restart. A switch to a saved pairing is valid once, for two minutes. If the
 pairing has changed or the switch expires, choose the Host again. In Browser,
-choose **Sunder Desktop** to [find the local Host](#connect-on-this-device)
-or select its saved **This device** entry. A label from an older client
+choose **This device** to [open the local workspace](#connect-on-this-device).
+A label from an older client
 cannot select a connection or grant access.
 
 ### Settings on this device
@@ -329,11 +334,11 @@ editor. **Back** restores your position, expanded groups and search.
 In **Appearance**, choose **Dark** or **Light** for the Graphite theme.
 **Reduce drawer motion** skips the slide when the menu opens or closes.
 Browser also respects your device’s reduced
-motion setting. **Reset** restores the chooser’s theme and motion defaults
+motion setting. **Reset** restores the default theme and motion settings
 and keeps your profile, pins and pane sizes.
 
 These choices stay on this device for this pairing. Disconnecting restores
-the chooser’s appearance. Reconnecting restores your choices, and forgetting
+the default appearance. Reconnecting restores your choices, and forgetting
 the Host removes them. If storage is unavailable, changes last for the
 current session. Changing themes keeps open views running. Views built with
 older tooling pick up the new theme the next time they open.
@@ -597,5 +602,5 @@ It can interrupt or misroute traffic. Inside the WebSockets, the Host and
 companion authenticate each other with TLS 1.3 and pinned device keys. The
 registration credential grants no application authority. The Host checks
 enrollment and revocation, and accepts only supported companion operations.
-The invitation secret travels in the link fragment and inside the encrypted
-session. A route alone never grants access.
+Only synced devices can use this route. Direct pairing and local Browser
+launches send no credentials to Tunnel. A route alone never grants access.

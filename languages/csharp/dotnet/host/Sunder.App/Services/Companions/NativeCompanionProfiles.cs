@@ -27,14 +27,6 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         return entries;
     }
 
-    public Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token) => Task.Run(() =>
-    {
-        using var file = new CompanionStateFile(appRoot, "profiles");
-        return RequireCurrent(file, expected)
-            .Where(e => e.RelayOrigin == CompanionOrigin.Current && e.LinkId is null && e.Confirmed)
-            .Select(e => e.Selection).ToArray();
-    }, token);
-
     public Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token) => Task.Run(() =>
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
@@ -67,7 +59,8 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
                 if (profile.LinkId is null || !CompanionHost.ValidName(host.Name)
                     || new CompanionKey(seed).Fingerprint != host.DeviceFingerprint
                     || entries.Any(e => e.DeviceFingerprint == host.DeviceFingerprint || e.DeviceId == profile.DeviceId
-                        || e.RelayOrigin == CompanionOrigin.Current && e.Host.Id == profile.Host.Id))
+                        || e.RelayOrigin == CompanionOrigin.Current && e.Host.Id == profile.Host.Id
+                            && (e.Direct is null || e.Host != profile.Host)))
                     throw CompanionKeyVault.Invalid();
                 var account = Account(host);
                 var envelope = CompanionKeyVault.StoreVerified(vault, account, seed, token);
@@ -138,7 +131,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
             selected.Profile.Host.Id);
         CompanionKeyVault.Commit(vault, file, Account(selected), seed, selected.DeviceFingerprint,
             envelope => Serialize([.. entries, new Entry(selected.Name, selected.Profile.Host, selected.Profile.DeviceId,
-                selected.DeviceFingerprint, envelope, CompanionOrigin.Current)]), token);
+                selected.DeviceFingerprint, envelope, CompanionOrigin.Current, Direct: selected.Profile.Direct)]), token);
     }
 
     public async Task<CompanionChannel> ReconnectAsync(WebSocket socket, RememberedHost selected, CancellationToken token)
@@ -175,14 +168,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         {
             token.ThrowIfCancellationRequested();
             using var file = new CompanionStateFile(appRoot, "profiles");
-            var entries = Read(file);
-            var entry = Find(entries, selected);
-            if (entry.LinkId is null && !entry.Confirmed)
-            {
-                // Remember only the first successful handshake. A lost approval
-                // reply or an older profile can be confirmed on reconnect.
-                file.Commit(Serialize(entries.Select(e => e == entry ? e with { Confirmed = true } : e).ToArray()));
-            }
+            Find(Read(file), selected);
         }
         catch { channel.Dispose(); throw; }
     }
@@ -227,12 +213,14 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         var profiles = file.Read<Profiles>();
         if (profiles is null) return [];
         if (profiles.Version != 1 || profiles.Entries.Length > Capacity) throw CompanionKeyVault.Invalid();
-        var hosts = new HashSet<(string Origin, Guid Id)>();
+        var hosts = new HashSet<(string Origin, Guid Id, bool Direct)>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in profiles.Entries)
         {
             if (entry is null || !CompanionPairing.ValidName(entry.Name)
-                || !hosts.Add((CompanionOrigin.Require(entry.RelayOrigin), entry.Host.Id)) || !keys.Add(entry.DeviceFingerprint))
+                || entry.Direct is not null && (entry.LinkId is not null || !CompanionDirect.Valid(entry.Direct))
+                || !hosts.Add((CompanionOrigin.Require(entry.RelayOrigin), entry.Host.Id, entry.Direct is not null))
+                || !keys.Add(entry.DeviceFingerprint))
                 throw CompanionKeyVault.Invalid();
             CompanionKeyVault.Account(entry.Host, entry.DeviceId, entry.DeviceFingerprint, entry.RelayOrigin, entry.LinkId);
         }
@@ -240,9 +228,10 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
     }
 
     private sealed record Entry(string Name, CompanionHost Host, Guid DeviceId, string DeviceFingerprint, byte[] Envelope,
-        string RelayOrigin = CompanionOrigin.Reserved, Guid? LinkId = null, bool Confirmed = false)
+        string RelayOrigin = CompanionOrigin.Reserved, Guid? LinkId = null, string? Direct = null, bool Confirmed = false)
     {
-        internal RememberedHost Selection => new(Name, new CompanionProfile(Host, DeviceId) { LinkId = LinkId }, DeviceFingerprint);
+        internal RememberedHost Selection => new(Name, new CompanionProfile(Host, DeviceId)
+            { LinkId = LinkId, Direct = Direct }, DeviceFingerprint);
     }
     private sealed record Profiles(int Version, Entry[] Entries);
 }

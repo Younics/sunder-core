@@ -39,8 +39,10 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     [JSImport("writeLayout", "profiles")]
     private static partial void WriteLayout(string device, string? text);
 
-    public string? Read(Guid device) => ReadLayout(device.ToString("N"));
-    public void Write(Guid device, string? text) => WriteLayout(device.ToString("N"), text);
+    private string LayoutKey(Guid device) => device != Guid.Empty ? device.ToString("N")
+        : _workspaceLayout ?? throw new InvalidOperationException();
+    public string? Read(Guid device) => ReadLayout(LayoutKey(device));
+    public void Write(Guid device, string? text) => WriteLayout(LayoutKey(device), text);
     public void IconFailed() => Console.Error.WriteLine("Could not load a remote package view icon.");
 
     [JSImport("list", "profiles")]
@@ -49,43 +51,29 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     [JSImport("stage", "profiles")]
     private static partial Task Stage(string metadata, byte[] seed, int limit, bool local);
 
-    [JSImport("confirmGuest", "profiles")]
-    private static partial Task ConfirmGuest(string metadata);
-
-    [JSImport("confirmedGuests", "profiles")]
-    private static partial Task<string> ConfirmedGuests(string expected, int limit);
-
-    public async Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var text = await ConfirmedGuests(JsonSerializer.Serialize(expected, Json.RememberedHostArray), RememberedHost.Capacity);
-        token.ThrowIfCancellationRequested();
-        return JsonSerializer.Deserialize(text, Json.RememberedHostArray) ?? throw new InvalidDataException();
-    }
-
     [JSImport("isLocal", "profiles")]
     private static partial bool IsLocal(string metadata);
 
     [JSImport("setLocal", "profiles")]
     private static partial Task SetLocal(string metadata, bool local);
 
-    public bool IsLocal(RememberedHost host) => IsLocal(Metadata(host));
+    public bool IsLocal(RememberedHost host) => host.Workspace ||
+        host.Profile is { LinkId: null, Direct: null } && IsLocal(Metadata(host));
     public Task SetLocalAsync(RememberedHost host, bool local) => SetLocal(Metadata(host), local);
 
     [JSImport("stageSynced", "profiles")]
     private static partial Task StageSynced(string expected, string additions, byte[] seeds, int limit);
 
     [JSImport("connectHub", "profiles")]
-    private static partial Task<JSObject> ConnectHub(byte[] request, bool pairings);
+    private static partial Task<JSObject> ConnectHub(byte[] request);
 
     internal static async Task<byte[]> ExchangeAsync(Uri url, byte[] bytes, CancellationToken token)
     {
-        var pairings = url.AbsoluteUri == CompanionHub.Origin + "/api/v1/remote/pairings";
-        if (!pairings && url.AbsoluteUri != CompanionHub.Origin + "/api/v1/remote/connect") throw CompanionHub.Invalid();
+        if (url.AbsoluteUri != CompanionHub.Origin + "/api/v1/remote/connect") throw CompanionHub.Invalid();
         token.ThrowIfCancellationRequested();
         try
         {
-            using var result = await ConnectHub(bytes, pairings);
+            using var result = await ConnectHub(bytes);
             token.ThrowIfCancellationRequested();
             return result.GetPropertyAsByteArray("bytes") ?? throw CompanionHub.Invalid();
         }
@@ -121,7 +109,9 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     private static string Metadata(RememberedHost selected)
     {
         selected.Profile.Host.Validate();
-        if (selected.Profile.DeviceId == Guid.Empty || selected.Profile.LinkId == Guid.Empty
+        if (selected.Profile.LinkId == Guid.Empty
+            || selected.Workspace && (selected.Profile.Direct is not null || selected.Profile.LinkId.HasValue || selected.Name != "This device")
+            || selected.Profile.Direct is { } direct && (selected.Profile.LinkId.HasValue || !CompanionDirect.Valid(direct))
             || selected.DeviceFingerprint == selected.Profile.Host.Fingerprint || !CompanionHost.ValidName(selected.Name)
             || !CompanionHost.IsHex(selected.DeviceFingerprint, 64)) throw new InvalidDataException();
         return JsonSerializer.Serialize(selected, Json.RememberedHost);
@@ -184,11 +174,12 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
         if (text.Length > 32 * 1024) throw new InvalidDataException();
         var entries = JsonSerializer.Deserialize(text, Json.RememberedHostArray) ?? throw new InvalidDataException();
         if (entries.Length > RememberedHost.Capacity) throw new InvalidDataException();
-        var hosts = new HashSet<Guid>();
+        var hosts = new HashSet<(Guid Id, bool Direct)>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            if (entry is null || !hosts.Add(entry.Profile.Host.Id) || !keys.Add(entry.DeviceFingerprint))
+            if (entry is null || entry.Workspace || !hosts.Add((entry.Profile.Host.Id, entry.Profile.Direct is not null))
+                || !keys.Add(entry.DeviceFingerprint))
                 throw new InvalidDataException();
             Metadata(entry);
         }
@@ -212,7 +203,7 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
             if (hosts.Length >= RememberedHost.Capacity || !CompanionHost.ValidName(hostName)
                 || hosts.Any(h => h.Profile.Host.Id == invitation.Host.Id)) throw new InvalidDataException();
             var key = new CompanionKey(seed);
-            var result = await CompanionPairing.PairAsync(socket, key, invitation, deviceName, async (proposal, ct) =>
+            return await CompanionPairing.PairAsync(socket, key, invitation, deviceName, async (proposal, ct) =>
             {
                 var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
                 var metadata = Metadata(selected);
@@ -231,8 +222,6 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
                 }
                 staged?.Invoke(selected);
             }, token);
-            await ConfirmAsync(result.Channel, new(hostName, result.Profile, key.Fingerprint), token);
-            return result;
         }
         catch { socket.Dispose(); throw; }
         finally { CryptographicOperations.ZeroMemory(seed); }
@@ -249,21 +238,9 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
             finally { CryptographicOperations.ZeroMemory(seed); }
             if (key.Fingerprint != selected.DeviceFingerprint) throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
-            var channel = await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token);
-            await ConfirmAsync(channel, selected, token);
-            return channel;
+            return await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token);
         }
         catch { socket.Dispose(); throw; }
-    }
-
-    private static async Task ConfirmAsync(CompanionChannel channel, RememberedHost selected, CancellationToken token)
-    {
-        try
-        {
-            token.ThrowIfCancellationRequested();
-            if (selected.Profile.LinkId is null) await ConfirmGuest(Metadata(selected));
-        }
-        catch { channel.Dispose(); throw; }
     }
 }
 

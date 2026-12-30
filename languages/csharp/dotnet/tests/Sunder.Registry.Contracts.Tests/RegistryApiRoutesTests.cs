@@ -23,7 +23,6 @@ public sealed class RegistryApiRoutesTests
         Assert.Equal("/api/v1/me/remote/revoke", RegistryApiRoutes.CurrentUserRemoteRevoke);
         Assert.Equal("/api/v1/remote/link", RegistryApiRoutes.RemoteLink);
         Assert.Equal("/api/v1/remote/connect", RegistryApiRoutes.RemoteConnect);
-        Assert.Equal("/api/v1/remote/pairings", RegistryApiRoutes.RemotePairings);
         Assert.Equal("/api/v1/remote/check", RegistryApiRoutes.RemoteCheck);
         Assert.Equal("/api/v1/me/profile", RegistryApiRoutes.CurrentUserProfile);
         Assert.Equal("/api/v1/me/packages", RegistryApiRoutes.CurrentUserPackages);

@@ -5,8 +5,8 @@ using Sunder.Companions;
 
 namespace Sunder.App.ViewModels;
 
-// Desktop owns the native destination. In Browser, an enrolled local Host
-// remains a paired row with normal details, availability and forget actions.
+// The local workspace has no enrollment to forget. Saved Hosts can carry
+// independent direct and Hub credentials for the same computer.
 internal sealed partial class DevicePickerViewModel(
     ICompanionConnections companions, RememberedHost? current, string? localName,
     Func<DevicePickerViewModel, string, RememberedHost?, Task> choose, bool thisComputer = false) : ObservableObject
@@ -16,10 +16,13 @@ internal sealed partial class DevicePickerViewModel(
         internal RememberedHost? Host => host;
         public string Name => name;
         public bool Selected => selected;
-        public bool Local => Host is null;
+        public bool Local => Host is null || Host.Workspace;
         public string Key => RemoteHostsViewModel.Fingerprint(Host?.Profile.Host.Fingerprint);
         public string DeviceKey => RemoteHostsViewModel.Fingerprint(Host?.DeviceFingerprint);
-        [ObservableProperty] private bool _thisDevice = here;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBadge))] private bool _thisDevice = here;
+        public bool ShowBadge => ThisDevice && Name != "This device";
+        public string Access => Host is null || Host.Workspace ? "Local workspace"
+            : Host.Profile.LinkId.HasValue ? "Synced · Sunder Tunnel" : Host.Profile.Direct is not null ? "Direct · LAN or VPN" : "Legacy pairing";
         [ObservableProperty, NotifyPropertyChangedFor(nameof(Offline), nameof(Ready))] private string _availability = status;
         public bool Offline => Availability == "Offline";
         public bool Ready => Availability is "Connected" or "Available";
@@ -28,14 +31,21 @@ internal sealed partial class DevicePickerViewModel(
     [ObservableProperty] private IReadOnlyList<Device> _rows = [];
     [ObservableProperty] private string _notice = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title), nameof(Listing), nameof(Adding),
-        nameof(Scanning), nameof(Details), nameof(LocalDetails), nameof(CanRefresh), nameof(Confirming))]
+        nameof(Scanning), nameof(Details), nameof(LocalDetails), nameof(CanRefresh), nameof(Confirming), nameof(Hub))]
     private string _page = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title), nameof(LocalDetails), nameof(Details),
         nameof(CanLabel), nameof(CanSwitch), nameof(CanForget))] private Device? _detail;
     [ObservableProperty] private bool _remoteAccess;
     internal bool CanScan { get; init; }
     internal ICompanionLoopback? Loopback { get; init; }
+    internal bool HasWorkspace { get; init; }
     internal Func<bool>? Online { get; init; }
+    internal Action<RememberedHost[]>? Loaded { get; init; }
+    internal bool NativeWorkspace { get; init; }
+    public bool Compact { get; init; }
+    public bool HubAvailable { get; init; }
+    [ObservableProperty] private bool _canAdd;
+    [ObservableProperty] private string _hubAction = "Sync devices";
     private CancellationTokenSource? _stop;
     private Task _checking = Task.CompletedTask;
     private bool _stopped;
@@ -43,20 +53,21 @@ internal sealed partial class DevicePickerViewModel(
     private bool _refreshOnBack;
     private bool _marked = thisComputer;
     private string _localStatus = "Connected";
-    public bool Paired => current is not null;
+    public bool HasSession => current is not null;
     public bool Listing => Page == "";
     public bool Adding => Page == "add";
     public bool Scanning => Page == "qr";
+    public bool Hub => Page == "hub";
     public bool Confirming => Page == "confirm";
-    public bool LocalDetails => Detail is { Local: true, Selected: true };
+    public bool LocalDetails => NativeWorkspace && Detail is { Local: true, Selected: true };
     public bool Details => Detail is not null && !LocalDetails;
     public bool CanRefresh => Listing || LocalDetails;
     public bool CanSwitch => Detail is { Selected: false };
-    public bool CanForget => Paired && Detail is { Local: false };
+    public bool CanForget => !NativeWorkspace && Detail?.Host is { Workspace: false };
     public bool CanLabel => localName is null && Loopback is null && Detail?.Selected == true;
     public string Title => Detail?.Name ?? Page switch
     {
-        "add" => "Add device", "qr" => "Scan QR code", "confirm" => "Disconnect?", _ => "Devices",
+        "add" => "Add device", "qr" => "Scan QR code", "confirm" => "Disconnect?", "hub" => "Sunder Hub", _ => "Devices",
     };
 
     internal void SetLocalStatus(string status)
@@ -84,7 +95,7 @@ internal sealed partial class DevicePickerViewModel(
 
     partial void OnPageChanged(string value)
     {
-        if (value == "add" && _stop is not null)
+        if (value is "add" or "hub" && _stop is not null)
         {
             _stop.Cancel();
             _refreshOnBack = true;
@@ -113,8 +124,11 @@ internal sealed partial class DevicePickerViewModel(
     {
         var token = stop.Token;
         var devices = new List<Device>();
+        CanAdd = false;
         if (localName is not null)
-            devices.Add(new(localName, null, !Paired, Paired ? "Local Host" : _localStatus, true));
+            devices.Add(new(localName, null, NativeWorkspace, NativeWorkspace ? _localStatus : "Open local workspace", true));
+        if (HasWorkspace && current?.Workspace != true)
+            devices.Add(new("This device", null, false, "Open local workspace", true));
         if (current is not null) devices.Add(new(current.Name, current, true, "Connected", _marked));
         Rows = devices.ToArray();
         Notice = "";
@@ -124,16 +138,19 @@ internal sealed partial class DevicePickerViewModel(
             token.ThrowIfCancellationRequested();
             var saved = await companions.ListAsync(token);
             token.ThrowIfCancellationRequested();
-            foreach (var host in saved.Where(h => h.Profile.DeviceId != current?.Profile.DeviceId))
+            Loaded?.Invoke(saved);
+            CanAdd = true;
+            HubAction = saved.Any(h => h.Profile.LinkId.HasValue) ? "Refresh linked Hosts" : "Sync devices";
+            foreach (var host in RememberedHost.Preferred(saved).Where(h => h.Profile.DeviceId != current?.Profile.DeviceId))
                 devices.Add(new(host.Name, host, false, "Checking…", Loopback?.IsLocal(host) == true));
-            if (Loopback is not null && devices.All(d => !d.ThisDevice))
-                devices.Insert(0, new("Sunder Desktop", null, false, "Find on this device", true));
+            if (!HasWorkspace && Loopback is not null && devices.All(d => !d.ThisDevice))
+                devices.Insert(0, new("Sunder Desktop", null, false, "Open local workspace", true));
             Rows = devices.ToArray();
             foreach (var device in devices.Where(d => !d.Selected && !d.Local))
             {
                 token.ThrowIfCancellationRequested();
                 var local = Loopback is not null && device.ThisDevice;
-                var status = !local && Online?.Invoke() == false ? "Offline"
+                var status = !local && device.Host!.Profile.Direct is null && Online?.Invoke() == false ? "Offline"
                     : await CompanionAvailability.CheckAsync(local ? Loopback! : companions, device.Host!, token);
                 if (!token.IsCancellationRequested) device.Availability = status;
             }
@@ -178,18 +195,21 @@ internal sealed partial class DevicePickerViewModel(
                 Page = Scanning ? "add" : "";
                 if (Listing && _refreshOnBack) _ = RefreshAsync();
                 break;
-            case "add" when Listing: Page = "add"; break;
+            case "add" when Listing && CanAdd: Page = "add"; break;
+            case "hub" when Listing && HubAvailable: Page = "hub"; break;
             case "qr" when Adding && CanScan: await choose(this, action, null); break;
             case "qr" when Adding: Page = "qr"; break;
-            case "confirm" when Paired: Detail = null; Page = "confirm"; break;
+            case "confirm" when HasSession: Detail = null; Page = "confirm"; break;
             case "switch" when CanSwitch: await SelectAsync(Detail!); break;
             case "label" when CanLabel:
                 Detail!.ThisDevice = _marked = !_marked;
                 await choose(this, action, current);
                 break;
             case "forget" when CanForget:
-            case "saved" when LocalDetails:
+            case "sync" when Hub && CanAdd:
+            case "manage" when Hub:
             case "hub" when LocalDetails:
+            case "browser" when LocalDetails && RemoteAccess:
             case "link" when Adding || Scanning:
             case "disconnect" when Confirming:
             case "access" when RemoteAccess:

@@ -234,7 +234,8 @@ public sealed partial class RemoteHostsViewModelTests
             dialog.Show();
             try
             {
-                await model.ConnectAsync(Assert.Single(model.Profiles));
+                await model.ShowDevicesAsync();
+                await model.Picker!.SelectCommand.ExecuteAsync(Assert.Single(model.Picker.Rows, d => !d.Local));
                 model.ShowPackages();
                 var row = Assert.Single(model.Catalog!.Rows);
                 await model.InspectPackageAsync(row);

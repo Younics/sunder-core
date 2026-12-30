@@ -13,7 +13,7 @@
           !location.username && !location.password &&
           (location.pathname === "/" || /^\/[0-9a-f]{32}$/.test(location.pathname));
       const returning = location.pathname === "/" && location.hash.startsWith("#hub-v1.");
-      let link = location.hash ? (location.href.length < 320 ? returning ? location.hash : location.href : "invalid") : "";
+      let link = location.hash ? (location.href.length < 512 ? returning ? location.hash : location.href : "invalid") : "";
       const strip = () => history.replaceState(null, "", "/");
       strip();
       addEventListener("hashchange", strip);

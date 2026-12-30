@@ -61,11 +61,6 @@ try {
     const records = JSON.parse(await profiles.list(2));
     expect(records.length === 2);
     const other = JSON.stringify(records.find(row => row.name !== "Studio"));
-    step = "a staged guest requires a completed handshake";
-    expect(await profiles.confirmedGuests(JSON.stringify(records), 2) === "[]");
-    await profiles.confirmGuest(first);
-    expect(await profiles.confirmedGuests(JSON.stringify(records), 2) === `[${first}]`);
-    await fails(() => profiles.confirmedGuests(`[${first}]`, 2));
     step = "profile binding";
     const b = await envelope(other);
     await envelope(first, b);
@@ -120,8 +115,6 @@ try {
     replacement.profile.deviceId = crypto.randomUUID();
     const current = JSON.stringify(replacement);
     await profiles.stage(current, seed(), 2);
-    await fails(() => profiles.confirmGuest(first));
-    expect(await profiles.confirmedGuests(await profiles.list(2), 2) === "[]");
     await fails(() => profiles.forget(first));
     await fails(() => profiles.open(first));
     await fails(() => read(first));
@@ -152,26 +145,58 @@ try {
     await save(current);
     expect((await read(current)).bytes.join() === asset.join());
     await profiles.forget(current);
+    step = "local workspace is independent of device pairing";
+    const workspace = JSON.parse(make("This device", "e"));
+    workspace.profile.deviceId = "00000000-0000-0000-0000-000000000000";
+    const local = JSON.stringify(workspace);
+    const temporary = seed();
+    const saved = temporary.slice();
+    await profiles.saveWorkspace(local, temporary);
+    expect(temporary.every(value => !value));
+    const resume = await profiles.loadWorkspace();
+    expect(resume.metadata === local && resume.seed.join() === saved.join());
+    profiles.clear(resume);
+    await fails(() => profiles.stage(local, seed(), 2));
+    await save(local);
+    expect(await profiles.list(2) === "[]");
+    step = "separate direct and synced enrollments on the same Host";
+    const direct = JSON.parse(make("Direct", "a"));
+    direct.profile.direct = "192.168.10.2,100.64.10.2";
+    const paired = JSON.stringify(direct);
+    const synced = JSON.parse(make("Synced", "d"));
+    synced.profile.host = direct.profile.host;
+    synced.profile.linkId = crypto.randomUUID();
+    const linked = JSON.stringify(synced);
+    await profiles.stage(paired, seed(), 2);
+    await profiles.stageSynced(await profiles.list(2), JSON.stringify([linked]), seed(), 2);
+    expect(JSON.parse(await profiles.list(2)).length === 2);
+    await save(paired);
+    expect(!(await read(linked)).bytes);
+    await profiles.forget(linked);
+    expect((await read(paired)).bytes.join() === asset.join());
+    await profiles.forget(paired);
+    expect(await profiles.list(2) === "[]");
+    expect((await read(local)).bytes.join() === asset.join());
+    await profiles.saveWorkspace(JSON.stringify({ ...workspace, deviceFingerprint: "f".repeat(64) }), seed());
+    await fails(() => read(local));
+    await fails(() => save(local));
 
-    step = "Hub exchanges are purpose-specific and omit ambient credentials";
+    step = "Hub device exchange omits ambient credentials";
     const network = window.fetch;
     const exchanges = [];
     window.fetch = async (url, options) => {
         exchanges.push(new URL(url).pathname);
         expect(options.method === "POST" && options.credentials === "omit" && options.cache === "no-store" &&
             options.redirect === "error" && options.referrerPolicy === "no-referrer" && options.mode === "cors");
-        const reply = Response.json({ saved: 1 });
+        const reply = Response.json({ hosts: [] });
         return { url, body: reply.body, headers: reply.headers, status: reply.status };
     };
     try {
-        for (const pairings of [false, true]) {
-            const body = new Uint8Array(pairings ? 16384 : 8192).fill(1);
-            await profiles.connectHub(body, pairings);
-            expect(body.every(b => b === 0));
-            await fails(() => profiles.connectHub(new Uint8Array(body.length + 1), pairings));
-        }
-        await fails(() => profiles.connectHub(new Uint8Array(1), "pairings"));
-        expect(exchanges.join() === "/api/v1/remote/connect,/api/v1/remote/pairings");
+        const body = new Uint8Array(8192).fill(1);
+        await profiles.connectHub(body);
+        expect(body.every(b => b === 0));
+        await fails(() => profiles.connectHub(new Uint8Array(body.length + 1)));
+        expect(exchanges.join() === "/api/v1/remote/connect");
     } finally { window.fetch = network; }
     step = "pass";
 } finally {
