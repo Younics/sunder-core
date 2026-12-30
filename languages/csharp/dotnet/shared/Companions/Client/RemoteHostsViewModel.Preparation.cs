@@ -21,6 +21,7 @@ internal sealed partial class RemoteHostsViewModel
         internal BrowserViewLink[] Links = [];
         internal CompanionViewChannel? Navigation;
         internal bool FollowingLink;
+        internal readonly TaskCompletionSource Downloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task<CompanionPresentation.Inventory?> Startup = null!;
         internal TaskCompletionSource? Selected;
         internal long LastUse;
@@ -114,6 +115,10 @@ internal sealed partial class RemoteHostsViewModel
                 Task? available = !restored.IsCompleted ? restored
                     : starting.Count < parallelStarts ? null : Task.WhenAny(starting);
                 document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
+                // Discovery loads the entire payload into the Host's two-entry
+                // cache. Finish reading it before discovering the next one.
+                // Frame startup still overlaps the next background transfer.
+                await document.Downloaded.Task;
                 if (available is not null) await available;
                 starting.Add(document.Startup);
             }
@@ -179,6 +184,7 @@ internal sealed partial class RemoteHostsViewModel
             if (!inventory.Views.Contains(document.View)) throw new InvalidDataException();
             var files = await _downloads.DownloadAsync(session, inventory,
                 percent => Status($"Loading view… {percent}%"), token, () => document.Owner is not null || document.FollowingLink);
+            document.Downloaded.TrySetResult();
             token.ThrowIfCancellationRequested();
             if (files.TryGetValue(BrowserViewLink.FileName, out var links))
                 document.Links = BrowserViewLink.Read(document.Key.PackageId,
@@ -207,6 +213,7 @@ internal sealed partial class RemoteHostsViewModel
             await RetireDocumentAsync(document);
             return null;
         }
+        finally { document.Downloaded.TrySetResult(); }
     }
 
     private async Task<CompanionPresentation.Inventory> AcquireAsync(Opening opening, IRemoteSession session,

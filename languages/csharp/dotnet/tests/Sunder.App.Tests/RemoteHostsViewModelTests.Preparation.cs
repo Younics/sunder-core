@@ -648,6 +648,52 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
+    public Task BackgroundDiscoveryFollowsTheTransferWithoutWaitingForFrameStartup()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var session = WorkspaceSession(store);
+            session.Snapshot = session.Snapshot with { Navigation = new() };
+            var metadata = session.Metadata!;
+            var discovered = new List<string>();
+            var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Metadata = request =>
+            {
+                if (request.ProjectionIdentity is null)
+                {
+                    discovered.Add(request.Key.PackageId);
+                    if (discovered.Count == 3) third.TrySetResult();
+                }
+                return metadata(request);
+            };
+            var transfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.ReadRange = async (request, token) =>
+            {
+                await transfer.Task.WaitAsync(token);
+                return Range(request);
+            };
+            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var surfaces = new List<Surface>();
+            await using var model = new RemoteHostsViewModel(store, () =>
+            {
+                surfaces.Add(new() { Startup = startup });
+                return surfaces[^1];
+            }) { Compact = true };
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(["pkg.0"], discovered);
+            Assert.Empty(surfaces);
+            transfer.SetResult();
+            await third.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(["pkg.0", "pkg.1", "pkg.2"], discovered);
+            Assert.InRange(surfaces.Count, 1, 2);
+            startup.SetResult();
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(10, surfaces.Count);
+            Assert.Equal(9, discovered.Count);
+        });
+
+    [Fact]
     public Task OneSlowBackgroundViewDoesNotDelayTheRemainingViewsOrSettings()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
