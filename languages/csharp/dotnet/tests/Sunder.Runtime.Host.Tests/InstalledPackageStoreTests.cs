@@ -11,6 +11,41 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class InstalledPackageStoreTests
 {
     [Fact]
+    public async Task PresentationReads_RecheckTheEntireCatalogBeforeReusingRecords()
+    {
+        var paths = CreateRuntimePackagePaths();
+        var store = new InstalledPackageStore(paths);
+        var package = CreatePackage(paths, "example.presentation");
+        var inventory = Enumerable.Range(0, 800).Select(i =>
+            new InstalledPackageContentRecord($"payload/shared/assets/{i}.txt", new string('a', 64), 1));
+        await store.WriteAsync([package with { ContentInventory = [.. package.ContentInventory, .. inventory] }]);
+        var path = paths.StateFilePath;
+        var json = await File.ReadAllTextAsync(path);
+        var modified = File.GetLastWriteTimeUtc(path);
+        Task<InstalledPackageRecord?> Read() => store.ReadForPresentationAsync(package.PackageId, default);
+        Assert.True((await Read())!.IsEnabled);
+
+        // Change just the tail, preserving length and timestamp. Readers that
+        // already have the original parse must see the disabled package.
+        Assert.True(json.IndexOf("\"isEnabled\": true", StringComparison.Ordinal) > 128 * 1024);
+        var disabled = json.Replace("\"isEnabled\": true", "\"isEnabled\":false", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, disabled);
+        File.SetLastWriteTimeUtc(path, modified);
+        Assert.All(await Task.WhenAll(Read(), Read(), Read()), record => Assert.False(record!.IsEnabled));
+
+        await File.AppendAllTextAsync(path, "{}");
+        await Assert.ThrowsAsync<InvalidDataException>(Read);
+        await File.WriteAllTextAsync(path, disabled.TrimEnd()[..^1]);
+        await Assert.ThrowsAsync<InvalidDataException>(Read);
+        await File.WriteAllTextAsync(path, json, System.Text.Encoding.Unicode);
+        Assert.True((await Read())!.IsEnabled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.ReadForPresentationAsync(package.PackageId, new CancellationToken(canceled: true)));
+        File.Delete(path);
+        Assert.Null(await Read());
+    }
+
+    [Fact]
     public async Task ListAsync_WhenUnrecordedPayloadExists_DoesNotResurrectPackage()
     {
         var paths = CreateRuntimePackagePaths();
