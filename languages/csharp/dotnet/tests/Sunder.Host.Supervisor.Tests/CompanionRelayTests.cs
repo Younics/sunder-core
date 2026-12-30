@@ -280,7 +280,13 @@ public sealed class CompanionRelayTests
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
         var now = DateTimeOffset.UtcNow;
-        using var certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddMinutes(10));
+        using var generated = request.CreateSelfSigned(now.AddMinutes(-1), now.AddMinutes(10));
+        // Schannel needs a named key for the loopback HTTPS server. The default
+        // import gives it a temporary key that is deleted on disposal.
+        using var windows = OperatingSystem.IsWindows()
+            ? X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pkcs12), null)
+            : null;
+        var certificate = windows ?? generated;
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(certificate)));
