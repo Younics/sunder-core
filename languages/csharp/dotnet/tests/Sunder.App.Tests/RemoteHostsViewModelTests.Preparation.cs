@@ -690,8 +690,11 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(10, surfaces.Count);
         });
 
-    [Fact]
-    public Task BackgroundDiscoveryFollowsTheTransferWithoutWaitingForFrameStartup()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task BackgroundDiscoveryFollowsTheTransferAndGivesASelectedFramePriority(bool selectDuringTransfer, bool close)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -699,12 +702,14 @@ public sealed partial class RemoteHostsViewModelTests
             session.Snapshot = session.Snapshot with { Navigation = new() };
             var metadata = session.Metadata!;
             var discovered = new List<string>();
+            var prefetched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             session.Metadata = request =>
             {
                 if (request.ProjectionIdentity is null)
                 {
                     discovered.Add(request.Key.PackageId);
+                    if (discovered.Count == 2) prefetched.TrySetResult();
                     if (discovered.Count == 3) third.TrySetResult();
                 }
                 return metadata(request);
@@ -716,24 +721,58 @@ public sealed partial class RemoteHostsViewModelTests
                 return Range(request);
             };
             var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var surfaces = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
                 surfaces.Add(new() { Startup = startup });
+                if (surfaces.Count == 2) secondStarted.SetResult();
                 return surfaces[^1];
             }) { Compact = true };
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             Assert.Equal(["pkg.0"], discovered);
             Assert.Empty(surfaces);
+            var selection = selectDuringTransfer ? model.SelectViewAsync(model.Pins[0]) : Task.CompletedTask;
             transfer.SetResult();
-            await third.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(["pkg.0", "pkg.1", "pkg.2"], discovered);
-            Assert.InRange(surfaces.Count, 1, 2);
+            await prefetched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (selectDuringTransfer)
+            {
+                Assert.Equal(["pkg.0", "pkg.1"], discovered);
+                Assert.Equal("pkg.0.main", Assert.Single(surfaces).View?.ViewId);
+                if (close)
+                {
+                    await model.CloseViewAsync();
+                    await selection.WaitAsync(TimeSpan.FromSeconds(2));
+                    Assert.Empty(session.Updates);
+                }
+            }
+            if (!selectDuringTransfer || close)
+            {
+                // Closing the selection releases priority before the fallback
+                // timeout. The parked startup still occupies one of two slots.
+                await Task.WhenAll(secondStarted.Task, third.Task).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(["pkg.0", "pkg.1", "pkg.2"], discovered);
+                Assert.Equal(2, surfaces.Count);
+            }
             startup.SetResult();
+            if (selectDuringTransfer && !close)
+            {
+                await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var update = Assert.Single(session.Updates);
+                session.Receipt.SetResult(new(update.MutationId, 2, session.Snapshot with
+                    { Revision = 2, Navigation = update.Navigation, LastMutationId = update.MutationId }));
+                await selection.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Same(surfaces[0].Content, model.PresentationContent);
+            }
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(10, surfaces.Count);
             Assert.Equal(9, discovered.Count);
+            if (close)
+            {
+                Assert.Null(model.PresentationContent);
+                Assert.All(surfaces, surface => Assert.False(surface.Revealed));
+            }
         });
 
     [Fact]
