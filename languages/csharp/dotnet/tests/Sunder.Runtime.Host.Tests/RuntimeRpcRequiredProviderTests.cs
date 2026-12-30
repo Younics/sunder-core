@@ -235,18 +235,33 @@ public sealed class RuntimeRpcRequiredProviderTests
     private sealed class RequiredStartWorker(Func<CancellationToken, Task> start) : TestRuntimePackageWorker
     { public override Task StartAsync(CancellationToken cancellationToken = default) => start(cancellationToken); }
 
-    [Fact]
-    public async Task LastRequiredProviderWithdrawalStopsConsumerButAnAlternativeKeepsItActive()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LastProviderLossStopsConsumerAndOnlyRecoverableFaultsRestartIt(bool transient)
     {
         using var permissions = new RuntimeRpcPermissionStore(new(CreateRoot()));
         var readiness = new RuntimeRpcReadinessEvaluator(permissions);
         using var catalog = new RuntimeRpcCatalog();
-        var owner = new RuntimeSessionOwner(NullLogger<RuntimeSessionOwner>.Instance, new RuntimeEventStreamService(), rpcCatalog: catalog, rpcReadiness: readiness);
+        var queue = new RuntimePackageRecoveryQueue();
+        var events = new RuntimeEventStreamService();
+        var owner = new RuntimeSessionOwner(NullLogger<RuntimeSessionOwner>.Instance, events,
+            rpcCatalog: catalog, rpcReadiness: readiness, recoveryQueue: queue);
         var descriptor = Contract();
         var binding = TestExecutionRuntimeLaunchResolver.CreateBinding("runtime", "osx-arm64");
-        var consumer = CreatePackage("consumer.package", descriptor, null, true, PackageSourceKind.Dev) with { ExecutionRuntimeBinding = binding };
-        var first = CreatePackage("first.package", descriptor, new TestHandler(), false, providerId: "first.provider") with { ExecutionRuntimeBinding = binding };
-        var second = CreatePackage("second.package", descriptor, new TestHandler(), false, providerId: "second.provider") with { ExecutionRuntimeBinding = binding };
+        ActiveLoadedPackage Recoverable(ActiveLoadedPackage package) => package with
+        {
+            ExecutionRuntimeBinding = binding,
+            RecoveryFactory = () => package with
+            {
+                ExecutionRuntimeBinding = binding,
+                RuntimeActivationId = Guid.NewGuid(),
+                Worker = new TestRuntimePackageWorker(),
+            },
+        };
+        var consumer = Recoverable(CreatePackage("consumer.package", descriptor, null, true, PackageSourceKind.Dev));
+        var first = Recoverable(CreatePackage("first.package", descriptor, new TestHandler(), false, providerId: "first.provider"));
+        var second = Recoverable(CreatePackage("second.package", descriptor, new TestHandler(), false, providerId: "second.provider"));
         var session = CreateSession(consumer, first, second);
         session.RequiredProviderPlan = readiness.Plan(session);
         try
@@ -257,10 +272,48 @@ public sealed class RuntimeRpcRequiredProviderTests
             Assert.True(owner.FaultPackageExecution("first.package", "test withdrawal", out var firstCleanup));
             await firstCleanup;
             Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("consumer.package")!.Readiness);
-            Assert.True(owner.FaultPackageExecution("second.package", "test withdrawal", out var secondCleanup));
-            await secondCleanup;
+            Assert.False(queue.Reader.TryPeek(out _)); // Execution policy withdrawal stays final.
+            if (transient)
+            {
+                Assert.True(session.TryGetRuntimeGeneration("second.package", out var generation));
+                owner.HandleRuntimeGenerationFault("second.package", generation, new IOException("worker exited"));
+            }
+            else
+            {
+                Assert.True(owner.FaultPackageExecution("second.package", "test withdrawal", out var secondCleanup));
+                await secondCleanup;
+            }
             Assert.Equal(PackageReadinessState.Failed, owner.State.GetSessionPackage("consumer.package")!.Readiness);
             Assert.Equal(RpcReadinessErrorCodes.RequiredProviderUnsatisfied, owner.State.GetSessionPackage("consumer.package")!.LastError);
+            if (!transient)
+            {
+                Assert.False(queue.Reader.TryRead(out _));
+                return;
+            }
+            Assert.True(queue.Reader.TryRead(out var a));
+            Assert.True(queue.Reader.TryRead(out var b));
+            Assert.False(queue.Reader.TryPeek(out _));
+            var requests = new[] { a, b };
+            var deferred = Assert.Single(requests, r => r.PackageId == "consumer.package");
+            Assert.Equal(consumer.RuntimeActivationId, deferred.FailedActivationId);
+            Assert.Equal(RuntimePackageRecoveryValidation.DependencyUnavailable, owner.State.ValidatePackageRecovery(deferred));
+            var restart = Assert.Single(requests, r => r.PackageId == "second.package");
+            Assert.Equal(RuntimePackageRecoveryValidation.Ready, owner.State.ValidatePackageRecovery(restart));
+
+            await using var gate = new RuntimeOperationGate();
+            await using var recovery = new RuntimePackageRecoveryCoordinator(queue, owner, gate, catalog, events,
+                new(), new(), TimeProvider.System, NullLogger<RuntimePackageRecoveryCoordinator>.Instance);
+            queue.Enqueue(deferred);
+            queue.Enqueue(restart);
+            await recovery.StartAsync(default);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!events.GetSnapshot().Events.Any(e => e.Kind == RuntimeEventKind.PackageRecoverySucceeded
+                       && e.PackageIds.Contains("consumer.package")))
+                await Task.Delay(10, timeout.Token);
+            Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("consumer.package")!.Readiness);
+            Assert.NotEqual(consumer.RuntimeActivationId, session.LoadedPackageMap["consumer.package"].RuntimeActivationId);
+            Assert.NotEqual(second.RuntimeActivationId, session.LoadedPackageMap["second.package"].RuntimeActivationId);
+            Assert.DoesNotContain("first.package", session.LoadedPackageMap.Keys);
         }
         finally { await owner.State.ClearActiveSessionAsync(); }
     }
