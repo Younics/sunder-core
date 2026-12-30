@@ -127,7 +127,7 @@
           rows.length = 0;
           function resource(name) {
               const bytes = files.get(name);
-              if (!(bytes instanceof Uint8Array)) throw new Error();
+              if (!(bytes instanceof Uint8Array || bytes instanceof Blob)) throw new Error();
               return bytes;
           }
           const modules = new Map();
@@ -191,11 +191,11 @@
                       key = "_framework/" + culture + "/" + file;
                   }
                   if (name.endsWith(".js")) return moduleUrl(key);
-                  // Response copies a typed array at construction. Stream the
-                  // frame's own verified bytes in one chunk instead. Keep the
-                  // file available for repeat requests until create() returns.
+                  // Response streams a Blob directly but copies a typed array.
+                  // Wrap the latter in a single-chunk stream. Keep both forms
+                  // available for repeat requests until create() returns.
                   const bytes = resource(key);
-                  const body = new ReadableStream({
+                  const body = bytes instanceof Blob ? bytes : new ReadableStream({
                       start(controller) {
                           controller.enqueue(bytes);
                           controller.close();

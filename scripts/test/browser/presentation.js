@@ -5,6 +5,37 @@ const profile = JSON.stringify({
     maximumContentReferenceBytes: 0,
 });
 let step = "start";
+
+// Exercise the shell's real transfer list. Sending rows without it would
+// silently clone the small files and miss a non-transferable Blob entry.
+async function exerciseTransfer(rows) {
+    step = "shell asset transfer";
+    const shell = await import("/surface.js");
+    const root = document.createElement("main");
+    root.id = "sunder";
+    document.body.append(root);
+    const surface = shell.create();
+    try {
+        shell.place(surface, 0, 0, 360, 624);
+        for (const [path, bytes] of rows) shell.add(surface, path, bytes);
+        const small = rows.find(([name]) => name === "_framework/dotnet.js")[1];
+        if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
+        await Promise.all([
+            shell.show(surface, "example.presentation.home", "dark"),
+            shell.wait(surface).then(message => {
+                const [, call, body] = /^(\d+):submit:(.+)$/.exec(message);
+                if (JSON.parse(body).operation !== "rpc.profile") throw new Error();
+                shell.reply(surface, Number(call), "value", profile);
+            }),
+        ]);
+        if (small.byteLength || surface.rows.length || surface.frame.contentDocument !== null) throw new Error();
+        shell.reveal(surface);
+    } finally {
+        await shell.close(surface);
+        root.remove();
+    }
+}
+
 async function exercise(view, theme, width, expected, rows) {
     step = `${view} ${expected}`;
     const frame = document.createElement("iframe");
@@ -105,6 +136,7 @@ try {
     await exercise("home", "dark", 360, "bootstrap rejection", incomplete);
     const missing = rows.filter(([path]) => path !== "_content/Avalonia.Browser/storage.js");
     await exercise("picker", "dark", 360, "unavailable", missing);
+    await exerciseTransfer(rows);
     step = "pass";
 } finally {
     await fetch(location.pathname, { method: "POST", headers: { "X-Check": step } });
