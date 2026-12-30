@@ -24,7 +24,10 @@ async function exercise(view, theme, width, expected, rows) {
         let next = receive();
         frame.contentWindow.postMessage({ protocol: "browser-bridge.v1", viewId: `example.presentation.${view}`, theme, rows },
             "*", [port2]);
-        if (rows) {
+        if (expected === "bootstrap rejection") {
+            if (await next !== "unavailable") throw new Error();
+            next = receive();
+        } else if (rows) {
             const first = await next;
             if (first?.action === "submit") {
                 if (JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
@@ -96,6 +99,10 @@ try {
     ]));
     await exercise("other", "dark", 360, "ready", rows);
     await exercise("picker", "dark", 360, "ready", rows);
+    // Missing runtime bytes must fail inside the sandbox before any service call.
+    const incomplete = rows.filter(([path]) => !/^_framework\/dotnet\.native(?:\.[\w-]+)?\.wasm$/.test(path));
+    if (incomplete.length !== rows.length - 1) throw new Error();
+    await exercise("home", "dark", 360, "bootstrap rejection", incomplete);
     const missing = rows.filter(([path]) => path !== "_content/Avalonia.Browser/storage.js");
     await exercise("picker", "dark", 360, "unavailable", missing);
     step = "pass";
