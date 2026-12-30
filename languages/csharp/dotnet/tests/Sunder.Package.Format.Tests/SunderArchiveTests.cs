@@ -220,6 +220,40 @@ public sealed class SunderArchiveTests
     }
 
     [Fact]
+    public async Task PublishAsync_MovesTheCompleteDirectoryAfterAReaderReleasesAnEntry()
+    {
+        using var root = TemporaryDirectoryScope.Create("sunder-archive-reader");
+        var staging = Directory.CreateDirectory(root.GetPath("staging")).FullName;
+        var destination = root.GetPath("published");
+        var file = Path.Combine(staging, "file");
+        await File.WriteAllTextAsync(file, "content");
+
+        Task publish;
+        using (File.OpenRead(file))
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var stop = new CancellationTokenSource();
+                var blocked = SunderArchiveExtractor.PublishAsync(staging, destination, stop.Token);
+                stop.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocked);
+                Assert.False(Directory.Exists(destination));
+            }
+
+            publish = SunderArchiveExtractor.PublishAsync(staging, destination, default);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.False(publish.IsCompleted);
+                Assert.False(Directory.Exists(destination));
+            }
+        }
+
+        await publish;
+        Assert.False(Directory.Exists(staging));
+        Assert.Equal("content", await File.ReadAllTextAsync(Path.Combine(destination, "file")));
+    }
+
+    [Fact]
     public async Task ExtractAtomicAsync_ObservesCancellationAndDoesNotPublishDestination()
     {
         var root = CreateTempDirectory();

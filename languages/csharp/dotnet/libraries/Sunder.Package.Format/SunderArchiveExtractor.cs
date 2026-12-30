@@ -32,13 +32,35 @@ internal static class SunderArchiveExtractor
         try
         {
             await ExtractCoreAsync(archivePath, temporaryPath, options);
-            cancellationToken.ThrowIfCancellationRequested();
-            Directory.Move(temporaryPath, fullDestinationPath);
+            await PublishAsync(temporaryPath, fullDestinationPath, cancellationToken);
         }
         catch
         {
             SunderArchiveFileSystem.TryDeleteDirectory(temporaryPath);
             throw;
+        }
+    }
+
+    internal static async Task PublishAsync(string temporaryPath, string destinationPath, CancellationToken cancellationToken)
+    {
+        const int accessDenied = unchecked((int)0x80070005);
+        const int sharingViolation = unchecked((int)0x80070020);
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                Directory.Move(temporaryPath, destinationPath);
+                return;
+            }
+            catch (IOException error) when (OperatingSystem.IsWindows() && attempt < 4
+                                            && error.HResult is accessDenied or sharingViolation
+                                            && !Path.Exists(destinationPath))
+            {
+                // A reader of a newly closed entry can briefly prevent Windows
+                // from renaming its parent. Retry only the atomic move.
+                await Task.Delay(20 << attempt, cancellationToken);
+            }
         }
     }
 
