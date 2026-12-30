@@ -429,6 +429,7 @@ function externalInputPrerequisite(name) {
     SUNDER_AGENT_UI_SNAPSHOT_DIR: "directory",
     SUNDER_AGENT_PACKAGE_ARCHIVE_DIR: "directory",
     SUNDER_AGENT_PLATFORM_CATALOG: "file",
+    SUNDER_AGENT_IMPORT_CANDIDATE: "file",
     SUNDER_MAKER_PACKAGE_ARCHIVE: "file",
     SUNDER_MAKER_IMPORT_CANDIDATE: "file",
     SUNDER_MAKER_PLATFORM_CATALOG: "file",

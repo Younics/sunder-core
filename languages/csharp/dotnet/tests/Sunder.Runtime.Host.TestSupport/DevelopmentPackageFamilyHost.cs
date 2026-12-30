@@ -41,7 +41,7 @@ internal sealed class DevelopmentPackageFamilyHost : IAsyncDisposable
     internal Dictionary<string, string> Folders { get; } = new(StringComparer.Ordinal);
 
     internal static async Task<DevelopmentPackageFamilyHost> CreateAsync(IReadOnlyDictionary<string, string> archives,
-        string catalog, IReadOnlyList<string> selectedPackageIds, CancellationToken token)
+        AgentFamilyImports imports, IReadOnlyList<string> selectedPackageIds, CancellationToken token)
     {
         var temporary = TemporaryDirectoryScope.Create("sunder-development-family", new(3, (path, _) =>
         {
@@ -77,17 +77,10 @@ internal sealed class DevelopmentPackageFamilyHost : IAsyncDisposable
             foreach (var packageId in selectedPackageIds)
             {
                 var folder = temporary.GetPath("sources", packageId);
-                var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(archives[packageId], folder, token);
-                Assert.True(validation.Success, string.Join(" | ", validation.Errors));
-                Assert.Equal(packageId, validation.Manifest!.Id);
-                var required = (validation.Manifest.PackageArtifactImports ?? []).Select(value => value!.PackageId!).ToHashSet(StringComparer.Ordinal);
-                await app.Services.GetRequiredService<DevelopmentImportAuthorityPreparation>().PrepareAsync(new(folder)
-                {
-                    CandidateArchives = required.Order(StringComparer.Ordinal).Select(id => archives[id]).ToArray(),
-                    PlatformCatalogPath = DevelopmentImportAuthorityStore.Platforms(validation.Manifest).Length == 0 ? null : catalog,
-                }, token);
+                var manifest = await imports.PrepareAsync(app.Services.GetRequiredService<DevelopmentImportAuthorityPreparation>(),
+                    packageId, archives[packageId], folder, token);
                 fixture.Folders.Add(packageId, folder);
-                var target = Assert.Single(validation.Manifest.Targets!, target => target!.Role == "runtime"
+                var target = Assert.Single(manifest.Targets!, target => target!.Role == "runtime"
                     && target.Rid == PackageTargetSelection.GetCurrentRuntimeIdentifier())!;
                 Assert.NotNull(target.ExecutionRuntime);
                 requirements.Add(new(target.ExecutionRuntime.Id!, target.ExecutionRuntime.VersionRange!, target.ExecutionRuntime.ModuleAbi!));

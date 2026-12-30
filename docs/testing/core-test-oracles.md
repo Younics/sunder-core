@@ -474,10 +474,16 @@ publication/read credentials or invented installed/Registry policy. Its explicit
 `projectOrder` runs the Runtime exporter before `Sunder.App.Integration.Tests`;
 preview and execution share that order, and a failed producer stops the consumer.
 The Runtime gate loads/unloads/reloads/replaces all sixteen families, checks their
-providers/App membership and SQLite bytes, then writes schema-2 snapshot metadata
-bound to both reviewed-input hashes, every archive's exact bytes and the Core catalog.
-Select `SUNDER_AGENT_PACKAGE_ARCHIVE_DIR`, `SUNDER_AGENT_PLATFORM_CATALOG` and a fresh
-`SUNDER_AGENT_UI_SNAPSHOT_DIR`, plus the standalone Maker inputs documented below.
+providers/App membership and SQLite bytes, then writes schema-3 snapshot metadata
+bound to both reviewed-input hashes, every archive's exact bytes, the selected
+Agent import and the Core catalog.
+
+Both family scenarios require `SUNDER_AGENT_PACKAGE_ARCHIVE_DIR` (the sixteen
+universal archives), `SUNDER_AGENT_PLATFORM_CATALOG` and `SUNDER_AGENT_IMPORT_CANDIDATE`
+(the exact Agent archive selected by the extensions). Keep an earlier selected
+version outside the family directory. Host verifies the selected public inventory
+and catalog against each consumer before activation. For `agent-family`, also set
+a fresh `SUNDER_AGENT_UI_SNAPSHOT_DIR` and the standalone Maker inputs documented below.
 
 The App artifact gate validates the exported bytes, then reacquires genuine admission
 in a new Runtime from the identical inputs: aliases, generations and permits from an
@@ -579,7 +585,9 @@ Agent API archive selection), and `SUNDER_MAKER_PLATFORM_CATALOG` (the selected 
 catalog). Run `AgentPackageReleaseSmokeTests.MakerStandalone_CurrentArchiveActivatesAndRejectsInvalidArgumentsWithoutAgent`.
 Only Maker is loaded into the disposable Host. The Agent archive supplies metadata,
 not an installed/running Agent. The probe retains import/permission guards, launches
-the actual Worker and checks its provider-side argument rejection and clean exit.
+the actual Worker and checks its private backend's argument rejection and clean exit.
+The installed-family probe exercises `maker.tools` through the Agent caller when
+the optional owner is present.
 It does not qualify the native App, a released execution-runtime binding, screenshots,
 or the complete sixteen-family release matrix.
 

@@ -18,14 +18,8 @@ public sealed partial class AgentPackageReleaseSmokeTests
     private const string AgentPackageId = "younics.ai.agent";
     private const string SemanticMemoryPackageId = "younics.ai.agent.memory.semantic";
     private const string ShellPackageId = "younics.ai.agent.tools.shell";
-    private static readonly string[] ShellProviderIds =
-    [
-        "shell.permissions",
-        "shell.prompt.context",
-        "shell.tools",
-    ];
 
-    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_INSTALLED_FAMILY", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR")]
+    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_INSTALLED_FAMILY", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR", "SUNDER_AGENT_PLATFORM_CATALOG", "SUNDER_AGENT_IMPORT_CANDIDATE")]
     [Trait("Category", "ExternalArtifact")]
     public async Task ReleaseArchives_InstallActivateUnloadReloadAndReinstallAsOneFamily()
     {
@@ -36,8 +30,10 @@ public sealed partial class AgentPackageReleaseSmokeTests
             .Order(StringComparer.Ordinal)
             .ToArray();
         var baseline = AgentCurrentBaseline.Load();
+        var verified = archives.ToDictionary(baseline.VerifyArchive, StringComparer.Ordinal);
         Assert.Equal(baseline.Packages.Select(package => package.PackageId).Order(StringComparer.Ordinal),
-            archives.Select(baseline.VerifyArchive).Order(StringComparer.Ordinal));
+            verified.Keys.Order(StringComparer.Ordinal));
+        var imports = AgentFamilyImports.Load();
 
         var root = Path.Combine(Path.GetTempPath(), "sunder-agent-release-smoke", Guid.NewGuid().ToString("N"));
         var paths = new RuntimePackagePaths(root);
@@ -57,6 +53,10 @@ public sealed partial class AgentPackageReleaseSmokeTests
         try
         {
             await host.InitializeAsync();
+            var preparation = new DevelopmentImportAuthorityPreparation(null!, new DevelopmentImportAuthorityStore(paths),
+                null!, new PackageLifecyclePolicyCache(paths, new MutablePolicyClock()), TimeProvider.System);
+            foreach (var (id, archive) in verified)
+                await imports.PrepareAsync(preparation, id, archive, Path.Combine(root, "import-inputs", id), default);
             logger.Clear();
             var install = await host.ApplyPackageStoreMutationsAsync(archives
                 .Select(path => new PackageStoreMutation(
@@ -78,6 +78,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
             observedWorkerProcessIds.UnionWith(initialWorkerProcessIds);
             Assert.Equal(baseline.AppPackageIds, host.GetActivePackageUiSnapshots().Select(snapshot => snapshot.PackageId).Order(StringComparer.Ordinal));
             baseline.VerifyProviders(host.RpcCatalog.GetSnapshot().Providers);
+            await VerifyMakerToolsWithAgentAsync(host, root);
 
             var agentCatalogProvider = Assert.Single(
                 host.RpcCatalog.GetSnapshot().Providers,
@@ -92,7 +93,8 @@ public sealed partial class AgentPackageReleaseSmokeTests
             var shellProviders = host.RpcCatalog.GetSnapshot().Providers
                 .Where(provider => provider.PackageId == ShellPackageId)
                 .ToArray();
-            Assert.Equal(ShellProviderIds, shellProviders.Select(provider => provider.ProviderId));
+            var expectedShell = Assert.Single(baseline.Packages, package => package.PackageId == ShellPackageId);
+            Assert.Equal(expectedShell.Providers.Keys.Order(StringComparer.Ordinal), shellProviders.Select(provider => provider.ProviderId));
             Assert.All(shellProviders, provider => Assert.Equal(SunderRpcProviderState.Active, provider.State));
 
             logger.Clear();
@@ -143,7 +145,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
             observedWorkerProcessIds.UnionWith(GetWorkerProcessIds(host));
             await host.ShutdownAsync();
             await AssertProcessesStoppedAsync(observedWorkerProcessIds);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root)) Assert.True(ExecutionRuntimeRootFileSystem.TryDeleteOwnedTree(root));
             Assert.False(Directory.Exists(root));
         }
     }

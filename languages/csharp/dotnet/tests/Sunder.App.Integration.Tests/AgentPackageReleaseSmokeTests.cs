@@ -13,7 +13,7 @@ namespace Sunder.App.Integration.Tests;
 [Collection("App/Runtime integration")]
 public sealed class AgentPackageReleaseSmokeTests
 {
-    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_UI_SNAPSHOT", "SUNDER_AGENT_UI_SNAPSHOT_DIR", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR", "SUNDER_AGENT_PLATFORM_CATALOG")]
+    [ExternalArtifactFact("SUNDER_REQUIRE_AGENT_UI_SNAPSHOT", "SUNDER_AGENT_UI_SNAPSHOT_DIR", "SUNDER_AGENT_PACKAGE_ARCHIVE_DIR", "SUNDER_AGENT_PLATFORM_CATALOG", "SUNDER_AGENT_IMPORT_CANDIDATE")]
     [Trait("Category", "ExternalArtifact")]
     [Trait("Capability", "Process")]
     public async Task RuntimeProducedAgentSnapshot_MaterializesAndActivatesInSupervisedApp()
@@ -23,11 +23,11 @@ public sealed class AgentPackageReleaseSmokeTests
         var archives = Directory.GetFiles(Environment.GetEnvironmentVariable("SUNDER_AGENT_PACKAGE_ARCHIVE_DIR")!, "*.sunderpkg")
             .ToDictionary(path => baseline.VerifyArchive(path), Path.GetFullPath, StringComparer.Ordinal);
         Assert.Equal(baseline.Packages.Select(package => package.PackageId).Order(StringComparer.Ordinal), archives.Keys.Order(StringComparer.Ordinal));
-        var catalog = Environment.GetEnvironmentVariable("SUNDER_AGENT_PLATFORM_CATALOG")!;
+        var imports = AgentFamilyImports.Load();
         var snapshotDirectory = Environment.GetEnvironmentVariable("SUNDER_AGENT_UI_SNAPSHOT_DIR")!;
         var metadata = JsonSerializer.Deserialize<AgentFamilyArtifactHandoff>(
             await File.ReadAllBytesAsync(Path.Combine(snapshotDirectory, "metadata.json"), deadline.Token), AgentFamilyArtifactHandoff.Json)!;
-        metadata.VerifyInputs(archives, catalog, baseline.InventorySha256, baseline.ContractsSha256);
+        metadata.VerifyInputs(archives, imports, baseline.InventorySha256, baseline.ContractsSha256);
         Assert.Equal(AgentCurrentBaseline.AgentId, metadata.Package.PackageId);
         Assert.Equal(baseline.PackageVersion, metadata.Package.Version);
         var snapshotPath = Path.Combine(snapshotDirectory, "younics.ai.agent.snapshot");
@@ -36,7 +36,7 @@ public sealed class AgentPackageReleaseSmokeTests
         // Snapshot aliases/generations belong to the exporting Runtime. Recreate
         // admission from the identical archive/catalog inputs, never relabel an
         // expired alias or synthesize an App permit for offline bytes.
-        await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, catalog, [AgentCurrentBaseline.AgentId], deadline.Token);
+        await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, imports, [AgentCurrentBaseline.AgentId], deadline.Token);
         await host.LoadAsync(deadline.Token);
         var fresh = Assert.Single(host.Ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
         var package = Assert.Single(host.Sessions.GetActivePackages());

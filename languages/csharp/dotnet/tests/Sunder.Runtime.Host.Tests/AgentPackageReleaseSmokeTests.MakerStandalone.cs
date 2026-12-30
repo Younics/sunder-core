@@ -52,35 +52,25 @@ public sealed partial class AgentPackageReleaseSmokeTests
             observedProcesses.UnionWith(GetWorkerProcessIds(host));
             Assert.Single(observedProcesses);
 
-            var providers = host.RpcCatalog.GetSnapshot().Providers;
-            Assert.Equal(new[] { "builder.runtime", "maker.permissions", "maker.tools" }, providers.Select(provider => provider.ProviderId).Order(StringComparer.Ordinal));
-            Assert.All(providers, provider =>
-            {
-                Assert.Equal(makerId, provider.PackageId);
-                Assert.Equal(SunderRpcProviderState.Active, provider.State);
-            });
+            var backend = Assert.Single(host.RpcCatalog.GetSnapshot().Providers);
+            Assert.Equal((makerId, "builder.runtime", "younics.sunder.package.maker.runtime", SunderRpcProviderState.Active),
+                (backend.PackageId, backend.ProviderId, backend.ContractId, backend.State));
             var activation = host.ActiveSession.LoadedPackageMap[makerId];
             Assert.True(activation.Source.DevelopmentImports!.IsLocal);
             Assert.Null(activation.Source.DevelopmentImports.RegistryOrigin);
+            Assert.Contains(AgentPackageId, activation.Source.DevelopmentOmittedPackages);
             var rpc = new RuntimeRpcClient(host.RpcBroker, new(makerId, activation.RuntimeActivationId));
             var denied = await Assert.ThrowsAsync<SunderRpcException>(() => rpc.DiscoverAsync("younics.ai.agent.tool.source").AsTask());
             Assert.Equal(SunderRpcErrorKind.PermissionDenied, denied.Error.Kind);
-            // An absent optional owner grants no new caller authority. Exercise
-            // the actual process handler directly at this provider-side boundary.
-            var tools = Assert.Single(providers, provider => provider.ProviderId == "maker.tools");
-            var handler = Assert.Single(activation.RpcProviders.Values, provider => provider.ProviderId == tools.ProviderId).Handler;
+            // Only the private backend is enabled without the optional owner.
+            // Exercise the real Worker handler without inventing an App caller.
+            var handler = Assert.Single(activation.RpcProviders.Values).Handler;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var invocation = new SunderRpcInvocationContext(makerId, package.Version, tools, DateTimeOffset.UtcNow.AddSeconds(5), 1, deadline.Token);
-            var description = await handler.InvokeUnaryAsync(invocation, "tool-source", "describe", JsonSerializer.SerializeToElement(new { }), deadline.Token);
-            Assert.Equal("package-maker", description.GetProperty("sourceId").GetString());
-            var rejected = await handler.InvokeUnaryAsync(invocation, "tool-source", "validate-arguments", JsonSerializer.SerializeToElement(new
-            {
-                toolId = "maker_package",
-                argumentsJson = JsonSerializer.Serialize(new { package = root.GetPath("project/app/index.html") }),
-            }), deadline.Token);
-            Assert.True(rejected.GetProperty("isError").GetBoolean());
-            Assert.Equal("maker.invalid-request", rejected.GetProperty("errorCode").GetString());
-            Assert.Equal(tools.Endpoint, Assert.Single(host.RpcCatalog.GetSnapshot().Providers, provider => provider.ProviderId == tools.ProviderId).Endpoint);
+            var invocation = new SunderRpcInvocationContext(makerId, package.Version, backend, DateTimeOffset.UtcNow.AddSeconds(5), 1, deadline.Token);
+            var invalid = await Assert.ThrowsAsync<SunderRpcException>(() => handler.InvokeUnaryAsync(invocation,
+                "builder-runtime", "inspect", JsonSerializer.SerializeToElement("relative.csproj"), deadline.Token).AsTask());
+            Assert.Equal("agent.builder.invalid-request", invalid.Error.Code);
+            Assert.Equal(backend.Endpoint, Assert.Single(host.RpcCatalog.GetSnapshot().Providers).Endpoint);
             Assert.False(activation.Worker.GenerationCompletion.IsCompleted);
             Assert.Single(host.GetSessionPackages());
         }
@@ -90,5 +80,29 @@ public sealed partial class AgentPackageReleaseSmokeTests
             await host.ShutdownAsync();
             await AssertProcessesStoppedAsync(observedProcesses);
         }
+    }
+
+    private static async Task VerifyMakerToolsWithAgentAsync(RuntimePackageSessionTestHost host, string root)
+    {
+        const string makerId = "younics.sunder.package.maker";
+        const string contract = "younics.ai.agent.tool.source";
+        var agent = host.ActiveSession.LoadedPackageMap[AgentPackageId];
+        var rpc = new RuntimeRpcClient(host.RpcBroker, new(AgentPackageId, agent.RuntimeActivationId));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var tools = Assert.Single((await rpc.DiscoverAsync(contract, deadline.Token)).Providers,
+            provider => provider.PackageId == makerId && provider.ProviderId == "maker.tools");
+        var description = await rpc.InvokeAsync(tools.Endpoint, "tool-source", "describe",
+            JsonSerializer.SerializeToElement(new { }), cancellationToken: deadline.Token);
+        Assert.Equal("package-maker", description.GetProperty("sourceId").GetString());
+        var rejected = await rpc.InvokeAsync(tools.Endpoint, "tool-source", "validate-arguments", JsonSerializer.SerializeToElement(new
+        {
+            toolId = "maker_package",
+            argumentsJson = JsonSerializer.Serialize(new { package = Path.Combine(root, "project/app/index.html") }),
+        }), cancellationToken: deadline.Token);
+        Assert.True(rejected.GetProperty("isError").GetBoolean());
+        Assert.Equal("maker.invalid-request", rejected.GetProperty("errorCode").GetString());
+        Assert.Equal(tools.Endpoint, Assert.Single((await rpc.DiscoverAsync(contract, deadline.Token)).Providers,
+            provider => provider.PackageId == makerId && provider.ProviderId == tools.ProviderId).Endpoint);
+        Assert.False(host.ActiveSession.LoadedPackageMap[makerId].Worker.GenerationCompletion.IsCompleted);
     }
 }
