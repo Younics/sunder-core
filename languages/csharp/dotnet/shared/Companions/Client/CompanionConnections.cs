@@ -13,6 +13,9 @@ internal sealed record RememberedHost(string Name, CompanionProfile Profile, str
 internal interface ICompanionProfiles
 {
     Task<RememberedHost[]> ListAsync(CancellationToken token);
+    // A proposed key is durable before the owner can approve it. Only a
+    // completed guest handshake makes its label eligible for an upload.
+    Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token);
     // The native store can also contain profiles for a different relay.
     Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token);
     Task AddSyncedAsync(RememberedHost[] expected, IReadOnlyList<(RememberedHost Host, byte[] Seed)> additions,
@@ -36,6 +39,7 @@ internal interface ICompanionConnections
 {
     ICompanionAssetStore? Assets => null;
     Task<RememberedHost[]> ListAsync(CancellationToken token);
+    Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token);
     Task<bool> CheckReadyAsync(RememberedHost host, CancellationToken token);
     Task ForgetAsync(RememberedHost host, CancellationToken token);
     Task<IRemoteSession> PairAsync(CompanionInvitation invitation, string hostName, string deviceName,
@@ -85,6 +89,8 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 {
     public ICompanionAssetStore? Assets => profiles as ICompanionAssetStore;
     public Task<RememberedHost[]> ListAsync(CancellationToken token) => profiles.ListAsync(token);
+    public Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token)
+        => profiles.ConfirmedGuestsAsync(expected, token);
 
     public Task ForgetAsync(RememberedHost host, CancellationToken token) => profiles.ForgetAsync(host, token);
 

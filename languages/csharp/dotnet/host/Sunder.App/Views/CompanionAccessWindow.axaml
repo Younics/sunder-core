@@ -113,11 +113,19 @@
               <Button Classes="primary-action" Content="Pair a device" IsVisible="{Binding CanInvite}"
                       Command="{Binding ApplyCommand}" CommandParameter="{x:Static host:HostCompanionActions.Invite}" />
             </WrapPanel>
+            <TextBlock TextWrapping="Wrap" Text="Guest pairings stay local, even when you’re signed in." />
+            <StackPanel Spacing="8" IsVisible="{Binding CanSyncDevices}">
+              <TextBlock TextWrapping="Wrap" Text="Sync once to save guest device names and public fingerprints in Hub. Requires two-factor authentication and grants no access." />
+              <Button Classes="secondary-action" Content="Sync devices" Command="{Binding SyncDevicesCommand}" />
+            </StackPanel>
             <Border Classes="detail-row" IsVisible="{Binding CanLink}">
               <StackPanel Spacing="8">
                 <TextBlock Classes="section-title" Text="Sunder Hub" />
-                <TextBlock TextWrapping="Wrap" Text="Link this Host to access it from your other signed-in devices." />
-                <Button Classes="secondary-action" Content="Link to Hub…" Command="{Binding ReviewHubCommand}" />
+                <TextBlock TextWrapping="Wrap" Text="Link this Host to allow devices you authorize in Hub to connect." />
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
+                  <Button Classes="secondary-action" Content="Link to Hub…" Command="{Binding ReviewHubCommand}" />
+                  <Button Classes="secondary-action" Content="Manage in Hub" Click="Hub_OnClick" />
+                </WrapPanel>
               </StackPanel>
             </Border>
             <StackPanel Spacing="6" IsVisible="{Binding Linked}">
@@ -159,6 +167,10 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+          </StackPanel>
+          <StackPanel Spacing="8" IsVisible="{Binding SyncingDevices}">
+            <TextBlock TextWrapping="Wrap" Text="Confirm Sync devices in Hub. If prompted, set up an authenticator app first." />
+            <Button Classes="secondary-action" Content="Cancel" Command="{Binding BackCommand}" />
           </StackPanel>
           <StackPanel Spacing="8" IsVisible="{Binding Linking}">
             <TextBlock TextWrapping="Wrap" IsVisible="{Binding !LinkReady}" Text="Complete sign-in in your browser to continue." />

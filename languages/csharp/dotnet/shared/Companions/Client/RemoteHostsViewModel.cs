@@ -48,7 +48,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         public string Access => Host.Profile.LinkId is null ? "Guest pairing" : "Linked through Hub";
         public string ForgetHelp => Host.Profile.LinkId is null
             ? "This removes the saved key from this device. Revoke this device on the Host to end its access. You’ll need a new invitation to connect again."
-            : "This removes the saved key here. Revoke this device in Hub to end access across linked Hosts. Signing in again can add this Host back.";
+            : "This removes the saved key here. Revoke this device in Hub to end access across linked Hosts. You can authorize this device again to add this Host back.";
     }
 
     public sealed class ViewRow(string panel, RuntimeShellView view, bool primary)
@@ -63,9 +63,9 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty] private string _deviceName = "";
     [ObservableProperty] private string _link = "";
     [ObservableProperty] private string _notice = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasProfiles), nameof(HasSyncedHosts), nameof(HubAction), nameof(HubDescription))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasProfiles), nameof(HasSyncedHosts), nameof(HasGuestPairings), nameof(HubAction), nameof(HubDescription))]
     private IReadOnlyList<ProfileRow> _profiles = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel), nameof(HasLocalDevice), nameof(ConnectionLabel))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DeviceNameLabel), nameof(HasLocalDevice), nameof(ConnectionLabel), nameof(HasGuestPairings))]
     private ProfileRow? _selected;
     [ObservableProperty] private ProfileRow? _forgetting;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCancel))] private bool _busy;
@@ -87,7 +87,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     public bool NoViews => Views.Count == 0;
     public string Title => Connected ? Selected!.Name : Verifying ? "Waiting for approval" : Connecting ? "Connecting…"
         : Reviewing ? "Forget this Host?" : Pairing ? PairingHere ? "Pair on this device" : "Pair a device"
-        : SigningIn ? "Sign in with Hub" : SupportsLocalBrowser ? "Devices" : "Remote Hosts";
+        : SyncingPairings ? "Sync devices" : SigningIn ? HubAction : SupportsLocalBrowser ? "Devices" : "Remote Hosts";
     public string ProfileLabel => StorageUnavailable ? "Saved Hosts unavailable"
         : Profiles.Count == 0 ? "No Hosts saved on this device" : "Saved on this device";
 
@@ -464,7 +464,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         CompanionRequestException { Code: CompanionMessage.Stale } => "The Runtime restarted. Reconnect to refresh the selection.",
         CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share views and installed packages.",
         _ when Profiles.Any(row => row.Host.Profile.LinkId is not null && row.Host.Profile.DeviceId == _selection?.Enrollment)
-            => "Check remote access on the Host and your connection. If your Hub session expired, sign in with Hub again.",
+            => "Check remote access on the Host and your connection. If your Hub session expired, refresh linked Hosts.",
         _ when _selection?.Local == true && !Verifying => LocalUnavailable,
         _ when Connected => "Connection lost. Check remote access on the Host, then reconnect.",
         _ when Verifying => "Approval was interrupted. If the Host approved this device, connect using its saved entry.",
@@ -529,7 +529,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             return Task.CompletedTask;
         }
         return LeaveAsync(Selected?.Host.Profile.LinkId is not null || Forgetting?.Host.Profile.LinkId is not null
-            ? "Another tab forgot this Host. Sign in with Hub to restore access."
+            ? "Another tab forgot this Host. Connect linked Hosts to restore access."
             : ForgottenPairing);
     }
 

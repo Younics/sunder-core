@@ -141,6 +141,71 @@ public sealed class CompanionAccessViewModelTests
     }
 
     [Fact]
+    public Task LocalGuestListSyncIsSeparateFromPairingAndOnlySendsTheApprovedSnapshot()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host();
+            var calls = 0;
+            var requests = new List<(Uri Url, byte[] Body)>();
+            await using var model = new CompanionAccessViewModel(host.State.BindLocalOperation(host.State.RuntimeUrl)!, host, host.Clock)
+            {
+                Hub = new((url, bytes, _) =>
+                {
+                    requests.Add((url, bytes.ToArray()));
+                    return Task.FromResult("{\"saved\":1}"u8.ToArray());
+                }),
+            };
+            var response = new HubReturn(new string('e', 64), null);
+            model.Authenticate = (challenge, _) =>
+            {
+                calls++;
+                Assert.Equal("pairings", challenge.Purpose);
+                return Task.FromResult(response);
+            };
+            await model.RefreshAsync();
+            model.Confirmed = true;
+            await model.ApplyAsync(Open);
+            await model.SyncDevicesAsync();
+            await model.ApplyAsync(Invite);
+            host.Claim();
+            await model.RefreshAsync();
+            model.ManagePackages = true;
+            await model.ApproveDeviceAsync(model.PendingClaim);
+            Assert.True(model.CanSyncDevices);
+            Assert.Equal(0, calls);
+            Assert.Empty(requests);
+            var authenticate = model.Authenticate;
+            var waiting = new TaskCompletionSource<HubReturn>(TaskCreationOptions.RunContinuationsAsynchronously);
+            model.Authenticate = (_, _) => waiting.Task;
+            var pending = model.SyncDevicesAsync();
+            Assert.True(model.SyncingDevices);
+            Assert.False(model.CanLink || model.Linking || model.CanInvite);
+            model.Back();
+            waiting.SetResult(response);
+            await pending;
+            Assert.Empty(requests);
+            model.Authenticate = authenticate;
+            host.Status = host.Status with { OwnerRevision = Guid.NewGuid() };
+            await model.SyncDevicesAsync();
+            Assert.Empty(requests);
+            Assert.Contains("changed", model.Notice);
+            var original = Assert.Single(model.Devices);
+            await model.SyncDevicesAsync();
+            Assert.Equal(2, calls);
+            Assert.Equal(original, Assert.Single(model.Devices));
+            Assert.True(original.Device.ManagePackages);
+            Assert.True(model.CanLink);
+            Assert.False(model.Linked || model.Busy || model.SyncingDevices);
+            Assert.Equal(Approve, host.Commands.Last().Action);
+            var request = Assert.Single(requests);
+            Assert.Equal(CompanionHub.Origin + "/api/v1/remote/pairings", request.Url.AbsoluteUri);
+            var json = System.Text.Json.JsonSerializer.Deserialize(request.Body, AccountJson.Strict.PairingsRequest)!;
+            Assert.Equal(new PairingLabel("Studio phone", new string('d', 64)), Assert.Single(json.Pairings));
+            Assert.Equal(response.Approval, json.Approval);
+            Assert.Contains("saved in Hub", model.Notice);
+        });
+
+    [Fact]
     public Task LinkAndUnlinkRequireLocalConfirmationAndDiscardStaleApprovals()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {

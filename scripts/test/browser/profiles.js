@@ -61,6 +61,11 @@ try {
     const records = JSON.parse(await profiles.list(2));
     expect(records.length === 2);
     const other = JSON.stringify(records.find(row => row.name !== "Studio"));
+    step = "a staged guest requires a completed handshake";
+    expect(await profiles.confirmedGuests(JSON.stringify(records), 2) === "[]");
+    await profiles.confirmGuest(first);
+    expect(await profiles.confirmedGuests(JSON.stringify(records), 2) === `[${first}]`);
+    await fails(() => profiles.confirmedGuests(`[${first}]`, 2));
     step = "profile binding";
     const b = await envelope(other);
     await envelope(first, b);
@@ -115,6 +120,8 @@ try {
     replacement.profile.deviceId = crypto.randomUUID();
     const current = JSON.stringify(replacement);
     await profiles.stage(current, seed(), 2);
+    await fails(() => profiles.confirmGuest(first));
+    expect(await profiles.confirmedGuests(await profiles.list(2), 2) === "[]");
     await fails(() => profiles.forget(first));
     await fails(() => profiles.open(first));
     await fails(() => read(first));
@@ -145,6 +152,27 @@ try {
     await save(current);
     expect((await read(current)).bytes.join() === asset.join());
     await profiles.forget(current);
+
+    step = "Hub exchanges are purpose-specific and omit ambient credentials";
+    const network = window.fetch;
+    const exchanges = [];
+    window.fetch = async (url, options) => {
+        exchanges.push(new URL(url).pathname);
+        expect(options.method === "POST" && options.credentials === "omit" && options.cache === "no-store" &&
+            options.redirect === "error" && options.referrerPolicy === "no-referrer" && options.mode === "cors");
+        const reply = Response.json({ saved: 1 });
+        return { url, body: reply.body, headers: reply.headers, status: reply.status };
+    };
+    try {
+        for (const pairings of [false, true]) {
+            const body = new Uint8Array(pairings ? 16384 : 8192).fill(1);
+            await profiles.connectHub(body, pairings);
+            expect(body.every(b => b === 0));
+            await fails(() => profiles.connectHub(new Uint8Array(body.length + 1), pairings));
+        }
+        await fails(() => profiles.connectHub(new Uint8Array(1), "pairings"));
+        expect(exchanges.join() === "/api/v1/remote/connect,/api/v1/remote/pairings");
+    } finally { window.fetch = network; }
     step = "pass";
 } finally {
     await fetch(location.pathname, { method: "POST", headers: { "X-Check": step } });

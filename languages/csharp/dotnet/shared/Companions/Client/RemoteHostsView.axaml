@@ -196,7 +196,7 @@
           <Border Classes="detail-row">
             <StackPanel Spacing="10">
               <TextBlock Classes="section-title" Text="Pair a device" />
-              <TextBlock Classes="detail-intro" Text="Scan the QR code with your camera or use a pairing link from the other computer." />
+              <TextBlock Classes="detail-intro" Text="Scan the QR code or use a pairing link. Pairings stay local, even when signed in." />
               <WrapPanel ItemSpacing="8" LineSpacing="6" IsEnabled="{Binding !StorageUnavailable}">
                 <Button Classes="primary-action" Command="{Binding ScanCommand}" Content="Scan QR code" IsVisible="{Binding CanScan}" />
                 <Button Classes.primary-action="{Binding !CanScan}" Classes.secondary-action="{Binding CanScan}"
@@ -207,17 +207,20 @@
           <Border Classes="detail-row" IsVisible="{Binding HubAvailable}">
             <StackPanel Spacing="10">
               <TextBlock Classes="section-title" Text="Sunder Hub" />
+              <StackPanel Spacing="8" IsVisible="{Binding HasGuestPairings}">
+                <TextBlock Classes="detail-intro" Text="{Binding PairingsDescription}" />
+                <Button Classes="secondary-action" Command="{Binding SyncDevicesCommand}" Content="Sync devices" IsEnabled="{Binding !StorageUnavailable}" />
+              </StackPanel>
               <TextBlock Classes="detail-intro" Text="{Binding HubDescription}" />
               <WrapPanel ItemSpacing="8" LineSpacing="6">
-                <Button Classes="secondary-action" Command="{Binding SignInCommand}" Content="{Binding HubAction}" IsEnabled="{Binding !StorageUnavailable}" />
+                <Button Classes="secondary-action" Command="{Binding ConnectLinkedHostsCommand}" Content="{Binding HubAction}" IsEnabled="{Binding !StorageUnavailable}" />
                 <Button Classes="secondary-action" Command="{Binding OpenHubCommand}" Content="Manage in Hub" />
               </WrapPanel>
             </StackPanel>
           </Border>
         </StackPanel>
         <StackPanel Spacing="12" IsVisible="{Binding SigningIn}">
-          <TextBlock Classes="detail-intro" IsVisible="{Binding !Busy}" Text="{Binding HubPrompt}" />
-          <TextBlock Classes="detail-intro" IsVisible="{Binding Busy}" Text="Loading your Hosts…" />
+          <TextBlock Classes="detail-intro" Text="{Binding HubPrompt}" />
           <Button Classes="secondary-action" IsVisible="{Binding CanReopenHub}" Content="Reopen Hub" Command="{Binding OpenHubCommand}" />
         </StackPanel>
         <StackPanel Spacing="12" IsVisible="{Binding Pairing}">

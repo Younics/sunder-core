@@ -27,6 +27,14 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         return entries;
     }
 
+    public Task<RememberedHost[]> ConfirmedGuestsAsync(RememberedHost[] expected, CancellationToken token) => Task.Run(() =>
+    {
+        using var file = new CompanionStateFile(appRoot, "profiles");
+        return RequireCurrent(file, expected)
+            .Where(e => e.RelayOrigin == CompanionOrigin.Current && e.LinkId is null && e.Confirmed)
+            .Select(e => e.Selection).ToArray();
+    }, token);
+
     public Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token) => Task.Run(() =>
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
@@ -167,7 +175,14 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         {
             token.ThrowIfCancellationRequested();
             using var file = new CompanionStateFile(appRoot, "profiles");
-            Find(Read(file), selected);
+            var entries = Read(file);
+            var entry = Find(entries, selected);
+            if (entry.LinkId is null && !entry.Confirmed)
+            {
+                // Remember only the first successful handshake. A lost approval
+                // reply or an older profile can be confirmed on reconnect.
+                file.Commit(Serialize(entries.Select(e => e == entry ? e with { Confirmed = true } : e).ToArray()));
+            }
         }
         catch { channel.Dispose(); throw; }
     }
@@ -225,7 +240,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
     }
 
     private sealed record Entry(string Name, CompanionHost Host, Guid DeviceId, string DeviceFingerprint, byte[] Envelope,
-        string RelayOrigin = CompanionOrigin.Reserved, Guid? LinkId = null)
+        string RelayOrigin = CompanionOrigin.Reserved, Guid? LinkId = null, bool Confirmed = false)
     {
         internal RememberedHost Selection => new(Name, new CompanionProfile(Host, DeviceId) { LinkId = LinkId }, DeviceFingerprint);
     }

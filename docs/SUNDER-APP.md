@@ -44,8 +44,12 @@ and choose **Find local Host** in the Browser. The default Host supports
 the relay is unavailable. The Browser uses the permissions of its paired
 device. Closing access ends both direct and relayed sessions.
 
-To use [Hosts linked to your account](COMPANION-RELAY.md#sign-in-with-hub),
-choose **Devices → This device → Sign in with Hub**. Remote Hosts and the
+Pairing stays local even if you are signed in. Use [Sync devices](COMPANION-RELAY.md#sync-devices)
+to save guest device names and public fingerprints in Hub after two-factor
+verification. This leaves guest access and permissions unchanged.
+
+To use [Hosts linked to your account](COMPANION-RELAY.md#connect-linked-hosts),
+choose **Devices → This device → Connect linked Hosts**. Remote Hosts and the
 connected profile also offer this action. Clerk handles sign-in and the
 authenticator code in your browser. Choose a Host after you return. Local
 Desktop needs no pairing, account or network service.

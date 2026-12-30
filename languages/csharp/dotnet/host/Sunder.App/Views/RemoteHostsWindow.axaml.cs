@@ -30,7 +30,7 @@ public partial class RemoteHostsWindow : Window
             try
             {
                 var (target, add, signIn) = DesktopHostChoice.Consume(AppLocalState.RootPath, id, hosts.Profiles.Select(p => p.Host));
-                if (signIn) { await hosts.SignInAsync(); return; }
+                if (signIn) { await hosts.ConnectLinkedHostsAsync(); return; }
                 if (add) hosts.Add();
                 else if (target is not null) { await hosts.ConnectAsync(hosts.Profiles.Single(p => p.Host == target)); return; }
                 else hosts.Notice = "The saved pairing changed or the switch expired. Choose a device.";
@@ -58,7 +58,7 @@ public partial class RemoteHostsWindow : Window
             "Sunder will restart Desktop and remember this choice for the next launch.",
             "Restart Desktop",
             remote ? ["Close local package views.", target is not null ? $"Connect to the saved pairing for {target.Name}."
-                : add ? "Open the pairing form." : signIn ? "Sign in with Hub in your browser." : "Open the saved Hosts list."]
+                : add ? "Open the pairing form." : signIn ? "Open Hub to authorize this device for linked Hosts." : "Open the saved Hosts list."]
                 : ["Open the local Desktop.", "Start or reconnect to this computer’s Host."],
             "Local and remote modes use separate Desktop processes so package permissions stay with their original Host.",
             Impact: remote ? "Save any unfinished edits first. Your local Host will keep running." : null);
