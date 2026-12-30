@@ -413,8 +413,11 @@ internal static class PackageStorePathGuard
     {
         try
         {
-            if (new FileInfo(path).LinkTarget is not null
-                || new DirectoryInfo(path).LinkTarget is not null
+            // On Windows GetAttributes describes the entry itself. The reparse
+            // bit covers file and directory symlinks (including dangling ones),
+            // junctions and other reparse tags without opening each segment twice.
+            if ((!OperatingSystem.IsWindows()
+                    && (new FileInfo(path).LinkTarget is not null || new DirectoryInfo(path).LinkTarget is not null))
                 || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             {
                 throw new InvalidDataException(

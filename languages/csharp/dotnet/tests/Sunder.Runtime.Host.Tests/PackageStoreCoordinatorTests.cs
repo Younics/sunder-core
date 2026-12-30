@@ -1240,6 +1240,26 @@ public sealed class PackageStoreCoordinatorTests
         Assert.False(Directory.Exists(fixture.Paths.GetInstalledPackagePath("test.package", "1.0.0")));
     }
 
+    [SymbolicLinkTheory(directory: true, file: true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PathGuard_AllowsMissingEntriesButRejectsDanglingLinks(bool directory)
+    {
+        var root = Directory.CreateTempSubdirectory("sunder-store-links-");
+        try
+        {
+            var link = Path.Combine(root.FullName, "entry");
+            var path = directory ? Path.Combine(link, "child") : link;
+            var missing = Path.Combine(root.FullName, "missing");
+            PackageStorePathGuard.EnsureSafe(path, root.FullName);
+            if (directory) Directory.CreateSymbolicLink(link, missing);
+            else File.CreateSymbolicLink(link, missing);
+
+            Assert.Throws<InvalidDataException>(() => PackageStorePathGuard.EnsureSafe(path, root.FullName));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [SymbolicLinkFact(directory: true)]
     public async Task Commit_WhenTransactionDirectoryIsSymbolicLink_RejectsWithoutWritingOutsideRoot()
     {
