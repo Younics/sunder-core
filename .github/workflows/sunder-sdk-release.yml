@@ -3,7 +3,16 @@ name: Release
 on:
   push:
     branches: [main]
+    paths: &version-files
+      - eng/test-oracles/core-public-packages.json
+      - languages/csharp/dotnet/host/BundledHostVersion.props
+      - languages/csharp/dotnet/host/Sunder.App/Sunder.App.csproj
+      - languages/csharp/dotnet/host/Sunder.Cli/Sunder.Cli.csproj
+      - languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj
+      - languages/csharp/dotnet/packages/*/*.csproj
+      - languages/typescript/node/packages/*/package.json
   pull_request:
+    paths: *version-files
   merge_group:
   workflow_dispatch:
     inputs:
@@ -101,13 +110,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select affected components or requested validation
+      - name: Check for version increases or select manual validation
         id: selection
         env:
           MODE: ${{ inputs.mode || 'validate' }}
           SCOPE: ${{ inputs.scope || 'all' }}
         run: python3 -B scripts/release/select_releases.py select --mode "$MODE" --scope "$SCOPE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.selection.outputs.work == 'true'
         with:
           name: core-release-selection
           path: |

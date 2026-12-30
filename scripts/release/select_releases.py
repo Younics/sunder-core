@@ -102,20 +102,18 @@ def validation_scope(rows, changed):
     return scopes
 
 
-def changes_since(base, current, *, increases_only=False):
+def changes_since(base, current):
     rows = changed_versions(current, packages.packages(ROOT, source=base))
     components = {}
     for component in native.PROJECTS:
         version = native.authored_version(component)
         previous = native.authored_version(component, source=base, allow_missing=True)
-        if previous is None or (packages.version_key(version) > packages.version_key(previous)
-                                if increases_only else version != previous):
+        if previous is None or packages.version_key(version) > packages.version_key(previous):
             components[component] = version
-    if increases_only:
-        for row in rows:
-            if row["selected"] and row["latest"] is not None:
-                nuget = row["kind"] == "nuget"
-                row["selected"] = packages.version_key(row["version"], nuget) > packages.version_key(row["latest"], nuget)
+    for row in rows:
+        if row["selected"] and row["latest"] is not None:
+            nuget = row["kind"] == "nuget"
+            row["selected"] = packages.version_key(row["version"], nuget) > packages.version_key(row["latest"], nuget)
     return rows, components
 
 
@@ -167,7 +165,7 @@ def select(mode, scope):
         if event == "push":
             base = c.sha(payload["before"], 40)
             c.require(base != "0" * 40, "Automatic releases need an existing main baseline")
-            rows, versions = changes_since(base, current, increases_only=True)
+            rows, versions = changes_since(base, current)
             eligible = {row["name"] for row in rows if row["selected"]}
         else:
             # Explicit dispatch can resume retained drafts or retry an earlier bump.
@@ -186,8 +184,12 @@ def select(mode, scope):
         if event in ("pull_request", "merge_group"):
             base = c.sha(payload["pull_request"]["base"]["sha"] if event == "pull_request" else payload["merge_group"]["base_sha"], 40)
             rows, components = changes_since(base, current)
-            changed = [os.fsdecode(path) for path in c.command("git", "diff", "--no-renames", "--name-only", "-z",
-                                                              base, source, "--", cwd=ROOT).split(b"\0") if path]
+            # Use the same threshold as a main push. A project can change
+            # dependencies or build settings without increasing its version.
+            changed = []
+            if components or any(row["selected"] for row in rows):
+                paths = c.command("git", "diff", "--no-renames", "--name-only", "-z", base, source, "--", cwd=ROOT)
+                changed = [os.fsdecode(path) for path in paths.split(b"\0") if path]
             scopes = validation_scope(rows, changed)
             if "cli" in scopes:
                 components["cli"] = native.authored_version("cli")

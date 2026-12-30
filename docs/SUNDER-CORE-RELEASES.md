@@ -46,11 +46,16 @@ owns client contracts, so combined selections omit the separate CLI-client scena
 Every active selection includes release-tooling checks. A push without a version
 increase finishes after selection, even if an older change is still unpublished.
 
-PRs and merge queues select read-only checks from changed files and versions.
+PRs and main pushes that leave the version files and package inventory alone
+normally start no workflow. A matching edit or merge queue entry first compares
+authored versions with the event base. Without an increase only the selector runs.
+On a versioned PR, read-only checks cover the release and other affected files.
 SDK source changes exercise candidate packages and generated templates. CLI and
 Node checks run on all six platforms, with only the Linux x64 job packing
 candidates. Manual `mode: validate` accepts an explicit scope, defaulting to `all`.
-Only protected-main release runs can reserve tags or publish.
+Only protected-main release runs can reserve tags or publish. GitHub evaluates
+path filters against at most 300 files. Keep version bumps in a small diff for
+large migrations and verify that the expected run started before promotion.
 
 ### Configuration ownership
 
@@ -135,8 +140,8 @@ identity is reviewed separately from NuGet package versions.
 History comes from NuGet's version index, npm's complete version history and
 published GitHub package archives, not mutable dist tags or exact-version absence.
 For example, unpublished `1.9.0` is skipped after `1.10.0`. Prereleases participate
-in SemVer precedence; build metadata cannot make a version newer. Source changes
-without a version increase still receive PR validation.
+in SemVer precedence; build metadata cannot make a version newer. For source
+changes without a version increase, run focused tests locally or dispatch validation.
 Native versions and tooling checks are selected independently.
 Only HTTP 404 means absent. Authentication, rate-limit and service failures stop.
 

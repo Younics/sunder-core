@@ -1,7 +1,7 @@
 """Version-first scheduling and event boundaries without builds or remote writes."""
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tempfile
 import unittest
@@ -20,6 +20,16 @@ class ReleaseSelectionTests(unittest.TestCase):
 
     def candidates(self, *names):
         return [dict(row, selected=row["name"] in names) for row in self.rows]
+
+    def test_automatic_workflow_paths_cover_every_authored_version(self):
+        workflow = (selection.ROOT / ".github/workflows/sunder-sdk-release.yml").read_text()
+        paths = workflow.split("    paths: &version-files\n")[1].split("  pull_request:\n    paths: *version-files\n")[0]
+        patterns = [line.removeprefix("      - ") for line in paths.splitlines()]
+        inputs = [selection.packages.INVENTORY, "languages/csharp/dotnet/host/BundledHostVersion.props",
+                  *selection.native.PROJECTS.values()]
+        inputs.extend(row["project"] + ("/package.json" if row["kind"] == "npm" else "") for row in self.rows)
+        for path in inputs:
+            self.assertTrue(any(PurePosixPath(path).match(pattern) for pattern in patterns), path)
 
     def test_no_new_versions_select_no_tests_platforms_or_packages(self):
         required = selection.requirements(self.rows, [])
@@ -117,7 +127,7 @@ class ReleaseSelectionTests(unittest.TestCase):
             return "2.0.0" if component == "app" and not options else "1.0.0"
         with patch.object(selection.packages, "packages", return_value=self.rows), \
              patch.object(selection.native, "authored_version", side_effect=version):
-            rows, versions = selection.changes_since(BASE, current, increases_only=True)
+            rows, versions = selection.changes_since(BASE, current)
         self.assertEqual({"app": "2.0.0"}, versions)
         eligible = {row["name"] for row in rows if row["selected"]}
         self.assertEqual({current[0]["name"]}, eligible)
@@ -187,7 +197,30 @@ class ReleaseSelectionTests(unittest.TestCase):
                 self.assertEqual(owners, selection.validation_scope(rows, [path]))
                 self.assertFalse(any(row["selected"] for row in rows))
 
-    def test_unchanged_version_runtime_or_app_fixture_pr_runs_owning_checks_without_selecting_publication(self):
+    def test_pr_and_merge_queue_stop_at_selection_for_equal_or_lower_versions(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "artifacts").mkdir()
+                payload = root / "event.json"
+                payload.write_text(json.dumps(dict(pull_request=dict(base=dict(sha=BASE)), merge_group=dict(base_sha=BASE))))
+                current = [dict(row) for row in self.rows]
+                current[0]["version"] = "0.1.0"
+                def version(component, **options):
+                    return "2.0.0" if component == "app" and options.get("source") else "1.0.0"
+                with patch.dict(os.environ, dict(GITHUB_EVENT_NAME=event, GITHUB_SHA=SOURCE, GITHUB_EVENT_PATH=str(payload)), clear=True), \
+                     patch.object(selection, "ROOT", root), patch.object(selection, "VALIDATION", root / "validation.json"), \
+                     patch.object(selection.native, "SELECTION", root / "native.json"), \
+                     patch.object(selection.packages, "packages", side_effect=[current, self.rows]), \
+                     patch.object(selection.native, "authored_version", side_effect=version), \
+                     patch.object(selection.c, "command", side_effect=AssertionError("No path expansion")), \
+                     patch.object(selection.metadata, "emit") as emit:
+                    selection.select("validate", "all")
+                output = emit.call_args.args[0]
+                self.assertFalse(output["work"] or output["publish"] or output["candidate_packages"])
+                self.assertEqual([], output["platform"]["include"])
+
+    def test_versioned_pr_includes_other_affected_owners_without_selecting_publication(self):
         cases = (("app", "tests/Sunder.App.Integration.Tests/SharedBrowserProcessProbe.cs"),
                  ("app", "host/Sunder.App/MainWindow.axaml"),
                  ("dotnet", "packages/Sunder.Package.Build/Tasks/Build.cs"),
@@ -210,7 +243,8 @@ class ReleaseSelectionTests(unittest.TestCase):
                      patch.object(selection, "ROOT", root), patch.object(selection, "VALIDATION", root / "validation.json"), \
                      patch.object(selection.native, "SELECTION", root / "native.json"), \
                      patch.object(selection.packages, "packages", return_value=self.rows), \
-                     patch.object(selection.native, "authored_version", return_value="1.1.3"), \
+                     patch.object(selection.native, "authored_version", side_effect=lambda component, **options:
+                                  "1.1.2" if component == "host" and options.get("source") else "1.1.3"), \
                      patch.object(selection.c, "command", return_value=path), patch.object(selection.metadata, "emit") as emit:
                     selection.select("validate", "all")
                 output = emit.call_args.args[0]

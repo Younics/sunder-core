@@ -342,13 +342,12 @@ profile sidecars begin incomplete so cancellation cannot imply successful execut
 The single **Release** workflow at `.github/workflows/sunder-sdk-release.yml` selects
 checks before toolchain setup. Main pushes compare version increases since the
 push's `before` commit against published history. Read-only PR and merge-queue
-checks compare paths and versions against their base commit. Manual
+checks require an authored version increase against their base commit. Manual
 `mode: validate` selects a scope, defaulting to `all`. The policy's
 `releaseValidation` and `packageConsumers` entries map selected versions to existing
-owners and exact consumer scenarios, deduplicating shared coverage. Source and test
-changes select their owners even when versions stay the same. SDK changes also
-exercise candidate packages and generated templates. A push with no version
-increase stops after selection.
+owners and exact consumer scenarios, deduplicating shared coverage. On a versioned
+PR, source and test changes also select their owners; SDK changes exercise candidate
+packages and generated templates. Path filters skip unrelated PRs and main pushes.
 
 The **Verify tests** job runs with `always()` when checks were selected, downloads
 available reports and runs `summarize-core-test-results.mjs <directory> --selection
