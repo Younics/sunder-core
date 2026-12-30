@@ -434,11 +434,10 @@ internal sealed class RuntimeSessionOwner
 
         using (sessionLease)
         {
-            RuntimePackageRecoveryRequest? recoveryRequest = null;
-            var applied = CommitPackageFault(
+            return CommitPackageFault(
                 packageId,
                 exception.Message,
-                (expectedGeneration, committed) => State.HandlePackageFault(
+                (expectedGeneration, committed, out recoveryRequest) => State.HandlePackageFault(
                     packageId,
                     activationIdentity,
                     // Auth work belongs to the originating generation even if
@@ -461,16 +460,6 @@ internal sealed class RuntimeSessionOwner
                 committedGeneration => AlignRpcCatalogAfterPackageFault(
                     sessionLease.Session,
                     committedGeneration));
-            if (applied)
-            {
-                if (recoveryRequest is not null && _recoveryQueue is not null)
-                {
-                    State.TryEnqueueCurrentPackageRecovery(
-                        recoveryRequest,
-                        _recoveryQueue.Enqueue);
-                }
-            }
-            return applied;
         }
     }
 
@@ -544,57 +533,24 @@ internal sealed class RuntimeSessionOwner
             return;
         }
 
-        PackageSessionLease sessionLease;
-        try
-        {
-            sessionLease = State.AcquireLease();
-        }
-        catch (RuntimeUnavailableException)
-        {
-            return;
-        }
-
-        using (sessionLease)
-        {
-            RuntimePackageRecoveryRequest? recoveryRequest = null;
-            var applied = CommitPackageFault(
-                packageId,
-                exception.Message,
-                (expectedGeneration, committed) => State.HandleRuntimeGenerationFault(
-                    packageId,
-                    runtimeGeneration,
-                    expectedGeneration,
-                    origin,
-                    exception,
-                    "maintain Runtime generation ownership",
-                    committedGeneration =>
-                    {
-                        committed(committedGeneration);
-                        return _rpcCatalog?.DeactivatePackageWithRetirement(
-                                   packageId,
-                                   runtimeGeneration.ActivationId,
-                                   faulted: true)
-                               ?? Task.CompletedTask;
-                    },
-                    out recoveryRequest),
-                committedGeneration => AlignRpcCatalogAfterPackageFault(
-                    sessionLease.Session,
-                    committedGeneration));
-            if (applied)
-            {
-                if (recoveryRequest is not null && _recoveryQueue is not null)
-                {
-                    State.TryEnqueueCurrentPackageRecovery(
-                        recoveryRequest,
-                        _recoveryQueue.Enqueue);
-                }
-            }
-        }
+        FaultWorker(packageId, runtimeGeneration, origin, exception, "maintain Runtime generation ownership",
+            allowRecovery: true, out _);
     }
 
     internal bool FaultPackageExecution(
         string packageId,
         string message,
+        out Task cleanupCompletion)
+        => FaultWorker(packageId, null, PackageFailureOrigin.RuntimeActivation, new InvalidDataException(message),
+            "comply with exact execution-runtime lifecycle policy", allowRecovery: false, out cleanupCompletion);
+
+    private bool FaultWorker(
+        string packageId,
+        RuntimePackageGeneration? runtimeGeneration,
+        PackageFailureOrigin origin,
+        Exception exception,
+        string action,
+        bool allowRecovery,
         out Task cleanupCompletion)
     {
         cleanupCompletion = Task.CompletedTask;
@@ -610,22 +566,21 @@ internal sealed class RuntimeSessionOwner
 
         using (sessionLease)
         {
-            if (!sessionLease.Session.TryGetRuntimeGeneration(
-                    packageId,
-                    out var runtimeGeneration))
+            if (runtimeGeneration is null && !sessionLease.Session.TryGetRuntimeGeneration(packageId, out runtimeGeneration))
             {
                 return false;
             }
-            var exception = new InvalidDataException(message);
             var packageCleanup = Task.CompletedTask;
             var applied = CommitPackageFault(
                 packageId,
-                message,
-                (expectedGeneration, committed) => State.HandlePackageExecutionFault(
+                exception.Message,
+                (expectedGeneration, committed, out recoveryRequest) => State.HandleRuntimeGenerationFault(
                     packageId,
                     runtimeGeneration,
                     expectedGeneration,
+                    origin,
                     exception,
+                    action,
                     committedGeneration =>
                     {
                         committed(committedGeneration);
@@ -635,10 +590,12 @@ internal sealed class RuntimeSessionOwner
                                    faulted: true)
                                ?? Task.CompletedTask;
                     },
+                    out recoveryRequest,
                     out packageCleanup),
                 committedGeneration => AlignRpcCatalogAfterPackageFault(
                     sessionLease.Session,
-                    committedGeneration));
+                    committedGeneration),
+                allowRecovery);
             cleanupCompletion = packageCleanup;
             return applied;
         }
@@ -795,11 +752,15 @@ internal sealed class RuntimeSessionOwner
         }
     }
 
+    private delegate bool ApplyPackageFault(
+        long expectedGeneration, Action<long> committed, out RuntimePackageRecoveryRequest? recoveryRequest);
+
     private bool CommitPackageFault(
         string packageId,
         string message,
-        Func<long, Action<long>, bool> apply,
-        Action<long>? committed = null)
+        ApplyPackageFault apply,
+        Action<long> committed,
+        bool allowRecovery = true)
     {
         lock (_packageFaultGate)
         {
@@ -824,7 +785,7 @@ internal sealed class RuntimeSessionOwner
                     sources,
                     warnings,
                     errors);
-            });
+            }, out var recoveryRequest);
             if (!applied)
             {
                 return false;
@@ -833,16 +794,23 @@ internal sealed class RuntimeSessionOwner
             {
                 throw new InvalidOperationException("The applied package fault did not commit a Runtime generation.");
             }
-            committed?.Invoke(committedGeneration);
-            EnforceRequiredConsumers();
+            committed(committedGeneration);
+            // A transient loss retires the dependent Workers too. They can restart
+            // only after cleanup, with current grants and a live compatible provider.
+            var recovering = allowRecovery && recoveryRequest is not null && _recoveryQueue is not null
+                && State.TryEnqueueCurrentPackageRecovery(recoveryRequest, _recoveryQueue.Enqueue);
+            EnforceRequiredConsumers(recovering);
             return true;
         }
     }
 
-    private int _enforcingRequiredConsumers;
-    private void EnforceRequiredConsumers()
+    // Both permission refresh and fault publication hold _packageFaultGate. Only
+    // the outermost fault drives the cascade and decides whether it can recover.
+    private bool _enforcingRequiredConsumers;
+    private void EnforceRequiredConsumers(bool allowRecovery)
     {
-        if (_rpcReadiness is null || Interlocked.Exchange(ref _enforcingRequiredConsumers, 1) != 0) return;
+        if (_rpcReadiness is null || _enforcingRequiredConsumers) return;
+        _enforcingRequiredConsumers = true;
         try
         {
             while (true)
@@ -851,7 +819,9 @@ internal sealed class RuntimeSessionOwner
                 var changed = false;
                 foreach (var packageId in missing)
                 {
-                    if (FaultPackageExecution(packageId, Sunder.Registry.Contracts.RpcReadinessErrorCodes.RequiredProviderUnsatisfied, out var cleanup))
+                    if (FaultWorker(packageId, null, PackageFailureOrigin.RuntimeActivation,
+                        new InvalidDataException(Sunder.Registry.Contracts.RpcReadinessErrorCodes.RequiredProviderUnsatisfied),
+                        "resolve required RPC providers", allowRecovery, out var cleanup))
                     {
                         changed = true;
                         _ = ObserveRequiredCleanupAsync(cleanup);
@@ -860,7 +830,7 @@ internal sealed class RuntimeSessionOwner
                 if (!changed) break;
             }
         }
-        finally { Volatile.Write(ref _enforcingRequiredConsumers, 0); }
+        finally { _enforcingRequiredConsumers = false; }
     }
 
     private async Task ObserveRequiredCleanupAsync(Task cleanup)
@@ -875,8 +845,12 @@ internal sealed class RuntimeSessionOwner
         {
             return false;
         }
-        var refresh = State.RefreshRpcReadiness(_rpcReadiness);
-        EnforceRequiredConsumers();
+        PackageSessionState.RpcReadinessRefresh? refresh;
+        lock (_packageFaultGate)
+        {
+            refresh = State.RefreshRpcReadiness(_rpcReadiness);
+            EnforceRequiredConsumers(allowRecovery: false);
+        }
         if (refresh is null)
         {
             return false;

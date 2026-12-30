@@ -44,6 +44,13 @@ a sixth failure suspends recovery. Missing dependencies pause attempts. Disable,
 uninstall, update, session replacement and shutdown fence stale recovery work.
 Notifications and restart policy are Host-owned.
 
+If a Worker loses its last required RPC provider, the Host stops the affected
+Worker. When the provider is recovering, the Host also queues the consumer for
+a fresh activation. It waits for cleanup and checks the current provider,
+permissions and package dependencies again before restarting. A compatible
+alternative keeps the consumer running. Revoking a grant or stopping a runtime
+for repair does not trigger an automatic restart through this mechanism.
+
 If the Host cannot prove that the previous writer stopped, it withholds the
 workspace from the replacement. A new owner opens the same workspace and recovers
 its own interrupted transactions. The Host does not copy or rewind package data.
