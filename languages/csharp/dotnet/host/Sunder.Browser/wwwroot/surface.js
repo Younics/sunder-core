@@ -117,9 +117,11 @@ export function add(surface, name, bytes) {
     // A cross-process frame can read large immutable assets from a Blob
     // without serializing every buffer into its startup message. Keep small
     // files and module source as bytes for direct transfer and decoding.
-    const binary = bytes.byteLength >= 64 * 1024 && name.startsWith("_framework/") &&
+    const binary = bytes instanceof Uint8Array && bytes.byteLength >= 64 * 1024 && name.startsWith("_framework/") &&
         (name.endsWith(".wasm") || name.endsWith(".dat"));
-    surface.rows.push([name, binary ? new Blob([bytes]) : bytes]);
+    const file = binary ? new Blob([bytes]) : bytes;
+    surface.rows.push([name, file]);
+    return binary ? file : null;
 }
 
 export function place(surface, x, y, width, height) {

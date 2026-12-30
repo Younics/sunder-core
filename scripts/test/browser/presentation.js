@@ -17,7 +17,27 @@ async function exerciseTransfer(rows) {
     const surface = shell.create();
     try {
         shell.place(surface, 0, 0, 360, 624);
-        for (const [path, bytes] of rows) shell.add(surface, path, bytes);
+        // Discard the first surface before it posts. A verified framework
+        // Blob can still be sent on a fresh port; buffers transfer only once.
+        const discarded = shell.create();
+        const blobs = new Map();
+        try {
+            for (const [path, bytes] of rows) {
+                const file = shell.add(discarded, path, bytes);
+                const binary = bytes.length >= 65536 && /^_framework\/.*\.(wasm|dat)$/.test(path);
+                if (binary) {
+                    if (!(file instanceof Blob) || file.size !== bytes.length) throw new Error();
+                    blobs.set(path, file);
+                } else if (file !== null) throw new Error();
+            }
+        } finally {
+            await shell.close(discarded);
+        }
+        if (discarded.rows.length || !blobs.size) throw new Error();
+        for (const [path, bytes] of rows) {
+            const file = blobs.get(path) ?? bytes;
+            if (shell.add(surface, path, file) !== null || surface.rows.at(-1)[1] !== file) throw new Error();
+        }
         const small = rows.find(([name]) => name === "_framework/dotnet.js")[1];
         if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
         await Promise.all([

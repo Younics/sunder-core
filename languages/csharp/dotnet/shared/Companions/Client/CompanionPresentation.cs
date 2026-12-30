@@ -162,7 +162,11 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
 
     private void Remove((RememberedHost Host, string Digest) key)
     {
-        if (_cache.Remove(key, out var entry)) _bytes -= entry.Data.Length;
+        if (!_cache.Remove(key, out var entry)) return;
+        _bytes -= entry.Data.Length;
+#if BROWSER
+        Browser.BrowserCompanionSurface.ReleaseAsset(entry.Data);
+#endif
     }
 
     // The menu and a projection can name the same artwork. As with a disk
@@ -296,7 +300,10 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     {
         var digest = await Browser.BrowserProfiles.HashAssetAsync(bytes);
         token.ThrowIfCancellationRequested();
-        return file.Sha256 == digest;
+        if (file.Sha256 == digest) return true;
+        // A damaged complete entry may be repaired in the same array.
+        Browser.BrowserCompanionSurface.ReleaseAsset(bytes);
+        return false;
     }
 #endif
 
