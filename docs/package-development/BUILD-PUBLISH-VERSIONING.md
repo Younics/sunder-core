@@ -1,6 +1,6 @@
 # Build, Validate, Publish, And Version
 
-> **Source channel:** Applies to SDK `1.4.0`, package manifest V1, .NET 11, and Runtime protocol revision 1. Use the selected component's release tag for released build behavior.
+> **Source channel:** Applies to `Sunder.Package.Build` 1.5.0, .NET 11, and Runtime protocol revision 1. Native packages use manifest V1. [Browser presentations](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental) use V2. Use the selected component's release tag for released build behavior.
 
 Use [single-project authoring](SINGLE-PROJECT-AUTHORING.md) and
 [implementation-first RPC](IMPLEMENTATION-FIRST-RPC.md). Manifest and archive
@@ -11,7 +11,7 @@ outputs are generated; service/view declarations are the authored inputs.
 ## Authored Project Baseline
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.4.0">
+<Project Sdk="Sunder.Package.Build/1.5.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>

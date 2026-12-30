@@ -288,6 +288,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             .Select(XDocument.Load).SelectMany(document => document.Descendants("PackageReference"))
             .ToDictionary(reference => reference.Attribute("Include")!.Value, reference => reference.Attribute("Version")!.Value);
 
+    private static string PackageVersion(string packages, string id) =>
+        XDocument.Load(Path.Combine(packages, id, id + ".csproj")).Descendants("Version").Single().Value;
+
     // Pack once per test run. Each generated project still starts with a fresh
     // template hive, NuGet cache and output tree. Other lanes never start a pack.
     public sealed class TemplateFeed : IDisposable
@@ -302,24 +305,24 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
         private static async Task<(string, string, string)> PrepareAsync(string root)
         {
             var repositoryRoot = FindRepositoryRoot();
-            var project = Path.Combine(repositoryRoot, "languages/csharp/dotnet/packages/Sunder.Package.Templates");
+            var packages = Path.Combine(repositoryRoot, "languages/csharp/dotnet/packages");
+            var project = Path.Combine(packages, "Sunder.Package.Templates");
             var payload = Path.Combine(project, "templates/sunder-package/Sunder.Package.Template");
+            var templateVersion = PackageVersion(packages, "Sunder.Package.Templates");
             var buildSdkVersion = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in"))
                 .Root!.Attribute("Sdk")!.Value.Split('/')[1];
             // The SDK must supply the exact reviewed Worker in a fresh cache.
-            var version = XDocument.Load(Path.Combine(project, "../Sunder.Package.Build/Sdk/Sdk.props"))
+            var workerVersion = XDocument.Load(Path.Combine(packages, "Sunder.Package.Build/Sdk/Sdk.props"))
                 .Descendants("_SunderDefaultWorkerVersion").Single().Value;
-            Assert.Equal(XDocument.Load(Path.Combine(project, "../Sunder.Sdk.Worker/Sunder.Sdk.Worker.csproj"))
-                .Descendants("Version").Single().Value, version);
-            Assert.Equal(XDocument.Load(Path.Combine(project, "../Sunder.Package.Build/Sunder.Package.Build.csproj"))
-                .Descendants("Version").Single().Value, buildSdkVersion);
+            Assert.Equal(PackageVersion(packages, "Sunder.Sdk.Worker"), workerVersion);
+            Assert.Equal(PackageVersion(packages, "Sunder.Package.Build"), buildSdkVersion);
             AssertSuccess(await RunDotnetAsync(repositoryRoot, "pack", Path.Combine(project, "Sunder.Package.Templates.csproj"),
-                "-c", ResolveConfiguration(), "--no-restore", "-o", root, $"-p:Version={version}",
-                $"-p:PackageVersion={version}", "-p:GeneratePackageOnBuild=false"));
+                "-c", ResolveConfiguration(), "--no-restore", "-o", root, "-p:GeneratePackageOnBuild=false"));
             var localFeed = Path.Combine(root, "feed");
-            var configuration = await PackLocalSunderFeedAsync(repositoryRoot, localFeed, version, buildSdkVersion);
-            await AssertPackedInternalRpcBindingConsumerAsync(root, localFeed, Path.Combine(root, "packages"), version, buildSdkVersion);
-            return (Path.Combine(root, $"Sunder.Package.Templates.{version}.nupkg"), localFeed, configuration);
+            var configuration = await PackLocalSunderFeedAsync(repositoryRoot, localFeed, packages);
+            await AssertPackedInternalRpcBindingConsumerAsync(root, localFeed, Path.Combine(root, "packages"),
+                PackageVersion(packages, "Sunder.Sdk"), buildSdkVersion);
+            return (Path.Combine(root, $"Sunder.Package.Templates.{templateVersion}.nupkg"), localFeed, configuration);
         }
     }
 
@@ -788,21 +791,16 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.True(File.Exists(Path.Combine(directory, "bin", "Debug", "net11.0", assembly + suffix)));
     }
 
-    private static async Task<string> PackLocalSunderFeedAsync(string repositoryRoot, string localFeed, string version, string buildSdkVersion)
+    private static async Task<string> PackLocalSunderFeedAsync(string repositoryRoot, string localFeed, string packages)
     {
         Directory.CreateDirectory(localFeed);
         var configuration = "TemplateSdk-" + Guid.NewGuid().ToString("N");
-        var packageProjects = new[]
+        // Exercise the actual independent package versions, including the exact
+        // base SDK dependency shared by the Worker and optional UI packages.
+        string Archive(string id) => Path.Combine(localFeed, $"{id}.{PackageVersion(packages, id)}.nupkg");
+        foreach (var id in new[] { "Sunder.Sdk", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks", "Sunder.Sdk.Worker", "Sunder.Package.Build" })
         {
-            Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Sdk", "Sunder.Sdk.csproj"),
-            Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Avalonia.csproj"),
-            Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Sdk.Stacks", "Sunder.Sdk.Stacks.csproj"),
-            Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Sdk.Worker", "Sunder.Sdk.Worker.csproj"),
-            Path.Combine(repositoryRoot, "languages", "csharp", "dotnet", "packages", "Sunder.Package.Build", "Sunder.Package.Build.csproj"),
-        };
-        foreach (var packageProject in packageProjects)
-        {
-            var packageVersion = Path.GetFileNameWithoutExtension(packageProject) == "Sunder.Package.Build" ? buildSdkVersion : version;
+            var packageProject = Path.Combine(packages, id, id + ".csproj");
             AssertSuccess(await RunDotnetAsync(
                 repositoryRoot,
                 "pack",
@@ -813,8 +811,6 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "--disable-build-servers",
                 "-o",
                 localFeed,
-                $"-p:Version={packageVersion}",
-                $"-p:PackageVersion={packageVersion}",
                 "-p:GeneratePackageOnBuild=false"));
             // Reuse restored third-party nupkgs, never a cached/published Sunder
             // baseline. The consumer restore is then genuinely offline.
@@ -833,17 +829,18 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             }
         }
 
-        Assert.True(File.Exists(Path.Combine(localFeed, $"Sunder.Sdk.{version}.nupkg")));
+        var sdkVersion = PackageVersion(packages, "Sunder.Sdk");
+        Assert.True(File.Exists(Archive("Sunder.Sdk")));
         foreach (var packageId in new[] { "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks", "Sunder.Sdk.Worker" })
         {
-            using var archive = ZipFile.OpenRead(Path.Combine(localFeed, $"{packageId}.{version}.nupkg"));
+            using var archive = ZipFile.OpenRead(Archive(packageId));
             using var spec = archive.GetEntry(packageId + ".nuspec")!.Open();
             var dependency = Assert.Single(XDocument.Load(spec).Descendants(),
                 element => element.Name.LocalName == "dependency" && element.Attribute("id")?.Value == "Sunder.Sdk");
-            Assert.Equal($"[{version}]", dependency.Attribute("version")?.Value);
+            Assert.Equal($"[{sdkVersion}]", dependency.Attribute("version")?.Value);
         }
 
-        using var buildPackage = ZipFile.OpenRead(Path.Combine(localFeed, $"Sunder.Package.Build.{buildSdkVersion}.nupkg"));
+        using var buildPackage = ZipFile.OpenRead(Archive("Sunder.Package.Build"));
         Assert.DoesNotContain(buildPackage.Entries, entry => entry.FullName.Contains("BouncyCastle", StringComparison.Ordinal));
         return configuration;
     }

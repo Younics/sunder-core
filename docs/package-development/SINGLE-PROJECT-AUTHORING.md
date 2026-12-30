@@ -326,6 +326,7 @@ are qualified when a supported package actually uses them.
 
 ### Browser presentations (experimental)
 
+Use `Sunder.Package.Build` 1.5.0 or later with a compatible Host and Registry.
 For a package with generated Avalonia views, add this property to the authored
 project and install the `wasm-tools` workload for the selected .NET 11 SDK:
 

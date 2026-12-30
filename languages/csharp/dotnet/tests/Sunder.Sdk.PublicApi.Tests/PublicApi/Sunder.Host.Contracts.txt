@@ -4,7 +4,9 @@ type public static class Sunder.Host.Contracts.HostCompanionActions
   field public const System.String Approve = "approve"
   field public const System.String Cancel = "cancel"
   field public const System.String Close = "close"
+  field public const System.String EnableDirect = "enable-direct"
   field public const System.String Invite = "invite"
+  field public const System.String LaunchBrowser = "launch-browser"
   field public const System.String LinkHub = "link-hub"
   field public const System.String Open = "open"
   field public const System.String PrepareRecovery = "prepare-recovery"
@@ -41,6 +43,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionCommand : System.IEq
   property System.Guid? DeviceId { public get; public init; }
   property System.Guid? RecoveryChallengeId { public get; public init; }
   property System.String Action { public get; public init; }
+  property System.String? Direct { public get; public init; }
   property System.String? WorkerSettings { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionCommand <Clone>$()
   method public System.Void Deconstruct(out System.Guid HostId, out System.Guid ExpectedOwnerRevision, out System.String Action, out Sunder.Host.Contracts.HostCompanionClaim? Approval, out System.Guid? DeviceId, out System.Guid? RecoveryChallengeId, out System.Boolean ManagePackages)
@@ -111,6 +114,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionReply : System.IEqua
   method public .ctor(Sunder.Host.Contracts.HostCompanionStatus Status, System.String? InvitationLink, Sunder.Host.Contracts.HostCompanionRecovery? Recovery = null)
   property Sunder.Host.Contracts.HostCompanionRecovery? Recovery { public get; public init; }
   property Sunder.Host.Contracts.HostCompanionStatus Status { public get; public init; }
+  property System.String? BrowserLink { public get; public init; }
   property System.String? InvitationLink { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionReply <Clone>$()
   method public System.Void Deconstruct(out Sunder.Host.Contracts.HostCompanionStatus Status, out System.String? InvitationLink, out Sunder.Host.Contracts.HostCompanionRecovery? Recovery)
@@ -130,6 +134,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionStatus : System.IEqu
   property System.Guid OwnerRevision { public get; public init; }
   property System.Guid SupervisorInstanceId { public get; public init; }
   property System.DateTimeOffset? InvitationExpiresAt { public get; public init; }
+  property System.String? Direct { public get; public init; }
   property System.String? HubAccount { public get; public init; }
   property System.String? HubName { public get; public init; }
   property System.String? RelayOrigin { public get; public init; }
@@ -250,6 +255,8 @@ type public static class Sunder.Host.Contracts.HostProtocol
   field public const System.Int32 MinimumSupportedRevision = 1
 type public static class Sunder.Host.Contracts.HostProtocolFeatures
   field public const System.String AppManagedQuitV1 = "app-managed-quit.v1"
+  field public const System.String BrowserWorkspaceV1 = "browser-workspace.v1"
+  field public const System.String CompanionDirectV1 = "companion-direct.v1"
   field public const System.String CompanionLoopbackV1 = "companion-loopback.v1"
   field public const System.String CompanionManagementV1 = "companion-management.v1"
   field public const System.String CompanionStacksV1 = "companion-stacks.v1"
