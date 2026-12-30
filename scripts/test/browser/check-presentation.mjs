@@ -20,7 +20,9 @@ const workerAsset = "Worker resource " + randomUUID();
 function pack(...args) {
     execFileSync("dotnet", ["msbuild", "Example.csproj", "-t:PackSunderPackage", "-p:Configuration=Release",
         `-p:SunderTaskRoot=${tasks}`, `-p:SunderPackageBuildTaskShadowStamp=${stamp}`, "-nologo", "-warnaserror", ...args],
-        { cwd: root, stdio: "inherit", timeout: 900000 });
+        // Reusable MSBuild nodes can keep the temporary task assemblies
+        // locked on Windows, including in child builds of generated roles.
+        { cwd: root, stdio: "inherit", timeout: 900000, env: { ...process.env, MSBUILDDISABLENODEREUSE: "1" } });
 }
 
 try {

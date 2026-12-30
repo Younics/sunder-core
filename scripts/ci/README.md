@@ -86,9 +86,9 @@ artifacts and `rehearsal.json`; publication uses the hosted selected-release flo
 - **Release** at `sunder-sdk-release.yml` is the single entry point, preserving
   publisher identity. Main pushes and manual release runs select independent SDK,
   App, Host and CLI versions before installing toolchains.
-- PR/merge-queue validation compares source paths and authored versions with the
-  base commit. Read-only jobs test affected components even without a version
-  change. Manual `mode: validate` accepts a scope, defaulting to `all`.
+- PR/merge-queue validation requires a version increase against the base commit.
+  Read-only jobs then test the selected components and affected source paths.
+  Manual `mode: validate` accepts a scope, defaulting to `all`, at any version.
 - Main pushes only consider versions increased since the push's `before` commit.
   Without an increase they stop after selection. Manual release runs can resume
   drafts and select unpublished versions from earlier pushes.

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -84,20 +85,56 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
     // A single presentation can require thousands of small reads. Reuse the
     // validated parse only for exactly identical catalog content. Do not infer
     // currency from timestamps, size, session generation or an earlier lease.
-    private sealed record PresentationCatalog(string Json, IReadOnlyList<InstalledPackageRecord> Records);
+    private sealed record PresentationCatalog(ReadOnlyMemory<byte> Bytes, IReadOnlyList<InstalledPackageRecord> Records);
     private PresentationCatalog? _presentation;
 
     internal async Task<InstalledPackageRecord?> ReadForPresentationAsync(string packageId, CancellationToken token)
     {
         if (!File.Exists(paths.StateFilePath)) return null;
-        var json = await File.ReadAllTextAsync(paths.StateFilePath, token);
-        var parsed = Volatile.Read(ref _presentation);
-        if (parsed?.Json != json)
-        {
-            parsed = new(json, ParseCatalog(json));
-            Volatile.Write(ref _presentation, parsed);
-        }
+        var parsed = await ReadPresentationCatalogAsync(token);
         return parsed.Records.FirstOrDefault(p => p.PackageId == packageId);
+    }
+
+    private async ValueTask<PresentationCatalog> ReadPresentationCatalogAsync(CancellationToken token)
+    {
+        using var contents = new MemoryStream();
+        await using (var file = new FileStream(paths.StateFilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                         bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            var parsed = Volatile.Read(ref _presentation);
+            if (parsed is not null && await MatchesAsync(file, parsed.Bytes, token)) return parsed;
+
+            // Read the same open file on a miss and release it before parsing
+            // so that a catalog replacement need not wait for validation.
+            file.Position = 0;
+            await file.CopyToAsync(contents, token);
+        }
+
+        // Preserve the normal reader's BOM handling and share only validated records.
+        contents.Position = 0;
+        using var reader = new StreamReader(contents);
+        var records = ParseCatalog(await reader.ReadToEndAsync(token));
+        var current = new PresentationCatalog(contents.GetBuffer().AsMemory(0, (int)contents.Length), records);
+        Volatile.Write(ref _presentation, current);
+        return current;
+    }
+
+    // Compare through EOF without allocating another catalog-sized string for
+    // every service call or file range. Each concurrent reader owns its buffer.
+    private static async ValueTask<bool> MatchesAsync(FileStream file, ReadOnlyMemory<byte> remaining, CancellationToken token)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Min(128 * 1024, remaining.Length));
+        try
+        {
+            while (true)
+            {
+                var count = await file.ReadAsync(buffer.AsMemory(), token);
+                if (count == 0) return remaining.IsEmpty;
+                if (count > remaining.Length || !remaining.Span[..count].SequenceEqual(buffer.AsSpan(0, count))) return false;
+                remaining = remaining[count..];
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
     internal async Task WriteAsync(

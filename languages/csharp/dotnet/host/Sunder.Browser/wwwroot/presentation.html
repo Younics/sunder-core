@@ -191,8 +191,18 @@
                       key = "_framework/" + culture + "/" + file;
                   }
                   if (name.endsWith(".js")) return moduleUrl(key);
+                  // Response copies a typed array at construction. Stream the
+                  // frame's own verified bytes in one chunk instead. Keep the
+                  // file available for repeat requests until create() returns.
+                  const bytes = resource(key);
+                  const body = new ReadableStream({
+                      start(controller) {
+                          controller.enqueue(bytes);
+                          controller.close();
+                      }
+                  });
                   loaded.add(key);
-                  return Promise.resolve(new Response(resource(key), {headers:{
+                  return Promise.resolve(new Response(body, {headers:{
                       "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
                   }}));
               }).create();
@@ -201,7 +211,14 @@
           // available without retaining a second full payload per live view.
           for (const key of loaded) files.delete(key);
           loaded.clear();
-          const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
+          // .NET selects its ICU data at startup. The other language shards
+          // were never requested, so they aren't in loaded. Release just this
+          // frame's copies; another view can start with a different locale.
+          const config = runtime.getConfig();
+          if (Array.isArray(config.resources?.icu)) {
+              for (const asset of config.resources.icu) files.delete("_framework/" + asset.name);
+          }
+          const exports = await runtime.getAssemblyExports(config.mainAssemblyName);
           close = exports.Sunder.Presentation.PresentationApp.Close;
           changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
           present = exports.Sunder.Presentation.PresentationApp.Present;
