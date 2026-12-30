@@ -16,6 +16,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Reads;
         internal int Saves;
         internal bool Offline;
+        internal Task Commit = Task.CompletedTask;
 
         public Task<byte[]?> ReadAsync(RememberedHost host, string digest, int size, CancellationToken token)
         {
@@ -24,12 +25,12 @@ public sealed partial class RemoteHostsViewModelTests
             return Task.FromResult(Files.GetValueOrDefault((host, digest))?.ToArray());
         }
 
-        public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
+        public async Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
         {
             ++Saves;
             if (Offline) throw new IOException();
+            await Commit;
             Files[(host, digest)] = data.ToArray();
-            return Task.CompletedTask;
         }
     }
 
@@ -153,6 +154,48 @@ public sealed partial class RemoteHostsViewModelTests
         assets.Offline = true;
         await Open(host, "one", 'a');
         Assert.Equal(3, calls.Count);
+    }
+
+    [Fact]
+    public async Task ASlowAssetCommitAllowsOneMoreWindowAndDrainsBeforeCancellationReleasesTheCache()
+    {
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var assets = new Assets { Commit = commit.Task };
+        var cache = new CompanionPresentation(assets);
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var files = new[] { "a.js", "b.js", "index.html" }.Select((name, i) =>
+            new RuntimeBrowserFile(name, 1, Convert.ToHexStringLower(SHA256.HashData([(byte)i])))).ToArray();
+        var reads = new List<string>();
+        var session = new Session(new Directory().First)
+        {
+            Metadata = request => new(request.Key, new('b', 64), 0, 1, files.Length, [Home], files),
+            Range = request =>
+            {
+                var index = Array.FindIndex(files, file => file.Sha256 == request.FileSha256);
+                reads.Add(files[index].Name);
+                return new(request, 1, new byte[] { (byte)index });
+            },
+        };
+        var inventory = await cache.DiscoverAsync(session, key, default);
+        using var stop = new CancellationTokenSource();
+        var transfer = cache.DownloadAsync(session, inventory, _ => { }, stop.Token);
+        Task<IReadOnlyDictionary<string, byte[]>> retry;
+        try
+        {
+            Assert.Equal(["a.js", "b.js"], reads);
+            Assert.Equal(1, assets.Saves);
+            stop.Cancel();
+            retry = cache.DownloadAsync(session, inventory, _ => { }, default);
+            Assert.False(transfer.IsCompleted);
+            Assert.False(retry.IsCompleted);
+            Assert.Equal(1, assets.Saves);
+        }
+        finally { commit.SetResult(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfer);
+        Assert.Equal(3, (await retry.WaitAsync(TimeSpan.FromSeconds(5))).Count);
+        Assert.Equal(["a.js", "b.js", "index.html"], reads);
+        Assert.Equal(3, assets.Saves);
+        Assert.Equal(3, assets.Files.Count);
     }
 
     [Fact]
