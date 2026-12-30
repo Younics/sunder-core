@@ -20,7 +20,7 @@ One library generates isolated Worker/App outputs, composition and one developme
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.4.0">
+<Project Sdk="Sunder.Package.Build/1.5.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
@@ -30,7 +30,8 @@ Use the versioned MSBuild SDK entry point in the canonical project:
 The SDK includes `Microsoft.NET.Sdk`; no additional Build `PackageReference` is needed.
 It is available on the first restore, unlike ordinary NuGet `buildTransitive` imports.
 It enables `SunderPackageProject`, selects all six RIDs for restore, and supplies
-an exact `Sunder.Sdk.Worker` reference. The default for Build 1.4.0 is Worker 1.4.0.
+an exact `Sunder.Sdk.Worker` reference. Build 1.5.0 defaults to Worker 1.5.0.
+The base SDK, Avalonia and Stacks packages remain at 1.4.0.
 The SDK also enables lock files and copies implementation assemblies for role planning.
 Commit `packages.lock.json` and review it on upgrades. An existing Worker
 `PackageReference` takes precedence. With central package management, a
@@ -261,7 +262,7 @@ test targets with the same SDK version as the package:
   <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="worker" Aliases="Worker" />
   <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="app" Aliases="App" />
 </ItemGroup>
-<Import Project="TestReferences.targets" Sdk="Sunder.Package.Build" Version="1.4.0" />
+<Import Project="TestReferences.targets" Sdk="Sunder.Package.Build" Version="1.5.0" />
 ```
 
 Use `extern alias Worker;` / `extern alias App;` when testing both role-local type
