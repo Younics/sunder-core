@@ -122,7 +122,10 @@ public sealed partial class DevPackageOwnerLeaseTests
             var latestSession = fixture.Host.ActiveSession;
             var originalClient = new RuntimeRpcClient(fixture.Host.RpcBroker, new(packageId, birth.ActivationId));
             await using var recoveryEvents = events.Subscribe(events.GetSnapshot().SequenceId);
-            WorkerReleaseMetrics.GetProcess(original.Worker).Kill(entireProcessTree: true);
+            // This fixture launches no children. On Windows a tree kill can
+            // still be enumerating descendants when recovery disposes the
+            // original process. Fault just this Worker through its live handle.
+            WorkerReleaseMetrics.GetProcess(original.Worker).Kill();
             using var recoveryDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var request = await recoveryQueue.Reader.ReadAsync(recoveryDeadline.Token);
             Assert.Same(latestSession, request.Session);
