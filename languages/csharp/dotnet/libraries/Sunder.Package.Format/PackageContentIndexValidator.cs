@@ -147,9 +147,15 @@ internal static class PackageContentIndexValidator
     }
 
     // Apply the same transfer limits to the complete package and a standalone
-    // projection. Measure the extracted files independently of the supplied index.
+    // projection. Measure the files independently of the supplied index.
     internal static bool ValidateBrowserPayload(
         IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> files,
+        ICollection<string> errors)
+        => ValidateBrowserPayload(files, static path => new FileInfo(path).Length, errors);
+
+    internal static bool ValidateBrowserPayload<T>(
+        IEnumerable<(ArchiveRelativePath Path, T File)> files,
+        Func<T, long> lengthOf,
         ICollection<string> errors)
     {
         const string root = SunderPackageFormat.AppPayloadRoot + SunderPackageFormat.BrowserRid + "/";
@@ -166,7 +172,7 @@ internal static class PackageContentIndexValidator
                 errors.Add($"Browser payload path '{logical}' is not a canonical asset path.");
                 return false;
             }
-            var length = new FileInfo(file.FullPath).Length;
+            var length = lengthOf(file.File);
             if (++count > SunderPackageFormat.MaxBrowserFiles || length > SunderPackageFormat.MaxBrowserFileBytes
                 || length > remaining)
             {

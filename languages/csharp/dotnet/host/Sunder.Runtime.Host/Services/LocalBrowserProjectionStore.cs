@@ -39,7 +39,11 @@ internal static class LocalBrowserProjectionStore
         var staged = Path.Combine(archive.BrowserStagingDirectory, StagedFile);
         PackageStorePathGuard.EnsureSafe(staged, paths.StagingRootPath);
         var verified = Path.Combine(archive.BrowserStagingDirectory, "verified.zip");
-        await BrowserPresentationSource.CopyVerifiedAsync(staged, verified, hash!, durable: true, CancellationToken.None);
+        await using (var output = BrowserPresentationSource.CreateCopy(verified))
+        {
+            await BrowserPresentationSource.CopyVerifiedAsync(staged, output, hash!, CancellationToken.None);
+            output.Flush(flushToDisk: true);
+        }
 
         var root = paths.LocalBrowserProjectionRootPath;
         var destination = Path.Combine(root, hash + ".zip");
@@ -52,8 +56,8 @@ internal static class LocalBrowserProjectionStore
         DurableJsonDocument.SyncDirectory(archive.BrowserStagingDirectory);
     }
 
-    internal static async Task<SunderPackageProjectionArchiveValidationResult> ExtractAsync(
-        RuntimePackagePaths paths, InstalledPackageRecord package, string destination, CancellationToken token)
+    internal static async Task<SunderBrowserProjection> ReadAsync(
+        RuntimePackagePaths paths, InstalledPackageRecord package, string copy, CancellationToken token)
     {
         var hash = package.LocalBrowserArchiveSha256;
         if (!PackageSensitiveCapabilityPolicy.IsSha256(hash))
@@ -61,8 +65,8 @@ internal static class LocalBrowserProjectionStore
         var file = Path.Combine(paths.LocalBrowserProjectionRootPath, hash + ".zip");
         PackageStorePathGuard.EnsureSafe(file, paths.RootPath);
         RuntimeOwnedFileSystem.ValidateMutableRegularFile(paths.RootPath, file);
-        var result = await BrowserPresentationSource.InspectAsync(file, hash!, destination, token);
-        if (!result.Success || result.Descriptor!.SourceArchiveSha256 != package.Provenance.SourceIdentity)
+        var result = await BrowserPresentationSource.InspectAsync(file, hash!, copy, token);
+        if (result.Descriptor.SourceArchiveSha256 != package.Provenance.SourceIdentity)
             throw new InvalidDataException("The Browser projection does not match the installed local archive.");
         return result;
     }

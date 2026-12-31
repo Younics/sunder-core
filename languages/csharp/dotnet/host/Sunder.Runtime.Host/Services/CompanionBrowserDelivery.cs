@@ -16,7 +16,7 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
 
     private sealed record Inventory(RuntimeBrowserPresentationKey Key, InstalledPackageRecord Installed, string Identity,
         RuntimeBrowserView[] Views, RuntimeBrowserFile[] Files);
-    private sealed record Payload(Inventory Index, Dictionary<string, byte[]> Bytes);
+    private sealed record Payload(Inventory Index, Dictionary<string, ReadOnlyMemory<byte>> Bytes);
 
     internal async Task RequireViewAsync(RuntimeBrowserPageRequest request, string viewId, CancellationToken token)
     {
@@ -52,10 +52,10 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
             // Avoid a second allocation or a larger reply for incompressible data.
             var count = Math.Min(remaining, RuntimeBrowserChunk.CompressedBlockBytes);
             var encoded = new byte[Math.Min(count - 1, RuntimeBrowserChunk.MaxBytes)];
-            if (ZLibEncoder.TryCompress(file.AsSpan(request.Offset, count), encoded, out var length, quality: 3))
+            if (ZLibEncoder.TryCompress(file.Span.Slice(request.Offset, count), encoded, out var length, quality: 3))
                 return new(request, file.Length, encoded.AsMemory(0, length)) { Zlib = true };
         }
-        return new(request, file.Length, file.AsMemory(request.Offset, Math.Min(remaining, RuntimeBrowserChunk.MaxBytes)));
+        return new(request, file.Length, file.Slice(request.Offset, Math.Min(remaining, RuntimeBrowserChunk.MaxBytes)));
     }
 
     private async Task<Inventory> InspectAsync(RuntimeBrowserPresentationKey key, string? projection, CancellationToken token)
@@ -122,21 +122,21 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
             {
                 if (_recent.Count == 2) _recent.RemoveAt(0);
             }
-            using var presentation = await source.OpenAsync(installed, token);
-            if (projection is not null && presentation.Identity != projection) throw Stale();
+            var presentation = await source.OpenAsync(installed, token);
+            var identity = presentation.Descriptor.ProjectionSha256!;
+            if (projection is not null && identity != projection) throw Stale();
             var views = presentation.Target.Views!.Select(v => new RuntimeBrowserView(v!.ViewId!,
                     CompanionPackageRules.ValidLabel(v.DisplayName) ? v.DisplayName! : "", v.DefaultPlacement!, v.ShowInHotbar == true))
                 .OrderBy(v => v.ViewId, StringComparer.Ordinal).ToArray();
             var files = presentation.Files.OrderBy(f => f.Name, StringComparer.Ordinal)
-                .Select(f => new RuntimeBrowserFile(f.Name, checked((int)f.Size), f.Sha256)).ToArray();
-            var bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-            foreach (var file in files)
-                if (!bytes.ContainsKey(file.Sha256)) bytes.Add(file.Sha256, await presentation.ReadAsync(file.Name, token));
+                .Select(f => new RuntimeBrowserFile(f.Name, f.Bytes.Length, f.Sha256)).ToArray();
+            var bytes = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
+            foreach (var file in presentation.Files) bytes.TryAdd(file.Sha256, file.Bytes);
 
             var current = await access.RequireAsync(key, token);
             if (!PackageStorePolicy.CatalogBindingsEqual([installed], [current])
                 || installed.Policy?.RegistryOrigin != current.Policy?.RegistryOrigin) throw Stale();
-            var result = new Payload(new(key, installed, presentation.Identity, views, files), bytes);
+            var result = new Payload(new(key, installed, identity, views, files), bytes);
             lock (_recent)
             {
                 _inventories.RemoveAll(item => item.Key == key);

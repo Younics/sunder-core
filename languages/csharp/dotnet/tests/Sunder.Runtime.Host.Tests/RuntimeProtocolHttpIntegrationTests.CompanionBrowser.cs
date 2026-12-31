@@ -475,6 +475,12 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 client.ReadBrowserPageAsync(request with { Page = 1 }))).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(range with { Offset = bytes.Length }))).StatusCode);
+            // Only indexed payload digests are exposed. A client cannot request
+            // the manifest, a path or a digest missing from this presentation.
+            foreach (var unknown in new[] { SunderPackageFormat.ManifestPath, "../index.html",
+                         PackageSensitiveCapabilityPolicy.GetManifestSha256(record), new string('0', 64) })
+                Assert.Equal(HttpStatusCode.BadRequest, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                    client.ReadBrowserChunkAsync(range with { FileSha256 = unknown }))).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
                 client.ReadBrowserChunkAsync(range with { ProjectionIdentity = new string('0', 64) }))).StatusCode);
             await CheckOpeningRetirementAsync(services, policy.Clock, service);
