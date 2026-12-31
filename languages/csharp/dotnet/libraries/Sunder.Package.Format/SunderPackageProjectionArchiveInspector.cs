@@ -6,7 +6,7 @@ using Sunder.Sdk.Packaging;
 
 namespace Sunder.Package.Format;
 
-public static class SunderPackageProjectionArchiveInspector
+public static partial class SunderPackageProjectionArchiveInspector
 {
     private const int CopyBufferSize = 81920;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -97,15 +97,7 @@ public static class SunderPackageProjectionArchiveInspector
             metadataFiles[SunderPackageProjectionFormat.ContentIndexPath] = await ReadMetadataAsync(
                 stagingPath, ContentIndexPath, maxMetadataJsonBytes, cancellationToken);
 
-            descriptor = StrictJsonSerializer.Deserialize(
-                metadataFiles[SunderPackageProjectionFormat.DescriptorPath].Json,
-                JsonContext.SunderPackageProjectionDescriptor);
-            manifest = StrictJsonSerializer.Deserialize(
-                metadataFiles[SunderPackageProjectionFormat.ManifestPath].Json,
-                JsonContext.SunderPackageManifest);
-            contentIndex = StrictJsonSerializer.Deserialize(
-                metadataFiles[SunderPackageProjectionFormat.ContentIndexPath].Json,
-                JsonContext.SunderPackageContentIndex);
+            (descriptor, manifest, contentIndex) = ParseMetadata(metadataFiles);
         }
         catch (OperationCanceledException)
         {
@@ -121,16 +113,7 @@ public static class SunderPackageProjectionArchiveInspector
             return new SunderPackageProjectionArchiveValidationResult(null, null, null, warnings, errors);
         }
 
-        var key = ValidateDescriptor(descriptor, errors);
-        ValidateManifest(manifest, descriptor, key, stagingPath, errors);
-        ValidateManifestHash(
-            descriptor,
-            metadataFiles[SunderPackageProjectionFormat.ManifestPath].Bytes,
-            errors);
-        ValidateProjectionIdentity(
-            descriptor,
-            metadataFiles[SunderPackageProjectionFormat.ContentIndexPath].Bytes,
-            errors);
+        var key = ValidateMetadata(metadataFiles, descriptor, manifest, stagingPath, errors);
         var payloadPaths = await ValidateContentAsync(
             contentIndex,
             key,
@@ -153,6 +136,28 @@ public static class SunderPackageProjectionArchiveInspector
                     payloadPaths)
                 : null,
         };
+    }
+
+    private static (SunderPackageProjectionDescriptor?, SunderPackageManifest?, SunderPackageContentIndex?) ParseMetadata(
+        Dictionary<string, MetadataFile> files)
+        => (StrictJsonSerializer.Deserialize(files[SunderPackageProjectionFormat.DescriptorPath].Json, JsonContext.SunderPackageProjectionDescriptor),
+            StrictJsonSerializer.Deserialize(files[SunderPackageProjectionFormat.ManifestPath].Json, JsonContext.SunderPackageManifest),
+            StrictJsonSerializer.Deserialize(files[SunderPackageProjectionFormat.ContentIndexPath].Json, JsonContext.SunderPackageContentIndex));
+
+    private static SunderPackageProjectionKey? ValidateMetadata(
+        Dictionary<string, MetadataFile> files,
+        SunderPackageProjectionDescriptor? descriptor,
+        SunderPackageManifest? manifest,
+        string? stagingPath,
+        List<string> errors)
+    {
+        var key = ValidateDescriptor(descriptor, errors);
+        if (stagingPath is null && key != SunderPackageProjectionKey.App(SunderPackageFormat.BrowserRid))
+            throw new InvalidDataException("Expected an App Browser projection.");
+        ValidateManifest(manifest, descriptor, key, stagingPath, errors);
+        ValidateManifestHash(descriptor, files[SunderPackageProjectionFormat.ManifestPath].Bytes, errors);
+        ValidateProjectionIdentity(descriptor, files[SunderPackageProjectionFormat.ContentIndexPath].Bytes, errors);
+        return key;
     }
 
     private static SunderPackageProjectionKey? ValidateDescriptor(
@@ -202,7 +207,7 @@ public static class SunderPackageProjectionArchiveInspector
         SunderPackageManifest? manifest,
         SunderPackageProjectionDescriptor? descriptor,
         SunderPackageProjectionKey? key,
-        string stagingPath,
+        string? stagingPath,
         ICollection<string> errors)
     {
         if (manifest is null)
@@ -282,7 +287,7 @@ public static class SunderPackageProjectionArchiveInspector
         var hasSharedPayload = key is { } projectionKey
                                && projectionKey.Kind == SunderPackageProjectionFormat.SharedKind;
         var physicalFiles = hasSharedPayload
-            ? SunderArchive.EnumerateFiles(stagingPath).ToDictionary(
+            ? SunderArchive.EnumerateFiles(stagingPath!).ToDictionary(
                 static file => file.Path.ToString(),
                 static file => file.FullPath,
                 StringComparer.Ordinal)
@@ -435,12 +440,25 @@ public static class SunderPackageProjectionArchiveInspector
             return [];
         }
 
-        var actualByPath = actualFiles.ToDictionary(
-            static file => file.Path.ToString(),
-            static file => file.FullPath,
-            StringComparer.Ordinal);
         var actualContentIsBounded = ValidateActualBounds(actualFiles, errors)
             && (key?.Rid != SunderPackageFormat.BrowserRid || PackageContentIndexValidator.ValidateBrowserPayload(actualFiles, errors));
+        var files = actualFiles.ToDictionary(static file => file.Path, static file => new ProjectionFile(file.FullPath, null));
+        return await ValidatePayloadAsync(contentIndex, key, manifest, files, actualDirectories,
+            actualContentIsBounded, errors, cancellationToken);
+    }
+
+    private readonly record struct ProjectionFile(string? FullPath, byte[]? Bytes);
+
+    private static async Task<IReadOnlyList<ArchiveRelativePath>> ValidatePayloadAsync(
+        SunderPackageContentIndex? contentIndex,
+        SunderPackageProjectionKey? key,
+        SunderPackageManifest? manifest,
+        Dictionary<ArchiveRelativePath, ProjectionFile> files,
+        IReadOnlyList<ArchiveRelativePath> actualDirectories,
+        bool actualContentIsBounded,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
         var indexedPaths = new HashSet<string>(StringComparer.Ordinal);
         if (contentIndex is null)
         {
@@ -535,16 +553,16 @@ public static class SunderPackageProjectionArchiveInspector
                     errors.Add($"Projection content index path '{pathText}' must declare a lowercase SHA-256 hash.");
                 }
 
-                actualByPath.TryGetValue(pathText, out var filePath);
+                files.TryGetValue(path, out var file);
                 if (browserFiles is not null)
                 {
-                    browserFiles.Add(new(entry, pathText, filePath, errors.Count));
+                    browserFiles.Add(new(entry, pathText, file, errors.Count));
                     continue;
                 }
                 await ValidateIndexedFileAsync(
                     entry,
                     pathText,
-                    filePath,
+                    file,
                     actualContentIsBounded,
                     errors,
                     cancellationToken);
@@ -554,22 +572,22 @@ public static class SunderPackageProjectionArchiveInspector
         }
 
         var payloadPaths = new List<ArchiveRelativePath>();
-        foreach (var actualFile in actualFiles)
+        foreach (var path in files.Keys)
         {
-            var pathText = actualFile.Path.ToString();
+            var pathText = path.ToString();
             PackageContentIndexValidator.ValidateModelProjectionPath(pathText, errors);
             if (MetadataPaths.Contains(pathText))
             {
                 continue;
             }
             if (key is not { } validKey
-                || !SunderPackageProjectionFormat.TryMapPayloadPath(validKey, actualFile.Path, out _, out _))
+                || !SunderPackageProjectionFormat.TryMapPayloadPath(validKey, path, out _, out _))
             {
                 errors.Add($"Projection archive contains file outside its declared payload layers: '{pathText}'.");
                 continue;
             }
 
-            payloadPaths.Add(actualFile.Path);
+            payloadPaths.Add(path);
             if (!indexedPaths.Contains(pathText))
             {
                 errors.Add($"Projection archive contains unindexed payload file '{pathText}'.");
@@ -645,7 +663,7 @@ public static class SunderPackageProjectionArchiveInspector
     }
 
     private readonly record struct BrowserFile(
-        SunderPackageContentIndexEntry Entry, string Path, string? FilePath, int ErrorIndex)
+        SunderPackageContentIndexEntry Entry, string Path, ProjectionFile File, int ErrorIndex)
     {
         public List<string> Errors { get; } = [];
     }
@@ -660,7 +678,7 @@ public static class SunderPackageProjectionArchiveInspector
         var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken };
         await Parallel.ForEachAsync(files, options, static async (file, token) =>
         {
-            await ValidateIndexedFileAsync(file.Entry, file.Path, file.FilePath, true, file.Errors, token);
+            await ValidateIndexedFileAsync(file.Entry, file.Path, file.File, true, file.Errors, token);
         });
 
         // Insert after the corresponding index checks. Work backwards so later
@@ -675,19 +693,18 @@ public static class SunderPackageProjectionArchiveInspector
     private static async Task ValidateIndexedFileAsync(
         SunderPackageContentIndexEntry entry,
         string path,
-        string? filePath,
+        ProjectionFile file,
         bool actualContentIsBounded,
         ICollection<string> errors,
         CancellationToken cancellationToken)
     {
-        if (filePath is null)
+        if (file.FullPath is null && file.Bytes is null)
         {
             errors.Add($"Projection content index references missing payload file '{path}'.");
             return;
         }
 
-        var info = new FileInfo(filePath);
-        if (info.Length != entry.Size)
+        if ((file.Bytes?.LongLength ?? new FileInfo(file.FullPath!).Length) != entry.Size)
         {
             errors.Add($"Projection payload file '{path}' size mismatch.");
         }
@@ -698,9 +715,16 @@ public static class SunderPackageProjectionArchiveInspector
             return;
         }
 
-        await using var stream = File.OpenRead(filePath);
-        var actualHash = Convert.ToHexString(
-            await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+        string actualHash;
+        if (file.Bytes is { } bytes)
+        {
+            actualHash = Hash(bytes);
+        }
+        else
+        {
+            await using var stream = File.OpenRead(file.FullPath!);
+            actualHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken));
+        }
         if (!string.Equals(actualHash, entry.Sha256, StringComparison.Ordinal))
         {
             errors.Add($"Projection payload file '{path}' SHA-256 mismatch.");

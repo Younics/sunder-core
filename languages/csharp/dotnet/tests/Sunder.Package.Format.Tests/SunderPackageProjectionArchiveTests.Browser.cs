@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json.Nodes;
 using Sunder.Package.Format;
 using Sunder.Sdk.Rpc;
@@ -7,6 +8,12 @@ namespace Sunder.Package.Format.Tests;
 
 public sealed partial class SunderPackageProjectionArchiveTests
 {
+    private static async Task<SunderBrowserProjection> ReadBrowserAsync(string path, CancellationToken token = default)
+    {
+        await using var input = File.OpenRead(path);
+        return await SunderPackageProjectionArchiveInspector.ReadBrowserAsync(input, token);
+    }
+
     private static Task<PackageFixture> CreateBrowserPackageAsync(int extraAssets = 0)
     {
         var targets = new List<SunderPackageTargetManifest>();
@@ -126,6 +133,10 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 $"Projection content index path '{prefix}09.dat' must declare a lowercase SHA-256 hash.",
                 $"Projection payload file '{prefix}16.dat' SHA-256 mismatch.",
             ], result.Errors);
+            var damaged = Path.Combine(fixture.Root, "damaged.zip");
+            await SunderArchive.WriteDeterministicAsync(staging, damaged);
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(damaged));
+            Assert.Equal(string.Join(" | ", result.Errors), error.Message);
         }
         finally { Directory.Delete(fixture.Root, recursive: true); }
     }
@@ -152,10 +163,20 @@ public sealed partial class SunderPackageProjectionArchiveTests
             AssertSuccess(inspected);
             Assert.Equal(fixture.SourceArchiveSha256, inspected.Descriptor!.SourceArchiveSha256);
             Assert.Equal(plan.Files.Select(file => file.PhysicalPath), inspected.ExtractedProjection!.PayloadPaths);
+            var loaded = await ReadBrowserAsync(path);
+            Assert.Equal(inspected.Descriptor, loaded.Descriptor);
+            Assert.Equal(plan.Files.Select(file => file.LogicalPath.ToString()), loaded.Files.Select(file => file.Name));
+            foreach (var (asset, file) in loaded.Files.Zip(plan.Files))
+            {
+                var original = File.ReadAllBytes(ToFilePath(fixture.ExtractedPath, file.PhysicalPath.ToString()));
+                Assert.Equal(original, asset.Bytes.ToArray());
+                Assert.Equal(Hash(original), asset.Sha256);
+            }
             var injected = await MutateProjectionAsync(fixture.Root, path, "extra",
                 root => WriteFile(root, "payload/app/shared/native.dll", [2]));
             var bad = await InspectAsync(fixture.Root, injected, "injected");
             Assert.Contains(bad.Errors, e => e.Contains("outside its declared payload layers", StringComparison.Ordinal));
+            await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(injected));
             var missing = await MutateProjectionAsync(fixture.Root, path, "missing", root =>
             {
                 File.Delete(ToFilePath(root, "payload/app/browser-wasm/index.html"));
@@ -164,10 +185,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
             var incomplete = await InspectAsync(fixture.Root, missing, "incomplete");
             Assert.Contains("Browser projection is missing index.html.", incomplete.Errors);
             Assert.Contains(incomplete.Errors, e => e.Contains("icon 'assets/icon.png' does not resolve", StringComparison.Ordinal));
+            await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(missing));
 
             var native = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.App("win-x64"), "native");
             var desktop = await InspectAsync(fixture.Root, native, "desktop");
             AssertSuccess(desktop);
+            await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(native));
             Assert.Equal(["payload/app/shared/native.dll", "payload/app/win-x64/app.dll"],
                 desktop.ExtractedProjection!.PayloadPaths.Select(p => p.ToString()));
             KeepOnlyWindowsAppPayload(fixture.ExtractedPath);
@@ -182,6 +205,79 @@ public sealed partial class SunderPackageProjectionArchiveTests
             Assert.True(SunderPackageTargetResolver.TryResolveTarget(local.Manifest!, browser, out _));
             var invalid = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(fixture.ExtractedPath, [browser]);
             Assert.Contains("Installed projection acquisition targets are invalid or duplicated.", invalid.Errors);
+        }
+        finally { Directory.Delete(fixture.Root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task BrowserProjection_ReadRejectsUnsafeEntriesAndEnforcesItsOwnBudgetBeforeServingFiles()
+    {
+        var fixture = await CreateBrowserPackageAsync();
+        try
+        {
+            var path = await WriteProjectionAsync(fixture, SunderPackageProjectionKey.App("browser-wasm"), "browser");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReadBrowserAsync(path, new CancellationToken(true)));
+            const string root = "payload/app/browser-wasm/";
+            foreach (var (name, entry) in new[]
+            {
+                ("alias", root + "%69ndex.html"),
+                ("traversal", root + "../index.html"),
+                ("unindexed", root + "other.dat"),
+                ("duplicate", root + "index.html"),
+                ("case", root + "INDEX.html"),
+                ("directory", "payload/app/shared/"),
+            })
+            {
+                var edited = Path.Combine(fixture.Root, name + ".zip");
+                RewriteZip(path, edited, addEntry: (entry, []));
+                await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(edited));
+            }
+            var linked = Path.Combine(fixture.Root, "linked.zip");
+            RewriteZip(path, linked, (name, entry) =>
+            {
+                if (name == root + "index.html") entry.ExternalAttributes = (int)FileAttributes.ReparsePoint;
+            });
+            await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(linked));
+            var duplicate = await MutateProjectionAsync(fixture.Root, path, "repeated-property", directory =>
+            {
+                var descriptor = ToFilePath(directory, SunderPackageProjectionFormat.DescriptorPath);
+                File.WriteAllText(descriptor, File.ReadAllText(descriptor).Insert(1, "\"kind\":\"app\","));
+            });
+            var metadataError = await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(duplicate));
+            Assert.IsType<System.Text.Json.JsonException>(metadataError.InnerException);
+
+            // The ZIP central directory is the source of the allocation sizes.
+            // Neither a short stream nor a stream with excess bytes can be served.
+            var bytes = await File.ReadAllBytesAsync(path);
+            var header = bytes.AsSpan().LastIndexOf("payload/app/browser-wasm/index.html"u8) - 46;
+            Assert.True(header > 0 && bytes.AsSpan(header, 4).SequenceEqual("PK\u0001\u0002"u8));
+            var size = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(header + 24));
+            Assert.Equal("<!doctype html>"u8.Length, size);
+            foreach (var declared in new[] { size - 1, size + 1 })
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24), declared);
+                using var input = new MemoryStream(bytes, writable: false);
+                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    SunderPackageProjectionArchiveInspector.ReadBrowserAsync(input, default));
+            }
+            var oversized = await MutateProjectionAsync(fixture.Root, path, "many", directory =>
+            {
+                for (var i = 0; i < SunderPackageFormat.MaxBrowserFiles - 2; i++)
+                    WriteFile(directory, root + $"extra-{i}", []);
+            });
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => ReadBrowserAsync(oversized));
+            Assert.Contains("Browser payload exceeds", error.Message);
+
+            // Exercise the exact bounds before allocating the payload buffers.
+            var limit = SunderPackageFormat.MaxBrowserFileBytes;
+            bool Allowed(long first, long second, long third)
+                => PackageContentIndexValidator.ValidateBrowserPayload<long>(
+                    [(ArchiveRelativePath.Parse(root + "a"), first), (ArchiveRelativePath.Parse(root + "b"), second),
+                        (ArchiveRelativePath.Parse(root + "index.html"), third)], static length => length, []);
+            Assert.True(Allowed(limit, limit - 1, 1));
+            Assert.False(Allowed(limit, limit, 1));
+            Assert.False(Allowed(limit + 1, 1, 1));
+            Assert.False(Allowed(1, 1, 0));
         }
         finally { Directory.Delete(fixture.Root, recursive: true); }
     }

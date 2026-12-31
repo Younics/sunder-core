@@ -70,28 +70,21 @@ internal static class SunderArchiveExtractor
         SunderArchiveExtractionOptions? options = null)
         => ExtractAtomicAsync(archivePath, destinationPath, options).GetAwaiter().GetResult();
 
-    private static async Task ExtractCoreAsync(
-        string archivePath,
-        string destinationPath,
-        SunderArchiveExtractionOptions options)
+    // Both disk extraction and in-memory Browser delivery enforce the same
+    // ZIP rules. The reader must also check the actual length of every stream.
+    internal static IEnumerable<(ZipArchiveEntry Entry, ArchiveRelativePath Path, bool IsDirectory)> CheckedEntries(
+        ZipArchive archive, SunderArchiveExtractionOptions options)
     {
-        var cancellationToken = options.CancellationToken;
-        await using var input = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: Encoding.UTF8);
         if (archive.Entries.Count > options.MaxEntries)
         {
             throw new InvalidDataException($"Archive contains {archive.Entries.Count} entries; the limit is {options.MaxEntries}.");
         }
 
         var registry = new ArchivePathRegistry();
-        // Entries are extracted sequentially. Fill one buffer across short ZIP
-        // reads and write it directly instead of buffering each output file.
-        var buffer = new byte[CopyBufferSize];
         long declaredTotal = 0;
-        long observedTotal = 0;
         foreach (var entry in archive.Entries)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            options.CancellationToken.ThrowIfCancellationRequested();
             RejectLinkEntry(entry);
             var isDirectory = entry.FullName.EndsWith("/", StringComparison.Ordinal);
             if (isDirectory && (!string.IsNullOrEmpty(entry.Name) || entry.Length != 0))
@@ -120,6 +113,24 @@ internal static class SunderArchiveExtractor
                 throw new InvalidDataException($"Archive entry '{relativePath}' exceeds the {options.MaxCompressionRatio:0.##}:1 compression-ratio limit.");
             }
 
+            yield return (entry, relativePath, isDirectory);
+        }
+    }
+
+    private static async Task ExtractCoreAsync(
+        string archivePath,
+        string destinationPath,
+        SunderArchiveExtractionOptions options)
+    {
+        var cancellationToken = options.CancellationToken;
+        await using var input = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: Encoding.UTF8);
+        // Entries are extracted sequentially. Fill one buffer across short ZIP
+        // reads and write it directly instead of buffering each output file.
+        var buffer = new byte[CopyBufferSize];
+        long observedTotal = 0;
+        foreach (var (entry, relativePath, isDirectory) in CheckedEntries(archive, options))
+        {
             var destination = relativePath.ToPlatformPath(destinationPath);
             if (isDirectory)
             {

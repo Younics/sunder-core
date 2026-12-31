@@ -9,8 +9,8 @@ internal sealed partial class RegistryPackageArtifactDownloader
     // Do not resolve a tag, negotiate another native install or accept an origin
     // from the requesting device. Reconcile the exact release with the artifacts
     // verified at native installation before requesting any presentation bytes.
-    internal async Task<SunderPackageProjectionArchiveValidationResult> ExtractBrowserAsync(
-        InstalledPackageRecord package, SunderPackageManifest manifest, string destination, CancellationToken token)
+    internal async Task<SunderBrowserProjection> ReadBrowserAsync(
+        InstalledPackageRecord package, SunderPackageManifest manifest, string copy, CancellationToken token)
     {
         var provenance = package.Provenance;
         if (provenance.SourceKind != InstalledPackageSourceKind.Registry || provenance.RegistryOrigin is null
@@ -38,8 +38,8 @@ internal sealed partial class RegistryPackageArtifactDownloader
                 var lease = transfers.AcquireUpload(upload.UploadId, RuntimeUploadKind.Package,
                     packageSessions.Generation, consume: false)
                     ?? throw new InvalidDataException("The Browser projection expired before inspection.");
-                var inspection = await BrowserPresentationSource.InspectAsync(lease.FilePath, artifact.Sha256, destination, token);
-                ValidateProjection(package.PackageId, package.Version, artifact, inspection);
+                var inspection = await BrowserPresentationSource.InspectAsync(lease.FilePath, artifact.Sha256, copy, token);
+                ValidateProjectionDescriptor(package.PackageId, package.Version, artifact, inspection.Descriptor);
                 return inspection;
             }
             finally { transfers.DiscardUpload(upload.UploadId); }

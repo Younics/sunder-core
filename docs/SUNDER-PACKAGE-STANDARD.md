@@ -252,9 +252,14 @@ For a Registry installation, the Host requests the installed version from the
 recorded origin. It checks the release content identity, manifest, complete
 target inventory and original native projection fingerprint before downloading
 `app/browser-wasm`. Changes to a tag cannot change this selection. A missing
-fingerprint requires a new verified installation. Both sources require strict
-projection inspection and per-file validation. Only logical Browser payload
-paths are available to the presentation reader.
+fingerprint requires a new verified installation.
+
+For either source, the Host checks a bounded private copy of the projection
+archive and reads it through the same open handle. It checks paths and sizes
+before allocating the Browser files. It then verifies the manifest, descriptor,
+content index and exact payload buffers before admitting them to the two-entry
+cache. No extracted file tree is needed for delivery. Only indexed Browser
+files appear in the inventory, and range requests identify them by digest.
 
 These checks establish the source of presentation files. Device authorization,
 view activation and package service access require separate checks.

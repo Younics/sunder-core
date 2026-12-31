@@ -37,17 +37,11 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             Directory.Delete(source, true);
 
             var presentations = provider.GetRequiredService<BrowserPresentationSource>();
-            using (var open = await presentations.OpenAsync(package, default))
-            {
-                Assert.Equal("index.html", Assert.Single(open.Files).Name);
-                Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(await open.ReadAsync("index.html", default)));
-                await Assert.ThrowsAsync<InvalidDataException>(() => open.ReadAsync(SunderPackageFormat.ManifestPath, default));
-                await Assert.ThrowsAsync<InvalidDataException>(() => open.ReadAsync("../index.html", default));
-                var staged = Assert.Single(Directory.GetFiles(paths.StagingRootPath, "index.html", SearchOption.AllDirectories));
-                await File.WriteAllTextAsync(staged, "X!doctype html>");
-                await Assert.ThrowsAsync<InvalidDataException>(() => open.ReadAsync("index.html", default));
-            }
-            Assert.Empty(Directory.EnumerateDirectories(paths.StagingRootPath));
+            var open = await presentations.OpenAsync(package, default);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingRootPath));
+            var asset = Assert.Single(open.Files);
+            Assert.Equal("index.html", asset.Name);
+            Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(asset.Bytes.Span));
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 store.WriteAsync([package with { LocalBrowserArchiveSha256 = "../browser" }]));
             await Assert.ThrowsAsync<InvalidDataException>(() =>
@@ -57,8 +51,12 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             await Assert.ThrowsAsync<InvalidDataException>(() => presentations.OpenAsync(unsupported, default));
             await store.WriteAsync([package]);
             var archive = Assert.Single(Directory.GetFiles(paths.LocalBrowserProjectionRootPath));
+            // An open view owns verified buffers, with no mutable files to reopen.
+            // A new acquisition must still reject any change to the retained ZIP.
             await File.AppendAllTextAsync(archive, "changed");
             await Assert.ThrowsAsync<InvalidDataException>(() => presentations.OpenAsync(package, default));
+            Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(asset.Bytes.Span));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingRootPath));
             Assert.True((await InstalledPackageProjection.ValidateAsync(package)).Success);
             var removed = await coordinator.ExecuteAsync([new PackageStoreMutation(PackageStoreMutationKind.Uninstall, PackageId)]);
             Assert.True(removed.Success, removed.Message);
@@ -133,13 +131,14 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 responses[versionUrl] = JsonSerializer.SerializeToUtf8Bytes(details, JsonSerializerOptions.Web);
             }
             Respond(version);
-            using (var open = await presentations.OpenAsync(package, default))
-            {
-                Assert.Equal([versionUrl, browser.DownloadUrl], requested);
-                Assert.Equal(browser.ProjectionContentIdentity, open.Identity);
-                Assert.Equal(PackageId + ".main", Assert.Single(open.Target.Views!)!.ViewId);
-                Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(await open.ReadAsync("index.html", default)));
-            }
+            var open = await presentations.OpenAsync(package, default);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingRootPath));
+            Assert.Equal([versionUrl, browser.DownloadUrl], requested);
+            Assert.Equal(browser.ProjectionContentIdentity, open.Descriptor.ProjectionSha256);
+            Assert.Equal(PackageId + ".main", Assert.Single(open.Target.Views!)!.ViewId);
+            var asset = Assert.Single(open.Files);
+            Assert.Equal("index.html", asset.Name);
+            Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(asset.Bytes.Span));
             foreach (var wrong in new[]
             {
                 version with { Version = "1.0.1" },

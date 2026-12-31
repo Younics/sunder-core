@@ -441,7 +441,15 @@ internal sealed partial class RegistryPackageArtifactDownloader(
             throw new InvalidDataException(
                 $"Package '{packageId}' projection '{ProjectionKey(artifact)}' failed strict inspection: {string.Join(" | ", validation.Errors)}");
         }
-        var descriptor = validation.Descriptor;
+        ValidateProjectionDescriptor(packageId, version, artifact, validation.Descriptor);
+    }
+
+    private static void ValidateProjectionDescriptor(
+        string packageId,
+        string? version,
+        RegistryPackageProjectionArtifact artifact,
+        SunderPackageProjectionDescriptor descriptor)
+    {
         if (!string.Equals(descriptor.PackageId, packageId, StringComparison.Ordinal)
             || !string.Equals(descriptor.PackageVersion, version, StringComparison.Ordinal)
             || !string.Equals(descriptor.Kind, artifact.Kind, StringComparison.Ordinal)
