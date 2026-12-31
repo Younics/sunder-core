@@ -11,6 +11,7 @@ internal static class ShellStateSnapshotFactory
             LayoutVersion = state.LayoutVersion,
             HasInitializedLayout = state.HasInitializedLayout,
             IsRemoteProjection = state.IsRemoteProjection,
+            IsDesktopManagement = state.IsDesktopManagement,
             ViewPlacements = new Dictionary<string, RailPlacement>(state.ViewPlacements, StringComparer.OrdinalIgnoreCase),
             ViewPackageIds = new Dictionary<string, string>(state.ViewPackageIds, StringComparer.OrdinalIgnoreCase),
             ViewOrder = new Dictionary<string, int>(state.ViewOrder, StringComparer.OrdinalIgnoreCase),
@@ -48,6 +49,18 @@ internal static class ShellStateSnapshotFactory
         target.ViewPackageIds = projection.ViewPackageIds;
         target.ViewOrder = projection.ViewOrder;
         target.HiddenHotbarViewIds = projection.HiddenHotbarViewIds;
+        ApplySelection(projection, target);
+    }
+
+    internal static void BeginDesktopManagement(ShellState state)
+    {
+        state.IsDesktopManagement = true;
+        foreach (var placement in ShellPlacementCatalog.All)
+            ShellSelectionState.SetSelectedViewId(state, placement, null);
+    }
+
+    internal static void ApplySelection(ShellState projection, ShellState target)
+    {
         target.SelectedLeftTopViewId = projection.SelectedLeftTopViewId;
         target.SelectedMiddleViewId = projection.SelectedMiddleViewId;
         target.ClosedMiddleViewId = projection.ClosedMiddleViewId;

@@ -54,7 +54,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             await using var bindings = new SunderRpcServiceBindingLifetime(rpc);
             await bindings.DiscoverAsync(originalProvider.ContractId);
             var issued = bindings.CreateProvider(originalProvider, static (_, _, _) => new object());
-            var previous = Assert.Single(fixture.Host.GetActivePackageUiSnapshots());
+            var previous = Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync());
             var previousSource = original.Source;
             await AssertRoleActivationStateAsync(fixture.Host, birth);
 
@@ -84,7 +84,7 @@ public sealed partial class DevPackageOwnerLeaseTests
                 Assert.Throws<RuntimeUnavailableException>(() => fixture.Host.SessionOwner.State.AcquirePackageActivationLease(packageId,
                     new(birth.ActivationId, fixture.Host.SessionGeneration)));
 
-                var snapshot = Assert.Single(fixture.Host.GetActivePackageUiSnapshots());
+                var snapshot = Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync());
                 Assert.NotEqual(previous.ContentHash, snapshot.ContentHash);
                 Assert.NotEqual(previous.ActivationFingerprint, snapshot.ActivationFingerprint);
                 Assert.Equal(current.Source.ContentIdentity, snapshot.PolicySubject!.PackageContentIdentity);
@@ -108,7 +108,7 @@ public sealed partial class DevPackageOwnerLeaseTests
                     await PublishAppEditAsync("unindexed", valid: false);
                     Assert.Equal(generation, fixture.Host.SessionGeneration);
                     Assert.Same(current.Worker, fixture.Host.ActiveSession.LoadedPackageMap[packageId].Worker);
-                    Assert.Equal(previous.ContentHash, Assert.Single(fixture.Host.GetActivePackageUiSnapshots()).ContentHash);
+                    Assert.Equal(previous.ContentHash, Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync()).ContentHash);
                     Assert.Equal(sessionFolder, fixture.Host.ActiveSession.SessionFolder);
                     Assert.True(Directory.Exists(previousSource.EffectiveSnapshotFolder));
                     await AssertRoleRpcAsync(fixture.Host);
@@ -183,7 +183,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             await AssertRoleCallbackAsync(fixture.Host, recoveryBirth);
             await AssertRoleRpcAsync(fixture.Host);
 
-            var recoveredApp = Assert.Single(fixture.Host.GetActivePackageUiSnapshots());
+            var recoveredApp = Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync());
             Assert.Equal(previous.ContentHash, recoveredApp.ContentHash);
             Assert.Equal(previous.PolicySubject, recoveredApp.PolicySubject);
             Assert.Equal(recovered.Source.ContentIdentity, recoveredApp.PolicySubject!.PackageContentIdentity);
@@ -217,7 +217,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             Assert.Same(original.Source.SnapshotDirectory, afterRecoveryEdit.Source.WorkerSnapshotDirectory);
             Assert.False(Directory.Exists(previousSource.EffectiveSnapshotFolder));
             Assert.True(File.Exists(recoveredLaunch.EntryAssemblyPath));
-            Assert.Equal("4", ReadAppAsset(fixture.Host, Assert.Single(fixture.Host.GetActivePackageUiSnapshots())));
+            Assert.Equal("4", ReadAppAsset(fixture.Host, Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync())));
             await AssertRoleRpcAsync(fixture.Host);
             await AssertRoleCallbackAsync(fixture.Host, recoveryBirth);
             await AssertRoleActivationStateAsync(fixture.Host, recoveryBirth);
@@ -282,7 +282,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             var original = fixture.Host.ActiveSession.LoadedPackageMap[packageId];
             var dependencyWorker = fixture.Host.ActiveSession.LoadedPackageMap["dependency.package"].Worker;
             var unrelatedWorker = fixture.Host.ActiveSession.LoadedPackageMap["unrelated.package"].Worker;
-            var app = fixture.Host.GetActivePackageUiSnapshots().Single(value => value.PackageId == packageId);
+            var app = (await fixture.Host.GetActivePackageUiSnapshotsAsync()).Single(value => value.PackageId == packageId);
             var changedFolder = change == "dependency" ? dependency : folder;
             if (change == "metadata")
             {
@@ -312,7 +312,7 @@ public sealed partial class DevPackageOwnerLeaseTests
                 new(original.RuntimeActivationId, original.ActivationSessionGeneration!.Value)));
             if (change == "worker")
             {
-                var currentApp = fixture.Host.GetActivePackageUiSnapshots().Single(value => value.PackageId == packageId);
+                var currentApp = (await fixture.Host.GetActivePackageUiSnapshotsAsync()).Single(value => value.PackageId == packageId);
                 Assert.Equal(app.ContentHash, currentApp.ContentHash);
                 // App permit/source authority remains full-package exact. The App
                 // owner must separately qualify role-local activation continuation.
@@ -337,7 +337,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             await fixture.Host.ReplaceDevPackageOwnerAsync("roles", new(fixture.Host.RuntimeInstanceId,
                 "owner-token-role-rollback-rollback", "load", 1, [new(folder, false), new(second, false)]));
             var original = fixture.Host.ActiveSession.LoadedPackageMap["startup.counted.package"];
-            var previousApp = fixture.Host.GetActivePackageUiSnapshots().Single(value => value.PackageId == original.Source.PackageId);
+            var previousApp = (await fixture.Host.GetActivePackageUiSnapshotsAsync()).Single(value => value.PackageId == original.Source.PackageId);
             File.WriteAllText(Path.Combine(folder, AppAssetPath), "rejected App bytes");
             CanonicalPackageTestBuilder.WriteContentIndex(folder);
             var runtimeAsset = Path.Combine(second, RuntimeAssetPath);
@@ -363,7 +363,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             Assert.False(current.Worker.GenerationCompletion.IsCompleted);
             Assert.True(Directory.Exists(original.Source.EffectiveSnapshotFolder));
             Assert.False(Directory.Exists(candidateFolder));
-            Assert.Equal(previousApp.ContentHash, fixture.Host.GetActivePackageUiSnapshots().Single(value => value.PackageId == original.Source.PackageId).ContentHash);
+            Assert.Equal(previousApp.ContentHash, (await fixture.Host.GetActivePackageUiSnapshotsAsync()).Single(value => value.PackageId == original.Source.PackageId).ContentHash);
             Assert.Same(current.Source, fixture.Host.GetActiveRuntimePackageSources().Single(value => value.PackageId == current.Source.PackageId));
             await AssertRoleRpcAsync(fixture.Host);
         }

@@ -17,7 +17,7 @@ internal sealed class BrowserPresentationSource(
     internal async Task<SunderBrowserProjection> OpenAsync(InstalledPackageRecord expected, CancellationToken token)
     {
         await RequireCurrentAsync(expected, token);
-        var manifest = await InstalledPackageProjection.VerifyRetainedManifestAsync(expected, token);
+        var manifest = await store.VerifyRetainedManifestAsync(expected, token);
         if (manifest.ManifestVersion != SunderPackageFormat.BrowserManifestVersion
             || !SunderPackageTargetResolver.TryResolveTarget(manifest, Target, out var target)
             || target?.Kind != SunderPackageFormat.BrowserTargetKind)

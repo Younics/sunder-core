@@ -2377,7 +2377,7 @@ public sealed class ActivePackageSessionTests
                 [],
                 expectedGeneration: 0,
                 CancellationToken.None);
-            Assert.Equal("old.app", Assert.Single(ui.GetActiveSnapshots(rid)).PackageId);
+            Assert.Equal("old.app", Assert.Single(await ui.GetActiveSnapshotsAsync(rid)).PackageId);
 
             var publication = publisher.PublishAsync(
                 candidateSession,
@@ -2391,7 +2391,7 @@ public sealed class ActivePackageSessionTests
             var unpublished = owner.GetSnapshot();
             Assert.Equal(1, unpublished.SessionGeneration);
             Assert.Equal("old.app", Assert.Single(unpublished.ActivePackages).PackageId);
-            Assert.Equal("old.app", Assert.Single(ui.GetActiveSnapshots(rid)).PackageId);
+            Assert.Equal("old.app", Assert.Single(await ui.GetActiveSnapshotsAsync(rid)).PackageId);
             Assert.Single(
                 events.GetSnapshot().Events,
                 runtimeEvent => runtimeEvent.Kind == RuntimeEventKind.SessionGenerationChanged);
@@ -2401,7 +2401,7 @@ public sealed class ActivePackageSessionTests
             var committed = await publication.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal(2, committed.Stamp.SessionGeneration);
-            Assert.Equal("candidate.app", Assert.Single(ui.GetActiveSnapshots(rid)).PackageId);
+            Assert.Equal("candidate.app", Assert.Single(await ui.GetActiveSnapshotsAsync(rid)).PackageId);
             Assert.Equal(
                 [1L, 2L],
                 events.GetSnapshot().Events

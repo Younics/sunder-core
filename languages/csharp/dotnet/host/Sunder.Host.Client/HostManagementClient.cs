@@ -30,12 +30,11 @@ public sealed partial class HostManagementClient : IDisposable
         bool disposeHandler)
     {
         _getConnection = getConnection ?? throw new ArgumentNullException(nameof(getConnection));
-        _client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+        _client = new HttpClient(handler ?? new RuntimeHttpHandler(),
             disposeHandler: handler is null || disposeHandler)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
-        _ownerClient = handler is null ? CreateLocalOwnerClient() : _client;
     }
 
     public Task<HostHandshakeResponse> GetHandshakeAsync(CancellationToken cancellationToken = default)
@@ -183,14 +182,13 @@ public sealed partial class HostManagementClient : IDisposable
     private async Task<T> SendAsync<T>(
         HttpRequestMessage request,
         Func<HttpResponseMessage, CancellationToken, Task<T>> readAsync,
-        CancellationToken cancellationToken,
-        HttpClient? transport = null)
+        CancellationToken cancellationToken)
     {
         using var timeout = new CancellationTokenSource(RequestTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            using var response = await (transport ?? _client).SendAsync(
+            using var response = await _client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 linked.Token).ConfigureAwait(false);
@@ -274,9 +272,5 @@ public sealed partial class HostManagementClient : IDisposable
         return request;
     }
 
-    public void Dispose()
-    {
-        if (_ownerClient != _client) _ownerClient.Dispose();
-        _client.Dispose();
-    }
+    public void Dispose() => _client.Dispose();
 }

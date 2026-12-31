@@ -99,6 +99,13 @@ public sealed partial class SunderPackageRoleProjectionTests
                 await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
                 var api = provider.GetRequiredService(app.GetType("Sunder.Generated.Packages.Example_Notes_Services.INotesService")!);
                 await (Task)app.GetType("Example.AppProbe")!.GetMethod("RoundTrip")!.Invoke(null, [api])!;
+                // Domain conversion and envelope validation run on the same
+                // first call. Both must share the role's immutable descriptor.
+                var ns = Assert.Single(analysis.Compilation.Contracts).GeneratedLogicalName;
+                object? Schema(string type, string property) => app.GetType(ns + "." + type, throwOnError: true)!
+                    .GetProperty(property, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
+                var descriptor = Assert.IsType<SunderRpcContractDescriptor>(Schema("__SunderContract", "Descriptor"));
+                Assert.Same(descriptor, Schema("__SunderSourceUnionSchema", "Value"));
                 Assert.Equal(6, rpc.UnaryCalls); Assert.Equal(1, rpc.StreamsDisposed);
                 Assert.Equal(rpc.Created, rpc.Disposed);
             }

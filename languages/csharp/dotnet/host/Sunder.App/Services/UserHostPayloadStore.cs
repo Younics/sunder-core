@@ -74,37 +74,35 @@ internal sealed class UserHostPayloadStore
             EnsurePayloadRootMarker();
 
             EnsureSafePayloadDirectory(_sourceDirectory);
-            var contentSha256 = ComputePayloadContentSha256(_sourceDirectory);
+            var contentSha256 = ComputePayloadContentSha256(_sourceDirectory, cancellationToken);
             var directoryName = CreatePayloadDirectoryName(_payloadVersion, contentSha256);
             var destination = Path.Combine(_payloadRoot, directoryName);
             var currentDescriptor = LoadCurrentPayloadDescriptor();
             var currentPath = currentDescriptor?.PayloadPath;
             var stagedRepair = false;
-            if (!IsCompletePayload(destination, _payloadVersion, contentSha256))
+            if (!IsCompletePayload(destination, _payloadVersion, contentSha256, cancellationToken))
             {
+                var needsStaging = true;
                 if (Directory.Exists(destination))
                 {
                     stagedRepair = true;
                     var repairDestination = Path.Combine(_payloadRoot, $"{directoryName}-repair");
-                    destination = IsCompletePayload(repairDestination, _payloadVersion, contentSha256)
-                        ? repairDestination
-                        : Directory.Exists(repairDestination)
-                            ? Path.Combine(_payloadRoot, $"{directoryName}-repair-{Guid.NewGuid():N}")
-                            : repairDestination;
+                    needsStaging = !IsCompletePayload(repairDestination, _payloadVersion, contentSha256, cancellationToken);
+                    destination = needsStaging && Directory.Exists(repairDestination)
+                        ? Path.Combine(_payloadRoot, $"{directoryName}-repair-{Guid.NewGuid():N}")
+                        : repairDestination;
                 }
-                if (!IsCompletePayload(destination, _payloadVersion, contentSha256))
-                {
-                    StagePayload(destination, contentSha256);
-                }
+                if (needsStaging) StagePayload(destination, contentSha256, cancellationToken);
             }
 
             var executablePath = ResolveSupervisorExecutable(destination)
                 ?? throw new InvalidDataException("The staged Sunder Host payload does not contain the Supervisor executable.");
-            var previous = LoadCurrentPayload(currentDescriptor, activationLease);
-            if (previous is not null && PathEquals(previous.DirectoryPath, destination))
-            {
-                previous = null;
-            }
+            // The chosen destination has just been verified. Only a different
+            // deployment can be a rollback candidate. Commit rechecks the
+            // actual destination after the authenticated handshake.
+            var previous = currentPath is not null && !PathEquals(currentPath, destination)
+                ? LoadCurrentPayload(currentDescriptor, activationLease)
+                : null;
             var replacesCurrent = stagedRepair
                                   || (currentPath is not null && (!PathEquals(currentPath, destination)
                                       || IsMacOsBundle(destination, executablePath)
@@ -485,7 +483,7 @@ internal sealed class UserHostPayloadStore
                 activationLease);
     }
 
-    private void StagePayload(string destination, string expectedContentSha256)
+    private void StagePayload(string destination, string expectedContentSha256, CancellationToken cancellationToken)
     {
         var staging = Path.Combine(_payloadRoot, $".stage-{Guid.NewGuid():N}");
         Directory.CreateDirectory(staging);
@@ -498,7 +496,8 @@ internal sealed class UserHostPayloadStore
                 throw new InvalidDataException("The bundled Sunder Host payload does not contain the Supervisor executable.");
             }
 
-            var contentSha256 = ComputePayloadContentSha256(staging);
+            var contentSha256 = ComputePayloadContentSha256(staging, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!string.Equals(contentSha256, expectedContentSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
@@ -545,7 +544,8 @@ internal sealed class UserHostPayloadStore
     private bool IsCompletePayload(
         string directory,
         string expectedVersion,
-        string? expectedContentSha256 = null)
+        string? expectedContentSha256 = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -564,7 +564,7 @@ internal sealed class UserHostPayloadStore
                         StringComparison.OrdinalIgnoreCase)
                    && string.Equals(
                         marker.ContentSha256,
-                        ComputePayloadContentSha256(directory),
+                         ComputePayloadContentSha256(directory, cancellationToken),
                        StringComparison.OrdinalIgnoreCase)
                    && ResolveSupervisorExecutable(directory) is not null;
         }
@@ -744,15 +744,17 @@ internal sealed class UserHostPayloadStore
     private static extern int RenameDirectory(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, uint flags);
 
-    private static string ComputePayloadContentSha256(string directory)
+    private static string ComputePayloadContentSha256(string directory, CancellationToken cancellationToken = default)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var markerPath = Path.Combine(directory, MarkerFileName);
         var buffer = new byte[81920];
-        foreach (var filePath in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                     .Where(path => !PathEquals(path, markerPath) && !MacOsSupervisorBundle.IsFinderMetadata(directory, path))
-                     .OrderBy(path => Path.GetRelativePath(directory, path), StringComparer.Ordinal))
+        var files = Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(path => !PathEquals(path, markerPath) && !MacOsSupervisorBundle.IsFinderMetadata(directory, path))
+            .OrderBy(path => Path.GetRelativePath(directory, path), StringComparer.Ordinal);
+        foreach (var stream in OpenPayloadFiles(files, cancellationToken))
         {
+            var filePath = stream.Name;
             var relativePath = Path.GetRelativePath(directory, filePath)
                 .Replace(Path.DirectorySeparatorChar, '/');
             AppendHashText(hash, relativePath);
@@ -761,18 +763,60 @@ internal sealed class UserHostPayloadStore
                 OperatingSystem.IsWindows()
                     ? "windows"
                     : ((int)File.GetUnixFileMode(filePath)).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            AppendHashText(
-                hash,
-                new FileInfo(filePath).Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            AppendHashText(hash, stream.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 hash.AppendData(buffer, 0, read);
             }
             hash.AppendData([0]);
         }
         return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    // On Windows opening a newly installed executable can take longer than
+    // reading the entire payload. Overlap only opens, then hash the same
+    // handles in canonical order, with one shared read buffer. The iterator
+    // owns every handle, including on partial failure or cancellation.
+    private static IEnumerable<FileStream> OpenPayloadFiles(IEnumerable<string> paths, CancellationToken token)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var path in paths)
+            {
+                token.ThrowIfCancellationRequested();
+                using var file = File.OpenRead(path);
+                yield return file;
+            }
+            yield break;
+        }
+
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = token };
+        foreach (var group in paths.Chunk(32))
+        {
+            var streams = new FileStream[group.Length];
+            try
+            {
+                try
+                {
+                    Parallel.For(0, group.Length, options, i => streams[i] = File.OpenRead(group[i]));
+                }
+                catch (AggregateException error) when (error.InnerExceptions.All(e => e is IOException or UnauthorizedAccessException))
+                {
+                    throw new IOException("Unable to read the complete Sunder Host payload.", error);
+                }
+                foreach (var stream in streams)
+                {
+                    token.ThrowIfCancellationRequested();
+                    yield return stream;
+                }
+            }
+            finally
+            {
+                foreach (var stream in streams) stream?.Dispose();
+            }
+        }
     }
 
     private static void AppendHashText(IncrementalHash hash, string value)

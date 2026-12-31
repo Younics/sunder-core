@@ -4,8 +4,6 @@ namespace Sunder.Companions;
 
 internal sealed partial class NativeCompanionProfiles
 {
-    private readonly SemaphoreSlim _assetWrites = new(1, 1);
-
     // The profile directory is already private to this user. Never turn a
     // manifest path into a path on the companion or load code from this tree.
     private string AssetDirectory(RememberedHost host)
@@ -31,17 +29,8 @@ internal sealed partial class NativeCompanionProfiles
             return bytes;
         }, token);
 
-    public async Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
-    {
-        // Menu artwork and presentation downloads run concurrently. Queue their
-        // writes here: the exclusive profile lease rejects competing opens.
-        await _assetWrites.WaitAsync(token).ConfigureAwait(false);
-        try { await SaveFileAsync(host, digest, data, token).ConfigureAwait(false); }
-        finally { _assetWrites.Release(); }
-    }
-
-    private Task SaveFileAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
-        => Task.Run(() =>
+    public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)
+        => WithProfileAsync(() =>
         {
             if (!CompanionBrowserRules.Hash(digest) || data.Length > CompanionBrowserRules.MaxFileBytes) return;
             var directory = AssetDirectory(host);

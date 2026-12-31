@@ -165,7 +165,7 @@ internal sealed class RegistryPackagePlanResolver(
         return new(origin, new(false, [], [], [await registryClient.ReadErrorAsync(response, cancellationToken)], [], []));
     }
 
-    private static async Task<List<RegistryInstalledPackageState>> InstalledStatesAsync(Uri origin,
+    private async Task<List<RegistryInstalledPackageState>> InstalledStatesAsync(Uri origin,
         RuntimeRegistryPackageBatchRequest request, IReadOnlyList<InstalledPackageRecord> localCatalog,
         RegistryDiscoveryInventory? discovery, CancellationToken cancellationToken)
     {
@@ -179,7 +179,7 @@ internal sealed class RegistryPackagePlanResolver(
                 installed.Add(verified);
                 continue;
             }
-            var manifest = await InstalledPackageProjection.VerifyRetainedManifestAsync(package, cancellationToken);
+            var manifest = await installedPackages.VerifyRetainedManifestAsync(package, cancellationToken);
             var acquired = (InstalledPackageProjection.Keys(package) ?? SunderPackageTargetResolver.EnumerateTargets(manifest))
                 .Select(target => new RegistryPackageProjectionKey(target.Role, target.Rid))
                 .Prepend(new RegistryPackageProjectionKey(SunderPackageProjectionFormat.SharedKind, null)).ToArray();

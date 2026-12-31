@@ -12,7 +12,8 @@ internal sealed class ShellNavigationSession(
     RuntimeConnectionState.HostSession host,
     Guid runtimeId,
     IRuntimeApiClientFactory clients,
-    IUiDispatcher dispatcher) : IDisposable
+    IUiDispatcher dispatcher,
+    bool shareSelection = true) : IDisposable
 {
     private readonly OwnedTaskObserver _tasks = new(nameof(ShellNavigationSession));
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
@@ -27,7 +28,7 @@ internal sealed class ShellNavigationSession(
 
     public bool IsCurrent => !_retired && connections.CurrentSession == host && !_tasks.Token.IsCancellationRequested;
     public bool Matches(Guid instance) => IsCurrent && runtimeId == instance;
-    public RuntimeShellNavigation? Selection => !IsCurrent ? null
+    public RuntimeShellNavigation? Selection => !shareSelection || !IsCurrent ? null
         : !_reconcile ? _desired
         : _known is { Revision: > 0 } ? _known.Navigation : null;
 
@@ -88,7 +89,7 @@ internal sealed class ShellNavigationSession(
 
     public void LocalSelectionChanged(RuntimeShellNavigation local, string? focus = null)
     {
-        if (!IsCurrent || local == _local && focus is null) return;
+        if (!shareSelection || !IsCurrent || local == _local && focus is null) return;
         var before = _local;
         _local = local;
         if (_known is null || _reconcile) return;
@@ -161,7 +162,9 @@ internal sealed class ShellNavigationSession(
                     }
                     if (!_reconcile && _known?.Revision == current.Revision) return;
                     var selection = current.Revision == 0 ? null : current.Navigation;
-                    if (selection is not null) apply(selection);
+                    // The native management window still checks the connection
+                    // and Runtime instance, but never mirrors browser views.
+                    if (shareSelection && selection is not null) apply(selection);
                     _known = current;
                     _desired = selection;
                     _writeRequested = false;

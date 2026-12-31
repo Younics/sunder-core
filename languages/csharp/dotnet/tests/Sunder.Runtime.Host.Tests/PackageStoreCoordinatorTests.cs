@@ -920,20 +920,37 @@ public sealed class PackageStoreCoordinatorTests
         Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.TransactionRootPath));
     }
 
-    [Fact]
-    public async Task Commit_WhenCancelledBeforeJournal_LeavesCatalogAndPayloadUntouched()
+    [Theory]
+    [InlineData("before")]
+    [InlineData("queued")]
+    [InlineData("prepared")]
+    public async Task Commit_WhenCancelledBeforeJournal_LeavesCatalogAndPayloadUntouched(string phase)
     {
-        var fixture = await CreateFixtureAsync();
+        using var cancellation = new CancellationTokenSource();
+        var fixture = await CreateFixtureAsync(new CallbackFaultInjector(point =>
+        {
+            if (phase == "prepared" && point == PackageStoreFaultPoint.JournalPrepared) cancellation.Cancel();
+        }));
         var archive = CreatePackageArchive(fixture.Root, "test.package", "1.0.0", browser: true);
         var preparation = await fixture.Coordinator.PrepareStageAsync([
             new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive),
         ]);
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
+        var generation = fixture.Coordinator.CatalogGeneration;
+        using (var read = phase == "queued" ? await fixture.Store.OpenReadAsync(default) : null)
+        {
+            if (phase == "before") cancellation.Cancel();
+            var commit = fixture.Coordinator.CommitStageAsync(preparation.Stage!.StageId, cancellation.Token);
+            if (phase == "queued")
+            {
+                Assert.False(commit.IsCompleted);
+                cancellation.Cancel();
+            }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => commit.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => fixture.Coordinator.CommitStageAsync(preparation.Stage!.StageId, cancellation.Token));
-
+        Assert.False(fixture.Coordinator.HasPreparedStages);
+        Assert.Equal(generation, fixture.Coordinator.CatalogGeneration);
+        Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.TransactionRootPath));
         Assert.Empty(await fixture.Store.ListAsync());
         Assert.Empty(Directory.EnumerateDirectories(fixture.Paths.StagingRootPath));
         Assert.False(Directory.Exists(fixture.Paths.LocalBrowserProjectionRootPath));
@@ -1279,6 +1296,68 @@ public sealed class PackageStoreCoordinatorTests
         Assert.False(result.Success);
         Assert.Empty(Directory.EnumerateFileSystemEntries(outsidePath));
         Assert.Empty(await fixture.Store.ListAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InstalledReadsDuringRemoval_SeeOnlyCommittedOrRestoredPayloads(bool rollBack)
+    {
+        var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var fixture = await CreateInstalledFixtureAsync(CreateRuntimeBinding(), new CallbackFaultInjector(point =>
+        {
+            if (point != PackageStoreFaultPoint.CatalogReplacing) return;
+            moved.SetResult();
+            if (!resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            if (rollBack) throw new IOException("Roll back after the directory move.");
+        }));
+        var store = fixture.Store;
+        var before = Assert.Single(await store.ListAsync());
+        var plan = PackageStorePolicy.CreateUninstallPlan(before.PackageId, [before]);
+        Assert.NotNull(await store.ReadForPresentationAsync(before.PackageId, default));
+        Assert.Single(await store.ListDescriptorsAsync(default));
+        var prepared = await fixture.Coordinator.PrepareStageAsync([
+            new PackageStoreMutation(PackageStoreMutationKind.Uninstall, before.PackageId, ConfirmationToken: plan.ConfirmationToken),
+        ]);
+        Task<PackageOperationResult>? commit = null;
+        try
+        {
+            Task<IReadOnlyList<InstalledPackageRecord>> later;
+            using (await store.OpenReadAsync(default))
+            {
+                commit = fixture.Coordinator.CommitStageAsync(prepared.Stage!.StageId);
+                // Later readers queue behind the writer even with free permits.
+                later = store.ListAsync();
+                Assert.False(later.IsCompleted);
+                Assert.False(moved.Task.IsCompleted);
+                Assert.True(Directory.Exists(before.InstallPath));
+            }
+            await moved.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(Directory.Exists(before.InstallPath));
+            Assert.False(later.IsCompleted);
+            var packages = store.ListDescriptorsAsync(default);
+            var presentation = store.ReadForPresentationAsync(before.PackageId, default);
+            using var cancel = new CancellationTokenSource();
+            var cancelled = store.ListAsync(cancel.Token);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+            Assert.False(packages.IsCompleted);
+            Assert.False(presentation.IsCompleted);
+            resume.Set();
+            var result = await commit.WaitAsync(TimeSpan.FromSeconds(10));
+            var next = await later.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(!rollBack, result.Success);
+            Assert.Equal(rollBack ? before.ContentIdentity : null, next.SingleOrDefault()?.ContentIdentity);
+            Assert.Equal(rollBack, Directory.Exists(before.InstallPath));
+            Assert.Equal(rollBack ? before.ContentIdentity : null, (await presentation)?.ContentIdentity);
+            Assert.Equal(rollBack ? before.PackageId : null, (await packages).SingleOrDefault()?.PackageId);
+        }
+        finally
+        {
+            resume.Set();
+            if (commit is not null) await commit.WaitAsync(TimeSpan.FromSeconds(10));
+        }
     }
 
     [Fact]

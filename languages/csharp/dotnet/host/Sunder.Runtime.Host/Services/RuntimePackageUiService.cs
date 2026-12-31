@@ -10,11 +10,15 @@ internal sealed class RuntimePackageUiService(
     PackageSessionLifecycleService? packageSessions = null,
     InstalledPackageLifecycleService? installedLifecycle = null)
 {
-    public IReadOnlyList<PackageUiSnapshotDescriptor> GetActiveSnapshots(string appRid)
+    public async Task<IReadOnlyList<PackageUiSnapshotDescriptor>> GetActiveSnapshotsAsync(
+        string appRid, CancellationToken token = default)
     {
         var key = CreateAppTargetKey(appRid);
         for (var attempt = 0; attempt < 3; attempt++)
         {
+            // A projection cache miss copies files from the installed tree.
+            // The returned snapshots have independent storage and lifetimes.
+            using var read = await installedPackages.OpenReadAsync(token);
             var snapshot = sessions.GetSnapshot();
             var generation = snapshot.SessionGeneration;
             var sources = ResolveTargets(sessions.State.GetAppPackageSources(), key);
@@ -35,9 +39,11 @@ internal sealed class RuntimePackageUiService(
         throw new InvalidOperationException("The Runtime package generation changed while App snapshots were being materialized.");
     }
 
-    public IReadOnlyList<PackageUiSnapshotDescriptor> GetStageSnapshots(string stageId, string appRid)
+    public async Task<IReadOnlyList<PackageUiSnapshotDescriptor>> GetStageSnapshotsAsync(
+        string stageId, string appRid, CancellationToken token = default)
     {
         var key = CreateAppTargetKey(appRid);
+        using var read = await installedPackages.OpenReadAsync(token);
         if (!sessions.TryGetStageGeneration(stageId, out var generation))
         {
             throw new KeyNotFoundException($"Package stage '{stageId}' was not found or is stale.");
@@ -68,12 +74,27 @@ internal sealed class RuntimePackageUiService(
 
     public void ScheduleCacheGarbageCollection() => snapshots.ScheduleGarbageCollection();
 
-    public async Task<string?> TryResolveAssetPathAsync(
+    public async Task<byte[]?> ReadIconAsync(
         string packageId,
         string assetPath,
         CancellationToken cancellationToken = default)
-        => sessions.State.TryResolvePackageAssetPath(packageId, assetPath)
-            ?? await installedPackages.TryResolvePackageAssetPathAsync(packageId, assetPath, cancellationToken);
+    {
+        if (string.IsNullOrWhiteSpace(packageId) || string.IsNullOrWhiteSpace(assetPath)) return null;
+        using var read = await installedPackages.OpenReadAsync(cancellationToken);
+        var path = sessions.State.TryResolvePackageAssetPath(packageId, assetPath);
+        if (path is null && await read.GetAsync(packageId, cancellationToken) is { } package)
+            path = PackageAssetPathResolver.TryResolveInstalledAssetPath(package.InstallPath, assetPath);
+        if (path is null) return null;
+
+        // A slow HTTP client must never keep the package directory open.
+        PackageStoreFileSystem.EnsureRegularFile(path);
+        await using var file = File.OpenRead(path);
+        var length = file.Length;
+        if (length is <= 0 or > SunderPackageFormat.MaxIconBytes) return null;
+        var bytes = new byte[(int)length];
+        await file.ReadExactlyAsync(bytes, cancellationToken);
+        return bytes;
+    }
 
     private static SunderPackageTargetKey CreateAppTargetKey(string appRid)
     {

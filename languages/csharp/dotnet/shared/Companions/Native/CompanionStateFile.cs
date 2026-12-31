@@ -32,17 +32,20 @@ internal sealed class CompanionStateFile : IDisposable
 
     internal CompanionStateFile(string root, string name)
     {
-        if (name is not ("devices" or "identity" or "profiles" or "desktop")) throw new ArgumentOutOfRangeException(nameof(name));
+        if (name is not ("devices" or "identity" or "profiles" or "desktop" or "layout")) throw new ArgumentOutOfRangeException(nameof(name));
         // A full set of profiles includes 32 independently protected Windows
         // envelopes in addition to the escaped display names and public pins.
         // Each of 32 devices can also have 32 reviewed field identities.
-        _maximumBytes = name switch { "profiles" => 64 * 1024, "devices" => 128 * 1024, _ => 32 * 1024 };
+        _maximumBytes = name switch
+        {
+            "profiles" => 64 * 1024,
+            "devices" => 128 * 1024,
+            "layout" => 65 * 1024, // 64 KiB of preferences plus the Host and revision.
+            _ => 32 * 1024,
+        };
         _directory = Path.Combine(Path.GetFullPath(root), "companions");
         _path = Path.Combine(_directory, name + ".v1");
-        RuntimeOwnedFileSystem.ValidateNoReparsePointAncestors(_directory);
-        if (OperatingSystem.IsWindows()) CreatePrivateDirectory(_directory);
-        else Directory.CreateDirectory(_directory, OwnerOnly | UnixFileMode.UserExecute);
-        RuntimeOwnedFileSystem.ValidateMutableDirectory(root, _directory);
+        EnsurePrivateDirectory(root, _directory);
         _identity = RuntimeOwnedFileSystem.GetMutableDirectoryIdentity(_directory);
         ValidateDirectory();
         _leasePath = Path.Combine(_directory, name + ".lock");
@@ -122,8 +125,22 @@ internal sealed class CompanionStateFile : IDisposable
     private void ValidateDirectory()
     {
         RuntimeOwnedFileSystem.ValidateMutableDirectoryIdentity(_directory, _identity);
-        if (OperatingSystem.IsWindows()) ValidateAccess(new DirectoryInfo(_directory).GetAccessControl());
-        else if (File.GetUnixFileMode(_directory) != (OwnerOnly | UnixFileMode.UserExecute)) throw Invalid();
+        ValidatePrivacy(_directory);
+    }
+
+    internal static void EnsurePrivateDirectory(string root, string path)
+    {
+        RuntimeOwnedFileSystem.ValidateNoReparsePointAncestors(path);
+        if (OperatingSystem.IsWindows()) CreatePrivateDirectory(path);
+        else Directory.CreateDirectory(path, OwnerOnly | UnixFileMode.UserExecute);
+        RuntimeOwnedFileSystem.ValidateMutableDirectory(root, path);
+        ValidatePrivacy(path);
+    }
+
+    private static void ValidatePrivacy(string path)
+    {
+        if (OperatingSystem.IsWindows()) ValidateAccess(new DirectoryInfo(path).GetAccessControl());
+        else if (File.GetUnixFileMode(path) != (OwnerOnly | UnixFileMode.UserExecute)) throw Invalid();
     }
 
     private bool ValidateExisting(string path)

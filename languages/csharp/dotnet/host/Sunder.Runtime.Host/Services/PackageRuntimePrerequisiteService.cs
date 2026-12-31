@@ -104,6 +104,7 @@ internal sealed class PackageRuntimePrerequisiteService(
             {
                 if (!kept!.TryGetValue(item.PackageId, out existing) || existing.Version != item.Version
                     || InstalledPackagePolicyRecord.Subject(existing).PackageContentIdentity != item.PackageContentIdentity) throw Stale();
+                using var read = await installed.OpenReadAsync(token);
                 var validated = await InstalledPackageProjection.ValidateAsync(existing, token);
                 if (!validated.Success || validated.ContentIndex is null || validated.Manifest is null)
                     throw new InvalidDataException($"Installed projection or manifest verification failed for '{item.PackageId}' {existing.Version}.");

@@ -21,6 +21,65 @@ public sealed partial class MainWindowViewModelShellViewTests
     private static readonly RuntimeShellView Subsessions = new("agent", "agent.subsessions");
 
     [Fact]
+    public Task DesktopManagement_WaitsForExplicitViewsAndKeepsWorkspaceAndNativeSelectionsIndependent()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+    {
+        var root = CreateTempDirectory();
+        using var store = new ShellStateService(Path.Combine(root, "shell-state.json"));
+        var views = FiveRegionViews();
+        store.Save(FiveRegionState(views));
+        var state = store.Load();
+        ShellStateSnapshotFactory.BeginDesktopManagement(state);
+        var installed = ShellStateSnapshotFactory.Clone(state);
+        ShellStateNormalizer.Normalize(installed, views, ShellNormalizationPolicy.AuthoritativeRuntimeSnapshot);
+        ShellStateSnapshotFactory.ApplyPackageLayout(installed, state);
+
+        var runtime = new NavigationRuntime();
+        runtime.Publish(new(Middle: new("agent", "view.Middle")));
+        var dispatcher = AvaloniaUiDispatcher.Instance;
+        var session = runtime.Connect(dispatcher, shareSelection: false);
+        await session.ReadInitialAsync(default);
+        Assert.Null(session.Selection);
+        await using var events = new RuntimeEventSubscriptionService(runtime, new DeveloperLogService());
+        var host = CreateRegisteredPackageViewHostService(dispatcher, views.Select(v => (v.PackageId, v.ViewId)).ToArray());
+        DisposablePackageView.ResetCreatedCount();
+        await using var harness = CreateHarness(root, runtime, host, host, deferInitialHostedViews: true,
+            uiDispatcher: dispatcher, initialState: state, initialViews: views, connections: runtime.Connections);
+        var shell = harness.ViewModel;
+        shell.ConnectNavigation(events, session);
+        await shell.ActivateDeferredInitialHostedViewsAsync();
+        shell.CompleteInitialReveal();
+        await WaitForConditionAsync(() => runtime.Disposals >= 2);
+        Assert.Equal(0, DisposablePackageView.CreatedCount);
+        Assert.DoesNotContain(shell.ListHotbarViews(), view => view.IsOpen);
+
+        Assert.True(await shell.OpenPackageViewPanelAsync("view.LeftTop"));
+        Assert.Equal(1, DisposablePackageView.CreatedCount);
+        runtime.Publish(new(RightTop: new("agent", "view.RightTop")));
+        session.Invalidate();
+        await WaitForConditionAsync(() => runtime.Disposals >= 3);
+        Assert.Empty(runtime.Writes);
+        Assert.Equal("view.LeftTop", shell.LeftTopPanel.ActiveViewId);
+        Assert.Null(shell.RightTopPanel.ActiveViewId);
+        Assert.Equal(1, DisposablePackageView.CreatedCount);
+        state.ViewOrder["view.Middle"] = 7;
+        await shell.FlushShellStateAsync();
+        var saved = store.Load();
+        Assert.False(saved.IsDesktopManagement);
+        Assert.Equal("view.Middle", saved.SelectedMiddleViewId);
+        Assert.Equal(7, saved.ViewOrder["view.Middle"]);
+        Assert.Null(state.SelectedMiddleViewId);
+        state.ViewPackageIds["view.Middle"] = "replacement";
+        await shell.FlushShellStateAsync();
+        Assert.Null(store.Load().SelectedMiddleViewId);
+
+        runtime.ReplaceInstance();
+        session.Invalidate();
+        await WaitForConditionAsync(() => !session.IsCurrent);
+        Assert.False(await shell.OpenPackageViewPanelAsync("view.Middle"));
+    });
+
+    [Fact]
     public Task SharedSelection_OpensRegisteredViewsOnlyAndPreservesUnavailablePanelsOnLocalEdits()
         => HeadlessAppCollection.DispatchAsync(async () =>
     {
@@ -333,8 +392,8 @@ public sealed partial class MainWindowViewModelShellViewTests
         public Func<Task>? BeforeWrite { get; set; }
         public bool LoseReply { get; set; }
 
-        public ShellNavigationSession Connect(IUiDispatcher? dispatcher = null) =>
-            new(Connections, Connections.CurrentSession, Current.RuntimeInstanceId, this, dispatcher ?? new ImmediateUiDispatcher());
+        public ShellNavigationSession Connect(IUiDispatcher? dispatcher = null, bool shareSelection = true) =>
+            new(Connections, Connections.CurrentSession, Current.RuntimeInstanceId, this, dispatcher ?? new ImmediateUiDispatcher(), shareSelection);
 
         public TClient CreateClient<TClient>() where TClient : class, IRuntimeClient =>
             this as TClient ?? throw new InvalidOperationException("Unexpected Runtime request.");

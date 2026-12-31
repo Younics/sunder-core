@@ -37,12 +37,13 @@ internal sealed partial class RemoteHostsViewModel
         bool CanSelect() => Current() && ticket == _selectionTicket && attempt.Current?.Revision == current.Revision
             && source.Owner == caller && VisibleWorkspace(caller);
 
-        // Promote a queued document without giving it a pane or making it
-        // interactive. A decline leaves the current workspace untouched.
+        // Check the verified reciprocal declaration before running a new
+        // destination. A declined link must never claim a pane.
         if (!_documents.TryGetValue(row.Key, out var destination))
         {
             MakeRoom();
-            destination = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null);
+            destination = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null,
+                links => CanSelect() && (request.Link is null || links.Contains(request.Link)));
         }
         if (destination.View != row.Item.View || destination.Key.Version != row.Item.Package.Version
             || destination.Key.SourceContentIdentity != row.Item.Package.SourceContentIdentity
@@ -53,7 +54,6 @@ internal sealed partial class RemoteHostsViewModel
         var mutation = Guid.NewGuid();
         attempt.Link = (mutation, stop);
         destination.FollowingLink = true;
-        destination.Selected?.TrySetResult();
         try
         {
             using var retired = destination.Stop.Token.Register(stop.Cancel);
@@ -131,6 +131,8 @@ internal sealed partial class RemoteHostsViewModel
         {
             attempt.Link = null;
             destination.FollowingLink = false;
+            if (destination.Owner is null && !destination.Startup.IsCompleted)
+                await RetireDocumentAsync(destination);
         }
     }
 }

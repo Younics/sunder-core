@@ -11,7 +11,7 @@ namespace Sunder.App.Composition;
 internal static class SunderAppComposition
 {
     public static ServiceProvider CreateServiceProvider(
-        Application application,
+        Func<Application> application,
         AppStartupOptions startupOptions,
         AppPackageResourceAssemblyRegistry packageResourceAssemblyRegistry)
         => CreateServices(application, startupOptions, packageResourceAssemblyRegistry)
@@ -21,13 +21,21 @@ internal static class SunderAppComposition
         Application application,
         AppStartupOptions startupOptions,
         AppPackageResourceAssemblyRegistry packageResourceAssemblyRegistry)
+        => CreateServices(() => application, startupOptions, packageResourceAssemblyRegistry);
+
+    private static ServiceCollection CreateServices(
+        Func<Application> application,
+        AppStartupOptions startupOptions,
+        AppPackageResourceAssemblyRegistry packageResourceAssemblyRegistry)
     {
         var services = new ServiceCollection();
 
-        services.AddSingleton(application);
+        // The primary launcher can prepare the local Host while Avalonia is
+        // starting. Resolve all UI services only after the App has attached.
+        services.AddSingleton(_ => application());
         services.AddSingleton(startupOptions);
         services.AddSingleton(packageResourceAssemblyRegistry);
-        services.AddSingleton<IUiDispatcher>(AvaloniaUiDispatcher.Instance);
+        services.AddSingleton<IUiDispatcher>(_ => AvaloniaUiDispatcher.Instance);
         services.AddSingleton<SunderAppSettings>(_ => SunderAppSettings.Load());
 
         services.AddSingleton<ShellStateService>();
@@ -85,7 +93,7 @@ internal static class SunderAppComposition
         services.AddSingleton(provider => new AppProcessPolicyLifetime(provider.GetRequiredService<RuntimeConnectionState>(), () =>
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                if (application is App app) app.RequestPolicyShutdown();
+                if (application() is App app) app.RequestPolicyShutdown();
             })));
         services.AddSingleton(provider => new PackageViewHostServiceFactory(
             provider.GetRequiredService<AppPackageShellViewService>(), provider.GetRequiredService<AppPackageSettingsNavigationService>(),

@@ -92,8 +92,16 @@ public sealed partial class RemoteHostsViewModelTests
                 Assert.Equal(expectedRanges, ranges);
                 Assert.True(checks > 0);
                 Assert.All(surfaces.Take(before), surface => Assert.Equal(1, surface.Disposals));
+                Assert.Equal(before, surfaces.Count);
+                var preparationChecks = checks;
+                await model.NavigateAsync("settings");
+                await model.SelectViewAsync(Assert.Single(model.PackageSettings));
+                Assert.True(checks > preparationChecks);
+                Assert.Equal(expectedRanges, ranges);
                 Assert.Equal(before + (denied ? 0 : 1), surfaces.Count);
                 if (!denied) Assert.Equal(bytes, surfaces[^1].Files![Entry.Name]);
+                await model.CloseViewAsync();
+                model.ShowViews();
                 Assert.Empty(session.Updates);
             }
 
@@ -304,7 +312,7 @@ public sealed partial class RemoteHostsViewModelTests
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
-            Assert.Equal(limit, surfaces.Count);
+            Assert.Empty(surfaces);
             Assert.Equal(packages.Where(p => p.PackageId != denied).Select(p => p.PackageId), reads);
             Assert.False(model.Preparation.IsCompleted);
             Assert.Contains("35", model.PreparationStatus);
@@ -315,7 +323,7 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.ProfileRemovedAsync(session.Host.Profile.DeviceId.ToString("D"));
                 await preparation.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(session.Disposed);
-                Assert.All(surfaces, surface => Assert.Equal(1, surface.Disposals));
+                Assert.Empty(surfaces);
                 Assert.Empty(model.PreparationStatus);
                 Assert.Equal(limit + 1, assets.Saves);
                 Assert.Empty(model.Profiles);
@@ -334,14 +342,12 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(limit + 2, assets.Files.Count);
             if (opening is null)
             {
-                Assert.Equal(limit, surfaces.Count);
-                Assert.All(surfaces, s => Assert.True(s.Covered && !s.Revealed && s.Disposals == 0));
+                Assert.Empty(surfaces);
                 await model.NavigateAsync("settings");
                 opening = model.SelectViewAsync(model.PackageSettings[^1]);
             }
             await opening.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(limit + 1, surfaces.Count);
-            Assert.Same(surfaces[^1].Content, model.PresentationContent);
+            Assert.Same(Assert.Single(surfaces).Content, model.PresentationContent);
             Assert.Equal(limit + 2, reads.Count);
             Assert.Equal(limit + 2, assets.Reads);
             Assert.Empty(session.Updates);

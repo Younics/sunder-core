@@ -18,8 +18,9 @@ internal sealed partial class PresentationApp : Application
     private static string _viewId = "";
     private static bool _light;
     private static bool _deferPresentation;
+    private static readonly PresentationTasks Tasks = new();
+    private static Task<PresentationHost>? _connection;
     private bool _presented;
-    private readonly PresentationTasks _tasks = new();
     private IAppPackageActivationV1? _activation;
     private IAppViewCallbacksV1? _callbacks;
     private Task _presenting = Task.CompletedTask;
@@ -30,7 +31,21 @@ internal sealed partial class PresentationApp : Application
             throw new InvalidOperationException("The presentation requires a declared view and theme.");
         _viewId = id;
         _light = args[1] == "light";
-        await AppBuilder.Configure<PresentationApp>().WithInterFont().StartBrowserAppAsync("out",
+        Lifetime.Token.ThrowIfCancellationRequested();
+        // The frame already has its private service port. Let the read-only
+        // profile request run during Avalonia startup. Composition still waits
+        // for the reply, including the negotiated content and response limits.
+        _connection = PresentationHost.ConnectAsync(Tasks, Lifetime.Token);
+        try { await StartAvaloniaAsync(); }
+        catch
+        {
+            await Close();
+            throw;
+        }
+    }
+
+    private static Task StartAvaloniaAsync()
+        => AppBuilder.Configure<PresentationApp>().WithInterFont().StartBrowserAppAsync("out",
             new BrowserPlatformOptions
             {
                 RegisterAvaloniaServiceWorker = false,
@@ -44,7 +59,6 @@ internal sealed partial class PresentationApp : Application
                 FrameworkAssetPathResolver = file => file.EndsWith("avalonia.js", StringComparison.Ordinal)
                     ? AvaloniaModule() : throw new InvalidDataException("Unsupported presentation module."),
             });
-    }
 
     public override void Initialize()
     {
@@ -63,10 +77,12 @@ internal sealed partial class PresentationApp : Application
         var token = Lifetime.Token;
         try
         {
+            var connection = _connection ?? throw new InvalidOperationException();
+            _connection = null;
+            var host = await connection;
+            token.ThrowIfCancellationRequested();
             if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime)
                 throw new InvalidOperationException("A Browser presentation requires a single view.");
-            var host = await PresentationHost.ConnectAsync(_tasks, token);
-            token.ThrowIfCancellationRequested();
             _activation = await new AppModule().CreateAsync(host, host);
             token.ThrowIfCancellationRequested();
             if (!host.Views.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(Identity.ViewIds))
@@ -94,7 +110,7 @@ internal sealed partial class PresentationApp : Application
         {
             if (ApplicationLifetime is ISingleViewApplicationLifetime lifetime) lifetime.MainView = null;
             if (!token.IsCancellationRequested) Report("unavailable");
-            await _tasks.DisposeAsync();
+            await Tasks.DisposeAsync();
         }
     }
 
@@ -153,10 +169,17 @@ internal sealed partial class PresentationApp : Application
         if (Lifetime.IsCancellationRequested) return;
         try { Lifetime.Cancel(); }
         catch (AggregateException) { /* A package callback cannot prevent task and view retirement. */ }
-        if (Current is not PresentationApp app) return;
+        // Close may precede the creation of Application.Current. In that case
+        // PresentAsync never claimed the request, so drain it here.
+        if (_connection is { } pending)
+        {
+            _connection = null;
+            await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
         // Warmup can itself be awaiting a queued delegate. Stop admission
         // before joining it and keep its services alive until the work drains.
-        await app._tasks.DisposeAsync();
+        await Tasks.DisposeAsync();
+        if (Current is not PresentationApp app) return;
         // A deferred navigation can still be awaiting a service reply when
         // the shell closes. Its failure must not skip view or module cleanup.
         try { await app._presenting; }

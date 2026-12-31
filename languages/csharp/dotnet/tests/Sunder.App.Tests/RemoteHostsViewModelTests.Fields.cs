@@ -103,13 +103,13 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.RefreshAsync();
                 await model.ConnectAsync(Assert.Single(model.Profiles));
                 await model.Preparation;
-                Assert.Single(surfaces);
+                Assert.Empty(surfaces);
                 Assert.Equal(["settings", "settings"], host.Calls);
                 Assert.Empty(model.MenuViews);
                 Assert.Empty(model.Pins);
                 await model.NavigateAsync("settings");
                 window.UpdateLayout();
-                var menu = view.FindControl<CompanionSettingsMenu>("SettingsMenu")!;
+                var menu = Assert.Single(view.GetVisualDescendants().OfType<CompanionSettingsMenu>());
                 Button For(object row) => menu.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter == row);
                 var root = Assert.Single(model.SettingsEntries, e => e.CanToggle);
                 var web = Assert.Single(model.SettingsEntries, e => e.IsChild);
@@ -136,6 +136,7 @@ public sealed partial class RemoteHostsViewModelTests
                 Assert.Null(page.Editor);
                 Assert.Null(model.FieldPage);
                 Assert.True(launcher.IsFocused && root.ShowChildren);
+                Assert.Empty(surfaces);
                 await Press(For(root.Row));
                 var original = Assert.IsAssignableFrom<Control>(model.PresentationContent);
                 await Press(Find("Credentials"));
@@ -348,7 +349,7 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.NavigateAsync("settings");
                 window.UpdateLayout();
                 var row = Assert.Single(model.PackageSettings);
-                var menu = view.FindControl<CompanionSettingsMenu>("SettingsMenu")!;
+                var menu = Assert.Single(view.GetVisualDescendants().OfType<CompanionSettingsMenu>());
                 Button Launcher() => menu.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter == row);
                 Assert.True(Launcher().Focus(NavigationMethod.Tab));
                 window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "");

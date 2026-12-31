@@ -79,8 +79,11 @@ internal static class ShellStateNormalizer
         ShellState state,
         IEnumerable<ShellPackageView> packageViews,
         IReadOnlySet<string>? unavailablePackageIds = null)
-        => state.SelectedMiddleViewId = ShellViewOrdering.GetOrderedViewsForPlacement(packageViews, state, RailPlacement.Middle)
+    {
+        if (state.IsDesktopManagement) return;
+        state.SelectedMiddleViewId = ShellViewOrdering.GetOrderedViewsForPlacement(packageViews, state, RailPlacement.Middle)
             .FirstOrDefault(view => unavailablePackageIds?.Contains(view.PackageId) != true)?.ViewId;
+    }
 
     internal static void RemoveViews(ShellState state, IReadOnlySet<string> removedIds)
     {

@@ -88,8 +88,10 @@ public sealed partial class MainWindowViewModelShellViewTests
             Assert.False(restarted.ShowAppUpdateButton);
         });
 
-    [Fact]
-    public async Task AutomaticAppChecksUseTheSavedIntervalAndStageEachOptedInDownloadOnce()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutomaticAppChecksUseTheSavedIntervalAndStageEachOptedInDownloadOnce(bool fromDesktop)
     {
         using var temp = TemporaryDirectoryScope.Create("sunder-update-schedule");
         var manager = new TestUpdateManager(temp.RootPath);
@@ -100,9 +102,16 @@ public sealed partial class MainWindowViewModelShellViewTests
         using var prompt = new AppUpdatePromptViewModel(service, action => action());
         var clock = new ManualTimeProvider();
         using var stop = new CancellationTokenSource();
-        var checks = service.RunAutomaticChecksAsync(stop.Token, clock);
+        var checks = service.RunAutomaticChecksAsync(stop.Token, clock, deferFirstCheck: fromDesktop);
         try
         {
+            if (fromDesktop)
+            {
+                clock.Advance(TimeSpan.FromMinutes(59));
+                Assert.Equal(0, manager.Checks);
+                clock.Advance(TimeSpan.FromMinutes(1));
+                await AsyncAssert.WaitForConditionAsync(() => manager.Checks == 1);
+            }
             Assert.Equal(1, manager.Checks);
             manager.Version = "2.0.0";
             clock.Advance(TimeSpan.FromMinutes(59));

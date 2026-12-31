@@ -59,7 +59,7 @@ public sealed partial class GeneratedAppProcessPolicyTests(GeneratedOwnedRpcPack
             Assert.True(stage.Success, stage.OperationResult.Message);
             var commit = await client.CommitPackageStoreStageAsync(stage.StageId!, stage.OperationResult);
             Assert.True(commit.Success, string.Join(" | ", commit.Errors));
-            var snapshot = Assert.Single(app.Services.GetRequiredService<RuntimePackageUiService>().GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
+            var snapshot = Assert.Single(await app.Services.GetRequiredService<RuntimePackageUiService>().GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
             var source = Assert.Single(app.Services.GetRequiredService<PackageSessionState>().GetActivePackageSources());
             var key = new SunderPackageTargetKey("app", PackageTargetSelection.GetCurrentRuntimeIdentifier());
             Assert.True(SunderPackageTargetResolver.TryResolveTarget(source.Manifest!, key, out var target));

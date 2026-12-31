@@ -27,6 +27,11 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is [DesktopBrowserGuard.Argument])
+        {
+            Environment.ExitCode = DesktopBrowserGuard.RunAsync().GetAwaiter().GetResult();
+            return;
+        }
         StartupTimestamp = Stopwatch.GetTimestamp();
         var selection = AppRecoveryRestart.ReadHostTicket();
         if (args is [DesktopHostChoice.Remote]) InitialSelection = selection;
@@ -80,7 +85,11 @@ sealed class Program
             return;
         }
 
-        var exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        using var preparation = DesktopStartup.Included && SingleInstanceCoordinator is { IsPrimary: true }
+            && DesktopStartup.Eligible(StartupOptions, StartupOptions.RuntimeUrl)
+            ? new DesktopPreparation(StartupOptions)
+            : null;
+        var exitCode = BuildAvaloniaApp(preparation).StartWithClassicDesktopLifetime(args);
         if (exitCode == 0 && RestartRemoteHosts is { } remote)
             AppRecoveryRestart.SwitchHost(remote, RestartSelection);
         else if (exitCode == 0 && RecoveryRestartUrl is { } url)
@@ -154,9 +163,11 @@ sealed class Program
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
-    public static AppBuilder BuildAvaloniaApp() =>
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(null);
+
+    private static AppBuilder BuildAvaloniaApp(DesktopPreparation? preparation) =>
         AppBuilder
-            .Configure<App>()
+            .Configure(() => new App(preparation))
             .UsePlatformDetect()
             .With(
                 new AvaloniaNativePlatformOptions

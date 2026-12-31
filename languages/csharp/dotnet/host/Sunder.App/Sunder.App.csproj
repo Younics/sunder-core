@@ -6,6 +6,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Images\app.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <DefineConstants Condition="'$(SunderDesktopShellRoot)' != ''">$(DefineConstants);SUNDER_INSTALLED_DESKTOP</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

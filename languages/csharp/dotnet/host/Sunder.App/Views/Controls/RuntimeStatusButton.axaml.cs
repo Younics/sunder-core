@@ -36,9 +36,11 @@ public partial class RuntimeStatusButton : UserControl
         picker.SetLocalContent(details);
         ((Button)Content!).Classes.Add("open");
         Arrow.RenderTransform = new RotateTransform(180);
-        picker.DataContext = _picker = new DevicePickerViewModel(Connections ??
-            new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath)), null, Environment.MachineName, ChooseAsync)
-            { NativeWorkspace = true };
+        // Reopening the flyout replaces its rows, but keeps the same profile
+        // gate while any cancelled native credential prompt drains.
+        Connections ??= new CompanionConnections(new NativeCompanionProfiles(AppLocalState.RootPath));
+        picker.DataContext = _picker = new DevicePickerViewModel(Connections, null, Environment.MachineName, ChooseAsync)
+            { NativeWorkspace = true, WorkspaceOpen = DesktopBrowser.IsOpen };
         _shell = shell;
         shell.PropertyChanged += ShellChanged;
         UpdateLocalDevice(shell);

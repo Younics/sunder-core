@@ -92,6 +92,31 @@ public sealed class UserHostPayloadStoreTests
         }
     }
 
+    [WindowsFact]
+    public void Prepare_ParallelOpensKeepTheOrderedIdentityAndReleasePartialGroups()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var source = CreatePayloadSource(root, "source", "one");
+            for (var n = 34; n >= 0; --n)
+                File.WriteAllBytes(Path.Combine(source, $"part-{n:00}.dat"), Enumerable.Repeat((byte)n, n).ToArray());
+            var store = new UserHostPayloadStore(source, Path.Combine(root, "payloads"), "1.0.0");
+            using (File.Open(Path.Combine(source, "part-33.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsAny<IOException>(() => store.Prepare());
+            foreach (var path in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None).Dispose();
+
+            using var payload = store.Prepare();
+            // Same path, mode, length and byte sequence as the serial verifier.
+            Assert.Equal("212DE9F7612C45B39F08888ED358C0FA176A32B9D373113805BDC35E20A0A640", payload.ContentSha256);
+            File.WriteAllBytes(Path.Combine(payload.DirectoryPath, "part-34.dat"), new byte[34]);
+            Assert.Throws<InvalidDataException>(() => store.Commit(payload));
+            Assert.Null(store.CommittedDeploymentIdentity);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public void Commit_AdvancesDescriptorAndRemovesPreviousPayload()
     {

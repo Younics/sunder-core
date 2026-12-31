@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sunder.App.Features.Shell.Layout;
+using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
 using Sunder.App.Services;
 using Sunder.App.Themes;
@@ -10,6 +11,41 @@ namespace Sunder.App.Tests;
 
 public sealed class ShellStateServiceTests
 {
+    [Fact]
+    public async Task DesktopManagement_PreservesOnlyKnownNativeSelectionsAtTheirOriginalPins()
+    {
+        using var store = new ShellStateService(Path.Combine(CreateTempDirectory(), "shell-state.json"));
+        var saved = new ShellState
+        {
+            SelectedLeftTopViewId = "ownerless",
+            SelectedLeftBottomViewId = "moved",
+            SelectedRightTopViewId = "removed",
+            SelectedRightBottomViewId = "hidden",
+            ClosedMiddleViewId = "chat",
+        };
+        foreach (var placement in ShellPlacementCatalog.All)
+        {
+            var id = ShellSelectionState.GetRememberedViewId(saved, placement)!;
+            saved.ViewPlacements[id] = placement;
+            if (id != "ownerless") saved.ViewPackageIds[id] = "agent";
+        }
+        await store.SaveAsync(saved);
+        var management = store.Load();
+        ShellStateSnapshotFactory.BeginDesktopManagement(management);
+        management.ViewPlacements["moved"] = RailPlacement.RightTop;
+        management.ViewPlacements.Remove("removed");
+        management.HiddenHotbarViewIds.Add("hidden");
+        management.SelectedRightTopViewId = "moved";
+        await store.FlushAsync(management);
+
+        var result = store.Load();
+        Assert.All(ShellPlacementCatalog.All, placement => Assert.Null(ShellSelectionState.GetSelectedViewId(result, placement)));
+        Assert.Equal("chat", result.ClosedMiddleViewId);
+        Assert.Equal(RailPlacement.RightTop, result.ViewPlacements["moved"]);
+        Assert.Contains("hidden", result.HiddenHotbarViewIds);
+        Assert.Equal("moved", management.SelectedRightTopViewId);
+    }
+
     [Fact]
     public void TaskTerminologyPreservesExistingPopoverSettingKeys()
     {

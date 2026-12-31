@@ -11,7 +11,7 @@ namespace Sunder.App.Tests;
 public sealed partial class RemoteHostsViewModelTests
 {
     [Fact]
-    public Task SavedHostsCheckPresenceInOrderWithoutOpeningAWorkspace()
+    public Task SlowPresenceDoesNotBlockOtherRowsOrOpenAWorkspace()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -39,8 +39,8 @@ public sealed partial class RemoteHostsViewModelTests
                 Assert.Empty(calls);
                 var opening = model.ShowDevicesAsync();
                 var picker = model.Picker!;
-                Assert.Equal([store.First], calls);
-                Assert.All(picker.Rows, row => Assert.Equal("Checking…", row.Availability));
+                Assert.Equal(store.Saved, calls);
+                Assert.Equal(["Checking…", "Runtime stopped", "Offline"], picker.Rows.Select(row => row.Availability));
                 first.SetResult(true);
                 await opening;
                 Assert.Equal(store.Saved, calls);
@@ -71,6 +71,43 @@ public sealed partial class RemoteHostsViewModelTests
                 }, "saved-hosts");
             }
             finally { window.Close(); }
+        });
+
+    [Fact]
+    public Task PresenceBoundsConcurrencyPrioritizesDetailsAndDiscardsResultsAfterTheSharedDeadline()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var clock = new Sunder.Core.TestSupport.ManualTimeProvider();
+            var store = new Directory();
+            var replies = new List<TaskCompletionSource<bool>>();
+            var probes = new List<(RememberedHost Host, CancellationToken Token)>();
+            for (var i = 0; i < RememberedHost.Capacity; ++i)
+                store.Saved.Add(new($"Host {i}", new(new(Guid.NewGuid(), new('a', 64), new('b', 32)), Guid.NewGuid()), new('c', 64)));
+            store.Probe = (host, token) =>
+            {
+                probes.Add((host, token));
+                var source = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                replies.Add(source);
+                return source.Task;
+            };
+            var picker = new DevicePickerViewModel(store, null, null, (_, _, _) => throw new InvalidOperationException())
+                { Clock = clock };
+            var opening = picker.StartAsync(Task.CompletedTask);
+            Assert.Equal(store.Saved.Take(3), probes.Select(p => p.Host));
+            picker.InspectCommand.Execute(picker.Rows[^1]);
+            replies[1].SetResult(true);
+            await AsyncAssert.WaitForConditionAsync(() => probes.Count == 4);
+            Assert.Equal(store.Saved[^1], probes[^1].Host);
+            Assert.Equal(store.Saved.Select(h => h.Name), picker.Rows.Select(d => d.Name));
+            clock.Advance(TimeSpan.FromSeconds(8));
+            await AsyncAssert.WaitForConditionAsync(() => picker.Rows[^1].Availability == "Not checked");
+            Assert.True(probes[0].Token.IsCancellationRequested && probes[2].Token.IsCancellationRequested && probes[3].Token.IsCancellationRequested);
+            Assert.False(opening.IsCompleted);
+            foreach (var reply in replies) reply.TrySetResult(true);
+            await opening;
+            Assert.Equal(4, probes.Count);
+            Assert.Equal("Available", picker.Rows[1].Availability);
+            Assert.All(picker.Rows.Where(d => d != picker.Rows[1]), d => Assert.Equal("Not checked", d.Availability));
         });
 
     [Fact]

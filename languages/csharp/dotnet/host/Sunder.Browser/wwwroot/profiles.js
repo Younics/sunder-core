@@ -269,16 +269,58 @@ export async function hashAsset(bytes) {
 // same transaction so a late download cannot recreate a forgotten library.
 const library = id => IDBKeyRange.bound([id], [id, []]);
 export async function readAsset(metadata, digest, size) {
+    const group = await readAssets(metadata, [digest], [size]);
+    return group[digest] ? { bytes: group[digest] } : {};
+}
+
+export function beginAssetRead() { return new AbortController(); }
+export function cancelAssetRead(read) { read.abort(); }
+
+// Keep the enrollment check and all lookups in one transaction. Reading a
+// Blob is asynchronous, so do that after commit, once we know the group fits.
+export async function readAssets(metadata, digests, sizes, control) {
+    const signal = control?.signal;
+    signal?.throwIfAborted();
+    if (!digests.length || digests.length > 32 || digests.length !== sizes.length) throw invalid();
+    let total = 0;
+    for (let i = 0; i < sizes.length; ++i) {
+        if (!/^[0-9a-f]{64}$/.test(digests[i]) || !Number.isInteger(sizes[i]) ||
+            sizes[i] < 0 || sizes[i] > 32 * 1024 * 1024) throw invalid();
+        total += sizes[i];
+    }
+    if (sizes.length > 1 && total > 8 * 1024 * 1024) throw invalid();
     const row = identity(metadata);
     const local = row.id === workspace;
-    const file = await transaction("readonly", local ? ["hosts", "keys", "assets"] : ["hosts", "assets"], (hosts, keys, on, tx) => {
+    const files = [];
+    await transaction("readonly", local ? ["hosts", "keys", "assets"] : ["hosts", "assets"], (hosts, keys, on, tx) => {
+        signal?.throwIfAborted();
         on((local ? keys : hosts).get(row.id), current => {
+            signal?.throwIfAborted();
             check(current, row);
-            on(tx.objectStore("assets").get([row.id, digest]), value => value);
+            const assets = tx.objectStore("assets");
+            for (let i = 0; i < digests.length; ++i) {
+                const digest = digests[i];
+                on(assets.get([row.id, digest]), file => {
+                    if (file instanceof Blob && file.size === sizes[i]) files.push([digest, file]);
+                });
+            }
         });
     }, { cache: true });
-    if (!(file instanceof Blob) || file.size !== size) return {};
-    return { bytes: new Uint8Array(await file.arrayBuffer()) };
+    const result = {};
+    async function read() {
+        // A Blob read cannot be cancelled. Drain only the already started
+        // reads before the next selected view takes over the transfer gate.
+        while (files.length && !signal?.aborted) {
+            const [digest, file] = files.pop();
+            try {
+                result[digest] = new Uint8Array(await file.arrayBuffer());
+                if (file.size >= 64 * 1024) result["blob:" + digest] = file;
+            } catch { /* Repair just this file from the authenticated Host. */ }
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(files.length, 4) }, read));
+    signal?.throwIfAborted();
+    return result;
 }
 
 export function saveAsset(metadata, digest, bytes, maxFiles, maxBytes) {

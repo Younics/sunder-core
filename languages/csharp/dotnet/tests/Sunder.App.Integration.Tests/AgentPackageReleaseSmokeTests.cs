@@ -38,7 +38,7 @@ public sealed class AgentPackageReleaseSmokeTests
         // expired alias or synthesize an App permit for offline bytes.
         await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, imports, [AgentCurrentBaseline.AgentId], deadline.Token);
         await host.LoadAsync(deadline.Token);
-        var fresh = Assert.Single(host.Ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
+        var fresh = Assert.Single(await host.Ui.GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier(), deadline.Token));
         var package = Assert.Single(host.Sessions.GetActivePackages());
         Assert.Equal(metadata.Snapshot.ContentHash, fresh.ContentHash);
         Assert.Equal(metadata.Snapshot.SourceContentIdentity, fresh.SourceContentIdentity);

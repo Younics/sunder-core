@@ -10,6 +10,7 @@ using Sunder.App.Themes;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.Companions;
+using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 using Sunder.Sdk.Notifications;
 
@@ -17,8 +18,10 @@ namespace Sunder.App;
 
 public partial class App : Application
 {
-    private readonly AppPackageResourceAssemblyRegistry _packageResourceAssemblyRegistry = new();
+    private readonly AppPackageResourceAssemblyRegistry _packageResourceAssemblyRegistry;
+    private readonly DesktopPreparation? _preparation;
     private readonly OwnedTaskObserver _tasks = new("Sunder application");
+    internal DesktopBrowserWindows DesktopWindows { get; }
     private readonly AppShutdownCoordinator _shutdown;
     private readonly Action<Action> _postShutdownCompletion;
     private readonly Action<IClassicDesktopStyleApplicationLifetime, int> _shutdownDesktop;
@@ -34,16 +37,23 @@ public partial class App : Application
     private bool _allowWindowClose;
     private bool _allowDesktopShutdown;
 
-    public App() : this(
+    public App() : this(null) { }
+
+    internal App(DesktopPreparation? preparation) : this(
         action => Dispatcher.UIThread.Post(action),
-        (desktop, exitCode) => desktop.Shutdown(exitCode))
+        (desktop, exitCode) => desktop.Shutdown(exitCode), preparation)
     {
     }
 
     internal App(
         Action<Action> postShutdownCompletion,
-        Action<IClassicDesktopStyleApplicationLifetime, int> shutdownDesktop)
+        Action<IClassicDesktopStyleApplicationLifetime, int> shutdownDesktop,
+        DesktopPreparation? preparation = null)
     {
+        _preparation = preparation;
+        DesktopWindows = preparation?.Windows ?? new();
+        if (preparation is null) DesktopWindows.BindPanels(ShowDesktopWindow);
+        _packageResourceAssemblyRegistry = preparation?.Resources ?? new();
         _shutdown = new AppShutdownCoordinator(_tasks);
         _postShutdownCompletion = postShutdownCompletion;
         _shutdownDesktop = shutdownDesktop;
@@ -77,13 +87,14 @@ public partial class App : Application
                 return;
             }
         }
-        _serviceProvider = SunderAppComposition.CreateServiceProvider(
-            this,
+        var services = _preparation?.Attach(this) ?? SunderAppComposition.CreateServiceProvider(
+            () => this,
             Program.StartupOptions,
             _packageResourceAssemblyRegistry
         );
-        _processPolicy = _serviceProvider.GetRequiredService<AppProcessPolicyLifetime>();
-        _serviceProvider.GetRequiredService<IThemeManager>().Initialize();
+        var opening = _preparation?.Opening;
+        if (_preparation is null) _serviceProvider = services;
+        services.GetRequiredService<IThemeManager>().Initialize();
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -92,12 +103,22 @@ public partial class App : Application
             _shutdownWindow = loadingWindow;
             loadingWindow.Closing += OnDesktopMainWindowClosing;
 
-            loadingWindow.Opened += (_, _) =>
+            loadingWindow.Opened += BeginStartup;
+            void BeginStartup(object? sender, EventArgs args)
             {
+                loadingWindow.Opened -= BeginStartup;
+                if (_desktopShutdownTask is not null) return;
+                // Until this window actually opens, framework startup can fail
+                // without ever entering the dispatcher's shutdown sequence.
+                _preparation?.Claim(_tasks);
+                _serviceProvider = services;
                 var shutdownAfterStartup = false;
                 var startupTask = _tasks.RunTracked(
                     async cancellationToken =>
                     {
+                        if (opening is not null &&
+                            await TryStartDesktopAsync(opening, desktop, loadingWindow, loadingViewModel, cancellationToken))
+                            return;
                         shutdownAfterStartup = await CompleteStartupSafelyAsync(
                             desktop,
                             loadingWindow,
@@ -121,7 +142,7 @@ public partial class App : Application
                     TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default
                 );
-            };
+            }
             desktop.MainWindow = loadingWindow;
         }
 
@@ -182,6 +203,9 @@ public partial class App : Application
 
         try
         {
+            // Only native package activation needs process supervision. Keep
+            // it alive through teardown once the native shell starts.
+            _processPolicy ??= _serviceProvider!.GetRequiredService<AppProcessPolicyLifetime>();
             var notificationService = ResolveStartupNotificationService(_serviceProvider);
             var outcome = await StartupFallbackRunner.RunAsync(
                 async (openCoreShell, attemptCancellationToken) =>
@@ -346,6 +370,9 @@ public partial class App : Application
             startupAttempt.EnterPhase(StartupPhase.InitialViewActivation);
             await startup.PrepareForRevealAsync(loadingWindow, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            // A cancelled Devices prompt can still own the profile lease.
+            if (_desktopEntry?.Connections is { } connections)
+                startup.MainWindow.UseDeviceConnections(connections);
             _shutdownWindow = startup.MainWindow;
             startup.MainWindow.Closing += OnDesktopMainWindowClosing;
             startupAttempt.EnterPhase(StartupPhase.Reveal);
@@ -373,7 +400,7 @@ public partial class App : Application
             try
             {
                 session.AcceptSingleInstanceCoordinator(Program.SingleInstanceCoordinator);
-                session.StartPostRevealWork(openCoreShell, Program.StartupOptions.LaunchRequest);
+                session.StartPostRevealWork(openCoreShell, Program.StartupOptions.LaunchRequest, fromDesktop: _desktopEntry is not null);
             }
             catch (Exception ex)
             {
@@ -431,6 +458,37 @@ public partial class App : Application
                 "Unhandled application-domain exception.",
                 e.ExceptionObject as Exception
             );
+    }
+
+    internal void ShowDesktopWindow(RuntimeConnectionState.LocalHostOperation owner, HostDesktopWindow panel,
+        CancellationToken lifetime)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (lifetime.IsCancellationRequested || _desktopShutdownTask is not null) return;
+            _tasks.Run(async token =>
+            {
+                var panelLifetime = lifetime;
+                if (_session is null && _desktopEntry is { } entry)
+                {
+                    if (await entry.RequestAsync(owner, panel, lifetime, token) is not { } accepted) return;
+                    panelLifetime = accepted;
+                }
+                if (token.IsCancellationRequested || panelLifetime.IsCancellationRequested || _session is not { } session
+                    || _desktopLifetime?.MainWindow != session.MainWindow) return;
+                owner.EnsureCurrent();
+                var window = session.MainWindow;
+                if (window.OwnedWindows.FirstOrDefault(w => w.IsVisible) is { } dialog)
+                {
+                    dialog.Activate();
+                    return;
+                }
+                session.WindowLauncher.ActivateMainWindow();
+                owner.EnsureCurrent();
+                if (token.IsCancellationRequested || panelLifetime.IsCancellationRequested || session != _session) return;
+                await window.ShowDesktopPanelAsync(panel);
+            }, "showing a Desktop window");
+        });
     }
 
     private void OnDesktopMainWindowClosing(object? sender, WindowClosingEventArgs e)
@@ -543,6 +601,7 @@ public partial class App : Application
 
         _processPolicy?.BeginShutdown();
         _session?.BeginShutdown();
+        _desktopEntry?.Close();
         if (_remoteHosts is { } remote)
         {
             _remoteHosts = null;
@@ -601,6 +660,8 @@ public partial class App : Application
     private async Task ShutdownCoreAsync()
     {
         _allowWindowClose = true;
+        await BoundedCleanup.RunAsync("closing the installed Desktop workspace", () => DesktopWindows.DisposeAsync().AsTask(),
+            AppShutdownBudgets.BrowserCleanup).ConfigureAwait(false);
         if (_remoteCleanup is { } cleanup)
             await BoundedCleanup.RunAsync("closing the remote Host connection", () => cleanup,
                 AppShutdownBudgets.RuntimeSubscription).ConfigureAwait(false);
@@ -616,7 +677,7 @@ public partial class App : Application
             {
                 await BoundedCleanup
                     .RunAsync(
-                        "disposing application services after incomplete startup",
+                        "disposing application services without a native shell",
                         async () => await serviceProvider.DisposeAsync().ConfigureAwait(false),
                         AppShutdownBudgets.ServiceProvider
                     )

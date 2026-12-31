@@ -157,14 +157,14 @@ public sealed partial class RemoteHostsViewModelTests
             await model.ConnectAsync(Assert.Single(model.Profiles));
             Assert.True(model.SplitBottom);
             await model.Preparation;
-            Assert.Equal(10, active.Count);
+            Assert.Equal(5, active.Count);
             Assert.Equal(5, active.Count(x => x.Revealed));
             Assert.All(active, x => Assert.Equal(!x.Revealed, x.Covered));
             var middle = active.Single(x => x.Content == model.Middle.Content);
             await model.NavigateAsync("settings");
             await model.SelectViewAsync(Assert.Single(model.PackageSettings));
             var settings = active.Single(s => s.View == Settings);
-            Assert.Equal(10, active.Count);
+            Assert.Equal(6, active.Count);
             Assert.Same(settings.Content, model.PresentationContent);
             model.CoverPanes(new Rect(40, 40, 640, 480), true, false);
             Assert.True(active.All(x => x.Covered == (x != settings)));
@@ -181,7 +181,7 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.True(model.SplitBottom);
             Assert.Same(middle.Content, model.Middle.Content);
             Assert.False(model.ModalOpen);
-            Assert.Equal(10, active.Count);
+            Assert.Equal(6, active.Count);
             Assert.Empty(session.Updates);
             await model.BackAsync();
             Assert.All(active, x => Assert.Equal(1, x.Disposals));
@@ -268,7 +268,7 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.True(replacement.Revealed);
             Assert.False(delayed.Revealed);
             Assert.True(delayed.Covered);
-            Assert.Equal(0, delayed.Disposals);
+            Assert.Equal(1, delayed.Disposals);
             Assert.Same(replacement.Content, model.Middle.Content);
             Assert.Same(right, model.Right.Content);
         });

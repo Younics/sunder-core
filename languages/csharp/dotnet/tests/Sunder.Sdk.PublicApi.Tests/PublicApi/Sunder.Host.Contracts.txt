@@ -7,6 +7,7 @@ type public static class Sunder.Host.Contracts.HostCompanionActions
   field public const System.String EnableDirect = "enable-direct"
   field public const System.String Invite = "invite"
   field public const System.String LaunchBrowser = "launch-browser"
+  field public const System.String LaunchDesktop = "launch-desktop"
   field public const System.String LinkHub = "link-hub"
   field public const System.String Open = "open"
   field public const System.String PrepareRecovery = "prepare-recovery"
@@ -114,6 +115,7 @@ type public sealed class Sunder.Host.Contracts.HostCompanionReply : System.IEqua
   method public .ctor(Sunder.Host.Contracts.HostCompanionStatus Status, System.String? InvitationLink, Sunder.Host.Contracts.HostCompanionRecovery? Recovery = null)
   property Sunder.Host.Contracts.HostCompanionRecovery? Recovery { public get; public init; }
   property Sunder.Host.Contracts.HostCompanionStatus Status { public get; public init; }
+  property System.Guid? DesktopLaunchId { public get; public init; }
   property System.String? BrowserLink { public get; public init; }
   property System.String? InvitationLink { public get; public init; }
   method public Sunder.Host.Contracts.HostCompanionReply <Clone>$()
@@ -150,6 +152,11 @@ type public static class Sunder.Host.Contracts.HostDeploymentIdentity
   field public const System.String Sha256Prefix = "host-payload-v1:sha256:"
   method public static System.Boolean IsValid(System.String? value)
   method public static System.String FromSha256(System.String sha256)
+type public enum Sunder.Host.Contracts.HostDesktopWindow : System.Byte, System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+  field public const Sunder.Host.Contracts.HostDesktopWindow Devices = 1
+  field public const Sunder.Host.Contracts.HostDesktopWindow Packages = 3
+  field public const Sunder.Host.Contracts.HostDesktopWindow RemoteAccess = 2
+  field public System.Byte value__
 type public sealed class Sunder.Host.Contracts.HostHandshakeResponse : System.IEquatable<Sunder.Host.Contracts.HostHandshakeResponse>
   method public .ctor(System.String ProtocolIdentity, System.Int32 ProtocolRevision, System.Int32 MinimumSupportedRevision, System.Int32 MaximumSupportedRevision, System.Guid HostId, System.Guid SupervisorInstanceId, System.Collections.Generic.IReadOnlyList<System.String> SupportedFeatures, Sunder.Host.Contracts.HostProductVersionDiagnostics Product)
   property System.Int32 MaximumSupportedRevision { public get; public init; }
@@ -262,6 +269,7 @@ type public static class Sunder.Host.Contracts.HostProtocolFeatures
   field public const System.String CompanionStacksV1 = "companion-stacks.v1"
   field public const System.String CompanionSyncV1 = "companion-sync.v1"
   field public const System.String CompanionWorkerSettingsV1 = "companion-worker-settings.v1"
+  field public const System.String DesktopWorkspaceV1 = "desktop-workspace.v1"
   field public const System.String DurableOperationsV1 = "durable-operations.v1"
   field public const System.String PermissionChecksV1 = "permission-checks.v1"
   field public const System.String RuntimeGatewayV1 = "runtime-gateway.v1"

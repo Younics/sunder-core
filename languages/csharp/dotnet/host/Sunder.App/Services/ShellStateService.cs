@@ -36,7 +36,7 @@ public sealed class ShellStateService : IDisposable
                 state.ViewPackageIds = new Dictionary<string, string>(state.ViewPackageIds ?? [], StringComparer.OrdinalIgnoreCase);
                 state.ViewOrder = new Dictionary<string, int>(state.ViewOrder ?? [], StringComparer.OrdinalIgnoreCase);
                 state.HiddenHotbarViewIds = new HashSet<string>(state.HiddenHotbarViewIds ?? [], StringComparer.OrdinalIgnoreCase);
-                state.ThemeId = string.IsNullOrWhiteSpace(state.ThemeId) ? SunderThemeDefinition.GraphiteDark.Id : state.ThemeId;
+                state.ThemeId = string.IsNullOrWhiteSpace(state.ThemeId) ? SunderThemeDefinition.GraphiteDarkId : state.ThemeId;
 
                 if (state.LayoutVersion != ShellState.CurrentLayoutVersion)
                 {
@@ -81,6 +81,22 @@ public sealed class ShellStateService : IDisposable
             // an old disk revision without carrying old UI preferences.
             if (!allowStale && state.Revision < persisted.Revision) return persisted.Revision;
             if (state.IsRemoteProjection) ShellStateSnapshotFactory.ApplyPackageLayout(persisted, state);
+            else if (state.IsDesktopManagement)
+            {
+                // Preserve pin and geometry edits, but keep the ordinary native
+                // window's selections only while the same package owns them.
+                ShellStateSnapshotFactory.ApplySelection(persisted, state);
+                foreach (var placement in ShellPlacementCatalog.All)
+                {
+                    if (ShellSelectionState.GetRememberedViewId(state, placement) is not { } id) continue;
+                    var owner = persisted.ViewPackageIds.GetValueOrDefault(id);
+                    if (string.IsNullOrWhiteSpace(owner)
+                        || !StringComparer.OrdinalIgnoreCase.Equals(owner, state.ViewPackageIds.GetValueOrDefault(id))
+                        || state.HiddenHotbarViewIds.Contains(id)
+                        || !state.ViewPlacements.TryGetValue(id, out var current) || current != placement)
+                        ShellSelectionState.SetSelectedViewId(state, placement, null);
+                }
+            }
             state.Revision = Math.Max(state.Revision, persisted.Revision) + 1;
             WriteCore(state);
             return state.Revision;

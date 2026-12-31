@@ -2,15 +2,67 @@ using System.Buffers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Sunder.Package.Format;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Packaging;
 
 namespace Sunder.Runtime.Host.Services;
 
-internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
+internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDisposable
 {
     private const int CurrentSchemaVersion = 2;
+
+    // The catalog and the directories it names change in one journaled operation.
+    // On Windows even a read handle to a child can prevent its parent from moving.
+    // A queued writer takes all permits before later readers can start. Keep leases
+    // local to file access: never wait for a client, a Worker or the Registry here.
+    private const int MaxReaders = 32;
+    private readonly ConcurrencyLimiter _access = new(new ConcurrencyLimiterOptions
+    {
+        PermitLimit = MaxReaders,
+        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+        QueueLimit = int.MaxValue,
+    });
+
+    public void Dispose() => _access.Dispose();
+
+    internal async ValueTask<ReadLease> OpenReadAsync(CancellationToken token)
+        => new(this, await AcquireAsync(1, token));
+
+    internal async ValueTask<UpdateLease> OpenUpdateAsync(CancellationToken token)
+        => new(this, await AcquireAsync(MaxReaders, token));
+
+    private async ValueTask<RateLimitLease> AcquireAsync(int permits, CancellationToken token)
+    {
+        var lease = await _access.AcquireAsync(permits, token);
+        if (lease.IsAcquired) return lease;
+        lease.Dispose();
+        throw new RuntimeUnavailableException("The installed package store is unavailable.");
+    }
+
+    internal class ReadLease(InstalledPackageStore store, RateLimitLease lease) : IDisposable
+    {
+        protected InstalledPackageStore Store { get; } = store;
+
+        public void Dispose() => lease.Dispose();
+
+        internal Task<IReadOnlyList<InstalledPackageRecord>> ListAsync(CancellationToken token)
+            => Store.ReadCatalogAsync(token);
+
+        internal async Task<InstalledPackageRecord?> GetAsync(string packageId, CancellationToken token)
+            => (await ListAsync(token)).FirstOrDefault(package =>
+                string.Equals(package.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
+
+        internal Task<InstalledPackageDescriptor> ToDescriptorAsync(InstalledPackageRecord package, CancellationToken token)
+            => ValidateDescriptorAsync(package, token);
+    }
+
+    internal sealed class UpdateLease(InstalledPackageStore store, RateLimitLease lease) : ReadLease(store, lease)
+    {
+        internal Task WriteAsync(IReadOnlyList<InstalledPackageRecord> packages, CancellationToken token)
+            => Store.WriteCatalogAsync(packages, token);
+    }
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -24,6 +76,12 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
     };
 
     public async Task<IReadOnlyList<InstalledPackageRecord>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        using var read = await OpenReadAsync(cancellationToken);
+        return await read.ListAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<InstalledPackageRecord>> ReadCatalogAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(paths.StateFilePath))
         {
@@ -79,8 +137,16 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
     }
 
     public async Task<InstalledPackageRecord?> GetAsync(string packageId, CancellationToken cancellationToken = default)
-        => (await ListAsync(cancellationToken)).FirstOrDefault(package =>
-            string.Equals(package.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
+    {
+        using var read = await OpenReadAsync(cancellationToken);
+        return await read.GetAsync(packageId, cancellationToken);
+    }
+
+    internal async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token)
+    {
+        using var read = await OpenReadAsync(token);
+        return await InstalledPackageProjection.VerifyRetainedManifestAsync(package, token);
+    }
 
     // A single presentation can require thousands of small reads. Reuse the
     // validated parse only for exactly identical catalog content. Do not infer
@@ -90,6 +156,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
 
     internal async Task<InstalledPackageRecord?> ReadForPresentationAsync(string packageId, CancellationToken token)
     {
+        using var read = await AcquireAsync(1, token);
         if (!File.Exists(paths.StateFilePath)) return null;
         var parsed = await ReadPresentationCatalogAsync(token);
         return parsed.Records.FirstOrDefault(p => p.PackageId == packageId);
@@ -104,8 +171,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             var parsed = Volatile.Read(ref _presentation);
             if (parsed is not null && await MatchesAsync(file, parsed.Bytes, token)) return parsed;
 
-            // Read the same open file on a miss and release it before parsing
-            // so that a catalog replacement need not wait for validation.
+            // Read the same open file on a miss and close the handle before parsing.
             file.Position = 0;
             await file.CopyToAsync(contents, token);
         }
@@ -141,9 +207,17 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
         IReadOnlyList<InstalledPackageRecord> packages,
         CancellationToken cancellationToken = default)
     {
+        using var update = await OpenUpdateAsync(cancellationToken);
+        await update.WriteAsync(packages, cancellationToken);
+    }
+
+    private async Task WriteCatalogAsync(
+        IReadOnlyList<InstalledPackageRecord> packages,
+        CancellationToken cancellationToken)
+    {
         if (File.Exists(paths.StateFilePath))
         {
-            _ = await ListAsync(cancellationToken);
+            _ = await ReadCatalogAsync(cancellationToken);
         }
 
         ValidateCatalog(packages);
@@ -256,11 +330,27 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
         }
     }
 
-    public InstalledPackageDescriptor ToDescriptor(InstalledPackageRecord package)
+    internal async Task<IReadOnlyList<InstalledPackageDescriptor>> ListDescriptorsAsync(CancellationToken token)
     {
-        var validation = InstalledPackageProjection.ValidateAsync(package)
-            .GetAwaiter()
-            .GetResult();
+        using var read = await OpenReadAsync(token);
+        var records = await read.ListAsync(token);
+        var packages = new List<InstalledPackageDescriptor>(records.Count);
+        foreach (var record in records.OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase))
+            packages.Add(await read.ToDescriptorAsync(record, token));
+        return packages;
+    }
+
+    public async Task<InstalledPackageDescriptor> ToDescriptorAsync(
+        InstalledPackageRecord package, CancellationToken cancellationToken = default)
+    {
+        using var read = await OpenReadAsync(cancellationToken);
+        return await read.ToDescriptorAsync(package, cancellationToken);
+    }
+
+    private static async Task<InstalledPackageDescriptor> ValidateDescriptorAsync(
+        InstalledPackageRecord package, CancellationToken cancellationToken)
+    {
+        var validation = await InstalledPackageProjection.ValidateAsync(package, cancellationToken);
         if (!validation.Success || validation.Manifest is null)
         {
             throw new InvalidDataException(
@@ -323,22 +413,6 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths)
             DependencyBlockReason = package.DependencySuspension is not { } block ? null :
                 $"Requires a compatible, enabled {string.Join(", ", block.Blockers)}. Update the dependent or restore a compatible dependency.",
         };
-    }
-
-    public async Task<string?> TryResolvePackageAssetPathAsync(
-        string packageId,
-        string assetPath,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(packageId) || string.IsNullOrWhiteSpace(assetPath))
-        {
-            return null;
-        }
-
-        var package = await GetAsync(packageId, cancellationToken);
-        return package is null
-            ? null
-            : PackageAssetPathResolver.TryResolveInstalledAssetPath(package.InstallPath, assetPath);
     }
 
     private static bool IsCanonicalHash(string? value)

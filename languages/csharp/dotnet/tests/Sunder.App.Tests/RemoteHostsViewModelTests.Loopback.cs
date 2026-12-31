@@ -7,6 +7,73 @@ namespace Sunder.App.Tests;
 
 public sealed partial class RemoteHostsViewModelTests
 {
+    [Fact]
+    public Task InstalledWorkspaceRequestsOnlyNativeWindowsWhileConnected()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var local = new RememberedHost("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64));
+            var panels = new List<DesktopPanel>();
+            await using var model = new RemoteHostsViewModel(store)
+            {
+                InstalledDesktop = true,
+                Workspace = (_, _) => Task.FromResult<IRemoteSession?>(new Session(local)),
+                ShowDesktopPanel = (panel, _) =>
+                {
+                    panels.Add(panel);
+                    return panel == DesktopPanel.Packages ? throw new IOException("private marker") : Task.CompletedTask;
+                },
+            };
+            await model.RefreshAsync();
+            await model.OpenDesktopPanelAsync("devices");
+            await model.OpenWorkspaceAsync("launch");
+            await model.OpenDesktopPanelAsync("install");
+            Assert.Empty(panels);
+            await model.ShowDevicesAsync();
+            Assert.False(model.Picker!.CanAdd);
+            await model.Picker.ActionCommand.ExecuteAsync("devices");
+            Assert.False(model.DevicesOpen);
+            await model.OpenDesktopPanelAsync("access");
+            await model.OpenDesktopPanelAsync("packages");
+            Assert.Contains("Switch to Sunder Desktop", model.Notice);
+            Assert.DoesNotContain("private marker", model.Notice);
+            Assert.Equal([DesktopPanel.Devices, DesktopPanel.RemoteAccess, DesktopPanel.Packages], panels);
+            Assert.Equal(0, store.Enrollments);
+            Assert.True(model.Connected);
+        });
+
+    [Fact]
+    public Task DesktopStartUsesOnlyTheDisplayedGenerationAndDoesNotReplayOnReconnect()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var starts = new List<long>();
+            var checks = 0;
+            await using var model = new RemoteHostsViewModel(store)
+            {
+                InstalledDesktop = true,
+                Workspace = (_, _) => throw new RemoteRuntimeOfflineException(++checks == 1 ? 17 : null),
+                StartRuntime = (generation, _) =>
+                {
+                    starts.Add(generation);
+                    throw new RemoteRuntimeOfflineException(18);
+                },
+            };
+            await model.RefreshAsync();
+            await model.StartRuntimeHereAsync();
+            await model.OpenWorkspaceAsync("launch");
+            Assert.True(model.CanStartRuntime);
+            Assert.Empty(starts);
+            await model.StartRuntimeHereAsync();
+            Assert.True(model.CanStartRuntime);
+            await model.ShowDevicesAsync();
+            Assert.False(model.CanStartRuntime);
+            await model.StartRuntimeHereAsync();
+            Assert.Equal(2, checks);
+            Assert.Equal([17L], starts);
+            Assert.False(model.Connected || model.Pairing);
+        });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

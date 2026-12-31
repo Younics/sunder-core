@@ -95,7 +95,20 @@ internal static partial class SunderRpcCSharpImplementationEmitter
     }
 
     internal static void EmitServiceClientSchema(StringBuilder output, SunderRpcCSharpCompiledContract contract)
-        => EmitUnionSchemaHolder(output, contract);
+    {
+        if (!RequiresSourceValueValidation(contract)) return;
+        // The owned client already validates the wire value with the descriptor
+        // in its generated binding. Its source converters must use that exact
+        // instance too, without embedding and parsing a second descriptor.
+        output.Append("namespace ").Append(EscapeNamespace(contract.GeneratedLogicalName)).AppendLine()
+            .AppendLine("{")
+            .AppendLine("    internal static class __SunderSourceUnionSchema")
+            .AppendLine("    {")
+            .AppendLine("        internal static global::Sunder.Sdk.Rpc.SunderRpcContractDescriptor Value => __SunderContract.Descriptor;")
+            .AppendLine("    }")
+            .AppendLine("}")
+            .AppendLine();
+    }
 
     internal static void EmitServiceClientCodec(StringBuilder output, SunderRpcCSharpCompiledContract contract, string containerName)
     {

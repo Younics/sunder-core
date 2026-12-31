@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <Import Project="..\BundledHostVersion.props" />
+  <Import Project="DesktopShell.targets" />
   <PropertyGroup>
     <AssemblyTitle>Sunder Supervisor</AssemblyTitle>
     <ApplicationIcon>..\Sunder.App\Assets\Images\app.ico</ApplicationIcon>

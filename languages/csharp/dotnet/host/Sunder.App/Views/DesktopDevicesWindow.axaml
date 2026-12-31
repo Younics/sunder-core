@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Sunder.App.Views" xmlns:vm="using:Sunder.App.ViewModels"
+        x:Class="Sunder.App.Views.DesktopDevicesWindow" x:DataType="vm:DevicePickerViewModel"
+        Width="432" Height="520" MinWidth="360" MinHeight="320" MaxHeight="640"
+        Title="Sunder · Devices" Icon="avares://Sunder.App/Assets/Images/app.ico"
+        Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
+  <views:DevicePicker x:Name="Picker" Margin="10">
+    <views:DevicePicker.Resources>
+      <StackPanel x:Key="LocalDetails" Spacing="12">
+        <TextBlock Text="{Binding Detail.Availability}" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <Button Classes="pick" Content="Manage Host and Runtime…" Click="Manage" />
+      </StackPanel>
+    </views:DevicePicker.Resources>
+  </views:DevicePicker>
+</Window>

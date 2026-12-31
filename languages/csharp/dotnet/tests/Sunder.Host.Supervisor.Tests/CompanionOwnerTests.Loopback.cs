@@ -61,6 +61,9 @@ public sealed partial class CompanionOwnerTests
             await DisconnectedAsync(() => Open(other, null));
             using var resumed = await Open(key, null);
             Assert.False(await CompanionPresence.RuntimeReadyAsync(resumed, Token));
+            await DisconnectedAsync(() => DesktopRuntime.ConnectAsync(resumed, 0, Token));
+            using var settings = await Open(key, null);
+            await DisconnectedAsync(() => DesktopPreferences.LoadAsync(settings, Token));
             Assert.Empty(owner.Status().Devices);
             Assert.Empty(_vault.Values);
             var next = await ChangeAsync(owner, LaunchBrowser);
@@ -182,6 +185,8 @@ public sealed partial class CompanionOwnerTests
             await DisconnectedAsync(() => Resume(profile with { Host = profile.Host with { Id = Guid.NewGuid() } }));
             using var second = await Resume(profile);
             Assert.True(await CompanionPresence.RuntimeReadyAsync(second, Token));
+            using (var paired = await Resume(profile))
+                await DisconnectedAsync(() => DesktopRuntime.ConnectAsync(paired, worker.GetStatus().DeploymentGeneration, Token));
             await owner.ApplyAsync(new(_id, owner.Status().OwnerRevision, Revoke, DeviceId: profile.DeviceId), Token);
             await DisconnectedAsync(() => second.ReadAsync(Token));
             await DisconnectedAsync(() => Resume(profile));
@@ -196,13 +201,13 @@ public sealed partial class CompanionOwnerTests
     }
 
     private static async Task<WebSocket> LocalSocketAsync(Uri address, CancellationToken token,
-        string protocol = CompanionLoopback.Protocol)
+        string protocol = CompanionLoopback.Protocol, string? origin = null)
     {
         var socket = new ClientWebSocket();
         try
         {
             socket.Options.Proxy = null;
-            socket.Options.SetRequestHeader("Origin", CompanionOrigin.Current);
+            socket.Options.SetRequestHeader("Origin", origin ?? CompanionOrigin.Current);
             socket.Options.AddSubProtocol(protocol);
             await socket.ConnectAsync(address, token);
             Assert.Equal(protocol, socket.SubProtocol);

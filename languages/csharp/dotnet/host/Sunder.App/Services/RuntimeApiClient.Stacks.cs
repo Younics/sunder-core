@@ -24,7 +24,7 @@ internal sealed class StackLibrarySession(Func<IRuntimeStackLibraryClient> creat
         RuntimeConnectionInfo Current() => state.GetConnectionInfo(session) == connection
             ? connection : throw new InvalidOperationException("The selected Host changed. Refresh the Stack library.");
         return new(() => new RuntimeApiClient(Current, new ReviewHandler(Current,
-            handler?.Invoke() ?? new HttpClientHandler { AllowAutoRedirect = false })));
+            handler?.Invoke() ?? new RuntimeHttpHandler())));
     }
 
     private sealed class ReviewHandler(Func<RuntimeConnectionInfo> current, HttpMessageHandler inner) : DelegatingHandler(inner)

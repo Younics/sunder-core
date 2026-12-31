@@ -179,7 +179,59 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         return item.Data;
     }
 
-    private async Task<Download> GetAsync(RememberedHost host, Source source, RuntimeBrowserFile file, CancellationToken token)
+    // At most one group belongs to the current holder of the transfer gate.
+    // Drop unread results on yield, cancellation or failure. A large file is
+    // read alone, up to the normal per-file limit.
+    private sealed class AssetReads(CompanionPresentation owner, ICompanionAssetBatchStore batch, RememberedHost host,
+        RuntimeBrowserFile[] files) : IDisposable
+    {
+        private int _end;
+        private readonly HashSet<string> _requested = new(StringComparer.Ordinal);
+        private ICompanionAssetBatch? _saved;
+
+        public void Dispose() => ReleaseGroup();
+
+        private void ReleaseGroup()
+        {
+            _saved?.Dispose();
+            _saved = null;
+        }
+
+        internal async Task<byte[]?> ReadAsync(int index, CancellationToken token)
+        {
+            var file = files[index];
+            if (index < _end)
+            {
+                // This sibling may have been in memory when we requested
+                // the group, then evicted or rejected as a partial download
+                // from another projection. It still merits a disk lookup.
+                if (!_requested.Contains(file.Sha256))
+                    return await batch.ReadAsync(host, file.Sha256, file.Size, token);
+            }
+            else
+            {
+                ReleaseGroup();
+                _requested.Clear();
+                _end = index;
+                var bytes = 0;
+                while (_end < files.Length && _end - index < 32)
+                {
+                    if (_end > index && bytes + files[_end].Size > 8 * 1024 * 1024) break;
+                    bytes += files[_end++].Size;
+                }
+                var group = files[index.._end].Where(f => !owner._cache.ContainsKey((host, f.Sha256))
+                    && _requested.Add(f.Sha256)).ToArray();
+                _saved = await batch.ReadBatchAsync(host, group, token);
+            }
+            token.ThrowIfCancellationRequested();
+            var data = _saved?.Take(file);
+            if (index + 1 == _end) ReleaseGroup();
+            return data;
+        }
+    }
+
+    private async Task<Download> GetAsync(RememberedHost host, Source source, RuntimeBrowserFile file,
+        AssetReads? reads, int index, CancellationToken token)
     {
         var key = (host, file.Sha256);
         if (_cache.TryGetValue(key, out var hit) && hit.Data.Length == file.Size
@@ -190,7 +242,11 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         byte[]? saved = null;
         if (store is not null)
         {
-            try { saved = await store.ReadAsync(host, file.Sha256, file.Size, token); }
+            try
+            {
+                saved = reads is null ? await store.ReadAsync(host, file.Sha256, file.Size, token)
+                    : await reads.ReadAsync(index, token);
+            }
             catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
             token.ThrowIfCancellationRequested();
         }
@@ -376,11 +432,11 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
     }
 
     private async Task<Download?[]> ReadWindowAsync(IRemoteSession session, Inventory inventory, Source source,
-        int start, Action<int> report, Func<bool> shouldYield, CancellationToken token)
+        AssetReads? assets, int start, Action<int> report, Func<bool> shouldYield, CancellationToken token)
     {
         var files = inventory.Files;
         var count = WindowSize(session, files, start);
-        var first = await GetAsync(session.Host, source, files[start], token);
+        var first = await GetAsync(session.Host, source, files[start], assets, start, token);
         first.LastUse = ++_use;
         if (count == 1)
             return [await ReadFileAsync(session, inventory.First, source, files[start], first, report, shouldYield, token)];
@@ -396,7 +452,7 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             {
                 stop.Token.ThrowIfCancellationRequested();
                 var file = files[start + i];
-                var item = await GetAsync(session.Host, source, file, stop.Token);
+                var item = await GetAsync(session.Host, source, file, assets, start + i, stop.Token);
                 item.LastUse = ++_use;
                 reads.Add(FetchAsync(file, item));
             }
@@ -465,9 +521,6 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             if (selected()) return false;
             lock (_waiting) return _waiting.Any(visible => visible());
         }
-        Task<Download?[]> ReadNextAsync()
-            => ReadWindowAsync(session, inventory, source, result.Count, Report, ShouldYield, token);
-
         while (result.Count < inventory.Files.Length)
         {
             lock (_waiting) _waiting.Add(selected);
@@ -477,6 +530,9 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
             {
                 if (ShouldYield()) continue;
                 await RevalidateAsync(session, inventory, token);
+                using var assets = store is ICompanionAssetBatchStore batch ? new AssetReads(this, batch, session.Host, inventory.Files) : null;
+                Task<Download?[]> ReadNextAsync()
+                    => ReadWindowAsync(session, inventory, source, assets, result.Count, Report, ShouldYield, token);
                 Task<Download?[]>? next = null;
                 while (result.Count < inventory.Files.Length && !ShouldYield())
                 {

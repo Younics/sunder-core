@@ -214,7 +214,11 @@
               Focusable="False" Command="{Binding DismissCommand}" />
       <Border x:Name="Sheet" Margin="8,12,8,78" VerticalAlignment="Bottom" CornerRadius="18"
               BoxShadow="0 8 32 0 #77000000">
-        <views:DevicePicker x:Name="Devices" DataContext="{Binding Picker}" />
+        <ContentControl x:Name="Devices">
+          <ContentControl.Template>
+            <ControlTemplate><views:DevicePicker DataContext="{Binding Picker}" /></ControlTemplate>
+          </ContentControl.Template>
+        </ContentControl>
       </Border>
     </Grid>
   </Grid>

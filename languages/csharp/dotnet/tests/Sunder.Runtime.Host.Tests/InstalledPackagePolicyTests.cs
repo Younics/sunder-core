@@ -45,7 +45,7 @@ public sealed class InstalledPackagePolicyTests
             Assert.True(restored.Success, restored.Message);
             Assert.Equal([agent.PackageId, extension.PackageId], host.ActiveSession.LoadedPackageMap.Keys.Order());
             Assert.Equal(PackageReadinessState.Disabled, host.ActiveSession.SessionPackageMap[disabled.PackageId].Readiness);
-            Assert.Null(store.ToDescriptor(legacy).PolicyErrorCode);
+            Assert.Null((await store.ToDescriptorAsync(legacy)).PolicyErrorCode);
         }
         finally { await host.ShutdownAsync(); }
     }

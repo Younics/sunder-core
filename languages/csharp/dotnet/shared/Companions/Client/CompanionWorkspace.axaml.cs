@@ -59,6 +59,11 @@ public partial class CompanionWorkspace : UserControl
         PointerCaptureLost += (_, e) => { if (e.Source == this && _pointer == e.Pointer) ResetDrag(); };
     }
 
+    private void PaneSizeChanged(object? sender, SizeChangedEventArgs args)
+    {
+        if (sender is Grid { DataContext: Pane pane }) pane.Viewport = args.NewSize;
+    }
+
     internal void SetWindowButtons(Control buttons)
     {
         var mac = OperatingSystem.IsMacOS();

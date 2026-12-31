@@ -53,6 +53,9 @@ public sealed partial class RemoteHostsViewModelTests
             {
                 await model.OpenWorkspaceAsync(null);
                 Assert.True(model.Connected);
+                window.UpdateLayout();
+                Assert.DoesNotContain(window.GetVisualDescendants(), c => c is CompanionDrawer or DevicePicker
+                    or CompanionHome or CompanionMarket or CompanionSettingsMenu or CompanionFieldEditor or TextBox);
                 foreach (var width in new[] { 1040, 360 })
                 {
                     window.Width = width;
@@ -77,6 +80,10 @@ public sealed partial class RemoteHostsViewModelTests
                         Assert.True(model.ShowHomeContent && model.CanCloseHome);
                         Assert.Equal(destination, model.HomeTitle);
                         Assert.True(model.Market!.Marketplace && model.Market.ReadOnly);
+                        window.UpdateLayout();
+                        var market = Assert.Single(window.GetVisualDescendants().OfType<CompanionMarket>());
+                        Assert.True(market.IsEffectivelyVisible);
+                        Assert.Same(model.Market, market.DataContext);
                         model.ShowViews();
                     }
                     Click("Pair a device");

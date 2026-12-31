@@ -432,7 +432,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             var host = _connections.CurrentSession;
             if (_navigationEvents is not null && _navigation?.Matches(snapshot.RuntimeInstanceId) != true)
             {
-                candidate = new(_connections, host, snapshot.RuntimeInstanceId, _clients, _uiDispatcher);
+                candidate = new(_connections, host, snapshot.RuntimeInstanceId, _clients, _uiDispatcher,
+                    shareSelection: !_shellState.IsDesktopManagement);
                 await candidate.ReadInitialAsync(cancellationToken);
                 _connections.EnsureCurrent(host);
             }

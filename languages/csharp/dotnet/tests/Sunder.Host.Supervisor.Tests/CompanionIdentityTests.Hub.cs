@@ -70,13 +70,53 @@ public sealed partial class CompanionIdentityTests
         var files = Enumerable.Range(0, 24).Select(i => BitConverter.GetBytes(i))
             .ToDictionary(bytes => Convert.ToHexStringLower(SHA256.HashData(bytes)));
 
-        await Task.WhenAll(files.Concat(files.Take(3)).Select(pair =>
-            profiles.SaveAsync(host, pair.Key, pair.Value, Token)));
+        await Task.WhenAll(files.Concat(files.Take(3)).Select(async pair =>
+        {
+            var commit = profiles.SaveAsync(host, pair.Key, pair.Value, Token);
+            var presence = profiles.ListAsync(Token);
+            await Task.WhenAll(commit, presence);
+            Assert.Equal(host, Assert.Single(await presence));
+        }));
 
         var reopened = new NativeCompanionProfiles(AppRoot, _vault);
         foreach (var (digest, bytes) in files)
             Assert.Equal(bytes, await reopened.ReadAsync(host, digest, bytes.Length, Token));
         Assert.Empty(Directory.GetFiles(AppRoot, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ProfileChangesBehindAVaultPromptRecheckTheEnrollmentAndHonorCancellation()
+    {
+        var profiles = new NativeCompanionProfiles(AppRoot, _vault);
+        var directory = new DirectoryExchange(Linked("Studio"));
+        await SignInAsync(profiles, directory);
+        var expected = profiles.List();
+        var original = Assert.Single(expected);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        _vault.AfterStore = () => { entered.TrySetResult(); release.Wait(Token); };
+        directory.Inventory = [.. directory.Inventory, Linked("Office")];
+        var sync = SignInAsync(profiles, directory, expected);
+        await entered.Task.WaitAsync(Token);
+        Task<int> stale;
+        Task forget;
+        try
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            var canceled = profiles.ForgetAsync(original, stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled.WaitAsync(Token));
+            stale = profiles.VerifySyncedAsync(expected, Token);
+            forget = profiles.ForgetAsync(original, Token);
+            Assert.False(stale.IsCompleted);
+            Assert.False(forget.IsCompleted);
+        }
+        finally { release.Set(); }
+        Assert.Equal((2, 0), await sync);
+        await Assert.ThrowsAsync<InvalidDataException>(() => stale);
+        await forget;
+        Assert.Equal("Office", Assert.Single(await profiles.ListAsync(Token)).Name);
+        Assert.Single(_vault.Values);
     }
 
     [Fact]

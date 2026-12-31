@@ -32,7 +32,7 @@ internal sealed class CompanionBrowserAccess(
         var record = await CheckAsync(key, true, token);
         if (record.Provenance.SourceKind != InstalledPackageSourceKind.Registry) return record;
         var origin = RegistryActivePolicyClient.Origin(record.Provenance.RegistryOrigin!);
-        var manifest = await InstalledPackageProjection.VerifyRetainedManifestAsync(record, token);
+        var manifest = await store.VerifyRetainedManifestAsync(record, token);
         var platforms = PackagePolicyAdmission.Platforms(manifest);
         await distribution.RefreshAsync([new(origin, [InstalledPackagePolicyRecord.Subject(record)], platforms)], token);
         var current = await RequireAsync(key, token);

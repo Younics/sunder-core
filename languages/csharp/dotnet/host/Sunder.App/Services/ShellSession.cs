@@ -190,8 +190,9 @@ public sealed class ShellSession : IAsyncDisposable
         }
     }
 
-    internal void StartPostRevealWork(bool openCoreShell, AppLaunchRequest initialLaunchRequest)
+    internal void StartPostRevealWork(bool openCoreShell, AppLaunchRequest initialLaunchRequest, bool fromDesktop)
     {
+        WindowLauncher.PreferInstalledPackages = fromDesktop;
         _tasks.Run(async token =>
         {
             do
@@ -204,9 +205,10 @@ public sealed class ShellSession : IAsyncDisposable
                 await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
             } while (!token.IsCancellationRequested);
         }, "observing Host and Runtime status");
-        MainWindowViewModel.StartPackageViewPreloading(
-            _shellUiWorkScheduler.RunBelowInputPriorityAsync,
-            _shellUiWorkScheduler.RunBelowInputPriorityAsync);
+        if (!fromDesktop)
+            MainWindowViewModel.StartPackageViewPreloading(
+                _shellUiWorkScheduler.RunBelowInputPriorityAsync,
+                _shellUiWorkScheduler.RunBelowInputPriorityAsync);
         var developerLog = _developerLog;
         if (developerLog is not null
             && ShouldStreamPackageLogs(openCoreShell, developerLog.IsEnabled))
@@ -217,8 +219,8 @@ public sealed class ShellSession : IAsyncDisposable
             cancellationToken => PackageViewHostService.CollectContentCacheGarbageAsync(cancellationToken),
             "cleaning the App package content cache"
         );
-        _tasks.Run(token => _updateService.RunAutomaticChecksAsync(token), "checking for app updates");
-        if (!openCoreShell)
+        _tasks.Run(token => _updateService.RunAutomaticChecksAsync(token, deferFirstCheck: fromDesktop), "checking for app updates");
+        if (!openCoreShell && !fromDesktop)
         {
             try
             {

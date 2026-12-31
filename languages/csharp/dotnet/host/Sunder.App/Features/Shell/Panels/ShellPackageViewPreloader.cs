@@ -80,6 +80,9 @@ internal sealed class ShellPackageViewPreloader(
 
     public void RetainHotbarViews()
     {
+        // A catalog rebuild also runs when a package is installed or enabled.
+        // Pins in the management window must not construct any hidden UI.
+        if (shellState.IsDesktopManagement) return;
         var generationId = packageViewHostService.CurrentGenerationId;
         foreach (var viewId in BuildHotbarQueue())
         {

@@ -23,7 +23,7 @@ public sealed class RuntimeClientTransport : IDisposable
         Policy = policy ?? new RuntimeClientPolicyOptions();
         AuthenticatedHandler = new RuntimeAuthenticatedHttpMessageHandler(
             getConnectionInfo,
-            innerHandler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            innerHandler,
             Policy,
             _negotiations,
             _resourceProfiles);

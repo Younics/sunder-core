@@ -55,6 +55,8 @@ public sealed partial class RemoteHostsViewModelTests
         internal Surface Source => Inputs.Keys.Single(s => s.View?.ViewId == "pkg.0.main");
         internal Surface Target => Inputs.Keys.Single(s => s.View == Home);
         internal Surface EditorSurface => Inputs.Keys.Single(s => s.View == Settings);
+        private readonly TaskCompletionSource<Surface> _destination = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource? HoldReveal;
 
         internal LinkedViews(bool compact = false, bool matching = true, TaskCompletionSource? startup = null)
         {
@@ -76,6 +78,11 @@ public sealed partial class RemoteHostsViewModelTests
                 var input = Channel.CreateUnbounded<string>();
                 var surface = new Surface { Input = input.Reader, Startup = Inputs.Count == 1 ? startup : null };
                 Inputs.Add(surface, input.Writer);
+                if (Inputs.Count == 2)
+                {
+                    surface.Reveal = HoldReveal;
+                    _destination.SetResult(surface);
+                }
                 return surface;
             }, new Layout()) { Compact = compact };
         }
@@ -85,7 +92,13 @@ public sealed partial class RemoteHostsViewModelTests
             await Model.RefreshAsync();
             await Model.ConnectAsync(Assert.Single(Model.Profiles));
             Assert.True(Source.Revealed);
-            Assert.False(Target.Revealed);
+            Assert.Single(Inputs);
+        }
+
+        internal async Task<Surface> RequestAsync(string body = Link, int id = 1)
+        {
+            Send(Source, $"{id}:open:{body}");
+            return await _destination.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         internal void Send(Surface from, string message) => Assert.True(Inputs[from].TryWrite("view:" + message));
@@ -97,17 +110,16 @@ public sealed partial class RemoteHostsViewModelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task LinkJoinsStartingViewAndPresentsOnlyAfterSelection(bool compact)
+    public Task LinkStartsOnlyItsDestinationAndPresentsOnlyAfterSelection(bool compact)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await using var trial = new LinkedViews(compact, startup: startup);
             await trial.ConnectAsync();
             var source = trial.Source;
-            var target = trial.Target;
             var session = trial.Session;
-            trial.Send(source, "1:open:" + Link);
-            await WaitForUiAsync();
+            var target = await trial.RequestAsync();
+            Assert.Equal(Home, target.View);
             Assert.False(target.Commands.Reader.TryPeek(out _));
             startup.SetResult();
             await LinkedViews.ExpectAsync(target, 1, "prepare", Parameters);
@@ -138,7 +150,7 @@ public sealed partial class RemoteHostsViewModelTests
                 await LinkedViews.ExpectAsync(source, 2, "opened");
             }
             Assert.Single(session.Updates);
-            Assert.Equal(3, trial.Inputs.Count);
+            Assert.Equal(2, trial.Inputs.Count);
             Assert.All(trial.Inputs.Keys, s => Assert.Equal(0, s.Disposals));
         });
 
@@ -153,7 +165,7 @@ public sealed partial class RemoteHostsViewModelTests
             await trial.Model.Preparation;
             trial.Send(trial.Source, "1:open:" + Link);
             await LinkedViews.ExpectAsync(trial.Source, 1, "denied");
-            Assert.False(trial.Target.Commands.Reader.TryPeek(out _));
+            Assert.Single(trial.Inputs);
             trial.Send(trial.Source, "2:open:" + EditorLink);
             await LinkedViews.ExpectAsync(trial.Source, 2, "opened");
             Assert.True(trial.Model.OnSettings && trial.Model.PrivateView);
@@ -183,6 +195,12 @@ public sealed partial class RemoteHostsViewModelTests
             await trial.Model.Preparation;
 
             var source = samePackage ? trial.Target : trial.Source;
+            // Exercise the warm path after an actual user visit. The file
+            // preparation pass no longer starts the private editor.
+            await trial.Model.NavigateAsync("settings");
+            await trial.Model.SelectViewAsync(Assert.Single(trial.Model.PackageSettings));
+            var editor = trial.EditorSurface;
+            trial.Model.ShowViews();
             var metadata = session.Metadata!;
             var checks = new List<string>();
             session.Metadata = request =>
@@ -195,7 +213,7 @@ public sealed partial class RemoteHostsViewModelTests
             trial.Send(source, "1:open:" + EditorLink);
             await LinkedViews.ExpectAsync(source, 1, "opened");
             Assert.Equal(samePackage ? ["studio", "studio"] : new[] { "pkg.0", "studio", "studio" }, checks);
-            Assert.Same(trial.EditorSurface.Content, trial.Model.PresentationContent);
+            Assert.Same(editor.Content, trial.Model.PresentationContent);
             Assert.Empty(session.Updates);
         });
 
@@ -210,21 +228,20 @@ public sealed partial class RemoteHostsViewModelTests
             await using var trial = new LinkedViews(compact);
             await trial.ConnectAsync();
             await trial.Model.Preparation;
-            var editor = trial.EditorSurface;
-            editor.Reveal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            trial.HoldReveal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var editor = await trial.RequestAsync(EditorLink);
             var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             trial.Model.PropertyChanged += (_, _) =>
             {
                 if (trial.Model.PresentationContent == editor.Content) shown.TrySetResult();
             };
-            trial.Send(trial.Source, "1:open:" + EditorLink);
             await editor.Revealing.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(editor.Revealed && trial.Model.OnSettings);
             Assert.Null(trial.Model.PresentationContent);
             if (manual) await trial.Model.SelectViewAsync(Assert.Single(trial.Model.PackageSettings, r => r.Current));
             else trial.Send(trial.Source, "1:cancel:");
             await LinkedViews.ExpectAsync(trial.Source, 1, "denied");
-            editor.Reveal.SetResult();
+            trial.HoldReveal.SetResult();
             if (manual) await shown.Task.WaitAsync(TimeSpan.FromSeconds(5));
             else Assert.False(shown.Task.IsCompleted);
             Assert.Equal(manual, trial.Model.OnSettings);
@@ -243,7 +260,7 @@ public sealed partial class RemoteHostsViewModelTests
             await using var trial = new LinkedViews(compact);
             await trial.ConnectAsync();
             var session = trial.Session;
-            trial.Send(trial.Source, "1:open:" + Link);
+            await trial.RequestAsync();
             await LinkedViews.ExpectAsync(trial.Target, 1, "prepare", Parameters);
             trial.Send(trial.Target, "1:yes:prepare");
             await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -283,8 +300,8 @@ public sealed partial class RemoteHostsViewModelTests
                 await LinkedViews.ExpectAsync(trial.Source, id, "denied");
             }
             Assert.Empty(trial.Session.Updates);
-            Assert.False(trial.Target.Commands.Reader.TryPeek(out _));
-            trial.Send(trial.Source, $"{++id}:open:{Link}");
+            Assert.Single(trial.Inputs);
+            await trial.RequestAsync(id: ++id);
             await LinkedViews.ExpectAsync(trial.Target, 1, "prepare", Parameters);
             trial.Send(trial.Target, "1:no:prepare");
             await LinkedViews.ExpectAsync(trial.Source, id, "denied");
@@ -297,9 +314,8 @@ public sealed partial class RemoteHostsViewModelTests
             await using var trial = new LinkedViews();
             await trial.ConnectAsync();
             var source = trial.Source;
-            var target = trial.Target;
+            var target = await trial.RequestAsync();
             target.Abort = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            trial.Send(source, "1:open:" + Link);
             await LinkedViews.ExpectAsync(target, 1, "prepare", Parameters);
             var close = trial.Model.BackAsync();
             await LinkedViews.ExpectAsync(target, 1, "abort");
@@ -334,7 +350,7 @@ public sealed partial class RemoteHostsViewModelTests
                 return page with { SequenceId = page.SequenceId + 1, PackageOperationActive = true };
             };
             await trial.ConnectAsync();
-            trial.Send(trial.Source, "1:open:" + Link);
+            await trial.RequestAsync();
             await LinkedViews.ExpectAsync(trial.Target, 1, "prepare", Parameters);
             trial.Send(trial.Target, "1:yes:prepare");
             await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -365,10 +381,9 @@ public sealed partial class RemoteHostsViewModelTests
             await trial.ConnectAsync();
             var session = trial.Session;
             var source = trial.Source;
-            var target = trial.Target;
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             session.OnDispose = () => { closed.TrySetResult(); return Task.CompletedTask; };
-            trial.Send(source, "1:open:" + Link);
+            var target = await trial.RequestAsync();
             await LinkedViews.ExpectAsync(target, 1, "prepare", Parameters);
             trial.Send(target, "1:yes:prepare");
             await session.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -392,7 +407,7 @@ public sealed partial class RemoteHostsViewModelTests
         {
             await using var trial = new LinkedViews(compact: true);
             await trial.ConnectAsync();
-            trial.Send(trial.Source, "1:open:" + Link);
+            await trial.RequestAsync();
             await LinkedViews.ExpectAsync(trial.Target, 1, "prepare", Parameters);
             if (drawer) trial.Model.DrawerOpen = true;
             else await trial.Model.SelectViewAsync(Assert.Single(trial.Model.Pins, p => p.Current));
@@ -483,8 +498,7 @@ public sealed partial class RemoteHostsViewModelTests
             await trial.ConnectAsync();
             var session = trial.Session;
             var source = trial.Source;
-            var target = trial.Target;
-            trial.Send(source, "1:open:" + Link);
+            var target = await trial.RequestAsync();
             await LinkedViews.ExpectAsync(target, 1, "prepare", Parameters);
             if (reason == "replace")
             {

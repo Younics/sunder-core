@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Sunder.App.ViewModels;
 using Sunder.App.Models;
 using Sunder.App.Services;
+using Sunder.Host.Contracts;
 
 namespace Sunder.App.Views;
 
@@ -46,6 +47,29 @@ public partial class MainWindow : Window
     }
 
     internal void CloseForShutdown() => _closeCoordinator.CloseForShutdown();
+
+    internal void UseDeviceConnections(Sunder.Companions.ICompanionConnections connections)
+        => ShellToolbar.Devices.Connections = connections;
+
+    // The local launcher may surface an existing native entry point. The
+    // browser cannot supply arguments, make a selection or confirm a change.
+    internal async Task ShowDesktopPanelAsync(HostDesktopWindow panel)
+    {
+        if (!IsVisible || ViewModel is not { CanManageRuntime: true } shell) return;
+        switch (panel)
+        {
+            case HostDesktopWindow.Devices:
+                ShellToolbar.Devices.OpenDevices();
+                break;
+            case HostDesktopWindow.RemoteAccess:
+                await using (var access = shell.CreateCompanionAccess())
+                    if (access is not null) await new CompanionAccessWindow(access).ShowDialog(this);
+                break;
+            case HostDesktopWindow.Packages when shell.IsRuntimeReady:
+                shell.OpenPackagesCommand.Execute(null);
+                break;
+        }
+    }
 
     internal void ConfigureState(ShellStateService service, ShellState state)
         => _stateController = new MainWindowStateController(this, state, service, () => ViewModel?.CommitLayoutState());

@@ -61,6 +61,7 @@ public partial class MainWindowViewModel
         {
             var layout = remote ? new ShellState { IsRemoteProjection = true } : _layoutStore.Load();
             ShellStateSnapshotFactory.ApplyPackageLayout(layout, projected);
+            if (projected.IsDesktopManagement) ShellStateSnapshotFactory.BeginDesktopManagement(projected);
         }
         return candidate.Selection;
     }

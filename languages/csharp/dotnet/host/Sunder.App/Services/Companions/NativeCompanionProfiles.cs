@@ -10,8 +10,23 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
 
     internal NativeCompanionProfiles(string appRoot) : this(appRoot, CompanionKeyVault.Native()) { }
 
-    public Task<RememberedHost[]> ListAsync(CancellationToken token) => Task.Run(List, token);
-    public Task ForgetAsync(RememberedHost host, CancellationToken token) => Task.Run(() => Forget(host), token);
+    // Presence checks may overlap on the network. Serialize their short
+    // profile reads, vault prompts and cache commits on this device: the
+    // private file lease intentionally refuses competing opens.
+    private readonly SemaphoreSlim _profileAccess = new(1, 1);
+
+    private async Task<T> WithProfileAsync<T>(Func<T> work, CancellationToken token)
+    {
+        await _profileAccess.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(work, token).ConfigureAwait(false); }
+        finally { _profileAccess.Release(); }
+    }
+
+    private Task WithProfileAsync(Action work, CancellationToken token)
+        => WithProfileAsync(() => { work(); return true; }, token);
+
+    public Task<RememberedHost[]> ListAsync(CancellationToken token) => WithProfileAsync(List, token);
+    public Task ForgetAsync(RememberedHost host, CancellationToken token) => WithProfileAsync(() => Forget(host), token);
 
     internal RememberedHost[] List()
     {
@@ -27,7 +42,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         return entries;
     }
 
-    public Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token) => Task.Run(() =>
+    public Task<int> VerifySyncedAsync(RememberedHost[] expected, CancellationToken token) => WithProfileAsync(() =>
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
         var entries = RequireCurrent(file, expected);
@@ -43,7 +58,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
     // Prepare every new key before publishing the directory. Roll back only
     // our new vault entries and only while replacement is known not to have run.
     public Task AddSyncedAsync(RememberedHost[] expected, IReadOnlyList<(RememberedHost Host, byte[] Seed)> additions,
-        CancellationToken token) => Task.Run(() =>
+        CancellationToken token) => WithProfileAsync(() =>
     {
         using var file = new CompanionStateFile(appRoot, "profiles");
         var entries = RequireCurrent(file, expected).ToList();
@@ -89,22 +104,26 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         CompanionInvitation invitation, string hostName, string deviceName, Action<RememberedHost>? staged, CancellationToken token)
     {
         var seed = RandomNumberGenerator.GetBytes(32);
+        Task staging = Task.CompletedTask;
         try
         {
             token.ThrowIfCancellationRequested();
             if (!CompanionPairing.ValidName(hostName)) throw new ArgumentException("Invalid Host name.", nameof(hostName));
-            CheckNew(await Task.Run(List, token).ConfigureAwait(false), invitation.Host.Id);
+            CheckNew(await ListAsync(token).ConfigureAwait(false), invitation.Host.Id);
             token.ThrowIfCancellationRequested();
             var key = new CompanionKey(seed);
             var result = await CompanionPairing.PairAsync(socket, key, invitation, deviceName, (proposal, stagingToken) =>
             {
                 var selected = new RememberedHost(hostName, proposal, key.Fingerprint);
-                Stage(selected, seed, stagingToken);
-                CryptographicOperations.ZeroMemory(seed);
-                staged?.Invoke(selected);
-                return Task.CompletedTask;
+                return staging = WithProfileAsync(() =>
+                {
+                    Stage(selected, seed, stagingToken);
+                    CryptographicOperations.ZeroMemory(seed);
+                    staged?.Invoke(selected);
+                }, stagingToken);
             }, token).ConfigureAwait(false);
-            CheckAdmission(result.Channel, new RememberedHost(hostName, result.Profile, key.Fingerprint), token);
+            await CheckAdmissionAsync(result.Channel, new RememberedHost(hostName, result.Profile, key.Fingerprint), token)
+                .ConfigureAwait(false);
             return result;
         }
         catch
@@ -112,7 +131,13 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
             socket.Dispose();
             throw;
         }
-        finally { CryptographicOperations.ZeroMemory(seed); }
+        finally
+        {
+            // The handshake deadline can end its wait while a native vault
+            // prompt still owns the seed. Drain that callback before clearing it.
+            await staging.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            CryptographicOperations.ZeroMemory(seed);
+        }
     }
 
     private static void CheckNew(RememberedHost[] hosts, Guid hostId)
@@ -141,7 +166,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
             token.ThrowIfCancellationRequested();
             // A native vault may prompt for access. Keep that wait off the UI
             // thread and check cancellation again before sending a handshake.
-            var key = await Task.Run(() =>
+            var key = await WithProfileAsync(() =>
             {
                 using var file = new CompanionStateFile(appRoot, "profiles");
                 var entry = Find(Read(file), selected);
@@ -151,7 +176,7 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
             }, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var channel = await CompanionPairing.ReconnectAsync(socket, key, selected.Profile, token).ConfigureAwait(false);
-            CheckAdmission(channel, selected, token);
+            await CheckAdmissionAsync(channel, selected, token).ConfigureAwait(false);
             return channel;
         }
         catch
@@ -161,29 +186,33 @@ internal sealed partial class NativeCompanionProfiles(string appRoot, ICompanion
         }
     }
 
-    private void CheckAdmission(CompanionChannel channel, RememberedHost selected, CancellationToken token)
+    private async Task CheckAdmissionAsync(CompanionChannel channel, RememberedHost selected, CancellationToken token)
     {
         // A local forget or a route change can race the handshake or owner approval.
         try
         {
+            await WithProfileAsync(() =>
+            {
+                using var file = new CompanionStateFile(appRoot, "profiles");
+                return Find(Read(file), selected);
+            }, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            using var file = new CompanionStateFile(appRoot, "profiles");
-            Find(Read(file), selected);
         }
         catch { channel.Dispose(); throw; }
     }
 
-    internal RememberedHost ChangeRoute(RememberedHost selected, string route)
-    {
-        using var file = new CompanionStateFile(appRoot, "profiles");
-        var entries = Read(file);
-        var current = Find(entries, selected);
-        var host = selected.Profile.Host with { Route = route };
-        host.Validate();
-        var updated = selected with { Profile = selected.Profile with { Host = host } };
-        file.Commit(Serialize(entries.Select(e => e == current ? e with { Host = host } : e).ToArray()));
-        return updated;
-    }
+    internal Task<RememberedHost> ChangeRouteAsync(RememberedHost selected, string route, CancellationToken token)
+        => WithProfileAsync(() =>
+        {
+            using var file = new CompanionStateFile(appRoot, "profiles");
+            var entries = Read(file);
+            var current = Find(entries, selected);
+            var host = selected.Profile.Host with { Route = route };
+            host.Validate();
+            var updated = selected with { Profile = selected.Profile with { Host = host } };
+            file.Commit(Serialize(entries.Select(e => e == current ? e with { Host = host } : e).ToArray()));
+            return updated;
+        }, token);
 
     // The caller retires the active session separately. Forgetting a local
     // profile cannot revoke the enrollment on a disconnected Host.

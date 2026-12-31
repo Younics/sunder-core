@@ -347,7 +347,7 @@ public sealed class InstalledPackageStoreTests
             "1.0.0");
         var store = new InstalledPackageStore(paths);
 
-        var descriptor = store.ToDescriptor(package);
+        var descriptor = await store.ToDescriptorAsync(package);
 
         Assert.Equal(InstalledPackageSourceKind.Unknown, descriptor.Provenance.SourceKind);
         var contractUse = Assert.Single(descriptor.RpcContractUses);
@@ -389,7 +389,7 @@ public sealed class InstalledPackageStoreTests
         await File.WriteAllTextAsync(manifestPath, manifestJson.ToJsonString(TestJsonOptions));
         CanonicalPackageTestBuilder.WriteContentIndex(installPath);
 
-        var tampered = Assert.Throws<InvalidDataException>(() => store.ToDescriptor(package));
+        var tampered = await Assert.ThrowsAsync<InvalidDataException>(() => store.ToDescriptorAsync(package));
         Assert.Contains("content identity", tampered.Message, StringComparison.OrdinalIgnoreCase);
         await Assert.ThrowsAsync<InvalidDataException>(() => PackageCompatibilityAuthority.ReadSourceAsync(package, CancellationToken.None));
     }

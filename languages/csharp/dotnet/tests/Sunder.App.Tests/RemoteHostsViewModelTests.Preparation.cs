@@ -10,7 +10,7 @@ namespace Sunder.App.Tests;
 
 public sealed partial class RemoteHostsViewModelTests
 {
-    private sealed class Assets : ICompanionAssetStore
+    private class Assets : ICompanionAssetStore
     {
         internal readonly Dictionary<(RememberedHost, string), byte[]> Files = [];
         internal int Reads;
@@ -31,6 +31,36 @@ public sealed partial class RemoteHostsViewModelTests
             if (Offline) throw new IOException();
             await Commit;
             Files[(host, digest)] = data.ToArray();
+        }
+    }
+
+    private sealed class GroupedAssets : Assets, ICompanionAssetBatchStore
+    {
+        internal readonly List<RuntimeBrowserFile[]> Groups = [];
+        internal readonly List<RuntimeBrowserFile> Claimed = [];
+        internal int Released;
+        internal Action? BeforeReturn;
+
+        public async Task<ICompanionAssetBatch> ReadBatchAsync(RememberedHost host, RuntimeBrowserFile[] files,
+            CancellationToken token)
+        {
+            Groups.Add(files);
+            var result = new Dictionary<string, byte[]>();
+            foreach (var file in files)
+                if (await ReadAsync(host, file.Sha256, file.Size, token) is { } data) result.Add(file.Sha256, data);
+            BeforeReturn?.Invoke();
+            return new Group(this, result);
+        }
+
+        private sealed class Group(GroupedAssets owner, Dictionary<string, byte[]> files) : ICompanionAssetBatch
+        {
+            public byte[]? Take(RuntimeBrowserFile file)
+            {
+                owner.Claimed.Add(file);
+                return files.GetValueOrDefault(file.Sha256);
+            }
+
+            public void Dispose() => ++owner.Released;
         }
     }
 
@@ -111,7 +141,7 @@ public sealed partial class RemoteHostsViewModelTests
     [Fact]
     public async Task NewSessionReusesOnlyFilesInTheAuthenticatedInventoryAndRepairsOnlyDamagedBytes()
     {
-        var assets = new Assets();
+        var assets = new GroupedAssets();
         var host = new Directory().First;
         var calls = new List<string>();
         var script = "application"u8.ToArray();
@@ -136,6 +166,7 @@ public sealed partial class RemoteHostsViewModelTests
         }
 
         await Open(host, "one", 'a');
+        Assert.Equal([Entry, js], Assert.Single(assets.Groups));
         Assert.Equal([Entry.Sha256, Entry.Sha256, js.Sha256], calls);
         calls.Clear();
         var reads = assets.Reads;
@@ -154,6 +185,81 @@ public sealed partial class RemoteHostsViewModelTests
         assets.Offline = true;
         await Open(host, "one", 'a');
         Assert.Equal(3, calls.Count);
+    }
+
+    [Fact]
+    public async Task APartialSiblingFromAnotherProjectionStillChecksDiskAfterTheGroupSkippedIt()
+    {
+        var assets = new GroupedAssets();
+        var host = new Directory().First;
+        var cache = new CompanionPresentation(assets);
+        var first = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 1, "studio", "1.0.0", new('a', 64));
+        var session = new Session(host)
+        {
+            Metadata = request => new(request.Key, new('b', 64), 0, 1, 1, [Home], [Entry]),
+            Range = request => request.Offset == 0 ? Range(request) : throw new IOException(),
+        };
+        var inventory = await cache.DiscoverAsync(session, first, default);
+        await Assert.ThrowsAsync<IOException>(() => cache.DownloadAsync(session, inventory, _ => { }, default));
+        Assert.Null(cache.CompletedFile(host, Entry.Sha256, Entry.Size));
+
+        // A second tab finished the file. The next group initially skips it
+        // because the old transfer still owns an incomplete prefix in memory.
+        var data = "script"u8.ToArray();
+        var script = new RuntimeBrowserFile("a.js", data.Length, Convert.ToHexStringLower(SHA256.HashData(data)));
+        assets.Files[(host, script.Sha256)] = data;
+        assets.Files[(host, Entry.Sha256)] = Index;
+        session.Metadata = request => new(request.Key, new('c', 64), 0, 1, 2, [Home], [script, Entry]);
+        session.Range = _ => throw new InvalidOperationException("The enrolled cache has both files.");
+        var next = await cache.DiscoverAsync(session, first with { SessionGeneration = 2 }, default);
+        var files = await cache.DownloadAsync(session, next, _ => { }, default);
+        Assert.Equal([script], assets.Groups[^1]);
+        Assert.Equal(Index, files[Entry.Name]);
+        Assert.Equal(data, files[script.Name]);
+        Assert.Equal(0, assets.Saves);
+    }
+
+    [Fact]
+    public async Task GroupedReadsBoundEachLookupAndDiscardResultsAfterCancellation()
+    {
+        var assets = new GroupedAssets();
+        var host = new Directory().First;
+        var files = Enumerable.Range(0, 33).Select(i =>
+        {
+            byte[] data = [(byte)i];
+            var hash = Convert.ToHexStringLower(SHA256.HashData(data));
+            assets.Files.Add((host, hash), data);
+            return new RuntimeBrowserFile($"a{i:D2}", data.Length, hash);
+        }).ToList();
+        files.Add(files[^1] with { Name = "alias" });
+        files.Add(new("big.wasm", CompanionBrowserRules.MaxFileBytes, new('d', 64)));
+        files.Add(Entry);
+        var key = new RuntimeBrowserPresentationKey(Guid.NewGuid(), 2, "studio", "1.0.0", new('a', 64));
+        var session = new Session(host)
+        {
+            Metadata = request => new(request.Key, new('b', 64), request.Page, 1, files.Count, request.Page == 0 ? [Home] : [],
+                files.Skip(request.Page * RuntimeBrowserPage.PageSize)
+                    .Take(request.BatchFiles ? RuntimeBrowserPage.FileBatchSize : RuntimeBrowserPage.PageSize).ToArray()),
+        };
+        var cache = new CompanionPresentation(assets);
+        var inventory = await cache.DiscoverAsync(session, key, default);
+        using var stop = new CancellationTokenSource();
+        assets.BeforeReturn = () => { if (assets.Groups.Count == 3) stop.Cancel(); };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cache.DownloadAsync(session, inventory, _ => { }, stop.Token));
+        Assert.Equal([32, 1, 1], assets.Groups.Select(files => files.Length));
+        Assert.Equal(files[32], assets.Groups[1].Single());
+        Assert.Equal(files[^2], assets.Groups[2].Single());
+        Assert.Null(cache.CompletedFile(host, files[^2].Sha256, files[^2].Size));
+        Assert.Equal(3, assets.Released);
+        Assert.Equal(files.Take(33), assets.Claimed);
+        using var cancelled = new CancellationTokenSource();
+        assets.BeforeReturn = cancelled.Cancel;
+        var other = new CompanionPresentation(assets);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => other.DownloadAsync(session, inventory, _ => { }, cancelled.Token));
+        Assert.Null(other.CompletedFile(host, files[0].Sha256, files[0].Size));
+        Assert.Equal(4, assets.Released);
+        Assert.Equal(33, assets.Claimed.Count);
+        Assert.Equal(0, assets.Saves);
     }
 
     [Fact]
@@ -407,13 +513,17 @@ public sealed partial class RemoteHostsViewModelTests
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = stop.Token;
-        var cache = new CompanionPresentation();
+        var assets = new GroupedAssets();
+        var cache = new CompanionPresentation(assets);
         var session = new Session(new Directory().First) { DownloadWindow = 2, ZlibRanges = compress };
         var block = compress ? RuntimeBrowserChunk.CompressedBlockBytes : RuntimeBrowserChunk.MaxBytes;
         var bytes = compress ? new byte[4 * block] : RandomNumberGenerator.GetBytes(4 * block);
         var large = new RuntimeBrowserFile("index.html", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
-        session.Metadata = request => new(request.Key, new('a', 64), 0, 1, 1,
-            [new(request.Key.PackageId + ".main", "Main")], [request.Key.PackageId == "one" ? large : Entry]);
+        var script = "page"u8.ToArray();
+        var sibling = new RuntimeBrowserFile("page.js", script.Length, Convert.ToHexStringLower(SHA256.HashData(script)));
+        assets.Files[(session.Host, sibling.Sha256)] = script;
+        session.Metadata = request => new(request.Key, new('a', 64), 0, 1, request.Key.PackageId == "one" ? 2 : 1,
+            [new(request.Key.PackageId + ".main", "Main")], request.Key.PackageId == "one" ? [large, sibling] : [Entry]);
         Task<CompanionPresentation.Inventory> Inspect(string id) => CompanionPresentation.InspectAsync(session,
             new(session.Snapshot.RuntimeInstanceId, 1, id, "1.0.0", new('a', 64)), token);
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -423,7 +533,11 @@ public sealed partial class RemoteHostsViewModelTests
             var id = request.Key.PackageId;
             requested.Add((id, request.Offset));
             Assert.Equal(compress, request.AcceptZlib);
-            if (id != "one") return compress ? Compressed(request, Index) : Range(request);
+            if (id != "one")
+            {
+                Assert.Equal(2, assets.Released);
+                return compress ? Compressed(request, Index) : Range(request);
+            }
             if (request.Offset == 0) await paused.Task.WaitAsync(ct);
             return compress ? Compressed(request, bytes) : new(request, bytes.Length, bytes.AsMemory(request.Offset, block));
         };
@@ -434,7 +548,14 @@ public sealed partial class RemoteHostsViewModelTests
         selected = true;
         paused.SetResult();
         Assert.Equal(Index, (await foreground)[Entry.Name]);
-        Assert.Equal(bytes, (await background)[large.Name]);
+        var files = await background;
+        Assert.Equal(bytes, files[large.Name]);
+        Assert.Equal(script, files[sibling.Name]);
+        Assert.Equal(3, assets.Released);
+        Assert.Equal([large, sibling], assets.Groups[0]);
+        Assert.Equal([Entry], assets.Groups[1]);
+        Assert.Equal([sibling], assets.Groups[2]);
+        Assert.Equal([large, Entry, sibling], assets.Claimed);
         var expected = new List<(string, int)> { ("one", 0), ("one", block), ("two", 0) };
         if (!compress) expected.Add(("two", block));
         expected.AddRange([("one", 2 * block), ("one", 3 * block)]);
@@ -564,7 +685,7 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
-    public Task RestoringWorkspacePrefetchesWithoutStartingHiddenViewsDuringFirstReveal()
+    public Task RestoringWorkspacePreparesEveryPackageButStartsOnlyVisiblePanes()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -593,8 +714,9 @@ public sealed partial class RemoteHostsViewModelTests
             reveal.SetResult();
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Same(surfaces[0].Content, model.Middle.Content);
-            Assert.Equal(10, surfaces.Count);
-            Assert.All(surfaces.Skip(5), surface => Assert.True(surface.Covered && !surface.Revealed));
+            Assert.Equal(9, inspected.Count);
+            Assert.Equal(5, surfaces.Count);
+            Assert.All(surfaces, surface => Assert.True(surface.Revealed));
         });
 
     [Fact]
@@ -614,18 +736,24 @@ public sealed partial class RemoteHostsViewModelTests
             await model.ConnectAsync(Assert.Single(model.Profiles));
             Assert.Equal(5, surfaces.Count);
             var metadata = session.Metadata!;
+            var prepared = false;
             var denied = false;
             session.Metadata = request =>
             {
-                if (request.Key.PackageId != "pkg.5") return metadata(request);
+                if (request.Key.PackageId != "studio") return metadata(request);
+                if (!prepared) return metadata(request);
                 denied = true;
                 throw new UnauthorizedAccessException();
             };
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(10));
+            prepared = true;
+            Assert.Equal(5, surfaces.Count);
+            await model.NavigateAsync("settings");
+            await model.SelectViewAsync(Assert.Single(model.PackageSettings));
             Assert.True(denied);
-            Assert.Equal(9, surfaces.Count);
-            Assert.DoesNotContain(surfaces, s => s.View?.ViewId == "pkg.5.main");
-            Assert.Contains(surfaces, s => s.View == Settings && s.Covered);
+            Assert.Equal(5, surfaces.Count);
+            Assert.Null(model.PresentationContent);
+            Assert.NotEmpty(model.PresentationStatus);
             Assert.Null(model.Middle.Content);
             Assert.Empty(model.PreparationStatus);
         });
@@ -687,7 +815,8 @@ public sealed partial class RemoteHostsViewModelTests
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(primary.Revealed);
             Assert.Same(promoted.Content, model.PresentationContent);
-            Assert.Equal(10, surfaces.Count);
+            Assert.Equal(2, surfaces.Count);
+            Assert.Equal(1, primary.Disposals);
         });
 
     [Theory]
@@ -702,31 +831,26 @@ public sealed partial class RemoteHostsViewModelTests
             session.Snapshot = session.Snapshot with { Navigation = new() };
             var metadata = session.Metadata!;
             var discovered = new List<string>();
-            var prefetched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             session.Metadata = request =>
             {
-                if (request.ProjectionIdentity is null)
-                {
-                    discovered.Add(request.Key.PackageId);
-                    if (discovered.Count == 2) prefetched.TrySetResult();
-                    if (discovered.Count == 3) third.TrySetResult();
-                }
+                if (request.ProjectionIdentity is null) discovered.Add(request.Key.PackageId);
                 return metadata(request);
             };
             var transfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var offsets = new List<int>();
             session.ReadRange = async (request, token) =>
             {
+                offsets.Add(request.Offset);
                 await transfer.Task.WaitAsync(token);
                 return Range(request);
             };
             var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var surfaces = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
                 surfaces.Add(new() { Startup = startup });
-                if (surfaces.Count == 2) secondStarted.SetResult();
+                started.TrySetResult();
                 return surfaces[^1];
             }) { Compact = true };
             await model.RefreshAsync();
@@ -735,10 +859,13 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Empty(surfaces);
             var selection = selectDuringTransfer ? model.SelectViewAsync(model.Pins[0]) : Task.CompletedTask;
             transfer.SetResult();
-            await prefetched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(9, discovered.Distinct().Count());
+            Assert.Equal(9, discovered.Count);
+            Assert.Equal([0, RuntimeBrowserChunk.MaxBytes], offsets);
             if (selectDuringTransfer)
             {
-                Assert.Equal(["pkg.0", "pkg.1"], discovered);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal("pkg.0.main", Assert.Single(surfaces).View?.ViewId);
                 if (close)
                 {
@@ -747,14 +874,7 @@ public sealed partial class RemoteHostsViewModelTests
                     Assert.Empty(session.Updates);
                 }
             }
-            if (!selectDuringTransfer || close)
-            {
-                // Closing the selection releases priority before the fallback
-                // timeout. The parked startup still occupies one of two slots.
-                await Task.WhenAll(secondStarted.Task, third.Task).WaitAsync(TimeSpan.FromSeconds(2));
-                Assert.Equal(["pkg.0", "pkg.1", "pkg.2"], discovered);
-                Assert.Equal(2, surfaces.Count);
-            }
+            else Assert.Empty(surfaces);
             startup.SetResult();
             if (selectDuringTransfer && !close)
             {
@@ -765,52 +885,55 @@ public sealed partial class RemoteHostsViewModelTests
                 await selection.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Same(surfaces[0].Content, model.PresentationContent);
             }
-            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(10, surfaces.Count);
-            Assert.Equal(9, discovered.Count);
             if (close)
             {
                 Assert.Null(model.PresentationContent);
-                Assert.All(surfaces, surface => Assert.False(surface.Revealed));
+                Assert.False(Assert.Single(surfaces).Revealed);
+                Assert.Equal(1, surfaces[0].Disposals);
             }
         });
 
     [Fact]
-    public Task OneSlowBackgroundViewDoesNotDelayTheRemainingViewsOrSettings()
+    public Task FailedPreparationDoesNotRunCodeAndSelectionRetriesWithFreshAuthorization()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
             var session = WorkspaceSession(store);
-            var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Snapshot = session.Snapshot with { Navigation = new() };
+            var metadata = session.Metadata!;
+            var discoveries = 0;
+            var denied = true;
+            session.Metadata = request =>
+            {
+                if (request.Key.PackageId == "studio")
+                {
+                    if (request.ProjectionIdentity is null) ++discoveries;
+                    else if (denied) throw new UnauthorizedAccessException();
+                }
+                return metadata(request);
+            };
             var all = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count switch { 5 => slow, 6 => second, _ => null } });
-                if (all.Count == 10) last.TrySetResult();
+                all.Add(new());
                 return all[^1];
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
-            Assert.Equal(7, all.Count);
-            second.SetResult();
-            await last.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.False(model.Preparation.IsCompleted);
-            Assert.Equal(Settings, all[^1].View);
-            Assert.All(all.Skip(5), surface => Assert.True(surface.Covered && !surface.Revealed));
+            await model.Preparation;
+            Assert.Empty(all);
+            Assert.Equal(1, discoveries);
+            denied = false;
             await model.NavigateAsync("settings");
             await model.SelectViewAsync(Assert.Single(model.PackageSettings)).WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Same(all[^1].Content, model.PresentationContent);
-            slow.SetResult();
-            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Same(all[^1].Content, model.PresentationContent);
-            Assert.Equal(10, all.Count);
+            Assert.Equal(2, discoveries);
+            Assert.Equal(Settings, Assert.Single(all).View);
+            Assert.Same(all[0].Content, model.PresentationContent);
             Assert.Empty(session.Updates);
         });
 
     [Fact]
-    public Task SelectingTheNextPreparedViewSkipsBothBlockedBackgroundStartups()
+    public Task SelectingSettingsSkipsBlockedRestoredPanesAndTheFileQueue()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -819,13 +942,12 @@ public sealed partial class RemoteHostsViewModelTests
             var all = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count is 7 or 8 ? pending : null });
+                all.Add(new() { Startup = all.Count < 2 ? pending : null });
                 return all[^1];
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
-            Assert.Equal(9, all.Count);
-            Assert.Equal(Home, all[^1].View);
+            Assert.Equal(5, all.Count);
             await model.NavigateAsync("settings");
             await model.SelectViewAsync(Assert.Single(model.PackageSettings)).WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(model.Preparation.IsCompleted);
@@ -833,8 +955,8 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Same(all[^1].Content, model.PresentationContent);
             pending.SetResult();
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(10, all.Count);
-            Assert.All(all.Skip(7).Take(2), view => Assert.True(view.Covered && !view.Revealed));
+            Assert.Equal(6, all.Count);
+            Assert.DoesNotContain(all, surface => surface.View == Home);
             Assert.Same(all[^1].Content, model.PresentationContent);
             Assert.Empty(session.Updates);
         });
@@ -885,8 +1007,15 @@ public sealed partial class RemoteHostsViewModelTests
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             await model.Preparation;
-            Assert.Equal(limit, opening);
+            Assert.Equal(0, opening);
+            Assert.Empty(all);
             await model.NavigateAsync("settings");
+            foreach (var row in model.PackageSettings.Take(limit))
+            {
+                await model.SelectViewAsync(row);
+                await model.CloseViewAsync();
+            }
+            Assert.Equal(limit, opening);
             await model.SelectViewAsync(model.PackageSettings[0]);
             await model.CloseViewAsync();
             await model.SelectViewAsync(model.PackageSettings[^1]);
@@ -902,7 +1031,7 @@ public sealed partial class RemoteHostsViewModelTests
         });
 
     [Fact]
-    public Task FirstSettingsSelectionJoinsPreparationAndLateStartupCannotTakeFocus()
+    public Task CancelledSettingsStartupCannotTakeFocusAndCompletedEditorsAreReused()
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -913,40 +1042,44 @@ public sealed partial class RemoteHostsViewModelTests
             session.Range = request => { ranges++; return Range(request); };
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                surfaces.Add(new() { Startup = surfaces.Count == 9 ? pending : null });
+                surfaces.Add(new() { Startup = surfaces.Count == 1 ? pending : null });
                 return surfaces[^1];
             }) { Compact = true };
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             var settings = Assert.Single(model.PackageSettings);
-            var editor = surfaces.Single(s => s.View == Settings);
-            Assert.True(editor.Covered);
-            Assert.False(model.Preparation.IsCompleted);
+            await model.Preparation;
+            Assert.Single(surfaces);
             await model.NavigateAsync("settings");
             var selection = model.SelectViewAsync(settings);
+            var cancelled = surfaces.Single(s => s.View == Settings);
+            Assert.True(cancelled.Covered);
             Assert.False(selection.IsCompleted);
             await model.CloseViewAsync();
             await selection;
             pending.SetResult();
-            await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.True(model.ShowHome && model.OnSettings && editor.Covered && !editor.Revealed);
+            Assert.True(model.ShowHome && model.OnSettings && !cancelled.Revealed);
+            Assert.Equal(1, cancelled.Disposals);
             Assert.Empty(session.Updates);
+            await model.SelectViewAsync(settings);
+            var editor = surfaces[^1];
+            Assert.NotSame(cancelled, editor);
             for (var i = 0; i < 2; i++)
             {
-                await model.SelectViewAsync(settings);
+                if (i != 0) await model.SelectViewAsync(settings);
                 Assert.Same(editor.Content, model.PresentationContent);
                 Assert.False(editor.Covered);
                 await model.CloseViewAsync();
                 Assert.True(editor.Covered);
             }
             Assert.Equal(2, ranges);
-            Assert.Equal(10, surfaces.Count);
+            Assert.Equal(3, surfaces.Count);
             session.Metadata = _ => throw new UnauthorizedAccessException("private");
             await model.SelectViewAsync(settings);
             Assert.Null(model.PresentationContent);
             Assert.DoesNotContain("private", model.PresentationStatus);
             Assert.Equal(1, editor.Disposals);
-            Assert.All(surfaces.Where(s => s != editor), s => Assert.Equal(0, s.Disposals));
+            Assert.Equal(0, surfaces[0].Disposals);
             await model.BackAsync();
             Assert.All(surfaces, s => Assert.Equal(1, s.Disposals));
         });
@@ -971,14 +1104,14 @@ public sealed partial class RemoteHostsViewModelTests
             session.Range = request => { chunks++; return Range(request); };
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count is 5 or 6 ? pending : null });
+                all.Add(new() { Startup = all.Count is 3 or 4 ? pending : null });
                 return all[^1];
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             var previous = all.ToArray();
             var generation = model.Preparation;
-            Assert.Equal(7, previous.Length);
+            Assert.Equal(5, previous.Length);
             Assert.False(generation.IsCompleted);
             var package = new RuntimeCompanionPackage("new", "New", "2.0.0", new('e', 64),
                 PackageReadinessState.Ready, true, true);
@@ -991,13 +1124,13 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.All(previous, p => Assert.Equal(1, p.Disposals));
             pending.SetResult();
             await Task.WhenAll(generation, model.Preparation).WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.All(previous.Skip(5), p => Assert.False(p.Revealed));
-            Assert.Equal(views, all.Skip(previous.Length).Select(p => p.View));
-            Assert.All(all.Skip(previous.Length), p => Assert.True(p.Covered && !p.Revealed));
+            Assert.All(previous.Skip(3), p => Assert.False(p.Revealed));
+            Assert.Equal(previous.Length, all.Count);
             Assert.Null(model.Middle.Content);
             Assert.Equal(2, chunks);
             await model.NavigateAsync("settings");
             await model.SelectViewAsync(Assert.Single(model.PackageSettings));
+            Assert.Equal(views[1], Assert.Single(all.Skip(previous.Length)).View);
             Assert.Same(all[^1].Content, model.PresentationContent);
             Assert.Empty(session.Updates);
         });

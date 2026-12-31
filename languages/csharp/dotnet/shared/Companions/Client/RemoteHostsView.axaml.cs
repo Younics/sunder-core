@@ -16,7 +16,7 @@ public partial class RemoteHostsView : UserControl
 {
     private readonly CompanionPushPanel _push;
     private readonly Grid _stage;
-    private readonly CompanionDrawer _drawer;
+    private readonly ContentControl _drawer;
     private readonly Border _shade;
     private readonly ScrollViewer _strip;
     private readonly SplineEasing _ease = new(.22, .84, .26, 1);
@@ -32,7 +32,7 @@ public partial class RemoteHostsView : UserControl
         AvaloniaXamlLoader.Load(this);
         _push = this.FindControl<CompanionPushPanel>("Push")!;
         _stage = this.FindControl<Grid>("Stage")!;
-        _drawer = this.FindControl<CompanionDrawer>("Drawer")!;
+        _drawer = this.FindControl<ContentControl>("Drawer")!;
         _shade = this.FindControl<Border>("Shade")!;
         _strip = this.FindControl<ScrollViewer>("PinStrip")!;
         this.FindControl<CompanionWorkspace>("Wide")!.Modal = this.FindControl<Border>("Modal")!;
@@ -90,12 +90,14 @@ public partial class RemoteHostsView : UserControl
             _model.DragRequested -= DragDrawer;
             _model.HomeScrollRequested -= ScrollHome;
             _model.Parking = null;
+            _model.PresentationArea = null;
         }
         _model = model;
         _compactDetail = false;
         if (model is null) return;
         model.PropertyChanged += Changed;
         model.Parking = this.FindControl<Panel>("PreparedViews");
+        model.PresentationArea = this.FindControl<Grid>("PresentationArea");
         model.DragRequested += DragDrawer;
         model.HomeScrollRequested += ScrollHome;
         Resize();
@@ -103,7 +105,20 @@ public partial class RemoteHostsView : UserControl
         Move(model.DrawerOpen ? 1 : 0);
     }
 
-    private void ScrollHome() => this.FindControl<CompanionHome>("Home")!.ScrollToTop();
+    private CompanionSettingsMenu? Menu => this.FindControl<ContentControl>("SettingsMenu")!
+        .GetVisualChildren().OfType<CompanionSettingsMenu>().SingleOrDefault();
+
+    private void ScrollHome() => this.FindControl<ContentControl>("Home")!
+        .GetVisualChildren().OfType<CompanionHome>().SingleOrDefault()?.ScrollToTop();
+
+    private void FocusDrawer(RemoteHostsViewModel model)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_model == model && model.DrawerOpen && model.CompactShell)
+                _drawer.GetVisualChildren().OfType<CompanionDrawer>().SingleOrDefault()?.FocusMenu(model.DevicesOpen);
+        }, DispatcherPriority.Background);
+    }
 
     private static void UpdateIcons(RemoteHostsViewModel model)
     {
@@ -143,14 +158,14 @@ public partial class RemoteHostsView : UserControl
                 break;
             case nameof(model.DrawerOpen):
                 Settle();
-                if (model.DrawerOpen) _drawer.FocusMenu(model.DevicesOpen);
+                if (model.DrawerOpen) FocusDrawer(model);
                 else this.FindControl<Button>("MenuButton")!.Focus();
                 break;
             case nameof(model.ReduceMotion):
                 if (model.ReduceMotion && !_dragging) Settle();
                 break;
             case nameof(model.DevicesOpen):
-                if (model.DrawerOpen) _drawer.FocusMenu(model.DevicesOpen);
+                if (model.DrawerOpen) FocusDrawer(model);
                 break;
             case nameof(model.Pins):
             case nameof(model.PresentationTitle):
@@ -168,14 +183,14 @@ public partial class RemoteHostsView : UserControl
                     if (_model != model || _compactDetail != detail || !model.CompactConnected
                         || !model.OnSettings || model.DrawerOpen) return;
                     if (detail) this.FindControl<Button>("DetailBack")!.Focus();
-                    else this.FindControl<CompanionSettingsMenu>("SettingsMenu")!.RestoreFocus();
+                    else Menu?.RestoreFocus();
                 }, DispatcherPriority.Background);
                 break;
             case nameof(model.Destination):
             case nameof(model.ShowHome):
                 UpdateIcons(model);
                 if (e.PropertyName == nameof(model.Destination))
-                    this.FindControl<CompanionSettingsMenu>("SettingsMenu")!.Reset();
+                    Menu?.Reset();
                 if (e.PropertyName == nameof(model.Destination) || !model.OnSettings) ScrollHome();
                 break;
             case nameof(model.Catalog):
@@ -292,6 +307,7 @@ public partial class RemoteHostsView : UserControl
         _push.Move(progress);
         var blocked = _push.Progress > 0 || _model?.DrawerOpen == true;
         _stage.IsHitTestVisible = !blocked;
+        _drawer.IsVisible = blocked && _model?.CompactShell == true;
         _drawer.IsHitTestVisible = _model?.DrawerOpen == true;
         _drawer.IsEnabled = _drawer.IsHitTestVisible || _push.Progress > 0;
         _shade.IsVisible = blocked;

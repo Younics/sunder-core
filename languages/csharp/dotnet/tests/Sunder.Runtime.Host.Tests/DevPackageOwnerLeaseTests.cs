@@ -140,16 +140,16 @@ public sealed partial class DevPackageOwnerLeaseTests
         {
             await AddInstalledPackageAsync(fixture.Store, installed);
             Assert.True((await fixture.Host.LoadInstalledPackagesAsync()).Success);
-            var before = Assert.Single(fixture.Host.GetActivePackageUiSnapshots());
+            var before = Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync());
             Assert.NotNull(before.ActivationFingerprint);
             await fixture.Host.ReplaceDevPackageOwnerAsync("owner-a", Mutation(fixture.Host.RuntimeInstanceId, token, "add", 1, project, false));
-            var added = fixture.Host.GetActivePackageUiSnapshots().Single(source => source.PackageId == "builder.package");
+            var added = (await fixture.Host.GetActivePackageUiSnapshotsAsync()).Single(source => source.PackageId == "builder.package");
             Assert.Equal(before.ActivationFingerprint, added.ActivationFingerprint);
             Assert.Equal(before.ProjectionReference!.CacheKey, added.ProjectionReference!.CacheKey);
             await fixture.Host.ReleaseDevPackageOwnerAsync("owner-a", new(fixture.Host.RuntimeInstanceId, token));
-            Assert.Equal(before.ActivationFingerprint, Assert.Single(fixture.Host.GetActivePackageUiSnapshots()).ActivationFingerprint);
+            Assert.Equal(before.ActivationFingerprint, Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync()).ActivationFingerprint);
             await fixture.Host.ReplaceDevPackageOwnerAsync("owner-a", Mutation(fixture.Host.RuntimeInstanceId, token, "override", 1, replacement, false));
-            Assert.NotEqual(before.ActivationFingerprint, Assert.Single(fixture.Host.GetActivePackageUiSnapshots()).ActivationFingerprint);
+            Assert.NotEqual(before.ActivationFingerprint, Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync()).ActivationFingerprint);
         }
         finally { await fixture.DisposeAsync(); }
     }

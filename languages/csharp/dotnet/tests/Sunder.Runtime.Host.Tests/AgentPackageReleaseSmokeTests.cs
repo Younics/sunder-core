@@ -76,7 +76,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
             var initialWorkerProcessIds = GetWorkerProcessIds(host);
             Assert.Equal(archives.Length, initialWorkerProcessIds.Length);
             observedWorkerProcessIds.UnionWith(initialWorkerProcessIds);
-            Assert.Equal(baseline.AppPackageIds, host.GetActivePackageUiSnapshots().Select(snapshot => snapshot.PackageId).Order(StringComparer.Ordinal));
+            Assert.Equal(baseline.AppPackageIds, (await host.GetActivePackageUiSnapshotsAsync()).Select(snapshot => snapshot.PackageId).Order(StringComparer.Ordinal));
             baseline.VerifyProviders(host.RpcCatalog.GetSnapshot().Providers);
             await VerifyMakerToolsWithAgentAsync(host, root);
 
@@ -279,7 +279,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
 
         Directory.CreateDirectory(outputDirectory);
         var snapshot = Assert.Single(
-            host.GetActivePackageUiSnapshots(),
+            await host.GetActivePackageUiSnapshotsAsync(),
             candidate => candidate.PackageId == AgentPackageId);
         var package = Assert.Single(
             host.GetActivePackages(),

@@ -416,6 +416,17 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             if (!usesRpc)
             {
                 await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(service, default));
+                var iconUri = client.CreatePackageAssetUri(id, "assets/home.png");
+                using var denied = await http.GetAsync(iconUri);
+                Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+                http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", RuntimeHttpServer.Token);
+                using var image = await http.GetAsync(iconUri, HttpCompletionOption.ResponseHeadersRead);
+                Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+                Assert.Equal("image/png", image.Content.Headers.ContentType?.MediaType);
+                Assert.Equal(artwork.Length, image.Content.Headers.ContentLength);
+                Assert.Equal(artwork, await image.Content.ReadAsByteArrayAsync());
+                using var unsupported = await http.GetAsync(client.CreatePackageAssetUri(id, "assets/home.txt"));
+                Assert.Equal(HttpStatusCode.NotFound, unsupported.StatusCode);
                 return;
             }
             await store.WriteAsync([record with { Policy = policy.Cache.CaptureInstalled(record) }]);

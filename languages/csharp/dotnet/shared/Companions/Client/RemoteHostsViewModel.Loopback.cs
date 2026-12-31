@@ -14,6 +14,11 @@ internal sealed partial class RemoteHostsViewModel
     // starts the native workspace and never uses a companion enrollment.
     internal ICompanionLoopback? Loopback { get; init; }
     internal Func<string?, CancellationToken, Task<IRemoteSession?>>? Workspace { get; init; }
+    internal Func<long, CancellationToken, Task<IRemoteSession?>>? StartRuntime { get; init; }
+    internal Func<DesktopPanel, CancellationToken, Task>? ShowDesktopPanel { get; init; }
+    private long? _stoppedAt;
+    public bool CanStartRuntime => InstalledDesktop && StartRuntime is not null && Choosing && _stoppedAt.HasValue;
+    public bool InstalledDesktop { get; init; }
     internal Action? RequestWorkspace { get; init; }
     public bool SupportsLocalBrowser => Loopback is not null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title))] private bool _pairingHere;
@@ -21,15 +26,47 @@ internal sealed partial class RemoteHostsViewModel
 
     private ProfileRow SavedRow(RememberedHost host) => new(host, host.Profile.LinkId is null && Loopback?.IsLocal(host) == true);
 
-    internal async Task OpenWorkspaceAsync(string? launch, bool requested = false)
+    [RelayCommand]
+    internal async Task OpenDesktopPanelAsync(string action)
+    {
+        if (_disposed || Busy || !InstalledDesktop || ShowDesktopPanel is null ||
+            !Connected || _selection is not { Workspace: true, Connection.Host.Workspace: true } current) return;
+        var panel = action switch
+        {
+            "devices" => DesktopPanel.Devices,
+            "access" => DesktopPanel.RemoteAccess,
+            "packages" => DesktopPanel.Packages,
+            _ => (DesktopPanel?)null,
+        };
+        if (panel is null) return;
+        CloseDevices();
+        try { await ShowDesktopPanel(panel.Value, current.Stop.Token); }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            if (!_disposed && _selection == current)
+                Notice = "Couldn’t open that window. Switch to Sunder Desktop and try again.";
+        }
+    }
+
+    [RelayCommand]
+    internal Task StartRuntimeHereAsync() => CanStartRuntime
+        ? ConnectWorkspaceAsync(null, false, _stoppedAt) : Task.CompletedTask;
+
+    internal Task OpenWorkspaceAsync(string? launch, bool requested = false)
+        => ConnectWorkspaceAsync(launch, requested, null);
+
+    private async Task ConnectWorkspaceAsync(string? launch, bool requested, long? startAt)
     {
         if (Workspace is null || _disposed || Busy || !Choosing) return;
+        _stoppedAt = null;
         var attempt = Begin(true, workspace: true);
         try
         {
             await DrainDeviceChecksAsync(attempt.Stop.Token);
             if (_selection != attempt) return;
-            var session = await Workspace(launch, attempt.Stop.Token);
+            var session = startAt is { } generation
+                ? await StartRuntime!(generation, attempt.Stop.Token)
+                : await Workspace(launch, attempt.Stop.Token);
             if (session is null)
             {
                 if (_selection == attempt)
@@ -50,12 +87,14 @@ internal sealed partial class RemoteHostsViewModel
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
             if (_selection != attempt) return;
+            if (InstalledDesktop && error is RemoteRuntimeOfflineException offline) _stoppedAt = offline.StoppedAt;
             await LeaveAsync(error is RemoteRuntimeOfflineException ? Reason(error) : WorkspaceHelp);
             if (requested && error is not RemoteRuntimeOfflineException) AskDesktop();
         }
     }
 
-    private const string WorkspaceHelp = "In Sunder Desktop, choose Devices → This device → Open in browser. Allow local access if your browser asks.";
+    private string WorkspaceHelp => InstalledDesktop ? "Open this workspace again from Sunder Desktop."
+        : "In Sunder Desktop, choose Devices → This device → Open in browser. Allow local access if your browser asks.";
 
     private void AskDesktop()
     {
@@ -85,7 +124,7 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal async Task ThisDeviceAsync()
     {
-        if (Loopback is null || _disposed || Busy || _scan is not null) return;
+        if (Loopback is null && Workspace is null || _disposed || Busy || _scan is not null) return;
         if (Connected && DevicesOpen) await LeaveAsync("");
         else if (Choosing) CloseDevices();
         if (Workspace is not null)
@@ -93,7 +132,7 @@ internal sealed partial class RemoteHostsViewModel
             await OpenWorkspaceAsync(null, requested: true);
             return;
         }
-        if (!Choosing || _disposed || Busy || StorageUnavailable) return;
+        if (Loopback is null || !Choosing || _disposed || Busy || StorageUnavailable) return;
         if (Profiles.Count == 0)
         {
             AddDevice(true);

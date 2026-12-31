@@ -483,7 +483,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             await fixture.Host.AppPolicies!.RetireActivationAsync(new(session, permit.AppActivationId!.Value, permit.PermitId!), new(123, null), default);
             var result = await fixture.Host.CommitOwnerReleaseAsync("owner", new(fixture.Host.RuntimeInstanceId, token, stage.StageId!));
             Assert.Equal("0.9.0", Assert.Single(result.Snapshot.ActivePackages).Version);
-            var snapshot = Assert.Single(fixture.Host.GetActivePackageUiSnapshots());
+            var snapshot = Assert.Single(await fixture.Host.GetActivePackageUiSnapshotsAsync());
             await policy.RefreshAsync(packages: [new(snapshot.PolicySubject!.PackageId, snapshot.PolicySubject.Version, snapshot.PolicySubject.PackageContentIdentity)]);
             var (_, fallback, _) = await OpenTrackedAppAsync(fixture.Host, session);
             Assert.False(fallback.Development);
@@ -608,7 +608,7 @@ public sealed partial class DevPackageOwnerLeaseTests
             var opened = await policies.OpenAsync(new(identity), new(123, null), default);
             session = new(opened.SessionId, identity.AppGenerationId, host.RuntimeInstanceId);
         }
-        var snapshot = Assert.Single(host.GetActivePackageUiSnapshots(), item => packageId is null || item.PackageId == packageId);
+        var snapshot = Assert.Single(await host.GetActivePackageUiSnapshotsAsync(), item => packageId is null || item.PackageId == packageId);
         var source = host.GetActiveRuntimePackageSources().Single(item => item.PackageId == snapshot.PackageId);
         var target = PackageTargetSelection.ToDescriptor(source.Manifest!.Targets!.Single(value => value!.Role == "app")!);
         var activation = Guid.NewGuid();

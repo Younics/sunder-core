@@ -37,9 +37,10 @@ internal sealed class PackageInformationService(RuntimeSessionOwner sessions, In
         // disabled/faulted overlays. Never substitute installed metadata for it.
         var current = sessions.State.GetPackageInformation(packageId);
         if (current.HasSource) return current.Information;
-        var installed = await installedPackages.GetAsync(packageId, cancellationToken);
+        using var read = await installedPackages.OpenReadAsync(cancellationToken);
+        var installed = await read.GetAsync(packageId, cancellationToken);
         if (installed is null) return null;
-        _ = installedPackages.ToDescriptor(installed); // retain normal installed-content validation
+        _ = await read.ToDescriptorAsync(installed, cancellationToken); // retain normal installed-content validation
         var source = await PackageCompatibilityAuthority.ReadSourceAsync(installed, cancellationToken);
         return PackageInformationProjection.FromSource(source with { AcquiredTargets = InstalledPackageProjection.Keys(installed) });
     }

@@ -404,7 +404,59 @@ public sealed class RuntimeApiBoundaryTests
             await owner.PublishAsync(session, owner.Sources.Snapshot(), [], [], owner.Generation);
             Assert.Equal(2, session.GetAppPackageSources().Count);
             var ui = new RuntimePackageUiService(owner, snapshots, new InstalledPackageStore(paths));
-            Assert.Equal(app.PackageId, Assert.Single(ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier())).PackageId);
+            Assert.Equal(app.PackageId, Assert.Single(await ui.GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier())).PackageId);
+        }
+        finally { await owner.State.ClearActiveSessionAsync(); }
+    }
+
+    [Fact]
+    public async Task InstalledArtworkAndSnapshotCreationWaitForCutoverAndReleaseTheSourceBeforeDelivery()
+    {
+        using var temporary = Sunder.Core.TestSupport.TemporaryDirectoryScope.Create("sunder-ui-cutover");
+        var paths = new RuntimePackagePaths(temporary.GetPath("runtime"));
+        RuntimeLocalState.EnsureInitialized(paths.RootPath);
+        using var store = new InstalledPackageStore(paths);
+        using var snapshots = new PackageUiSnapshotStore(paths);
+        var owner = new RuntimeSessionOwner(Microsoft.Extensions.Logging.Abstractions.NullLogger<RuntimeSessionOwner>.Instance,
+            new RuntimeEventStreamService());
+        var ui = new RuntimePackageUiService(owner, snapshots, store);
+        var source = CanonicalPackageTestBuilder.CreateTargetSource(CreateSnapshotSource(temporary.RootPath), PackageSourceKind.Installed).Source;
+        var descriptor = new SessionPackageDescriptor(source.PackageId, source.PackageId, "1.0.0", PackageHostRoles.App,
+            null, true, PackageReadinessState.Ready, [], null, null, null, 0);
+        var session = new ActivePackageSession(null, new Dictionary<string, ActiveLoadedPackage>(),
+            new Dictionary<string, SessionPackageDescriptor> { [source.PackageId] = descriptor }, readySources: [source]);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        try
+        {
+            await owner.PublishAsync(session, owner.Sources.Snapshot(), [], [], owner.Generation, token);
+            Task<byte[]?> icon;
+            Task<IReadOnlyList<PackageUiSnapshotDescriptor>> targets;
+            using (await store.OpenUpdateAsync(token))
+            {
+                icon = ui.ReadIconAsync(source.PackageId, "assets/icon.png", token);
+                targets = ui.GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier(), token);
+                Assert.False(icon.IsCompleted);
+                Assert.False(targets.IsCompleted);
+                using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var queued = ui.ReadIconAsync(source.PackageId, "assets/icon.png", cancelled.Token);
+                cancelled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+            }
+            var bytes = await icon.WaitAsync(token);
+            var snapshot = Assert.Single(await targets.WaitAsync(token));
+            Assert.Null(await ui.ReadIconAsync(source.PackageId, "assets/../assets/icon.png", token));
+            Assert.Null(await ui.ReadIconAsync(source.PackageId, "assets//icon.png", token));
+            var file = Path.Combine(source.SourceFolder, "payload", "shared", "assets", "icon.png");
+            using (var stream = File.OpenWrite(file)) stream.SetLength(SunderPackageFormat.MaxIconBytes + 1);
+            Assert.Null(await ui.ReadIconAsync(source.PackageId, "assets/icon.png", token));
+            using (var stream = File.OpenWrite(file)) stream.SetLength(0);
+            Assert.Null(await ui.ReadIconAsync(source.PackageId, "assets/icon.png", token));
+            using (await store.OpenUpdateAsync(token))
+                Directory.Move(source.SourceFolder, temporary.GetPath("removed"));
+            Assert.Equal(new byte[] { 4, 5, 6 }, bytes);
+            Assert.NotNull(snapshot.ProjectionReference);
+            Assert.Null(await ui.ReadIconAsync(source.PackageId, "assets/icon.png", token));
         }
         finally { await owner.State.ClearActiveSessionAsync(); }
     }

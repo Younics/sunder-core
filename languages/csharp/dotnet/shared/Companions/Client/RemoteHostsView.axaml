@@ -94,10 +94,10 @@
       <Setter Property="MaxWidth" Value="980" />
       <Setter Property="MaxHeight" Value="800" />
     </Style>
-    <Style Selector="views|CompanionSettingsMenu, Panel#Details">
+    <Style Selector="ContentControl#SettingsMenu, Panel#Details">
       <Setter Property="Grid.ColumnSpan" Value="3" />
     </Style>
-    <Style Selector="Grid.split > views|CompanionSettingsMenu, Grid.split > Panel#Details">
+    <Style Selector="Grid.split > ContentControl#SettingsMenu, Grid.split > Panel#Details">
       <Setter Property="Grid.ColumnSpan" Value="1" />
     </Style>
     <Style Selector="Grid.split > Panel#Details">
@@ -105,7 +105,13 @@
     </Style>
   </UserControl.Styles>
   <views:CompanionPushPanel x:Name="Push" ClipToBounds="True">
-    <views:CompanionDrawer x:Name="Drawer" IsVisible="{Binding CompactShell}" KeyboardNavigation.TabNavigation="Cycle" />
+    <!-- A hidden control still constructs its full AXAML tree. Templates are
+         applied on first layout and kept for subsequent visits. -->
+    <ContentControl x:Name="Drawer" IsVisible="False" KeyboardNavigation.TabNavigation="Cycle">
+      <ContentControl.Template>
+        <ControlTemplate><views:CompanionDrawer /></ControlTemplate>
+      </ContentControl.Template>
+    </ContentControl>
     <Grid x:Name="Stage" RowDefinitions="Auto,*">
       <Border Grid.Row="0" Height="56" Background="{DynamicResource Sunder.Brush.Surface.Base}" IsVisible="{Binding CompactShell}"
               BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" Padding="6,0,0,0"
@@ -147,8 +153,15 @@
       <Grid Grid.Row="1">
       <Panel x:Name="PreparedViews" IsHitTestVisible="False" IsEnabled="False" />
       <views:CompanionWorkspace x:Name="Wide" IsVisible="{Binding WideShell}" IsEnabled="{Binding !ModalOpen}" />
-      <views:CompanionWelcome IsVisible="{Binding ShowWelcome}" />
-      <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding ShowStandard}">
+      <ContentControl IsVisible="{Binding ShowWelcome}">
+        <ContentControl.Template>
+          <ControlTemplate><views:CompanionWelcome /></ControlTemplate>
+        </ContentControl.Template>
+      </ContentControl>
+      <ContentControl IsVisible="{Binding ShowStandard}">
+      <ContentControl.Template>
+      <ControlTemplate>
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="16" MaxWidth="680" Margin="22,16,22,24" IsEnabled="{Binding !Busy}">
         <StackPanel Spacing="6">
           <TextBlock Classes="page-title" Text="{Binding Title}" TextWrapping="Wrap" />
@@ -201,7 +214,10 @@
           </StackPanel>
         </Border>
       </StackPanel>
-    </ScrollViewer>
+      </ScrollViewer>
+      </ControlTemplate>
+      </ContentControl.Template>
+      </ContentControl>
     <Border Background="#78000000" IsVisible="{Binding ModalOpen}" PointerPressed="DismissModal" />
     <Border x:Name="Modal" Classes.modal="{Binding ModalOpen}" Classes.settings="{Binding WideSettings}"
             ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
@@ -233,7 +249,11 @@
             <ColumnDefinition Width="4" />
             <ColumnDefinition Width="*" />
           </Grid.ColumnDefinitions>
-          <views:CompanionSettingsMenu x:Name="SettingsMenu" IsVisible="{Binding ShowSettingsMenu}" />
+          <ContentControl x:Name="SettingsMenu" IsVisible="{Binding ShowSettingsMenu}">
+            <ContentControl.Template>
+              <ControlTemplate><views:CompanionSettingsMenu /></ControlTemplate>
+            </ContentControl.Template>
+          </ContentControl>
           <GridSplitter Grid.Column="1" Width="4" IsVisible="{Binding WideSettings}" ResizeDirection="Columns"
                         Focusable="True" AutomationProperties.Name="Resize settings menu"
                         ResizeBehavior="PreviousAndNext" Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
@@ -247,10 +267,17 @@
                       Command="{Binding OpenFieldsCommand}" CommandParameter="{Binding FieldTabs}" Content="Credentials" />
             </Grid>
             <Panel Grid.Row="1">
-            <views:CompanionHome x:Name="Home" IsVisible="{Binding ShowHomeContent}" />
-            <views:CompanionFieldEditor DataContext="{Binding FieldPage}"
-                                        IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <Grid IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,*">
+            <ContentControl x:Name="Home" IsVisible="{Binding ShowHomeContent}">
+              <ContentControl.Template>
+                <ControlTemplate><views:CompanionHome /></ControlTemplate>
+              </ContentControl.Template>
+            </ContentControl>
+            <ContentControl IsVisible="{Binding FieldPage, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <ContentControl.Template>
+                <ControlTemplate><views:CompanionFieldEditor DataContext="{Binding FieldPage}" /></ControlTemplate>
+              </ContentControl.Template>
+            </ContentControl>
+            <Grid x:Name="PresentationArea" IsVisible="{Binding ShowingPresentation}" RowDefinitions="Auto,*">
               <TextBlock Margin="18,14" Classes="detail-intro" Text="{Binding PresentationStatus}" TextWrapping="Wrap"
                          IsVisible="{Binding PresentationStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !Presenting}">

@@ -25,6 +25,7 @@ public static class HostProtocolFeatures
     public const string CompanionLoopbackV1 = "companion-loopback.v1";
     public const string CompanionDirectV1 = "companion-direct.v1";
     public const string BrowserWorkspaceV1 = "browser-workspace.v1";
+    public const string DesktopWorkspaceV1 = "desktop-workspace.v1";
 }
 
 public sealed record HostPermissionCheck(Guid SupervisorInstanceId, string? DeploymentIdentity,

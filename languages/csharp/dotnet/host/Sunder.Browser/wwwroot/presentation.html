@@ -33,11 +33,53 @@
       // The parent independently checks focus, visibility and user activation.
       const now = performance.now.bind(performance);
       let until = 0;
+      const body = document.body;
+      const output = document.getElementById("out");
+      body.inert = true;
+      // Some apps request focus during construction or teardown. Chromium
+      // checks focus permissions even on inert elements. Drop those calls in
+      // this opaque document only; never replay them when placement finishes.
+      const focus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (...args) {
+          if (!retired && !body.inert) return Reflect.apply(focus, this, args);
+      };
+      let placement = 0, layout;
+      function input({input, id, width, height}) {
+          if (input === "enter") {
+              if (!layout || layout.id !== id || placement !== id) return;
+              body.inert = false;
+              const target = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+              if (innerWidth !== layout.width || innerHeight !== layout.height) {
+                  body.inert = true;
+                  send({input:"resize", id});
+              } else if (!output.contains(target)) {
+                  body.inert = true;
+                  send("unavailable");
+              } else send({input, id});
+              layout = null;
+              return;
+          }
+          if (id <= placement) return;
+          placement = id;
+          until = 0;
+          layout = null;
+          body.inert = true;
+          if (input !== "layout") return;
+          // A previous placement's callback cannot release a parked editor.
+          const sized = () => {
+              if (retired || id !== placement) return;
+              if (Math.abs(innerWidth - width) > 1 || Math.abs(innerHeight - height) > 1 ||
+                  !innerWidth || !innerHeight) return requestAnimationFrame(sized);
+              layout = {id, width:innerWidth, height:innerHeight};
+              send({input, id});
+          };
+          requestAnimationFrame(sized);
+      }
       addEventListener("pointerup", e => {
-          if (e.isTrusted && e.isPrimary && e.button === 0) until = now() + 1500;
+          if (!body.inert && e.isTrusted && e.isPrimary && e.button === 0) until = now() + 1500;
       }, true);
       addEventListener("keydown", e => {
-          if (e.isTrusted && !e.repeat && (e.key === "Enter" || e.key === " ")) until = now() + 1500;
+          if (!body.inert && e.isTrusted && !e.repeat && (e.key === "Enter" || e.key === " ")) until = now() + 1500;
       }, true);
       globalThis.sunderPresentationOpen = (number, body) => new Promise(resolve => {
           if (retired || requested || !until || now() > until ||
@@ -67,6 +109,7 @@
       };
       port.onmessage = async ({ data }) => {
           if (retired) return;
+          if (data?.input) { input(data); return; }
           if (data === "present") {
               try { await present?.(); }
               catch { if (!retired) send("unavailable"); }
@@ -111,6 +154,7 @@
               return;
           }
           retired = true;
+          body.inert = true;
           requested?.resolve(false);
           requested = null;
           for (const resolve of pending.values()) resolve?.("failed:");

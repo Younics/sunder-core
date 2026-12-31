@@ -104,10 +104,10 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.Preparation;
                 Assert.Equal([0, 1], pages.Select(p => p.Page));
                 Assert.All(pages, p => Assert.True(p.IncludeSettingsGroups));
-                Assert.Equal(9, panels.Count);
+                Assert.Empty(panels);
                 await model.NavigateAsync("settings");
                 window.UpdateLayout();
-                var menu = view.FindControl<CompanionSettingsMenu>("SettingsMenu")!;
+                var menu = Assert.Single(view.GetVisualDescendants().OfType<CompanionSettingsMenu>());
                 var scroll = menu.FindControl<ScrollViewer>("MenuScroll")!;
                 var back = view.FindControl<Button>("DetailBack")!;
                 Button ButtonFor(object row) => menu.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter == row);
@@ -157,7 +157,7 @@ public sealed partial class RemoteHostsViewModelTests
                 model.ShowViews();
                 await model.NavigateAsync("settings");
                 Assert.False(child.Visible);
-                Assert.Equal(9, panels.Count);
+                Assert.Equal(2, panels.Count);
                 Assert.Empty(session.Updates);
             }
             finally { window.Close(); }
@@ -241,8 +241,8 @@ public sealed partial class RemoteHostsViewModelTests
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             await model.Preparation;
-            Assert.Equal(10, panels.Count);
-            var primary = panels.Single(p => p.Revealed);
+            var primary = Assert.Single(panels);
+            Assert.True(primary.Revealed);
             Assert.Same(primary.Content, model.PresentationContent);
             Assert.False(model.ShowPresentationHeader);
             await model.NavigateAsync("settings");
@@ -343,7 +343,7 @@ public sealed partial class RemoteHostsViewModelTests
             var middle = model.Middle.Content;
             Assert.True(model.LightTheme);
             Assert.False(model.CustomAppearance);
-            Assert.Equal(10, opened.Count);
+            Assert.Equal(5, opened.Count);
             model.ChooseThemeCommand.Execute("dark");
             Assert.True(model.LightTheme);
             await model.NavigateAsync("settings");
@@ -363,7 +363,7 @@ public sealed partial class RemoteHostsViewModelTests
 
             await model.SelectViewAsync(Assert.Single(model.PackageSettings));
             var editor = opened.Single(p => p.Content == model.PresentationContent);
-            Assert.Equal([true, false], editor.Themes);
+            Assert.Equal([false], editor.Themes);
             model.ResetAppearanceCommand.Execute(null);
             Assert.False(model.LightTheme);
             await model.CloseViewAsync();
@@ -375,11 +375,11 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Same(middle, model.Middle.Content);
             Assert.All(opened, panel =>
             {
-                Assert.Equal([true, false, true], panel.Themes);
+                Assert.Equal(panel == editor ? [false, true] : new[] { true, false, true }, panel.Themes);
                 Assert.Equal(0, panel.Disposals);
             });
             Assert.True(editor.Covered);
-            Assert.Equal(10, opened.Count);
+            Assert.Equal(6, opened.Count);
             Assert.Empty(session.Updates);
             Assert.Null(CompanionLayout.Parse(layout.Saved[device]).LightTheme);
         });
@@ -503,11 +503,11 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.NavigateAsync("settings");
                 window.UpdateLayout();
                 await WaitForUiAsync();
-                var menu = view.FindControl<CompanionSettingsMenu>("SettingsMenu")!;
+                var menu = Assert.Single(view.GetVisualDescendants().OfType<CompanionSettingsMenu>());
                 var appearance = menu.FindControl<Button>("Appearance")!;
                 var back = view.FindControl<Button>("DetailBack")!;
                 var close = view.FindControl<Button>("CloseSettings")!;
-                var home = view.FindControl<CompanionHome>("Home")!;
+                var home = view.FindControl<ContentControl>("Home")!;
                 var detail = view.FindControl<Panel>("Details")!;
                 var splitter = view.GetVisualDescendants().OfType<GridSplitter>().Single();
                 var row = Assert.Single(model.PackageSettings);
@@ -532,6 +532,8 @@ public sealed partial class RemoteHostsViewModelTests
                 }
                 await Press(appearance);
                 Assert.True(home.IsEffectivelyVisible);
+                var page = Assert.Single(home.GetVisualDescendants().OfType<CompanionHome>());
+                Assert.Empty(page.GetVisualDescendants().OfType<CompanionMarket>());
                 Assert.Equal(compact, back.IsEffectivelyVisible);
                 Assert.Equal(!compact, menu.IsEffectivelyVisible);
                 if (compact)
@@ -556,6 +558,7 @@ public sealed partial class RemoteHostsViewModelTests
                     Assert.True(package.IsFocused);
                 }
                 else await Press(appearance);
+                Assert.Same(page, Assert.Single(home.GetVisualDescendants().OfType<CompanionHome>()));
                 Assert.False(row.Current || back.IsEffectivelyVisible);
                 Assert.True(menu.IsEffectivelyVisible);
                 await Press(package);
@@ -578,22 +581,23 @@ public sealed partial class RemoteHostsViewModelTests
             var all = new List<Surface>();
             await using var model = new RemoteHostsViewModel(store, () =>
             {
-                all.Add(new() { Startup = all.Count == 9 ? startup : null });
+                all.Add(new() { Startup = all.Count == 5 ? startup : null });
                 return all[^1];
             });
             await model.RefreshAsync();
             await model.ConnectAsync(Assert.Single(model.Profiles));
             var primary = model.Middle.Content;
             var row = Assert.Single(model.PackageSettings);
-            var editor = all.Single(s => s.View == Settings);
             await model.NavigateAsync("settings");
             var opening = model.SelectViewAsync(row);
+            var editor = all.Single(s => s.View == Settings);
             Assert.True(model.WideSettings && row.Current && !opening.IsCompleted);
             model.ShowViews();
             await opening.WaitAsync(TimeSpan.FromSeconds(5));
             startup.SetResult();
             await model.Preparation.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(model.ModalOpen || row.Current || editor.Revealed);
+            Assert.Equal(1, editor.Disposals);
             Assert.True(editor.Covered);
             await model.NavigateAsync("settings");
             session.Metadata = _ => throw new UnauthorizedAccessException("private");
@@ -637,7 +641,7 @@ public sealed partial class RemoteHostsViewModelTests
                 await model.NavigateAsync("settings");
                 model.SettingsSearch = "Provider";
                 window.UpdateLayout();
-                var menu = view.FindControl<CompanionSettingsMenu>("SettingsMenu")!;
+                var menu = Assert.Single(view.GetVisualDescendants().OfType<CompanionSettingsMenu>());
                 var scroll = menu.FindControl<ScrollViewer>("MenuScroll")!;
                 scroll.Offset = new(0, scroll.Extent.Height - scroll.Viewport.Height);
                 window.UpdateLayout();

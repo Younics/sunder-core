@@ -469,12 +469,12 @@ public sealed class ShellStartupCoordinator
         {
             startupAttempt.EnterPhase(StartupPhase.ShellComposition);
             cancellationToken.ThrowIfCancellationRequested();
-            var shareSelection = !openCoreShell && startupOptions.DevPackageFolders.Count == 0;
+            var observeNavigation = !openCoreShell && startupOptions.DevPackageFolders.Count == 0;
             runtimeConnectionState.EnsureCurrent(selectedHost);
-            if (shareSelection && runtimePackageSnapshot is not null)
+            if (observeNavigation && runtimePackageSnapshot is not null)
             {
                 navigation = new(runtimeConnectionState, selectedHost, runtimePackageSnapshot.RuntimeInstanceId,
-                    runtimeApiClientFactory, _uiDispatcher);
+                    runtimeApiClientFactory, _uiDispatcher, shareSelection: !shellState.IsDesktopManagement);
                 await navigation.ReadInitialAsync(cancellationToken).ConfigureAwait(false);
                 runtimeConnectionState.EnsureCurrent(selectedHost);
             }
@@ -538,7 +538,7 @@ public sealed class ShellStartupCoordinator
                                 systemStatus,
                                 deferInitialHostedViews: true
                             );
-                            if (shareSelection && runtimeEventSubscription is not null)
+                            if (observeNavigation && runtimeEventSubscription is not null)
                             {
                                 runtimeConnectionState.EnsureCurrent(selectedHost);
                                 mainWindowViewModel.ConnectNavigation(runtimeEventSubscription, navigation);
