@@ -8,7 +8,7 @@ test("messages greet, stream, and respect cancellation", async () => {
   const { messages } = await import(pathToFileURL(resolve(__dirname, "..", config.services.module)).href);
   const controller = new AbortController();
   const context = { signal: controller.signal };
-  assert.equal(await messages.methods.send("Sunder", context), "Hello from __SUNDER_PACKAGE_NAME_JSON__: Sunder");
+  assert.equal(await messages.methods.send("Sunder", context), `Hello from ${config.name}: Sunder`);
   const events = [];
   for await (const value of messages.methods.watch("Sunder", context)) events.push(value);
   assert.deepEqual(events, ["Watching Sunder"]);

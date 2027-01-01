@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 from metadata import ROOT, platforms
 import bash_runtime
@@ -138,6 +139,40 @@ def execution_evidence(directory, name):
         path.write_text(json.dumps(status) + "\n", encoding="utf-8")
 
 
+def check_starter_styles(package, path):
+    styles = package.read(path)
+    if b"Copyright 2020 The Inter Project Authors" not in styles or b"SIL OPEN FONT LICENSE Version 1.1" not in styles:
+        raise ValueError("Missing the bundled Inter font's copyright or license")
+
+
+def check_portable_starter(archive, language):
+    # CLI validation checks integrity. A valid headless or overprivileged
+    # package would still be the wrong result for these template options.
+    with ZipFile(archive) as package:
+        manifest = json.loads(package.read("manifest/sunder-package.json"))
+        inventory = json.loads(package.read("ui/objects.json"))
+        if language != "avalonia":
+            css, = [f for f in inventory["files"] if f["path"] == "view.css"]
+            check_starter_styles(package, "ui/objects/" + css["sha256"])
+    expected_rids = sorted(row["rid"] for row in platforms()["include"])
+    if manifest["manifestVersion"] != 3 or sorted(target["rid"] for target in manifest["targets"]) != expected_rids or any(
+            target["role"] != "runtime" or target["kind"] != "worker" for target in manifest["targets"]):
+        raise ValueError("Expected one portable UI and six Worker targets")
+    view, = manifest["ui"]["views"]
+    avalonia = language == "avalonia"
+    method = ".sample:sample:greet" if avalonia else ".messages:messages:send"
+    if (view["viewId"] != manifest["id"] + (".default" if avalonia else ".main") or view.get("icon") != "assets/icon.png"
+            or manifest["ui"]["links"]
+            or view["access"] != dict(rpcMethods=[manifest["id"] + method], settings=[], resources=[], stackProviders=[])):
+        raise ValueError("Unexpected portable starter access")
+    entry = "avalonia.mjs" if avalonia else "view.mjs"
+    paths = {f["path"] for f in inventory["files"]}
+    scripts = {"view.mjs", "view.css"}
+    if language in ("rust", "c", "cpp"): scripts.add("panel.wasm")
+    if inventory["entry"] != entry or (not avalonia and paths != scripts):
+        raise ValueError("Unexpected portable starter assets")
+
+
 def templates(work, feed=None, package_output=None):
     feed = feed or ROOT / "artifacts/test-feed"
     records = json.loads((feed / "test-feed.json").read_text())["packages"]
@@ -149,6 +184,11 @@ def templates(work, feed=None, package_output=None):
         if not path.is_file(): raise ValueError("Missing test-feed archive: " + filename)
         return path
     variants = json.loads((ROOT / "eng/test-oracles/template-smoke.json").read_text())
+    if one_record(records, "Sunder.Package.Templates").get("retainedLegacyStarter"):
+        variants["dotnet"] = [v for v in variants["dotnet"] if "--portable" not in v["options"]]
+    legacy_node = one_record(records, "@younics/create-sunder-package").get("retainedLegacyStarter")
+    if legacy_node:
+        variants["node"] = [v for v in variants["node"] if v["preset"] != "ui-node"]
     catalogs = json.loads((ROOT / "eng/platform-contracts/sunder-contracts.owned.json").read_text())
     versions = {item["current"]["catalogRelease"]["releaseVersion"] for item in catalogs["contracts"].values()}
     if len(versions) != 1: raise ValueError("Ambiguous source catalog release")
@@ -185,17 +225,29 @@ def templates(work, feed=None, package_output=None):
         run("dotnet", "build", path, "-c", "Release", "--no-restore", env=env, cwd=sample)
         run("dotnet", "msbuild", path, "-t:PackSunderPackage", "-p:Configuration=Release", env=env, cwd=sample)
         output = Path(property_value(path, "TargetDir", env=env, cwd=sample))
-        run("dotnet", cli, "dev", "package", "validate", one(output.glob("*.sunderpkg")))
+        package = one(output.glob("*.sunderpkg"))
+        run("dotnet", cli, "dev", "package", "validate", package)
+        if "--portable" in variant["options"]: check_portable_starter(package, "avalonia")
         if name == "headless": host_inputs["SUNDER_DOTNET_TEMPLATE_DEV_PATH"] = str(output / "sunder-dev")
     bootstrap = work / "node-template-bootstrap"
     run("npm", "install", "--prefix", bootstrap, "--no-audit", "--no-fund", archive("@younics/sunder-sdk"), archive("@younics/create-sunder-package"))
     creator = bootstrap / "node_modules/@younics/create-sunder-package/dist/cli.js"
-    for preset in variants["node"]:
-        sample = work / ("node-template-" + preset)
-        run("node", creator, "--preset", preset, "--package-id", "smoke." + preset.replace("-", ""), "--package-name", "Smoke " + preset, "--output", sample)
+    for variant in variants["node"]:
+        preset, language = variant["preset"], variant.get("language")
+        sample = work / ("node-template-" + preset + ("-" + language if language else ""))
+        options = ["--language", language] if language else []
+        run("node", creator, "--preset", preset, "--package-id", "smoke." + preset.replace("-", ""), "--package-name", "Smoke " + preset, "--output", sample, *options)
         run("npm", "install", "--prefix", sample, "--no-audit", "--no-fund", archive("@younics/sunder-sdk"), archive("@younics/sunder-package-tool"))
         for command in ("contracts:check", "typecheck", "test", "sunder:dev:once", "build", "package"):
             run("npm", "--prefix", sample, "run", command)
+        if preset == "ui-node":
+            package = one((sample / "dist").glob("*.sunderpkg"))
+            run("dotnet", cli, "dev", "package", "validate", package)
+            check_portable_starter(package, language)
+        if preset == "react-node" and not legacy_node:
+            with ZipFile(one((sample / "dist").glob("*.sunderpkg"))) as package:
+                css, = [path for path in package.namelist() if path.startswith("payload/app/shared/") and path.endswith(".css")]
+                check_starter_styles(package, css)
         if preset == "node": host_inputs["SUNDER_NODE_TEMPLATE_DEV_PATH"] = str(sample / "dist/sunder-dev")
     return publish_environment(host_inputs)
 

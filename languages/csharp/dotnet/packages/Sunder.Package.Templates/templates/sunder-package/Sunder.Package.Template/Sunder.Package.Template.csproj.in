@@ -5,8 +5,17 @@
     <Version>1.0.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!--#if (portable)-->
+    <SunderPackagePortable>true</SunderPackagePortable>
+    <!--#endif-->
   </PropertyGroup>
 
+  <!--#if (portable)-->
+  <ItemGroup>
+    <SunderUiView Include="SUNDER_PACKAGE_ID_XML.default" RpcMethods="SUNDER_PACKAGE_ID_XML.sample:sample:greet" />
+  </ItemGroup>
+
+  <!--#endif-->
   <Import Project="Views/Avalonia.PackageReferences.props" Condition="Exists('Views/Avalonia.PackageReferences.props')" />
   <Import Project="Stacks/Stacks.PackageReferences.props" Condition="Exists('Stacks/Stacks.PackageReferences.props')" />
 

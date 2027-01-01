@@ -447,6 +447,15 @@ jobs:
         id: interop_test
         if: matrix.scenario == 'interop'
         run: python3 -B scripts/ci/core_ci.py interop --scope sdk
+      - name: Prepare WebAssembly template compilers
+        if: matrix.scenario == 'generated-templates'
+        run: |
+          dotnet workload install wasm-tools --skip-manifest-update
+          rustup target add wasm32-unknown-unknown
+          if ! command -v clang || ! command -v clang++ || ! command -v wasm-ld; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install --yes clang lld
+          fi
       - name: Test candidate templates
         id: templates_test
         if: matrix.scenario == 'generated-templates'

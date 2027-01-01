@@ -116,17 +116,23 @@ class CiMetadataTests(unittest.TestCase):
             work, feed, output = root / "consumers", root / "feed", root / "packages"
             for path in (work, feed, output, root / "eng/test-oracles", root / "eng/platform-contracts"):
                 path.mkdir(parents=True, exist_ok=True)
-            variants = {"dotnet": [{"name": "headless", "options": [], "platformContract": "sample.contract"}], "node": []}
+            variants = {"dotnet": [{"name": "headless", "options": [], "platformContract": "sample.contract"},
+                                   {"name": "portable", "options": ["--withAvalonia", "--portable"]}],
+                        "node": [{"preset": "ui-node", "language": "cpp"}]}
             (root / "eng/test-oracles/template-smoke.json").write_text(json.dumps(variants))
             (root / "eng/platform-contracts/sunder-contracts.owned.json").write_text(json.dumps({
                 "contracts": {"sample.contract": {"current": {"catalogRelease": {"releaseVersion": "1.1.0"}}}}}))
             names = ["Sunder.Package.Templates", "@younics/sunder-sdk", "@younics/create-sunder-package"]
-            (feed / "test-feed.json").write_text(json.dumps({"packages": [{"name": name, "archive": str(index)} for index, name in enumerate(names)]}))
+            (feed / "test-feed.json").write_text(json.dumps({"packages": [
+                {"name": name, "archive": str(index), "retainedLegacyStarter": index in (0, 2)}
+                for index, name in enumerate(names)]}))
             for index in range(len(names)):
                 (feed / str(index)).write_bytes(b"retained candidate")
             evaluations = []
 
             def run(*args, **kwargs):
+                self.assertNotIn("--portable", args)
+                self.assertNotIn("ui-node", args)
                 if "export" in args:
                     Path(args[args.index("--output") + 1]).write_text("catalog")
                 if args[:3] == ("dotnet", "new", "sunder-package"):

@@ -2,9 +2,18 @@
   "dotnet": [
     { "name": "headless", "options": [] },
     { "name": "avalonia", "options": ["--withAvalonia"] },
+    { "name": "portable", "options": ["--withAvalonia", "--portable"] },
     { "name": "no-view", "options": ["--withAvalonia", "--noDefaultView"] },
     { "name": "stacks", "options": ["--withStacks"], "platformContract": "sunder.stack.contributor" },
     { "name": "all", "options": ["--withAvalonia", "--withStacks"], "platformContract": "sunder.stack.contributor" }
   ],
-  "node": ["node", "react-node"]
+  "node": [
+    { "preset": "node" },
+    { "preset": "react-node" },
+    { "preset": "ui-node", "language": "ts" },
+    { "preset": "ui-node", "language": "js" },
+    { "preset": "ui-node", "language": "rust" },
+    { "preset": "ui-node", "language": "c" },
+    { "preset": "ui-node", "language": "cpp" }
+  ]
 }

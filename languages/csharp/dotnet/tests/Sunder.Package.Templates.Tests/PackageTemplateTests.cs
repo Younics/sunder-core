@@ -138,6 +138,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "--packageName",
                 packageName,
                 "--withAvalonia",
+                "--portable",
                 "--withStacks",
                 "--withPackageDependency",
                 "--dependencyPackageId",
@@ -214,6 +215,11 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(payload, "sunder-contracts.lock.json")), generatedLock);
             Assert.DoesNotContain((byte)'\r', generatedLock);
             Assert.Equal("1.0.0", Assert.Single(generatedProject.Descendants("Version")).Value);
+            Assert.Equal("true", Assert.Single(generatedProject.Descendants("SunderPackagePortable")).Value);
+            var grant = Assert.Single(generatedProject.Descendants("SunderUiView"));
+            Assert.Equal("escaped.sample.default", grant.Attribute("Include")?.Value);
+            Assert.Equal("escaped.sample.sample:sample:greet", grant.Attribute("RpcMethods")?.Value);
+            Assert.Equal(2, grant.Attributes().Count());
             foreach (var setting in new[] { "IsPackable", "SunderPackageProject", "RestorePackagesWithLockFile",
                          "CopyLocalLockFileAssemblies", "RuntimeIdentifiers", "PackageReference" })
                 Assert.Empty(generatedProject.Descendants(setting));
@@ -258,12 +264,16 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
 
             var view = XDocument.Load(Path.Combine(output, "Views", "DefaultPackageView.axaml"));
             Assert.Equal(
-                packageName,
+                "{}" + packageName,
                 view.Descendants().Single(element => element.Name.LocalName == "TextBlock"
-                    && element.Attribute("FontSize") is not null).Attribute("Text")?.Value);
+                    && element.Attribute("Classes")?.Value == "title").Attribute("Text")?.Value);
             var nameInput = Assert.Single(view.Descendants(), element => element.Name.LocalName == "TextBox");
-            Assert.Equal("Your name", nameInput.Attribute("PlaceholderText")?.Value);
+            Assert.Equal("Sunder App", nameInput.Attribute("PlaceholderText")?.Value);
+            Assert.Equal("256", nameInput.Attribute("MaxLength")?.Value);
             Assert.Null(nameInput.Attribute("Watermark"));
+            var sampleService = await File.ReadAllTextAsync(Path.Combine(output, "Services", "SampleService.cs"));
+            Assert.Contains("const string packageName = \"Package & \\\"Quoted\\\" <Name> \\\\ Path\"", sampleService, StringComparison.Ordinal);
+            Assert.DoesNotContain("#if", sampleService, StringComparison.Ordinal);
 
             Assert.Contains(
                 "VersionRange = \">=3.2.0 <4.0.0\"",
@@ -478,6 +488,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
 
                 var primaryProject = Path.Combine(output, projectName + ".csproj");
                 Assert.Single(Directory.EnumerateFiles(output, "*.csproj", SearchOption.AllDirectories));
+                var projectXml = XDocument.Load(primaryProject);
+                Assert.Empty(projectXml.Descendants("SunderPackagePortable"));
+                Assert.Empty(projectXml.Descendants("SunderUiView"));
                 if (shape.Name == "Stacks")
                 {
                     AssertSuccess(await RunDotnetAsync(output, "restore", primaryProject, "--disable-parallel"));
@@ -1023,6 +1036,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "core.v1",
                 "packaging.v1",
                 "rpc.v1",
+                "theming.v1",
                 "views.v1",
             ],
             _ => throw new InvalidDataException(

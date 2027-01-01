@@ -5,7 +5,7 @@ namespace Sunder.Package.Template.Views;
 
 public sealed class DefaultPackageViewModel(IPackageContext packageContext, ISampleService sample)
 {
-    public string PackageId { get; } = packageContext.PackageId;
+    public string PackageId { get; } = packageContext.PackageId.ToUpperInvariant();
 
     public Task<string> GreetAsync(string name, CancellationToken cancellationToken)
         => sample.GreetAsync(name, cancellationToken);

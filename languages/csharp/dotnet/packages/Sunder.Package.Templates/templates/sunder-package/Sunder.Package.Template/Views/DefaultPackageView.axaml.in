@@ -5,18 +5,153 @@
              xmlns:vm="using:Sunder.Package.Template.Views"
              x:Class="Sunder.Package.Template.Views.DefaultPackageView"
              x:DataType="vm:DefaultPackageViewModel"
-             mc:Ignorable="d">
-  <Border Padding="24">
-    <StackPanel Spacing="12">
-      <TextBlock Text="SUNDER_PACKAGE_NAME_XML"
-                 FontSize="24"
-                 FontWeight="SemiBold" />
-      <TextBlock Text="Start replacing this view with your package UI."
-                 TextWrapping="Wrap" />
-      <TextBlock Text="{Binding PackageId, StringFormat='Package id: {0}'}" />
-      <TextBox x:Name="NameInput" Text="Sunder" PlaceholderText="Your name" MaxLength="120" />
-      <Button Content="Create greeting" Click="GreetOnClick" />
-      <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
-    </StackPanel>
-  </Border>
+             mc:Ignorable="d" Loaded="OnLoaded" FontSize="16"
+             Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}">
+  <UserControl.Resources>
+    <x:Double x:Key="TextControlPlaceholderOpacity">1</x:Double>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Border.page">
+      <Setter Property="Padding" Value="36" />
+    </Style>
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontSize" Value="64" />
+      <Setter Property="LineHeight" Value="72" />
+      <Setter Property="LetterSpacing" Value="-2.6" />
+    </Style>
+    <Style Selector="TextBlock.lede">
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="LineHeight" Value="28" />
+    </Style>
+    <Style Selector="Border.panel">
+      <Setter Property="Margin" Value="0,32,0,0" />
+    </Style>
+    <Style Selector="Border.inset">
+      <Setter Property="Padding" Value="24" />
+    </Style>
+    <Style Selector="Button#SendButton">
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="MinWidth" Value="140" />
+      <Setter Property="Margin" Value="12,0,0,0" />
+    </Style>
+    <ContainerQuery Name="Greeting" Query="max-width:520">
+      <Style Selector="Border.page">
+        <Setter Property="Padding" Value="20,24" />
+      </Style>
+      <Style Selector="TextBlock.title">
+        <Setter Property="FontSize" Value="42" />
+        <Setter Property="LineHeight" Value="48" />
+        <Setter Property="LetterSpacing" Value="-1.6" />
+      </Style>
+      <Style Selector="TextBlock.lede">
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="LineHeight" Value="24" />
+      </Style>
+      <Style Selector="Border.panel">
+        <Setter Property="Margin" Value="0,24,0,0" />
+      </Style>
+      <Style Selector="Border.inset">
+        <Setter Property="Padding" Value="20" />
+      </Style>
+      <Style Selector="Button#SendButton">
+        <Setter Property="Grid.Row" Value="1" />
+        <Setter Property="Grid.Column" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Margin" Value="0,12,0,0" />
+      </Style>
+    </ContainerQuery>
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="BorderBrush" Value="{DynamicResource Sunder.Brush.Border.Focus}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#FFCB7B" />
+      <Setter Property="Foreground" Value="#281C0E" />
+    </Style>
+    <Style Selector="Button:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#EAA84C" />
+    </Style>
+    <Style Selector="Grid#Signal Ellipse">
+      <Setter Property="Fill" Value="{DynamicResource Sunder.Brush.Focus}" />
+    </Style>
+    <Style Selector="Grid#Signal.ready Ellipse">
+      <Setter Property="Fill" Value="{DynamicResource Sunder.Brush.Success}" />
+    </Style>
+    <Style Selector="Grid#Signal.error Ellipse">
+      <Setter Property="Fill" Value="{DynamicResource Sunder.Brush.Danger}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid Container.Name="Greeting" Container.Sizing="Width"
+        Background="{DynamicResource Sunder.Brush.Surface.Workspace}">
+    <Border>
+      <Border.Background>
+        <RadialGradientBrush Center="82%,4%" GradientOrigin="82%,4%" RadiusX="75%" RadiusY="75%">
+          <GradientStop Color="#24EEA539" Offset="0" />
+          <GradientStop Color="#00EEA539" Offset="1" />
+        </RadialGradientBrush>
+      </Border.Background>
+    </Border>
+    <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Disabled">
+      <Border Classes="page" MinHeight="{Binding #Viewport.Bounds.Height}">
+        <StackPanel MaxWidth="696" VerticalAlignment="Center">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Path Width="28" Height="28" Stroke="{DynamicResource Sunder.Brush.Focus}"
+                  StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round"
+                  Data="M4 9 14 5 24 9 14 13Z M4 9 1.5 13 11.5 17 14 13 16.5 17 26.5 13 24 9
+                        M4 14V22L14 26 24 22V14 M14 13V26 M4 9 1.5 5.5 11.5 1.5 14 5 16.5 1.5 26.5 5.5 24 9" />
+            <TextBlock Grid.Column="1" Text="{Binding PackageId}" VerticalAlignment="Center"
+                       FontSize="12" FontWeight="Bold" LetterSpacing="1.6" LineHeight="24"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}" />
+          </Grid>
+          <TextBlock Classes="title" Text="{}SUNDER_PACKAGE_NAME_XML" FontWeight="Bold"
+                     Margin="0,16,0,12" TextWrapping="Wrap" />
+          <TextBlock Classes="lede" Text="Send a name to your Worker for a greeting."
+                     Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}" TextWrapping="Wrap" />
+          <Border Classes="panel" Background="{DynamicResource Sunder.Brush.Surface.Popover}"
+                  BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="1"
+                  CornerRadius="16" BoxShadow="{DynamicResource Sunder.Shadow.PackageCard}">
+            <StackPanel>
+              <Border Classes="inset">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Your name" FontSize="14" LineHeight="20" FontWeight="SemiBold" />
+                  <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                    <TextBox x:Name="NameInput" PlaceholderText="Sunder App" MaxLength="256"
+                             PlaceholderForeground="{DynamicResource Sunder.Brush.Foreground.Muted}"
+                             AutomationProperties.Name="Your name" VerticalContentAlignment="Center"
+                             Height="48" FontSize="16" Padding="14,0" BorderBrush="{DynamicResource Sunder.Brush.Border.Strong}"
+                             KeyDown="NameOnKeyDown" KeyUp="NameOnKeyUp" LostFocus="NameOnLostFocus" />
+                    <Button x:Name="SendButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center" Height="48" Padding="12,0" BorderThickness="0"
+                            CornerRadius="8" Background="#F3BA64" Foreground="#281C0E" Cursor="Hand" Click="GreetOnClick">
+                      <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="ActionText" Text="Say hello" FontSize="15" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Path Width="18" Height="18" Stroke="#281C0E" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" Data="M2 9H16 M10 3 16 9 10 15" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
+                </StackPanel>
+              </Border>
+              <Border Classes="inset" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" BorderThickness="0,1,0,0">
+                <StackPanel Spacing="10">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Grid x:Name="Signal" Width="16" Height="16">
+                      <Ellipse Opacity="0.14" />
+                      <Ellipse Width="8" Height="8" />
+                    </Grid>
+                    <TextBlock Text="WORKER REPLY" FontSize="11" FontWeight="Bold" LetterSpacing="1.6" LineHeight="16"
+                               Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
+                  </StackPanel>
+                  <SelectableTextBlock x:Name="StatusText" Text="Waiting for the Worker…" LineHeight="24"
+                                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </ScrollViewer>
+  </Grid>
 </UserControl>

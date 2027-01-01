@@ -1,48 +1,105 @@
 // @ts-check
+import { id, name } from "../sunder.package.json";
+import "./styles.css";
+
 /**
  * @param {import("@younics/sunder-sdk/ui").UiContext} view
+ * @param {string} styles
  * @param {(message: string) => Promise<string>} greet
+ * @param {{ heading: string, placeholder: string, action: (busy: boolean) => string }} labels
  */
-export function greetingPanel(view, greet) {
+export function greetingPanel(view, styles, greet, labels = {
+  heading: "Worker reply", placeholder: "Sunder App", action: busy => busy ? "Sending…" : "Say hello",
+}) {
   const panel = document.createElement("main");
-  panel.style.cssText = "box-sizing:border-box;min-height:100%;padding:clamp(16px,5vw,36px);font:16px/1.5 system-ui";
-  const heading = document.createElement("h1");
-  heading.textContent = "Say hello";
-  heading.style.cssText = "font-size:1.4rem;margin:0 0 1rem";
-  const label = document.createElement("label");
-  label.textContent = "Your name";
-  const input = document.createElement("input");
-  input.maxLength = 256;
-  input.placeholder = "Sunder";
-  input.style.cssText = "box-sizing:border-box;display:block;width:100%;max-width:28rem;padding:10px;font:inherit;border:1px solid #838383;border-radius:6px";
-  label.append(input);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = "Send";
-  button.style.cssText = "font:inherit;margin:1rem 0;background:#f3be68;color:#171719;padding:10px 24px;border:0;border-radius:6px;cursor:pointer";
-  const reply = document.createElement("output");
-  reply.style.cssText = "display:block;overflow-wrap:anywhere";
-  button.onclick = async () => {
+  panel.className = "shell";
+  // Only static markup goes here. Package metadata and Worker responses are text.
+  panel.innerHTML = `
+    <div class="content">
+      <header>
+        <div class="eyebrow">
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M4 9 14 5 24 9 14 13Z M4 9 1.5 13 11.5 17 14 13 16.5 17 26.5 13 24 9
+                     M4 14V22L14 26 24 22V14 M14 13V26 M4 9 1.5 5.5 11.5 1.5 14 5 16.5 1.5 26.5 5.5 24 9"
+                  fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+          </svg>
+          <span></span>
+        </div>
+        <h1></h1>
+        <p class="lede">Send a name to your Worker for a greeting.</p>
+      </header>
+      <section class="panel">
+        <div class="editor">
+          <label for="name">Your name</label>
+          <div class="controls">
+            <input id="name" maxlength="256" enterkeyhint="send" autocomplete="off">
+            <button type="button">
+              <span></span>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M2 9H16 M10 3 16 9 10 15" fill="none" stroke="currentColor" stroke-width="2"
+                      stroke-linejoin="round" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="status">
+          <div class="status__label"><span class="status__signal"></span><span></span></div>
+          <output class="status__message" for="name" aria-live="polite"></output>
+        </div>
+      </section>
+    </div>`;
+  const style = document.createElement("style");
+  style.textContent = styles;
+  panel.prepend(style);
+  /** @param {string} selector */
+  function find(selector) {
+    const element = panel.querySelector(selector);
+    if (!element) throw new Error(`Missing ${selector}`);
+    return element;
+  }
+  find(".eyebrow span").textContent = id;
+  find("h1").textContent = name;
+  find(".status__label span:last-child").textContent = labels.heading;
+  const input = /** @type {HTMLInputElement} */ (find("input"));
+  const button = /** @type {HTMLButtonElement} */ (find("button"));
+  const action = find("button span");
+  const reply = find("output");
+  const status = find(".status");
+  input.placeholder = labels.placeholder;
+
+  async function send() {
+    if (button.disabled || view.signal.aborted) return;
     button.disabled = true;
-    reply.textContent = "Sending…";
-    try { reply.textContent = await greet(input.value.trim() || "Sunder"); }
-    catch { reply.textContent = "Couldn’t reach the service. Check package permissions and try again."; }
-    finally { button.disabled = false; }
-  };
+    action.textContent = labels.action(true);
+    status.className = "status";
+    reply.textContent = "Waiting for the Worker…";
+    try {
+      const message = await greet(input.value.trim() || labels.placeholder);
+      if (view.signal.aborted) return;
+      status.className = "status status--ready";
+      reply.textContent = message;
+    } catch {
+      if (view.signal.aborted) return;
+      status.className = "status status--error";
+      reply.textContent = "Couldn’t reach the Worker. Check package permissions and try again.";
+    } finally {
+      if (!view.signal.aborted) {
+        button.disabled = false;
+        action.textContent = labels.action(false);
+      }
+    }
+  }
+  button.onclick = send;
   input.onkeydown = event => {
     if (event.key === "Enter" && !event.repeat && !event.isComposing) {
       event.preventDefault();
-      button.click();
+      void send();
     }
   };
   /** @param {import("@younics/sunder-sdk/ui").UiTheme} value */
-  function theme(value) {
-    panel.style.colorScheme = value;
-    panel.style.background = value === "dark" ? "#242425" : "#f7f7f7";
-    panel.style.color = value === "dark" ? "#f7f7f7" : "#242425";
-  }
+  function theme(value) { panel.style.colorScheme = value; }
   theme(view.theme);
-  panel.append(heading, label, button, reply);
   view.root.replaceChildren(panel);
+  void send();
   return { theme, remove: () => panel.remove() };
 }

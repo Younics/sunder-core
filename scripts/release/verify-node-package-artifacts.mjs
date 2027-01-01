@@ -111,16 +111,17 @@ export async function verifyNodePackageArtifacts({
       `${item.name} public package inventory must declare a positive maximumBytes.`,
     );
     assert(archiveStat.size <= contract.maximumBytes, `${item.archive} exceeds ${contract.maximumBytes} bytes.`);
+    // Windows bsdtar emits CRLF for listings. Never normalize member bytes.
     const entries = execFileSync(
       "tar",
       ["-tzf", archivePath],
       { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
-    ).split("\n").filter(Boolean);
+    ).split(/\r?\n/u).filter(Boolean);
     const verboseEntries = execFileSync(
       "tar",
       ["-tvzf", archivePath],
       { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
-    ).split("\n").filter(Boolean);
+    ).split(/\r?\n/u).filter(Boolean);
     assert(verboseEntries.length === entries.length, `${item.archive} has an ambiguous tar member inventory.`);
     for (let index = 0; index < entries.length; index += 1) {
       assert(verboseEntries[index].startsWith("-"), `${item.archive} contains non-regular member '${entries[index]}'.`);

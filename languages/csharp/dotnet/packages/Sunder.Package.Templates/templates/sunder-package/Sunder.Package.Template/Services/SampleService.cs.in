@@ -16,7 +16,12 @@ public sealed partial class SampleService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+#if (withAvalonia && !noDefaultView)
+        const string packageName = "SUNDER_PACKAGE_NAME_CSHARP";
+        return Task.FromResult($"Hello from {packageName}: {name}");
+#else
         return Task.FromResult($"Hello, {name}!");
+#endif
     }
 
     /// <summary>Streams one greeting for each name.</summary>

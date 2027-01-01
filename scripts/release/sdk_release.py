@@ -276,6 +276,9 @@ def feed(plan, candidate, directory):
     """Template tests use selected archives plus exact already-published dependencies."""
     directory.mkdir(parents=True, exist_ok=True)
     packages = []
+    # These published generators predate the portable presets. Never infer a
+    # missing feature from candidate contents or skip a candidate consumer.
+    last_legacy = {"Sunder.Package.Templates": "1.5.0", "@younics/create-sunder-package": "1.4.0"}
     for row in plan["packages"]:
         test_row = dict(row)
         if not row["selected"]:
@@ -283,7 +286,11 @@ def feed(plan, candidate, directory):
             test_row["version"] = row["version"] if history["present"] else history["latest"]
             c.require(test_row["version"], "Missing published dependency: " + row["name"])
             test_row["archive"] = metadata.archive_name(row["kind"], row["name"], test_row["version"])
-        packages.append({key: test_row[key] for key in ("kind", "name", "version", "archive")})
+        record = {key: test_row[key] for key in ("kind", "name", "version", "archive")}
+        if not row["selected"] and row["name"] in last_legacy:
+            if metadata.version_key(record["version"], row["kind"] == "nuget") <= metadata.version_key(last_legacy[row["name"]]):
+                record["retainedLegacyStarter"] = True
+        packages.append(record)
         if row["selected"]:
             shutil.copyfile(candidate / row["archive"], directory / row["archive"])
             continue
