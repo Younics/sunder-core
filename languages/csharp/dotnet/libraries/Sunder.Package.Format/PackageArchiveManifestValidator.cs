@@ -52,11 +52,29 @@ public static class SunderPackageManifestValidator
             errors.Add("Package manifest is empty or invalid.");
             return;
         }
+        ValidateManifestVersion(manifest, "Package", errors);
+        ValidateIdentity(manifest, rootPath, errors);
+
+        var files = Directory.Exists(rootPath)
+            ? SunderArchive.EnumerateFiles(rootPath)
+            : [];
+        var physicalFiles = files.ToDictionary(
+            static file => file.Path.ToString(),
+            static file => file.FullPath,
+            StringComparer.Ordinal);
+        PackageTargetValidator.Validate(manifest, files.Select(static file => file.Path), errors, acquiredTargets);
+        PackageDotNetWorkerValidator.Validate(manifest, physicalFiles, errors, acquiredTargets);
+        PackageAssetValidator.ValidateIcon(manifest, physicalFiles, errors);
+        PackageContractValidator.Validate(manifest, physicalFiles, errors);
+        PackageDependencyValidator.Validate(manifest.DependsOn, errors);
+    }
+
+    internal static void ValidateIdentity(SunderPackageManifest manifest, string rootPath, ICollection<string> errors)
+    {
         if (manifest.ArchiveFormatVersion != SunderPackageFormat.CurrentArchiveFormatVersion)
         {
             errors.Add($"Package manifest must declare archiveFormatVersion {SunderPackageFormat.CurrentArchiveFormatVersion}.");
         }
-        ValidateManifestVersion(manifest, "Package", errors);
         if (!PackageId.TryParse(manifest.Id, out _))
         {
             errors.Add($"Package id '{manifest.Id}' must use lowercase dot-separated ASCII identifiers.");
@@ -78,18 +96,5 @@ public static class SunderPackageManifestValidator
         {
             errors.Add($"Package version '{manifest.Version}' must be strict SemVer 2.0.");
         }
-
-        var files = Directory.Exists(rootPath)
-            ? SunderArchive.EnumerateFiles(rootPath)
-            : [];
-        var physicalFiles = files.ToDictionary(
-            static file => file.Path.ToString(),
-            static file => file.FullPath,
-            StringComparer.Ordinal);
-        PackageTargetValidator.Validate(manifest, files.Select(static file => file.Path), errors, acquiredTargets);
-        PackageDotNetWorkerValidator.Validate(manifest, physicalFiles, errors, acquiredTargets);
-        PackageAssetValidator.ValidateIcon(manifest, physicalFiles, errors);
-        PackageContractValidator.Validate(manifest, physicalFiles, errors);
-        PackageDependencyValidator.Validate(manifest.DependsOn, errors);
     }
 }

@@ -154,9 +154,14 @@ public sealed class OfficialRuntimeSourcePolicyTests
             """) : Json(new string('b', 64) + "  " + request.RequestUri.Segments[2].TrimEnd('/').Replace("v", "node-v", StringComparison.Ordinal) + "-linux-x64.tar.gz\n"));
         var resolver = new OfficialRuntimeResolver(http, new Clock(), nodeMajors: [24, 26], nodeEndOfLife: new Dictionary<int, DateTimeOffset>
         { [24] = DateTimeOffset.Parse("2028-04-30T00:00:00Z"), [26] = DateTimeOffset.Parse("2030-04-30T00:00:00Z") });
-        foreach (var (major, version) in new[] { (24, "24.21.0"), (26, "26.1.0") })
+        foreach (var (major, version, range) in new[]
+                 {
+                     (24, "24.21.0", ">=24.0.0 <25.0.0"),
+                     (26, "26.1.0", ">=26.0.0 <27.0.0"),
+                     (26, "26.1.0", ">=24.0.0 >=26.0.0 <27.0.0"),
+                 })
         {
-            var result = await resolver.ResolveAsync(new("sunder.runtime.node", $">={major}.0.0 <{major + 1}.0.0", "sunder.node-worker-module.v1"), "linux-x64", default);
+            var result = await resolver.ResolveAsync(new("sunder.runtime.node", range, "sunder.node-worker-module.v1"), "linux-x64", default);
             Assert.Equal(version, result.Identity.VendorVersion);
             Assert.Equal($"node-runtime-{major}.v1", result.Distribution.MaterializationProfile);
         }

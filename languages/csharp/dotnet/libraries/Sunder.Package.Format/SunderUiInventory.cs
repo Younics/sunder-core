@@ -91,14 +91,8 @@ internal sealed class SunderUiInventory
         }
     }
 
-    // The full archive and an isolated UI projection carry the same layer.
-    // The caller supplies only the UI entries from the checked container and
-    // the corresponding rows from its verified content index.
-    internal static async Task<SunderUiInventory> ReadAsync(
-        string expectedSha256,
-        IEnumerable<SunderPackageContentIndexEntry> index,
-        IEnumerable<(string Path, long Size, Func<Stream> Open)> entries,
-        CancellationToken token = default)
+    internal static Dictionary<string, SunderPackageContentIndexEntry> ValidateIndex(string expectedSha256,
+        IEnumerable<SunderPackageContentIndexEntry> index, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var rows = new Dictionary<string, SunderPackageContentIndexEntry>(StringComparer.Ordinal);
@@ -113,6 +107,22 @@ internal sealed class SunderUiInventory
                     : row.Size > SunderPackageFormat.MaxBrowserFileBytes || path != ObjectRoot + row.Sha256))
                 throw new InvalidDataException("Invalid portable UI content index.");
         }
+        if (rows.Count < 2 || !rows.ContainsKey(InventoryPath)
+            || rows.Values.Where(row => row.Path != InventoryPath).Sum(row => row.Size) > SunderPackageFormat.MaxBrowserPayloadBytes)
+            throw new InvalidDataException("Incomplete or oversized portable UI content index.");
+        return rows;
+    }
+
+    // The full archive and an isolated UI projection carry the same layer.
+    // The caller supplies only the UI entries from the checked container and
+    // the corresponding rows from its verified content index.
+    internal static async Task<SunderUiInventory> ReadAsync(
+        string expectedSha256,
+        IEnumerable<SunderPackageContentIndexEntry> index,
+        IEnumerable<(string Path, long Size, Func<Stream> Open)> entries,
+        CancellationToken token = default)
+    {
+        var rows = ValidateIndex(expectedSha256, index, token);
         var sources = new Dictionary<string, Func<Stream>>(StringComparer.Ordinal);
         foreach (var (path, size, open) in entries)
         {
@@ -120,7 +130,7 @@ internal sealed class SunderUiInventory
             if (!rows.TryGetValue(path, out var row) || row.Size != size || !sources.TryAdd(path, open))
                 throw new InvalidDataException("Unexpected, duplicate or incorrectly sized portable UI entry.");
         }
-        if (sources.Count != rows.Count || !rows.ContainsKey(InventoryPath))
+        if (sources.Count != rows.Count)
             throw new InvalidDataException("Incomplete portable UI payload.");
 
         var metadata = await ReadEntryAsync(InventoryPath);

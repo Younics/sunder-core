@@ -3,8 +3,10 @@
 This is the file inventory for `sunder.ui.v1`. The .NET format library and
 Node package tool use the [same test inputs](conformance/inputs.json) and
 [canonical output](conformance/objects.json). The inventory is independent
-of Worker language, runtime identifier and UI framework. Its introduction
-does not enable a new manifest version or change package admission.
+of Worker language, runtime identifier and UI framework. The [portable
+package inspector](portable-package.md) binds the inventory to a manifest
+and content index. Live package admission still accepts only its existing
+manifest versions.
 
 ## Encoding and verification
 

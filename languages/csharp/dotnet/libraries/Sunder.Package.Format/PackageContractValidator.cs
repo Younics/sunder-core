@@ -9,14 +9,21 @@ internal static class PackageContractValidator
         SunderPackageManifest manifest,
         IReadOnlyDictionary<string, string> physicalFiles,
         ICollection<string> errors,
-        bool validateDescriptorPayload = true)
+        bool validateDescriptorPayload = true,
+        SunderUiDeclaration? ui = null)
     {
         if (manifest is null)
         {
             errors.Add("Package manifest is null.");
             return;
         }
-        PackageRpcImportValidator.Validate(manifest, errors);
+        var targetRoles = (manifest.Targets ?? [])
+            .Take(SunderPackageFormat.TargetLimit(manifest))
+            .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
+            .Select(static target => target!.Role!)
+            .ToHashSet(StringComparer.Ordinal);
+        if (ui is not null) targetRoles.Add(SunderUiDeclaration.Role);
+        PackageRpcImportValidator.Validate(manifest, errors, targetRoles);
         var descriptors = new Dictionary<string, SunderRpcContractDescriptor>(StringComparer.Ordinal);
         var localContracts = ValidateBundles(
             manifest.ContractBundles,
@@ -33,11 +40,6 @@ internal static class PackageContractValidator
                     && target.RequiredHostCapabilities?.Contains(Sunder.Sdk.Compatibility.SunderSdkCapabilities.PackageApiSelectionV1, StringComparer.Ordinal) != true)
                     errors.Add($"Scoped package API imports require package-api.selection.v1 on every {role} target.");
         }
-        var targetRoles = (manifest.Targets ?? [])
-            .Take(SunderPackageFormat.TargetLimit(manifest))
-            .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
-            .Select(static target => target!.Role!)
-            .ToHashSet(StringComparer.Ordinal);
         var packageApiUses = (manifest.PackageApiImports ?? []).Take(SunderPackageFormat.MaxContractUses)
             .Where(static import => import is { Selection: null })
             .SelectMany(static import => (import!.UseRefs ?? []).Take(SunderPackageFormat.MaxContractUses))
@@ -46,7 +48,8 @@ internal static class PackageContractValidator
                 ContractKey(reference.ContractId ?? string.Empty, reference.ContractVersion ?? string.Empty)))
             .ToHashSet(StringComparer.Ordinal);
         ValidateUses(manifest.UsesContracts, localContracts, targetRoles, packageApiUses, errors);
-        var appSelectors = new Dictionary<string, SunderRpcConsumerRequirements>(StringComparer.Ordinal);
+        var consumer = ui is null ? SunderPackageFormat.AppHostRole : SunderUiDeclaration.Role;
+        var selectors = new Dictionary<string, SunderRpcConsumerRequirements>(StringComparer.Ordinal);
         foreach (var use in (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses).OfType<SunderPackageContractUseManifest>().Where(use => use.ConsumerRequirements is not null))
         {
             try
@@ -59,10 +62,10 @@ internal static class PackageContractValidator
                     if ((manifest.Targets ?? []).Where(target => target?.Role == use.Role).Any(target =>
                         target!.RequiredHostCapabilities?.Contains(Sunder.Sdk.Compatibility.SunderSdkCapabilities.RpcConsumerRequirementsV1, StringComparer.Ordinal) != true))
                         throw new InvalidDataException("Consumer requirements must be gated by rpc.consumer-requirements.v1 on every consuming target.");
-                    if (!descriptors.TryGetValue(use.ContractId!, out var descriptor))
+                    if (use.ContractId is null || !descriptors.TryGetValue(use.ContractId, out var descriptor))
                         throw new InvalidDataException("Consumer requirements lack their exact source descriptor.");
                     var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptor);
-                    if (use.Role == SunderPackageFormat.AppHostRole) appSelectors[descriptor.ContractId] = requirements;
+                    if (use.Role == consumer) selectors[descriptor.ContractId] = requirements;
                 }
             }
             catch (Exception error) when (error is InvalidDataException or InvalidOperationException or KeyNotFoundException)
@@ -70,7 +73,8 @@ internal static class PackageContractValidator
                 errors.Add($"Contract use '{use.ContractId}' has invalid consumer requirements: {error.Message}");
             }
         }
-        PackageBrowserAccessValidator.ValidateContracts(manifest, validateDescriptorPayload ? descriptors : null, appSelectors, errors);
+        PackageBrowserAccessValidator.ValidateContracts(manifest, validateDescriptorPayload ? descriptors : null, selectors, errors);
+        ui?.ValidateContracts(manifest, descriptors, selectors, errors);
         ValidateProviders(manifest.Provides, localContracts, targetRoles, errors);
     }
 
@@ -267,7 +271,9 @@ internal static class PackageContractValidator
                 if (api?.Selection == "contracts") api.ValidateClosure(projections);
             foreach (var use in (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses).OfType<SunderPackageContractUseManifest>().Where(use => use.ConsumerRequirements is not null))
             {
-                var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptors[use.ContractId!]);
+                if (use.ContractId is null || !descriptors.TryGetValue(use.ContractId, out var descriptor))
+                    throw new InvalidDataException("Consumer requirements must name a contract id with an exact descriptor.");
+                var requirements = SunderRpcConsumerRequirements.Parse(use.ConsumerRequirements!.Value, descriptor);
                 var entry = projection.Contracts.Single(value => value.ContractId == use.ContractId);
                 if (entry.ModelProjection.ServiceReferences.Keys.Any(name => !requirements.ExactOutputDefinitions.Contains(name, StringComparer.Ordinal)))
                     throw new InvalidDataException("Consumer requirements must preserve exact service-reference protocol definitions.");
@@ -299,7 +305,8 @@ internal static class PackageContractValidator
                 errors.Add("Package contract use entry is null.");
                 continue;
             }
-            var validRole = SunderPackageFormat.IsHostRole(use.Role);
+            var validRole = SunderPackageFormat.IsHostRole(use.Role)
+                || use.Role == SunderUiDeclaration.Role && targetRoles.Contains(SunderUiDeclaration.Role);
             if (!validRole)
             {
                 errors.Add($"Contract use '{use.ContractId ?? "unknown"}' declares unknown role '{use.Role}'.");
