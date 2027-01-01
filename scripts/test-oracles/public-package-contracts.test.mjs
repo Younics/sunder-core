@@ -46,12 +46,13 @@ test("public npm source manifests retain inventoried roles and entry points", as
 });
 
 test("SDK author entry points exclude tool generation and generated binding helpers", () => {
-  const model = loadSdkSourceModel(["index", "browser"]);
-  for (const entry of ["index", "browser"]) verifySdkAuthorExports(model, entry);
+  const entries = ["index", "browser", "ui"];
+  const model = loadSdkSourceModel(entries);
+  for (const entry of entries) verifySdkAuthorExports(model, entry);
 });
 
 test("SDK generated runtime ABI is explicit and browser-safe without runtime dependencies", () => {
-  const model = loadSdkSourceModel(["generated", "browser"], { browser: true });
+  const model = loadSdkSourceModel(["generated", "browser", "ui"], { browser: true });
   assert.deepEqual(sdkEntryExports(model, "generated").map((symbol) => symbol.name).sort(ordinal), generatedAbiExports.toSorted(ordinal));
   verifySdkBrowserClosure(model);
 });
@@ -302,6 +303,7 @@ function verifyRole(role, manifest) {
       assert.deepEqual(manifest.exports, {
         ".": { types: "./dist/index.d.ts", require: "./dist/index.js", default: "./dist/index.js" },
         "./browser": { types: "./dist/browser.d.ts", require: "./dist/browser.js", default: "./dist/browser.js" },
+        "./ui": { types: "./dist/ui.d.ts", require: "./dist/ui.js", default: "./dist/ui.js" },
         "./core": { types: "./dist/core.d.ts", require: "./dist/core.js", default: "./dist/core.js" },
         "./generated": { types: "./dist/generated.d.ts", require: "./dist/generated.js", default: "./dist/generated.js" },
         "./react": { types: "./dist/react.d.ts", require: "./dist/react.js", default: "./dist/react.js" },

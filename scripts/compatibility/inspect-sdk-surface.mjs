@@ -67,6 +67,7 @@ for (const assembly of ["Sunder.Sdk", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks"
 // and the React ApiProvider component shares a name with the root transport's provider record.
 const advancedExports = new Set([
   "declareRpcUse", "declareRpcView", "ApiTransport", "createApiContext", "SunderBrowserRpc", "isSunderRpcFailure",
+  "UiCall", "UiReply", "UiServices",
   "JsonSchema", "canonicalizeDescriptor", "canonicalRpcAbiProjectionBytes", "canonicalRpcDescriptorBytes",
   "computeRpcAbiSha256", "computeRpcDescriptorSha256", "parseRpcContractDescriptor", "rpcAbiV1Projection",
   "validateRpcContractDescriptor", "validateRpcInstance",
@@ -83,7 +84,7 @@ function npmCategory(entry, name) {
   return "author";
 }
 
-const entries = ["index", "browser", "core", "generated", "react"];
+const entries = ["index", "browser", "ui", "core", "generated", "react"];
 const toolEntry = resolve(nodeRoot, "packages/package-tool/src/index.ts");
 const program = ts.createProgram([...entries.map((entry) => resolve(sdkSource, `${entry}.ts`)), toolEntry], {
   target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.Node16, moduleResolution: ts.ModuleResolutionKind.Node16,

@@ -146,6 +146,7 @@ service generation and validation workflow.
 | --- | --- |
 | `@younics/sunder-sdk` | Node service authoring, worker APIs, and natural content values |
 | `@younics/sunder-sdk/browser` | Framework-neutral browser context and browser-safe APIs |
+| `@younics/sunder-sdk/ui` | Portable `sunder.ui.v1` module, view lifetime, generated client and settings |
 | `@younics/sunder-sdk/react` | `ApiProvider` and `useApi` for React |
 | `#sunder/api` | Generated `Self`, selected-package tokens, models, and clients |
 
@@ -153,6 +154,47 @@ Worker code uses `context.api(Self)` when it has explicitly declared Runtime
 consumer use. Browser code uses `createBrowserContext(Self)` and React components
 use `useApi(Self)`. Call services in effects or event handlers. The owning context
 controls call lifetimes and should be disposed when its UI root is removed.
+
+### Portable views (source builds)
+
+For a portable package, bundle an ES module that exports `mount`. Build the
+SDK and generate `Self` from the same package source. Resolve `#sunder/api`
+to the generated API module in your bundler. Published SDK 1.4.0 predates
+this entry point. The current published Host cannot admit a portable package.
+
+```ts
+import { createUiContext, type UiMount } from "@younics/sunder-sdk/ui";
+import { Self } from "#sunder/api";
+
+export const mount: UiMount = (view) => {
+  const owner = createUiContext(Self, view);
+  const api = owner.api(Self);
+  const refresh = document.createElement("button");
+  refresh.textContent = "Refresh";
+  const output = document.createElement("output");
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      const reply = await api.messages.send({ message: "Hello" });
+      if (!view.signal.aborted) output.textContent = reply.message;
+    } catch {
+      if (!view.signal.aborted) output.textContent = "Message unavailable";
+    } finally { refresh.disabled = false; }
+  }, { signal: view.signal });
+  view.root.append(refresh, output);
+  return { dispose: () => owner.disposeAsync() };
+};
+```
+
+This example assumes an owned `messages.send` service that accepts and
+returns `{ message: string }`. Declare the exact method on this view. The
+Host checks the active package, view, grants and provider on each operation.
+The same module works in JavaScript with a `@type` annotation for `UiMount`.
+Use `uiSettings(view)` in an authorized settings view to read defaults
+(`get`), inspect saved overrides (`stored`), `set` or `delete` a non-secret
+value. The Host controls upload and download access separately. Consume and
+dispose received `SunderContent` while the view is alive. Never retry a
+mutation automatically after a disconnect or a failed acknowledgement.
 
 Select another package through the package tool before using its generated token.
 Selection records its API and consumer roles in `sunder-contracts.lock.json`.
