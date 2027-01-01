@@ -386,7 +386,7 @@ export function changeTheme(surface, light) {
     }
 }
 
-export async function show(surface, viewId, theme) {
+export async function show(surface, viewId, theme, drafts = false) {
     if (surface.closed || surface.port) throw new Error();
     surface.theme = theme;
     const {frame, rows} = surface;
@@ -405,7 +405,8 @@ export async function show(surface, viewId, theme) {
                 // A preference can change while the package is starting.
                 changeTheme(surface, surface.theme === "light");
                 resolve();
-            } else if (data?.input) inputReply(surface, data);
+            } else if (drafts && data === "draft:enabled" && !surface.ready && !surface.drafts) surface.drafts = true;
+            else if (data?.input) inputReply(surface, data);
             else if (!(data?.view ? viewMessage(surface, data) : enqueue(surface, data))) close(surface);
         };
         frame.onerror = fail;
@@ -423,7 +424,7 @@ export async function show(surface, viewId, theme) {
                 for (const [, file] of rows) {
                     if (file instanceof Uint8Array) transfers.push(file.buffer);
                 }
-                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows}, "*", transfers);
+                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows, drafts}, "*", transfers);
             } catch { fail(); }
             finally { rows.length = 0; }
         };
@@ -446,6 +447,37 @@ export function reveal(surface) {
         surface.port.postMessage("present");
     }
     updateInput(surface);
+}
+
+// Only the managed shell can request a draft, bind it to a new admission
+// and hand it back to the same view. The holder contains no port or frame.
+export function holdDraft(surface) {
+    if (surface.closed || !surface.drafts || surface.draft || !surface.interactive || surface.blocked ||
+        surface.frame.inert || !surface.frame.isConnected || document.hidden) return null;
+    const saved = {events:new AbortController(), deadline:performance.now() + 30000};
+    const drop = () => dropDraft(saved);
+    const options = {signal:saved.events.signal};
+    document.addEventListener("visibilitychange", drop, options);
+    window.addEventListener("pagehide", drop, options);
+    saved.expiry = setTimeout(drop, 30000);
+    surface.draft = saved;
+    return saved;
+}
+
+export function dropDraft(saved) {
+    saved.value = null;
+    clearTimeout(saved.expiry);
+    saved.events.abort();
+}
+
+export function restoreDraft(surface, saved) {
+    const value = saved.value;
+    dropDraft(saved);
+    if (typeof value !== "string" || !value.length || value.length > 16384 ||
+        performance.now() >= saved.deadline || document.hidden || !surface.drafts || !surface.ready ||
+        surface.closed || surface.revealed || surface.restored) return;
+    surface.restored = true;
+    surface.port.postMessage({draft:value});
 }
 
 // A scoped transition can retain the compositor's image of an opaque frame
@@ -517,9 +549,16 @@ export async function close(surface) {
         if (!surface.sent) return resolve();
         const timeout = setTimeout(resolve, 500);
         const finish = () => { clearTimeout(timeout); resolve(); };
-        port.onmessage = ({data}) => { if (data === "closed") finish(); };
+        const draft = surface.draft;
+        surface.draft = null;
+        port.onmessage = ({data}) => {
+            if (data === "closed") finish();
+            else if (draft && !draft.events.signal.aborted && draft.value === undefined &&
+                !document.hidden && performance.now() < draft.deadline &&
+                typeof data?.draft === "string" && data.draft.length <= 16384) draft.value = data.draft;
+        };
         port.onmessageerror = frame.onload = finish;
-        port.postMessage("close");
+        port.postMessage(draft && !draft.events.signal.aborted ? "close:draft" : "close");
     })).finally(() => {
         frame.onload = frame.onerror = null;
         port?.close();

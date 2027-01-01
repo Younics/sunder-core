@@ -23,14 +23,14 @@ internal sealed class PackageLifecycleStageStore
         return stages;
     }
 
-    public IReadOnlyList<PendingPackageLifecycleStage> TakeExpiredOrStale(
-        DateTimeOffset now,
-        long generation)
-    {
-        var stages = _stages
+    internal string[] ExpiredOrStale(DateTimeOffset now, long generation)
+        => _stages
             .Where(pair => pair.Value.ExpiresAtUtc <= now || pair.Value.BaseGeneration != generation)
             .Select(pair => pair.Key)
             .ToArray();
+
+    internal IReadOnlyList<PendingPackageLifecycleStage> Take(string[] stages)
+    {
         var removed = new List<PendingPackageLifecycleStage>(stages.Length);
         foreach (var stageId in stages)
         {

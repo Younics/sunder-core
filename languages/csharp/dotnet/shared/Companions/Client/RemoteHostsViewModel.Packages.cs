@@ -144,7 +144,11 @@ internal sealed partial class RemoteHostsViewModel
             || prior is not null && (result.SequenceId < prior.SequenceId || result.SessionGeneration < prior.SessionGeneration))
             throw new InvalidDataException();
         attempt.Packages = result;
-        if (result.PackageOperationActive) attempt.Link?.Stop.Cancel();
+        if (result.PackageOperationActive)
+        {
+            ClearLastFrames();
+            attempt.Link?.Stop.Cancel();
+        }
         // Heartbeats and unrelated events can advance the cursor without
         // changing anything visible. Preserve item identity and keyboard focus.
         if (prior is not null && prior.Page == result.Page && prior.TotalPackages == result.TotalPackages

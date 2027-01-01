@@ -132,7 +132,7 @@ public sealed partial class BrowserApp : Application
     }
 
     private static RemoteHostsViewModel Local(DesktopWorkspace workspace)
-        => new(workspace, () => new BrowserCompanionSurface(), workspace)
+        => new(workspace, () => new BrowserCompanionSurface(installedDesktop: true), workspace)
         {
             InstalledDesktop = true,
             Workspace = workspace.OpenAsync,

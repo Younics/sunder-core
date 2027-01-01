@@ -21,7 +21,15 @@ internal interface ICompanionSurface : IAsyncDisposable
     Task ViewCommandAsync(int id, string action, string body, CancellationToken token);
     // Optional compositor image. The document and service channel still retire.
     IDisposable? HoldLastFrame() => null;
+    ICompanionDraft? HoldDraft() => null;
     Task WaitForInputAsync(CancellationToken token) => Task.CompletedTask;
+}
+
+// A one-use, in-memory handoff. No draft bytes enter Host requests, shell
+// preferences or the file cache. A surface that does not opt in stores nothing.
+internal interface ICompanionDraft : IDisposable
+{
+    void Restore(ICompanionSurface replacement);
 }
 
 internal interface ICompanionDrawerSurface

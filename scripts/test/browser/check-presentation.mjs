@@ -91,9 +91,9 @@ try {
     // Simulate the user's two decisions in the disposable frame. Keep the
     // packaged modules, the real loader, the opaque origin and the CSP intact.
     const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8");
-    files.set("/presentation.html", frame.replace("<body>", () => `<body><script>${picker}</script>`));
+    files.set("/presentation.html", frame.replace("</body>", () => `<script>${picker}</script></body>`));
     await runBrowserCheck(chrome, files, 120000);
-    console.log("Browser presentation: source/prebuilt equality, isolation, startup, links, picker, rejection and shutdown passed.");
+    console.log("Browser presentation: source/prebuilt equality, isolation, startup, links, picker, draft handoff, rejection and shutdown passed.");
 } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }

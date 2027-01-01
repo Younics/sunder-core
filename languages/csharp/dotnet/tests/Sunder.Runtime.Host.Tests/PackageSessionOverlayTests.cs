@@ -664,6 +664,8 @@ public sealed class PackageSessionOverlayTests
     {
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
         var policy = new RuntimeLifecyclePolicyOptions { PendingStageLifetime = TimeSpan.FromMinutes(1) };
+        var events = new RuntimeEventStreamService(timeProvider: clock);
+        await using var gate = new RuntimeOperationGate(events, policy);
         var paths = new RuntimePackagePaths(CreateTempDirectory());
         var store = new InstalledPackageStore(paths);
         var installer = new SunderPackageArchiveInstaller(paths);
@@ -671,6 +673,8 @@ public sealed class PackageSessionOverlayTests
             NullLogger<RuntimePackageSessionTestHost>.Instance,
             store,
             installer,
+            operationGate: gate,
+            eventStream: events,
             lifecyclePolicy: policy,
             timeProvider: clock);
         var folder = CreatePackageLayout(
@@ -692,8 +696,7 @@ public sealed class PackageSessionOverlayTests
             Assert.Equal(clock.GetUtcNow(), pending.CreatedAtUtc);
             Assert.Equal(clock.GetUtcNow() + policy.PendingStageLifetime, pending.ExpiresAtUtc);
 
-            clock.Advance(TimeSpan.FromMinutes(2));
-            await service.SweepLifecycleStagesAsync(clock.GetUtcNow());
+            await VerifyStageSweepAsync(service, events, clock);
 
             Assert.Null(service.GetStagedLifecycleSession(stage.StageId!));
             Assert.Null(service.AcquireStageUiSnapshot(stage.StageId!, snapshot.SnapshotId));
@@ -714,6 +717,8 @@ public sealed class PackageSessionOverlayTests
     {
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
         var policy = new RuntimeLifecyclePolicyOptions { PendingStageLifetime = TimeSpan.FromMinutes(1) };
+        var events = new RuntimeEventStreamService(timeProvider: clock);
+        await using var gate = new RuntimeOperationGate(events, policy);
         var paths = new RuntimePackagePaths(CreateTempDirectory());
         var store = new InstalledPackageStore(paths);
         var installer = new SunderPackageArchiveInstaller(paths);
@@ -721,6 +726,8 @@ public sealed class PackageSessionOverlayTests
             NullLogger<RuntimePackageSessionTestHost>.Instance,
             store,
             installer,
+            operationGate: gate,
+            eventStream: events,
             lifecyclePolicy: policy,
             timeProvider: clock);
         var installed = CreatePackageLayout(
@@ -741,8 +748,7 @@ public sealed class PackageSessionOverlayTests
             Assert.True(stage.Success, string.Join(Environment.NewLine, stage.Errors));
             var snapshot = Assert.Single(await service.GetStagedPackageUiSnapshotsAsync(stage.StageId!));
 
-            clock.Advance(TimeSpan.FromMinutes(2));
-            await service.SweepStoreStagesAsync(clock.GetUtcNow());
+            await VerifyStageSweepAsync(service, events, clock);
 
             Assert.Null(service.GetStagedStoreSession(stage.StageId!));
             Assert.Null(service.AcquireStageUiSnapshot(stage.StageId!, snapshot.SnapshotId));
@@ -756,6 +762,28 @@ public sealed class PackageSessionOverlayTests
             await service.ShutdownAsync();
             TryDeleteDirectory(paths.RootPath);
         }
+    }
+
+    private static async Task VerifyStageSweepAsync(RuntimePackageSessionTestHost service,
+        RuntimeEventStreamService events, MutableTimeProvider clock)
+    {
+        Task Sweep() => PackageStageCleanupService.RunSweepAsync(
+            () => service.SweepLifecycleStagesAsync(clock.GetUtcNow()),
+            () => service.SweepStoreStagesAsync(clock.GetUtcNow()),
+            CancellationToken.None, CancellationToken.None);
+
+        // A periodic check with nothing to retire must not interrupt a
+        // companion editor. Actual cleanup still announces the operation.
+        var before = events.GetSnapshot().SequenceId;
+        await Sweep();
+        Assert.Equal(before, events.GetSnapshot().SequenceId);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await Sweep();
+        var expired = events.GetSnapshot(before);
+        Assert.Equal([RuntimeOperationPhase.PackageOperation, RuntimeOperationPhase.Idle],
+            expired.Events.Where(e => e.Kind == RuntimeEventKind.OperationPhaseChanged).Select(e => e.OperationPhase));
+        await Sweep();
+        Assert.Equal(expired.SequenceId, events.GetSnapshot().SequenceId);
     }
 
     private static InstalledPackageRecord CreatePackageLayout(

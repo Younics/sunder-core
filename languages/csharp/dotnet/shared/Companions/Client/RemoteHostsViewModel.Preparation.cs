@@ -18,6 +18,7 @@ internal sealed partial class RemoteHostsViewModel
         internal CancellationTokenSource Stop => stop;
         internal Opening? Owner;
         internal ICompanionSurface? Surface;
+        internal string? ProjectionIdentity;
         internal BrowserViewLink[] Links = [];
         internal CompanionViewChannel? Navigation;
         internal bool FollowingLink;
@@ -172,6 +173,7 @@ internal sealed partial class RemoteHostsViewModel
             token.ThrowIfCancellationRequested();
             await surface.ShowAsync(document.View, files, token);
             await CompanionPresentation.RevalidateAsync(session, inventory, token);
+            document.ProjectionIdentity = inventory.First.ProjectionIdentity;
             _ = WatchAccessAsync(document, session, inventory, token);
             return inventory;
         }
@@ -229,6 +231,12 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (opening.Document is not { Surface: { } surface } document || document.Stop.IsCancellationRequested)
             throw new InvalidDataException();
+        token.ThrowIfCancellationRequested();
+        if (!IsLive(opening) || document.Owner != opening) return;
+        // The freshly checked inventory must match, even if the package's
+        // installed source and version stayed the same. Restore before input.
+        if (_lastFrames.TryGetValue(document.Id, out var previous) && !previous.Restore(document, opening, surface))
+            ReleaseLastFrame(opening);
         await surface.RevealAsync(token);
         if (!IsLive(opening) || document.Owner != opening || document.Stop.IsCancellationRequested) return;
         Parking?.Children.Remove(surface.Content);

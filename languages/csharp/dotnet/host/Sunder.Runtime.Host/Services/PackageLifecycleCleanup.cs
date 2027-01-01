@@ -15,12 +15,15 @@ internal sealed partial class PackageSessionLifecycleService
     internal async Task SweepStagesAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         await using var operation = await _gate.EnterStageSweepAsync(cancellationToken);
-        await SweepStagesCoreAsync(now);
+        await SweepStagesCoreAsync(now, operation);
     }
 
-    private async Task SweepStagesCoreAsync(DateTimeOffset now)
+    private async Task SweepStagesCoreAsync(DateTimeOffset now, RuntimeOperationGate.Lease? sweep = null)
     {
-        foreach (var stage in _stages.TakeExpiredOrStale(now, _sessions.Generation))
+        var expired = _stages.ExpiredOrStale(now, _sessions.Generation);
+        if (expired.Length == 0) return;
+        using var activity = sweep?.BeginStageCleanup();
+        foreach (var stage in _stages.Take(expired))
         {
             await _publisher.DiscardAsync(stage.Candidate);
             if (stage.Candidate.StageId is not { } stageId) continue;
@@ -121,15 +124,17 @@ internal sealed partial class InstalledPackageLifecycleService
     internal async Task SweepStagesAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         await using var operation = await _gate.EnterStageSweepAsync(cancellationToken);
-        await SweepStagesCoreAsync(now);
+        await SweepStagesCoreAsync(now, operation);
     }
 
-    private async Task SweepStagesCoreAsync(DateTimeOffset now)
+    private async Task SweepStagesCoreAsync(DateTimeOffset now, RuntimeOperationGate.Lease? sweep = null)
     {
-        foreach (var (stageId, stage) in _stages.Where(pair =>
-                     pair.Value.ExpiresAtUtc <= now
-                     || pair.Value.BaseSessionGeneration != _sessions.Generation
-                     || pair.Value.BaseCatalogGeneration != _storeCoordinator.CatalogGeneration).ToArray())
+        var expired = _stages.Where(pair => pair.Value.ExpiresAtUtc <= now
+            || pair.Value.BaseSessionGeneration != _sessions.Generation
+            || pair.Value.BaseCatalogGeneration != _storeCoordinator.CatalogGeneration).ToArray();
+        if (expired.Length == 0) return;
+        using var activity = sweep?.BeginStageCleanup();
+        foreach (var (stageId, stage) in expired)
         {
             if (!_stages.Remove(stageId)) continue;
             _appPolicies?.ForgetRetirementStage(stageId);
