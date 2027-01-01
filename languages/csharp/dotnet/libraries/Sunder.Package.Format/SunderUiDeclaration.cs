@@ -27,6 +27,8 @@ internal sealed record SunderUiDeclaration(
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var routes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var commonMethods = new HashSet<string>(StringComparer.Ordinal);
+        var desktopMethods = new HashSet<string>(StringComparer.Ordinal);
         var stack = (manifest.Provides ?? []).Take(SunderPackageFormat.MaxProviders)
             .Where(p => p is { Role: SunderPackageFormat.RuntimeHostRole, ContractId: "sunder.stack.contributor" })
             .Select(p => p!.ProviderId).ToHashSet(StringComparer.Ordinal);
@@ -44,13 +46,26 @@ internal sealed record SunderUiDeclaration(
                 || !ValidList(access.StackProviders, SunderPackageFormat.MaxProviders, id => stack.Contains(id))
                 || !ValidList(access.Resources, 2, value => value is "rpc.content.read" or "rpc.content.write"))
                 throw new InvalidDataException($"Invalid portable UI access list for '{view.ViewId}'.");
-            if (access.RpcMethods.Length > 0 && !Requires(SunderSdkCapabilities.RpcV1)
-                || access.Resources.Length > 0 && access.RpcMethods.IsEmpty)
+            commonMethods.UnionWith(access.RpcMethods);
+            if (access.Desktop is { } desktop)
+            {
+                if (desktop.RpcMethods.IsEmpty && desktop.Settings.IsEmpty
+                    || !ValidList(desktop.RpcMethods, MaximumMethods - access.RpcMethods.Length, ValidMethod)
+                    || !ValidList(desktop.Settings, MaximumSettings - access.Settings.Length, PackageStorageValidation.IsValidKey)
+                    || desktop.Settings.Intersect(access.Settings, StringComparer.Ordinal).Any())
+                    throw new InvalidDataException($"Invalid local Desktop access list for '{view.ViewId}'.");
+                desktopMethods.UnionWith(desktop.RpcMethods);
+            }
+            if (access.HasRpc && !Requires(SunderSdkCapabilities.RpcV1)
+                || access.Resources.Length > 0 && !access.HasRpc)
                 errors.Add($"UI view '{view.ViewId}' needs rpc.v1 and selected methods for RPC access.");
-            if (access.Settings.Length > 0 && (!Requires(SunderSdkCapabilities.SettingsV1)
+            if (access.HasSettings && (!Requires(SunderSdkCapabilities.SettingsV1)
                 || view.ViewId != manifest.Id + ".settings" || view.ShowInHotbar))
                 errors.Add("Only the package's hidden settings view may request settings with settings.v1.");
         }
+        // A paired client may select any public view in this package.
+        if (desktopMethods.Overlaps(commonMethods))
+            throw new InvalidDataException("A local Desktop method cannot also be available to paired views.");
         var targets = new HashSet<(string FromPackage, string FromView, string ToView)>();
         foreach (var link in Links)
         {
@@ -81,7 +96,7 @@ internal sealed record SunderUiDeclaration(
         if (selectors.Count != 0 && !Requires(SunderSdkCapabilities.RpcConsumerRequirementsV1))
             errors.Add("UI consumer requirements require rpc.consumer-requirements.v1.");
         foreach (var view in Views)
-            ValidateMethods(manifest, view.Access.RpcMethods, Role, descriptors, selectors, errors);
+            ValidateMethods(manifest, view.Access.ForConnection(desktop: true).RpcMethods, Role, descriptors, selectors, errors);
     }
 
     private bool Requires(string capability) => RequiredHostCapabilities.Contains(capability, StringComparer.Ordinal);
@@ -97,7 +112,20 @@ internal sealed record SunderUiView(string ViewId, string DisplayName, string Ro
     bool ShowInHotbar, SunderUiAccess Access, string? Icon = null);
 
 internal sealed record SunderUiAccess(ImmutableArray<string> RpcMethods, ImmutableArray<string> Settings,
-    ImmutableArray<string> StackProviders, ImmutableArray<string> Resources);
+    ImmutableArray<string> StackProviders, ImmutableArray<string> Resources, SunderUiDesktopAccess? Desktop = null)
+{
+    internal bool HasRpc => !RpcMethods.IsEmpty || Desktop is { RpcMethods.IsEmpty: false };
+    internal bool HasSettings => !Settings.IsEmpty || Desktop is { Settings.IsEmpty: false };
+
+    // Resolve once when opening a service surface. No request from a document
+    // can subsequently change the selection or the connection's authority.
+    internal SunderUiAccess ForConnection(bool desktop)
+        => Desktop is null ? this : desktop
+            ? new(RpcMethods.AddRange(Desktop.RpcMethods), Settings.AddRange(Desktop.Settings), StackProviders, Resources)
+            : this with { Desktop = null };
+}
+
+internal sealed record SunderUiDesktopAccess(ImmutableArray<string> RpcMethods, ImmutableArray<string> Settings);
 
 internal sealed record SunderUiLink(string FromPackage, string FromView, string ToPackage, string ToView,
     ImmutableArray<string> Parameters);

@@ -158,7 +158,7 @@ internal sealed class CompanionBrowserServices(
         {
             // The caller names a view, never a set of methods, settings or resources.
             var view = ui.Views.SingleOrDefault(view => view.ViewId == frame.ViewId) ?? throw Unavailable();
-            selection = view.Access;
+            selection = view.Access.ForConnection(desktop);
             rpc = !selection.RpcMethods.IsEmpty;
             if (!selection.Settings.IsEmpty && !view.ShowInHotbar && view.ViewId == source.PackageId + ".settings"
                 && (source.HostRoles & PackageHostRoles.Runtime) != 0)

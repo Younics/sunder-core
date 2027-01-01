@@ -136,7 +136,7 @@ async function exerciseTransfer(rows) {
     }
 }
 
-async function exercise(view, theme, width, expected, rows) {
+async function exercise(view, theme, width, expected, rows, localDesktop = false) {
     step = `${view} ${expected}`;
     const frame = document.createElement("iframe");
     frame.sandbox = "allow-scripts";
@@ -154,7 +154,7 @@ async function exercise(view, theme, width, expected, rows) {
         }
         let next = receive();
         frame.contentWindow.postMessage({ protocol: rows ? "sunder.ui.v1" : "browser-bridge.v1",
-            viewId: `example.presentation.${view}`, theme, rows, entry },
+            viewId: `example.presentation.${view}`, theme, rows, entry, localDesktop },
             "*", [port2]);
         if (expected === "bootstrap rejection") {
             if (await next !== "unavailable") throw new Error();
@@ -176,7 +176,7 @@ async function exercise(view, theme, width, expected, rows) {
                 if (await next !== "closed") throw new Error();
                 return;
             }
-            if (!portable || view === "other") {
+            if (!portable || view === "other" || view === "settings" && localDesktop) {
                 if (first?.action !== "submit" || JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
                 next = receive();
                 port1.postMessage({ call: first.call, kind: "value", body: profile });
@@ -203,6 +203,21 @@ async function exercise(view, theme, width, expected, rows) {
                 await command(4, "present", null, "yes");
             } else {
                 port1.postMessage("present");
+            }
+            if (view === "settings" && localDesktop) {
+                // One scope ends normally, the other belongs to the retiring
+                // view. The latter must not call JS after service shutdown.
+                for (const id of ["active", "transient", null]) {
+                    step = `settings ${id ?? "release"}`;
+                    const message = await next;
+                    if (message.action !== "submit") throw new Error();
+                    const {operation, scope} = JSON.parse(message.body);
+                    if (operation !== (id ? "rpc.scope" : "rpc.close") || scope !== (id ? null : "transient"))
+                        throw new Error();
+                    next = receive();
+                    port1.postMessage({call:message.call, kind:"value", body:JSON.stringify(id ?
+                        {id, deadlineUtc:"2099-01-01T00:00:00Z"} : true)});
+                }
             }
             if (view === "picker" && expected === "ready") {
                 for (const decision of ["cancel", "select"]) {
@@ -247,6 +262,7 @@ try {
     ]));
     if (portable) {
         await exercise("settings", "dark", 360, "ready", rows);
+        await exercise("settings", "light", 1040, "ready", rows, true);
         await exercise("unknown", "dark", 360, "bootstrap rejection", rows);
     }
     await exercise("other", "dark", 360, "close during profile", rows);

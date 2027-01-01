@@ -104,7 +104,8 @@ public sealed partial class AggregateSunderPackageTask
             view.ViewId!, view.DisplayName!, view.Route!, view.DefaultPlacement!, view.ShowInHotbar!.Value,
             new([], [], [], []), view.Icon)));
         var web = PublishPresentation(root, package, app, plan, ui.Views.Select(view => view.ViewId),
-            ui.Views.Where(view => !view.Access.RpcMethods.IsEmpty).Select(view => view.ViewId), portable: true);
+            ui.Views.Where(view => !view.Access.RpcMethods.IsEmpty).Select(view => view.ViewId), portable: true,
+            ui.Views.Where(view => view.Access.RpcMethods.IsEmpty && view.Access.HasRpc).Select(view => view.ViewId));
         return ui with { Root = web };
     }
 
@@ -145,7 +146,7 @@ public sealed partial class AggregateSunderPackageTask
     }
 
     private string PublishPresentation(string root, SunderPackageManifest package, TargetLeaf app, JsonElement plan,
-        IEnumerable<string> viewIds, IEnumerable<string> rpcViews, bool portable)
+        IEnumerable<string> viewIds, IEnumerable<string> rpcViews, bool portable, IEnumerable<string>? desktopRpcViews = null)
     {
         var avalonia = BrowserAvaloniaVersion(app.Manifest.AvaloniaVersion);
         var satellites = CopyBrowserAssemblies(root, app, plan);
@@ -169,6 +170,7 @@ public sealed partial class AggregateSunderPackageTask
                 internal const string Version = {{JsonSerializer.Serialize(package.Version)}};
                 internal const string SettingsViewId = PackageId + ".settings";
                 internal static readonly string[] RpcViews = {{JsonSerializer.Serialize(rpcViews)}};
+                internal static readonly string[] DesktopRpcViews = {{JsonSerializer.Serialize(desktopRpcViews ?? [])}};
                 internal static readonly string[] ViewIds = {{JsonSerializer.Serialize(viewIds)}};
             }
             """);

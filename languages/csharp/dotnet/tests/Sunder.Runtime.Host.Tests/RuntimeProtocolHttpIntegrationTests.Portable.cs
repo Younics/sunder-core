@@ -18,9 +18,10 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed partial class RuntimeProtocolHttpIntegrationTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PortableWorker_RestrictsMethodsResourcesScopesAndSettingsToEachView(bool development)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PortableWorker_RestrictsMethodsResourcesScopesAndSettingsToEachView(bool development, bool localOnly)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-portable-service");
         using var policy = new ActivePolicyTestContext();
@@ -51,12 +52,15 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             audience = "public",
         } });
         File.WriteAllText(path, manifest.ToJsonString());
-        PortableTestPackage.Complete(source, true, "example.rpc:messages:send", configure: ui => ui with
+        const string write = "example.rpc:messages:send", watch = "example.rpc:messages:watch";
+        PortableTestPackage.Complete(source, true, write, configure: ui => ui with
         {
             RequiredHostCapabilities = ["core.v1", "rpc.v1", "settings.v1", "views.v1"],
-            Views = [ui.Views[0],
-                new(history, "History", "/history", "middle", true, new(["example.rpc:messages:watch"], [], [], ["rpc.content.read"])),
-                new(settings, "Settings", "/settings", "middle", false, new([], ["enabled", "token"], [], []))],
+            Views = [localOnly ? ui.Views[0] with { Access = new([], [], [], [], new([write], [])) } : ui.Views[0],
+                new(history, "History", "/history", "middle", true, new([watch], [], [], ["rpc.content.read"])),
+                new(settings, "Settings", "/settings", "middle", false, localOnly
+                    ? new([watch], ["token"], [], [], new([write], ["enabled"]))
+                    : new([], ["enabled", "token"], [], []))],
         });
         await using var server = await PresentationServer(policy, testWorker: true);
         var owner = server.Services.GetRequiredService<RuntimeSessionOwner>();
@@ -101,8 +105,9 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 new(invoke with { CallerRole = "app" }), RuntimeRpcPermissionState.Granted, token));
             var connection = Guid.NewGuid();
             var calls = new Dictionary<Guid, int>();
+            var desktop = development || localOnly;
             Task<RuntimeBrowserServiceFrame> Exchange(RuntimeBrowserServiceFrame frame) =>
-                services.ExchangeAsync(new(connection, frame), token, desktop: development);
+                services.ExchangeAsync(new(connection, frame), token, desktop);
             async Task<Guid> Open(string view)
             {
                 var surface = Guid.NewGuid();
@@ -143,13 +148,32 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             await Call(editor, "settings.get", new { key = "token" }, "failed");
             await Call(editor, "settings.set", new { key = "enabled", value = "false" });
             Assert.Equal("false", (await Call(editor, "settings.stored", field)).GetString());
-            await Call(editor, "rpc.profile", null, "failed");
+            await Call(editor, "rpc.profile", null, localOnly ? "value" : "failed");
             Assert.Equal(0, (await Call(writer, "rpc.profile", null)).GetProperty("maximumContentReferenceBytes").GetInt64());
             Assert.True((await Call(reader, "rpc.profile", null)).GetProperty("maximumContentReferenceBytes").GetInt64() > 0);
             var discovered = await Call(writer, "rpc.discover", new { contractId = contract.ContractId });
             var endpoint = discovered.GetProperty("providers")[0].GetProperty("endpoint");
             var scope = (await Call(writer, "rpc.scope", new { options = (object?)null, receiverOwned = true })).GetProperty("id").GetString();
             var send = new { endpoint, serviceId = "messages", methodId = "send", request = new { message = "hello" }, options = (object?)null };
+            if (localOnly)
+            {
+                // The same installed bytes and even a reused Supervisor connection
+                // ID must not convey local authority to a paired service surface.
+                desktop = false;
+                await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Open(main));
+                await Assert.ThrowsAsync<RuntimeUnavailableException>(() => Exchange(new(editor, "observe", 0, default)));
+                var paired = await Open(settings);
+                await Call(paired, "settings.get", field, "failed");
+                await Call(paired, "settings.set", new { key = "enabled", value = "true" }, "failed");
+                await Call(paired, "settings.delete", field, "failed");
+                await Call(paired, "rpc.discover", new { contractId = contract.ContractId });
+                var denied = await Call(paired, "rpc.invoke", send, "error");
+                Assert.Equal("rpc.permission.denied", denied.GetProperty("error").GetProperty("code").GetString());
+                await Exchange(new(Guid.Empty, "retire", 0, default));
+                desktop = true;
+                Assert.Equal("false", (await Call(editor, "settings.stored", field)).GetString());
+                Assert.True((await Call(editor, "rpc.invoke", send)).GetProperty("accepted").GetBoolean());
+            }
             await Call(reader, "rpc.close", null, "error", scope);
             foreach (var denied in new[] {
                 await Call(reader, "rpc.invoke", send, "error"),

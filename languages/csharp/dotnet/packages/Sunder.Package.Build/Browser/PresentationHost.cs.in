@@ -25,7 +25,10 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     {
         var none = JsonElement.Parse("null");
         var host = new PresentationHost(none, tasks: tasks);
-        if (!Identity.RpcViews.Contains(viewId, StringComparer.Ordinal) || !HasServices()) return host;
+        var rpc = Identity.RpcViews.Contains(viewId, StringComparer.Ordinal)
+            || Identity.DesktopRpcViews.Contains(viewId, StringComparer.Ordinal)
+            && Environment.GetEnvironmentVariable("SUNDER_UI_LOCAL_DESKTOP") == "1";
+        if (!rpc || !HasServices()) return host;
         var limits = await host.CallAsync("rpc.profile", none, token);
         if (limits.ValueKind != JsonValueKind.Object) throw Unavailable();
         return new PresentationHost(limits, tasks: tasks);
@@ -169,8 +172,14 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
         if (_disposed) return;
         try
         {
-            if (scope is not null)
+            // Closing the frame revokes the service port before cancelling
+            // subscriptions. The Host retires their scopes with the surface.
+            if (scope is not null && HasServices())
                 await CallAsync("rpc.close", JsonElement.Parse("null"), CancellationToken.None);
+        }
+        catch (NotSupportedException) when (!HasServices())
+        {
+            // The port closed while an ordinary scope release was in flight.
         }
         finally { _disposed = true; }
     }
