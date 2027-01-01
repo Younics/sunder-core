@@ -263,6 +263,11 @@ internal sealed partial class RemoteHostsViewModel
                 catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
                 {
                     token.ThrowIfCancellationRequested();
+                    // A stale icon can mean a damaged file or a generation
+                    // retired before its package notification reached us.
+                    if (e is CompanionRequestException { Code: CompanionMessage.Stale }
+                        && await MenuRetiredAsync(session, catalog, token)) return;
+                    token.ThrowIfCancellationRequested();
                     layout?.IconFailed();
                 }
             }
@@ -282,6 +287,18 @@ internal sealed partial class RemoteHostsViewModel
             if (attempt.MenuStop == stop) attempt.MenuStop = null;
             stop.Dispose();
         }
+    }
+
+    private static async Task<bool> MenuRetiredAsync(IRemoteSession session, RuntimeCompanionPackagePage catalog,
+        CancellationToken token)
+    {
+        try
+        {
+            var current = await session.ReadPackagesAsync(catalog.RuntimeInstanceId, 0, token);
+            return current.RuntimeInstanceId != catalog.RuntimeInstanceId || current.SessionGeneration > catalog.SessionGeneration;
+        }
+        catch (CompanionRequestException e) when (e.Code == CompanionMessage.Stale) { return true; }
+        catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e)) { return false; }
     }
 
     private async Task LoadIconAsync(IRemoteSession session, MenuRow row, RuntimeCompanionPackagePage catalog,
@@ -321,7 +338,9 @@ internal sealed partial class RemoteHostsViewModel
             result.Icon.Span.CopyTo(data.AsSpan(offset));
             offset += result.Icon.Length;
         }
-        row.Icon = CompanionPackageIcon.Decode(data, digest);
+        image = CompanionPackageIcon.Decode(data, digest);
+        _downloads.RememberArtwork(session.Host, digest, data);
+        row.Icon = image;
         if (companions.Assets is { } assets)
         {
             try { await assets.SaveAsync(session.Host, digest, data, token); }

@@ -350,6 +350,87 @@ public sealed partial class RemoteHostsViewModelTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public Task StaleArtworkStopsOnlyForARetiredMenu(bool retired)
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            store.Saved.Add(store.First);
+            var session = store.Next = MenuSession(store.First);
+            var package = new RuntimeCompanionPackage("studio", "Studio", "1.0.0", new('a', 64),
+                PackageReadinessState.Ready, true, true);
+            var pages = 0;
+            var reads = 0;
+            session.ReadPage = _ => Task.FromResult(new RuntimeCompanionPackagePage(session.Snapshot.RuntimeInstanceId,
+                pages > 0 && retired ? 2 : 1, ++pages, RuntimeBootstrapState.Ready, true, 0, 1, [package]));
+            session.Menu = request =>
+            {
+                if (request.IconSha256 is null)
+                    return Task.FromResult(new RuntimeCompanionMenuPage(request, 2, [
+                        new(package, Home, false, new('b', 64), 100),
+                        new(package, new("studio.other", "Other"), false, new('c', 64), 100)], default));
+                ++reads;
+                throw new CompanionRequestException(CompanionMessage.Stale);
+            };
+            var layout = new Layout();
+            await using var model = new RemoteHostsViewModel(store, layout: layout);
+            await model.RefreshAsync();
+            await model.ConnectAsync(Assert.Single(model.Profiles));
+            Assert.Equal(retired ? 1 : 2, reads);
+            Assert.Equal(retired ? 0 : 2, layout.IconFailures);
+            Assert.Equal(2, model.MenuViews.Count);
+            Assert.Empty(model.MenuNotice);
+        });
+
+    [Fact]
+    public Task MenuWithoutPersistentStorageReusesOnlyVerifiedArtworkForThisEnrollment()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var store = new Directory();
+            var second = store.First with { Profile = new(store.First.Profile.Host, Guid.NewGuid()), DeviceFingerprint = new('f', 64) };
+            store.Saved.AddRange([store.First, second]);
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            var hash = Convert.ToHexStringLower(SHA256.HashData(png));
+            var package = new RuntimeCompanionPackage("studio", "Studio", "1.0.0", new('a', 64),
+                PackageReadinessState.Ready, true, true);
+            var item = new RuntimeCompanionMenuItem(package, Home, false, hash, png.Length);
+            var reads = 0;
+            Session Create(RememberedHost host)
+            {
+                var session = MenuSession(host);
+                session.Menu = request =>
+                {
+                    if (request.IconSha256 is null)
+                        return Task.FromResult(new RuntimeCompanionMenuPage(request, 1, [item], default));
+                    ++reads;
+                    return Task.FromResult(new RuntimeCompanionMenuPage(request, 0, [], png));
+                };
+                return session;
+            }
+            store.Next = Create(store.First);
+            var layout = new Layout();
+            await using var model = new RemoteHostsViewModel(store, layout: layout);
+            await model.RefreshAsync();
+            await model.ConnectAsync(model.Profiles.Single(p => p.Host == store.First));
+            Assert.Equal(1, reads);
+            model.ReloadMenuCommand.Execute(null);
+            Assert.Equal(1, reads);
+            Assert.NotNull(Assert.Single(model.MenuViews).Icon);
+            item = item with { IconSha256 = new('b', 64) };
+            model.ReloadMenuCommand.Execute(null);
+            Assert.Equal(2, reads);
+            Assert.Equal(1, layout.IconFailures);
+            Assert.Null(Assert.Single(model.MenuViews).Icon);
+            item = item with { IconSha256 = hash };
+            await model.BackAsync();
+            store.Next = Create(second);
+            await model.ConnectAsync(model.Profiles.Single(p => p.Host == second));
+            Assert.Equal(3, reads);
+            Assert.NotNull(Assert.Single(model.MenuViews).Icon);
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public Task WarmMenuUsesTheMatchingPresentationBytesWithoutReadingOrRefetchingUnsupportedArtwork(bool raster)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {

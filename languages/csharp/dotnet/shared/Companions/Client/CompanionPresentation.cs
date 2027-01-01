@@ -211,6 +211,16 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
         return item.Data;
     }
 
+    // Desktop has no persistent asset store. Keep verified menu artwork in
+    // spare cache space without displacing an in-flight presentation transfer.
+    internal void RememberArtwork(RememberedHost host, string digest, byte[] data)
+    {
+        if (store is not null || data.Length > MaxCachedBytes - _bytes || _cache.Count >= ICompanionAssetStore.MaxEntries)
+            return;
+        if (_cache.TryAdd((host, digest), new(data, data.Length, default) { LastUse = ++_use }))
+            _bytes += data.Length;
+    }
+
     // At most one group belongs to the current holder of the transfer gate.
     // Drop unread results on yield, cancellation or failure. A large file is
     // read alone, up to the normal per-file limit.
