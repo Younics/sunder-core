@@ -26,6 +26,13 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
     public string RuntimeIdentifier { get; set; } = string.Empty;
     public string AssemblyName { get; set; } = string.Empty;
     public string AssetsDirectory { get; set; } = string.Empty;
+    public bool Portable { get; set; }
+    public string UiRoot { get; set; } = "";
+    public string UiEntry { get; set; } = "";
+    public ITaskItem[] UiViews { get; set; } = [];
+    public ITaskItem[] UiLinks { get; set; } = [];
+    public ITaskItem[] UiCapabilities { get; set; } = [];
+    public string[] OutputRoots { get; set; } = [];
     public string OwnedContractsPath { get; set; } = string.Empty;
     public string ContractLockPath { get; set; } = string.Empty;
     public bool AllowDevelopmentRegistryOrigin { get; set; }
@@ -64,6 +71,9 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
             _cancellation.Token.ThrowIfCancellationRequested();
             switch (Action)
             {
+                case "ValidatePaths":
+                    PortablePackageWriter.RequireSeparateInputs(ProjectDirectory, UiRoot, AssetsDirectory, OutputRoots);
+                    break;
                 case "Capture": Result = [Capture()]; break;
                 case "Export": Result = [Export()]; break;
                 case "Validate": Result = [Validate()]; break;
@@ -191,6 +201,11 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
         foreach (var item in Usings) Add("using", item);
         var properties = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in Properties) properties.Add(property.ItemSpec, property.GetMetadata("Value"));
+        if (Portable)
+        {
+            var ui = PortablePackageWriter.Ui.FromProject(project, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
+            properties.Add("PortableBinding", PortablePackageWriter.Binding(ui?.Declare(ui.Inspect(_cancellation.Token))));
+        }
         if (CompilerSymbols(properties).Contains(BrowserSymbol) != BrowserApp)
             throw Invalid($"The build reserves {BrowserSymbol} for the separate Browser App compilation.");
         var toolDirectory = Path.GetDirectoryName(typeof(ManageSunderPackageRoleInputsTask).Assembly.Location)!;

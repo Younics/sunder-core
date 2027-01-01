@@ -7,8 +7,12 @@ using Sunder.Package.Format;
 
 namespace Sunder.Package.Build.Tasks;
 
-public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
+public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICancelableTask
 {
+    private readonly CancellationTokenSource _cancellation = new();
+    public PackSunderPackageTask() => CancellationToken = _cancellation.Token;
+    public void Cancel() => _cancellation.Cancel();
+
     [Required]
     public string DevPackagePath { get; set; } = string.Empty;
 
@@ -20,6 +24,22 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
 
     [Required]
     public string ProjectDirectory { get; set; } = string.Empty;
+
+    public bool Portable { get; set; }
+    public bool UiOnly { get; set; }
+    public string PackageId { get; set; } = "";
+    public string PackageName { get; set; } = "";
+    public string PackageSummary { get; set; } = "";
+    public string PackageIcon { get; set; } = "";
+    public string AssetsDirectory { get; set; } = "";
+    public string PortableContentIdentity { get; set; } = "";
+    public string WorkerInputFingerprint { get; set; } = "";
+    public string PackageVersion { get; set; } = "";
+    public string UiRoot { get; set; } = "";
+    public string UiEntry { get; set; } = "";
+    public ITaskItem[] UiViews { get; set; } = [];
+    public ITaskItem[] UiLinks { get; set; } = [];
+    public ITaskItem[] UiCapabilities { get; set; } = [];
 
     public ITaskItem[] SourceFiles { get; set; } = [];
 
@@ -87,6 +107,18 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
             }
 
             var devPackagePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DevPackagePath));
+            var ui = PortablePackageWriter.Ui.FromProject(ProjectDirectory, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
+            if (!Portable && (UiOnly || ui is not null))
+                throw new InvalidDataException("Portable UI authoring requires SunderPackagePortable=true.");
+            if (Portable)
+            {
+                if (GeneratedOutputPathSafety.IsDescendantOf(packageOutputPath, devPackagePath))
+                    throw new InvalidDataException("Portable packing requires a separate archive path.");
+                PortablePackageWriter.RequireSeparateInputs(ProjectDirectory, UiRoot, AssetsDirectory,
+                    Path.GetDirectoryName(devPackagePath)!, Path.GetDirectoryName(packageOutputPath)!);
+                GeneratedOutputPathSafety.EnsureSafeAncestors(packageOutputPath, true, "portable archive");
+                GeneratedOutputPathSafety.EnsureSafeAncestors(devPackagePath, true, "portable development package");
+            }
             var discoveryKey = GeneratedOutputLock.TargetLeafDiscoveryKey(DevPackageDiscoveryRoot, devPackagePath);
             using var outputLock = GeneratedOutputLock.Acquire([discoveryKey], [devPackagePath, packageOutputPath], cancellationToken: CancellationToken);
             GeneratedOutputTransaction.RecoverAndCleanup(packageOutputPath);
@@ -128,6 +160,14 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
                 return false;
             }
 
+            stagedPackagePath = packageOutputPath + ".stage-" + Guid.NewGuid().ToString("N");
+            if (Portable)
+            {
+                PackPortable(devPackagePath, stagedPackagePath, packageOutputPath, ui);
+                stagedPackagePath = null;
+                Log.LogMessage(MessageImportance.High, $"Packed portable Sunder package to {packageOutputPath}");
+                return true;
+            }
             var archiveValidationPath = Path.Combine(
                 Path.GetTempPath(),
                 "Sunder.Package.Build",
@@ -156,7 +196,6 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
                     Directory.CreateDirectory(packageOutputDirectory);
                 }
 
-                stagedPackagePath = packageOutputPath + ".stage-" + Guid.NewGuid().ToString("N");
                 SunderArchive.WriteDeterministicAsync(devPackagePath, stagedPackagePath, CancellationToken).GetAwaiter().GetResult();
                 var archiveValidation = SunderPackageArchiveInspector
                     .ExtractAndValidateAsync(stagedPackagePath, archiveValidationPath, CancellationToken)
@@ -200,6 +239,50 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
         {
             if (stagedPackagePath is not null) TryDeleteFile(stagedPackagePath);
         }
+    }
+
+    private void PackPortable(string dev, string staged, string output, PortablePackageWriter.Ui? ui)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        SunderArchive.WriteDeterministicAsync(dev, staged, CancellationToken).GetAwaiter().GetResult();
+        SunderPortableInspection inspected;
+        using (var stream = File.OpenRead(staged))
+            inspected = SunderPortableArchive.InspectAsync(stream, token: CancellationToken).GetAwaiter().GetResult();
+        // The output lock may have changed hands between the two tasks. Bind
+        // every byte, including Worker metadata, to this invocation's aggregate.
+        if (inspected.ContentIdentity != PortableContentIdentity)
+            throw new InvalidDataException("The portable package differs from the verified aggregate. Rebuild before packing.");
+        var package = inspected.Package;
+        if (UiOnly != (package.Targets!.Count == 0) || PackageVersion != package.Version
+            || PackageId.Length != 0 && PackageId != package.Id)
+            throw new InvalidDataException("The selected project identity or Worker role does not match the portable package.");
+        // Remove only the UI uses we can independently reproduce. Check the
+        // entire manifest, including them, against the inspected archive.
+        var source = UiOnly ? PortablePackageWriter.UiOnly(PackageId, PackageName, PackageSummary, PackageVersion, PackageIcon)
+            : AggregateSunderPackageTask.CloneManifest(package, package.Targets,
+                [.. (package.UsesContracts ?? []).Where(use => use!.Role != SunderUiDeclaration.Role)], package.Provides ?? []);
+        PortablePackageWriter.VerifyManifest(dev, source, ui, inspected);
+        QualifiedPrebuiltValidation?.Invoke(source);
+        var plan = UiOnly || QualifiedPrebuiltValidation is not null ? new ContractPackPlan(source, new SunderRpcInputSnapshot(), null, null)
+            : ValidateSourceContracts(source);
+        if (UiOnly)
+            GenerateSunderRpcBindingsTask.CaptureProjectInputs(ProjectDirectory, ProjectFile, ProjectImports, plan.Inputs);
+        PortablePackageWriter.Icons(ProjectDirectory, AssetsDirectory, source, ui, plan.Inputs, index: inspected.Index);
+        if (Log.HasLoggedErrors) throw new InvalidDataException("Portable Worker authoring validation failed.");
+        ValidateProjection(plan, source);
+        if (plan.ModelProjectionUtf8 is { } model && Convert.ToHexStringLower(SHA256.HashData(model)) !=
+            inspected.Index.Files!.Single(row => row.Path == SunderPackageFormat.RpcModelProjectionPath).Sha256)
+            throw new InvalidDataException("The portable model projection differs from the current source.");
+        using var baselineLock = plan.BaselinePath is null ? null : GeneratedOutputLock.Acquire(
+            [plan.BaselinePath], waitingForOutput: WaitingForBaselineLease, cancellationToken: CancellationToken);
+        BeforeArchivePublication?.Invoke();
+        QualifiedPrebuiltValidation?.Invoke(source);
+        ui?.Verify(inspected.Inventory, CancellationToken);
+        plan.Inputs.Verify();
+        if (plan.BaselinePath is not null)
+            GenerateSunderRpcBindingsTask.VerifyExpectedBaseline(ProjectDirectory, plan.BaselinePath, plan.BaselineBytes);
+        CancellationToken.ThrowIfCancellationRequested();
+        GeneratedOutputTransaction.Commit(new GeneratedOutputTransaction.StagedOutput(output, staged));
     }
 
     private ContractPackPlan ValidateSourceContracts(SunderPackageManifest manifest)
@@ -288,6 +371,8 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task
         var candidate = generation.PrepareOwnedContractCandidate(baseline);
         if (candidate is null)
             throw new InvalidDataException("Pack requires unchanged source and owned contracts, with a complete offline lock/cache and valid generated bindings.");
+        if (Portable && GeneratePackageRoles && candidate.InputFingerprint != WorkerInputFingerprint)
+            throw new InvalidDataException("The portable Worker source or referenced assemblies changed after compilation. Rebuild before packing.");
         inputs.Merge(candidate.Inputs);
         var automaticAppUses = GeneratePackageRoles ? null : candidate.Contracts.Select(contract => (Contract: contract,
             Policy: SunderRpcAuthoringDocuments.ResolveAppUse(contract.Exposure, contract.Descriptor, contract.AppUse)))

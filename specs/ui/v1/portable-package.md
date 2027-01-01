@@ -2,8 +2,9 @@
 
 The internal `SunderPortableArchive` reader validates a candidate release or
 an explicitly selected part of a previously verified release. It runs no
-package code. The current build, install, Registry and activation paths do
-not select this reader. Their V1/V2 rules still apply.
+package code. [Portable builds](authoring.md) use the same inspection for
+the development directory and the archive. Installation, Registry and
+activation continue to apply their V1/V2 rules.
 
 ## Manifest
 
@@ -56,8 +57,9 @@ Every view has its own lists:
 
 Each of at most 64 links declares `fromPackage`, `fromView`, `toPackage`,
 `toView` and `parameters`. At least one endpoint belongs to the package.
-Use exact view IDs under their respective package IDs. Settings endpoints,
-self-links and ambiguous destinations are invalid. Use up to 16 parameter
+Use exact view IDs under their respective package IDs. Both views must be
+public (`showInHotbar: true`). Settings endpoints, self-links and
+ambiguous destinations are invalid. Use up to 16 parameter
 names, each starting with an ASCII letter and containing up to 64 ASCII
 letters, digits, hyphens or underscores. Casing alone cannot distinguish
 parameters. Cross-package navigation still requires both parties' approval

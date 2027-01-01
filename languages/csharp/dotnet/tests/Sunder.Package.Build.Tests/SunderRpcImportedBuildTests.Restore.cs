@@ -105,7 +105,7 @@ public sealed partial class SunderRpcImportedBuildTests
         Assert.False(Directory.Exists(packages));
         Assert.False(Directory.Exists(cache));
 
-        await RunDotnet("build", project, "--disable-build-servers", "--nologo");
+        await BuildWithIsolatedCache();
         ImplementationFirstRpcBuildTests.AssertEditorWorkspaceRestore(project, packages, prepared, conditionalImport);
         Assert.Single(SunderRpcContractCache.Resolve(SunderRpcAuthoringDocuments.ReadContractLock(LockPath), cache).EntriesByDescriptorSha256);
         Assert.Equal(locked, File.ReadAllBytes(Path.Combine(directory, "sunder-contracts.lock.json")));
@@ -114,9 +114,16 @@ public sealed partial class SunderRpcImportedBuildTests
         Assert.Equal(DependencyId, Assert.Single(validation.Manifest!.PackageApiImports!)!.PackageId);
         Assert.False(File.Exists(Path.Combine(directory, "sunder-contracts.owned.json")));
         var before = Snapshot(cache);
-        await RunDotnet("build", project, "--no-restore", "--disable-build-servers", "--nologo", "-t:Rebuild");
+        await BuildWithIsolatedCache("--no-restore", "-t:Rebuild");
         Assert.Equal(before, Snapshot(cache));
         Assert.Equal(locked, File.ReadAllBytes(Path.Combine(directory, "sunder-contracts.lock.json")));
+
+        async Task BuildWithIsolatedCache(params string[] properties)
+        {
+            var result = await ImplementationFirstRpcBuildTests.RunDotnetAsync(_root,
+                ["build", project, "--disable-build-servers", "--nologo", .. properties], packages);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        }
     }
 
     [Fact]

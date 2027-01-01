@@ -124,7 +124,7 @@ public sealed partial class ImplementationFirstRpcBuildTests
             // process. Everything, including package preparation, stays inside this test.
             var log = scope.GetPath("commands.log");
             await File.AppendAllTextAsync(log, $"{DateTimeOffset.UtcNow:O} START [{directory}] dotnet {string.Join(' ', arguments)}\n");
-            var result = await RunDotnetAsync(directory, arguments);
+            var result = await RunDotnetAsync(directory, arguments, directory == root ? packages : null);
             await File.AppendAllTextAsync(log, $"{DateTimeOffset.UtcNow:O} EXIT {result.ExitCode}\n{result.StandardOutput}\n{result.StandardError}\n");
             return result;
         }

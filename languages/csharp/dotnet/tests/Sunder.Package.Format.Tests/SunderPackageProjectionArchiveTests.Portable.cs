@@ -97,6 +97,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("unbound-selector", "contract id")]
     [InlineData("foreign-alias", "view link")]
     [InlineData("settings-link", "view link")]
+    [InlineData("hidden-link", "view link")]
     [InlineData("duplicate-parameter", "view link")]
     [InlineData("wrong-version", "manifestVersion")]
     [InlineData("native-app", "Worker")]
@@ -149,6 +150,7 @@ public sealed partial class SunderPackageProjectionArchiveTests
                     ui["links"]![0]!["toView"] = "test.projection.settings";
                     break;
                 case "settings-link": ui["links"]![0]!["fromView"] = "test.projection.settings"; break;
+                case "hidden-link": view["showInHotbar"] = false; break;
                 case "duplicate-parameter": ui["links"]![0]!["parameters"] = new JsonArray("ItemId", "itemId"); break;
                 case "wrong-version": doc["manifestVersion"] = 2; break;
                 case "native-app": target["role"] = "app"; break;

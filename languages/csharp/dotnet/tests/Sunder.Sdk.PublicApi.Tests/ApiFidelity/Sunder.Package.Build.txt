@@ -1,16 +1,30 @@
 type Sunder.Package.Build.Tasks.AggregateSunderPackageTask
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
+  property System.String AssetsDirectory { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BrowserAppLeaves { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] BrowserRolePlans { public get; public set; }
   property System.String ContractCacheRoot { public get; public set; }
   property System.String ContractLockPath { public get; public set; }
   property System.String ExpectedPackageVersion { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
+  property System.Boolean GeneratePackageRoles { public get; public set; }
   property System.String NormalizedOutputPath { public get; private set; } [Microsoft.Build.Framework.OutputAttribute]
   property System.String OutputDiscoveryRoot { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property System.String OutputPath { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
+  property System.String PackageIcon { public get; public set; }
+  property System.String PackageId { public get; public set; }
+  property System.String PackageName { public get; public set; }
+  property System.String PackageSummary { public get; public set; }
+  property System.Boolean Portable { public get; public set; }
+  property System.String PortableContentIdentity { public get; private set; } [Microsoft.Build.Framework.OutputAttribute]
   property System.String ProjectDirectory { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property System.String TargetDirectory { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property Microsoft.Build.Framework.ITaskItem[] TargetLeaves { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
+  property Microsoft.Build.Framework.ITaskItem[] UiCapabilities { public get; public set; }
+  property System.String UiEntry { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiLinks { public get; public set; }
+  property System.Boolean UiOnly { public get; public set; }
+  property System.String UiRoot { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiViews { public get; public set; }
 type Sunder.Package.Build.Tasks.CleanSunderPackageOutputTask
   property System.Boolean IsTargetLeaf { public get; public set; }
   property System.String OutputDiscoveryRoot { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
@@ -195,10 +209,12 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask
   property System.String[] ExpectedRuntimeIdentifiers { public get; public set; }
   property System.String GeneratedGlobalUsingsFile { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] GeneratorAnalyzers { public get; public set; }
+  property System.String[] OutputRoots { public get; public set; }
   property System.String OwnedContractsPath { public get; public set; }
   property System.String PackageOutputPath { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] PackageReferences { public get; public set; }
   property System.String PackageVersion { public get; public set; }
+  property System.Boolean Portable { public get; public set; }
   property System.String ProjectAssetsFile { public get; public set; }
   property System.String ProjectDirectory { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property System.String ProjectFile { public get; public set; }
@@ -217,6 +233,11 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageRoleInputsTask
   property Microsoft.Build.Framework.ITaskItem[] SourceFiles { public get; public set; }
   property System.String SourceRoot { public get; public set; }
   property System.String TargetFramework { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiCapabilities { public get; public set; }
+  property System.String UiEntry { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiLinks { public get; public set; }
+  property System.String UiRoot { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiViews { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] Usings { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] ValidatedInputs { public get; public set; }
 type Sunder.Package.Build.Tasks.ManageSunderRpcGeneratedOutputLockTask
@@ -227,6 +248,7 @@ type Sunder.Package.Build.Tasks.ManageSunderRpcGeneratedOutputLockTask
 type Sunder.Package.Build.Tasks.PackSunderPackageTask
   property System.Boolean AllowDevelopmentRegistryOrigin { public get; public set; }
   property System.String AssemblyName { public get; public set; }
+  property System.String AssetsDirectory { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] AuthoringReceipts { public get; public set; }
   property System.String Configuration { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] ContractBundles { public get; public set; }
@@ -242,7 +264,14 @@ type Sunder.Package.Build.Tasks.PackSunderPackageTask
   property System.Boolean NullableEnabled { public get; public set; }
   property System.String OutputType { public get; public set; }
   property System.String OwnedContractsPath { public get; public set; }
+  property System.String PackageIcon { public get; public set; }
+  property System.String PackageId { public get; public set; }
+  property System.String PackageName { public get; public set; }
   property System.String PackageOutputPath { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
+  property System.String PackageSummary { public get; public set; }
+  property System.String PackageVersion { public get; public set; }
+  property System.Boolean Portable { public get; public set; }
+  property System.String PortableContentIdentity { public get; public set; }
   property System.String ProjectDirectory { public get; public set; } [Microsoft.Build.Framework.RequiredAttribute]
   property System.String ProjectFile { public get; public set; }
   property System.String ProjectIdentity { public get; public set; }
@@ -253,7 +282,14 @@ type Sunder.Package.Build.Tasks.PackSunderPackageTask
   property Microsoft.Build.Framework.ITaskItem[] RpcProviders { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] SourceFiles { public get; public set; }
   property System.String TargetFramework { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiCapabilities { public get; public set; }
+  property System.String UiEntry { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiLinks { public get; public set; }
+  property System.Boolean UiOnly { public get; public set; }
+  property System.String UiRoot { public get; public set; }
+  property Microsoft.Build.Framework.ITaskItem[] UiViews { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] UsesContracts { public get; public set; }
+  property System.String WorkerInputFingerprint { public get; public set; }
 type Sunder.Package.Build.Tasks.ReadSunderPackageRoleInputsTask
   property System.String AnalysisGlobalUsingsFile { public get; public set; }
   property System.String AssemblyName { public get; private set; } [Microsoft.Build.Framework.OutputAttribute]

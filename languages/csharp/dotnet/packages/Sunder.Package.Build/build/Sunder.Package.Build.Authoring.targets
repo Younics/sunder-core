@@ -7,7 +7,7 @@
     <_SunderPackageSingleProject Condition="'$(SunderPackageProject)' == 'true' and '$(OutputType)' == 'Library' and '$(SunderPackageRole)' == '' and '$(SunderPackageAppProject)' == '' and '$(SunderPackageRootProject)' == '' and '$(SunderPackagePrimaryProject)' != 'true' and '$(_SunderRpcProjectImportEnabled)' != 'true'">true</_SunderPackageSingleProject>
     <_SunderPackageSingleProject Condition="'$(SunderPackageCompilationRole)' != ''">true</_SunderPackageSingleProject>
     <_SunderPackageRoleGlobals>SunderPackageCompilationRole;SunderPackageReferenceRole;SunderPackageRolePlanPath;SunderPackageRolePlanSha256;SunderPackageRoleCompilationRoot;SunderPackageAnalysisGlobalUsingsFile;SunderPackageRidBuild;SunderPackageAuthoringOutputRoot;SunderPackageAuthoringIntermediateRoot;SunderPackageAuthoringPackInput;SunderPackageAuthoringPackOutput;AssemblyName;OutputType;StartupObject;IntermediateOutputPath;OutputPath;OutDir;AppendRuntimeIdentifierToOutputPath;GenerateRuntimeConfigurationFiles;SunderPackageProject;ProjectAssetsFile;MSBuildProjectExtensionsPath</_SunderPackageRoleGlobals>
-    <_GlobalPropertiesToRemoveFromProjectReferences Condition="'$(_SunderPackageSingleProject)' == 'true'">$(_GlobalPropertiesToRemoveFromProjectReferences);$(_SunderPackageRoleGlobals);RuntimeIdentifier;SelfContained;UseAppHost;PublishSingleFile;PublishTrimmed;SunderPackageBrowser;SunderPackageBrowserCompile;SunderBrowserApp;_SunderBrowserProducerRid</_GlobalPropertiesToRemoveFromProjectReferences>
+    <_GlobalPropertiesToRemoveFromProjectReferences Condition="'$(_SunderPackageSingleProject)' == 'true'">$(_GlobalPropertiesToRemoveFromProjectReferences);$(_SunderPackageRoleGlobals);RuntimeIdentifier;SelfContained;UseAppHost;PublishSingleFile;PublishTrimmed;SunderPackageBrowser;SunderPackageBrowserCompile;SunderBrowserApp;_SunderBrowserProducerRid;SunderPackagePortable;SunderPackageUiOnly;SunderUiRoot;SunderUiEntry;_SunderPortableContentIdentity;_SunderWorkerInputFingerprint</_GlobalPropertiesToRemoveFromProjectReferences>
     <GenerateRuntimeConfigurationFiles Condition="'$(SunderPackageCompilationRole)' == 'app'">true</GenerateRuntimeConfigurationFiles>
     <CopyLocalLockFileAssemblies Condition="'$(SunderPackageCompilationRole)' == 'app'">true</CopyLocalLockFileAssemblies>
     <!-- Standalone Build owns the presentation locally. Source and prebuilt
@@ -59,6 +59,8 @@
       <_SunderWatchExcludedAsset Include="%(Content.FullPath)" Condition="'%(Content.Watch)' == 'false'" />
       <Watch Include="$(SunderPackageAssetsDirectory)/**/*"
              Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(_SunderWatchExcludedAsset)" />
+      <Watch Include="$(SunderUiRoot)/**/*" Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderUiRoot)' != ''"
+             Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(_SunderWatchExcludedAsset)" />
       <Watch Include="$(_SunderWatchContractLock)" Condition="Exists('$(_SunderWatchContractLock)')" />
       <Watch Include="$(_SunderWatchOwnedContracts)" Condition="Exists('$(_SunderWatchOwnedContracts)')" />
     </ItemGroup>
@@ -71,6 +73,11 @@
   <UsingTask TaskName="Sunder.Package.Build.Tasks.ReadSunderPackageRoleInputsTask"
              AssemblyFile="$(_SunderPackageBuildTaskShadowAssemblyFullPath)"
              Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' == 'true'" />
+
+  <Target Name="_RejectNonLibraryPortablePackage" BeforeTargets="PrepareForBuild;Build;PackSunderPackage;Clean"
+          Condition="'$(_SunderPackageSingleProject)' != 'true' and ('$(SunderPackagePortable)' == 'true' or '$(SunderPackageUiOnly)' == 'true' or '$(SunderUiRoot)' != '' or '@(SunderUiView)' != '')">
+    <Error Text="package-authoring.portable-invalid: Declare portable UI inputs in one package library project." />
+  </Target>
 
   <Target Name="_CaptureSunderPackageResourceItems">
     <ItemGroup>
@@ -99,7 +106,7 @@
 
   <Target Name="GenerateSunderPackageDesignTimeSources" BeforeTargets="CoreCompile"
           DependsOnTargets="_PrepareSunderPackageBuildTasks"
-          Condition="'$(DesignTimeBuild)' == 'true' and '$(_SunderPackageSingleProject)' == 'true' and '$(SunderPackageCompilationRole)' == '' and '$(IsCrossTargetingBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' == 'true' and '$(_SunderPackageSingleProject)' == 'true' and '$(SunderPackageUiOnly)' != 'true' and '$(SunderPackageCompilationRole)' == '' and '$(IsCrossTargetingBuild)' != 'true'">
     <Error Condition="'$(SkipCompilerExecution)' != 'true'" Text="package-authoring.design-time-invalid: A combined editor compilation must not emit an implementation assembly." />
     <PropertyGroup>
       <_SunderDesignTimeIntermediate>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', '$(TargetFramework)', 'sunder-design-time'))))))</_SunderDesignTimeIntermediate>

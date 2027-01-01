@@ -2,6 +2,8 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Build.Tasks;
 using Sunder.Package.Format;
@@ -11,6 +13,127 @@ namespace Sunder.Package.Build.Tests;
 
 public sealed partial class ImplementationFirstRpcBuildTests
 {
+    [Fact]
+    [Trait("Category", "Artifact")]
+    [Trait("Capability", "Process")]
+    public async Task SingleProject_PortablePackUsesOneBundleWithOrWithoutCompiledWorker()
+    {
+        await using var scope = TemporaryDirectoryScope.Create("sunder-portable-package");
+        var root = ResolvePhysicalTemporaryPath(scope.GetPath("fixture"));
+        var project = Path.Combine(root, "SingleProject.csproj");
+        var settings = """
+            <PropertyGroup>
+              <SunderPackagePortable>true</SunderPackagePortable>
+              <SunderPackageId>example.generated</SunderPackageId>
+              <SunderPackageName>Single Project</SunderPackageName>
+              <SunderUiRoot>ui</SunderUiRoot><SunderUiEntry>entry.mjs</SunderUiEntry>
+            </PropertyGroup>
+            <ItemGroup>
+              <SunderUiView Include="example.generated.hello" DisplayName="Hello" Route="/hello"
+                            DefaultPlacement="middle" ShowInHotbar="true" />
+              <SunderUiView Include="example.generated.settings" DisplayName="Settings" Route="/settings"
+                            DefaultPlacement="middle" ShowInHotbar="false" Settings="$(PanelSettings)" />
+            </ItemGroup>
+            <Target Name="RejectPrebuiltCompilation" BeforeTargets="Build;Compile;CoreCompile;Restore;ResolveReferences;GenerateGlobalUsings"
+                    Condition="'$(SunderPackageUsePrebuiltLeaves)' == 'true'"><Error Text="Unexpected prebuilt compilation or restore." /></Target>
+            <Target Name="EditAfterBuild" BeforeTargets="_PackSunderPackageAggregateForRid" Condition="'$(ChangeSource)' == 'true'">
+              <WriteLinesToFile File="Mixed.cs" Lines="// changed after compiling the Worker" />
+            </Target>
+            """;
+        Directory.CreateDirectory(Path.Combine(root, "ui"));
+        await File.WriteAllTextAsync(Path.Combine(root, "ui", "entry.mjs"), "export function mount(){return {dispose(){}}}");
+        var sdk = SecurityElement.Escape(Path.Combine(FindRepositoryRoot(), "languages/csharp/dotnet/packages/Sunder.Package.Build/Sdk"));
+        await File.WriteAllTextAsync(project, $$"""
+            <Project>
+              <Import Project="{{sdk}}/Sdk.props" />
+              <PropertyGroup>
+                <TargetFramework>net11.0</TargetFramework><Version>7.6.5</Version>
+                <SunderPackageUiOnly>true</SunderPackageUiOnly>
+                <SunderPackageBuildTaskAssembly>{{SecurityElement.Escape(typeof(GenerateSunderRpcBindingsTask).Assembly.Location)}}</SunderPackageBuildTaskAssembly>
+                <SunderPackageBuildTaskSourceIsImmutable>true</SunderPackageBuildTaskSourceIsImmutable>
+              </PropertyGroup>
+              {{settings}}
+              <Import Project="{{sdk}}/Sdk.targets" />
+            </Project>
+            """);
+        var output = Path.Combine(root, "bin/Debug/net11.0");
+        var archive = Path.Combine(output, "SingleProject.7.6.5.sunderpkg");
+        var dev = Path.Combine(output, "sunder-dev");
+        string[] build = ["build", project, "--no-restore", "--disable-build-servers", "--nologo", "-v:quiet"];
+        string[] pack = ["msbuild", project, "-t:PackSunderPackage", "-nodeReuse:false", "-nologo", "-v:quiet"];
+        AssertSuccess(await RunDotnetAsync(root, ["restore", project, "--disable-build-servers", "--nologo"]));
+        using (var assets = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "obj/project.assets.json"))))
+        {
+            Assert.Empty(assets.RootElement.GetProperty("libraries").EnumerateObject());
+            Assert.Equal("net11.0", Assert.Single(assets.RootElement.GetProperty("targets").EnumerateObject()).Name);
+        }
+        AssertSuccess(await RunDotnetAsync(root, build));
+        var standalone = await SunderPortableArchive.InspectDirectoryAsync(dev);
+        Assert.False(File.Exists(archive));
+        AssertSuccess(await RunDotnetAsync(root, pack));
+        Assert.False(Directory.Exists(Path.Combine(output, "sunder-roles")));
+        Assert.Empty(standalone.WorkerRids);
+        using (var stream = File.OpenRead(archive))
+            Assert.Equal(standalone.ContentIdentity, (await SunderPortableArchive.InspectAsync(stream)).ContentIdentity);
+        AssertSuccess(await RunDotnetAsync(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
+        Assert.False(Directory.Exists(dev));
+
+        Assert.Equal(project, await CreateSingleProjectFixtureAsync(root, immutableTasks: true));
+        var text = await File.ReadAllTextAsync(project);
+        await File.WriteAllTextAsync(project, text.Replace("<Import Project=", settings + "<Import Project=", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(Path.Combine(root, "Mixed.cs"),
+            SingleProjectSource[..SingleProjectSource.IndexOf("[SunderPackageView", StringComparison.Ordinal)]);
+        AssertSuccess(await RunDotnetAsync(root, build));
+        var hybrid = await SunderPortableArchive.InspectDirectoryAsync(dev);
+        AssertSuccess(await RunDotnetAsync(root, pack));
+        Assert.Equal(RuntimeInformation.RuntimeIdentifier, Assert.Single(hybrid.WorkerRids));
+        Assert.NotEmpty(hybrid.Package.Provides!);
+        Assert.NotEqual(standalone.ContentIdentity, hybrid.ContentIdentity);
+        Assert.Equal(standalone.Inventory!.Sha256, hybrid.Inventory!.Sha256);
+        Assert.False(Directory.Exists(Path.Combine(output, "sunder-roles", "app", RuntimeInformation.RuntimeIdentifier, "sunder-dev")));
+        using (var stream = File.OpenRead(archive))
+            Assert.Equal(hybrid.ContentIdentity, (await SunderPortableArchive.InspectAsync(stream)).ContentIdentity);
+
+        var rid = RuntimeInformation.RuntimeIdentifier;
+        var handoff = Path.Combine(output, "sunder-targets", rid);
+        var evidence = await File.ReadAllBytesAsync(Path.Combine(handoff, "role-inputs.v1.json"));
+        var selection = Path.Combine(handoff, "selection.json");
+        await File.WriteAllBytesAsync(selection, JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1,
+            inputs = new[] { new { runtimeIdentifier = rid, path = "role-inputs.v1.json", sha256 = Convert.ToHexStringLower(SHA256.HashData(evidence)) } } }));
+        string[] prebuilt = [.. pack, "-p:SunderPackageUsePrebuiltLeaves=true", "-p:BuildProjectReferences=false",
+            "-p:SunderPackagePrebuiltRoleInputsFile=" + selection];
+        var prior = await File.ReadAllBytesAsync(archive);
+        var inputs = HashTree(handoff);
+        File.Delete(archive);
+        AssertSuccess(await RunDotnetAsync(root, prebuilt));
+        Assert.Equal(prior, await File.ReadAllBytesAsync(archive));
+        await Reject([.. prebuilt, "-p:SunderPackageUiOnly=true"], "package-authoring.portable-invalid");
+        await Reject([.. build, "-p:SunderPackageBrowser=true"], "package-authoring.portable-invalid");
+        await Reject([.. build, "-p:OutputType=Exe"], "package-authoring.portable-invalid");
+        await Reject([.. prebuilt, "-p:PanelSettings=theme"], "PortableBinding");
+        var entry = Path.Combine(root, "ui", "entry.mjs");
+        var original = await File.ReadAllBytesAsync(entry);
+        await File.AppendAllTextAsync(entry, " // modified after qualification");
+        await Reject(prebuilt, "PortableBinding");
+        await File.WriteAllBytesAsync(entry, original);
+        Assert.Equal(inputs, HashTree(handoff));
+        await Reject([.. pack, "-p:ChangeSource=true"], "Worker source or referenced assemblies changed");
+        await Reject(["clean", project, "--disable-build-servers", "--nologo", "-v:quiet", "-p:SunderUiRoot=" + dev],
+            "separate from generated package outputs");
+        Assert.Equal(hybrid.ContentIdentity, (await SunderPortableArchive.InspectDirectoryAsync(dev)).ContentIdentity);
+        AssertSuccess(await RunDotnetAsync(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
+        Assert.False(Directory.Exists(dev));
+        Assert.Equal(original, await File.ReadAllBytesAsync(entry));
+
+        async Task Reject(string[] args, string error)
+        {
+            var invalid = await RunDotnetAsync(root, args);
+            Assert.NotEqual(0, invalid.ExitCode);
+            Assert.Contains(error, invalid.StandardOutput + invalid.StandardError, StringComparison.Ordinal);
+            Assert.Equal(prior, await File.ReadAllBytesAsync(archive));
+        }
+    }
+
     [Fact]
     [Trait("Category", "Artifact")]
     [Trait("Capability", "Process")]

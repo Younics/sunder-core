@@ -8,10 +8,11 @@
           Condition="'$(_SunderPackageBuildTargetsImported)' != 'true'" />
   <!-- Evaluate the authored items first. PackageReference consumers and Core
        source fixtures that import the build targets directly keep their graph. -->
-  <PropertyGroup Condition="'$(SunderPackageProject)' == 'true'">
+  <PropertyGroup Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageUiOnly)' != 'true'">
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">$(SunderPackageRuntimeIdentifiers)</RuntimeIdentifiers>
   </PropertyGroup>
-  <ItemGroup Condition="'$(SunderPackageProject)' == 'true' and '@(PackageReference->WithMetadataValue('Identity', 'Sunder.Sdk.Worker'))' == ''
+  <ItemGroup Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageUiOnly)' != 'true'
+                        and '@(PackageReference->WithMetadataValue('Identity', 'Sunder.Sdk.Worker'))' == ''
                         and '@(ProjectReference->WithMetadataValue('Filename', 'Sunder.Sdk.Worker'))' == ''">
     <PackageVersion Include="Sunder.Sdk.Worker" Version="[$(_SunderDefaultWorkerVersion)]"
                     Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '@(PackageVersion->WithMetadataValue('Identity', 'Sunder.Sdk.Worker'))' == ''" />

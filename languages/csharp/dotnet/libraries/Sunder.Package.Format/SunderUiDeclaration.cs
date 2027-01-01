@@ -51,7 +51,6 @@ internal sealed record SunderUiDeclaration(
                 || view.ViewId != manifest.Id + ".settings" || view.ShowInHotbar))
                 errors.Add("Only the package's hidden settings view may request settings with settings.v1.");
         }
-        var local = Views.Select(view => view.ViewId).ToHashSet(StringComparer.Ordinal);
         var targets = new HashSet<(string FromPackage, string FromView, string ToView)>();
         foreach (var link in Links)
         {
@@ -65,7 +64,9 @@ internal sealed record SunderUiDeclaration(
 
         bool Endpoint(string package, string id) => PackageId.TryParse(package, out _) && PackageId.TryParse(id, out _)
             && id.StartsWith(package + ".", StringComparison.Ordinal) && id != package + ".settings"
-            && (package == manifest.Id) == local.Contains(id);
+            && (package == manifest.Id
+                ? Views.Any(view => view.ViewId == id && view.ShowInHotbar)
+                : !ids.Contains(id));
         static bool Parameter(string name) => name.Length is > 0 and <= 64 && char.IsAsciiLetter(name[0])
             && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
     }

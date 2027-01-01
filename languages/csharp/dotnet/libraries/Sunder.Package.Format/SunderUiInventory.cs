@@ -35,17 +35,23 @@ internal sealed class SunderUiInventory
     }
 
     internal static SunderUiInventory Create(string entry,
-        IEnumerable<(string Path, ReadOnlyMemory<byte> Bytes)> inputs, CancellationToken token = default)
+        IEnumerable<(string Path, ReadOnlyMemory<byte> Bytes)> inputs, CancellationToken token = default,
+        Action<string, ReadOnlyMemory<byte>>? stageObject = null)
     {
         token.ThrowIfCancellationRequested();
         var bounds = new Bounds();
         var files = new List<Asset>();
+        var staged = stageObject is null ? null : new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, bytes) in inputs)
         {
             token.ThrowIfCancellationRequested();
             var mediaType = bounds.Add(path, bytes.Length);
             ValidateContent(mediaType, bytes.Span);
-            files.Add(new(path, bytes.Length, Digest(bytes.Span), mediaType));
+            var digest = Digest(bytes.Span);
+            files.Add(new(path, bytes.Length, digest, mediaType));
+            // A build can stage and release one file at a time. Never skip
+            // validation of a second logical use of the same bytes.
+            if (stageObject is not null && staged!.Add(digest)) stageObject(digest, bytes);
         }
         return new(entry, files);
     }
