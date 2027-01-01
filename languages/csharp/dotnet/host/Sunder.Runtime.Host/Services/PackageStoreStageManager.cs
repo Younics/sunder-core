@@ -71,25 +71,21 @@ internal sealed class PackageStoreStageManager(
                 if (isUpgrade
                     && !string.Equals(archive.InstalledRecord.PackageId, mutation.PackageId, StringComparison.OrdinalIgnoreCase))
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail($"Package archive '{archive.InstalledRecord.PackageId}' does not match selected package '{mutation.PackageId}'.");
                 }
 
                 if (isUpgrade && selected is null)
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail($"Package '{mutation.PackageId}' is not installed.");
                 }
 
                 if (!isUpgrade && desired.ContainsKey(archive.InstalledRecord.PackageId))
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail($"Package '{archive.InstalledRecord.PackageId}' is already installed.");
                 }
 
                 if (!mutatedPackageIds.Add(archive.InstalledRecord.PackageId))
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail($"Package '{archive.InstalledRecord.PackageId}' is mutated more than once in the same transaction.");
                 }
 
@@ -119,7 +115,6 @@ internal sealed class PackageStoreStageManager(
                     }
                     catch (InvalidDataException exception)
                     {
-                        SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                         return Fail(exception.Message);
                     }
                 }
@@ -131,7 +126,6 @@ internal sealed class PackageStoreStageManager(
                     out var capabilityGrants);
                 if (consentError is not null)
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail(consentError);
                 }
                 archive = archive with
@@ -150,7 +144,6 @@ internal sealed class PackageStoreStageManager(
 
                 if (!prepared.TryAdd(archive.InstalledRecord.PackageId, archive))
                 {
-                    SunderPackageArchiveInstaller.TryDeleteDirectory(archive.StagingPath);
                     return Fail($"Package '{archive.InstalledRecord.PackageId}' is mutated by more than one archive in the same transaction.");
                 }
 
@@ -279,7 +272,7 @@ internal sealed class PackageStoreStageManager(
                     return Fail($"Execution-runtime rebind for package '{package.PackageId}' does not change its exact binding.");
                 }
 
-                var validation = await InstalledPackageProjection.ValidateAsync(package, cancellationToken);
+                var validation = await store.ValidateProjectionAsync(package, cancellationToken);
                 if (!validation.Success || validation.Manifest is null || validation.ContentIndex is null
                     || !PackageSessionPreparer.InventoryMatches(validation.ContentIndex, package.ContentInventory)
                     || !string.Equals(
@@ -338,19 +331,34 @@ internal sealed class PackageStoreStageManager(
                 }
                 policyAuthority = captured.Select(package => package.Policy!).ToArray();
             }
+            // A damaged object can belong to multiple releases. Validate every
+            // retained owner against the proposed bytes before committing a repair.
+            var validateGraph = registryMetadata.Length > 0 || desired.Values.Any(package => package.Compatibility is not null || package.LocalImports is not null || package.DependencySuspension is not null)
+                || prepared.Values.Any(archive => PackageCompatibilityAuthority.NeedsEvidence(archive.Manifest));
             var graphSources = new List<RuntimePackageSource>();
-            if (registryMetadata.Length > 0 || desired.Values.Any(package => package.Compatibility is not null || package.LocalImports is not null || package.DependencySuspension is not null)
-                || prepared.Values.Any(archive => PackageCompatibilityAuthority.NeedsEvidence(archive.Manifest)))
+            if (validateGraph || packageMutations.Any(mutation => mutation.Reinstall))
             {
+                var replacements = new Dictionary<InstalledPackageContentRecord, string>();
+                foreach (var (id, candidate) in prepared)
+                {
+                    if (!desired.ContainsKey(id) || candidate is not { Manifest.Ui: not null, BrowserStagingDirectory: { } root }) continue;
+                    foreach (var row in LocalBrowserProjectionStore.Objects(candidate.InstalledRecord))
+                        replacements.TryAdd(row, Path.Combine(root, row.Sha256));
+                }
                 foreach (var package in desired.Values)
                 {
                     prepared.TryGetValue(package.PackageId, out var archive);
-                    var manifest = archive?.Manifest ?? await InstalledPackageProjection.VerifyRetainedManifestAsync(package, cancellationToken);
+                    if (!validateGraph && (archive is not null || !LocalBrowserProjectionStore.Objects(package).Any(replacements.ContainsKey))) continue;
+                    var manifest = archive?.Manifest ?? await store.VerifyRetainedManifestAsync(package, cancellationToken, replacements);
+                    if (!validateGraph) continue;
                     var source = PackagePolicyAdmission.WithProvenance(new(package.PackageId, PackageSourceKind.Installed, archive?.StagingPath ?? package.InstallPath,
                         ContentIdentity: package.ContentIdentity, Manifest: manifest,
                         ContentIndex: new(1, package.ContentInventory.Select(value => new SunderPackageContentIndexEntry(value.Path, value.Sha256, value.Size)).ToArray())), package);
                     graphSources.Add(source);
                 }
+            }
+            if (validateGraph)
+            {
                 var graph = graphSources.ToDictionary(source => source.PackageId, StringComparer.Ordinal);
                 var enabledSources = graphSources.Where(source => desired[source.PackageId].IsEnabled)
                     .ToDictionary(source => source.PackageId, StringComparer.Ordinal);

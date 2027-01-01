@@ -526,7 +526,7 @@ public static class RuntimeStateReset
                 {
                     ValidateDeletionRegularFile(root, projection);
                     if (!RuntimeStateDescriptor.IsLocalBrowserProjectionFile(Path.GetFileName(projection)))
-                        throw UnsafePath(root, projection, "is not a local Browser projection archive");
+                        throw UnsafePath(root, projection, "is not a local Browser projection archive or UI object");
                 }
                 relativePaths.Add(RelativePath(root, entry));
                 continue;

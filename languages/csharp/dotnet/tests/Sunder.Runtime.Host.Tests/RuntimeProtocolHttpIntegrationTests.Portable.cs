@@ -421,7 +421,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 range with { Key = key with { SourceContentIdentity = inventory.Sha256 } }, default));
 
             // Listing and link reads must not have pulled the executable object.
-            var path = Path.Combine(record.InstallPath, SunderUiInventory.ObjectRoot, digest);
+            var path = LocalBrowserProjectionStore.ObjectPath(server.Services.GetRequiredService<RuntimePackagePaths>(), digest);
             File.WriteAllBytes(path, new byte[entry.Length]);
             await Assert.ThrowsAsync<InvalidDataException>(() => delivery.ChunkAsync(range, default));
             await Assert.ThrowsAsync<InvalidDataException>(() => store.ToDescriptorAsync(record));

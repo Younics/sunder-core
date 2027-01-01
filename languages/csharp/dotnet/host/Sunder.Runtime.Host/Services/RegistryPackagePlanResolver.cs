@@ -137,7 +137,12 @@ internal sealed class RegistryPackagePlanResolver(
             {
                 foreach (var package in repairs)
                 {
-                    if (result.Items.Where(item => item.PackageId == package.PackageId).ToArray() is not [var replacement]
+                    // Reinstall includes the resolved dependencies. An unrelated
+                    // owner of a shared file can stay outside the plan; staging
+                    // revalidates it against the proposed object bytes.
+                    var items = result.Items.Where(item => item.PackageId == package.PackageId).ToArray();
+                    if (items.Length == 0 && !CanRepair(package, request, origin)) continue;
+                    if (items is not [var replacement]
                         || replacement.ActionKind != RegistryPackageActionKinds.PackageUpdate
                         || replacement.CurrentVersion != package.Version || replacement.Version != package.Version
                         || replacement.PackageContentIdentity != package.ContentIdentity
@@ -197,10 +202,11 @@ internal sealed class RegistryPackagePlanResolver(
             {
                 manifest = await installedPackages.VerifyRetainedManifestAsync(package, cancellationToken);
             }
-            catch (InvalidDataException) when (repairs is not null && CanRepair(package, request, origin))
+            catch (InvalidDataException) when (repairs is not null && package.Provenance.SourceKind == InstalledPackageSourceKind.Registry
+                && package.Provenance.RegistryOrigin == origin.AbsoluteUri)
             {
-                // Only an exact replacement may plan from verified metadata alone.
-                // Never cache this as a verified installation for discovery or reuse.
+                // A missing shared file can invalidate another owner before the
+                // requested root is visited. Check the overlap after the full pass.
                 using var read = await installedPackages.OpenReadAsync(cancellationToken);
                 manifest = await PackageSessionPreparer.ReadRepairManifestAsync(package, cancellationToken);
                 repairs.Add(package);
@@ -214,6 +220,14 @@ internal sealed class RegistryPackagePlanResolver(
                 acquired, GetRegistryPackageContentIdentity(package));
             installed.Add(state);
             discovery?.Verified.Add(package.PackageId, state);
+        }
+        if (repairs is { Count: > 0 })
+        {
+            var roots = repairs.Where(package => CanRepair(package, request, origin)).ToArray();
+            foreach (var peer in repairs.Except(roots))
+                if (request.Packages.Any(root => root.PackageId == peer.PackageId)
+                    || !await installedPackages.SharesDamagedObjectAsync(peer, roots, cancellationToken))
+                    throw new InvalidDataException($"The selected repair does not restore '{peer.PackageId}'.");
         }
         return installed;
     }

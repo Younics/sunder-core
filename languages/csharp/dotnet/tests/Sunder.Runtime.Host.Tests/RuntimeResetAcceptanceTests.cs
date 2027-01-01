@@ -38,6 +38,8 @@ public sealed class RuntimeResetAcceptanceTests
         WriteSentinel(policySentinel, "disposable-policy");
         var presentation = Path.Combine(paths.LocalBrowserProjectionRootPath, new string('c', 64) + ".zip");
         WriteSentinel(presentation, "installed-presentation");
+        var portableObject = LocalBrowserProjectionStore.ObjectPath(paths, new string('d', 64));
+        WriteSentinel(portableObject, "installed-object");
         var supervisionSentinel = Path.Combine(paths.RootPath, RuntimeStateDescriptor.AppPolicySessionsDirectory, new string('b', 32) + ".json");
         WriteSentinel(supervisionSentinel, "retained-loaded-process-evidence");
 
@@ -48,12 +50,17 @@ public sealed class RuntimeResetAcceptanceTests
             Environment.SetEnvironmentVariable("SUNDER_RUNTIME_STATE_ROOT", runtimeRoot);
             Assert.True((await RuntimeStateReset.ResetStartupCacheAsync(TimeSpan.Zero)).Success);
             Assert.Equal("installed-presentation", File.ReadAllText(presentation));
-            var unknown = Path.Combine(paths.LocalBrowserProjectionRootPath, "user-file.zip");
-            WriteSentinel(unknown, "unknown");
-            await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero));
-            Assert.Equal("unknown", File.ReadAllText(unknown));
-            Assert.True(File.Exists(presentation));
-            File.Delete(unknown);
+            Assert.Equal("installed-object", File.ReadAllText(portableObject));
+            foreach (var name in new[] { "user-file.zip", new string('A', 64) + ".ui", new string('a', 64) + ".ui.bak" })
+            {
+                var unknown = Path.Combine(paths.LocalBrowserProjectionRootPath, name);
+                WriteSentinel(unknown, "unknown");
+                await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeStateReset.ResetAsync(TimeSpan.Zero));
+                Assert.Equal("unknown", File.ReadAllText(unknown));
+                Assert.True(File.Exists(presentation));
+                Assert.True(File.Exists(portableObject));
+                File.Delete(unknown);
+            }
             CreateExecutionRuntimeDerivedState(paths);
 
             // macOS reports a physical executable path after exec. A configured
@@ -101,6 +108,7 @@ public sealed class RuntimeResetAcceptanceTests
         Assert.False(Directory.EnumerateFileSystemEntries(paths.ExecutionRuntimeStoreRootPath).Any());
         Assert.False(File.Exists(policySentinel));
         Assert.False(File.Exists(presentation));
+        Assert.False(File.Exists(portableObject));
         Assert.Equal("retained-loaded-process-evidence", File.ReadAllText(supervisionSentinel));
         Assert.Equal("package-data", File.ReadAllText(packageDataSentinel));
         Assert.Equal("credentials", File.ReadAllText(credentialsSentinel));

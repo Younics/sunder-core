@@ -85,8 +85,8 @@ public sealed class LiveRegistryInstallationTests
                         // Desktop and paired clients use this same Host review.
                         // The damaged payload cannot be kept or read by the repair.
                         var original = Assert.Single(await installed.ListAsync());
-                        var objects = Path.Combine(original.InstallPath, SunderUiInventory.ObjectRoot);
-                        var entry = Assert.Single(Directory.GetFiles(objects));
+                        var row = Assert.Single(original.ContentInventory, file => file.Path.StartsWith(SunderUiInventory.ObjectRoot, StringComparison.Ordinal));
+                        var entry = LocalBrowserProjectionStore.ObjectPath(paths, row.Sha256);
                         File.Delete(entry);
                         var instance = owner.GetSnapshot().RuntimeInstanceId;
                         var versions = await provider.GetRequiredService<CompanionMarketplace>()

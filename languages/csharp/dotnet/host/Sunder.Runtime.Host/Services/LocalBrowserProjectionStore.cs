@@ -4,8 +4,9 @@ using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Host.Services;
 
-// Uploads expire after installation. Keep the Browser projection outside the
-// native package tree. The installed catalog is the sole reference.
+// Uploads expire after installation. Retain V2 projection archives and V3
+// objects outside the native package tree. Only the installed catalog keeps
+// files alive, including for disabled packages.
 internal static class LocalBrowserProjectionStore
 {
     private const string StagedFile = "browser.zip";
@@ -41,6 +42,11 @@ internal static class LocalBrowserProjectionStore
 
     internal static async Task PublishAsync(RuntimePackagePaths paths, PreparedPackageArchiveMutation archive)
     {
+        if (archive.Manifest.Ui is not null)
+        {
+            await PublishObjectsAsync(paths, archive);
+            return;
+        }
         var hash = archive.InstalledRecord.LocalBrowserArchiveSha256;
         if (hash is null && archive.BrowserStagingDirectory is null) return;
         if (!PackageSensitiveCapabilityPolicy.IsSha256(hash) || archive.BrowserStagingDirectory is null)
@@ -64,6 +70,102 @@ internal static class LocalBrowserProjectionStore
         DurableJsonDocument.MoveFile(verified, destination, overwrite: true);
         DurableJsonDocument.SyncDirectory(root);
         DurableJsonDocument.SyncDirectory(archive.BrowserStagingDirectory);
+    }
+
+    internal static IEnumerable<InstalledPackageContentRecord> Objects(InstalledPackageRecord package)
+        => package.ContentInventory.Where(row => row.Path == SunderUiInventory.ObjectRoot + row.Sha256);
+
+    internal static void StageObject(RuntimePackagePaths paths, string directory, string digest, ReadOnlyMemory<byte> bytes)
+    {
+        if (!PackageSensitiveCapabilityPolicy.IsSha256(digest))
+            throw new InvalidDataException("Invalid staged UI object identity.");
+        PackageStorePathGuard.EnsureSafe(directory, paths.StagingRootPath);
+        if (!Directory.Exists(directory)) RuntimeOwnedFileSystem.CreateDirectory(directory);
+        using var output = RuntimeOwnedFileSystem.CreateFile(Path.Combine(directory, digest), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan);
+        output.Write(bytes.Span);
+    }
+
+    internal static string ObjectPath(RuntimePackagePaths paths, string digest)
+    {
+        if (!PackageSensitiveCapabilityPolicy.IsSha256(digest))
+            throw new InvalidDataException("Invalid portable UI object identity.");
+        var file = Path.Combine(paths.LocalBrowserProjectionRootPath, digest + ".ui");
+        PackageStorePathGuard.EnsureSafe(file, paths.RootPath);
+        return file;
+    }
+
+    internal static FileStream OpenObject(RuntimePackagePaths paths, string digest)
+        => OpenFile(paths, ObjectPath(paths, digest));
+
+    private static FileStream OpenFile(RuntimePackagePaths paths, string file)
+    {
+        RuntimeOwnedFileSystem.ValidateMutableRegularFile(paths.RootPath, file);
+        return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+    }
+
+    internal static IEnumerable<(string Sha256, long Size, Func<Stream> Open)> InstalledObjects(
+        RuntimePackagePaths paths, InstalledPackageRecord package,
+        IReadOnlyDictionary<InstalledPackageContentRecord, string>? replacements)
+    {
+        foreach (var row in Objects(package))
+            yield return (row.Sha256, row.Size, () =>
+            {
+                if (replacements is null || !replacements.TryGetValue(row, out var file)) return OpenObject(paths, row.Sha256);
+                PackageStorePathGuard.EnsureSafe(file, paths.StagingRootPath);
+                return OpenFile(paths, file);
+            });
+    }
+
+    internal static async Task<bool> IsDamagedAsync(RuntimePackagePaths paths, InstalledPackageContentRecord row,
+        CancellationToken token)
+    {
+        var path = ObjectPath(paths, row.Sha256);
+        if (!File.Exists(path)) return true;
+        await using var file = OpenFile(paths, path);
+        return !await MatchesAsync(file, row, token);
+    }
+
+    private static async Task<bool> MatchesAsync(FileStream file, InstalledPackageContentRecord row,
+        CancellationToken token = default)
+        => file.Length == row.Size && Convert.ToHexStringLower(await SHA256.HashDataAsync(file, token)) == row.Sha256;
+
+    // The catalog writer holds the exclusive store lease. Never change a
+    // referenced object in place. A repair can replace a damaged copy only
+    // with freshly verified bytes for that same digest.
+    private static async Task PublishObjectsAsync(RuntimePackagePaths paths, PreparedPackageArchiveMutation archive)
+    {
+        var stage = archive.BrowserStagingDirectory ?? throw new InvalidDataException("Missing staged UI objects.");
+        PackageStorePathGuard.EnsureSafe(stage, paths.StagingRootPath);
+        var root = paths.LocalBrowserProjectionRootPath;
+        PackageStorePathGuard.EnsureSafe(root, paths.RootPath);
+        DurableJsonDocument.CreateDirectory(root);
+        var rows = Objects(archive.InstalledRecord).ToArray();
+        if (rows.Length == 0 || Directory.EnumerateFileSystemEntries(stage).Take(rows.Length + 1).Count() != rows.Length)
+            throw new InvalidDataException("Staged UI object inventory changed.");
+        foreach (var row in rows)
+        {
+            var destination = ObjectPath(paths, row.Sha256);
+            var source = Path.Combine(stage, row.Sha256);
+            PackageStorePathGuard.EnsureNotReparsePoint(source);
+            RuntimeOwnedFileSystem.ValidateMutableRegularFile(paths.RootPath, source);
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None,
+                1, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                if (!await MatchesAsync(input, row))
+                    throw new InvalidDataException("Staged UI object changed before publication.");
+                if (File.Exists(destination))
+                {
+                    await using var retained = OpenFile(paths, destination);
+                    if (await MatchesAsync(retained, row)) continue;
+                }
+                input.Flush(flushToDisk: true);
+            }
+            DurableJsonDocument.MoveFile(source, destination, overwrite: true);
+        }
+        DurableJsonDocument.SyncDirectory(root);
+        DurableJsonDocument.SyncDirectory(stage);
     }
 
     internal static async Task<SunderBrowserProjection> ReadAsync(
@@ -100,6 +202,7 @@ internal static class LocalBrowserProjectionStore
         if (!Directory.Exists(root)) return;
         var referenced = installed.Where(package => package.LocalBrowserArchiveSha256 is not null)
             .Select(package => package.LocalBrowserArchiveSha256 + ".zip").ToHashSet(StringComparer.Ordinal);
+        referenced.UnionWith(installed.SelectMany(Objects).Select(row => row.Sha256 + ".ui"));
         foreach (var path in Directory.EnumerateFiles(root))
         {
             token.ThrowIfCancellationRequested();

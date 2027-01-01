@@ -57,7 +57,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             await Assert.ThrowsAsync<InvalidDataException>(() => presentations.OpenAsync(package, default));
             Assert.Equal("<!doctype html>", Encoding.UTF8.GetString(asset.Bytes.Span));
             Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingRootPath));
-            Assert.True((await InstalledPackageProjection.ValidateAsync(package)).Success);
+            Assert.True((await store.ValidateProjectionAsync(package, default)).Success);
             var removed = await coordinator.ExecuteAsync([new PackageStoreMutation(PackageStoreMutationKind.Uninstall, PackageId)]);
             Assert.True(removed.Success, removed.Message);
             await coordinator.InitializeAsync();
@@ -323,7 +323,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             await File.AppendAllTextAsync(archive, "changed");
             await Assert.ThrowsAsync<InvalidDataException>(() => presentations.OpenAsync(package, default));
             Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingRootPath));
-            Assert.True((await InstalledPackageProjection.ValidateAsync(package)).Success);
+            Assert.True((await store.ValidateProjectionAsync(package, default)).Success);
             File.Delete(archive);
             await Assert.ThrowsAsync<InvalidDataException>(() => presentations.OpenAsync(package, default));
             Assert.Empty(requested);

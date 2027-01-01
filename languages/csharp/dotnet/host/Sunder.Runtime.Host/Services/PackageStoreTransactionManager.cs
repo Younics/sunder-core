@@ -220,6 +220,10 @@ internal sealed class PackageStoreTransactionManager(
         {
             Hit(PackageStoreFaultPoint.Cleanup);
             journal = await CleanupCommittedAsync(journal, journalPath);
+            // A replacement or removal can release the last reference. The
+            // writer still owns the catalog and rollback is no longer possible.
+            if (journal.Actions.Count > 0 && stage.PreviousPackages.Count > 0)
+                LocalBrowserProjectionStore.CollectGarbage(paths, stage.DesiredPackages, CancellationToken.None);
             journal = journal with { Phase = PackageStoreTransactionPhase.Completed };
             await WriteJournalAsync(journalPath, journal);
             var result = catalogCommitWarning is null

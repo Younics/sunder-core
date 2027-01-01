@@ -70,7 +70,8 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                             throw new InvalidDataException("The selected portable package archive changed.");
                     }
                     input.Position = 0;
-                    var portable = await SunderPortableArchive.InspectAsync(input, selection, cancellationToken, (stagingPath, currentRid));
+                    var portable = await SunderPortableArchive.InspectAsync(input, selection, cancellationToken, (stagingPath, currentRid),
+                        stageUiObject: stageBrowserProjection ? StageObject : null);
                     var selected = registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(portable.Package)
                         .Where(key => key.Rid == currentRid).ToArray();
                     PackageManifestAdmissionPolicy.EnsureSupported(portable.Package);
@@ -166,6 +167,12 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
             TryDeleteDirectory(sourceStagingPath);
             TryDeleteDirectory(stagingPath);
             return PreparationFailure($"Failed to prepare package '{packagePath}': {ex.Message}");
+        }
+
+        void StageObject(string digest, ReadOnlyMemory<byte> bytes)
+        {
+            browserStagingDirectory ??= paths.CreateStagingPath();
+            LocalBrowserProjectionStore.StageObject(paths, browserStagingDirectory, digest, bytes);
         }
 
         PackageArchiveMutationPreparationResult Complete(SunderPackageManifest manifest, SunderPackageContentIndex index,

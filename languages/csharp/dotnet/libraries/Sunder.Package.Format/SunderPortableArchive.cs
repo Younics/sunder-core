@@ -41,7 +41,8 @@ internal static class SunderPortableArchive
 
     internal static async Task<SunderPortableInspection> InspectAsync(Stream input,
         SunderPortableProjection? projection = null, CancellationToken token = default,
-        (string Directory, string? Rid)? extract = null, SunderArchiveExtractionOptions? limits = null)
+        (string Directory, string? Rid)? extract = null, SunderArchiveExtractionOptions? limits = null,
+        Action<string, ReadOnlyMemory<byte>>? stageUiObject = null)
     {
         token.ThrowIfCancellationRequested();
         if (!input.CanSeek || input.Length is <= 0 or > MaxArchiveBytes)
@@ -55,16 +56,32 @@ internal static class SunderPortableArchive
             if (directory) throw new InvalidDataException("Portable package archives contain files only.");
             entries.Add(path.ToString(), new(entry.Length, entry.Open));
         }
-        return await InspectEntriesAsync(entries, projection, options, extract);
+        return await InspectEntriesAsync(entries, projection, options, extract, stageUiObject: stageUiObject);
     }
 
     // The local archive and trusted Registry acquisition both carry the two
     // original metadata files. Never infer a partial acquisition from disk.
     internal static Task<SunderPortableInspection> InspectDirectoryAsync(string root, CancellationToken token = default,
-        SunderPortableProjection? projection = null)
+        SunderPortableProjection? projection = null,
+        IEnumerable<(string Sha256, long Size, Func<Stream> Open)>? installedUiObjects = null)
     {
         var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
-        return InspectEntriesAsync(DirectoryEntries(root, options), projection, options);
+        var entries = DirectoryEntries(root, options);
+        // Only a Host-selected installation can supply objects separately.
+        // The original index and inventory must agree with the entire union,
+        // and ReadAsync still verifies the physical length, digest and type.
+        if (installedUiObjects is not null)
+        {
+            foreach (var (digest, size, open) in installedUiObjects)
+            {
+                token.ThrowIfCancellationRequested();
+                if (projection?.IncludeUi != true || entries.Count >= options.MaxEntries
+                    || !PackageContentSignatureValidator.IsLowercaseSha256(digest)
+                    || !entries.TryAdd(SunderUiInventory.ObjectRoot + digest, new(size, open)))
+                    throw new InvalidDataException("Unexpected or duplicate installed UI object.");
+            }
+        }
+        return InspectEntriesAsync(entries, projection, options);
     }
 
     // A distribution file is only one part of an acquisition. It has a
@@ -100,7 +117,8 @@ internal static class SunderPortableArchive
 
     private static async Task<SunderPortableInspection> InspectEntriesAsync(Dictionary<string, Entry> entries,
         SunderPortableProjection? projection, SunderArchiveExtractionOptions options,
-        (string Directory, string? Rid)? extract = null, SunderPackageProjectionKey? layer = null)
+        (string Directory, string? Rid)? extract = null, SunderPackageProjectionKey? layer = null,
+        Action<string, ReadOnlyMemory<byte>>? stageUiObject = null)
     {
         var token = options.CancellationToken;
 
@@ -205,6 +223,11 @@ internal static class SunderPortableArchive
         void Stage(string name, ReadOnlyMemory<byte> bytes)
         {
             token.ThrowIfCancellationRequested();
+            if (extract?.Rid is not null && stageUiObject is not null && name.StartsWith(SunderUiInventory.ObjectRoot, StringComparison.Ordinal))
+            {
+                stageUiObject(name[SunderUiInventory.ObjectRoot.Length..], bytes);
+                return;
+            }
             var file = ArchiveRelativePath.Parse(name).ToPlatformPath(extract!.Value.Directory);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             using var output = File.Open(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
