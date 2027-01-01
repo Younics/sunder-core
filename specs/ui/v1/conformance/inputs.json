@@ -1,0 +1,17 @@
+{
+  "entry": "ui/entry.mjs",
+  "sha256": "ed005ec675887e7cb89eeda08e663804860c6495f6d3dd607ed6942e46e3f39e",
+  "files": [
+    ["ui/entry.mjs", "export function mount() {}\n"],
+    ["ui/data/reuse.dat", ""],
+    ["ui/data/empty.dat", ""],
+    ["ui/Z.js", "export const title = \"Notes\";\n"],
+    ["ui/app.wasm", "\u0000asm\u0001\u0000\u0000\u0000"]
+  ],
+  "invalidExtraPaths": [
+    "ui/entry.mjs", "UI/new.dat", "ui/z.js", "ui/data", "ui/Z.js/child",
+    "", "/x", "./x", "ui//x", "ui/../x", "ui/./x", "ui/x.", "ui/CON.txt", "ui/NUL",
+    "ui/COM9", "ui/x%2fy", "ui/a b", "ui\\x", "ui/#x", "ui/x?query", "https://example.invalid/x",
+    "ui/caf\u00e9", "ui/a\u0000b", "ui/file\n"
+  ]
+}

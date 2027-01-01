@@ -47,6 +47,7 @@ import {
   MAXIMUM_COMPRESSED_PACKAGE_BYTES,
   resolveInside,
   SUPPORTED_RIDS,
+  validatePortablePathCollisions,
   type AppConfig,
   type AppViewConfig,
   type ContractExposure,
@@ -1805,23 +1806,6 @@ function canonicalArchivePath(value: unknown): string {
     throw new Error(`Target leaf content index path '${value}' is outside canonical package roots.`);
   }
   return value;
-}
-
-function validatePortablePathCollisions(paths: readonly string[]): void {
-  const entries = new Map<string, { readonly path: string; readonly kind: "directory" | "file" }>();
-  for (const path of paths) {
-    const segments = path.split("/");
-    for (let index = 1; index <= segments.length; index++) {
-      const candidate = segments.slice(0, index).join("/");
-      const kind = index === segments.length ? "file" : "directory";
-      const folded = candidate.toLowerCase();
-      const existing = entries.get(folded);
-      if (existing !== undefined && (existing.path !== candidate || existing.kind !== kind)) {
-        throw new Error(`Canonical package paths '${existing.path}' and '${candidate}' collide on portable filesystems.`);
-      }
-      entries.set(folded, { path: candidate, kind });
-    }
-  }
 }
 
 async function requireRegularFile(path: string, label: string): Promise<void> {

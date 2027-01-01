@@ -501,6 +501,23 @@ function portablePathsContainOneAnother(left: string, right: string): boolean {
   return leftSegments.slice(0, commonLength).every((segment, index) => segment === rightSegments[index]);
 }
 
+export function validatePortablePathCollisions(paths: readonly string[]): void {
+  const entries = new Map<string, { readonly path: string; readonly kind: "directory" | "file" }>();
+  for (const path of paths) {
+    const segments = path.split("/");
+    for (let index = 1; index <= segments.length; index++) {
+      const candidate = segments.slice(0, index).join("/");
+      const kind = index === segments.length ? "file" : "directory";
+      const folded = candidate.toLowerCase();
+      const existing = entries.get(folded);
+      if (existing !== undefined && (existing.path !== candidate || existing.kind !== kind || kind === "file")) {
+        throw new Error(`Canonical package paths '${existing.path}' and '${candidate}' collide on portable filesystems.`);
+      }
+      entries.set(folded, { path: candidate, kind });
+    }
+  }
+}
+
 function webRoute(value: string): boolean {
   if (value === "/") return true;
   if (!value.startsWith("/") || value.endsWith("/") || value.includes("\\") || value.includes("?") || value.includes("#") || value.includes("%")) return false;
