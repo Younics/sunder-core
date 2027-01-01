@@ -10,6 +10,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\..\..\..\specs\ui\v1\conformance\*.json"
+          Link="UiV1Conformance\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\..\..\specs\package\v1\**\*.json"
           Link="PackageV1Conformance\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sunder.dev/specs/ui/v1/inventory.schema.json",
+  "title": "Sunder portable UI inventory V1",
+  "description": "The package format validator also checks the canonical encoding, safe paths, entry membership, decoded limits, media types and physical objects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "protocol", "entry", "files"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "protocol": { "const": "sunder.ui.v1" },
+    "entry": { "type": "string", "$ref": "#/$defs/path", "pattern": "\\.m?js$" },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "size", "sha256", "mediaType", "source"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "size": { "type": "integer", "minimum": 0, "maximum": 33554432 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "mediaType": {
+            "enum": ["text/javascript", "application/wasm", "text/css", "application/json", "image/png", "image/jpeg", "image/webp", "font/woff", "font/woff2", "application/octet-stream"]
+          },
+          "source": { "const": "package" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[a-zA-Z0-9._~-]+(?:/[a-zA-Z0-9._~-]+){0,23}$"
+    }
+  }
+}
