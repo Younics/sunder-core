@@ -105,14 +105,20 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             var ui = PortablePackageWriter.Ui.FromProject(ProjectDirectory, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
             if (!Portable && (UiOnly || ui is not null))
                 throw new InvalidDataException("Portable UI authoring requires SunderPackagePortable=true.");
-            if (Portable && (BrowserRolePlans.Length != 0 || BrowserAppLeaves.Length != 0))
-                throw new InvalidDataException("Portable authoring cannot mix in Browser App inputs.");
+            var avalonia = ui is { IsAvalonia: true };
+            if (Portable && (BrowserRolePlans.Length != 0 || BrowserAppLeaves.Length != 0)
+                && (!avalonia || GeneratePackageRoles || InputsAlreadyLeased || BrowserAppLeaves.Length != 1))
+                throw new InvalidDataException("Only the selected Avalonia producer may compile the portable UI.");
+            if (avalonia && UiOnly)
+                throw new InvalidDataException("A UI-only library requires an explicit SunderUiRoot and SunderUiEntry.");
             if (UiOnly && (TargetLeaves.Length != 0 || ui is null))
                 throw new InvalidDataException("A UI-only package requires a portable UI and no Worker leaves.");
             // RID-specific references and compiler symbols may differ. The
             // reviewed source tree must remain identical across compilations.
             if (Portable && !UiOnly && (GeneratePackageRoles || InputsAlreadyLeased))
             {
+                if (TargetLeaves.Count(item => item.GetMetadata("AvaloniaProducer") == "true") != (avalonia ? 1 : 0))
+                    throw new InvalidDataException("A generated Avalonia UI requires exactly one qualified producer. Other packages require none.");
                 var sources = TargetLeaves[0].GetMetadata("WorkerSourcesSha256");
                 if (!PackageContentSignatureValidator.IsLowercaseSha256(sources)
                     || TargetLeaves.Any(item => item.GetMetadata("WorkerSourcesSha256") != sources))
@@ -230,10 +236,29 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 {
                     portable = ReadLeaves(BrowserAppLeaves)?.Single();
                     if (portable is null) return false;
-                    var native = leaves.Single(leaf => leaf.Targets.Any(target => target.Key.Role == SunderPackageFormat.AppHostRole));
-                    RequireMatchingAppManifests(native.Manifest, portable.Manifest);
+                    if (!avalonia)
+                    {
+                        var native = leaves.Single(leaf => leaf.Targets.Any(target => target.Key.Role == SunderPackageFormat.AppHostRole));
+                        RequireMatchingAppManifests(native.Manifest, portable.Manifest);
+                    }
                 }
-                targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets, portable)];
+                if (avalonia) ui = PublishAvalonia(browserBuild, packageManifest, portable!, ui!);
+                else targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets, portable)];
+            }
+            SunderUiInventory? inventory = null;
+            if (avalonia && browserBuild is null)
+            {
+                var producer = leaves.SingleOrDefault(leaf => leaf.Presentation is not null)
+                    ?? throw new InvalidDataException("Select a qualified Avalonia UI producer.");
+                var release = producer.Presentation!;
+                ui = ui!.FromProducer(release);
+                inventory = release.Inventory!;
+                var copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var row in release.Index.Files!.Where(row => row.Path!.StartsWith("ui/", StringComparison.Ordinal)))
+                {
+                    var source = ArchiveRelativePath.Parse(row.Path!).ToPlatformPath(producer.RootPath);
+                    Copy(new(source, row.Sha256!, row.Size), row.Path!, temporaryPath, copied);
+                }
             }
             var aggregate = WriteAggregate(
                 temporaryPath,
@@ -250,20 +275,19 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             Directory.CreateDirectory(Path.GetDirectoryName(projectionPath)!);
             File.WriteAllBytes(projectionPath, modelProjection.ToCanonicalUtf8());
 
-            SunderUiInventory? inventory = null;
             var icons = Portable ? new SunderRpcInputSnapshot() : null;
             if (Portable)
             {
                 if (UiOnly)
                     PortablePackageWriter.Icons(ProjectDirectory, AssetsDirectory, aggregate, ui, icons!, staging: temporaryPath);
-                inventory = PortablePackageWriter.Write(temporaryPath, aggregate, ui, CancellationToken);
+                inventory = PortablePackageWriter.Write(temporaryPath, aggregate, ui, CancellationToken, inventory);
                 PackageContentIndexer.Write(temporaryPath, inventory);
                 var inspected = SunderPortableArchive.InspectDirectoryAsync(temporaryPath, CancellationToken).GetAwaiter().GetResult();
                 if (!UiOnly)
                     PortablePackageWriter.Icons(ProjectDirectory, AssetsDirectory, aggregate, ui, icons!, index: inspected.Index);
                 if (GeneratePackageRoles || InputsAlreadyLeased)
                 {
-                    var binding = PortablePackageWriter.Binding(inspected.Ui);
+                    var binding = avalonia ? ui!.AvaloniaPolicy() : PortablePackageWriter.Binding(inspected.Ui);
                     if (TargetLeaves.Any(leaf => leaf.GetMetadata("PortableBinding") != binding))
                         throw new InvalidDataException("The selected Workers were qualified with different portable UI files or declarations.");
                 }
@@ -324,9 +348,22 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 continue;
             }
             var qualified = Portable && (GeneratePackageRoles || InputsAlreadyLeased);
-            var validation = (qualified
-                ? SunderPackageArchiveInspector.InspectDevelopmentAsync(root, CancellationToken)
-                : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root, CancellationToken)).GetAwaiter().GetResult();
+            SunderPortableInspection? presentation = null;
+            SunderPackageArchiveValidationResult validation;
+            if (qualified && item.GetMetadata("AvaloniaProducer") == "true")
+            {
+                presentation = SunderPortableArchive.InspectDirectoryAsync(root, CancellationToken).GetAwaiter().GetResult();
+                validation = new(PortablePackageWriter.WorkerManifest(presentation.Package), [], [])
+                    { ContentIndex = presentation.Index, SourceContentIdentity = presentation.ContentIdentity };
+            }
+            else
+            {
+                validation = (qualified
+                    ? SunderPackageArchiveInspector.InspectDevelopmentAsync(root, CancellationToken)
+                    : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root, CancellationToken)).GetAwaiter().GetResult();
+                if (validation.Manifest?.ManifestVersion == SunderPortableManifest.Version)
+                    throw new InvalidDataException("Only a qualified UI producer can supply a portable Worker leaf.");
+            }
             if (!validation.Success)
             {
                 foreach (var error in validation.Errors)
@@ -371,7 +408,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
 
             ValidateDescriptor(item, targets);
             var modelProjection = SunderPackagePublicApiInspection.ReadValidated(root, manifest).ModelProjection;
-            leaves.Add(new Leaf(root, manifest, targets, modelProjection));
+            leaves.Add(new Leaf(root, manifest, targets, modelProjection, presentation));
         }
         return Log.HasLoggedErrors ? null : leaves;
     }
@@ -951,7 +988,8 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
         string RootPath,
         SunderPackageManifest Manifest,
         IReadOnlyList<TargetLeaf> Targets,
-        SunderRpcModelProjectionDocument ModelProjection);
+        SunderRpcModelProjectionDocument ModelProjection,
+        SunderPortableInspection? Presentation);
 
     private sealed record TargetLeaf(
         SunderPackageTargetKey Key,

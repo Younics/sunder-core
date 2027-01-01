@@ -45,6 +45,7 @@ public sealed partial class PackageArchiveTests
                 Assert.Contains("rpc.extended-deadline.v1", release.Ui.RequiredHostCapabilities);
                 Assert.Contains("rpc.call-ownership.v1", release.Ui.RequiredHostCapabilities);
                 var use = Assert.Single(release.Package.UsesContracts!, item => item!.Role == "ui")!;
+                Assert.True(use.Required);
                 Assert.Equal(["discover", "invoke"], use.Actions!);
                 Assert.Equal("example.rpc.v1.minimal:example:ping", Assert.Single(release.Ui.Views[0].Access.RpcMethods));
             }
@@ -60,7 +61,7 @@ public sealed partial class PackageArchiveTests
     [Theory]
     [InlineData("*", "access list")]
     [InlineData("example.rpc.v1.minimal:example:missing", "Unknown UI service method")]
-    [InlineData("example.rpc.v1.other:example:ping", "owned Worker provider")]
+    [InlineData("example.rpc.v1.other:example:ping", "owned contract")]
     [InlineData(null, "Worker targets only")]
     public void PortableBuildRejectsInvalidInputAndDoesNotReplaceGoodDevelopmentFiles(string? method, string reason)
     {
@@ -72,6 +73,42 @@ public sealed partial class PackageArchiveTests
         Assert.False(build.Execute());
         Assert.Contains(reason, Errors(build), StringComparison.Ordinal);
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(build.OutputPath, SunderPackageFormat.ContentIndexPath)));
+    }
+
+    [Theory]
+    [InlineData("public", false, true)]
+    [InlineData("public", false, false)]
+    [InlineData("public", true, true)]
+    [InlineData("package", false, true)]
+    public async Task PortableExtensionsRequireAnExplicitOwnedPublicContractWithoutALocalProvider(
+        string exposure, bool provider, bool extension)
+    {
+        var (build, pack) = PortableTasks(ui: true, worker: true, provider, exposure);
+        const string method = "example.rpc.v1.minimal:example:ping";
+        if (extension)
+        {
+            build.UiViews[0].RemoveMetadata("RpcMethods");
+            build.UiViews[0].SetMetadata("ExtensionMethods", method);
+        }
+        if (provider || !extension || exposure != "public")
+        {
+            Assert.False(build.Execute());
+            Assert.Contains("owned Worker provider or explicit public extension", Errors(build), StringComparison.Ordinal);
+            return;
+        }
+        Assert.True(build.Execute(), Errors(build));
+        pack.PortableContentIdentity = build.PortableContentIdentity;
+        Assert.True(pack.Execute(), Errors(pack));
+        await using var stream = File.OpenRead(pack.PackageOutputPath);
+        var release = await SunderPortableArchive.InspectAsync(stream);
+        var use = Assert.Single(release.Package.UsesContracts!, item => item!.Role == "ui")!;
+        Assert.False(use.Required);
+        Assert.Equal(["discover", "invoke"], use.Actions!);
+        Assert.Equal(method, Assert.Single(release.Ui!.Views[0].Access.RpcMethods));
+        Assert.Empty(release.Ui.Views[1].Access.RpcMethods);
+        build.UiViews[1].SetMetadata("RpcMethods", method);
+        Assert.False(build.Execute());
+        Assert.Contains("both a Worker method and an optional extension", Errors(build), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -155,6 +192,61 @@ public sealed partial class PackageArchiveTests
         Assert.Equal(original.ContentIdentity, (await SunderPortableArchive.InspectDirectoryAsync(build.OutputPath)).ContentIdentity);
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("grant")]
+    [InlineData("object")]
+    public async Task PortableAvaloniaCompositionRequiresOneProducerAndPreservesItsExactObjectsAndViewPolicy(string change)
+    {
+        var (build, _) = PortableTasks(ui: true, worker: true);
+        var other = build.TargetLeaves[1];
+        build.TargetLeaves = [build.TargetLeaves[0]];
+        const string entry = PortablePackageWriter.Ui.AvaloniaEntry;
+        File.Move(Path.Combine(build.UiRoot, build.UiEntry), Path.Combine(build.UiRoot, entry));
+        build.UiEntry = entry;
+        Assert.True(build.Execute(), Errors(build));
+        var release = await SunderPortableArchive.InspectDirectoryAsync(build.OutputPath);
+        var producer = TargetLeafItem(build.OutputPath);
+        producer.SetMetadata("WorkerContentIdentity", release.ContentIdentity);
+        producer.SetMetadata("AvaloniaProducer", "true");
+        other.SetMetadata("WorkerContentIdentity",
+            (await SunderPackageArchiveInspector.InspectDevelopmentAsync(other.ItemSpec)).SourceContentIdentity);
+        build.TargetDirectory = build.OutputDiscoveryRoot = Path.Combine(build.ProjectDirectory, "composed");
+        build.OutputPath = Path.Combine(build.TargetDirectory, "sunder-dev");
+        build.TargetLeaves = [producer, other];
+        build.GeneratePackageRoles = true;
+        build.UiEntry = build.UiRoot = "";
+        foreach (var view in build.UiViews)
+            foreach (var key in new[] { "DisplayName", "Route", "DefaultPlacement", "ShowInHotbar" })
+                view.RemoveMetadata(key);
+        var ui = PortablePackageWriter.Ui.FromProject(build.ProjectDirectory, "", "", build.UiViews, build.UiLinks, build.UiCapabilities)!;
+        foreach (var leaf in build.TargetLeaves)
+        {
+            leaf.SetMetadata("WorkerSourcesSha256", new string('a', 64));
+            leaf.SetMetadata("PortableBinding", ui.AvaloniaPolicy());
+        }
+        Assert.True(build.Execute(), Errors(build));
+        var combined = await SunderPortableArchive.InspectDirectoryAsync(build.OutputPath);
+        Assert.Equal(["linux-x64", "win-x64"], combined.WorkerRids);
+        Assert.Equal(PortablePackageWriter.Binding(release.Ui), PortablePackageWriter.Binding(combined.Ui));
+        Assert.Equal(release.Inventory!.ToCanonicalUtf8(), combined.Inventory!.ToCanonicalUtf8());
+        foreach (var file in Directory.GetFiles(Path.Combine(producer.ItemSpec, SunderUiInventory.ObjectRoot)))
+            Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(Path.Combine(build.OutputPath, SunderUiInventory.ObjectRoot, Path.GetFileName(file))));
+
+        if (change == "missing") producer.RemoveMetadata("AvaloniaProducer");
+        if (change == "duplicate") other.SetMetadata("AvaloniaProducer", "true");
+        if (change == "grant") build.UiViews[1].SetMetadata("Settings", "theme");
+        if (change == "object")
+            File.AppendAllText(Directory.GetFiles(Path.Combine(producer.ItemSpec, SunderUiInventory.ObjectRoot))[0], "altered");
+        Assert.False(build.Execute());
+        Assert.NotEmpty(Errors(build));
+        if (change != "object")
+            Assert.Contains(change == "grant" ? "differs from the declared view access" : "exactly one qualified producer",
+                Errors(build), StringComparison.Ordinal);
+        Assert.Equal(combined.ContentIdentity, (await SunderPortableArchive.InspectDirectoryAsync(build.OutputPath)).ContentIdentity);
+    }
+
     [Fact]
     public void PortableBuildAndPackProtectAuthoredInputsBeforeRecoveringOrphanedOutputs()
     {
@@ -211,7 +303,8 @@ public sealed partial class PackageArchiveTests
     private static string Errors(Microsoft.Build.Framework.ITask task)
         => string.Join(Environment.NewLine, ((TestBuildEngine)task.BuildEngine).Errors);
 
-    private static (AggregateSunderPackageTask Build, PackSunderPackageTask Pack) PortableTasks(bool ui, bool worker)
+    private static (AggregateSunderPackageTask Build, PackSunderPackageTask Pack) PortableTasks(
+        bool ui, bool worker, bool provider = true, string exposure = "public")
     {
         var root = CreateTempDirectory();
         var output = Path.Combine(root, "bin");
@@ -231,11 +324,12 @@ public sealed partial class PackageArchiveTests
         };
         if (worker)
         {
-            var first = CreateRpcLeaf(root, "runtime", "linux-x64");
-            build.TargetLeaves = [TargetLeafItem(first), TargetLeafItem(CreateRpcLeaf(root, "runtime", "win-x64"))];
-            pack.ContractBundles = [ContractBundle(Path.Combine(Path.GetDirectoryName(first)!, "minimal.rpc.json"))];
+            string Leaf(string rid) => CreateRpcLeaf(root, "runtime", rid, exposure: exposure, includeProvider: provider);
+            var first = Leaf("linux-x64");
+            build.TargetLeaves = [TargetLeafItem(first), TargetLeafItem(Leaf("win-x64"))];
+            pack.ContractBundles = [ContractBundle(Path.Combine(Path.GetDirectoryName(first)!, "minimal.rpc.json"), exposure)];
             pack.UsesContracts = [ContractUse("runtime")];
-            pack.RpcProviders = [RpcProvider("runtime")];
+            if (provider) pack.RpcProviders = [RpcProvider("runtime")];
         }
         if (ui)
         {

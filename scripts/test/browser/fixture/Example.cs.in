@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Platform;
 using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Packaging;
+using Sunder.Sdk.Services;
 
 [assembly: SunderPackage(Id = "example.presentation", Name = "Presentation")]
 
@@ -72,4 +73,11 @@ public sealed class Settings : UserControl
 public sealed class Backend
 {
     public string Read() => "Backend isolation marker";
+}
+
+[SunderService(ContractId = "example.presentation.greeting", ServiceId = "greeting")]
+public sealed partial class GreetingService
+{
+    public ValueTask<string> ReadAsync() => ValueTask.FromResult("Worker greeting");
+    public ValueTask<string> OtherAsync() => ValueTask.FromResult("Other greeting");
 }

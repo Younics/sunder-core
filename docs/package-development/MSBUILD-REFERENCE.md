@@ -266,7 +266,10 @@ test targets with the same SDK version as the package:
 ```
 
 Use `extern alias Worker;` / `extern alias App;` when testing both role-local type
-identities. Omit the App reference for a headless package. Each item becomes a
+identities. For a [portable Avalonia package](../../specs/ui/v1/authoring.md#generate-the-ui-from-avalonia-views)
+change `Role="app"` to `Role="ui"`. This selects the managed assembly compiled
+with `SUNDER_BROWSER` for the Wasm producer. Omit the presentation reference
+for headless packages and supplied JS or Wasm bundles. Each item becomes a
 `ProjectReference` with `Targets="GetSunderPackageRoleReference"` and the
 corresponding `SunderPackageReferenceRole`. It builds the package and returns only the
 selected role DLL for the evaluated RID (the native SDK RID when omitted).
@@ -275,7 +278,7 @@ canonical project's combined editor compilation as a source-project reference.
 `ResolveableAssembly` is MSBuild's spelling; it prevents the design-time
 `BuildProjectReferences=true` path from also returning a project reference.
 `BuildProjectReferences=false` resolves that already-built role through `GetTargetPath`
-without rebuilding it. Missing role outputs and values other than `worker`/`app` fail
+without rebuilding it. Missing role outputs and values other than `worker`/`app`/`ui` fail
 with `package-authoring.reference-role-unavailable` / `reference-role-invalid`.
 Package-to-package RPC consumers use contract selection and generated facades.
 

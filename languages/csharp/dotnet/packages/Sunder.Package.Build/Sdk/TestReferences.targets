@@ -10,7 +10,7 @@
   </ItemGroup>
   <Target Name="_ValidateSunderTestReferences" BeforeTargets="ResolveProjectReferences"
           Condition="'@(SunderPackageReference)' != ''">
-    <Error Condition="'%(SunderPackageReference.Role)' != 'worker' and '%(SunderPackageReference.Role)' != 'app'"
-           Text="package-authoring.reference-role-invalid: Specify Role=&quot;worker&quot; or Role=&quot;app&quot; for '%(SunderPackageReference.Identity)'." />
+    <Error Condition="'%(SunderPackageReference.Role)' != 'worker' and '%(SunderPackageReference.Role)' != 'app' and '%(SunderPackageReference.Role)' != 'ui'"
+           Text="package-authoring.reference-role-invalid: Specify Role=&quot;worker&quot;, Role=&quot;ui&quot; or Role=&quot;app&quot; for '%(SunderPackageReference.Identity)'." />
   </Target>
 </Project>

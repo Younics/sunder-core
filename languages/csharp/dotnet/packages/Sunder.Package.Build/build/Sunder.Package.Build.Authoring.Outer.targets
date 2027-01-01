@@ -32,13 +32,16 @@
     </GenerateSunderRpcBindingsTask>
     <Error Condition="'@(_SunderPackageRolePlan)' == ''" Text="package-authoring.source-required: The authored package requires a current role plan and reviewed contract baseline." />
     <PropertyGroup><_SunderRoleHasApp>@(_SunderPackageRolePlan->'%(HasApp)')</_SunderRoleHasApp></PropertyGroup>
-    <Error Condition="'$(SunderPackagePortable)' == 'true' and '$(_SunderRoleHasApp)' == 'true'"
-           Text="package-authoring.portable-invalid: Supply a portable UI bundle instead of a native App role." />
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and (('$(_SunderRoleHasApp)' == 'true') != ('$(_SunderGenerateAvalonia)' == 'true'))"
+           Text="package-authoring.portable-invalid: For generated Avalonia views declare SunderUiView access without SunderUiRoot or SunderUiEntry." />
+    <PropertyGroup Condition="'$(_SunderGenerateAvalonia)' == 'true'">
+      <_SunderRoleHasApp>false</_SunderRoleHasApp>
+    </PropertyGroup>
   </Target>
 
   <Target Name="_CompileSunderPackageRoles" DependsOnTargets="_PlanSunderPackageRoles">
     <Error Condition="'$(SunderPackageRidBuild)' != 'true' or '$(RuntimeIdentifier)' == ''" Text="package-authoring.rid-required: Role analysis requires an evaluated exact-RID package request." />
-    <Error Condition="'$(SunderBrowserApp)' == 'true' and ('$(_SunderCompileBrowser)' != 'true' or '$(_SunderRoleHasApp)' != 'true')"
+    <Error Condition="'$(SunderBrowserApp)' == 'true' and ('$(_SunderCompileBrowser)' != 'true' or ('$(_SunderRoleHasApp)' != 'true' and '$(_SunderGenerateAvalonia)' != 'true'))"
            Text="package-authoring.browser-invalid: A separate Browser compilation requires an App role." />
     <PropertyGroup>
       <_SunderRolePlanPath>@(_SunderPackageRolePlan->'%(SnapshotPath)')</_SunderRolePlanPath>
@@ -49,7 +52,7 @@
     </PropertyGroup>
     <ItemGroup>
       <_SunderPackageRole Include="worker" Folder="worker" OutputType="Exe" AssemblyName="$(AssemblyName)" CompilationRoot="%(_SunderPackageRolePlan.WorkerCompilationRoot)" Condition="'$(SunderBrowserApp)' != 'true'" />
-      <_SunderPackageRole Include="app" Folder="$(_SunderAppFolder)" OutputType="Library" AssemblyName="$(AssemblyName).App" CompilationRoot="%(_SunderPackageRolePlan.AppCompilationRoot)" Condition="'%(_SunderPackageRolePlan.HasApp)' == 'true'" />
+      <_SunderPackageRole Include="app" Folder="$(_SunderAppFolder)" OutputType="Library" AssemblyName="$(AssemblyName).App" CompilationRoot="%(_SunderPackageRolePlan.AppCompilationRoot)" Condition="'$(_SunderRoleHasApp)' == 'true' or '$(SunderBrowserApp)' == 'true'" />
     </ItemGroup>
     <Error Condition="'%(_SunderPackageRole.CompilationRoot)' == ''"
            Text="package-authoring.build-tool-mismatch: The role plan lacks its compiler snapshot. Rebuild Sunder.Package.Build so the task assembly and imported targets come from the same generation." />
@@ -83,7 +86,7 @@
     <ItemGroup>
       <_SunderRoleLeaf Include="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/sunder-dev"
                        DiscoveryRoot="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/" />
-      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true'"
+      <_SunderBrowserPlan Include="@(_SunderPackageRolePlan)" Condition="'$(_SunderIncludeBrowser)' == 'true' or '$(_SunderCompileBrowser)' == 'true'"
                           RpcMethods="@(SunderBrowserRpcMethod)" Settings="@(SunderBrowserSetting)"
                           ViewLinks="@(SunderBrowserViewLink)"
                           StackProviders="@(SunderBrowserStackProvider)" SeparateCompilation="$(_SunderCompileBrowser)" />
@@ -91,11 +94,22 @@
                              DiscoveryRoot="%(_SunderBrowserAppInput.DiscoveryRoot)" SnapshotPath="%(_SunderBrowserAppInput.RolePlanPath)"
                              Sha256="%(_SunderBrowserAppInput.RolePlanSha256)" />
     </ItemGroup>
+    <PropertyGroup Condition="'$(_SunderGenerateAvalonia)' == 'true' and '$(_SunderCompileBrowser)' == 'true'">
+      <_SunderAvaloniaProducer>true</_SunderAvaloniaProducer>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_SunderAvaloniaProducer)' == 'true'">
+      <_SunderAvaloniaView Include="@(SunderUiView)" />
+      <_SunderAvaloniaLink Include="@(SunderUiLink)" />
+      <_SunderAvaloniaCapability Include="@(SunderUiCapability)" />
+    </ItemGroup>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderRoleLeaf)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                Portable="$(_SunderAvaloniaProducer)" UiViews="@(_SunderAvaloniaView)" UiLinks="@(_SunderAvaloniaLink)" UiCapabilities="@(_SunderAvaloniaCapability)"
+                                AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                 BrowserRolePlans="@(_SunderBrowserPlan)" BrowserAppLeaves="@(_SunderBrowserAppLeaf)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                 ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(SunderDevOutputDiscoveryRoot)" ExpectedPackageVersion="$(Version)" />
     <ManageSunderPackageRoleInputsTask Action="Export" ProjectDirectory="$(MSBuildProjectDirectory)" CapturedInputs="@(_SunderQualifiedRoleInputFrame)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
+                                      UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                       BrowserInputs="@(_SunderBrowserAppInput)" RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)" DevPackagePath="$(SunderDevOutputPath)" GeneratedGlobalUsingsFile="$(GeneratedGlobalUsingsFile)">
       <Output TaskParameter="Result" ItemName="_SunderExportedRoleInputs" />
     </ManageSunderPackageRoleInputsTask>
@@ -103,6 +117,7 @@
       <_SunderPackageRidResult Include="$(SunderDevOutputPath)" DiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
                                InputFingerprint="%(_SunderPackageRolePlan.InputFingerprint)"
                                WorkerSourcesSha256="@(_SunderExportedRoleInputs->'%(WorkerSourcesSha256)')"
+                               AvaloniaProducer="@(_SunderExportedRoleInputs->'%(AvaloniaProducer)')"
                                PortableBinding="@(_SunderExportedRoleInputs->'%(PortableBinding)')" WorkerContentIdentity="@(_SunderExportedRoleInputs->'%(WorkerContentIdentity)')"
                                RuntimeIdentifier="$(_SunderRoleRid)" TargetFramework="$(TargetFramework)" HasApp="$(_SunderRoleHasApp)"
                                 AssemblyName="$(AssemblyName).App" RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)" SnapshotRoot="$(_SunderRoleSnapshotRoot)"

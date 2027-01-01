@@ -49,26 +49,65 @@ internal static class PortablePackageWriter
     internal sealed record Ui(string Root, string Entry, ImmutableArray<SunderUiView> Views,
         ImmutableArray<SunderUiLink> Links, ImmutableArray<string> Capabilities)
     {
+        internal const string AvaloniaEntry = "avalonia.mjs";
+        // For Avalonia, the role plan owns the view metadata. The project
+        // supplies a separate, explicit access list (possibly empty) per ID.
+        private ImmutableSortedDictionary<string, SunderUiAccess>? AvaloniaAccess { get; init; }
+        internal ImmutableSortedSet<string> ExtensionMethods { get; private init; } = ImmutableSortedSet.Create<string>(StringComparer.Ordinal);
+        internal bool IsAvalonia => AvaloniaAccess is not null;
+
         internal static Ui? FromProject(string project, string root, string entry, ITaskItem[] views, ITaskItem[] links,
             ITaskItem[] capabilities)
         {
             if (root.Length == 0 && entry.Length == 0 && views.Length == 0 && links.Length == 0 && capabilities.Length == 0) return null;
-            if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(entry) ||
+            var avalonia = root.Length == 0 && entry.Length == 0;
+            if (!avalonia && (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(entry)) ||
                 views.Length is 0 or > MaxWebViewsPerTarget || links.Length > 64)
                 throw new InvalidDataException("Provide SunderUiRoot, SunderUiEntry, 1–32 SunderUiView items and at most 64 SunderUiLink items.");
-            root = GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(Path.GetFullPath(root, project));
-            var declared = views.Select(View).ToImmutableArray();
+            if (avalonia && views.Any(item => new[] { "DisplayName", "Route", "DefaultPlacement", "ShowInHotbar", "Icon" }
+                    .Any(name => item.GetMetadata(name).Length != 0)))
+                throw new InvalidDataException("Avalonia view names, icons and placement come from the C# view declarations. Supply only access on SunderUiView.");
+            var extensions = views.SelectMany(item => List(item, "ExtensionMethods")).ToImmutableSortedSet(StringComparer.Ordinal);
+            if (views.Any(item => List(item, "RpcMethods").Any(extensions.Contains)))
+                throw new InvalidDataException("A UI method cannot be both a Worker method and an optional extension.");
+            var access = views.ToImmutableSortedDictionary(item => item.ItemSpec, Access, StringComparer.Ordinal);
             var required = new SortedSet<string>(StringComparer.Ordinal) { SunderSdkCapabilities.CoreV1, SunderSdkCapabilities.ViewsV1 };
-            if (declared.Any(view => !view.Access.Settings.IsEmpty)) required.Add(SunderSdkCapabilities.SettingsV1);
-            if (declared.Any(view => !view.Access.RpcMethods.IsEmpty)) required.Add(SunderSdkCapabilities.RpcV1);
+            if (access.Values.Any(item => !item.Settings.IsEmpty)) required.Add(SunderSdkCapabilities.SettingsV1);
+            if (access.Values.Any(item => !item.RpcMethods.IsEmpty)) required.Add(SunderSdkCapabilities.RpcV1);
             foreach (var item in capabilities)
                 if (!required.Contains(SunderSdkCapabilities.RpcV1)
                     || item.ItemSpec is not (SunderSdkCapabilities.RpcCallOwnershipV1 or SunderSdkCapabilities.RpcExtendedDeadlineV1)
                     || !required.Add(item.ItemSpec))
                     throw new InvalidDataException($"Unsupported, inapplicable or duplicate SunderUiCapability '{item.ItemSpec}'.");
-            return new(root, entry, declared, [.. links.Select(link =>
+            if (!avalonia) root = GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(Path.GetFullPath(root, project));
+            return new(root, avalonia ? AvaloniaEntry : entry, avalonia ? [] : [.. views.Select(item => View(item, access[item.ItemSpec]))], [.. links.Select(link =>
                 new SunderUiLink(link.GetMetadata("FromPackage"), link.ItemSpec,
-                    link.GetMetadata("ToPackage"), link.GetMetadata("ToView"), List(link, "Parameters")))], [.. required]);
+                    link.GetMetadata("ToPackage"), link.GetMetadata("ToView"), List(link, "Parameters")))], [.. required])
+                { AvaloniaAccess = avalonia ? access : null, ExtensionMethods = extensions };
+        }
+
+        // Every RID qualifies the same authored policy and source tree. Only
+        // the selected producer also binds the compiled views and Wasm bytes.
+        internal string AvaloniaPolicy() => IsAvalonia
+            ? Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Entry, AvaloniaAccess, ExtensionMethods, Links, Capabilities })))
+            : throw new InvalidOperationException();
+
+        internal Ui WithAvaloniaViews(IEnumerable<SunderUiView> views)
+        {
+            var declarations = views.OrderBy(view => view.ViewId, StringComparer.Ordinal).ToImmutableArray();
+            if (AvaloniaAccess is null || !AvaloniaAccess.Keys.SequenceEqual(declarations.Select(view => view.ViewId)))
+                throw new InvalidDataException("Declare exactly one SunderUiView access list per generated Avalonia view, including Settings.");
+            return this with { Views = [.. declarations.Select(view => view with { Access = AvaloniaAccess[view.ViewId] })] };
+        }
+
+        internal Ui FromProducer(SunderPortableInspection release)
+        {
+            if (release.Inventory?.Entry != AvaloniaEntry || release.Ui is null)
+                throw new InvalidDataException("The selected Avalonia producer is missing its generated module.");
+            var ui = WithAvaloniaViews(release.Ui.Views);
+            if (Binding(ui.Declare(release.Inventory)) != Binding(release.Ui))
+                throw new InvalidDataException("The generated Avalonia UI differs from the declared view access, links or capabilities.");
+            return ui;
         }
 
         internal SunderUiDeclaration Declare(SunderUiInventory inventory) =>
@@ -79,17 +118,20 @@ internal static class PortablePackageWriter
 
         internal void Verify(SunderUiInventory? expected, CancellationToken token)
         {
-            if (expected is null || expected.Sha256 != Inspect(token).Sha256)
+            if (expected is null || expected.Entry != Entry || Root.Length != 0 && expected.Sha256 != Inspect(token).Sha256)
                 throw new InvalidDataException("The portable UI input files or entry changed. Rebuild before packing.");
         }
 
-        private static SunderUiView View(ITaskItem item)
+        private static SunderUiAccess Access(ITaskItem item) => new(
+            [.. List(item, "RpcMethods").Concat(List(item, "ExtensionMethods")).Order(StringComparer.Ordinal)],
+            List(item, "Settings"), List(item, "StackProviders"), List(item, "Resources"));
+
+        private static SunderUiView View(ITaskItem item, SunderUiAccess access)
         {
             if (!bool.TryParse(item.GetMetadata("ShowInHotbar"), out var hotbar))
                 throw new InvalidDataException($"Specify ShowInHotbar as true or false on '{item.ItemSpec}'.");
             return new(item.ItemSpec, item.GetMetadata("DisplayName"), item.GetMetadata("Route"),
-                item.GetMetadata("DefaultPlacement"), hotbar, new(List(item, "RpcMethods"), List(item, "Settings"),
-                    List(item, "StackProviders"), List(item, "Resources")),
+                item.GetMetadata("DefaultPlacement"), hotbar, access,
                 item.GetMetadata("Icon") is { Length: > 0 } icon ? icon : null);
         }
 
@@ -105,6 +147,10 @@ internal static class PortablePackageWriter
     internal static string Binding(SunderUiDeclaration? declaration) => declaration is null ? "headless"
         : Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(declaration,
             SunderPortableManifest.Json.SunderUiDeclaration)));
+
+    internal static SunderPackageManifest WorkerManifest(SunderPackageManifest package) =>
+        AggregateSunderPackageTask.CloneManifest(package, package.Targets!,
+            [.. (package.UsesContracts ?? []).Where(use => use!.Role != SunderUiDeclaration.Role)], package.Provides ?? []);
 
     internal static SunderPackageManifest UiOnly(string id, string name, string summary, string version, string icon)
     {
@@ -147,11 +193,10 @@ internal static class PortablePackageWriter
     }
 
     internal static SunderUiInventory? Write(string staging, SunderPackageManifest package, Ui? ui,
-        CancellationToken token)
+        CancellationToken token, SunderUiInventory? inventory = null)
     {
         token.ThrowIfCancellationRequested();
-        SunderUiInventory? inventory = null;
-        if (ui is not null)
+        if (ui is not null && inventory is null)
         {
             var objects = Path.Combine(staging, SunderUiInventory.ObjectRoot);
             Directory.CreateDirectory(objects);
@@ -217,8 +262,9 @@ internal static class PortablePackageWriter
         }
     }
 
-    // A view selects exact methods. Only this package's own Runtime provider
-    // can supply an implicit use; imported services require a locked UI use.
+    // A view selects exact methods on the package's Worker or explicitly
+    // opts into public extensions of a contract owned by this package.
+    // Imported services still require a separate locked UI use.
     private static IEnumerable<SunderPackageContractUseManifest> LocalUses(
         SunderPackageManifest package, string staging, Ui ui)
     {
@@ -227,9 +273,12 @@ internal static class PortablePackageWriter
         foreach (var group in methods.GroupBy(parts => parts[0], StringComparer.Ordinal))
         {
             var bundle = (package.ContractBundles ?? []).SingleOrDefault(b => b?.ContractId == group.Key);
-            if (bundle is not { Source: "owned", DescriptorPath: { } path } ||
-                !(package.Provides ?? []).Any(p => p is { Role: RuntimeHostRole } && p.ContractId == group.Key))
-                throw new InvalidDataException($"UI service '{group.Key}' requires an owned Worker provider.");
+            if (bundle is not { Source: "owned", DescriptorPath: { } path })
+                throw new InvalidDataException($"UI service '{group.Key}' requires an owned contract.");
+            var local = (package.Provides ?? []).Any(p => p is { Role: RuntimeHostRole } && p.ContractId == group.Key);
+            if (group.Any(parts => ui.ExtensionMethods.Contains(string.Join(':', parts)) == local)
+                || !local && bundle.Exposure != PublicContractExposure)
+                throw new InvalidDataException($"UI service '{group.Key}' requires an owned Worker provider or explicit public extension methods.");
             var descriptor = SunderRpcDescriptorFileReader.Read(
                 ArchiveRelativePath.Parse(SharedPayloadRoot + path).ToPlatformPath(staging), "portable UI service").Descriptor;
             if (descriptor.Sha256 != bundle.DescriptorSha256)
@@ -244,7 +293,7 @@ internal static class PortablePackageWriter
             yield return new()
             {
                 Role = SunderUiDeclaration.Role, ContractId = descriptor.ContractId, ContractVersion = descriptor.Version,
-                Required = true, AbiSha256 = descriptor.AbiSha256, Actions = [.. actions],
+                Required = local, AbiSha256 = descriptor.AbiSha256, Actions = [.. actions],
             };
         }
     }

@@ -204,7 +204,12 @@ public sealed partial class ManageSunderPackageRoleInputsTask : Microsoft.Build.
         if (Portable)
         {
             var ui = PortablePackageWriter.Ui.FromProject(project, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
-            properties.Add("PortableBinding", PortablePackageWriter.Binding(ui?.Declare(ui.Inspect(_cancellation.Token))));
+            if (ui is { IsAvalonia: true })
+            {
+                properties.Add("AvaloniaUi", "true");
+                properties.Add("PortableBinding", ui.AvaloniaPolicy());
+            }
+            else properties.Add("PortableBinding", PortablePackageWriter.Binding(ui?.Declare(ui.Inspect(_cancellation.Token))));
         }
         if (CompilerSymbols(properties).Contains(BrowserSymbol) != BrowserApp)
             throw Invalid($"The build reserves {BrowserSymbol} for the separate Browser App compilation.");

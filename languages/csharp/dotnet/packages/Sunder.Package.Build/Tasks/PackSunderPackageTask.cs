@@ -258,9 +258,9 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
             throw new InvalidDataException("The selected project identity or Worker role does not match the portable package.");
         // Remove only the UI uses we can independently reproduce. Check the
         // entire manifest, including them, against the inspected archive.
+        if (ui is { IsAvalonia: true }) ui = ui.FromProducer(inspected);
         var source = UiOnly ? PortablePackageWriter.UiOnly(PackageId, PackageName, PackageSummary, PackageVersion, PackageIcon)
-            : AggregateSunderPackageTask.CloneManifest(package, package.Targets,
-                [.. (package.UsesContracts ?? []).Where(use => use!.Role != SunderUiDeclaration.Role)], package.Provides ?? []);
+            : PortablePackageWriter.WorkerManifest(package);
         PortablePackageWriter.VerifyManifest(dev, source, ui, inspected);
         QualifiedPrebuiltValidation?.Invoke(source);
         var plan = UiOnly || QualifiedPrebuiltValidation is not null ? new ContractPackPlan(source, new SunderRpcInputSnapshot(), null, null)
@@ -382,7 +382,14 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
             AbiSha256 = item.Contract.Descriptor.AbiSha256, Required = item.Policy!.Required,
             Actions = item.Policy.Actions.ToArray(),
         }).ToArray();
-        var plan = new ContractPackPlan(candidate.Projection.Manifest, inputs, baselinePath, automaticAppUses, baseline?.ExactBytes,
+        // The managed view compilation still has its own authoring receipt.
+        // Its App client policy cannot grant any UI access or alter the Worker.
+        var projectionManifest = candidate.Projection.Manifest;
+        if (Portable && GeneratePackageRoles)
+            projectionManifest = AggregateSunderPackageTask.CloneManifest(projectionManifest, [],
+                [.. (projectionManifest.UsesContracts ?? []).Where(use => use!.Role != SunderPackageFormat.AppHostRole)],
+                projectionManifest.Provides ?? []);
+        var plan = new ContractPackPlan(projectionManifest, inputs, baselinePath, automaticAppUses, baseline?.ExactBytes,
             SunderRpcAuthoringDocuments.PublicModelProjectionBytes(candidate.Projection));
         ValidateProjection(plan, manifest);
         foreach (var receipt in AuthoringReceipts)

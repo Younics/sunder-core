@@ -77,21 +77,44 @@ public sealed partial class AggregateSunderPackageTask
         return release;
     }
 
-    private TargetLeaf PublishBrowser(ITaskItem input, string root, SunderPackageManifest package, TargetLeaf[] targets, Leaf? portable)
+    private static void RequireAvaloniaInput(JsonElement plan, SunderPackageManifest package, TargetLeaf app)
     {
-        using var document = ReadBrowserPlan(input);
-        var plan = document.RootElement;
         if (plan.GetProperty("schemaVersion").GetInt32() != 1 || !plan.GetProperty("hasApp").GetBoolean()
             || plan.GetProperty("packageId").GetString() != package.Id
             || plan.GetProperty("packageVersion").GetString() != package.Version
-            || targets.SingleOrDefault(target => target.Key.Role == SunderPackageFormat.AppHostRole) is not { } app
+            || app.Key.Role != SunderPackageFormat.AppHostRole
             || app.Key.Rid != plan.GetProperty("runtimeIdentifier").GetString()
             || app.Manifest.TargetFramework != plan.GetProperty("targetFramework").GetString()
             || app.Manifest.EntryPoint != "lib/" + plan.GetProperty("assemblyName").GetString() + ".App.dll"
             || app.Manifest.Kind != SunderPackageFormat.AvaloniaTargetKind)
             throw BrowserError("A matching generated Avalonia App role is required.");
+    }
 
-        var avalonia = BrowserAvaloniaVersion(app.Manifest.AvaloniaVersion);
+    private PortablePackageWriter.Ui PublishAvalonia(string root, SunderPackageManifest package, Leaf compiled,
+        PortablePackageWriter.Ui ui)
+    {
+        using var worker = ReadBrowserPlan(BrowserRolePlans.Single());
+        using var browser = ReadBrowserPlan(BrowserAppLeaves.Single());
+        var plan = browser.RootElement;
+        var app = compiled.Targets.Single();
+        RequireMatchingAppPlans(worker.RootElement, plan);
+        RequireAvaloniaInput(plan, package, app);
+        var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
+        ui = ui.WithAvaloniaViews(WebViews(package.Id!, views).Select(view => new SunderUiView(
+            view.ViewId!, view.DisplayName!, view.Route!, view.DefaultPlacement!, view.ShowInHotbar!.Value,
+            new([], [], [], []), view.Icon)));
+        var web = PublishPresentation(root, package, app, plan, ui.Views.Select(view => view.ViewId),
+            ui.Views.Where(view => !view.Access.RpcMethods.IsEmpty).Select(view => view.ViewId), portable: true);
+        return ui with { Root = web };
+    }
+
+    private TargetLeaf PublishBrowser(ITaskItem input, string root, SunderPackageManifest package, TargetLeaf[] targets, Leaf? portable)
+    {
+        using var document = ReadBrowserPlan(input);
+        var plan = document.RootElement;
+        var app = targets.SingleOrDefault(target => target.Key.Role == SunderPackageFormat.AppHostRole)
+            ?? throw BrowserError("A matching generated Avalonia App role is required.");
+        RequireAvaloniaInput(plan, package, app);
         var views = plan.GetProperty("views").Deserialize<SunderPackageRoleView[]>()!;
         var manifest = BrowserManifest(package.Id!, app.Manifest, views, input.GetMetadata("RpcMethods"), input.GetMetadata("Settings"),
             input.GetMetadata("StackProviders"));
@@ -106,10 +129,30 @@ public sealed partial class AggregateSunderPackageTask
 
         using var browserDocument = portable is null ? null : ReadBrowserPlan(BrowserAppLeaves.Single());
         if (browserDocument is not null) RequireMatchingAppPlans(plan, browserDocument.RootElement);
-        var satellites = CopyBrowserAssemblies(root, portable?.Targets.Single() ?? app, browserDocument?.RootElement ?? plan);
+        var ids = manifest.Views!.Select(view => view!.ViewId!).ToArray();
+        var web = PublishPresentation(root, package, portable?.Targets.Single() ?? app, browserDocument?.RootElement ?? plan,
+            ids, manifest.RequiredHostCapabilities!.Contains(SunderPackageFormat.RpcV1Capability) ? ids : [], portable: false);
+        if (links.Length > 0)
+        {
+            using var stream = new FileStream(Path.Combine(web, BrowserViewLink.FileName), FileMode.CreateNew, FileAccess.Write);
+            stream.Write(links);
+        }
+        var files = SunderPrebuiltRoleInputs.Tree(web, source: false, CancellationToken)
+            .ToDictionary(file => file.Path, file => new LeafFile(SunderPrebuiltRoleInputs.Child(web, file.Path), file.Sha256, file.Bytes),
+                StringComparer.Ordinal);
+        foreach (var (name, file) in icons) files.Add(name, file);
+        return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
+    }
+
+    private string PublishPresentation(string root, SunderPackageManifest package, TargetLeaf app, JsonElement plan,
+        IEnumerable<string> viewIds, IEnumerable<string> rpcViews, bool portable)
+    {
+        var avalonia = BrowserAvaloniaVersion(app.Manifest.AvaloniaVersion);
+        var satellites = CopyBrowserAssemblies(root, app, plan);
+        string[] bootstrap = portable ? ["wwwroot/" + PortablePackageWriter.Ui.AvaloniaEntry] : ["wwwroot/index.html", "wwwroot/presentation.js"];
         foreach (var name in new[] { "Presentation.csproj", "BrowserPublish.targets", "Presentation.cs", "PresentationHost.cs",
                      "PresentationContent.cs", "PresentationNavigation.cs", "PresentationTasks.cs", "Presentation.axaml",
-                     "SunderThemeResources.cs", "SunderThemeDefinition.cs", "wwwroot/index.html", "wwwroot/presentation.js" })
+                     "SunderThemeResources.cs", "SunderThemeDefinition.cs" }.Concat(bootstrap))
         {
             using var resource = typeof(AggregateSunderPackageTask).Assembly.GetManifestResourceStream("Browser." + Path.GetFileName(name))
                 ?? throw BrowserError("The installed Browser build templates are incomplete.");
@@ -125,26 +168,23 @@ public sealed partial class AggregateSunderPackageTask
                 internal const string PackageId = {{JsonSerializer.Serialize(package.Id)}};
                 internal const string Version = {{JsonSerializer.Serialize(package.Version)}};
                 internal const string SettingsViewId = PackageId + ".settings";
-                internal static readonly bool UsesRpc = {{JsonSerializer.Serialize(manifest.RequiredHostCapabilities!.Contains(SunderPackageFormat.RpcV1Capability))}};
-                internal static readonly string[] ViewIds = {{JsonSerializer.Serialize(manifest.Views!.Select(view => view!.ViewId))}};
+                internal static readonly string[] RpcViews = {{JsonSerializer.Serialize(rpcViews)}};
+                internal static readonly string[] ViewIds = {{JsonSerializer.Serialize(viewIds)}};
             }
             """);
-        PublishWebAssembly(root, avalonia);
+        // Windows wasm-opt still uses MAX_PATH. Keep the project under its
+        // original SDK/feed configuration, but shorten the native build paths.
+        var intermediate = OperatingSystem.IsWindows() ? Directory.CreateTempSubdirectory("sunder-wasm-").FullName : null;
+        try { PublishWebAssembly(root, avalonia, intermediate); }
+        finally { TryDeleteDirectory(intermediate); }
         var web = Path.Combine(root, "published", "wwwroot");
-        if (links.Length > 0)
-        {
-            using var stream = new FileStream(Path.Combine(web, BrowserViewLink.FileName), FileMode.CreateNew, FileAccess.Write);
-            stream.Write(links);
-        }
-        var files = SunderPrebuiltRoleInputs.Tree(web, source: false, CancellationToken)
-            .ToDictionary(file => file.Path, file => new LeafFile(SunderPrebuiltRoleInputs.Child(web, file.Path), file.Sha256, file.Bytes),
-                StringComparer.Ordinal);
-        if (!files.ContainsKey("index.html") || !files.ContainsKey("presentation.js") || !files.ContainsKey("_framework/dotnet.js")
-            || !files.Keys.Any(file => file.StartsWith("_framework/", StringComparison.Ordinal) && file.EndsWith(".wasm", StringComparison.Ordinal)))
+        var files = SunderArchiveFileSystem.EnumerateFiles(web, SunderPackageFormat.MaxBrowserFiles, CancellationToken)
+            .Where(item => new FileInfo(item.FullPath).Length > 0).Select(item => item.Path.ToString()).ToHashSet(StringComparer.Ordinal);
+        if (bootstrap.Any(path => !files.Contains(path["wwwroot/".Length..])) || !files.Contains("_framework/dotnet.js")
+            || !files.Any(file => file.StartsWith("_framework/", StringComparison.Ordinal) && file.EndsWith(".wasm", StringComparison.Ordinal)))
             throw BrowserError("Incomplete WebAssembly publish output.");
-        RequirePublishedSatellites(satellites, files.Where(pair => pair.Value.Size > 0).Select(pair => pair.Key));
-        foreach (var (name, file) in icons) files.Add(name, file);
-        return new(new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid), manifest, files);
+        RequirePublishedSatellites(satellites, files);
+        return web;
     }
 
     internal static byte[] BrowserLinks(string package, SunderPackageTargetManifest target, string declarations)
@@ -179,7 +219,20 @@ public sealed partial class AggregateSunderPackageTask
             BrowserAccess = BrowserAccess(rpcMethods, settings, stackProviders),
             RequiredHostCapabilities = capabilities.Concat([SunderPackageFormat.BrowserBridgeV1Capability, "core.v1", "views.v1"])
                 .Order(StringComparer.Ordinal).ToArray(),
-            Views = views.Select(view =>
+            Views = WebViews(packageId, views),
+        };
+        var errors = new List<string>();
+        errors.AddRange(SunderPackageManifestValidator.ValidateTargetMetadata(target));
+        PackageWebViewValidator.ValidateDeclarations(new()
+        {
+            Id = packageId, ManifestVersion = SunderPackageFormat.BrowserManifestVersion, Targets = [target],
+        }, errors, "Browser");
+        if (errors.Count != 0) throw BrowserError(string.Join(" | ", errors));
+        return target;
+    }
+
+    private static SunderPackageWebViewManifest[] WebViews(string packageId, IReadOnlyList<SunderPackageRoleView> views)
+        => views.Select(view =>
             {
                 var id = view.IsSettings ? packageId + ".settings" : view.ViewId;
                 var placement = view.IsSettings ? PackageViewPlacement.Middle : (PackageViewPlacement)view.DefaultPlacement;
@@ -191,17 +244,7 @@ public sealed partial class AggregateSunderPackageTask
                     ShowInHotbar = !view.IsSettings,
                     DefaultPlacement = JsonNamingPolicy.CamelCase.ConvertName(placement.ToString()),
                 };
-            }).OrderBy(view => view.ViewId, StringComparer.Ordinal).ToArray(),
-        };
-        var errors = new List<string>();
-        errors.AddRange(SunderPackageManifestValidator.ValidateTargetMetadata(target));
-        PackageWebViewValidator.ValidateDeclarations(new()
-        {
-            Id = packageId, ManifestVersion = SunderPackageFormat.BrowserManifestVersion, Targets = [target],
-        }, errors, "Browser");
-        if (errors.Count != 0) throw BrowserError(string.Join(" | ", errors));
-        return target;
-    }
+            }).OrderBy(view => view.ViewId, StringComparer.Ordinal).ToArray();
 
     private IReadOnlyCollection<string> CopyBrowserAssemblies(string root, TargetLeaf app, JsonElement plan)
     {
@@ -332,7 +375,7 @@ public sealed partial class AggregateSunderPackageTask
         return (assembly.Version, Convert.ToHexStringLower(metadata.GetBlobBytes(assembly.PublicKey)));
     }
 
-    private void PublishWebAssembly(string root, Version avalonia)
+    private void PublishWebAssembly(string root, Version avalonia, string? intermediate)
     {
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
         var start = new ProcessStartInfo(string.IsNullOrEmpty(host) ? "dotnet" : host)
@@ -345,6 +388,7 @@ public sealed partial class AggregateSunderPackageTask
                 "-p:PresentationAvaloniaVersion=" + avalonia, "-warnaserror",
             },
         };
+        if (intermediate is not null) start.ArgumentList.Add("-p:BaseIntermediateOutputPath=" + intermediate + "/");
         Log.LogMessage(MessageImportance.High, "Publishing isolated Browser presentation.");
         CancellationToken.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw BrowserError("Could not start the .NET SDK.");

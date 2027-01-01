@@ -84,9 +84,23 @@
          Rendezvous before taking the external lease. Preserve all other caller
          globals, including genuine source/configuration overrides. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderSelectedRidUnderLease" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid)"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid);_SunderWorkerInputOnly=false"
              RemoveProperties="SunderPackageReferenceRole">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderBuiltRid" />
+    </MSBuild>
+  </Target>
+
+  <!-- Distributed qualification builds the UI on the first selected RID.
+       Other jobs export only their own Worker leaf and evaluated evidence.
+       Never publish that partial input as a runnable development package. -->
+  <Target Name="BuildSunderPackageWorkerInput" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch"
+          Returns="@(_SunderWorkerInput)">
+    <Error Condition="'$(SunderPackagePortable)' != 'true' or '$(SunderPackageUiOnly)' == 'true' or '$(RuntimeIdentifier)' == ''"
+           Text="package-authoring.portable-invalid: Building a Worker input requires a portable Worker and an explicit RuntimeIdentifier." />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderSelectedRidUnderLease" BuildInParallel="false" StopOnFirstFailure="true"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid);_SunderWorkerInputOnly=true"
+             RemoveProperties="SunderPackageReferenceRole">
+      <Output TaskParameter="TargetOutputs" ItemName="_SunderWorkerInput" />
     </MSBuild>
   </Target>
 
@@ -101,7 +115,7 @@
              RemoveProperties="OutDir;SunderPackageCompilationRole;SunderPackageInnerBuild">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderBuiltRid" />
     </MSBuild>
-    <AggregateSunderPackageTask TargetLeaves="@(_SunderBuiltRid)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+    <AggregateSunderPackageTask Condition="'$(_SunderWorkerInputOnly)' != 'true'" TargetLeaves="@(_SunderBuiltRid)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
                                 GeneratePackageRoles="true" AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                 Portable="$(SunderPackagePortable)" UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
@@ -239,6 +253,6 @@
     </ManageSunderPackageOperationLockTask>
   </Target>
   <Target Name="GetSunderPackageRoleReference">
-    <Error Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker or app." />
+    <Error Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker, ui or app." />
   </Target>
 </Project>

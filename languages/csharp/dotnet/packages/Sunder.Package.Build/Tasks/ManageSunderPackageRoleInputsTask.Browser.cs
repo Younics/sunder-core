@@ -1,7 +1,9 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Sunder.Package.Build.Authoring;
+using Sunder.Package.Build.Rpc.Authoring;
 using static Sunder.Package.Build.Authoring.SunderPrebuiltRoleInputs;
 
 namespace Sunder.Package.Build.Tasks;
@@ -40,8 +42,10 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         if (separate != (evidence.BrowserApp is not null) || separate != (input.GetMetadata("BrowserFrame").Length != 0))
             throw Invalid("The Browser App compilation evidence differs from the selected producer.");
         if (evidence.BrowserApp is not { } browser) return null;
-        if (native.Properties.GetValueOrDefault("SunderPackageBrowser") != "true" || !evidence.RolePlan.HasApp || browser.App.Role != "app")
-            throw Invalid("A separate Browser App requires a native App on the Browser producer.");
+        var avalonia = native.Properties.GetValueOrDefault("AvaloniaUi") == "true";
+        if ((native.Properties.GetValueOrDefault("SunderPackageBrowser") == "true") == avalonia
+            || evidence.RolePlan.HasApp == avalonia || browser.App.Role != "app")
+            throw Invalid("The managed presentation compilation does not match the selected producer.");
 
         var capture = new TaskItem(input);
         foreach (var key in BrowserMetadata) capture.SetMetadata(key, input.GetMetadata("Browser" + key));
@@ -51,7 +55,17 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         RequireMatchingBrowserInputs(native, current);
         RequireHash(browser.PlanSha256);
         RequireHash(browser.InputFingerprint);
-        RequireMatchingBrowserReceipt(evidence.RolePlan.Roles[1].Receipt, browser.App.Receipt, browser.InputFingerprint);
+        if (avalonia)
+        {
+            var root = JsonNode.Parse(browser.App.Receipt)!;
+            var projected = SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(Encoding.UTF8.GetBytes(browser.App.Receipt),
+                native.ContractLockSha256, native.PackageId, native.PackageVersion);
+            if (root["role"]?.GetValue<string>() != "app" || root["inputFingerprint"]?.GetValue<string>() != browser.InputFingerprint
+                || projected.Manifest.ContractBundles!.Any(bundle => bundle!.Source != "owned")
+                || projected.Manifest.PackageApiImports is { Count: > 0 })
+                throw Invalid("Avalonia UI requires a matching managed receipt with only owned services.");
+        }
+        else RequireMatchingBrowserReceipt(evidence.RolePlan.Roles[1].Receipt, browser.App.Receipt, browser.InputFingerprint);
         return browser.App;
     }
 
