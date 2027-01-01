@@ -388,7 +388,7 @@ export function changeTheme(surface, light) {
     }
 }
 
-export async function show(surface, viewId, entry, theme, drafts = false) {
+export async function show(surface, viewId, entry, theme, drafts = false, localDesktop = false) {
     if (surface.closed || surface.port) throw new Error();
     surface.theme = theme;
     const {frame, rows} = surface;
@@ -432,7 +432,7 @@ export async function show(surface, viewId, entry, theme, drafts = false) {
                 // layout. Supply the assigned size without forcing a reflow.
                 const {width, height} = surface.bounds ?? {};
                 frame.contentWindow.postMessage({protocol:"sunder.ui.v1", viewId, entry, theme:surface.theme,
-                    width, height, rows, drafts}, "*", [...transfers]);
+                    width, height, rows, drafts, localDesktop}, "*", [...transfers]);
             } catch { fail(); }
             finally { rows.length = 0; }
         };

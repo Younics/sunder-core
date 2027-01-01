@@ -1,6 +1,15 @@
 let port, attempts = 0;
 addEventListener("message", event => {
     [port] = event.ports;
+    if (event.data.localDesktop && event.data.viewId === "example.presentation.settings") {
+        // Install before .NET binds the function reference on its first call.
+        Object.defineProperty(globalThis, "sunderPresentationRequest", {configurable:true, set(request) {
+            Object.defineProperty(globalThis, "sunderPresentationRequest", {value(id, body) {
+                if (!globalThis.sunderPresentationHasServices()) port.postMessage("request during shutdown");
+                return request(id, body);
+            }});
+        }});
+    }
     if (event.data.drafts === true) {
         let value = "";
         Object.defineProperty(globalThis, "sunderPresentationDraft", {set(register) {

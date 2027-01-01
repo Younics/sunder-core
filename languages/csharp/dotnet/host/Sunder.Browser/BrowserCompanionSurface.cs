@@ -82,7 +82,8 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
                 RememberBlob(bytes, name, blob);
             }
         }
-        await Show(_surface, view.ViewId, entry, _light ? "light" : "dark", installedDesktop && view.ShowInHotbar).WaitAsync(token);
+        await Show(_surface, view.ViewId, entry, _light ? "light" : "dark",
+            installedDesktop && view.ShowInHotbar, installedDesktop).WaitAsync(token);
     }
 
     private void Arrange(object? sender, EventArgs args)
@@ -205,7 +206,7 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
     [JSImport("cover", "surface")]
     private static partial void SetCover(JSObject surface, double x, double y, double width, double height, bool dim, bool blocked, bool hidden);
     [JSImport("show", "surface")]
-    private static partial Task Show(JSObject surface, string view, string entry, string theme, bool drafts);
+    private static partial Task Show(JSObject surface, string view, string entry, string theme, bool drafts, bool localDesktop);
     [JSImport("changeTheme", "surface")]
     private static partial void ChangeTheme(JSObject surface, bool light);
     [JSImport("reveal", "surface")]

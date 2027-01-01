@@ -55,6 +55,20 @@ Every view has its own lists:
 - `stackProviders`: local Runtime providers of `sunder.stack.contributor`.
 - `resources`: `rpc.content.read` or `rpc.content.write` for a view with
   selected methods. The Host still checks the caller and each operation.
+- Optional `desktop`: additional `rpcMethods` and `settings` arrays. Include
+  both arrays and at least one entry across them. For example,
+  `"desktop":{"rpcMethods":[],"settings":["connection.endpoint"]}`.
+  The same capability, contract, view and ordering rules apply. Limits
+  count ordinary and Desktop entries together. A Desktop method cannot
+  appear in any paired view's method list in the package. A setting cannot
+  appear in both lists.
+
+The Host adds the `desktop` entries only when the authenticated Supervisor
+opens a service surface for the local Desktop workspace. Connection
+authority stays fixed for the lifetime of the surface. The shared UI
+inventory, a client-supplied flag, and a forwarded management request
+cannot authorize these entries. Secret fields remain unavailable to
+package views through the settings channel.
 
 Each of at most 64 links declares `fromPackage`, `fromView`, `toPackage`,
 `toView` and `parameters`. At least one endpoint belongs to the package.

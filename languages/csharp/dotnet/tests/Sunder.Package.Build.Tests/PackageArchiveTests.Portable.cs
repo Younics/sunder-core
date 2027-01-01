@@ -59,6 +59,40 @@ public sealed partial class PackageArchiveTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PortableBuildBindsDesktopOnlyMethodsAndSettingsToTheRelease(bool worker)
+    {
+        var (build, pack) = PortableTasks(ui: true, worker: worker);
+        const string method = "example.rpc.v1.minimal:example:ping";
+        build.UiViews[0].RemoveMetadata("RpcMethods");
+        var editor = build.UiViews[1];
+        editor.RemoveMetadata("Settings");
+        editor.SetMetadata("DesktopSettings", "endpoint");
+        if (worker) editor.SetMetadata("DesktopRpcMethods", method);
+        Assert.True(build.Execute(), Errors(build));
+        pack.PortableContentIdentity = build.PortableContentIdentity;
+        Assert.True(pack.Execute(), Errors(pack));
+        var release = await SunderPortableArchive.InspectDirectoryAsync(build.OutputPath);
+        var access = release.Ui!.Views[1].Access;
+        Assert.Null(release.Ui.Views[0].Access.Desktop);
+        Assert.Empty(access.ForConnection(desktop: false).Settings);
+        Assert.Empty(access.ForConnection(desktop: false).RpcMethods);
+        Assert.Equal("endpoint", Assert.Single(access.ForConnection(desktop: true).Settings));
+        Assert.Contains("settings.v1", release.Ui.RequiredHostCapabilities);
+        if (worker)
+        {
+            Assert.Contains("rpc.v1", release.Ui.RequiredHostCapabilities);
+            Assert.Equal(method, Assert.Single(access.ForConnection(desktop: true).RpcMethods));
+            Assert.True(Assert.Single(release.Package.UsesContracts!, item => item!.Role == "ui")!.Required);
+        }
+        editor.RemoveMetadata("DesktopSettings");
+        editor.SetMetadata("Settings", "endpoint");
+        Assert.False(pack.Execute());
+        Assert.Contains("differs from the project", Errors(pack), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("*", "access list")]
     [InlineData("example.rpc.v1.minimal:example:missing", "Unknown UI service method")]
     [InlineData("example.rpc.v1.other:example:ping", "owned contract")]

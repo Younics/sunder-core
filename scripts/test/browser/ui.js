@@ -2,11 +2,12 @@ import * as shell from "/surface.js";
 
 // These modules receive only the published mount context. Test observations
 // deliberately use a separate channel that the real shell never listens on.
-async function mount({root, layout, viewId, theme, asset, release, services, navigation, signal, draft}) {
+async function mount({root, layout, viewId, theme, localDesktop, asset, release, services, navigation, signal, draft}) {
     const report = value => parent.postMessage({viewId, value}, "*");
     const require = ok => { if (!ok) throw new Error(); };
     require(origin === "null" && !document.referrer && document.body.inert && Object.isFrozen(layout));
     require(layout.width === 300 && layout.height === 200 && layout.scale > 0 && theme === "dark");
+    require(localDesktop === (viewId === "example.neighbor"));
     require(!("sunderPresentationRequest" in globalThis));
     require(await navigation.open({viewId:"example.other", parameters:{}}) === false);
     let storage = false;
@@ -149,7 +150,7 @@ try {
     check(!a.calls.size && !a.queued && !a.interactive && a.drafts && !a.frame.contentDocument);
     step = "independent surfaces";
     const b = create(310);
-    await shell.show(b, "example.neighbor", entry, "dark");
+    await shell.show(b, "example.neighbor", entry, "dark", false, true);
     step = "independent channels";
     check(!b.drafts && b.last === 0 && !b.frame.contentDocument);
     shell.restoreDraft(a, {value:"draft", deadline:performance.now() + 10000, events:new AbortController()});

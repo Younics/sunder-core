@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-YEcS55WDyIf1zXlxmKXP4OZNbDH1zMMT91S87t4xf88=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-ddiuPvTewQ22Bvm1tGR+wfCH4YwW7Vb38JvC9cgvFvY=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
   <title>Package view</title>
   <style>
     html,body,#out{height:100%;margin:0;overflow:hidden}
@@ -214,7 +214,8 @@
           try {
               const {mount} = await import(url);
               signal.throwIfAborted();
-              view = await mount(Object.freeze({root, viewId, theme, layout:bounds(event.data), asset,
+              view = await mount(Object.freeze({root, viewId, theme, localDesktop:event.data.localDesktop === true,
+                  layout:bounds(event.data), asset,
                   release:name => files.delete(name), services, navigation, draft, signal}));
               if (typeof view?.dispose !== "function") throw new Error();
               if (!signal.aborted) send("ready");

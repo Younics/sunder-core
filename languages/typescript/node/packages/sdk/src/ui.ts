@@ -35,6 +35,8 @@ export interface UiContext {
   readonly root: HTMLElement;
   readonly viewId: string;
   readonly theme: UiTheme;
+  /** Display hint only. The Host checks local Desktop access on its own connection. */
+  readonly localDesktop: boolean;
   readonly layout: UiLayout;
   readonly signal: AbortSignal;
   readonly services: UiServices;

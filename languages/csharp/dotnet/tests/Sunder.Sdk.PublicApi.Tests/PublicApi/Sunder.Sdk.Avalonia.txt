@@ -49,6 +49,9 @@ type public enum Sunder.Sdk.Avalonia.PackageBrowserHistoryAction : System.Int32,
   field public const Sunder.Sdk.Avalonia.PackageBrowserHistoryAction Forward = 1
   field public const Sunder.Sdk.Avalonia.PackageBrowserHistoryAction Reload = 2
   field public System.Int32 value__
+attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("views.v1")
+type public static class Sunder.Sdk.Avalonia.PackagePresentation
+  property System.Boolean IsLocalDesktop { public static get; }
 attribute Sunder.Sdk.Compatibility.SunderSdkCapabilityAttribute("theming.v1")
 type public static class Sunder.Sdk.Avalonia.Theming.SunderThemeKeys
   field public const System.String AccentBrush = "Sunder.Brush.Accent"

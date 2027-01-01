@@ -68,12 +68,12 @@ internal static class PortablePackageWriter
                     .Any(name => item.GetMetadata(name).Length != 0)))
                 throw new InvalidDataException("Avalonia view names, icons and placement come from the C# view declarations. Supply only access on SunderUiView.");
             var extensions = views.SelectMany(item => List(item, "ExtensionMethods")).ToImmutableSortedSet(StringComparer.Ordinal);
-            if (views.Any(item => List(item, "RpcMethods").Any(extensions.Contains)))
+            if (views.Any(item => List(item, "RpcMethods").Concat(List(item, "DesktopRpcMethods")).Any(extensions.Contains)))
                 throw new InvalidDataException("A UI method cannot be both a Worker method and an optional extension.");
             var access = views.ToImmutableSortedDictionary(item => item.ItemSpec, Access, StringComparer.Ordinal);
             var required = new SortedSet<string>(StringComparer.Ordinal) { SunderSdkCapabilities.CoreV1, SunderSdkCapabilities.ViewsV1 };
-            if (access.Values.Any(item => !item.Settings.IsEmpty)) required.Add(SunderSdkCapabilities.SettingsV1);
-            if (access.Values.Any(item => !item.RpcMethods.IsEmpty)) required.Add(SunderSdkCapabilities.RpcV1);
+            if (access.Values.Any(item => item.HasSettings)) required.Add(SunderSdkCapabilities.SettingsV1);
+            if (access.Values.Any(item => item.HasRpc)) required.Add(SunderSdkCapabilities.RpcV1);
             foreach (var item in capabilities)
                 if (!required.Contains(SunderSdkCapabilities.RpcV1)
                     || item.ItemSpec is not (SunderSdkCapabilities.RpcCallOwnershipV1 or SunderSdkCapabilities.RpcExtendedDeadlineV1)
@@ -122,9 +122,14 @@ internal static class PortablePackageWriter
                 throw new InvalidDataException("The portable UI input files or entry changed. Rebuild before packing.");
         }
 
-        private static SunderUiAccess Access(ITaskItem item) => new(
-            [.. List(item, "RpcMethods").Concat(List(item, "ExtensionMethods")).Order(StringComparer.Ordinal)],
-            List(item, "Settings"), List(item, "StackProviders"), List(item, "Resources"));
+        private static SunderUiAccess Access(ITaskItem item)
+        {
+            var methods = List(item, "DesktopRpcMethods");
+            var settings = List(item, "DesktopSettings");
+            return new([.. List(item, "RpcMethods").Concat(List(item, "ExtensionMethods")).Order(StringComparer.Ordinal)],
+                List(item, "Settings"), List(item, "StackProviders"), List(item, "Resources"),
+                methods.IsEmpty && settings.IsEmpty ? null : new(methods, settings));
+        }
 
         private static SunderUiView View(ITaskItem item, SunderUiAccess access)
         {
@@ -268,7 +273,7 @@ internal static class PortablePackageWriter
     private static IEnumerable<SunderPackageContractUseManifest> LocalUses(
         SunderPackageManifest package, string staging, Ui ui)
     {
-        var methods = ui.Views.SelectMany(v => v.Access.RpcMethods).Distinct(StringComparer.Ordinal)
+        var methods = ui.Views.SelectMany(v => v.Access.ForConnection(desktop: true).RpcMethods).Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal).Select(name => name.Split(':'));
         foreach (var group in methods.GroupBy(parts => parts[0], StringComparer.Ordinal))
         {

@@ -91,7 +91,8 @@ grants no operations. For example:
   <SunderUiView Include="example.notes.list"
                 RpcMethods="example.notes.query:notes:list"
                 ExtensionMethods="example.notes.editor:editor:describe" />
-  <SunderUiView Include="example.notes.settings" Settings="theme" />
+  <SunderUiView Include="example.notes.settings" Settings="theme"
+                DesktopSettings="connection.endpoint" />
 </ItemGroup>
 ```
 
@@ -124,10 +125,18 @@ Use semicolon-separated lists for the following metadata:
 | Name | Example | Rule |
 | --- | --- | --- |
 | `RpcMethods` | `example.notes.query:notes:list` | Exact contract, service and method on this package's Worker. |
+| `DesktopRpcMethods` | `example.notes.query:notes:choose-storage` | Additional Worker methods for the local Desktop workspace only. |
 | `ExtensionMethods` | `example.notes.editor:editor:describe` | Optional external providers of a public contract owned by this package. The package must have no local provider for that contract. |
 | `Resources` | `rpc.content.read;rpc.content.write` | Requires an RPC method on this view. |
 | `Settings` | `theme;font` | Only on a hidden `example.notes.settings` view. |
+| `DesktopSettings` | `connection.endpoint` | Additional keys in that Settings view for the local Desktop workspace only. |
 | `StackProviders` | `example.notes.stack` | Must resolve to a local Runtime stack contributor. |
+
+Keep sensitive operations, such as changing the destination of requests
+that carry a stored credential, separate from ordinary methods and settings.
+Use [the local Desktop hint](mount.md) to show their controls. The Host
+checks each service surface using the connection that opened it. A paired
+client on the same computer still receives only the ordinary access lists.
 
 The build derives `core.v1`, `views.v1`, `settings.v1` and `rpc.v1` as
 needed. Declare additional required RPC capabilities with

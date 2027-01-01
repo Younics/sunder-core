@@ -139,6 +139,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("null-grant", "metadata")]
     [InlineData("missing-views", "requiredHostCapabilities")]
     [InlineData("duplicate-grant", "access list")]
+    [InlineData("desktop-missing-list", "metadata")]
+    [InlineData("desktop-empty", "Desktop access list")]
+    [InlineData("desktop-other-view", "paired views")]
+    [InlineData("desktop-settings", "hidden settings view")]
+    [InlineData("desktop-shared-setting", "Desktop access list")]
+    [InlineData("desktop-method", "selected RPC methods")]
     [InlineData("cross-major", "ABI")]
     [InlineData("mixed-workers", "must agree")]
     [InlineData("malformed-selector", "consumer requirements")]
@@ -183,6 +189,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 case "null-grant": access["settings"]!.AsArray().Add((JsonNode?)null); break;
                 case "missing-views": ui["requiredHostCapabilities"]!.AsArray().RemoveAt(3); break;
                 case "duplicate-grant": access["rpcMethods"]!.AsArray().Add("example.contract:service:call"); break;
+                case "desktop-missing-list": access["desktop"] = new JsonObject { ["settings"] = new JsonArray("theme") }; break;
+                case "desktop-empty": access["desktop"] = Desktop(); break;
+                case "desktop-other-view": ui["views"]![1]!["access"]!["desktop"] = Desktop("example.contract:service:call"); break;
+                case "desktop-settings": access["desktop"] = Desktop(setting: "endpoint"); break;
+                case "desktop-shared-setting": ui["views"]![1]!["access"]!["desktop"] = Desktop(setting: "theme"); break;
+                case "desktop-method": access["desktop"] = Desktop("example.contract:service:missing"); break;
                 case "cross-major":
                     foreach (var item in doc["targets"]!.AsArray())
                         item!["executionRuntime"]!["versionRange"] = ">=24.0.0 >=25.0.0 <26.0.0";
@@ -222,6 +234,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
         using var archive = PortableZip(files);
         var failure = await Assert.ThrowsAsync<InvalidDataException>(() => SunderPortableArchive.InspectAsync(archive));
         Assert.Contains(expected, failure.Message, StringComparison.OrdinalIgnoreCase);
+
+        static JsonObject Desktop(string? method = null, string? setting = null) => new()
+        {
+            ["rpcMethods"] = method is null ? new JsonArray() : new JsonArray(method),
+            ["settings"] = setting is null ? new JsonArray() : new JsonArray(setting),
+        };
     }
 
     [Theory]

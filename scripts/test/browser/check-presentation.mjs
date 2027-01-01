@@ -106,6 +106,8 @@ try {
         assert.deepEqual(manifest.usesContracts.map(use => [use.role, use.contractId, use.actions]),
             [["ui", "example.presentation.greeting", ["discover", "invoke"]]]);
         assert.deepEqual(browser.views.map(view => view.access.settings), [[], [], [], ["theme"]]);
+        assert.deepEqual(browser.views.map(view => view.access.desktop), [undefined, undefined, undefined,
+            {rpcMethods:["example.presentation.greeting:greeting:other"], settings:["endpoint"]}]);
         assert.deepEqual(browser.links, [{fromPackage:"example.presentation", fromView:"example.presentation.home",
             toPackage:"example.presentation", toView:"example.presentation.other", parameters:["sessionId"]}]);
     } else assert.equal(browser.kind, "browser");

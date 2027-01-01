@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Platform;
 using Sunder.Sdk.Abstractions;
 using Sunder.Sdk.Packaging;
+using Sunder.Sdk.Rpc;
 using Sunder.Sdk.Services;
 
 [assembly: SunderPackage(Id = "example.presentation", Name = "Presentation")]
@@ -64,9 +65,24 @@ public sealed class Picker : UserControl, IPackageViewNavigationTarget
 }
 
 [SunderPackageSettingsView]
-public sealed class Settings : UserControl
+public sealed class Settings : UserControl, IPackageViewNavigationTarget
 {
-    public Settings() => Content = new TextBlock { Text = "Settings panel" };
+    private readonly ISunderRpcClient _rpc;
+
+    public Settings(ISunderRpcClient rpc)
+    {
+        _rpc = rpc;
+        Content = new TextBlock { Text = "Settings panel" };
+    }
+
+    public async ValueTask OnNavigatedToAsync(PackageViewNavigationContext context, CancellationToken token)
+    {
+        if (_rpc.ResourceProfile is null) return;
+        await using var active = await _rpc.CreateCallScopeAsync(cancellationToken: token);
+        var transient = await _rpc.CreateCallScopeAsync(cancellationToken: token);
+        await transient.DisposeAsync();
+        await Task.Delay(Timeout.Infinite, token);
+    }
 }
 
 [SunderPackageCodeRole(SunderPackageCodeRole.Worker)]

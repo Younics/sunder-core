@@ -1,6 +1,6 @@
 // Package entry for the generated Avalonia application. Only this module
 // knows about the framework files, the .NET loader and managed exports.
-export async function mount({viewId, theme, asset, release, services, navigation, draft, signal}) {
+export async function mount({viewId, theme, localDesktop, asset, release, services, navigation, draft, signal}) {
     const calls = new Map(), links = new Map(), modules = new Map();
     const base = "https://assets.invalid/";
     const storage = "_content/Avalonia.Browser/storage.js";
@@ -61,6 +61,7 @@ export async function mount({viewId, theme, asset, release, services, navigation
         signal.throwIfAborted();
         const loaded = new Set();
         const runtime = await dotnet.withApplicationArguments(viewId, theme)
+            .withEnvironmentVariable("SUNDER_UI_LOCAL_DESKTOP", localDesktop === true ? "1" : "0")
             .withConfig({loadAllSatelliteResources:true})
             .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
                 let key = "_framework/" + name;

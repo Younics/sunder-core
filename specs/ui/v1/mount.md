@@ -50,6 +50,7 @@ thrown exception, rejected mount or missing disposal method fails the opening.
 | `root` | The view's DOM container. Keep rendered content inside it. |
 | `viewId` | Exact declared view ID chosen by the shell. |
 | `theme` | Initial `"dark"` or `"light"` value. |
+| `localDesktop` | Display hint for controls that require the Host's local Desktop workspace. Paired sessions receive `false`. |
 | `layout` | Assigned `width` and `height` in CSS pixels and device `scale`. Use CSS or a resize observer for subsequent size changes. |
 | `signal` | Aborted on retirement. Link asynchronous work and event listeners to it. |
 | `asset(path)` | Blob for an exact, case-sensitive inventory name. Missing or released names throw. |
@@ -57,6 +58,12 @@ thrown exception, rejected mount or missing disposal method fails the opening.
 | `services` | Bounded service calls scoped to this view. The Host enforces permissions. |
 | `navigation` | Request a declared link or package settings after a user action. |
 | `draft` | Optional local editor handoff, described below. |
+
+Avalonia views read `Sunder.Sdk.Avalonia.PackagePresentation.IsLocalDesktop`.
+Desktop and paired views both run in the browser sandbox. Use the hint to
+choose controls and requests; it conveys no permissions or filesystem
+access. The Host checks [local access](portable-package.md) against the
+authenticated Supervisor connection.
 
 The shell can prepare a hidden view. Mount must work while the document is
 inert, without keyboard focus, a user gesture or a visible animation frame.
