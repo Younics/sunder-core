@@ -21,9 +21,9 @@ internal sealed record BrowserViewLink(string FromPackage, string FromView, stri
         return bytes;
     }
 
-    internal static BrowserViewLink[] Read(string package, IEnumerable<string> views, byte[] bytes)
+    internal static BrowserViewLink[] Read(string package, IEnumerable<string> views, byte[] bytes, bool portable = false)
     {
-        if (bytes.Length is 0 or > MaxBytes) throw Invalid();
+        if (bytes.Length == 0 || bytes.Length > (portable ? 144 * 1024 : MaxBytes)) throw Invalid();
         var entries = Utf8.GetString(bytes).Split('\n');
         if (entries.Length > 64) throw Invalid();
         var local = views.ToHashSet(StringComparer.Ordinal);
@@ -38,9 +38,10 @@ internal sealed record BrowserViewLink(string FromPackage, string FromView, stri
                 || from != package && to != package
                 || from == package && !local.Contains(source) || to == package && !local.Contains(target)
                 || !targets.Add((from, source, target))) throw Invalid();
-            var names = keys.Split(',');
+            var names = portable && keys.Length == 0 ? [] : keys.Split(',');
             if (names.Length > 16 || names.Any(k => !Key(k))
-                || names.Distinct(StringComparer.Ordinal).Count() != names.Length) throw Invalid();
+                || names.Distinct(portable ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).Count() != names.Length
+                || portable && !names.SequenceEqual(names.Order(StringComparer.Ordinal))) throw Invalid();
             links.Add(new(from, source, to, target, keys));
             previous = entry;
         }
@@ -49,7 +50,7 @@ internal sealed record BrowserViewLink(string FromPackage, string FromView, stri
 
     internal bool Allows(IEnumerable<string> parameters)
     {
-        var keys = Keys.Split(',');
+        var keys = Keys.Split(',', StringSplitOptions.RemoveEmptyEntries);
         return parameters.All(key => keys.Contains(key, StringComparer.Ordinal));
     }
 

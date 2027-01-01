@@ -24,15 +24,15 @@ class CiMetadataTests(unittest.TestCase):
     def test_browser_checks_keep_shell_outputs_temporary_and_consume_existing_package_tasks(self):
         with patch.dict(os.environ, {"CHROMIUM": "browser path"}), patch.object(core_ci, "run") as run:
             core_ci.browser_checks("app")
-            restore, publish, assets, profiles, scanner = [call.args for call in run.call_args_list]
+            restore, publish, assets, profiles, scanner, ui = [call.args for call in run.call_args_list]
             shell = core_ci.project("Sunder.Browser")
             self.assertEqual(("dotnet", "restore", shell, "--locked-mode"), restore)
             self.assertEqual(("dotnet", "publish", shell, "-c", "Release", "--no-restore"), publish[:6])
             directory = Path(publish[-1])
             self.assertFalse(directory.exists())
             self.assertEqual(directory / "wwwroot", assets[-1])
-            self.assertEqual(["check-shell.mjs", "check-profiles.mjs", "check-scanner.mjs"],
-                             [cmd[1].name for cmd in (assets, profiles, scanner)])
+            self.assertEqual(["check-shell.mjs", "check-profiles.mjs", "check-scanner.mjs", "check-ui.mjs"],
+                             [cmd[1].name for cmd in (assets, profiles, scanner, ui)])
             run.reset_mock()
             core_ci.browser_checks("dotnet")
             run.assert_called_once_with("node", core_ci.ROOT / "scripts/test/browser/check-presentation.mjs", "browser path")

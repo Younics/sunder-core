@@ -17,6 +17,7 @@
     <AvaloniaResource Include="..\..\shared\Companions\Client\*.axaml" Link="Companions\Client\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\Sunder.Browser\wwwroot\surface.js" LogicalName="Companion.surface.js" />
     <EmbeddedResource Include="..\Sunder.Browser\wwwroot\presentation.html" LogicalName="Companion.presentation.html" />
+    <EmbeddedResource Include="..\..\packages\Sunder.Package.Build\Browser\avalonia.mjs.in" LogicalName="Companion.sunder-bridge-v2.mjs" WithCulture="false" />
     <EmbeddedResource Include="Services\Companions\desktop.js" LogicalName="Companion.desktop.js" />
     <Compile Include="..\..\shared\Companions\Native\*.cs" Link="Companions\Native\%(Filename)%(Extension)" />
     <Compile Include="..\..\shared\SystemPermissionChecks.cs" Link="SystemPermissionChecks.cs" />

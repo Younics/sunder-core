@@ -14,7 +14,7 @@ internal interface ICompanionSurface : IAsyncDisposable
 {
     Control Content { get; }
     void SetLightTheme(bool light);
-    Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token);
+    Task ShowAsync(RuntimeBrowserView view, string entry, IReadOnlyDictionary<string, byte[]> files, CancellationToken token);
     Task RevealAsync(CancellationToken token);
     Task<string> NextAsync(CancellationToken token);
     Task ReplyAsync(int call, string kind, string body, CancellationToken token);

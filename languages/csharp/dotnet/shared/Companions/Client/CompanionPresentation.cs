@@ -98,7 +98,10 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
                 page = await ReadAsync(session, request with { BatchFiles = false }, token);
             }
         }
-        if (!files.Any(f => f.Name == "index.html" && f.Size > 0)) throw Invalid();
+        var entry = first.Ui?.Entry ?? "index.html";
+        if (!files.Any(f => f.Name == entry && f.Size > 0)) throw Invalid();
+        if (first.Ui?.Links is { } links && sizes.TryGetValue(links.Sha256, out var size) && size != links.Size)
+            throw Invalid();
         return new(first, views.ToArray(), files.ToArray());
     }
 
@@ -111,8 +114,37 @@ internal sealed class CompanionPresentation(ICompanionAssetStore? store = null)
 
     private static void RequireSamePage(RuntimeBrowserPage expected, RuntimeBrowserPage page)
     {
-        if (page.TotalFiles != expected.TotalFiles || page.TotalViews != expected.TotalViews
+        if (page.TotalFiles != expected.TotalFiles || page.TotalViews != expected.TotalViews || page.Ui != expected.Ui
             || !page.Views.SequenceEqual(expected.Views) || !page.Files.SequenceEqual(expected.Files)) throw Invalid();
+    }
+
+    internal async Task<BrowserViewLink[]> LinksAsync(IRemoteSession session, Inventory inventory,
+        IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
+    {
+        var first = inventory.First;
+        var publicViews = inventory.Views.Where(v => v.ShowInHotbar).Select(v => v.ViewId);
+        if (first.Ui is null)
+            return files.TryGetValue(BrowserViewLink.FileName, out var bytes)
+                ? BrowserViewLink.Read(first.Key.PackageId, publicViews, bytes) : [];
+        if (first.Ui.Links is not { } links) return [];
+        var metadata = await DownloadAsync(session, new(first, inventory.Views, [links]), static _ => { }, token);
+        return BrowserViewLink.Read(first.Key.PackageId, publicViews, metadata[links.Name], portable: true);
+    }
+
+    // V2 releases lack an entry module. Supply the shell's own adapter only
+    // for that format, outside the verified file cache. Remove at V2 cutover.
+    internal static (string Entry, IReadOnlyDictionary<string, byte[]> Files) Module(
+        Inventory inventory, IReadOnlyDictionary<string, byte[]> files)
+    {
+        if (inventory.First.Ui is { } ui) return (ui.Entry, files);
+        const string entry = "sunder-bridge-v2.mjs";
+        using var module = typeof(CompanionPresentation).Assembly.GetManifestResourceStream("Companion." + entry)
+            ?? throw Invalid();
+        var bytes = new byte[checked((int)module.Length)];
+        module.ReadExactly(bytes);
+        var bundle = new Dictionary<string, byte[]>(files, StringComparer.Ordinal);
+        if (!bundle.TryAdd(entry, bytes)) throw Invalid();
+        return (entry, bundle);
     }
 
     private static async Task<RuntimeBrowserPage> ReadAsync(IRemoteSession session, RuntimeBrowserPageRequest request,

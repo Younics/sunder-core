@@ -131,7 +131,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
         }
     }
 
-    public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
+    public async Task ShowAsync(RuntimeBrowserView view, string entry, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
     {
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
         startup.CancelAfter(TimeSpan.FromMinutes(1));
@@ -152,7 +152,7 @@ internal sealed class DesktopCompanionSurface : ICompanionSurface, ICompanionDra
                 throw Unavailable();
         }
         var light = _light;
-        await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},'{(light ? "light" : "dark")}')", token);
+        await RequireAsync($"companion.open({JsonSerializer.Serialize(view.ViewId)},{JsonSerializer.Serialize(entry)},'{(light ? "light" : "dark")}')", token);
         _opened.TrySetResult();
         _sentLight = light;
         if (_light != light) _ = UpdateThemeAsync();

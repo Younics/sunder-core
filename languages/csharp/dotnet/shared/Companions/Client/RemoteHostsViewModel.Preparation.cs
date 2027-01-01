@@ -158,9 +158,8 @@ internal sealed partial class RemoteHostsViewModel
                 ? await pending.Files.WaitAsync(token)
                 : await _downloads.DownloadAsync(session, inventory, percent => Status($"Loading view… {percent}%"), token);
             token.ThrowIfCancellationRequested();
-            if (files.TryGetValue(BrowserViewLink.FileName, out var links))
-                document.Links = BrowserViewLink.Read(document.Key.PackageId,
-                    inventory.Views.Where(v => v.ShowInHotbar).Select(v => v.ViewId), links);
+            document.Links = await _downloads.LinksAsync(session, inventory, files, token);
+            token.ThrowIfCancellationRequested();
             if (document.Owner is null && acceptLink?.Invoke(document.Links) != true) throw new InvalidDataException();
             Status("Opening view…");
             var surface = document.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
@@ -171,7 +170,8 @@ internal sealed partial class RemoteHostsViewModel
             Park(surface);
             _ = ObserveServicesAsync(document, session, surface, inventory.First, token);
             token.ThrowIfCancellationRequested();
-            await surface.ShowAsync(document.View, files, token);
+            var module = CompanionPresentation.Module(inventory, files);
+            await surface.ShowAsync(document.View, module.Entry, module.Files, token);
             await CompanionPresentation.RevalidateAsync(session, inventory, token);
             document.ProjectionIdentity = inventory.First.ProjectionIdentity;
             _ = WatchAccessAsync(document, session, inventory, token);

@@ -60,7 +60,7 @@ public sealed class AppBrowserManagerTests
         var files = new Dictionary<string, byte[]> { ["part.wasm"] = new byte[2 * 192 * 1024 + 1] };
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => surface.ShowAsync(new("transcript", "Transcript"), files, deadline.Token));
+            () => surface.ShowAsync(new("transcript", "Transcript"), "entry.js", files, deadline.Token));
         Assert.False(opened);
         Assert.Equal(2, fragments.Count);
         Assert.All(fragments, script => Assert.Contains($"location.href === \"{address!.AbsoluteUri}\" && companion.append(", script));
@@ -95,7 +95,7 @@ public sealed class AppBrowserManagerTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var token = deadline.Token;
         surface.Cover(null, false, false, hidden: true);
-        await surface.ShowAsync(new("transcript", "Transcript"), new Dictionary<string, byte[]>(), token);
+        await surface.ShowAsync(new("transcript", "Transcript"), "entry.js", new Dictionary<string, byte[]>(), token);
         var reading = surface.NextAsync(token);
         Assert.False(reading.IsCompleted);
         await surface.ViewCommandAsync(1, "prepare", "{}", token);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-YEcS55WDyIf1zXlxmKXP4OZNbDH1zMMT91S87t4xf88=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
   <title>Package view</title>
   <style>
     html,body,#out{height:100%;margin:0;overflow:hidden}
@@ -12,47 +12,42 @@
     html.light{background:#ededec;color-scheme:light}
   </style>
 </head>
-<body>
+<body inert>
   <div id="out"></div>
-  <script>
-  // Only a fresh, opaque, script-only frame can consume this bootstrap.
-  // Never render a package's HTML in a trusted document or serve its scripts
-  // from the shell origin. All resource lookup is local to the transferred map.
-  async function start(event) {
+  <script type="module">
+  // Only the parent can hand a fresh opaque frame its verified module map.
+  // The message port, session and authority are never part of the module API.
+  function start(event) {
       if (self === parent || self.origin !== "null" || event.source !== parent ||
           event.origin === "null" || event.origin !== new URL(location.href).origin ||
-          event.ports.length !== 1 || event.data?.protocol !== "browser-bridge.v1") return;
+          event.ports.length !== 1 || event.data?.protocol !== "sunder.ui.v1") return;
       removeEventListener("message", start);
       const [port] = event.ports;
       const send = port.postMessage.bind(port);
-      const { rows, viewId, theme } = event.data;
-      document.documentElement.classList.toggle("light", theme === "light");
-      let close, changeTheme, present, retired = false;
-      let prepareLink, presentLink, abortLink, requested;
-      let captureDraft, restoreDraft, ready = false, presented = false;
-      // Opt in before ready. Drafts are synchronous, one-shot text transfers;
-      // they have no relationship to service calls or navigation parameters.
-      if (event.data.drafts === true) globalThis.sunderPresentationDraft = (capture, restore) => {
-          if (ready || retired || captureDraft || typeof capture !== "function" || typeof restore !== "function") return;
-          captureDraft = capture;
-          restoreDraft = restore;
-          send("draft:enabled");
-      };
-      // Bind the port and capture real input before importing package code.
-      // The parent independently checks focus, visibility and user activation.
-      const now = performance.now.bind(performance);
-      let until = 0;
+      const {rows, entry, viewId, theme, drafts} = event.data;
+      const lifetime = new AbortController();
+      const {signal} = lifetime;
+      const root = document.getElementById("out");
       const body = document.body;
-      const output = document.getElementById("out");
-      body.inert = true;
-      // Some apps request focus during construction or teardown. Chromium
-      // checks focus permissions even on inert elements. Drop those calls in
-      // this opaque document only; never replay them when placement finishes.
+      const now = performance.now.bind(performance);
+      let view, capture, restore, presented = false;
+      let pendingLink, requested, until = 0;
+      document.documentElement.classList.toggle("light", theme === "light");
+
+      // Some apps request focus during construction. Chromium checks focus
+      // permissions even on inert elements. Drop those calls; never replay.
       const focus = HTMLElement.prototype.focus;
       HTMLElement.prototype.focus = function (...args) {
-          if (!retired && !body.inert) return Reflect.apply(focus, this, args);
+          if (!signal.aborted && !body.inert) return Reflect.apply(focus, this, args);
       };
-      let placement = 0, layout;
+      function unavailable() {
+          if (!signal.aborted) send("unavailable");
+      }
+
+      // A parked or resized document must not accept an earlier placement.
+      // Suspend and resume are ordered even if the user switches back quickly.
+      const bounds = ({width = innerWidth, height = innerHeight}) => Object.freeze({width, height, scale:devicePixelRatio});
+      let placement = 0, layout, active = false, transition = Promise.resolve();
       function input({input, id, width, height}) {
           if (input === "enter") {
               if (!layout || layout.id !== id || placement !== id) return;
@@ -61,9 +56,9 @@
               if (innerWidth !== layout.width || innerHeight !== layout.height) {
                   body.inert = true;
                   send({input:"resize", id});
-              } else if (!output.contains(target)) {
+              } else if (!root.contains(target)) {
                   body.inert = true;
-                  send("unavailable");
+                  unavailable();
               } else send({input, id});
               layout = null;
               return;
@@ -73,242 +68,206 @@
           until = 0;
           layout = null;
           body.inert = true;
-          if (input !== "layout") return;
-          // A previous placement's callback cannot release a parked editor.
+          const visible = input === "layout";
+          if (visible !== active) {
+              active = visible;
+              transition = transition.then(() => {
+                  if (signal.aborted) return;
+                  return visible ? view?.resume?.(bounds({width, height})) : view?.suspend?.();
+              }).catch(unavailable);
+          }
+          if (!visible) return;
           const sized = () => {
-              if (retired || id !== placement) return;
+              if (signal.aborted || id !== placement) return;
               if (Math.abs(innerWidth - width) > 1 || Math.abs(innerHeight - height) > 1 ||
                   !innerWidth || !innerHeight) return requestAnimationFrame(sized);
               layout = {id, width:innerWidth, height:innerHeight};
               send({input, id});
           };
-          requestAnimationFrame(sized);
+          transition.then(() => requestAnimationFrame(sized));
       }
+
+      // The parent also checks focus, visibility, activation, both parties'
+      // link declarations and current Host authority before committing.
       addEventListener("pointerup", e => {
           if (!body.inert && e.isTrusted && e.isPrimary && e.button === 0) until = now() + 1500;
       }, true);
       addEventListener("keydown", e => {
           if (!body.inert && e.isTrusted && !e.repeat && (e.key === "Enter" || e.key === " ")) until = now() + 1500;
       }, true);
-      globalThis.sunderPresentationOpen = (number, body) => new Promise(resolve => {
-          if (retired || requested || !until || now() > until ||
-              typeof body !== "string" || body.length > 8192) return resolve(false);
-          until = 0;
-          requested = {number, resolve};
-          send({view:"open", body});
+      const navigation = Object.freeze({
+          async open(request, stop) {
+              const text = JSON.stringify(request);
+              if (signal.aborted || stop?.aborted || requested || !until || now() > until ||
+                  !text || text.length > 8192) return false;
+              until = 0;
+              const cancel = () => send({view:"cancel"});
+              stop?.addEventListener("abort", cancel, {once:true});
+              try {
+                  requested = Promise.withResolvers();
+                  send({view:"open", body:text});
+                  return await requested.promise && !signal.aborted && !stop?.aborted;
+              } finally {
+                  stop?.removeEventListener("abort", cancel);
+                  requested = null;
+              }
+          }
       });
-      globalThis.sunderPresentationCancelOpen = number => {
-          if (requested && requested.number === number && !retired) send({view:"cancel"});
-      };
+      async function link({view:phase, id, body}) {
+          if (phase === "opened" || phase === "denied") {
+              requested?.resolve(phase === "opened");
+              return;
+          }
+          if (phase === "prepare") {
+              if (pendingLink) return;
+              pendingLink = {id, stop:new AbortController()};
+          }
+          const delivery = pendingLink;
+          if (!delivery || delivery.id !== id) return;
+          if (phase === "abort") {
+              pendingLink = null;
+              delivery.stop.abort();
+              return;
+          }
+          let ok = false;
+          try {
+              if (phase === "prepare") {
+                  delivery.accept = await view.prepareLink?.(JSON.parse(body), delivery.stop.signal);
+                  ok = typeof delivery.accept === "function";
+              } else if (phase === "present") ok = await delivery.accept() === true;
+          } catch { /* Do not expose package errors across a link. */ }
+          if (signal.aborted || pendingLink !== delivery) return;
+          if (!ok || phase === "present") pendingLink = null;
+          send({view:ok ? "yes" : "no", id, phase});
+      }
+
+      // One outstanding reply per call, one credit for each subsequent item.
+      // The parent independently enforces sequence, queue and transfer limits.
       const pending = new Map();
-      const wait = (call, action, body = "") => new Promise(resolve => {
-          if (retired) return resolve("failed:");
-          pending.set(call, resolve);
-          send({ call, action, body });
+      let last = 0;
+      const services = Object.freeze({
+          open(body, stop) {
+              signal.throwIfAborted();
+              stop?.throwIfAborted();
+              if (typeof body !== "string" || !body.length || body.length > 1048576 ||
+                  new TextEncoder().encode(body).length > 1048576 || pending.size >= 32 || last >= 2147483647)
+                  throw new RangeError("Presentation service limit exceeded.");
+              const call = ++last;
+              let waiting;
+              function reply(kind, body) {
+                  const resolve = waiting;
+                  waiting = null;
+                  if (kind !== "item") {
+                      pending.delete(call);
+                      stop?.removeEventListener("abort", cancel);
+                  }
+                  resolve?.({kind, body});
+              }
+              function cancel() {
+                  if (!pending.has(call)) return;
+                  reply("failed", "");
+                  if (!signal.aborted) send({call, action:"cancel", body:""});
+              }
+              function wait(action, body = "") {
+                  if (signal.aborted || waiting || !pending.has(call) ||
+                      action === "supply" && (typeof body !== "string" || body.length > 27308)) throw new Error();
+                  return new Promise(resolve => {
+                      waiting = resolve;
+                      send({call, action, body});
+                  });
+              }
+              pending.set(call, reply);
+              stop?.addEventListener("abort", cancel, {once:true});
+              return Object.freeze({first:wait("submit", body), cancel,
+                  advance:() => wait("advance"), supply:chunk => wait("supply", chunk)});
+          }
       });
-      globalThis.sunderPresentationHasServices = () => !retired;
-      globalThis.sunderPresentationRequest = (call, body) => wait(call, "submit", body);
-      globalThis.sunderPresentationAdvance = call => wait(call, "advance");
-      globalThis.sunderPresentationSupply = (call, body) => wait(call, "supply", body);
-      globalThis.sunderPresentationCancel = call => {
-          if (!pending.has(call)) return;
-          pending.get(call)?.("failed:");
-          pending.delete(call);
-          if (!retired) send({ call, action: "cancel", body: "" });
-      };
-      port.onmessage = async ({ data }) => {
-          if (retired) return;
-          if (data?.input) { input(data); return; }
+
+      // Only a local, public editor may opt into one-shot draft handoff.
+      const draft = drafts === true ? (save, load) => {
+          if (view || signal.aborted || capture || typeof save !== "function" || typeof load !== "function") return;
+          capture = save;
+          restore = load;
+          send("draft:enabled");
+      } : undefined;
+      const files = new Map(rows);
+      rows.length = 0;
+      const types = new Map(Object.entries({
+          js:"text/javascript", mjs:"text/javascript", wasm:"application/wasm", css:"text/css",
+          json:"application/json", png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg",
+          webp:"image/webp", woff:"font/woff", woff2:"font/woff2"
+      }));
+      function asset(name) {
+          signal.throwIfAborted();
+          const bytes = files.get(name);
+          if (!(bytes instanceof Uint8Array || bytes instanceof Blob)) throw new Error("Missing UI asset.");
+          const type = types.get(/\.([a-z0-9]+)$/.exec(name)?.[1]) ?? "application/octet-stream";
+          if (bytes instanceof Blob && bytes.type === type) return bytes;
+          const blob = new Blob([bytes], {type});
+          files.set(name, blob);
+          return blob;
+      }
+      async function launch() {
+          const module = asset(entry);
+          if (!module.size || module.type !== "text/javascript") throw new Error();
+          const url = URL.createObjectURL(module);
+          try {
+              const {mount} = await import(url);
+              signal.throwIfAborted();
+              view = await mount(Object.freeze({root, viewId, theme, layout:bounds(event.data), asset,
+                  release:name => files.delete(name), services, navigation, draft, signal}));
+              if (typeof view?.dispose !== "function") throw new Error();
+              if (!signal.aborted) send("ready");
+          } finally { URL.revokeObjectURL(url); }
+      }
+      const starting = launch().catch(unavailable);
+      port.onmessage = async ({data}) => {
+          if (signal.aborted) return;
+          if (data?.input) return input(data);
           if (typeof data?.draft === "string") {
-              if (!ready || presented || !restoreDraft || !data.draft.length || data.draft.length > 16384) return;
-              const restore = restoreDraft;
-              restoreDraft = null;
-              try { restore(data.draft); }
-              catch { /* An optional handoff must not prevent ordinary startup. */ }
+              if (!view || presented || !restore || !data.draft.length || data.draft.length > 16384) return;
+              const load = restore;
+              restore = null;
+              try { load(data.draft); } catch { /* Draft recovery is optional. */ }
               return;
           }
           if (data === "present") {
+              if (presented || !view) return;
               presented = true;
-              try { await present?.(); }
-              catch { if (!retired) send("unavailable"); }
+              transition = transition.then(() => {
+                  if (!signal.aborted) return view.present?.();
+              }).catch(unavailable);
               return;
           }
-          if (data?.view) {
-              const {view, id, body} = data;
-              if (view === "opened" || view === "denied") {
-                  const resolve = requested?.resolve;
-                  requested = null;
-                  resolve?.(view === "opened");
-                  return;
-              }
-              if (view === "abort") { abortLink?.(id); return; }
-              let ok = false;
-              try {
-                  if (view === "prepare") ok = await prepareLink?.(id, body);
-                  else if (view === "present") ok = await presentLink?.(id);
-              } catch { /* Send no package error details across the link. */ }
-              if (!retired) send({view:ok === true ? "yes" : "no", id, phase:view});
-              return;
-          }
+          if (data?.view) return link(data);
           if (data === "theme:light" || data === "theme:dark") {
-              // Earlier generated views only accept the startup argument.
-              if (changeTheme) {
-                  const light = data === "theme:light";
-                  try {
-                      changeTheme(light);
-                      document.documentElement.classList.toggle("light", light);
-                  } catch { /* A theme change must not close a running view. */ }
-              }
+              document.documentElement.classList.toggle("light", data === "theme:light");
+              try { view?.theme?.(data.slice(6)); } catch { /* Keep the live editor. */ }
               return;
           }
           if (data !== "close" && data !== "close:draft") {
-              const { call, kind, body } = data;
-              const resolve = pending.get(call);
-              if (resolve) {
-                  if (kind === "item") pending.set(call, null);
-                  else pending.delete(call);
-                  resolve(kind + ":" + body);
-              }
+              pending.get(data.call)?.(data.kind, data.body);
               return;
           }
-          retired = true;
           body.inert = true;
-          if (data === "close:draft" && presented && captureDraft) {
+          if (data === "close:draft" && presented && capture) {
               try {
-                  const value = captureDraft();
+                  const value = capture();
                   if (typeof value === "string" && value.length && value.length <= 16384) send({draft:value});
               } catch { /* Retirement always continues. */ }
           }
-          captureDraft = restoreDraft = null;
+          capture = restore = null;
+          lifetime.abort();
+          pendingLink?.stop.abort();
           requested?.resolve(false);
-          requested = null;
-          for (const resolve of pending.values()) resolve?.("failed:");
-          pending.clear();
-          try { await close?.(); }
-          catch { /* Never export package diagnostics. */ }
+          for (const reply of pending.values()) reply("failed", "");
+          files.clear();
+          try {
+              await starting;
+              await view?.dispose();
+          } catch { /* Never export package diagnostics. */ }
           finally { send("closed"); port.close(); }
       };
-      const status = value => {
-          if (value === "ready") ready = true;
-          if (!retired && (value === "ready" || value === "unavailable")) send(value);
-      };
-      try {
-          const files = new Map(rows);
-          rows.length = 0;
-          function resource(name) {
-              const bytes = files.get(name);
-              if (!(bytes instanceof Uint8Array || bytes instanceof Blob)) throw new Error();
-              return bytes;
-          }
-          const modules = new Map();
-          const assetBase = "https://assets.invalid/";
-          function moduleUrl(name) {
-              if (modules.has(name)) return modules.get(name);
-              let source = resource(name);
-              // The generated loaders resolve relative names against import.meta
-              // before the resource hook runs. A blob URL has no directory.
-              // Give those operations an inert base inside this sandbox only.
-              if (name === "_framework/dotnet.js" || name === "_content/Avalonia.Browser/avalonia.js") {
-                  const base = JSON.stringify(assetBase + name);
-                  source = new TextDecoder("utf-8", {fatal:true}).decode(source)
-                      .replaceAll("import.meta.url", base)
-                      .replaceAll(/=\s*import\.meta;/g, `={url:${base}};`);
-              }
-              const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
-              modules.set(name, url);
-              files.delete(name);
-              return url;
-          }
-          // Avalonia imports its picker on first use, outside the .NET resource
-          // loader. Resolve only that exact module from this view's inventory.
-          const storage = "_content/Avalonia.Browser/storage.js";
-          const storageModule = files.has(storage) ? moduleUrl(storage) : null;
-          const map = document.createElement("script");
-          map.type = "importmap";
-          map.textContent = JSON.stringify({ imports: {
-              [assetBase + storage]: storageModule
-          } });
-          document.head.appendChild(map);
-          if (storageModule) {
-              // The file dialog adapter appends a single-use input to body
-              // and awaits change. A dismissed picker emits only cancel.
-              function finishPicker({ target, type }) {
-                  if (!(target instanceof HTMLInputElement) || target.type !== "file" ||
-                      target.parentNode !== document.body || target.webkitdirectory) return;
-                  target.remove();
-                  if (type === "cancel" && !target.files.length) target.dispatchEvent(new Event("change"));
-              }
-              document.addEventListener("change", finishPicker, true);
-              document.addEventListener("cancel", finishPicker, true);
-          }
-          globalThis.sunderPresentationAvalonia = () => moduleUrl("_content/Avalonia.Browser/avalonia.js");
-          const { dotnet } = await import(moduleUrl("_framework/dotnet.js"));
-          if (retired) return;
-          globalThis.sunderPresentationStatus = status;
-          const loaded = new Set();
-          const runtime = await dotnet.withApplicationArguments(viewId, theme)
-              .withConfig({ loadAllSatelliteResources: true })
-              .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
-                  let key = "_framework/" + name;
-                  // Satellite filenames can repeat across cultures. Read only
-                  // the exact culture path from this frame's verified files.
-                  if (behavior === "resource") {
-                      const url = new URL(defaultUri);
-                      const [, root, culture, file, ...extra] = url.pathname.split("/");
-                      if (url.origin !== "https://assets.invalid" || root !== "_framework" ||
-                          !culture || !/^[A-Za-z0-9-]+$/.test(culture) || file !== name ||
-                          extra.length || url.search || url.hash) throw new Error();
-                      key = "_framework/" + culture + "/" + file;
-                  }
-                  if (name.endsWith(".js")) return moduleUrl(key);
-                  // Response streams a Blob directly but copies a typed array.
-                  // Wrap the latter in a single-chunk stream. Keep both forms
-                  // available for repeat requests until create() returns.
-                  const bytes = resource(key);
-                  const body = bytes instanceof Blob ? bytes : new ReadableStream({
-                      start(controller) {
-                          controller.enqueue(bytes);
-                          controller.close();
-                      }
-                  });
-                  loaded.add(key);
-                  return Promise.resolve(new Response(body, {headers:{
-                      "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"
-                  }}));
-              }).create();
-          if (retired) return;
-          // The runtime has consumed these assemblies. Keep lazy resources
-          // available without retaining a second full payload per live view.
-          for (const key of loaded) files.delete(key);
-          loaded.clear();
-          // .NET selects its ICU data at startup. The other language shards
-          // were never requested, so they aren't in loaded. Release just this
-          // frame's copies; another view can start with a different locale.
-          const config = runtime.getConfig();
-          if (Array.isArray(config.resources?.icu)) {
-              for (const asset of config.resources.icu) files.delete("_framework/" + asset.name);
-          }
-          const exports = await runtime.getAssemblyExports(config.mainAssemblyName);
-          close = exports.Sunder.Presentation.PresentationApp.Close;
-          changeTheme = exports.Sunder.Presentation.PresentationApp.SetLightTheme;
-          present = exports.Sunder.Presentation.PresentationApp.Present;
-          prepareLink = exports.Sunder.Presentation.PresentationApp.PrepareLink;
-          presentLink = exports.Sunder.Presentation.PresentationApp.PresentLink;
-          abortLink = exports.Sunder.Presentation.PresentationApp.AbortLink;
-          const defer = exports.Sunder.Presentation.PresentationApp.DeferPresentation;
-          if (defer) defer();
-          else {
-              // Older generated Avalonia applications request WebGL first.
-              // Use their own software target inside this frame so starting a
-              // later view cannot evict a live workspace's graphics context.
-              const { WebRenderTargetRegistry, SoftwareRenderTarget } =
-                  await import(globalThis.sunderPresentationAvalonia());
-              if (typeof WebRenderTargetRegistry?.createRenderTarget === "function" &&
-                  typeof SoftwareRenderTarget === "function")
-                  WebRenderTargetRegistry.createRenderTarget = canvas => new SoftwareRenderTarget(canvas);
-          }
-          if (!retired) await runtime.runMain();
-      } catch { status("unavailable"); }
   }
   addEventListener("message", start);
   </script>

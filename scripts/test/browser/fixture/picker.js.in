@@ -3,13 +3,15 @@ addEventListener("message", event => {
     [port] = event.ports;
     if (event.data.drafts === true) {
         let value = "";
-        globalThis.sunderPresentationDraft(() => value + " edited", text => {
-            value += document.body.inert ? text : "late";
-        });
-        globalThis.sunderPresentationDraft(() => "duplicate", () => {});
-    } else if (globalThis.sunderPresentationDraft) {
-        port.postMessage("unexpected draft capability");
-    }
+        Object.defineProperty(globalThis, "sunderPresentationDraft", {set(register) {
+            register(() => value + " edited", text => {
+                value += document.body.inert ? text : "late";
+            });
+            register(() => "duplicate", () => {});
+        }});
+    } else Object.defineProperty(globalThis, "sunderPresentationDraft", {
+        set() { port.postMessage("unexpected draft capability"); }
+    });
 }, { once: true });
 document.addEventListener("click", event => {
     const input = event.target;

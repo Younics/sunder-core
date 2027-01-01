@@ -56,7 +56,7 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
                 || bytes.Length != file.Size) return null;
             // The immutable Blob is the source of this exact byte array.
             // CompanionPresentation still verifies it before any handoff.
-            if (file.Size >= 64 * 1024 && file.Name.StartsWith("_framework/", StringComparison.Ordinal)
+            if (file.Size >= 64 * 1024
                 && (file.Name.EndsWith(".wasm", StringComparison.Ordinal) || file.Name.EndsWith(".dat", StringComparison.Ordinal))
                 && result.GetPropertyAsJSObject("blob:" + file.Sha256) is { } blob)
                 BrowserCompanionSurface.RememberBlob(bytes, file.Name, blob);

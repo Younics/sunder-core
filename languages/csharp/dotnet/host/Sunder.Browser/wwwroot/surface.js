@@ -32,13 +32,15 @@ function enqueue(surface, message) {
         if (!surface.calls.has(call)) return true;
         surface.calls.delete(call);
     } else return false;
-    return push(surface, `${call}:${action}:${body}`);
+    return push(surface, `${call}:${action}:${body}`, body.length);
 }
 
-function push(surface, entry) {
-    if (surface.queue.length >= 64 || surface.queued + entry.length > 1048576) return false;
-    surface.queue.push(entry);
-    surface.queued += entry.length;
+function push(surface, entry, size = entry.length) {
+    // The limit counts message bodies. The independently bounded queue holds
+    // at most 64 short internal prefixes in addition to those bodies.
+    if (surface.queue.length >= 64 || surface.queued + size > 1048576) return false;
+    surface.queue.push({entry, size});
+    surface.queued += size;
     surface.signal?.();
     return true;
 }
@@ -92,9 +94,9 @@ export function viewCommand(surface, id, action, body) {
 
 export function next(surface) {
     if (surface.closed) return "";
-    const entry = surface.queue.shift();
-    if (entry) surface.queued -= entry.length;
-    return entry ?? null;
+    const item = surface.queue.shift();
+    if (item) surface.queued -= item.size;
+    return item?.entry ?? null;
 }
 
 export async function wait(surface) {
@@ -118,7 +120,7 @@ export function add(surface, name, bytes) {
     // A cross-process frame can read large immutable assets from a Blob
     // without serializing every buffer into its startup message. Keep small
     // files and module source as bytes for direct transfer and decoding.
-    const binary = bytes instanceof Uint8Array && bytes.byteLength >= 64 * 1024 && name.startsWith("_framework/") &&
+    const binary = bytes instanceof Uint8Array && bytes.byteLength >= 64 * 1024 &&
         (name.endsWith(".wasm") || name.endsWith(".dat"));
     const file = binary ? new Blob([bytes]) : bytes;
     surface.rows.push([name, file]);
@@ -386,10 +388,12 @@ export function changeTheme(surface, light) {
     }
 }
 
-export async function show(surface, viewId, theme, drafts = false) {
+export async function show(surface, viewId, entry, theme, drafts = false) {
     if (surface.closed || surface.port) throw new Error();
     surface.theme = theme;
     const {frame, rows} = surface;
+    if (typeof entry !== "string" || !/\.m?js$/.test(entry) || !rows.some(([name]) => name === entry)
+        || new Set(rows.map(([name]) => name)).size !== rows.length) throw new Error("Invalid presentation entry.");
     const {port1, port2} = new MessageChannel();
     surface.port = port1;
     await new Promise((resolve, reject) => {
@@ -420,11 +424,15 @@ export async function show(surface, viewId, theme, drafts = false) {
             try {
                 // A sandboxed, opaque origin has no targetOrigin string.
                 surface.sentTheme = surface.theme;
-                const transfers = [port2];
+                const transfers = new Set([port2]);
                 for (const [, file] of rows) {
-                    if (file instanceof Uint8Array) transfers.push(file.buffer);
+                    if (file instanceof Uint8Array) transfers.add(file.buffer);
                 }
-                frame.contentWindow.postMessage({protocol:"browser-bridge.v1", viewId, theme:surface.theme, rows, drafts}, "*", transfers);
+                // A new child viewport can still report zero before its first
+                // layout. Supply the assigned size without forcing a reflow.
+                const {width, height} = surface.bounds ?? {};
+                frame.contentWindow.postMessage({protocol:"sunder.ui.v1", viewId, entry, theme:surface.theme,
+                    width, height, rows, drafts}, "*", [...transfers]);
             } catch { fail(); }
             finally { rows.length = 0; }
         };
@@ -540,6 +548,7 @@ export async function close(surface) {
     surface.cancel?.();
     surface.rows.length = 0;
     surface.queue.length = 0;
+    surface.queued = 0;
     surface.calls.clear();
     surface.signal?.();
     const {port, frame} = surface;

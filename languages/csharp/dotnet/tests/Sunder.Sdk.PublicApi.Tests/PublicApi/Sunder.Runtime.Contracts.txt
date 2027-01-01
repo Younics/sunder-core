@@ -1457,6 +1457,7 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserPage : System.IE
   property System.Int32 TotalFiles { public get; public init; }
   property System.Int32 TotalViews { public get; public init; }
   property Sunder.Runtime.Contracts.RuntimeBrowserPresentationKey Key { public get; public init; }
+  property Sunder.Runtime.Contracts.RuntimeBrowserUi? Ui { public get; public init; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeBrowserFile> Files { public get; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Runtime.Contracts.RuntimeBrowserView> Views { public get; }
   property System.String ProjectionIdentity { public get; public init; }
@@ -1527,6 +1528,22 @@ type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserServiceRequest :
   method public override System.String ToString()
   method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeBrowserServiceRequest? left, Sunder.Runtime.Contracts.RuntimeBrowserServiceRequest? right)
   method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserServiceRequest? left, Sunder.Runtime.Contracts.RuntimeBrowserServiceRequest? right)
+type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserUi : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserUi>
+  method public .ctor(System.String Protocol, System.String Entry, Sunder.Runtime.Contracts.RuntimeBrowserFile? Links = null)
+  field public const System.String LinksName = "sunder-view-links.v1.txt"
+  field public const System.Int32 MaxLinksBytes = 147456
+  field public const System.String ProtocolV1 = "sunder.ui.v1"
+  property Sunder.Runtime.Contracts.RuntimeBrowserFile? Links { public get; public init; }
+  property System.String Entry { public get; public init; }
+  property System.String Protocol { public get; public init; }
+  method public Sunder.Runtime.Contracts.RuntimeBrowserUi <Clone>$()
+  method public System.Void Deconstruct(out System.String Protocol, out System.String Entry, out Sunder.Runtime.Contracts.RuntimeBrowserFile? Links)
+  method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.RuntimeBrowserUi? other)
+  method public override System.Boolean Equals(System.Object? obj)
+  method public override System.Int32 GetHashCode()
+  method public override System.String ToString()
+  method public static System.Boolean op_Equality(Sunder.Runtime.Contracts.RuntimeBrowserUi? left, Sunder.Runtime.Contracts.RuntimeBrowserUi? right)
+  method public static System.Boolean op_Inequality(Sunder.Runtime.Contracts.RuntimeBrowserUi? left, Sunder.Runtime.Contracts.RuntimeBrowserUi? right)
 type public sealed class Sunder.Runtime.Contracts.RuntimeBrowserView : System.IEquatable<Sunder.Runtime.Contracts.RuntimeBrowserView>
   method public .ctor(System.String ViewId, System.String DisplayName, System.String Placement = "middle", System.Boolean ShowInHotbar = true)
   property System.Boolean ShowInHotbar { public get; public init; }

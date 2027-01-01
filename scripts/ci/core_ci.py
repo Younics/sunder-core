@@ -366,6 +366,7 @@ def browser_checks(scope):
         run("node", checks / "check-shell.mjs", Path(temporary) / "wwwroot")
     run("node", checks / "check-profiles.mjs", chrome)
     run("node", checks / "check-scanner.mjs", chrome)
+    run("node", checks / "check-ui.mjs", chrome)
 
 
 def component_stage(action, scope, *, scenario=None, rid=None):
