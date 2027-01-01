@@ -76,6 +76,13 @@ try {
     const selection = join(targets, "selection.json");
     const repacked = join(output, "repacked.sunderpkg");
     if (portable) {
+        // A no-build test reference must resolve the actual managed assembly
+        // used for Wasm, even when the native App role does not exist.
+        build("GetTargetPath", "-p:SunderPackageReferenceRole=ui", "-p:RuntimeIdentifier=osx-arm64",
+            "-getTargetResult:GetTargetPath", `-getResultOutputFile:${join(output, "ui-reference.json")}`);
+        const refs = JSON.parse(readFileSync(join(output, "ui-reference.json"), "utf8")).TargetResults.GetTargetPath.Items;
+        assert.deepEqual(refs.map(item => realpathSync(item.Identity)),
+            [realpathSync(join(output, "sunder-roles/browser/osx-arm64/Example.App.dll"))]);
         // Select an independently produced Worker in the real prebuilt Pack.
         rmSync(join(targets, inputs[1].runtimeIdentifier), { recursive: true });
         renameSync(join(output, "qualified-worker"), join(targets, inputs[1].runtimeIdentifier));

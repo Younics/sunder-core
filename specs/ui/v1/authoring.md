@@ -107,6 +107,12 @@ access list includes RPC methods. The intermediate managed assembly is a
 compiler input. The archive contains the UI inventory and objects plus
 the selected Workers, with no native App target.
 
+For managed unit tests, use `<SunderPackageReference Include="…"
+Role="ui" />` with the [test reference targets](../../../docs/package-development/MSBUILD-REFERENCE.md).
+This selects the managed assembly used for Wasm on the producer RID.
+`Role="worker"` selects the Worker. A supplied JS or Wasm bundle has
+no managed UI test assembly. Exercise browser interop in a browser.
+
 ## Access and navigation
 
 For a supplied bundle, specify `DisplayName`, `Route`, `DefaultPlacement`

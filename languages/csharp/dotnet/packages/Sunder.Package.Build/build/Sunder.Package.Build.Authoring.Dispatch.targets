@@ -253,6 +253,6 @@
     </ManageSunderPackageOperationLockTask>
   </Target>
   <Target Name="GetSunderPackageRoleReference">
-    <Error Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker or app." />
+    <Error Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker, ui or app." />
   </Target>
 </Project>

@@ -2,16 +2,22 @@
   <!-- An explicit role reference is for implementation tests/tools. Package API
        consumers select contracts instead of referencing implementation assemblies. -->
   <Target Name="_ValidateSunderPackageReferenceRole">
-    <Error Condition="'$(SunderPackageReferenceRole)' != 'worker' and '$(SunderPackageReferenceRole)' != 'app'"
-            Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker or app." />
+    <Error Condition="'$(SunderPackageReferenceRole)' != 'worker' and '$(SunderPackageReferenceRole)' != 'app' and '$(SunderPackageReferenceRole)' != 'ui'"
+           Text="package-authoring.reference-role-invalid: Select SunderPackageReferenceRole=worker, ui or app." />
+    <!-- A previous build in the same directory may have left another role's DLL. -->
+    <Error Condition="('$(SunderPackageReferenceRole)' == 'ui' and ('$(SunderPackagePortable)' != 'true' or '$(SunderUiRoot)' != '' or '$(SunderUiEntry)' != '' or '@(SunderUiView)' == ''))
+                   or ('$(SunderPackagePortable)' == 'true' and ('$(SunderPackageReferenceRole)' == 'app' or '$(SunderPackageUiOnly)' == 'true'))"
+           Text="package-authoring.reference-role-unavailable: This package does not compile a managed $(SunderPackageReferenceRole) role." />
   </Target>
   <Target Name="_GetSunderPackageRoleReferencePath" DependsOnTargets="_ValidateSunderPackageReferenceRole" Returns="@(_SunderPackageRoleReference)">
     <PropertyGroup>
       <_SunderReferenceRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SunderReferenceRid>
       <_SunderReferenceRid Condition="'$(_SunderReferenceRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SunderReferenceRid>
+      <_SunderReferenceFolder>$(SunderPackageReferenceRole)</_SunderReferenceFolder>
+      <_SunderReferenceFolder Condition="'$(SunderPackageReferenceRole)' == 'ui'">browser</_SunderReferenceFolder>
       <_SunderReferenceAssemblyName>$(AssemblyName)</_SunderReferenceAssemblyName>
-      <_SunderReferenceAssemblyName Condition="'$(SunderPackageReferenceRole)' == 'app'">$(AssemblyName).App</_SunderReferenceAssemblyName>
-      <_SunderReferencePath>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(SunderPackageComposedOutputRoot)', 'sunder-roles', '$(SunderPackageReferenceRole)', '$(_SunderReferenceRid)', '$(_SunderReferenceAssemblyName).dll')), '$(MSBuildProjectDirectory)'))</_SunderReferencePath>
+      <_SunderReferenceAssemblyName Condition="'$(SunderPackageReferenceRole)' != 'worker'">$(AssemblyName).App</_SunderReferenceAssemblyName>
+      <_SunderReferencePath>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(SunderPackageComposedOutputRoot)', 'sunder-roles', '$(_SunderReferenceFolder)', '$(_SunderReferenceRid)', '$(_SunderReferenceAssemblyName).dll')), '$(MSBuildProjectDirectory)'))</_SunderReferencePath>
     </PropertyGroup>
     <ItemGroup>
       <_SunderPackageRoleReference Remove="@(_SunderPackageRoleReference)" />
