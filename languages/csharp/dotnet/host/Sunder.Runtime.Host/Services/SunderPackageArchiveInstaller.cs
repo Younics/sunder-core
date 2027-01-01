@@ -15,7 +15,8 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
         InstalledPackageProvenanceRecord? provenance = null,
         string? consentManifestSha256 = null,
         IReadOnlyList<SunderPackageTargetKey>? registryProjectionTargets = null,
-        bool stageBrowserProjection = true)
+        bool stageBrowserProjection = true,
+        RegistryBrowserInput? registryBrowser = null)
     {
         if (string.IsNullOrWhiteSpace(packagePath))
         {
@@ -86,6 +87,25 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                 cancellationToken,
                 registryProjectionTargets);
             string? browserArchiveSha256 = null;
+            var sourceManifestSha256 = PackageSensitiveCapabilityPolicy.GetManifestSha256(sourceValidation.ContentIndex);
+            var needsRegistryBrowser = stageBrowserProjection && provenance.SourceKind == InstalledPackageSourceKind.Registry
+                && sourceValidation.Manifest.ManifestVersion == SunderPackageFormat.BrowserManifestVersion
+                && registryProjectionTargets?.Any(target => target.Role == SunderPackageFormat.AppHostRole) == true;
+            if (needsRegistryBrowser != (registryBrowser is not null))
+                throw new InvalidDataException("The selected Registry installation and Browser projection disagree.");
+            if (registryBrowser is not null)
+            {
+                if (registryBrowser.RegistryOrigin != provenance.RegistryOrigin
+                    || registryBrowser.SourceIdentity != provenance.SourceIdentity
+                    || registryBrowser.NativeFingerprint != provenance.ProjectionFingerprint
+                    || registryBrowser.Artifact.ManifestSha256 != sourceManifestSha256
+                    || registryBrowser.Artifact.Sha256 != registryBrowser.Upload.ContentHash
+                    || registryBrowser.Artifact.Size != registryBrowser.Upload.Length)
+                    throw new InvalidDataException("The Browser projection belongs to a different Registry acquisition.");
+                browserStagingDirectory = paths.CreateStagingPath();
+                browserArchiveSha256 = await LocalBrowserProjectionStore.StageRegistryAsync(
+                    paths, browserStagingDirectory, registryBrowser, cancellationToken);
+            }
             if (stageBrowserProjection && provenance.SourceKind == InstalledPackageSourceKind.LocalArchive
                 && sourceValidation.Manifest.ManifestVersion == SunderPackageFormat.BrowserManifestVersion)
             {
@@ -98,8 +118,6 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
             }
             TryDeleteDirectory(sourceStagingPath);
             var manifest = validation.Manifest!;
-            var sourceManifestSha256 = PackageSensitiveCapabilityPolicy.GetManifestSha256(
-                sourceValidation.ContentIndex);
             consentManifestSha256 ??= sourceManifestSha256;
             if (!PackageSensitiveCapabilityPolicy.IsSha256(consentManifestSha256))
             {
@@ -119,6 +137,7 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                 SourcePackageContentIdentity = provenance.SourceKind == InstalledPackageSourceKind.Registry
                     ? provenance.SourceIdentity : sourceContentIdentity,
                 LocalBrowserArchiveSha256 = browserArchiveSha256,
+                RegistryBrowserSourceArchiveSha256 = registryBrowser?.Artifact.SourceArchiveSha256,
                 AcquiredTargets = (registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(manifest)
                     .Where(key => key.Rid == currentRid).ToArray())
                     .OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal)

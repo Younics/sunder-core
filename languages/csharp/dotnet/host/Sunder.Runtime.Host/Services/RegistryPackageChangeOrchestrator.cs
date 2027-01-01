@@ -622,7 +622,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         // Keep acquisition, staging, commit and cleanup in one observed
         // operation without holding the mutation gate over network I/O.
         using var activity = events?.BeginPackageOperation();
-        ContentUploadDescriptor[] uploads = [];
+        RegistryPackageDownload[] uploads = [];
         var uploadMetadataById = new Dictionary<string, RegistryPackageUploadMetadata>(StringComparer.Ordinal);
         string? stageId = null;
         var artifactsPrepared = false;
@@ -708,6 +708,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
                             exactBindingsByPackageId[item.PackageId])
                         {
                             ResolutionPolicy = resolution.Plan.ResolutionPolicy,
+                            Browser = upload.Browser,
                             AcquiredTargets = item.Artifacts.Where(artifact => artifact.Rid is not null)
                                 .Select(artifact => new Sunder.Package.Format.SunderPackageTargetKey(artifact.Kind, artifact.Rid!)).ToArray(),
                         });
@@ -866,7 +867,7 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
         {
             foreach (var upload in uploads)
             {
-                transferStore.DiscardUpload(upload.UploadId);
+                upload.Discard(transferStore);
             }
         }
     }
@@ -1094,12 +1095,14 @@ internal sealed partial class RegistryPackageChangeOrchestrator(
     }
 
     private static RuntimeRegistryErrorCode RegistryRequestErrorCode(Exception error)
-        => (error as HttpRequestException)?.StatusCode switch
+        => error switch
         {
-            HttpStatusCode.BadRequest => RuntimeRegistryErrorCode.InvalidRequest,
-            HttpStatusCode.Unauthorized => RuntimeRegistryErrorCode.AuthenticationRequired,
-            HttpStatusCode.Forbidden => RuntimeRegistryErrorCode.Forbidden,
-            HttpStatusCode.NotFound => RuntimeRegistryErrorCode.NotFound,
+            RuntimeStaleGenerationException => RuntimeRegistryErrorCode.StalePlan,
+            RuntimeUploadLimitException => RuntimeRegistryErrorCode.DownloadTooLarge,
+            HttpRequestException { StatusCode: HttpStatusCode.BadRequest } => RuntimeRegistryErrorCode.InvalidRequest,
+            HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } => RuntimeRegistryErrorCode.AuthenticationRequired,
+            HttpRequestException { StatusCode: HttpStatusCode.Forbidden } => RuntimeRegistryErrorCode.Forbidden,
+            HttpRequestException { StatusCode: HttpStatusCode.NotFound } => RuntimeRegistryErrorCode.NotFound,
             _ => RuntimeRegistryErrorCode.RegistryUnavailable,
         };
 

@@ -1,79 +1,77 @@
+using System.Text.Json;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
-using Sunder.Runtime.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
 
 internal sealed partial class RegistryPackageArtifactDownloader
 {
-    // Do not resolve a tag, negotiate another native install or accept an origin
-    // from the requesting device. Reconcile the exact release with the artifacts
-    // verified at native installation before requesting any presentation bytes.
-    internal async Task<SunderBrowserProjection> ReadBrowserAsync(
-        InstalledPackageRecord package, SunderPackageManifest manifest, string copy, CancellationToken token)
+    // The version endpoint supplies the independently compressed UI. It cannot
+    // change the reviewed release, native selection or allowed download origins.
+    private async Task<RegistryPackageProjectionArtifact> ResolveBrowserAsync(
+        RegistryArtifactAcquisition acquisition, CancellationToken token)
     {
-        var provenance = package.Provenance;
-        if (provenance.SourceKind != InstalledPackageSourceKind.Registry || provenance.RegistryOrigin is null
-            || provenance.SourcePackageId != package.PackageId || package.AcquiredTargets is null
-            || !PackageSensitiveCapabilityPolicy.IsSha256(provenance.ProjectionFingerprint)
-            || provenance.SourceIdentity != package.SourcePackageContentIdentity)
-            throw new InvalidDataException("The installed package has no verified Registry acquisition.");
-
-        var origin = RegistryOrigin.Normalize(provenance.RegistryOrigin);
+        var (origin, item, _, trustedOrigins) = acquisition;
+        if (item.Version is null || !PackageSensitiveCapabilityPolicy.IsSha256(item.PackageContentIdentity))
+            throw new InvalidDataException("A Browser projection requires an exact Registry release.");
         var uri = new Uri(origin, RegistryApiRoutes.ToHttpClientRelativePath(
-            RegistryApiRoutes.PackageVersion(package.PackageId, package.Version)));
+            RegistryApiRoutes.PackageVersion(item.PackageId, item.Version)));
         await _transfers.WaitAsync(token);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             using var response = await registryClient.SendAsync(request, token);
             await registryClient.EnsureSuccessAsync(response, token);
-            var release = await registryClient.ReadJsonAsync<RegistryPackageVersionDetails>(response, token)
-                ?? throw new InvalidDataException("The Registry returned no release.");
-            var artifact = ResolveBrowserArtifact(package, manifest, release);
-            var origins = BuildAllowedOrigins(origin, release.TrustedArtifactOrigins);
-            var upload = await DownloadProjectionAsync(origin, origins, package.PackageId, package.Version, artifact, token, null);
+            RegistryPackageVersionDetails release;
             try
             {
-                var lease = transfers.AcquireUpload(upload.UploadId, RuntimeUploadKind.Package,
-                    packageSessions.Generation, consume: false)
-                    ?? throw new InvalidDataException("The Browser projection expired before inspection.");
-                var inspection = await BrowserPresentationSource.InspectAsync(lease.FilePath, artifact.Sha256, copy, token);
-                ValidateProjectionDescriptor(package.PackageId, package.Version, artifact, inspection.Descriptor);
-                return inspection;
+                release = await registryClient.ReadJsonAsync<RegistryPackageVersionDetails>(response, token)
+                    ?? throw new InvalidDataException("The Registry returned no release.");
             }
-            finally { transfers.DiscardUpload(upload.UploadId); }
+            catch (Exception error) when (error is JsonException or ArgumentException)
+            {
+                throw new InvalidDataException("The Registry returned invalid release metadata.", error);
+            }
+            var browser = ResolveBrowserArtifact(item, release);
+            ValidateArtifactUri(origin, browser.DownloadUrl, BuildAllowedOrigins(origin, trustedOrigins));
+            ValidateArtifactUri(origin, browser.DownloadUrl, BuildAllowedOrigins(origin, release.TrustedArtifactOrigins));
+            return browser;
         }
         finally { _transfers.Release(); }
     }
 
     private static RegistryPackageProjectionArtifact ResolveBrowserArtifact(
-        InstalledPackageRecord package, SunderPackageManifest manifest, RegistryPackageVersionDetails release)
+        RegistryPackageInstallPlanItem item, RegistryPackageVersionDetails release)
     {
-        var targets = SunderPackageTargetResolver.EnumerateTargets(manifest).ToHashSet();
-        if (release.PackageId != package.PackageId || release.Version != package.Version
-            || release.Information is null || release.Information.PackageContentIdentity != package.Provenance.SourceIdentity
+        // Distribution policy still fences an exact repair of a yanked version.
+        if (release.PackageId != item.PackageId || release.Version != item.Version
+            || release.IsYanked && (item.CurrentVersion != item.Version || item.ActionKind != RegistryPackageActionKinds.PackageUpdate)
+            || release.Information?.PackageContentIdentity != item.PackageContentIdentity
             || release.ManifestFormatVersion != SunderPackageFormat.BrowserManifestVersion
             || release.ArchiveFormatVersion != SunderPackageFormat.CurrentArchiveFormatVersion
             || release.CanonicalArtifact is not { Size: > 0 and <= SunderPackageFormat.MaxArchiveBytes } canonical
             || !PackageSensitiveCapabilityPolicy.IsSha256(canonical.Sha256) || release.TrustedArtifactOrigins is null
-            || release.Targets is null || release.Targets.Count != targets.Count
-            || release.Projections is null || release.Projections.Count != targets.Count + 1)
-            throw new InvalidDataException("The Registry release differs from the installed package.");
+            || release.Targets is null || release.Targets.Count != item.Targets.Count
+            || release.Projections is null || release.Projections.Count != item.Targets.Count + 1)
+            throw new InvalidDataException("The Registry release differs from the selected package.");
 
+        var targets = item.Targets.ToDictionary(t => new SunderPackageTargetKey(t.Role, t.Rid));
         var expected = new HashSet<SunderPackageProjectionKey> { SunderPackageProjectionKey.Shared };
         foreach (var target in release.Targets)
         {
             if (target is null || !SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out var key)
-                || !targets.Remove(key) || !SunderPackageTargetResolver.TryResolveTarget(manifest, key, out var source)
-                || source is null || !TargetMatches(target, source))
-                throw new InvalidDataException("The Registry target inventory differs from the installed manifest.");
-            expected.Add(new(key.Role, key.Rid));
+                || !targets.Remove(key, out var planned)
+                || target.Kind != planned.Kind || target.EntryPoint != planned.EntryPoint
+                || target.TargetFramework != planned.TargetFramework || target.SdkVersion != planned.SdkVersion
+                || target.AvaloniaVersion != planned.AvaloniaVersion || target.ExecutionRuntime != planned.ExecutionRuntime
+                || !target.RequiredHostCapabilities.SequenceEqual(planned.RequiredHostCapabilities)
+                || !target.Views.SequenceEqual(planned.Views))
+                throw new InvalidDataException("The Registry target inventory differs from the installation plan.");
+            expected.Add(new(target.Role, target.Rid));
         }
 
-        var acquired = InstalledPackageProjection.Keys(package)!;
-        var manifestSha = PackageSensitiveCapabilityPolicy.GetManifestSha256(package);
-        var native = new List<RegistryPackageProjectionArtifact>();
+        var native = item.Artifacts.ToDictionary(a => new SunderPackageProjectionKey(a.Kind, a.Rid));
+        var manifestSha = item.Artifacts[0].ManifestSha256;
         RegistryPackageProjectionArtifact? browser = null;
         foreach (var artifact in release.Projections)
         {
@@ -85,13 +83,10 @@ internal sealed partial class RegistryPackageArtifactDownloader
                 || artifact.Size is <= 0 or > MaxArtifactBytes)
                 throw new InvalidDataException("Invalid Registry release projection inventory.");
             if (key.Rid == SunderPackageFormat.BrowserRid) browser = artifact;
-            else if (key == SunderPackageProjectionKey.Shared || InstalledPackageProjection.Includes(acquired, key.Kind, key.Rid))
-                native.Add(artifact);
+            else if (native.Remove(key, out var planned) && artifact with { DownloadUrl = planned.DownloadUrl } != planned)
+                throw new InvalidDataException("The Registry release differs from the selected native projections.");
         }
-        if (native.Count != acquired.Count + 1
-            || PackageRuntimePrerequisiteService.ProjectionFingerprint(native) != package.Provenance.ProjectionFingerprint)
-            throw new InvalidDataException("The Registry release no longer matches the verified native acquisition.");
-        if (browser is null || browser.Size > BrowserPresentationSource.MaxArchiveBytes
+        if (native.Count != 0 || browser is null || browser.Size > BrowserPresentationSource.MaxArchiveBytes
             || string.IsNullOrWhiteSpace(browser.DownloadUrl))
             throw new InvalidDataException("The Registry Browser projection is missing or invalid.");
         return browser;

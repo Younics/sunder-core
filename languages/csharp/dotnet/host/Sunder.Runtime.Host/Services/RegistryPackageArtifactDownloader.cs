@@ -12,6 +12,20 @@ internal sealed record RegistryArtifactAcquisition(
     Uri Origin, RegistryPackageInstallPlanItem Item, IReadOnlyList<RegistryPackageTargetRequest> Targets,
     IReadOnlyList<string> TrustedOrigins);
 
+// Private handoff. The Browser projection never enters a native target list,
+// a client-supplied upload, or the execution-runtime binding calculation.
+internal sealed record RegistryBrowserInput(RuntimeUploadLease Upload, RegistryPackageProjectionArtifact Artifact,
+    string RegistryOrigin, string SourceIdentity, string NativeFingerprint);
+
+internal sealed record RegistryPackageDownload(string UploadId, RegistryBrowserInput? Browser)
+{
+    internal void Discard(RuntimeContentTransferStore transfers)
+    {
+        transfers.DiscardUpload(UploadId);
+        if (Browser is not null) transfers.DiscardUpload(Browser.Upload.UploadId);
+    }
+}
+
 internal sealed partial class RegistryPackageArtifactDownloader(
     RegistryHttpClient registryClient,
     RuntimeContentTransferStore transfers,
@@ -32,24 +46,57 @@ internal sealed partial class RegistryPackageArtifactDownloader(
     // headroom for other consumers and share the limit across package batches.
     private readonly SemaphoreSlim _transfers = new(6, 6);
 
-    internal async Task<ContentUploadDescriptor[]> DownloadBatchAsync(
+    internal async Task<RegistryPackageDownload[]> DownloadBatchAsync(
         IReadOnlyList<RegistryArtifactAcquisition> packages,
         Guid progressId, RuntimeEventStreamService? events, CancellationToken cancellationToken)
     {
         if (packages.Count == 0) return [];
         var started = Stopwatch.GetTimestamp();
+        var generation = packageSessions.Generation;
+        var currentRid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+        foreach (var package in packages) ValidateArtifactInventory(package.Item, package.Targets, currentRid);
         var sizes = packages.Select(p => MeasureProjectionBytes(p.Item)).ToArray();
+        var browsers = new RegistryPackageProjectionArtifact?[packages.Count];
+        var withUi = Enumerable.Range(0, packages.Count).Where(i =>
+            packages[i].Item.Artifacts.Any(a => a.Kind == SunderPackageFormat.AppHostRole)
+            && packages[i].Item.Targets.Any(t => t.Rid == SunderPackageFormat.BrowserRid)).ToArray();
+        // Each final archive needs a slot through staging. Native projections
+        // can release theirs as soon as they have been inspected.
+        var spareSlots = policy.MaxPendingContentTransfers - packages.Count - withUi.Length;
+        if (spareSlots < 0)
+            throw new RegistryArtifactTooLargeException("Too many packages and presentations for one installation. Select a smaller batch.");
+        // The native plan deliberately excludes browser-wasm. Resolve the extra
+        // immutable artifact before reporting totals or reserving any uploads.
+        if (withUi.Length != 0)
+            await Parallel.ForEachAsync(withUi,
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+                async (index, token) =>
+                {
+                    var browser = await ResolveBrowserAsync(packages[index], token);
+                    if (browser.Size > MaxAggregateProjectionBytes - sizes[index])
+                        throw new RegistryArtifactTooLargeException("The Browser projection exceeds the package download limit.");
+                    sizes[index] += browser.Size;
+                    browsers[index] = browser;
+                });
+        RequireCurrentGeneration();
+        if (withUi.Sum(index => browsers[index]!.Size) >= policy.MaxPendingContentTransferBytes)
+            throw new RegistryArtifactTooLargeException("The selected presentations exceed the installation transfer limit.");
         var total = sizes.Sum();
-        var uploads = new ContentUploadDescriptor[packages.Count];
-        // Completed archives remain reserved until staging. Fall back to the
-        // original serial acquisition for batches close to the store limits.
-        var parallelism = total > policy.MaxPendingContentTransferBytes / 2
-            ? 1 : Math.Clamp((policy.MaxPendingContentTransfers - packages.Count) / 3, 1, 4);
+        var uploads = new RegistryPackageDownload[packages.Count];
+        var parallelism = total > policy.MaxPendingContentTransferBytes / 2 ? 1 : Math.Min(packages.Count, 4);
+        var extraSlotsPerPackage = spareSlots / parallelism;
         long received = 0;
         var prepared = 0;
         var packageBytes = new long[packages.Count];
         var lastReports = new long[packages.Count];
         var reportGate = new object();
+        void RequireCurrentGeneration()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (generation != packageSessions.Generation)
+                throw new RuntimeStaleGenerationException("The Runtime changed during package acquisition. Review the current installation plan.");
+        }
+
         void Report(int index, RuntimePackageArtifactPhase phase, int bytes = 0)
         {
             if (progressId == Guid.Empty || events is null) return;
@@ -80,12 +127,13 @@ internal sealed partial class RegistryPackageArtifactDownloader(
                 {
                     var package = packages[index];
                     Report(index, RuntimePackageArtifactPhase.Downloading);
-                    uploads[index] = await DownloadAsync(package.Origin, package.Item, package.Targets,
-                        package.TrustedOrigins, token,
+                    uploads[index] = await DownloadPackageAsync(package, browsers[index], generation, extraSlotsPerPackage, token,
                         bytes => Report(index, RuntimePackageArtifactPhase.Downloading, bytes),
                         () => Report(index, RuntimePackageArtifactPhase.Verifying));
+                    RequireCurrentGeneration();
                     Report(index, RuntimePackageArtifactPhase.Ready);
                 });
+            RequireCurrentGeneration();
             logger.LogInformation("Prepared {Count} Registry packages ({Bytes} bytes) in {ElapsedMs} ms",
                 packages.Count, total, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             return uploads;
@@ -94,93 +142,109 @@ internal sealed partial class RegistryPackageArtifactDownloader(
         {
             // ForEachAsync has joined every worker, including late completions.
             foreach (var upload in uploads)
-                if (upload is not null) transfers.DiscardUpload(upload.UploadId);
+                upload?.Discard(transfers);
             throw;
         }
     }
 
-    public async Task<ContentUploadDescriptor> DownloadAsync(
+    internal async Task<RegistryPackageDownload> DownloadAsync(
         Uri origin,
         RegistryPackageInstallPlanItem item,
         IReadOnlyList<RegistryPackageTargetRequest> selectedTargets,
         IReadOnlyList<string> trustedArtifactOrigins,
-        CancellationToken cancellationToken,
-        Action<int>? reportBytes = null,
-        Action? verifying = null)
+        CancellationToken cancellationToken)
+        => (await DownloadBatchAsync([new(origin, item, selectedTargets, trustedArtifactOrigins)],
+            Guid.Empty, null, cancellationToken))[0];
+
+    private async Task<RegistryPackageDownload> DownloadPackageAsync(RegistryArtifactAcquisition package,
+        RegistryPackageProjectionArtifact? browser, long generation, int extraSlots, CancellationToken cancellationToken,
+        Action<int> reportBytes, Action verifying)
     {
-        ValidateArtifactInventory(
-            item,
-            selectedTargets,
-            PackageTargetSelection.GetCurrentRuntimeIdentifier());
-        MeasureProjectionBytes(item);
+        var (origin, item, _, trustedArtifactOrigins) = package;
         var allowedOrigins = BuildAllowedOrigins(origin, trustedArtifactOrigins);
         var temporaryRoot = Path.Combine(
             Path.GetTempPath(),
             "Sunder.Registry.Projections",
             Guid.NewGuid().ToString("N"));
-        var uploads = new ContentUploadDescriptor?[item.Artifacts.Count];
+        var uploads = new ContentUploadDescriptor?[item.Artifacts.Count + (browser is null ? 0 : 1)];
         try
         {
             Directory.CreateDirectory(temporaryRoot);
-            // Inventory is exactly shared plus at most two current-RID role projections.
-            // Overlap the network transfers; keep extraction and composition ordered.
-            await Parallel.ForEachAsync(Enumerable.Range(0, uploads.Length),
-                new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken },
-                async (index, token) =>
-                {
-                    var artifact = item.Artifacts[index];
-                    await _transfers.WaitAsync(token);
-                    var started = Stopwatch.GetTimestamp();
-                    try
-                    {
-                        uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item.PackageId, item.Version, artifact, token, reportBytes);
-                    }
-                    finally { _transfers.Release(); }
-                    logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
-                        artifact.Size, item.PackageId, ProjectionKey(artifact), Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                });
-            verifying?.Invoke();
-            var inspectionStarted = Stopwatch.GetTimestamp();
-            var projections = new List<SunderPackageProjectionArchiveValidationResult>(item.Artifacts.Count);
-            for (var index = 0; index < item.Artifacts.Count; index++)
+            async ValueTask Download(int index, CancellationToken token)
             {
-                var artifact = item.Artifacts[index];
-                var lease = transfers.AcquireUpload(
-                    uploads[index]!.UploadId,
-                    RuntimeUploadKind.Package,
-                    packageSessions.Generation,
-                    consume: false)
-                    ?? throw new InvalidDataException($"Downloaded projection for package '{item.PackageId}' expired before inspection.");
-                var inspectionPath = Path.Combine(temporaryRoot, $"projection-{index:D2}");
-                var inspection = await SunderPackageProjectionArchiveInspector.ExtractAndValidateAsync(
-                    lease.FilePath,
-                    inspectionPath,
-                    cancellationToken);
-                ValidateProjection(item.PackageId, item.Version, artifact, inspection);
-                projections.Add(inspection);
-                transfers.DiscardUpload(uploads[index]!.UploadId);
-                uploads[index] = null;
+                var artifact = index < item.Artifacts.Count ? item.Artifacts[index] : browser!;
+                await _transfers.WaitAsync(token);
+                var started = Stopwatch.GetTimestamp();
+                try
+                {
+                    uploads[index] = await DownloadProjectionAsync(origin, allowedOrigins, item.PackageId, item.Version,
+                        artifact, generation, token, reportBytes);
+                }
+                finally { _transfers.Release(); }
+                logger.LogInformation("Downloaded and verified {Bytes} bytes for {PackageId} projection {Projection} in {ElapsedMs} ms",
+                    artifact.Size, item.PackageId, ProjectionKey(artifact), Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
 
+            // Normally all projections overlap. A full batch can reuse the
+            // final archive slots without increasing the global transfer cap.
+            var slots = (browser is null ? 1 : 2) + extraSlots;
+            var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken };
+            var inspection = new Stopwatch();
+            var projections = new List<SunderPackageProjectionArchiveValidationResult>(item.Artifacts.Count);
+            foreach (var chunk in Enumerable.Range(0, uploads.Length).Chunk(slots))
+            {
+                await Parallel.ForEachAsync(chunk, options, Download);
+                if (chunk[^1] == uploads.Length - 1) verifying();
+                inspection.Start();
+                foreach (var index in chunk)
+                {
+                    if (index == item.Artifacts.Count) break; // Browser is retained separately.
+                    var lease = transfers.AcquireUpload(uploads[index]!.UploadId, RuntimeUploadKind.Package, generation, consume: false)
+                        ?? throw new InvalidDataException($"Downloaded projection for package '{item.PackageId}' expired before inspection.");
+                    var result = await SunderPackageProjectionArchiveInspector.ExtractAndValidateAsync(
+                        lease.FilePath, Path.Combine(temporaryRoot, $"projection-{index:D2}"), cancellationToken);
+                    ValidateProjection(item.PackageId, item.Version, item.Artifacts[index], result);
+                    projections.Add(result);
+                    transfers.DiscardUpload(lease.UploadId);
+                    uploads[index] = null;
+                }
+                inspection.Stop();
+            }
+
+            inspection.Start();
             ValidateProjectionSourceIdentity(item, projections);
             ValidatePlanTargets(item, projections[0].Manifest!);
+            RegistryBrowserInput? presentation = null;
+            if (browser is not null)
+            {
+                var lease = transfers.AcquireUpload(uploads[^1]!.UploadId, RuntimeUploadKind.Package,
+                    generation, consume: false)
+                    ?? throw new InvalidDataException("The Browser projection expired before inspection.");
+                var result = await BrowserPresentationSource.InspectAsync(lease.FilePath, browser.Sha256,
+                    Path.Combine(temporaryRoot, "browser.zip"), cancellationToken);
+                ValidateProjectionDescriptor(item.PackageId, item.Version, browser, result.Descriptor);
+                presentation = new(lease, browser, origin.AbsoluteUri, item.PackageContentIdentity,
+                    PackageRuntimePrerequisiteService.ProjectionFingerprint(item));
+            }
             var composedPath = await ComposePackageAsync(
                 temporaryRoot,
                 item,
                 projections,
                 cancellationToken);
             logger.LogInformation("Inspected and composed {ProjectionCount} projections for {PackageId} in {ElapsedMs} ms",
-                projections.Count, item.PackageId, Stopwatch.GetElapsedTime(inspectionStarted).TotalMilliseconds);
+                projections.Count, item.PackageId, inspection.Elapsed.TotalMilliseconds);
             await using var source = File.OpenRead(composedPath);
-            return await transfers.CreateUploadAsync(
+            var native = await transfers.CreateUploadAsync(
                 RuntimeUploadKind.Package,
                 source,
                 source.Length,
                 expectedHash: null,
                 $"{item.PackageId}.{item.Version}.sunderpkg",
                 "application/vnd.sunder.package",
-                packageSessions.Generation,
+                generation,
                 cancellationToken);
+            if (presentation is not null) uploads[^1] = null;
+            return new(native.UploadId, presentation);
         }
         finally
         {
@@ -210,6 +274,7 @@ internal sealed partial class RegistryPackageArtifactDownloader(
         string packageId,
         string? version,
         RegistryPackageProjectionArtifact artifact,
+        long generation,
         CancellationToken cancellationToken,
         Action<int>? reportBytes)
     {
@@ -248,7 +313,7 @@ internal sealed partial class RegistryPackageArtifactDownloader(
                 artifact.Sha256,
                 $"{packageId}.{version}.{artifact.Kind}.{artifact.Rid ?? "none"}.sunderpkg",
                 "application/vnd.sunder.package",
-                packageSessions.Generation,
+                generation,
                 linked.Token);
             if (upload.Length != artifact.Size)
             {
@@ -263,6 +328,11 @@ internal sealed partial class RegistryPackageArtifactDownloader(
             throw new TimeoutException(
                 $"Registry artifact transfer exceeded the {policy.RegistryRequestTimeout} timeout.",
                 exception);
+        }
+        catch (RuntimeValidationException exception)
+        {
+            throw new InvalidDataException(
+                $"Package '{packageId}' projection '{ProjectionKey(artifact)}' failed download verification.", exception);
         }
     }
 
@@ -572,7 +642,9 @@ internal sealed partial class RegistryPackageArtifactDownloader(
         Uri registryOrigin,
         string downloadUrl,
         IReadOnlySet<string> allowedOrigins)
-        => ValidateArtifactUri(registryOrigin, new Uri(registryOrigin, downloadUrl), allowedOrigins);
+        => ValidateArtifactUri(registryOrigin,
+            !string.IsNullOrWhiteSpace(downloadUrl) && Uri.TryCreate(registryOrigin, downloadUrl, out var uri) ? uri : null,
+            allowedOrigins);
 
     private static Uri ValidateArtifactUri(
         Uri registryOrigin,

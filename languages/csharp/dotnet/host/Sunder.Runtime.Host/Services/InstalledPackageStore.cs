@@ -260,9 +260,18 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
             if (package.SourcePackageContentIdentity is not null && !IsCanonicalHash(package.SourcePackageContentIdentity))
                 throw new InvalidDataException("Installed source package content identity is invalid.");
             if (package.LocalBrowserArchiveSha256 is { } hash
-                && (!IsCanonicalHash(hash) || package.Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+                && (!IsCanonicalHash(hash) || package.Provenance.SourceKind is not
+                        (InstalledPackageSourceKind.LocalArchive or InstalledPackageSourceKind.Registry)
                     || package.SourcePackageContentIdentity is null || package.AcquiredTargets is null))
                 throw new InvalidDataException("Invalid local Browser projection reference.");
+            var registryBrowser = package.Provenance.SourceKind == InstalledPackageSourceKind.Registry
+                && package.LocalBrowserArchiveSha256 is not null;
+            if (registryBrowser != (package.RegistryBrowserSourceArchiveSha256 is not null)
+                || registryBrowser && (!IsCanonicalHash(package.RegistryBrowserSourceArchiveSha256)
+                    || !IsCanonicalHash(package.Provenance.ProjectionFingerprint)
+                    || package.SourcePackageContentIdentity != package.Provenance.SourceIdentity
+                    || !package.AcquiredTargets!.Any(target => target.Role == SunderPackageFormat.AppHostRole)))
+                throw new InvalidDataException("Invalid Registry Browser projection reference.");
             package.Policy?.Validate(package);
             package.Compatibility?.Validate(package);
 

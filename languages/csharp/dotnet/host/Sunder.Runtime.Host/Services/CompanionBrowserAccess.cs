@@ -9,7 +9,7 @@ namespace Sunder.Runtime.Host.Services;
 // caller, a process permit or a grant to use a package service.
 internal sealed class CompanionBrowserAccess(
     RuntimeSessionOwner sessions, InstalledPackageStore store,
-    PackageLifecyclePolicyCache policies, RegistryPackagePolicySynchronizer distribution, RuntimeRpcReadinessEvaluator readiness)
+    PackageLifecyclePolicyCache policies, RuntimeRpcReadinessEvaluator readiness)
 {
     // Keep this profile separate from native acquisition and Registry resolution.
     private static readonly PackageImplementationProfile Browser = new(
@@ -21,26 +21,7 @@ internal sealed class CompanionBrowserAccess(
             SunderPackageFormat.RpcExtendedDeadlineV1Capability, SunderSdkCapabilities.SettingsV1,
         }, new HashSet<string>());
 
-    internal Task<InstalledPackageRecord> RequireAsync(RuntimeBrowserPresentationKey key, CancellationToken token)
-        => CheckAsync(key, false, token);
-
-    // Only a new discovery can request a fresh Registry decision. This path
-    // still checks the active source, explicit denials and readiness both
-    // before contacting the Registry and before returning an approval.
-    internal async Task<InstalledPackageRecord> AuthorizeAcquisitionAsync(RuntimeBrowserPresentationKey key, CancellationToken token)
-    {
-        var record = await CheckAsync(key, true, token);
-        if (record.Provenance.SourceKind != InstalledPackageSourceKind.Registry) return record;
-        var origin = RegistryActivePolicyClient.Origin(record.Provenance.RegistryOrigin!);
-        var manifest = await store.VerifyRetainedManifestAsync(record, token);
-        var platforms = PackagePolicyAdmission.Platforms(manifest);
-        await distribution.RefreshAsync([new(origin, [InstalledPackagePolicyRecord.Subject(record)], platforms)], token);
-        var current = await RequireAsync(key, token);
-        if (!PackageStorePolicy.CatalogBindingsEqual([record], [current])) throw Stale();
-        return current;
-    }
-
-    private async Task<InstalledPackageRecord> CheckAsync(RuntimeBrowserPresentationKey key, bool beforeRefresh, CancellationToken token)
+    internal async Task<InstalledPackageRecord> RequireAsync(RuntimeBrowserPresentationKey key, CancellationToken token)
     {
         var record = await store.ReadForPresentationAsync(key.PackageId, token);
         if (record is not { IsEnabled: true, DependencySuspension: null, AcquiredTargets: not null }
@@ -75,7 +56,8 @@ internal sealed class CompanionBrowserAccess(
                     || !capabilities.Contains(SunderPackageFormat.BrowserBridgeV1Capability, StringComparer.Ordinal)
                     || Browser.Validate(target).Count != 0)
                     throw new RuntimeNotFoundException("This package has no compatible Browser presentation.");
-                RequirePolicy(record, source, manifest, beforeRefresh);
+                if (record.LocalBrowserArchiveSha256 is null) throw Unavailable();
+                RequirePolicy(record, source, manifest);
                 if (readiness.IsConsumerUnsatisfied(session, key.PackageId, SunderPackageFormat.AppHostRole)
                     || !readiness.AppPredicatesSatisfied(session, key.Version, false, RuntimeRpcPackageMetadata.GetManifestSha256(index),
                         RuntimeRpcReadinessEvaluator.AppPredicates(source), RuntimeRpcReadinessEvaluator.AppOwnerOnlyContracts(source)))
@@ -86,8 +68,7 @@ internal sealed class CompanionBrowserAccess(
         return record;
     }
 
-    internal void RequirePolicy(InstalledPackageRecord record, RuntimePackageSource source, SunderPackageManifest manifest,
-        bool beforeRefresh)
+    internal void RequirePolicy(InstalledPackageRecord record, RuntimePackageSource source, SunderPackageManifest manifest)
     {
         var subject = InstalledPackagePolicyRecord.Subject(record);
         if (source.RegistryPolicyContentIdentity != subject.PackageContentIdentity
@@ -96,16 +77,11 @@ internal sealed class CompanionBrowserAccess(
             || record.Provenance.SourceKind == InstalledPackageSourceKind.Registry && source.RegistryPolicyOrigin is null
             || record.Policy is { } policy && (policy.IsBlocked || policy.Package != subject))
             throw Unavailable();
-        // Disk installs trust the exact reviewed build. A cached decision at an
-        // unrelated Registry cannot adopt a disk install. Explicitly retained
-        // policy still applies, including after a cache hit or a renewal.
-        if (record.Provenance.SourceKind == InstalledPackageSourceKind.Registry)
-        {
-            if (!beforeRefresh)
-                RequireDistribution(RegistryActivePolicyClient.Origin(record.Provenance.RegistryOrigin!), record, manifest);
-            return;
-        }
-        if (record.Policy is null) return;
+        // A Registry installation already acquired the presentation under the
+        // same distribution fence as the native roles. Running installed code
+        // does not acquire another copy or renew a distribution lease. Preserve
+        // any explicit policy attached to a separately imported local archive.
+        if (record.Provenance.SourceKind == InstalledPackageSourceKind.Registry || record.Policy is null) return;
         if (record.Policy.RegistryOrigin is not { } origin) throw Unavailable();
         RequireDistribution(origin, record, manifest);
     }

@@ -55,7 +55,7 @@ public sealed partial class PackageSettingsServiceTests
                 AcquiredTargets = [new("runtime", PackageTargetSelection.GetCurrentRuntimeIdentifier())],
             };
             var sessions = _fixture.Owner;
-            var policy = new CompanionBrowserAccess(sessions, Store, null!, null!, null!);
+            var policy = new CompanionBrowserAccess(sessions, Store, null!, null!);
             _management = new(sessions, null!, null!, null!, Clock, settings: new(sessions, Store, policy, Clock));
         }
 

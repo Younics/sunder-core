@@ -4,11 +4,21 @@ using Sunder.Runtime.LocalState;
 
 namespace Sunder.Runtime.Host.Services;
 
-// Local uploads expire after installation. Keep only the Browser projection,
-// outside the native package tree. The installed catalog is the sole reference.
+// Uploads expire after installation. Keep the Browser projection outside the
+// native package tree. The installed catalog is the sole reference.
 internal static class LocalBrowserProjectionStore
 {
     private const string StagedFile = "browser.zip";
+
+    internal static async Task<string> StageRegistryAsync(RuntimePackagePaths paths, string directory,
+        RegistryBrowserInput browser, CancellationToken token)
+    {
+        PackageStorePathGuard.EnsureSafe(directory, paths.StagingRootPath);
+        RuntimeOwnedFileSystem.CreateDirectory(directory);
+        await using var output = BrowserPresentationSource.CreateCopy(Path.Combine(directory, StagedFile));
+        await BrowserPresentationSource.CopyVerifiedAsync(browser.Upload.FilePath, output, browser.Artifact.Sha256, token);
+        return browser.Artifact.Sha256;
+    }
 
     internal static async Task<string> StageAsync(
         RuntimePackagePaths paths,
@@ -50,24 +60,35 @@ internal static class LocalBrowserProjectionStore
         PackageStorePathGuard.EnsureSafe(destination, paths.RootPath);
         DurableJsonDocument.CreateDirectory(root);
         // Reinstalling identical verified bytes can also repair a damaged file.
-        // Never modify a published file in place: a reader may still have it open.
+        // The catalog writer holds the exclusive store lease through this move.
         DurableJsonDocument.MoveFile(verified, destination, overwrite: true);
         DurableJsonDocument.SyncDirectory(root);
         DurableJsonDocument.SyncDirectory(archive.BrowserStagingDirectory);
     }
 
     internal static async Task<SunderBrowserProjection> ReadAsync(
-        RuntimePackagePaths paths, InstalledPackageRecord package, string copy, CancellationToken token)
+        RuntimePackagePaths paths, InstalledPackageStore store, InstalledPackageRecord package, string copy, CancellationToken token)
     {
         var hash = package.LocalBrowserArchiveSha256;
         if (!PackageSensitiveCapabilityPolicy.IsSha256(hash))
-            throw new InvalidDataException("Reinstall the local package to restore its Browser presentation.");
+            throw new InvalidDataException("Reinstall the package to restore its Browser presentation.");
         var file = Path.Combine(paths.LocalBrowserProjectionRootPath, hash + ".zip");
-        PackageStorePathGuard.EnsureSafe(file, paths.RootPath);
-        RuntimeOwnedFileSystem.ValidateMutableRegularFile(paths.RootPath, file);
-        var result = await BrowserPresentationSource.InspectAsync(file, hash!, copy, token);
-        if (result.Descriptor.SourceArchiveSha256 != package.Provenance.SourceIdentity)
-            throw new InvalidDataException("The Browser projection does not match the installed local archive.");
+        await using var stream = BrowserPresentationSource.CreateCopy(copy);
+        // Windows cannot reliably replace a destination with open readers,
+        // even with delete sharing. Release the lease before decoding the ZIP.
+        using (await store.OpenReadAsync(token))
+        {
+            PackageStorePathGuard.EnsureSafe(file, paths.RootPath);
+            if (!File.Exists(file))
+                throw new InvalidDataException("Reinstall the package to restore its missing Browser presentation.");
+            RuntimeOwnedFileSystem.ValidateMutableRegularFile(paths.RootPath, file);
+            await BrowserPresentationSource.CopyVerifiedAsync(file, stream, hash!, token);
+        }
+        var result = await SunderPackageProjectionArchiveInspector.ReadBrowserAsync(stream, token);
+        var source = package.Provenance.SourceKind == Sunder.Runtime.Contracts.InstalledPackageSourceKind.Registry
+            ? package.RegistryBrowserSourceArchiveSha256 : package.Provenance.SourceIdentity;
+        if (result.Descriptor.SourceArchiveSha256 != source)
+            throw new InvalidDataException("The Browser projection does not match the installed source archive.");
         return result;
     }
 
