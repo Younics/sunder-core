@@ -170,6 +170,18 @@
         "dist/types.d.ts",
         "dist/types.js",
         "dist/types.js.map",
+        "dist/ui-content.d.ts",
+        "dist/ui-content.js",
+        "dist/ui-content.js.map",
+        "dist/ui-transport.d.ts",
+        "dist/ui-transport.js",
+        "dist/ui-transport.js.map",
+        "dist/ui-wire.d.ts",
+        "dist/ui-wire.js",
+        "dist/ui-wire.js.map",
+        "dist/ui.d.ts",
+        "dist/ui.js",
+        "dist/ui.js.map",
         "dist/validation.d.ts",
         "dist/validation.js",
         "dist/validation.js.map",
@@ -339,7 +351,10 @@
         "dist/service-source.js.map",
         "dist/toolchains.generated.d.ts",
         "dist/toolchains.generated.js",
-        "dist/toolchains.generated.js.map"
+        "dist/toolchains.generated.js.map",
+        "dist/ui-inventory.d.ts",
+        "dist/ui-inventory.js",
+        "dist/ui-inventory.js.map"
       ]
     },
     {

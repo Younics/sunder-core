@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 import { build as esbuild } from "esbuild";
 import type { BrowserRpcProvider, SunderBrowserRpc } from "@younics/sunder-sdk/browser";
+import type { UiReply, UiServices } from "@younics/sunder-sdk/ui";
 import Ajv2020 from "ajv/dist/2020";
 import { loadProject, currentRid } from "../src/model";
 import { generateRpcBindings } from "../src/rpc-bindings";
@@ -76,6 +77,7 @@ test(`owned ${extension} ${exposure} App defaults and managed calls keep exact i
       contractId: contract.descriptor.contractId, contractVersion: contract.descriptor.version, descriptorSha256: contract.descriptorSha256,
       abiSha256: contract.abiSha256, providerHandle: "opaque-browser-handle", endpointReference: "exact-endpoint",
       activationId: "11223344556677889900aabbccddeeff", activationEpoch: 1, sessionGeneration: 1, catalogRevision: 1, state: "active", faultCode: null };
+    if (required) await verifyPortableClient(root, extension, good);
     let providers = [good]; let resetRequired = false;
     const calls: unknown[] = [];
     const rpc = {
@@ -116,6 +118,72 @@ test(`owned ${extension} ${exposure} App defaults and managed calls keep exact i
     owner.dispose();
   } finally { await Promise.all(owners.map(owner=>owner.disposeAsync())); await rm(root, { recursive: true, force: true }); }
 });
+
+// Exercise the generated Self client from an authored module. The portable
+// broker uses numeric states and a nested endpoint, with no global bridge.
+async function verifyPortableClient(root: string, extension: "ts" | "js", provider: BrowserRpcProvider) {
+  const entry = resolve(root, `view.${extension}`);
+  await writeFile(entry, `import {Self} from "./.sunder/generated/rpc/api.js";
+import {createUiContext} from "@younics/sunder-sdk/ui";
+/** @param {import("@younics/sunder-sdk/ui").UiContext} view */
+export async function mount(view/*: import("@younics/sunder-sdk/ui").UiContext*/) {
+  const owner = createUiContext(Self, view);
+  const api = owner.api(Self);
+  try {
+    const reply = await api.messages.send({message: "request"});
+    for await (const event of api.messages.watch(reply)) {
+      view.root.textContent = event.message;
+      break;
+    }
+    return {dispose: () => owner.disposeAsync()};
+  } catch (error) { await owner.disposeAsync(); throw error; }
+}`);
+  const bundle = resolve(root, "ui-test.cjs");
+  await esbuild({ entryPoints: [entry], outfile: bundle, bundle: true, platform: "browser", format: "cjs" });
+  assert.doesNotMatch(await readFile(bundle, "utf8"), /node:fs|runWorker|owned-provider-bind/);
+  const { endpointReference, providerHandle, ...identity } = provider;
+  const current = { ...identity, endpoint: { value: endpointReference }, state: 0 };
+  const calls: string[] = [], closed: string[] = [], ownership: boolean[] = [];
+  let stopped = 0;
+  const services: UiServices = {
+    open(text, signal) {
+      const { operation, scope, arguments: args } = JSON.parse(text);
+      const value = (body: unknown, kind: UiReply["kind"] = "value") => Promise.resolve({ kind, body: JSON.stringify(body) });
+      function dispatch(): Promise<UiReply> {
+        switch (operation) {
+          case "rpc.scope":
+            ownership.push(args.receiverOwned);
+            return value({ id: "call-" + ownership.length, deadlineUtc: "9999-12-31T23:59:59.9999999+00:00" });
+          case "rpc.discover": return value({ providers: [current], revision: 1, sequence: 1, resetRequired: false });
+          case "rpc.watch": return new Promise(resolve => {
+            signal!.addEventListener("abort", () => { stopped++; resolve({ kind: "failed", body: "" }); }, { once: true });
+          });
+          case "rpc.provider": assert.deepEqual(args.endpoint, current.endpoint); return value(current);
+          case "rpc.close": closed.push(scope); return value(true);
+          case "rpc.invoke":
+          case "rpc.subscribe": {
+            calls.push(operation);
+            assert.deepEqual(args.endpoint, current.endpoint);
+            assert.equal(scope, `call-${calls.length}`);
+            assert.equal(args.request.message, operation === "rpc.invoke" ? "request" : "reply");
+            return operation === "rpc.invoke" ? value({ message: "reply" }) : value({ message: "event" }, "item");
+          }
+          default: assert.fail(operation);
+        }
+      }
+      return { first: dispatch(), advance: () => assert.fail(), supply: () => assert.fail(),
+        cancel() { if (operation === "rpc.subscribe") stopped++; } };
+    },
+  };
+  const element = { textContent: "" };
+  const view = await require(bundle).mount({ root: element, services, signal: new AbortController().signal });
+  await view.dispose();
+  assert.equal(element.textContent, "event");
+  assert.deepEqual(calls, ["rpc.invoke", "rpc.subscribe"]);
+  assert.deepEqual(ownership, [false, true]);
+  assert.deepEqual(closed, ["call-1", "call-2"]);
+  assert.equal(stopped, 2);
+}
 
 // Allow for a fresh CLI process and source validation on each of the eight pack attempts.
 test("owned App source projection packs role-isolated leaves and rejects stale prebuilt grants", { timeout: 360_000 }, async () => {

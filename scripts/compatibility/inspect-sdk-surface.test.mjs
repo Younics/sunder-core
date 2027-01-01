@@ -48,6 +48,8 @@ test("SDK inventory distinguishes service authoring, manual integration and gene
     ...common, BrowserRpcProvider: "advanced", SunderBrowserRpc: "advanced", createBrowserContext: "author",
   });
   check("@younics/sunder-sdk/core", { RpcInvoker: "advanced", JsonValue: "author" });
+  check("@younics/sunder-sdk/ui", { createUiContext: "author", uiSettings: "author", UiContext: "author",
+    UiMount: "author", UiView: "author", UiServices: "advanced", UiCall: "advanced", UiReply: "advanced" });
   check("@younics/sunder-sdk/react", { ApiProvider: "author", useApi: "author" });
   check("@younics/sunder-sdk/generated", { ServiceDomainError: "generated-runtime-support", RpcDomainError: "generated-runtime-support" });
   check("@younics/sunder-package-tool", { LoadedProject: "build-tooling" });
