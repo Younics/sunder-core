@@ -38,6 +38,20 @@ internal interface ICompanionAssetStore
     Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token);
 }
 
+// Group disk lookups without changing the range window or giving persistent
+// storage any authority over file names, digests or the current projection.
+internal interface ICompanionAssetBatchStore : ICompanionAssetStore
+{
+    Task<ICompanionAssetBatch> ReadBatchAsync(RememberedHost host, RuntimeBrowserFile[] files, CancellationToken token);
+}
+
+// Only files actually claimed by the transfer need a managed copy. Releasing
+// the group drops any unread data, including on cancellation or priority yield.
+internal interface ICompanionAssetBatch : IDisposable
+{
+    byte[]? Take(RuntimeBrowserFile file);
+}
+
 internal interface ICompanionConnections
 {
     ICompanionAssetStore? Assets => null;
@@ -81,7 +95,10 @@ internal interface IRemoteSession : IAsyncDisposable
     Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceFrame request, CancellationToken token);
 }
 
-internal sealed class RemoteRuntimeOfflineException : IOException;
+internal sealed class RemoteRuntimeOfflineException(long? stoppedAt = null) : IOException
+{
+    internal long? StoppedAt => stoppedAt;
+}
 
 // No local Runtime transport, bearer credentials, lifecycle or package callers
 // cross this boundary. Only an admitted channel can provide the remote session.

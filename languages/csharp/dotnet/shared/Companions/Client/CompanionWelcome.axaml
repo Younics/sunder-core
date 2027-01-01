@@ -29,7 +29,16 @@
         <Button Classes="secondary-action" Content="Browse Packages" Command="{Binding BrowseCommand}" CommandParameter="packages" />
       </StackPanel>
       <StackPanel Spacing="8">
-        <TextBlock Classes="secondary" IsVisible="{Binding Connected}" Text="Already using Sunder on another computer?" />
+        <Panel IsVisible="{Binding Connected}">
+          <TextBlock Classes="secondary" IsVisible="{Binding !InstalledDesktop}" Text="Already using Sunder on another computer?" />
+          <StackPanel IsVisible="{Binding InstalledDesktop}" Spacing="8">
+            <Button Classes="secondary-action" Content="Manage packages…" Command="{Binding OpenDesktopPanelCommand}" CommandParameter="packages" />
+            <TextBlock Classes="secondary" Margin="0,10,0,0" Text="Connect a phone or another computer to this Host." />
+            <Button Classes="secondary-action" Content="Pair a device…" Command="{Binding OpenDesktopPanelCommand}" CommandParameter="access" />
+          </StackPanel>
+        </Panel>
+        <Button Classes="primary-action" IsVisible="{Binding CanStartRuntime}" IsEnabled="{Binding !Busy}"
+                Content="Start Runtime" Command="{Binding StartRuntimeHereCommand}" />
         <Button Classes.primary-action="{Binding !Connected}" Classes.secondary-action="{Binding Connected}"
                 Content="{Binding DeviceActionLabel}" IsEnabled="{Binding !Busy}" Command="{Binding ShowDevicesCommand}" />
       </StackPanel>

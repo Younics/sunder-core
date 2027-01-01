@@ -91,6 +91,8 @@ internal sealed partial class RemoteHostsViewModel
     public bool CompactShell => Compact && !ShowStandard;
     public bool WideShell => !Compact && !ShowStandard;
     public string WorkspaceHint => OpeningWorkspace ? "Connecting to this device…"
+        : CanStartRuntime ? "Start the Runtime to open your local packages and conversations."
+        : InstalledDesktop && !Connected ? "Check the Runtime in Sunder Desktop, then reconnect here."
         : !Connected ? "Open Sunder on this device or connect to another computer."
         : Selected?.Host.Workspace == true ? "Browse Stacks and packages here, then install them in Sunder Desktop on this computer."
         : "Start with a Stack or choose individual packages for this workspace.";

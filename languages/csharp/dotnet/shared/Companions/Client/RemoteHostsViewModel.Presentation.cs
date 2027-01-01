@@ -31,6 +31,13 @@ internal interface ICompanionWorkspaceSurface
     void Cover(Rect? overlay, bool dim, bool dragging, bool hidden = false);
 }
 
+// An off-screen document can start laying out at the destination size without
+// giving it the destination's visual, focus or service authority.
+internal interface ICompanionViewportSurface
+{
+    void SetInitialSize(Size size);
+}
+
 internal sealed partial class RemoteHostsViewModel
 {
     internal event Action<double, bool>? DragRequested;

@@ -11,6 +11,17 @@ internal static class CompanionOrigin
 
     internal static string Current => Configured.Value;
 
+    // Local Desktop remains available if remote access was misconfigured.
+    // Never substitute a different origin for remote traffic or saved keys.
+    internal static string? ForStatus
+    {
+        get
+        {
+            try { return Current; }
+            catch (InvalidDataException) { return null; }
+        }
+    }
+
     internal static string Require(string value)
     {
         // The canonical invitation adds 204 characters and must fit in 319.

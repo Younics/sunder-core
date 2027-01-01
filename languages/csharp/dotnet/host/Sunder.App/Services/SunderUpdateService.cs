@@ -40,7 +40,8 @@ public sealed class SunderUpdateService
         }
     }
 
-    internal async Task RunAutomaticChecksAsync(CancellationToken cancellationToken, TimeProvider? clock = null)
+    internal async Task RunAutomaticChecksAsync(CancellationToken cancellationToken, TimeProvider? clock = null,
+        bool deferFirstCheck = false)
     {
         if (!GetRuntimeStatus().CanCheckForUpdates) return;
         PeriodicTimer timer;
@@ -52,6 +53,9 @@ public sealed class SunderUpdateService
         }
         try
         {
+            // Opening local management from Desktop should not require a
+            // network request. Keep the configured periodic schedule.
+            if (deferFirstCheck && !await timer.WaitForNextTickAsync(cancellationToken)) return;
             do
             {
                 await CheckForUpdatesAsync(automatic: true, cancellationToken);

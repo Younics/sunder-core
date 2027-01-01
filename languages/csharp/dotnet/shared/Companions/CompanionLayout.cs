@@ -8,6 +8,7 @@ internal interface ICompanionLayout
 {
     string? Read(Guid device);
     void Write(Guid device, string? text);
+    Task FlushAsync() => Task.CompletedTask;
     void IconFailed();
 }
 

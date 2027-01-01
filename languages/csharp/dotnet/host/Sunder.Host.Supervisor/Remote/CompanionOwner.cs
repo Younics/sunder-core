@@ -12,7 +12,9 @@ internal sealed record CompanionListener(
 internal sealed class CompanionControlConflictException : Exception;
 
 internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<CompanionIdentityStore> identity,
-    TimeProvider? clock = null, CompanionTunnel? tunnel = null, bool localBrowser = false) : IAsyncDisposable
+    TimeProvider? clock = null, CompanionTunnel? tunnel = null, bool localBrowser = false,
+    DesktopAssets? desktopAssets = null, RuntimeWorkerCoordinator? desktopWorker = null,
+    DesktopPreferenceStore? desktopPreferences = null) : IAsyncDisposable
 {
     private sealed record Recovery(HostCompanionRecovery Challenge, long Started, CompanionIdentityStore.RecoveryState State);
     private static readonly TimeSpan RecoveryLifetime = TimeSpan.FromSeconds(30);
@@ -21,6 +23,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     private readonly List<Task> _localConnections = [];
     private readonly List<Task> _workspaceConnections = [];
     private BrowserWorkspace? _workspace;
+    private DesktopShell? _desktop;
     private Guid _revision = Guid.NewGuid();
     private CompanionAccess? _access;
     private CompanionNetwork? _network;
@@ -31,6 +34,46 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
     {
         Enter();
         try { return Snapshot(); }
+        finally { _gate.Release(); }
+    }
+
+    internal Task AttachDesktopAsync(Guid launch, Stream response, CancellationToken token)
+    {
+        DesktopShell current;
+        Enter();
+        try
+        {
+            if (_desktop is null || _desktop.Id != launch) throw new CompanionControlConflictException();
+            current = _desktop;
+        }
+        finally { _gate.Release(); }
+        return current.AttachAsync(response, token);
+    }
+
+    internal async Task DesktopHandoffAsync(Guid launch, bool abandon, CancellationToken token)
+    {
+        DesktopShell current;
+        Enter();
+        try
+        {
+            if (_desktop is null || _desktop.Id != launch) throw new CompanionControlConflictException();
+            current = _desktop;
+            if (abandon) _desktop = null;
+        }
+        finally { _gate.Release(); }
+        // Never hold the owner lock while waiting for a browser process.
+        if (abandon)
+        {
+            await current.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+        if (!await current.Authenticated.WaitAsync(token).ConfigureAwait(false))
+            throw new CompanionControlConflictException();
+        Enter();
+        try
+        {
+            if (_desktop != current || current.Retired) throw new CompanionControlConflictException();
+        }
         finally { _gate.Release(); }
     }
 
@@ -71,7 +114,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
 
     private HostCompanionStatus Snapshot() => (_access?.Describe(instanceId, _revision)
         ?? new(hostId, instanceId, _revision, null, [], null, null)) with
-        { RelayOrigin = CompanionOrigin.Current, Direct = _network?.Addresses };
+        { RelayOrigin = CompanionOrigin.ForStatus, Direct = _network?.Addresses };
 
     // Never queue an owner action behind vault UI, revocation or shutdown.
     // A competing caller must get fresh status before making a new decision.
@@ -85,6 +128,8 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
 
     internal static bool Valid(HostCompanionCommand command)
         => command.HostId != Guid.Empty && command.ExpectedOwnerRevision != Guid.Empty
+            && (command.Action is HostCompanionActions.LaunchDesktop or HostCompanionActions.Close
+                || CompanionOrigin.ForStatus is not null)
             && (!command.ManagePackages || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetPackageManagement)
             && (!command.ManageStacks || command.Action is HostCompanionActions.Approve or HostCompanionActions.SetStackManagement)
             && (command.Action == HostCompanionActions.SetWorkerSettings
@@ -99,6 +144,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
                 HostCompanionActions.Provision or HostCompanionActions.Open or HostCompanionActions.Close
                     or HostCompanionActions.Invite or HostCompanionActions.Cancel or HostCompanionActions.PrepareRecovery
                     or HostCompanionActions.UnlinkHub or HostCompanionActions.EnableDirect or HostCompanionActions.LaunchBrowser
+                    or HostCompanionActions.LaunchDesktop
                     => command.Approval is null && command.DeviceId is null,
                 HostCompanionActions.LinkHub => command.Approval is null && command.DeviceId is null
                     && command.HubLink is { } link && CompanionHost.ValidName(link.Name)
@@ -126,9 +172,39 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
             token.ThrowIfCancellationRequested();
             if (command.HostId != hostId || command.ExpectedOwnerRevision != _revision)
                 throw new CompanionControlConflictException();
+            if (command.Action == HostCompanionActions.LaunchDesktop)
+            {
+                if (desktopAssets is null) throw new CompanionControlConflictException();
+                var next = await DesktopShell.StartAsync(desktopAssets, hostId, instanceId, _clock, desktopWorker,
+                    desktopPreferences, token).ConfigureAwait(false);
+                try
+                {
+                    if (_desktop is not null) await _desktop.DisposeAsync().ConfigureAwait(false);
+                    if (_workspace is not null)
+                    {
+                        await _workspace.DisposeAsync().ConfigureAwait(false);
+                        _workspace = null;
+                        await Task.WhenAll(_workspaceConnections).ConfigureAwait(false);
+                        _workspaceConnections.Clear();
+                    }
+                    token.ThrowIfCancellationRequested();
+                    _desktop = next;
+                    return new(Snapshot(), null) { BrowserLink = next.Launch(), DesktopLaunchId = next.Id };
+                }
+                catch
+                {
+                    await next.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+            }
             if (command.Action == HostCompanionActions.LaunchBrowser)
             {
                 if (!localBrowser || tunnel is null) throw new CompanionControlConflictException();
+                if (_desktop is not null)
+                {
+                    await _desktop.DisposeAsync().ConfigureAwait(false);
+                    _desktop = null;
+                }
                 _workspace ??= new BrowserWorkspace(hostId, instanceId, _clock);
                 return new(Snapshot(), null) { BrowserLink = _workspace.Launch() };
             }
@@ -250,6 +326,7 @@ internal sealed class CompanionOwner(Guid hostId, Guid instanceId, Func<Companio
         {
             _disposed = true;
             _recovery = null;
+            if (_desktop is not null) await _desktop.DisposeAsync().ConfigureAwait(false);
             if (_workspace is not null) await _workspace.DisposeAsync().ConfigureAwait(false);
             await Task.WhenAll(_workspaceConnections).ConfigureAwait(false);
             await CloseAsync().ConfigureAwait(false);

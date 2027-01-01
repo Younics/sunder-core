@@ -26,6 +26,15 @@ public sealed class RuntimeHealthProbeTests
             using var probe = new RuntimeHealthProbe(connectionState);
 
             Assert.True(await probe.IsRuntimeHealthyAsync(runtimeUrl, CancellationToken.None));
+            listener.Stop();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                probe.IsRuntimeHealthyAsync(runtimeUrl, new(canceled: true)));
+            Assert.False(await probe.IsRuntimeHealthyAsync(runtimeUrl, CancellationToken.None));
+            // A successful vacancy probe must release the port before its
+            // caller starts the real Host.
+            using var replacement = new TcpListener(endpoint);
+            replacement.Start();
+            Assert.True(await probe.IsRuntimeHealthyAsync(runtimeUrl, CancellationToken.None));
         }
         finally
         {

@@ -40,8 +40,9 @@ public partial class CompanionAccessWindow : Window
 
     private async void Browser_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is CompanionAccessViewModel access)
-            await access.OpenBrowserAsync(uri => Launcher.LaunchUriAsync(uri));
+        if (DataContext is CompanionAccessViewModel access &&
+            await access.OpenBrowserAsync(uri => Launcher.LaunchUriAsync(uri)) && access.InstalledShell && IsVisible)
+            Close();
     }
 
     private void Done_OnClick(object? sender, RoutedEventArgs e) => Close();

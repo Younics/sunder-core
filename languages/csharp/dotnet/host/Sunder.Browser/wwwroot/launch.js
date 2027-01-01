@@ -3,9 +3,9 @@ import * as profiles from "/profiles.js";
 import * as surface from "/surface.js";
 import { scan, stopScan } from "/scanner.js";
 
-export async function start(origin, takeInvitation) {
-    if (!isSecureContext || !crypto.subtle || !indexedDB || !window.BroadcastChannel) throw new Error();
-    const runtime = await dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin).create();
+export async function start(origin, takeInvitation, desktop = false) {
+    if (!isSecureContext || !crypto.subtle || (!desktop && (!indexedDB || !window.BroadcastChannel))) throw new Error();
+    const runtime = await (desktop ? dotnet : dotnet.withEnvironmentVariable("SUNDER_COMPANION_ORIGIN", origin)).create();
     runtime.setModuleImports("profiles", profiles);
     runtime.setModuleImports("surface", surface);
     const chooserActive = () => !document.hidden;
@@ -25,6 +25,8 @@ export async function start(origin, takeInvitation) {
         scan: () => scan(bytes => shell.ReadFrame(bytes)),
         stopScan,
         origin: () => origin,
+        desktopPort: () => desktop ? Number(location.port) : 0,
+        workspaceOpened: connected => performance.mark(connected ? "sunder.workspace.connected" : "sunder.workspace.unavailable"),
         openHub(url) {
             if (!/^https:\/\/hub\.sunderapp\.io\/remote(?:\?purpose=device&challenge=[a-f0-9]{64})?$/.test(url))
                 throw new Error("Invalid Hub address.");
@@ -62,14 +64,14 @@ export async function start(origin, takeInvitation) {
             const applyMotion = () => shell.ReduceMotion(motion.matches);
             applyMotion();
             motion.addEventListener("change", applyMotion);
-            navigator.serviceWorker?.register("/worker.js", { scope: "/", updateViaCache: "none" })
+            if (!desktop) navigator.serviceWorker?.register("/worker.js", { scope: "/", updateViaCache: "none" })
                 .catch(() => { /* The connected shell can run without installation support. */ });
         }
     });
     const config = runtime.getConfig();
     const exports = await runtime.getAssemblyExports(config.mainAssemblyName);
     const shell = exports.Sunder.Browser.BrowserApp;
-    const stopWatching = profiles.watch(id => shell.ProfileRemoved(id));
+    const stopWatching = desktop ? () => {} : profiles.watch(id => shell.ProfileRemoved(id));
     const refreshChooser = () => shell.SetChooserActive(chooserActive());
     document.addEventListener("visibilitychange", refreshChooser);
     document.addEventListener("resume", refreshChooser);

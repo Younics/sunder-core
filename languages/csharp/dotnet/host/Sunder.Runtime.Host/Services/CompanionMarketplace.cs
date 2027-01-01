@@ -98,7 +98,8 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
         var offset = request.Page * RuntimeBrowserChunk.MaxBytes;
         if (request.Operation == "installed-icon")
         {
-            var package = (await installed.ListAsync(token)).SingleOrDefault(p => p.PackageId == request.Id
+            using var read = await installed.OpenReadAsync(token);
+            var package = (await read.ListAsync(token)).SingleOrDefault(p => p.PackageId == request.Id
                 && p.Version == request.Version);
             if (package?.Icon is not { Length: > 0 } icon) return null;
             var file = package.ContentInventory.Single(f => f.Path == "payload/shared/" + icon);

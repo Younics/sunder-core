@@ -29,6 +29,10 @@ public sealed class ShellState
     // Keep the local Host's layout on disk while displaying another catalog.
     internal bool IsRemoteProjection { get; set; }
 
+    // The browser owns workspace navigation during native management.
+    // This is a window lifetime, never a saved startup preference.
+    internal bool IsDesktopManagement { get; set; }
+
     public Dictionary<string, RailPlacement> ViewPlacements { get; set; } = [];
 
     // App view ids are opaque; Runtime's package catalog does not enumerate all
@@ -85,7 +89,7 @@ public sealed class ShellState
 
     public ShellWindowPlacement? UseStackWizardWindowPlacement { get; set; }
 
-    public string ThemeId { get; set; } = SunderThemeDefinition.GraphiteDark.Id;
+    public string ThemeId { get; set; } = SunderThemeDefinition.GraphiteDarkId;
 
     public string? PreferredRuntimeUrl { get; set; }
 

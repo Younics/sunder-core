@@ -9,7 +9,8 @@ export function create() {
     frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
     frame.style.cssText = "position:absolute;visibility:hidden;border:none;display:block;z-index:1";
     frame.inert = true;
-    return { frame, rows: [], closed: false, queue: [], queued: 0, last: 0, calls: new Map(), requests: 0 };
+    return { frame, rows: [], closed: false, queue: [], queued: 0, last: 0, calls: new Map(), requests: 0,
+        placement: 0, interactive: false };
 }
 
 // The untrusted child supplies only the operation body and local call number.
@@ -46,7 +47,7 @@ function viewMessage(surface, {view, id, body, phase}) {
     if (view === "open") {
         if (surface.pending || typeof body !== "string" || body.length > 8192) return false;
         const {frame} = surface;
-        if (!surface.ready || !surface.revealed || surface.blocked || frame.inert || document.hidden ||
+        if (!surface.interactive || surface.blocked || frame.inert || document.hidden ||
             document.activeElement !== frame || !navigator.userActivation?.isActive) {
             surface.port.postMessage({view:"denied"});
             return true;
@@ -124,11 +125,14 @@ export function add(surface, name, bytes) {
     return binary ? file : null;
 }
 
-export function place(surface, x, y, width, height) {
+export function place(surface, x, y, width, height, parked = false) {
+    if (surface.closed) return;
     const {frame} = surface;
     Object.assign(frame.style, { left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px` });
     surface.bounds = {x, y, width, height};
+    surface.placed = !parked && width > 0 && height > 0;
     if (surface.cover) clip(surface);
+    updateInput(surface);
 }
 
 // An iframe is above the canvas even when the corresponding control is
@@ -200,16 +204,164 @@ export function drawer(surface, compact, progress, blocked) {
         frame.style.borderRadius = "";
     }
     surface.blocked = blocked || !!surface.hidden;
-    blocked = surface.blocked || !surface.revealed;
+    surface.compact = compact;
     // Initial and linked navigation can both await layout. A parked frame
     // can lay out while invisible, but stops painting when it is idle.
     frame.style.display = surface.hidden && surface.ready && !surface.delivery ? "none" : "block";
-    frame.style.visibility = !surface.hidden && surface.revealed ? "visible" : "hidden";
-    frame.inert = blocked;
-    frame.style.pointerEvents = blocked ? "none" : "";
     frame.style.filter = progress > 0 ? `brightness(${1 - .55 * progress})` : "";
-    frame.classList.toggle("compact", compact && !blocked);
-    if (blocked && document.activeElement === frame) frame.blur();
+    updateInput(surface);
+}
+
+// Keep the iframe in normal hit testing during its first layout. Switching
+// pointer-events back on at the end can lose the first touch in Chromium.
+// The shell intercepts gestures until the child has an input target. Neither
+// the child's layout acknowledgement nor its inert body grants any authority.
+function updateInput(surface) {
+    const { frame, guard } = surface;
+    const visible = surface.placed && surface.revealed && !surface.hidden && !surface.closed;
+    const blocked = !visible || surface.blocked || document.hidden;
+    frame.style.visibility = visible ? "visible" : "hidden";
+    frame.inert = !!blocked;
+    frame.style.pointerEvents = blocked ? "none" : "";
+    frame.classList.toggle("compact", !!surface.compact && !blocked);
+    if (blocked) {
+        if (document.activeElement === frame) frame.blur();
+        frame.tabIndex = -1;
+        if (guard || surface.interactive) {
+            surface.interactive = false;
+            clearGuard(surface);
+            if (!surface.closed) surface.port.postMessage({input:"park", id:++surface.placement});
+        }
+        return;
+    }
+    if (surface.interactive) return;
+    const box = frame.getBoundingClientRect();
+    const active = guard ?? installGuard(surface);
+    Object.assign(active.element.style, { left:`${box.left}px`, top:`${box.top}px`,
+        width:`${box.width}px`, height:`${box.height}px`, borderRadius:frame.style.borderRadius });
+    const width = frame.clientWidth, height = frame.clientHeight;
+    if (active.width === width && active.height === height) return;
+    Object.assign(active, { id:++surface.placement, width, height, phase:"layout" });
+    surface.port.postMessage({input:"layout", id:active.id, width, height});
+}
+
+function installGuard(surface) {
+    const element = document.createElement("div");
+    element.tabIndex = -1;
+    element.setAttribute("role", "status");
+    element.setAttribute("aria-label", "Opening view");
+    element.style.cssText = "position:fixed;z-index:3;touch-action:none;pointer-events:auto";
+    element.style.background = surface.theme === "light" ? "#ededec" : "#19191c";
+    const guard = surface.guard = { element, pointers:new Set(), keys:new Set(), events:new AbortController() };
+    // Outside the Avalonia input root: its pointer capture must not intercept
+    // a release or convert it into a drawer gesture.
+    document.body.append(element);
+    const swallow = event => { event.preventDefault(); event.stopPropagation(); };
+    element.onpointerdown = event => {
+        swallow(event);
+        element.focus({preventScroll:true});
+        element.setPointerCapture(event.pointerId);
+        guard.pointers.add(event.pointerId);
+    };
+    // Focus or pointer capture can move outside the cover before release.
+    // Only intercept the remainder of gestures that started on this cover.
+    const options = {capture:true, signal:guard.events.signal};
+    const release = event => {
+        if (!guard.pointers.delete(event.pointerId)) return;
+        swallow(event);
+        // Consume any click generated in the same gesture before uncovering.
+        cancelAnimationFrame(guard.releasing);
+        guard.releasing = requestAnimationFrame(() => { guard.releasing = null; enter(surface, guard); });
+    };
+    window.addEventListener("pointerup", release, options);
+    window.addEventListener("pointercancel", release, options);
+    element.onlostpointercapture = event => { if (!event.buttons) release(event); };
+    element.onclick = element.oncontextmenu = element.onwheel = swallow;
+    const key = event => event.code || `${event.location}:${event.key}`;
+    window.addEventListener("keydown", event => {
+        if (event.target !== element && event.target !== surface.frame && !guard.keys.has(key(event))) return;
+        swallow(event);
+        guard.keys.add(key(event));
+    }, options);
+    window.addEventListener("keyup", event => {
+        if (!guard.keys.delete(key(event))) return;
+        swallow(event);
+        enter(surface, guard);
+    }, options);
+    window.addEventListener("blur", () => {
+        guard.keys.clear();
+        guard.pointers.clear();
+        enter(surface, guard);
+    }, {signal:guard.events.signal});
+    guard.timeout = setTimeout(() => {
+        if (surface.guard === guard && !document.hidden) close(surface);
+    }, 30000);
+    return guard;
+}
+
+function clearGuard(surface) {
+    const guard = surface.guard;
+    if (!guard) return;
+    surface.guard = null;
+    guard.events.abort();
+    clearTimeout(guard.timeout);
+    cancelAnimationFrame(guard.releasing);
+    cancelAnimationFrame(guard.retry);
+    guard.element.remove();
+}
+
+function held(guard) {
+    return guard.pointers.size > 0 || guard.keys.size > 0 || guard.releasing != null;
+}
+
+function enter(surface, guard) {
+    if (surface.guard !== guard || guard.phase !== "waiting" || held(guard)) return;
+    guard.phase = "enter";
+    surface.port.postMessage({input:"enter", id:guard.id});
+}
+
+function inputReply(surface, {input, id}) {
+    const {frame, guard} = surface;
+    if (!guard || id !== guard.id) return;
+    if (input === "resize" && guard.phase === "enter") {
+        guard.width = null;
+        updateInput(surface);
+        return;
+    }
+    if (input !== guard.phase) return;
+    if (input === "layout") {
+        guard.phase = "waiting";
+        enter(surface, guard);
+        return;
+    }
+    if (input !== "enter") return;
+    if (held(guard)) {
+        // A gesture began while the child was acknowledging entry.
+        guard.width = null;
+        updateInput(surface);
+        return;
+    }
+    const rect = frame.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    // A shell overlay or a pending resize can temporarily cover the center.
+    // Probe synchronously, with no chance to dispatch a gesture between the
+    // hit test and restoring the cover. Never reveal through another control.
+    guard.element.style.pointerEvents = "none";
+    const hit = document.elementFromPoint(x, y);
+    if (hit !== frame || frame.inert || document.hidden ||
+        frame.clientWidth !== guard.width || frame.clientHeight !== guard.height) {
+        guard.element.style.pointerEvents = "auto";
+        guard.phase = "retry";
+        guard.retry = requestAnimationFrame(() => {
+            if (surface.guard !== guard || guard.phase !== "retry") return;
+            guard.width = null;
+            updateInput(surface);
+        });
+        return;
+    }
+    clearGuard(surface);
+    frame.removeAttribute("tabindex");
+    surface.interactive = true;
 }
 
 export function changeTheme(surface, light) {
@@ -240,7 +392,8 @@ export async function show(surface, viewId, theme) {
                 // A preference can change while the package is starting.
                 changeTheme(surface, surface.theme === "light");
                 resolve();
-            } else if (!(data?.view ? viewMessage(surface, data) : enqueue(surface, data))) close(surface);
+            } else if (data?.input) inputReply(surface, data);
+            else if (!(data?.view ? viewMessage(surface, data) : enqueue(surface, data))) close(surface);
         };
         frame.onerror = fail;
         frame.onload = () => {
@@ -273,19 +426,20 @@ export function reveal(surface) {
     if (surface.closed || !surface.ready) throw new Error();
     if (!surface.revealed) {
         surface.revealed = true;
+        // A suspended tab cannot run the child's layout callback. Park it
+        // without expiring the document and start a fresh placement on return.
+        surface.visibility = () => updateInput(surface);
+        document.addEventListener("visibilitychange", surface.visibility);
         surface.port.postMessage("present");
-        if (!surface.blocked) {
-            surface.frame.inert = false;
-            surface.frame.style.pointerEvents = "";
-        }
     }
-    if (!surface.hidden) surface.frame.style.visibility = "visible";
+    updateInput(surface);
 }
 
 export async function close(surface) {
     if (surface.closed) return surface.closing;
     surface.closed = true;
-    surface.frame.style.visibility = "hidden";
+    if (surface.visibility) document.removeEventListener("visibilitychange", surface.visibility);
+    updateInput(surface);
     surface.cancel?.();
     surface.rows.length = 0;
     surface.queue.length = 0;

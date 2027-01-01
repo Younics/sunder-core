@@ -25,14 +25,14 @@ public sealed partial class AgentPackageReleaseSmokeTests
         var inputs = archives.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => AgentFamilyArchiveInput.Read(pair.Key, pair.Value)).ToArray();
         await using var host = await DevelopmentPackageFamilyHost.CreateAsync(archives, imports, archives.Keys.Order(StringComparer.Ordinal).ToArray(), deadline.Token);
         await host.LoadAsync(deadline.Token);
-        VerifyFamily();
+        await VerifyFamilyAsync();
         var initial = host.CaptureWorkers();
         var unload = await host.Sessions.LoadStartupDevPackagesAsync([], deadline.Token);
         Assert.True(unload.Success, string.Join(" | ", unload.Errors));
         Assert.Empty(host.Owner.State.ActiveSession.LoadedPackageMap);
         await DevelopmentPackageFamilyHost.AssertStoppedAsync(initial);
         await host.LoadAsync(deadline.Token);
-        VerifyFamily();
+        await VerifyFamilyAsync();
         var reloaded = host.CaptureWorkers();
         var stage = await host.Sessions.StageAsync(new(archives.Keys.Order(StringComparer.Ordinal).ToArray()), deadline.Token);
         Assert.True(stage.Success, string.Join(" | ", stage.Errors));
@@ -51,11 +51,11 @@ public sealed partial class AgentPackageReleaseSmokeTests
         Assert.All(replacements, pair => Assert.Same(pair.Value, host.Owner.State.ActiveSession.LoadedPackageMap[pair.Key].Worker));
         Assert.Equal(archives.Count, host.CaptureWorkers().Length);
         await DevelopmentPackageFamilyHost.AssertStoppedAsync(reloaded);
-        VerifyFamily();
+        await VerifyFamilyAsync();
 
         var output = Environment.GetEnvironmentVariable("SUNDER_AGENT_UI_SNAPSHOT_DIR")!;
         Directory.CreateDirectory(output);
-        var snapshot = Assert.Single(host.Ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()), source => source.PackageId == AgentPackageId);
+        var snapshot = Assert.Single(await host.Ui.GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier(), deadline.Token), source => source.PackageId == AgentPackageId);
         var package = Assert.Single(host.Sessions.GetActivePackages(), package => package.PackageId == AgentPackageId);
         using var lease = host.Ui.AcquireCurrent(snapshot.SnapshotId);
         Assert.NotNull(lease);
@@ -69,10 +69,11 @@ public sealed partial class AgentPackageReleaseSmokeTests
         await using var metadata = new FileStream(Path.Combine(output, "metadata.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await JsonSerializer.SerializeAsync(metadata, handoff, AgentFamilyArtifactHandoff.Json, deadline.Token);
 
-        void VerifyFamily()
+        async Task VerifyFamilyAsync()
         {
             Assert.Equal(archives.Keys.Order(StringComparer.Ordinal), host.Owner.State.ActiveSession.LoadedPackageMap.Keys.Order(StringComparer.Ordinal));
-            Assert.Equal(baseline.AppPackageIds, host.Ui.GetActiveSnapshots(PackageTargetSelection.GetCurrentRuntimeIdentifier()).Select(source => source.PackageId).Order(StringComparer.Ordinal));
+            var snapshots = await host.Ui.GetActiveSnapshotsAsync(PackageTargetSelection.GetCurrentRuntimeIdentifier(), deadline.Token);
+            Assert.Equal(baseline.AppPackageIds, snapshots.Select(source => source.PackageId).Order(StringComparer.Ordinal));
             baseline.VerifyProviders(host.Services.GetRequiredService<RuntimeRpcCatalog>().GetSnapshot().Providers);
             VerifyReleasedSqliteBytes(archives.Values.ToArray(), baseline.PackageVersionFor(SemanticMemoryPackageId),
                 host.Folders[SemanticMemoryPackageId]);

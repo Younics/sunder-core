@@ -24,7 +24,7 @@ internal sealed class PackageStoreCoordinator
         _store = store;
         _packagePolicies = packagePolicies;
         _stages = new PackageStoreStageManager(store, archiveInstaller, packagePolicies);
-        _transactions = new PackageStoreTransactionManager(paths, store, faultInjector);
+        _transactions = new PackageStoreTransactionManager(paths, faultInjector);
         _recovery = new PackageStoreRecovery(paths, store, _transactions);
     }
 
@@ -147,41 +147,29 @@ internal sealed class PackageStoreCoordinator
                 PackageStoreCommitDisposition.RolledBack);
         }
 
+        // Taking a stage transfers cleanup to this call, including while a
+        // preceding reader is still validating an installed directory.
+        await using var binding = stage.LocalBindingAuthority;
+        InstalledPackageStore.UpdateLease update;
+        try
+        {
+            update = await _store.OpenUpdateAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            PackageStoreStageManager.Cleanup(stage.PreparedArchives);
+            await _transactions.DiscardPreparedAsync(stageId).ConfigureAwait(false);
+            throw;
+        }
+        using var commit = update;
         if (stage.BaseCatalogGeneration != CatalogGeneration)
         {
-            try
-            {
-                PackageStoreStageManager.Cleanup(stage.PreparedArchives);
-                if (stage.LocalBindingAuthority is not null)
-                {
-                    await stage.LocalBindingAuthority.DisposeAsync().ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                await _transactions.DiscardPreparedAsync(stageId).ConfigureAwait(false);
-            }
+            PackageStoreStageManager.Cleanup(stage.PreparedArchives);
+            await _transactions.DiscardPreparedAsync(stageId).ConfigureAwait(false);
             return new PackageStoreCommitResult(
                 PackageOperationResults.Failure(
                     $"Package store stage '{stageId}' is stale because the installed package catalog changed before commit."),
                 PackageStoreCommitDisposition.RolledBack);
-        }
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                PackageStoreStageManager.Cleanup(stage.PreparedArchives);
-                if (stage.LocalBindingAuthority is not null)
-                {
-                    await stage.LocalBindingAuthority.DisposeAsync().ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                await _transactions.DiscardPreparedAsync(stageId).ConfigureAwait(false);
-            }
-            cancellationToken.ThrowIfCancellationRequested();
         }
 
         PackageStoreCommitResult result;
@@ -194,10 +182,6 @@ internal sealed class PackageStoreCoordinator
             catch (InvalidDataException exception)
             {
                 PackageStoreStageManager.Cleanup(stage.PreparedArchives);
-                if (stage.LocalBindingAuthority is not null)
-                {
-                    await stage.LocalBindingAuthority.DisposeAsync().ConfigureAwait(false);
-                }
                 return new PackageStoreCommitResult(
                     PackageOperationResults.Failure(
                         $"Failed to commit package store transaction '{stageId}': {exception.Message}"),
@@ -210,7 +194,7 @@ internal sealed class PackageStoreCoordinator
             {
                 await _transactions.MarkRuntimePublicationRequiredAsync(stageId).ConfigureAwait(false);
             }
-            result = await _transactions.CommitAsync(stage, cancellationToken, durableCommitStarted);
+            result = await _transactions.CommitAsync(stage, update, cancellationToken, durableCommitStarted);
             if (result.Disposition == PackageStoreCommitDisposition.Committed
                 && !retainCutoverForPublication)
             {
@@ -236,12 +220,8 @@ internal sealed class PackageStoreCoordinator
         }
         catch
         {
-            await AdvanceCatalogGenerationIfDesiredCatalogIsAuthoritativeAsync(stage)
+            await AdvanceCatalogGenerationIfDesiredCatalogIsAuthoritativeAsync(stage, update)
                 .ConfigureAwait(false);
-            if (stage.LocalBindingAuthority is not null)
-            {
-                await stage.LocalBindingAuthority.DisposeAsync().ConfigureAwait(false);
-            }
             throw;
         }
         finally
@@ -253,11 +233,6 @@ internal sealed class PackageStoreCoordinator
         {
             Interlocked.Increment(ref _catalogGeneration);
         }
-        if (stage.LocalBindingAuthority is not null)
-        {
-            await stage.LocalBindingAuthority.DisposeAsync().ConfigureAwait(false);
-        }
-
         return result;
     }
 
@@ -341,7 +316,7 @@ internal sealed class PackageStoreCoordinator
     }
 
     private async Task AdvanceCatalogGenerationIfDesiredCatalogIsAuthoritativeAsync(
-        PendingStoreStage stage)
+        PendingStoreStage stage, InstalledPackageStore.UpdateLease update)
     {
         if (PackageStorePolicy.CatalogsEqual(stage.PreviousPackages, stage.DesiredPackages))
         {
@@ -350,7 +325,7 @@ internal sealed class PackageStoreCoordinator
 
         try
         {
-            var catalog = await _store.ListAsync(CancellationToken.None).ConfigureAwait(false);
+            var catalog = await update.ListAsync(CancellationToken.None).ConfigureAwait(false);
             if (PackageStorePolicy.CatalogsEqual(catalog, stage.DesiredPackages))
             {
                 Interlocked.CompareExchange(

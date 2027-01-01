@@ -7,13 +7,20 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.Browser;
 
-internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface, ICompanionWorkspaceSurface
+internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface,
+    ICompanionWorkspaceSurface, ICompanionViewportSurface
 {
     // The verified asset cache already scopes byte arrays to an enrollment.
     // Reuse a Blob only for the very same array and framework path, without
     // extending the lifetime of those bytes or trusting an earlier hash.
     private sealed record Attachment(string Name, JSObject Blob);
     private static readonly ConditionalWeakTable<byte[], Attachment> Blobs = new();
+
+    internal static void RememberBlob(byte[] bytes, string name, JSObject blob)
+    {
+        // Different paths can name the same bytes. Only retain one.
+        if (!Blobs.TryAdd(bytes, new(name, blob))) blob.Dispose();
+    }
 
     internal static void ReleaseAsset(byte[] bytes)
     {
@@ -24,11 +31,14 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
 
     private readonly JSObject _surface = Create();
     private Rect? _bounds;
+    private Size _initialSize;
     private bool _disposed;
     private bool _light;
     private bool _parked;
 
     public Control Content { get; } = new Border();
+
+    public void SetInitialSize(Size size) => _initialSize = size;
 
     public void SetLightTheme(bool light)
     {
@@ -44,7 +54,14 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     public void Cover(Rect? overlay, bool dim, bool dragging, bool hidden)
     {
         if (_disposed) return;
-        _parked = hidden;
+        if (_parked != hidden)
+        {
+            _parked = hidden;
+            if (hidden && _bounds is { } previous) _initialSize = previous.Size;
+            _bounds = null;
+            if (hidden) Arrange(null, EventArgs.Empty);
+            else Content.InvalidateArrange();
+        }
         var box = overlay.GetValueOrDefault();
         SetCover(_surface, box.X, box.Y, box.Width, box.Height, dim, dragging || overlay.HasValue, hidden);
     }
@@ -62,8 +79,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
             }
             else if (Add(_surface, name, bytes) is { } blob)
             {
-                // Different paths can name the same bytes. Only retain one.
-                if (!Blobs.TryAdd(bytes, new(name, blob))) blob.Dispose();
+                RememberBlob(bytes, name, blob);
             }
         }
         await Show(_surface, view.ViewId, _light ? "light" : "dark").WaitAsync(token);
@@ -72,12 +88,18 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     private void Arrange(object? sender, EventArgs args)
     {
         if (_disposed) return;
-        var bounds = _parked ? new Rect(0, 0, 420, 600)
-            : TopLevel.GetTopLevel(Content) is { } root && Content.TranslatePoint(default, root) is { } offset
-            ? new Rect(offset, Content.Bounds.Size) : default;
+        Rect bounds;
+        if (_parked)
+        {
+            var size = _initialSize is { Width: > 0, Height: > 0 } ? _initialSize : Content.Bounds.Size;
+            bounds = new Rect(size);
+        }
+        else if (TopLevel.GetTopLevel(Content) is { } root && Content.TranslatePoint(default, root) is { } offset)
+            bounds = new Rect(offset, Content.Bounds.Size);
+        else return;
         if (_bounds == bounds) return;
         _bounds = bounds;
-        Place(_surface, bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        Place(_surface, bounds.X, bounds.Y, bounds.Width, bounds.Height, _parked);
     }
 
     public Task RevealAsync(CancellationToken token)
@@ -121,7 +143,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     [JSImport("add", "surface")]
     private static partial void AddBlob(JSObject surface, string name, JSObject blob);
     [JSImport("place", "surface")]
-    private static partial void Place(JSObject surface, double x, double y, double width, double height);
+    private static partial void Place(JSObject surface, double x, double y, double width, double height, bool parked);
     [JSImport("drawer", "surface")]
     private static partial void SetDrawer(JSObject surface, bool compact, double progress, bool blocked);
     [JSImport("cover", "surface")]

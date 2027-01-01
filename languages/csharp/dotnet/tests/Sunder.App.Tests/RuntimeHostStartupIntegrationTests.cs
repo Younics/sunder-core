@@ -46,6 +46,9 @@ public sealed class RuntimeHostStartupIntegrationTests
         };
         var connection = new RuntimeConnectionState(url, address => HostConnectionInfoStore.LoadPreferredFor(
             address, discovery, Path.Combine(runtimeRoot, RuntimeStateDescriptor.ConnectionFile)));
+        // This collection runs without other tests. Observe the default proxy
+        // before any transport can cache it, including on the second startup.
+        using var proxy = new ProxyCheck(url);
         using var transport = new RuntimeClientTransport(connection.GetConnectionInfo);
         // Own just these two processes. The flyout still uses the real launch arguments,
         // discovery, authenticated Host API and durable lifecycle state.
@@ -56,7 +59,8 @@ public sealed class RuntimeHostStartupIntegrationTests
             isRuntimeLeaseAvailable: () => RuntimeLocalState.IsLeaseAvailable(runtimeRoot),
             runtimeResourcePolicyFilePath: root.GetPath("resource-policy.json"));
         using var state = new ShellStateService(root.GetPath("shell-state.json"));
-        using var model = new MainWindowViewModel(new TestWindowLauncher(), state, new([], new(), [], [], "", ""),
+        var windows = new TestWindowLauncher();
+        using var model = new MainWindowViewModel(windows, state, new([], new(), [], [], "", ""),
             PackageViewHostService.Empty, connection, new RuntimeApiClientFactory(transport), manager, null,
             new NotificationCenterService(root.GetPath("notifications.json")));
         var window = new MainWindow { DataContext = model };
@@ -69,6 +73,9 @@ public sealed class RuntimeHostStartupIntegrationTests
             var original = await host.GetHandshakeAsync(token);
             Assert.True(await manager.ConnectForStartupAsync(url, token));
             Assert.Equal(original.SupervisorInstanceId, (await host.GetHandshakeAsync(token)).SupervisorInstanceId);
+            Assert.Equal((await host.GetStatusAsync(token)).RuntimeInstanceId,
+                (await transport.ProbeHandshakeAsync(token)).RuntimeInstanceId);
+            Assert.Equal(0, proxy.Lookups);
             await manager.StopAsync(url, token);
             Assert.False(await manager.ConnectForStartupAsync(url, token));
             await host.ShutdownHostAsync(token);
@@ -127,8 +134,85 @@ public sealed class RuntimeHostStartupIntegrationTests
             await devices.ActionCommand.ExecuteAsync("back");
             Assert.True(devices.Listing && devices.RemoteAccess);
             flyout.Hide();
+            // A request from the installed shell should surface the same
+            // device picker and native consent UI without starting anything.
+            await window.ShowDesktopPanelAsync(HostDesktopWindow.Devices);
+            Assert.True(flyout.IsOpen);
+            Assert.NotSame(devices, picker.DataContext);
+            flyout.Hide();
+            var showing = window.ShowDesktopPanelAsync(HostDesktopWindow.RemoteAccess);
+            var dialog = Assert.Single(window.OwnedWindows.OfType<CompanionAccessWindow>());
+            try
+            {
+                var access = Assert.IsType<CompanionAccessViewModel>(dialog.DataContext);
+                while (!access.ShowSetup) await Task.Delay(25, token);
+                Assert.False(access.Confirmed || access.IsOpen || access.HasInvitation);
+            }
+            finally { dialog.Close(); }
+            await showing.WaitAsync(token);
+            await window.ShowDesktopPanelAsync(HostDesktopWindow.Packages);
+            Assert.Equal(0, windows.PackagesOpened);
+            var requests = 0;
+            var native = new TaskCompletionSource<DesktopEntry.ForwardLaunch?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var entry = new DesktopEntry(() => { requests++; return native.Task; }) { Connections = selector.Connections };
+            try
+            {
+                var owner = connection.BindLocalOperation(url)!;
+                var opening = entry.RequestAsync(owner, HostDesktopWindow.Devices, token, token);
+                Assert.Null(entry.Active);
+                entry.Ready(owner);
+                while (entry.Active is null) await Task.Delay(10, token);
+                var chooser = Assert.IsType<DesktopDevicesWindow>(entry.Active);
+                var list = Assert.IsType<DevicePickerViewModel>(chooser.DataContext);
+                Assert.True(chooser.IsVisible && list.NativeWorkspace && list.RemoteAccess);
+                Assert.False(list.CanOpenBrowser);
+                var here = Assert.Single(list.Rows, row => row.Selected);
+                while (here.Availability == "Checking…") await Task.Delay(10, token);
+                Assert.Equal("Runtime stopped", here.Availability);
+                list.InspectCommand.Execute(here);
+                Assert.True(list.LocalDetails);
+                list.SetLocalStatus("Connected");
+                await list.RefreshCommand.ExecuteAsync(null).WaitAsync(token);
+                Assert.Equal("Runtime stopped", here.Availability);
+                Assert.False(here.Ready);
+                await list.ActionCommand.ExecuteAsync("back");
+                list.SetLocalStatus("Connected");
+                await list.RefreshCommand.ExecuteAsync(null).WaitAsync(token);
+                Assert.Equal("Runtime stopped", Assert.Single(list.Rows, row => row.Selected).Availability);
+                await entry.ForwardAsync(new(AppLaunchRequestKind.None), token);
+                Assert.Same(chooser, entry.Active);
+                await list.ActionCommand.ExecuteAsync("close");
+                Assert.Null(await opening.WaitAsync(token));
+                var pairing = entry.RequestAsync(owner, HostDesktopWindow.RemoteAccess, token, token);
+                var accessWindow = Assert.IsType<CompanionAccessWindow>(entry.Active);
+                var access = Assert.IsType<CompanionAccessViewModel>(accessWindow.DataContext);
+                while (!access.ShowSetup) await Task.Delay(10, token);
+                Assert.False(access.CanOpenBrowser || access.Confirmed || access.IsOpen);
+                accessWindow.Close();
+                Assert.Null(await pairing.WaitAsync(token));
+                Assert.Null(await entry.RequestAsync(connection.BindLocalOperation(url)!, HostDesktopWindow.Packages, token, token));
+                Assert.Null(await entry.RequestAsync(owner, HostDesktopWindow.Packages, new(canceled: true), token));
+                Assert.Equal(0, requests);
+                using var browser = new CancellationTokenSource();
+                var manage = entry.RequestAsync(owner, HostDesktopWindow.Packages, browser.Token, token);
+                var repeated = entry.RequestAsync(owner, HostDesktopWindow.Packages, browser.Token, token);
+                var queued = entry.RequestAsync(owner, HostDesktopWindow.RemoteAccess, browser.Token, token);
+                Assert.Equal(1, requests);
+                browser.Cancel();
+                native.SetResult((_, _) => throw new InvalidOperationException("Unexpected launch request."));
+                Assert.Equal(token, await manage.WaitAsync(token));
+                Assert.Null(await repeated.WaitAsync(token));
+                Assert.Null(await queued.WaitAsync(token));
+            }
+            finally { entry.Close(); }
+            Assert.Equal(HostRuntimeState.Stopped, (await host.GetStatusAsync(token)).State);
+            await model.StartRuntimeCommand.ExecuteAsync(null).WaitAsync(token);
+            Assert.True(model.IsRuntimeReady, model.RuntimeLastError);
+            await window.ShowDesktopPanelAsync(HostDesktopWindow.Packages);
+            Assert.Equal(1, windows.PackagesOpened);
             await host.ShutdownHostAsync(token);
             await WaitForHostExitAsync();
+            Assert.Equal(0, proxy.Lookups);
         }
         finally
         {
@@ -224,6 +308,36 @@ public sealed class RuntimeHostStartupIntegrationTests
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Delay(50, cancellationToken);
         }
+    }
+
+    private sealed class ProxyCheck : IWebProxy, IDisposable
+    {
+        private readonly IWebProxy _previous = HttpClient.DefaultProxy;
+        private readonly Uri _url;
+        private int _lookups;
+
+        internal ProxyCheck(Uri url)
+        {
+            _url = url;
+            HttpClient.DefaultProxy = this;
+        }
+
+        internal int Lookups => Volatile.Read(ref _lookups);
+        public ICredentials? Credentials { get; set; }
+
+        public bool IsBypassed(Uri host)
+        {
+            if (host.Authority == _url.Authority) Interlocked.Increment(ref _lookups);
+            return true;
+        }
+
+        public Uri GetProxy(Uri destination)
+        {
+            IsBypassed(destination);
+            return destination;
+        }
+
+        public void Dispose() => HttpClient.DefaultProxy = _previous;
     }
 
     private static int ReservePort()

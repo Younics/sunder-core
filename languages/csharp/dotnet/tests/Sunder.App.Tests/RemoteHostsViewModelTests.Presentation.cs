@@ -212,7 +212,7 @@ public sealed partial class RemoteHostsViewModelTests
             model.Compact = true;
             Assert.Same(primary.Content, model.PresentationContent);
             Assert.False(model.ShowPresentationHeader || primary.Covered);
-            Assert.Equal(10, surfaces.Count);
+            Assert.Equal(5, surfaces.Count);
             Assert.Empty(session.Updates);
         });
 

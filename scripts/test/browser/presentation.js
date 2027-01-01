@@ -49,7 +49,65 @@ async function exerciseTransfer(rows) {
             }),
         ]);
         if (small.byteLength || surface.rows.length || surface.frame.contentDocument !== null) throw new Error();
+        step = "guarded placement";
         shell.reveal(surface);
+        const { frame } = surface;
+        const entered = async () => {
+            for (let count = 0; count < 120 && !surface.closed && !surface.interactive; count++)
+                await new Promise(requestAnimationFrame);
+            if (!surface.interactive || surface.guard || frame.inert || frame.hasAttribute("tabindex") ||
+                document.elementFromPoint(180, 300) !== frame) throw new Error();
+        };
+        if (surface.interactive || !surface.guard || frame.inert ||
+            document.elementFromPoint(180, 300) !== surface.guard.element) throw new Error();
+        await entered();
+        step = "park and cancel placement";
+        shell.cover(surface, 0, 0, 0, 0, false, false, true);
+        if (!frame.inert || surface.interactive || frame.style.display !== "none") throw new Error();
+        shell.cover(surface, 0, 0, 0, 0, false, false, false);
+        const first = surface.guard;
+        shell.place(surface, 0, 0, 324, 517);
+        shell.drawer(surface, true, 1, true);
+        await new Promise(requestAnimationFrame);
+        if (surface.interactive || !frame.inert || first.element.isConnected) throw new Error();
+        step = "zero-size and suspended placement";
+        shell.place(surface, 0, 0, 0, 0);
+        shell.drawer(surface, true, 0, false);
+        if (surface.guard || !frame.inert) throw new Error();
+        shell.place(surface, 0, 0, 340, 530);
+        const suspended = surface.guard;
+        Object.defineProperty(document, "hidden", {configurable:true, value:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+        if (surface.guard || !frame.inert || suspended.element.isConnected) throw new Error();
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+        if (surface.interactive || !(surface.guard.id > suspended.id)) throw new Error();
+        step = "temporary overlay during rotation";
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0;z-index:2";
+        document.body.append(overlay);
+        shell.place(surface, 0, 0, 520, 325);
+        for (let count = 0; count < 60 && surface.guard?.phase !== "retry"; count++)
+            await new Promise(requestAnimationFrame);
+        if (surface.guard?.phase !== "retry" || surface.interactive || surface.closed) throw new Error();
+        overlay.remove();
+        step = "held keys and focus transfer";
+        const cover = surface.guard.element;
+        const key = (node, type, code) => node.dispatchEvent(new KeyboardEvent(type, {code, bubbles:true, cancelable:true}));
+        cover.focus();
+        if (key(cover, "keydown", "KeyA") || key(cover, "keydown", "KeyB")) throw new Error();
+        cover.blur();
+        if (key(document, "keyup", "KeyA")) throw new Error();
+        for (let count = 0; count < 60 && surface.guard?.phase !== "waiting"; count++)
+            await new Promise(requestAnimationFrame);
+        if (surface.guard?.phase !== "waiting" || surface.interactive || key(document, "keyup", "KeyB")) throw new Error();
+        step = "resume and retire";
+        await entered();
+        shell.drawer(surface, true, 1, true);
+        shell.drawer(surface, true, 0, false);
+        const final = surface.guard;
+        await shell.close(surface);
+        if (surface.interactive || frame.isConnected || final.element.isConnected) throw new Error();
     } finally {
         await shell.close(surface);
         root.remove();
@@ -80,6 +138,21 @@ async function exercise(view, theme, width, expected, rows) {
             next = receive();
         } else if (rows) {
             const first = await next;
+            if (expected === "close during profile" || expected === "reject profile") {
+                if (first?.action !== "submit" || JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
+                next = receive();
+                if (expected === "reject profile") {
+                    port1.postMessage({ call:first.call, kind:"value", body:"null" });
+                    if (await next !== "unavailable") throw new Error();
+                    next = receive();
+                }
+                // A close can arrive before Avalonia has created Application.Current.
+                // Neither a late reply nor a rejected profile may activate a view.
+                port1.postMessage("close");
+                port1.postMessage({ call:first.call, kind:"value", body:profile });
+                if (await next !== "closed") throw new Error();
+                return;
+            }
             if (first?.action === "submit") {
                 if (JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
                 next = receive();
@@ -148,6 +221,8 @@ try {
     const rows = await Promise.all(paths.map(async path => [
         path.slice("/package/".length), new Uint8Array(await (await fetch(path)).arrayBuffer()),
     ]));
+    await exercise("home", "dark", 360, "close during profile", rows);
+    await exercise("home", "dark", 360, "reject profile", rows);
     await exercise("other", "dark", 360, "ready", rows);
     await exercise("picker", "dark", 360, "ready", rows);
     // Missing runtime bytes must fail inside the sandbox before any service call.

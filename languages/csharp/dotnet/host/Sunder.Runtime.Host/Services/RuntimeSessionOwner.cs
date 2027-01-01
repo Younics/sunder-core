@@ -1138,15 +1138,18 @@ internal sealed class RuntimeSessionOwner
     }
 }
 
-internal sealed class RuntimeSnapshotService(RuntimeSessionOwner sessions)
+internal sealed class RuntimeSnapshotService(RuntimeSessionOwner sessions, InstalledPackageStore store)
 {
     public RuntimePackageSnapshot GetSnapshot() => sessions.GetSnapshot();
 
     public RuntimeCompanionPackagePage GetCompanionPackages(int page)
         => CompanionPackageCatalog.Read(sessions, page);
 
-    public Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
-        => CompanionPackageCatalog.ReadMenuAsync(sessions, request, token);
+    public async Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+    {
+        using var read = request.IconSha256 is not null ? await store.OpenReadAsync(token) : null;
+        return await CompanionPackageCatalog.ReadMenuAsync(sessions, request, token);
+    }
 
     public RuntimeStartupDiagnostic? GetStartupFailure() => sessions.GetStartupFailure();
 

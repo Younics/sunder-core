@@ -99,13 +99,90 @@ try {
         expect(transactions.length === 6);
         expect(transactions.slice(4).every(t => t.durability === "strict" && t.db !== transactions[0].db));
 
+        step = "bounded asset groups";
+        const module = new Uint8Array(65536);
+        module[2] = 51;
+        const moduleId = await profiles.hashAsset(module);
+        await profiles.saveAsset(first, moduleId, module, 2, asset.length + module.length);
+        const group = metadata => profiles.readAssets(metadata, [digest, moduleId, "f".repeat(64)],
+            new Int32Array([asset.length, module.length, 20]));
+        const count = transactions.length;
+        const hits = await group(first);
+        expect(transactions.length === count + 1 && transactions.at(-1).durability === "relaxed");
+        expect(hits[digest].join() === asset.join() && !hits["f".repeat(64)] && !hits["blob:" + digest]);
+        const blob = hits["blob:" + moduleId];
+        expect(blob instanceof Blob && await profiles.hashAsset(hits[moduleId]) === moduleId);
+        hits[moduleId].fill(0);
+        expect(await profiles.hashAsset(await blob.arrayBuffer()) === moduleId);
+        expect(!(await group(other))[moduleId]);
+        expect(!(await profiles.readAssets(first, [moduleId], [module.length - 1]))[moduleId]);
+        await fails(() => profiles.readAssets(first, [moduleId, digest], [8388608, 1]));
+        await fails(() => profiles.readAssets(first, [digest], [33554433]));
+        await fails(() => profiles.readAssets(first, Array(33).fill(digest), Array(33).fill(1)));
+        await fails(() => profiles.readAssets(first, [digest], []));
+        await fails(() => profiles.readAssets(first, ["__proto__"], [0]));
+        expect(!(await profiles.readAssets(first, [digest], [33554432]))[digest]);
+
+        step = "cancel while reading cached blobs";
+        const stop = profiles.beginAssetRead();
+        const arrayBuffer = Blob.prototype.arrayBuffer;
+        let started = 0, finished = 0;
+        try {
+            Blob.prototype.arrayBuffer = async function () {
+                ++started;
+                const bytes = await arrayBuffer.call(this);
+                profiles.cancelAssetRead(stop);
+                ++finished;
+                return bytes;
+            };
+            await fails(() => profiles.readAssets(first, [digest, moduleId], [asset.length, module.length], stop));
+            expect(started === 2 && finished === started);
+            await fails(() => profiles.readAssets(first, [digest], [asset.length], stop));
+            expect(started === 2);
+        } finally { Blob.prototype.arrayBuffer = arrayBuffer; }
+        expect((await group(first))[moduleId][2] === 51);
+
         step = "asset handle retirement";
         window.dispatchEvent(new Event("pagehide"));
         expect((await read(first)).bytes.join() === asset.join());
         expect(transactions.at(-1).db !== transactions[0].db);
-        step = "forget uses strict storage";
-        await profiles.forget(first);
-        expect(transactions.at(-1).durability === "strict" && transactions.at(-1).stores.includes("keys"));
+        step = "forget during a group of reads";
+        const digests = [];
+        for (let i = 0; i < 5; ++i) {
+            const file = new Uint8Array([i]);
+            digests.push(await profiles.hashAsset(file));
+            await profiles.saveAsset(first, digests[i], file, 8, 131072);
+        }
+        const reading = profiles.beginAssetRead();
+        const device = JSON.parse(first).profile.deviceId;
+        let notify, release;
+        const pending = new Promise(resolve => { notify = resolve; });
+        const removed = new Promise(resolve => { release = resolve; });
+        const unwatch = profiles.watch(id => {
+            if (id !== device) return;
+            profiles.cancelAssetRead(reading);
+            release();
+        });
+        started = finished = 0;
+        try {
+            Blob.prototype.arrayBuffer = async function () {
+                if (++started === 4) notify();
+                await removed;
+                const result = await arrayBuffer.call(this);
+                ++finished;
+                return result;
+            };
+            const group = profiles.readAssets(first, digests, digests.map(() => 1), reading);
+            await pending;
+            await profiles.forget(first);
+            expect(transactions.at(-1).durability === "strict" && transactions.at(-1).stores.includes("keys"));
+            await fails(() => group);
+            expect(reading.signal.aborted && started === 4 && finished === 4);
+        } finally {
+            release();
+            unwatch();
+            Blob.prototype.arrayBuffer = arrayBuffer;
+        }
     } finally { IDBDatabase.prototype.transaction = start; }
 
     step = "compare and forget";
@@ -118,6 +195,7 @@ try {
     await fails(() => profiles.forget(first));
     await fails(() => profiles.open(first));
     await fails(() => read(first));
+    await fails(() => profiles.readAssets(first, [digest], [asset.length]));
     await fails(() => save(first));
     expect(!(await read(current)).bytes);
     expect((await read(other)).bytes.join() === asset.join());
@@ -172,13 +250,20 @@ try {
     expect(JSON.parse(await profiles.list(2)).length === 2);
     await save(paired);
     expect(!(await read(linked)).bytes);
+    const pair = metadata => profiles.readAssets(metadata, [digest, largeDigest], [asset.length, large.length]);
+    await profiles.saveAsset(linked, largeDigest, large, 2, 6);
+    expect(!(await pair(paired))[largeDigest] && (await pair(linked))[largeDigest].length === large.length);
     await profiles.forget(linked);
+    await fails(() => pair(linked));
     expect((await read(paired)).bytes.join() === asset.join());
     await profiles.forget(paired);
     expect(await profiles.list(2) === "[]");
     expect((await read(local)).bytes.join() === asset.join());
-    await profiles.saveWorkspace(JSON.stringify({ ...workspace, deviceFingerprint: "f".repeat(64) }), seed());
+    const next = JSON.stringify({ ...workspace, deviceFingerprint: "f".repeat(64) });
+    await profiles.saveWorkspace(next, seed());
     await fails(() => read(local));
+    await fails(() => pair(local));
+    expect(!Object.keys(await pair(next)).length);
     await fails(() => save(local));
 
     step = "Hub device exchange omits ambient credentials";

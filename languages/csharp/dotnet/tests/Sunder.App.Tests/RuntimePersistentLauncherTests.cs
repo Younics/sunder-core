@@ -25,6 +25,11 @@ public sealed class RuntimePersistentLauncherTests
         Assert.Matches(@"^dev\.sunder\.host\.[0-9a-f]{32}$", first.LaunchLabel);
         Assert.Equal(Path.Combine(first.Root, "launchd", first.LaunchLabel + ".plist"), first.LaunchAgentPath);
         Assert.Equal(Path.Combine(first.Root, "launcher", "detached.json"), first.MarkerPath);
+        Assert.NotEqual(first.WindowsJob, second.WindowsJob);
+        Assert.NotEqual(first.WindowsMutex, second.WindowsMutex);
+        Assert.Equal(Path.Combine(first.Root, "launcher", $"windows-{first.Id}.json"), first.WindowsMarker);
+        if (OperatingSystem.IsWindows())
+            Assert.Equal(first.WindowsJob, HostServiceScope.FromOverride(root.ToUpperInvariant())!.WindowsJob);
     }
 
     [Fact]
@@ -670,11 +675,8 @@ public sealed class RuntimePersistentLauncherTests
     {
         var root = Path.Combine(Path.GetTempPath(), "sunder-windows-launcher-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var suffix = Guid.NewGuid().ToString("N");
-        using var launcher = new WindowsBreakawayRuntimeLauncher(
-            Path.Combine(root, "process.json"),
-            $@"Local\Younics.Sunder.Host.Test.{suffix}",
-            $@"Local\Younics.Sunder.Host.Test.{suffix}.Launch");
+        var scope = HostServiceScope.FromOverride(root)!;
+        using var launcher = Assert.IsType<WindowsBreakawayRuntimeLauncher>(RuntimePersistentLauncher.Create(scope));
         var startInfo = new ProcessStartInfo(
             Environment.GetEnvironmentVariable("ComSpec") ?? @"C:\Windows\System32\cmd.exe")
         {
@@ -694,11 +696,12 @@ public sealed class RuntimePersistentLauncherTests
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     launcher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None));
                 Assert.Equal("The Sunder App is running inside a Windows job that does not allow a durable Host process. Launch Sunder outside that job.", error.Message);
-                Assert.False(File.Exists(Path.Combine(root, "process.json")));
+                Assert.False(File.Exists(scope.WindowsMarker));
                 Assert.True(await launcher.TryStopAsync(new HostServiceLaunchReceipt("windows-job", "sunder-host"), CancellationToken.None));
                 return;
             }
             var receipt = await launcher.ReconcileAndLaunchAsync(startInfo, false, CancellationToken.None);
+            Assert.True(File.Exists(scope.WindowsMarker));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             HostServiceObservation observation;
             do

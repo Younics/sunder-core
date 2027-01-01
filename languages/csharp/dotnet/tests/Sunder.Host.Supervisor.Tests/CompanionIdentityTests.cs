@@ -82,7 +82,7 @@ public sealed partial class CompanionIdentityTests : IDisposable
         await using var reopened = new CompanionIdentityStore(_root, _id, _vault).Open();
         profiles = new NativeCompanionProfiles(AppRoot, _vault);
         Assert.Equal(saved, Assert.Single(profiles.List()));
-        var updated = profiles.ChangeRoute(saved, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
+        var updated = await profiles.ChangeRouteAsync(saved, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), Token);
         Assert.Equal(saved.Profile.Host.Fingerprint, updated.Profile.Host.Fingerprint);
         Assert.Throws<InvalidDataException>(() => profiles.Forget(saved));
         using var second = await CompanionTestLink.OpenAsync(Token);
@@ -200,6 +200,42 @@ public sealed partial class CompanionIdentityTests : IDisposable
         Assert.Empty(profiles.List());
         Assert.Empty(owner.Devices);
         invite.Dispose();
+    }
+
+    [Fact]
+    public async Task CancelledPairingClosesTheWireButDrainsAnOutstandingVaultPromptBeforeReturning()
+    {
+        var store = new CompanionIdentityStore(_root, _id, _vault);
+        store.Provision(Token);
+        await using var host = store.Open();
+        using var wire = await CompanionTestLink.OpenAsync(Token);
+        var (invite, pending) = host.Invite();
+        using var lifetime = invite;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vault = new Vault { AfterStore = () => { entered.TrySetResult(); release.Wait(Token); } };
+        var profiles = new NativeCompanionProfiles(AppRoot, vault);
+        var accepting = host.AcceptAsync(wire.Relay, Token);
+        var staged = false;
+        var pairing = profiles.PairAsync(wire.End, invite, "Office", "Tablet", _ => staged = true, stop.Token);
+        Task<RememberedHost[]> reading;
+        try
+        {
+            await entered.Task.WaitAsync(Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAsync<WebSocketException>(() => accepting.WaitAsync(Token));
+            Assert.False(pairing.IsCompleted);
+            reading = profiles.ListAsync(Token);
+            Assert.False(reading.IsCompleted);
+        }
+        finally { release.Set(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pairing.WaitAsync(Token));
+        Assert.Empty(await reading);
+        Assert.Empty(vault.Values);
+        Assert.False(staged);
+        Assert.True(pending.IsCanceled);
+        Assert.Empty(host.Devices);
     }
 
     [Fact]

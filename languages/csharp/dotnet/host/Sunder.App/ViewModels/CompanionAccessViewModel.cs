@@ -39,10 +39,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
     {
         _owner = owner;
         _clock = clock ?? TimeProvider.System;
-        _client = new HostManagementClient(owner.GetConnection, handler ?? new HttpClientHandler
-        {
-            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
-        });
+        _client = owner.CreateOwnerClient(handler);
     }
 
     [ObservableProperty] private bool _busy;
@@ -77,7 +74,7 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
 
     public bool ShowSetup => _status is { Identity: null } && _recovery is null;
     public string RelayAddress => _status?.RelayOrigin ?? "";
-    public bool RelayMatches => _status is not null && RelayAddress == CompanionOrigin.Current;
+    public bool RelayMatches => _status?.RelayOrigin is { } origin && origin == CompanionOrigin.ForStatus;
     public bool RelayMismatch => _status is not null && !RelayMatches;
     public bool ShowRecovery => _recovery is not null;
     public bool IsOpen => _status?.Identity is not null;
@@ -87,8 +84,12 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionDirectV1) is null;
     public bool CanEnableDirect => SupportsDirect && ShowDevices && _status!.Direct is null;
     public string DirectAddresses => _status?.Direct ?? "";
-    public bool CanOpenBrowser => _host is not null && RelayMatches && (ShowSetup || ShowDevices)
-        && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.BrowserWorkspaceV1) is null;
+    internal bool InstalledShell => _host is not null &&
+        HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.DesktopWorkspaceV1) is null;
+    internal bool WorkspaceOpen { get; init; }
+    public bool CanOpenBrowser => !WorkspaceOpen && !DesktopBrowser.IsOpen && _host is not null && (ShowSetup || ShowDevices)
+        && (InstalledShell || RelayMatches &&
+            HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.BrowserWorkspaceV1) is null);
     public bool SupportsLoopback => _host is not null && RelayMatches
         && HostProtocolCompatibility.GetIncompatibility(_host, HostProtocolFeatures.CompanionLoopbackV1) is null;
     public string RelayWaitMessage => SupportsDirect ? "Waiting for Sunder Tunnel. Direct access is independent."
@@ -166,7 +167,6 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
             var status = await _client.GetCompanionStatusAsync(_host, token);
             if (_disposed || generation != _generation) return;
             _owner.EnsureCurrent();
-            _ = CompanionOrigin.Current;
             if (_status is null || _status.OwnerRevision != status.OwnerRevision) Notice = "";
             Present(status);
         }
@@ -266,23 +266,40 @@ internal sealed partial class CompanionAccessViewModel : ViewModelBase, IAsyncDi
         catch (NetworkInformationException) { Notice = "Enter the private addresses of this computer."; }
     }
 
-    internal async Task<bool> OpenBrowserAsync(Func<Uri, Task<bool>> launch, CancellationToken token = default)
+    internal async Task<bool> OpenBrowserAsync(Func<Uri, Task<bool>> launch, CancellationToken token = default,
+        Func<string?>? findBrowser = null,
+        Func<string, string, Func<CancellationToken, Task>, CancellationToken, Task>? openDesktop = null)
     {
         if (_disposed || Busy || token.IsCancellationRequested || _status is null || _host is null || !CanOpenBrowser) return false;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, token);
         Busy = true;
         _generation++;
+        var host = _host;
+        var desktop = InstalledShell;
         try
         {
+            if (desktop)
+            {
+                if ((findBrowser ?? DesktopBrowser.Find)() is not { } browser)
+                {
+                    Notice = "Install Microsoft Edge, Google Chrome or Chromium to open the local workspace.";
+                    return false;
+                }
+                await DesktopBrowser.LaunchAsync(browser, _owner, _client, host, _status, request.Token, openDesktop);
+                Notice = "";
+                return true;
+            }
             _owner.EnsureCurrent();
-            var reply = await _client.SubmitCompanionCommandAsync(_host,
+            var reply = await _client.SubmitCompanionCommandAsync(host,
                 new(_status.HostId, _status.OwnerRevision, LaunchBrowser), request.Token);
             _owner.EnsureCurrent();
-            if (!_disposed && !request.IsCancellationRequested && await launch(new Uri(reply.BrowserLink!))) return true;
+            request.Token.ThrowIfCancellationRequested();
+            if (!_disposed && await launch(new Uri(reply.BrowserLink!))) return true;
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { }
         finally { Busy = false; }
-        Notice = "Couldn’t open the local workspace. Refresh and check your default browser.";
+        Notice = desktop ? "The browser didn’t connect to this device. Refresh and open the local workspace again."
+            : "Couldn’t open the local workspace. Refresh and check your default browser.";
         return false;
     }
 

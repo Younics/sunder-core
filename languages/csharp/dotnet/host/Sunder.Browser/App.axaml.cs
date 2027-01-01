@@ -15,6 +15,7 @@ public sealed partial class BrowserApp : Application
 {
     private static RemoteHostsViewModel? _hosts;
     private static RemoteHostsView? _view;
+    private static DesktopWorkspace? _desktop;
 
     [JSExport]
     internal static void DragDrawer(double distance, bool released) => _view?.DragDrawer(distance, released);
@@ -28,10 +29,22 @@ public sealed partial class BrowserApp : Application
     [JSImport("setLightTheme", "launch")]
     private static partial void SetLightTheme(bool light);
 
-    private static Task Main()
+    private static async Task Main()
     {
-        if (CompanionOrigin.Current != Origin()) throw new InvalidDataException("Invalid companion origin.");
-        return AppBuilder.Configure<BrowserApp>().WithInterFont()
+        var port = DesktopPort();
+        if (Origin() != (port == 0 ? CompanionOrigin.Current : CompanionHost.DesktopOrigin(port)))
+            throw new InvalidDataException("Invalid companion origin.");
+        if (port != 0) _desktop = new DesktopWorkspace(port, TakeInvitation());
+        try { await StartAvaloniaAsync(); }
+        catch
+        {
+            await Suspend();
+            throw;
+        }
+    }
+
+    private static Task StartAvaloniaAsync()
+        => AppBuilder.Configure<BrowserApp>().WithInterFont()
             .StartBrowserAppAsync("sunder", new BrowserPlatformOptions
             {
                 RegisterAvaloniaServiceWorker = false,
@@ -39,10 +52,15 @@ public sealed partial class BrowserApp : Application
                 // navigation controls visible when that frame starts or resizes.
                 RenderingMode = [BrowserRenderingMode.Software2D],
             });
-    }
 
     [JSImport("origin", "launch")]
     private static partial string Origin();
+
+    [JSImport("desktopPort", "launch")]
+    private static partial int DesktopPort();
+
+    [JSImport("workspaceOpened", "launch")]
+    private static partial void WorkspaceOpened(bool connected);
 
     [JSImport("takeInvitation", "launch")]
     private static partial string TakeInvitation();
@@ -85,7 +103,11 @@ public sealed partial class BrowserApp : Application
     }
 
     [JSExport]
-    internal static Task Suspend() => _hosts?.SuspendAsync() ?? Task.CompletedTask;
+    internal static async Task Suspend()
+    {
+        if (_desktop is not null) await _desktop.AbandonOpeningAsync();
+        if (_hosts is not null) await _hosts.SuspendAsync();
+    }
 
     [JSExport]
     internal static Task ProfileRemoved(string enrollment)
@@ -100,22 +122,7 @@ public sealed partial class BrowserApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not ISingleViewApplicationLifetime lifetime) throw new InvalidOperationException();
-        var profiles = new BrowserProfiles();
-        var hosts = new RemoteHostsViewModel(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles,
-            new CompanionAccount(profiles, new CompanionHub(BrowserProfiles.ExchangeAsync)))
-        {
-            Loopback = new CompanionConnections(profiles, loopback: CompanionRelaySocket.OpenLocalAsync),
-            Workspace = profiles.OpenWorkspaceAsync,
-            RequestWorkspace = RequestWorkspace,
-            LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
-            Authenticate = SignInAsync,
-            ScanInvitation = ScanInvitationAsync,
-            ApplyTheme = light =>
-            {
-                new SunderThemeResources(this).Apply(light ? SunderThemeDefinition.GraphiteLight : SunderThemeDefinition.GraphiteDark);
-                SetLightTheme(light);
-            },
-        };
+        var hosts = _desktop is null ? Hosted(new BrowserProfiles()) : Local(_desktop);
         _hosts = hosts;
         var shell = new BrowserShell { DataContext = hosts };
         _view = shell.FindControl<RemoteHostsView>("HostsView");
@@ -124,15 +131,47 @@ public sealed partial class BrowserApp : Application
         _ = InitializeHostsAsync(hosts);
     }
 
+    private static RemoteHostsViewModel Local(DesktopWorkspace workspace)
+        => new(workspace, () => new BrowserCompanionSurface(), workspace)
+        {
+            InstalledDesktop = true,
+            Workspace = workspace.OpenAsync,
+            StartRuntime = workspace.StartAsync,
+            ShowDesktopPanel = workspace.ShowAsync,
+            ApplyTheme = SwitchTheme,
+        };
+
+    private static RemoteHostsViewModel Hosted(BrowserProfiles profiles)
+        => new(new CompanionConnections(profiles), () => new BrowserCompanionSurface(), profiles,
+            new CompanionAccount(profiles, new CompanionHub(BrowserProfiles.ExchangeAsync)))
+        {
+            Loopback = new CompanionConnections(profiles, loopback: CompanionRelaySocket.OpenLocalAsync),
+            Workspace = profiles.OpenWorkspaceAsync,
+            RequestWorkspace = RequestWorkspace,
+            LaunchHub = uri => { OpenHub(uri.AbsoluteUri); return Task.FromResult(true); },
+            Authenticate = SignInAsync,
+            ScanInvitation = ScanInvitationAsync,
+            ApplyTheme = SwitchTheme,
+        };
+
+    private static void SwitchTheme(bool light)
+    {
+        new SunderThemeResources(Current!).Apply(light ? SunderThemeDefinition.GraphiteLight : SunderThemeDefinition.GraphiteDark);
+        SetLightTheme(light);
+    }
+
     private static async Task InitializeHostsAsync(RemoteHostsViewModel hosts)
     {
         hosts.SetChooserActive(ChooserActive());
         await hosts.NetworkChangedAsync(Online());
-        var invitation = TakeInvitation();
+        var invitation = hosts.InstalledDesktop ? "" : TakeInvitation();
         Ready();
-        await hosts.RefreshAsync();
+        if (!hosts.InstalledDesktop) await hosts.RefreshAsync();
         if (invitation.Length == 0 || invitation.StartsWith(CompanionHost.WorkspacePrefix, StringComparison.Ordinal))
+        {
             await hosts.OpenWorkspaceAsync(invitation.Length == 0 ? null : invitation);
+            WorkspaceOpened(hosts.Connected);
+        }
         else hosts.OfferInvitation(invitation);
     }
 }

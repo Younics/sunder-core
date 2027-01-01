@@ -23,7 +23,7 @@ internal sealed class RuntimeHealthProbe : IDisposable
         _transport = transport ?? new RuntimeClientTransport(
             connectionState.GetConnectionInfo,
             policy: new RuntimeClientPolicyOptions { RequestTimeout = TimeSpan.FromSeconds(2) });
-        _hostHandler = hostHandler ?? new HttpClientHandler { AllowAutoRedirect = false };
+        _hostHandler = hostHandler ?? RuntimeHttpHandler.CreateLocal();
     }
 
     public async Task<RuntimeHandshakeResponse?> TryGetRuntimeHandshakeAsync(
@@ -78,8 +78,25 @@ internal sealed class RuntimeHealthProbe : IDisposable
         }
     }
 
-    public async Task<bool> IsRuntimeHealthyAsync(Uri runtimeUrl, CancellationToken cancellationToken)
-        => await CanConnectAsync(runtimeUrl, cancellationToken);
+    public Task<bool> IsRuntimeHealthyAsync(Uri runtimeUrl, CancellationToken cancellationToken)
+    {
+        // Windows retries a refused TCP connection for several seconds. A
+        // successful exclusive bind proves the literal loopback port is free
+        // without ever listening. Any uncertainty takes the normal TCP path.
+        if (OperatingSystem.IsWindows() && runtimeUrl.Host == "127.0.0.1" && runtimeUrl.Port > 0
+            && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+                    { ExclusiveAddressUse = true };
+                probe.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, runtimeUrl.Port));
+                return Task.FromResult(false);
+            }
+            catch (SocketException) { }
+        }
+        return CanConnectAsync(runtimeUrl, cancellationToken);
+    }
 
     internal async Task<bool?> CheckSupervisorPermissionAsync(Uri runtimeUrl, string expectedDeployment,
         string permission, CancellationToken token)

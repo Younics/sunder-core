@@ -1,0 +1,23 @@
+<Project>
+  <!-- Supply the wwwroot of a clean Release publish explicitly. Keep the
+       desktop entry out of the hosted site. The signed Supervisor payload
+       owns every byte served locally; there is no runtime content directory. -->
+  <ItemGroup Condition="'$(SunderDesktopShellRoot)' != ''">
+    <_DesktopRoot Include="../Sunder.Browser/Desktop/index.html;../Sunder.Browser/Desktop/desktop.js" />
+    <_DesktopRoot Include="$(SunderDesktopShellRoot)/launch.js;$(SunderDesktopShellRoot)/shell.css;$(SunderDesktopShellRoot)/profiles.js;$(SunderDesktopShellRoot)/surface.js;$(SunderDesktopShellRoot)/scanner.js;$(SunderDesktopShellRoot)/presentation.html" />
+    <_DesktopFramework Include="$(SunderDesktopShellRoot)/_framework/dotnet.js;$(SunderDesktopShellRoot)/_framework/dotnet.native.*.js;$(SunderDesktopShellRoot)/_framework/dotnet.runtime.*.js;$(SunderDesktopShellRoot)/_framework/*.wasm;$(SunderDesktopShellRoot)/_framework/icudt*.dat" />
+    <EmbeddedResource Include="@(_DesktopRoot)" LogicalName="Desktop/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="@(_DesktopFramework)" LogicalName="Desktop/_framework/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="$(SunderDesktopShellRoot)/icons/192.png" LogicalName="Desktop/icons/192.png" />
+    <EmbeddedResource Include="$(SunderDesktopShellRoot)/_content/Avalonia.Browser/avalonia.js;$(SunderDesktopShellRoot)/_content/Avalonia.Browser/storage.js"
+                      LogicalName="Desktop/_content/Avalonia.Browser/%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+  <Target Name="ValidateDesktopShell" BeforeTargets="PrepareForBuild" Condition="'$(SunderDesktopShellRoot)' != ''">
+    <ItemGroup>
+      <_DesktopMain Include="$(SunderDesktopShellRoot)/_framework/Sunder.Browser.*.wasm" />
+      <_DesktopNative Include="$(SunderDesktopShellRoot)/_framework/dotnet.native.*.wasm" />
+    </ItemGroup>
+    <Error Condition="'@(_DesktopMain->Count())' != '1' or '@(_DesktopNative->Count())' != '1'"
+           Text="Supply the wwwroot of one clean Sunder.Browser Release publish." />
+  </Target>
+</Project>

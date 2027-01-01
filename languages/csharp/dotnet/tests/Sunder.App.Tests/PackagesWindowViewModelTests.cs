@@ -242,8 +242,10 @@ public sealed partial class PackagesWindowViewModelTests
         };
     }
 
-    [Fact]
-    public Task OpenRefreshRefreshUpdateAll_BatchesTwelvePackagesAndSurvivesFailedPreviews() => HeadlessAppCollection.DispatchAsync(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task OpenRefreshRefreshUpdateAll_BatchesTwelvePackagesAndSurvivesFailedPreviews(bool fromDesktop) => HeadlessAppCollection.DispatchAsync(async () =>
     {
         var inventory = Enumerable.Range(0, 12).Select(index =>
         {
@@ -280,7 +282,17 @@ public sealed partial class PackagesWindowViewModelTests
         using var view = CreateViewModel(runtime, _ => registry, operationExecutor: operations, updateChecks: checks);
         view.Mode = PackageWindowMode.Marketplace;
         view.RegistryUrlText = registry.RegistryUrl.AbsoluteUri;
-        await view.InitializeAsync();
+        if (fromDesktop)
+        {
+            view.StartWithInstalledPackages();
+            await view.InitializeAsync();
+            Assert.True(view.IsInstalledMode);
+            Assert.Equal(12, view.InstalledPackageCount);
+            Assert.Empty(queue.ListTasks(PackageUpdateStartupCheckService.GroupKey));
+            Assert.Empty(registry.SearchQueries);
+            await view.ShowMarketplaceCommand.ExecuteAsync(null);
+        }
+        else await view.InitializeAsync();
         await WaitForConditionAsync(() => view.AvailableUpdateCount == 12);
         await view.RefreshCommand.ExecuteAsync(null);
         await view.RefreshCommand.ExecuteAsync(null);

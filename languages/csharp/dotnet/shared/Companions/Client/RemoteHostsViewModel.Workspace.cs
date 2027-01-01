@@ -13,6 +13,7 @@ internal sealed partial class RemoteHostsViewModel
     public sealed partial class WorkspacePane(string region) : ObservableObject
     {
         internal string Region => region;
+        internal Size Viewport { get; set; }
         [ObservableProperty] private IReadOnlyList<MenuRow> _items = [];
         [ObservableProperty, NotifyPropertyChangedFor(nameof(Empty))] private MenuRow? _selected;
         [ObservableProperty] private Control? _content;
@@ -41,7 +42,8 @@ internal sealed partial class RemoteHostsViewModel
     public bool PopupOpen => Popup.Length != 0;
     public string DeviceNameLabel => Selected?.Name ?? "Devices";
     public bool ShowWelcome => CompactShell && (!Connected || ShowHome && OnPackages && !ShowingPackages);
-    public string DeviceActionLabel => Connected ? "Pair a device" : "Choose a device";
+    public string DeviceActionLabel => InstalledDesktop ? Connected ? "Devices" : "Reconnect"
+        : Connected ? "Pair a device" : "Choose a device";
     [ObservableProperty] private DevicePickerViewModel? _picker;
     internal Func<Task>? SwitchToLocal { get; set; }
     internal CompanionDimensions Dimensions => _preferences.Dimensions ?? new();
@@ -88,7 +90,7 @@ internal sealed partial class RemoteHostsViewModel
             SupportsLocalBrowser ? _selection?.Local == true : _preferences.ThisDevice)
         {
             CanScan = CanScan, Loopback = Loopback, HasWorkspace = Workspace is not null, Online = () => _online,
-            HubAvailable = HubAvailable, Compact = Compact,
+            HubAvailable = HubAvailable, Compact = Compact, InstalledDesktop = InstalledDesktop,
             Loaded = saved =>
             {
                 if (StorageUnavailable) Notice = "";
@@ -102,8 +104,14 @@ internal sealed partial class RemoteHostsViewModel
     private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
     {
         if (Picker != source || Busy || _disposed) return;
+        if (InstalledDesktop && action is "devices" or "access" or "packages")
+        {
+            await OpenDesktopPanelAsync(action);
+            return;
+        }
         if (action == "qr") { await ScanAsync(); return; }
         if (action == "find") { await ThisDeviceAsync(); return; }
+        if (action == "local" && InstalledDesktop) { await ThisDeviceAsync(); return; }
         if (action == "label")
         {
             SaveLayout(_preferences with { ThisDevice = !_preferences.ThisDevice });

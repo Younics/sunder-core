@@ -35,19 +35,27 @@ internal sealed partial class DevicePickerViewModel(
     private string _page = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title), nameof(LocalDetails), nameof(Details),
         nameof(CanLabel), nameof(CanSwitch), nameof(CanForget))] private Device? _detail;
-    [ObservableProperty] private bool _remoteAccess;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanOpenBrowser))] private bool _remoteAccess;
+    internal bool WorkspaceOpen { get; init; }
+    public bool CanOpenBrowser => RemoteAccess && !WorkspaceOpen;
     internal bool CanScan { get; init; }
     internal ICompanionLoopback? Loopback { get; init; }
     internal bool HasWorkspace { get; init; }
+    public bool InstalledDesktop { get; init; }
     internal Func<bool>? Online { get; init; }
     internal Action<RememberedHost[]>? Loaded { get; init; }
     internal bool NativeWorkspace { get; init; }
+    // The full native shell observes the Runtime continuously. The standalone
+    // Devices window reads its status on open and on each explicit refresh.
+    internal Func<Task<string>>? ReadLocalStatus { get; init; }
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public bool Compact { get; init; }
     public bool HubAvailable { get; init; }
     [ObservableProperty] private bool _canAdd;
     [ObservableProperty] private string _hubAction = "Sync devices";
     private CancellationTokenSource? _stop;
     private Task _checking = Task.CompletedTask;
+    private Task _localCheck = Task.CompletedTask;
     private bool _stopped;
     private bool _active = true;
     private bool _refreshOnBack;
@@ -106,18 +114,30 @@ internal sealed partial class DevicePickerViewModel(
     {
         _stopped = true;
         _stop?.Cancel();
-        return _checking;
+        return _localCheck.IsCompletedSuccessfully ? _checking : Task.WhenAll(_checking, _localCheck);
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task RefreshAsync()
     {
         if (_stopped || !_active) return _checking;
-        if (LocalDetails) return choose(this, "refresh", null);
+        if (ReadLocalStatus is not null && _localCheck.IsCompleted)
+            _localCheck = RefreshLocalAsync(ReadLocalStatus);
+        if (LocalDetails) return ReadLocalStatus is null ? choose(this, "refresh", null) : _localCheck;
         _refreshOnBack = false;
         _stop?.Cancel();
         var stop = _stop = new();
-        return _checking = LoadAsync(stop, _checking);
+        _checking = LoadAsync(stop, _checking);
+        return _localCheck.IsCompletedSuccessfully ? _checking : Task.WhenAll(_checking, _localCheck);
+    }
+
+    private async Task RefreshLocalAsync(Func<Task<string>> read)
+    {
+        SetLocalStatus("Checking…");
+        string status;
+        try { status = await read(); }
+        catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error)) { status = "Host unavailable"; }
+        if (!_stopped) SetLocalStatus(status);
     }
 
     private async Task LoadAsync(CancellationTokenSource stop, Task prior)
@@ -139,21 +159,14 @@ internal sealed partial class DevicePickerViewModel(
             var saved = await companions.ListAsync(token);
             token.ThrowIfCancellationRequested();
             Loaded?.Invoke(saved);
-            CanAdd = true;
+            CanAdd = !InstalledDesktop;
             HubAction = saved.Any(h => h.Profile.LinkId.HasValue) ? "Refresh linked Hosts" : "Sync devices";
             foreach (var host in RememberedHost.Preferred(saved).Where(h => h.Profile.DeviceId != current?.Profile.DeviceId))
                 devices.Add(new(host.Name, host, false, "Checking…", Loopback?.IsLocal(host) == true));
             if (!HasWorkspace && Loopback is not null && devices.All(d => !d.ThisDevice))
                 devices.Insert(0, new("Sunder Desktop", null, false, "Open local workspace", true));
             Rows = devices.ToArray();
-            foreach (var device in devices.Where(d => !d.Selected && !d.Local))
-            {
-                token.ThrowIfCancellationRequested();
-                var local = Loopback is not null && device.ThisDevice;
-                var status = !local && device.Host!.Profile.Direct is null && Online?.Invoke() == false ? "Offline"
-                    : await CompanionAvailability.CheckAsync(local ? Loopback! : companions, device.Host!, token);
-                if (!token.IsCancellationRequested) device.Availability = status;
-            }
+            await CheckPresenceAsync(devices, token);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
@@ -164,6 +177,37 @@ internal sealed partial class DevicePickerViewModel(
             if (_stop == stop) _stop = null;
             stop.Dispose();
         }
+    }
+
+    private async Task CheckPresenceAsync(List<Device> devices, CancellationToken token)
+    {
+        var pending = devices.Where(d => !d.Selected && !d.Local).ToList();
+        if (pending.Count == 0) return;
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8), Clock);
+        using var checks = CancellationTokenSource.CreateLinkedTokenSource(token, budget.Token);
+        // All queue and row changes stay on the dispatcher. Looking at a
+        // device moves its check forward without changing the displayed order.
+        async Task ProbeAsync()
+        {
+            while (!checks.IsCancellationRequested && pending.Count != 0)
+            {
+                var device = Detail is { } detail && pending.Contains(detail) ? detail : pending[0];
+                pending.Remove(device);
+                var local = Loopback is not null && device.ThisDevice;
+                var status = !local && device.Host!.Profile.Direct is null && Online?.Invoke() == false ? "Offline"
+                    : await CompanionAvailability.CheckAsync(local ? Loopback! : companions, device.Host!, checks.Token);
+                if (!checks.IsCancellationRequested) device.Availability = status;
+            }
+        }
+        var probes = Task.WhenAll(ProbeAsync(), ProbeAsync(), ProbeAsync());
+        try { await probes.WaitAsync(checks.Token); }
+        catch (OperationCanceledException) when (checks.IsCancellationRequested) { }
+        if (!token.IsCancellationRequested && budget.IsCancellationRequested)
+            foreach (var device in devices.Where(d => d.Availability == "Checking…"))
+                device.Availability = "Not checked";
+        // A native credential prompt can outlive cancellation. A new refresh
+        // or manual connection must still drain it before reopening the store.
+        await probes;
     }
 
     [RelayCommand]
@@ -209,9 +253,10 @@ internal sealed partial class DevicePickerViewModel(
             case "sync" when Hub && CanAdd:
             case "manage" when Hub:
             case "hub" when LocalDetails:
-            case "browser" when LocalDetails && RemoteAccess:
+            case "browser" when LocalDetails && CanOpenBrowser:
             case "link" when Adding || Scanning:
             case "disconnect" when Confirming:
+            case "devices" or "access" or "packages" when InstalledDesktop && Listing && HasSession:
             case "access" when RemoteAccess:
             case "close":
                 await choose(this, action, Detail?.Host);

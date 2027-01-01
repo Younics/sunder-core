@@ -183,8 +183,91 @@ restore the original setting before replacing keys.
 ### Connect on this device
 
 Normal Desktop launches open the local workspace, including after a remote
-session. Keep **Remote access** off
-if you only want to use this computer. Use the default local Host address
+session. You can leave **Remote access** off when using this computer.
+
+#### Installed workspace preview
+
+On Windows, an App built with the installed shell opens its local Avalonia
+workspace in a private Edge or Chrome window. **Welcome to Sunder** works
+with no installed packages, hosted site, pairing or Hub account. If the
+browser is missing or the handoff fails, the native window opens instead.
+Other platforms keep their native startup. With a matching Supervisor you
+can also use **Devices → This device → Open in browser**.
+
+Launch Desktop again to open **Devices** without disturbing the current
+workspace. The native picker checks the Runtime on opening and on refresh.
+Choose **Manage Host and Runtime…** in this computer's details or **Manage
+packages…** in Welcome to open the full native shell. Closing the workspace
+ends the launcher session unless the native shell has taken over. An accepted
+**Manage packages…** request finishes opening even if you close the browser
+during startup. Closing the browser discards any further queued requests.
+The Host keeps running.
+
+Packages opens on **Installed**. You can inspect local packages without
+contacting the Registry. Choose **Marketplace** to browse or **Refresh**
+to check for updates. Opening native management this way skips the startup
+package update check and waits for the configured interval before the first
+automatic App update check. The browser keeps the workspace selection.
+Installing or enabling a package leaves its native views closed until you
+choose one. You can use those views independently in the native window.
+
+Opening a package, Stack or `sunder://` link goes through the
+native handlers, including confirmation for `sunder://workspace/open`.
+Background startup, `--remote` and explicit development options keep their
+usual behavior.
+
+The window keeps its access key in memory. Reopen Desktop after a reload
+or Supervisor restart. The Supervisor remembers the local profile,
+appearance, pins and pane layout for this Host in private storage. A failed
+save leaves changes in this window only. Open a new window before trying
+again. The local workspace has no access to the browser's saved pairings.
+
+To try this build, publish `languages/csharp/dotnet/host/Sunder.Browser`
+in Release to a clean directory. Build the matching `Sunder.App` in Release
+with `-p:SunderDesktopShellRoot=<absolute path to the published wwwroot>`.
+This also builds the bundled `Sunder.Host.Supervisor` with the same property.
+Only use trusted, matching publish output. The build embeds a fixed selection
+of files and a separate Desktop entry point. The hosted entry point and
+service worker are excluded. The normal build omits this preview.
+
+The primary launcher verifies the bundled and installed Host files while
+Avalonia starts. On Windows, it opens up to eight files concurrently and
+hashes their bytes in the original order. After the managed Host authenticates,
+the launcher rechecks the installation before using that deployment. The
+same connection state and services support native management and fallback.
+
+The authenticated owner requests `desktop-workspace.v1`. The Supervisor
+opens a separate, temporary IPv4 loopback listener. It serves the embedded
+files and `/companion/v1/desktop` only. A private launch file carries a
+single-use, two-minute ticket. The page removes the fragment before loading
+the application. The shell checks the Supervisor key and proves the Host,
+Supervisor instance, ticket and browser key over the encrypted channel.
+A separate instance of the native executable receives the launch over
+a private pipe, removes the file after authentication and owns this
+browser's temporary profile. Closing Desktop or losing the pipe closes
+the window and removes its profile. A new launch replaces the previous
+window's access. Loss of the launcher's authenticated connection to the
+Supervisor retires the listener. Two minutes without a connected browser
+session also ends it. On Windows, a private job contains the browser and
+its helpers. The browser uses its own profile and temporary directories.
+Only the launch listener is configured for direct HTTP access. It rejects
+proxy requests, including CONNECT and absolute request targets. The shell
+also restricts connections with its content security policy.
+
+The installed shell can ask Desktop to show **Devices**, **Remote access**
+or **Packages**. The launcher checks the current Host and window before
+opening native controls. Installation, device changes, credentials and
+approval stay in those controls. Package frames have no access to these
+window requests.
+
+If the Runtime is stopped, choose **Start Runtime** in Welcome. The Supervisor
+checks the displayed deployment generation before accepting the start.
+**Reconnect** checks again without starting anything. Paired, hosted and
+package connections have no access to this start operation.
+
+#### Hosted Browser
+
+With the standard Supervisor build, use the default local Host address
 `http://127.0.0.1:5275/` to make the workspace available in Browser.
 
 Choose **Devices → This device → Open in browser** in Desktop. You can
@@ -451,21 +534,23 @@ hotbar view updates the shared selection. A settings panel stays on the device
 that opened it. Switch editors in the [Settings menu](#settings-on-this-device).
 On a narrow screen, select **‹ Back** to return to that menu.
 
-On connection and after a package change, Browser and paired Desktop prepare
-the selected workspace first, then pins, other views and package Settings.
-While the workspace opens, the companion can fetch the next package’s files.
-If a selected view takes longer than five seconds to open, preparation of
-the other views continues. You can select any available view immediately.
-The status bar or compact menu shows how many views have been checked.
-You can start working while this runs. Selecting a view that's still starting
-joins that work. A background transfer finishes its outstanding ranges and
-then gives the selected view priority. Switching away keeps the document and
-unsaved edits alive until the view is retired.
-Prepared views stay hidden and cannot take input until selected. Preparation
-doesn't change the shared selection. Each connection keeps up to 32 documents.
-For larger menus the companion also fetches the remaining packages' UI files
-without starting more views or opening service channels. Opening one of those
-views can replace the least recently used hidden view.
+On connection and after a package change, the companion opens the restored
+panes. In the background it prepares verified files for each remaining
+package, starting with pins, then other views and package Settings. Views
+that share a projection need only one transfer. Preparation creates no
+view, runs no package UI code and opens no package service channel.
+The progress count refers to packages. You can select a view at any time.
+It joins a matching transfer or takes priority after outstanding ranges
+finish. A slow selected view delays further preparation by at most five
+seconds.
+
+Only selection, restoration or an authorized link can start a document.
+Switching away cancels an unfinished opening. A completed menu view can
+keep its draft and service channel while hidden. The companion keeps up
+to 32 documents per connection, retiring the least recently used hidden
+view when necessary. Save important edits before changing Hosts or packages.
+When a view returns, the shell checks access and waits for the destination
+to accept input. Taps and keys intercepted during placement are discarded.
 
 When you follow a [link between package views](package-development/SINGLE-PROJECT-AUTHORING.md#opening-another-view-on-a-paired-device),
 the companion checks that both packages declare the link and that you still
@@ -528,8 +613,8 @@ archive or a Registry token.
 
 ## Package services
 
-The first service request, including during preparation, opens a channel for
-that view. The Host checks the authenticated connection, installation, generation, projection,
+The first service request from an opening or running view opens its channel.
+The Host checks the authenticated connection, installation, generation, projection,
 view declaration and capabilities. For `rpc.v1`, the installed package's
 App contract uses and grants still apply. Both Browser and paired Desktop can
 discover only contracts with selected methods. The Host checks each invocation

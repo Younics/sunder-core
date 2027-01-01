@@ -58,7 +58,7 @@ internal sealed partial class ExecutionRuntimeUpdateService(
             {
                 if (request.Runtime is not null && !package.ExecutionRuntimeBindings.Any(binding => binding.Runtime == request.Runtime)) continue;
                 token.ThrowIfCancellationRequested();
-                foreach (var binding in installed.ToDescriptor(package).ExecutionRuntimeBindings)
+                foreach (var binding in (await installed.ToDescriptorAsync(package, token)).ExecutionRuntimeBindings)
                 {
                     if (request.Runtime is not null && binding.Runtime != request.Runtime) continue;
                     var resolution = await ResolveAsync(binding.Requirement, binding.Runtime);

@@ -22,11 +22,10 @@ internal static class InstalledPackageEndpoints
             "{packageId}/assets/{**assetPath}",
             async (string packageId, string assetPath, RuntimePackageUiService packageUi, CancellationToken cancellationToken) =>
             {
-                var assetFilePath = await packageUi.TryResolveAssetPathAsync(packageId, assetPath, cancellationToken);
-                var contentType = assetFilePath is null ? null : ResolveImageContentType(assetFilePath);
-                return contentType is null
-                    ? throw new RuntimeNotFoundException($"Package asset '{assetPath}' was not found.")
-                    : Results.File(assetFilePath!, contentType);
+                var contentType = ResolveImageContentType(assetPath);
+                if (contentType is null || await packageUi.ReadIconAsync(packageId, assetPath, cancellationToken) is not { } icon)
+                    throw new RuntimeNotFoundException($"Package asset '{assetPath}' was not found.");
+                return Results.Bytes(icon, contentType);
             });
 
         group.MapPost(

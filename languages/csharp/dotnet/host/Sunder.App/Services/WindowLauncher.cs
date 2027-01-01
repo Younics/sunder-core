@@ -41,6 +41,7 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
     private MainWindowViewModel? _mainWindowViewModel;
     private bool _reviewingWorkspace;
     private bool _disposed;
+    internal bool PreferInstalledPackages { get; set; }
 
     public WindowLauncher(
         PackageViewHostService packageViewHostService,
@@ -240,9 +241,12 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             var review = new RuntimeConfirmationWindow(new(
                 "Open this workspace in your browser?",
                 ready ? "Only continue if you just chose This device in Sunder in your browser."
+                    : DesktopBrowser.IsOpen ? "Your local workspace is already open. Switch to that window to continue."
                     : "Start the default local Host and Runtime in Devices, then choose Open in browser.",
-                "Open in browser", ready ? [access!.RelayAddress] : [],
-                "Your default browser can use this workspace until the Host restarts or another browser takes its place. No device is paired.",
+                "Open in browser", ready ? [access!.InstalledShell ? "This device · installed Sunder workspace" : access.RelayAddress] : [],
+                access?.InstalledShell == true
+                    ? "Sunder will open a private browser window on this computer. No device is paired."
+                    : "Your default browser can use this workspace until the Host restarts or another browser takes its place. No device is paired.",
                 CanConfirm: ready));
             if (!await review.ShowDialog<bool>(window) || !ready || token.IsCancellationRequested || _disposed
                 || shell != _mainWindowViewModel || !shell.CanManageRuntime) return false;
@@ -385,7 +389,10 @@ public sealed class WindowLauncher : IWindowLauncher, IDisposable
             _packageOperationService,
             PersistBackgroundTaskPopoverSize);
         if (window.DataContext is PackagesWindowViewModel model)
+        {
+            if (PreferInstalledPackages) model.StartWithInstalledPackages();
             model.SetPackageRecovery(_packageViewHostService, RestartForPackageRecovery);
+        }
 
         window.Closed += (_, _) =>
         {

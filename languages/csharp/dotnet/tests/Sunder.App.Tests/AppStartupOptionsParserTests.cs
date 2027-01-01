@@ -62,7 +62,7 @@ public sealed class AppStartupOptionsParserTests
         Assert.False(Remote());
         Assert.True(Remote("--remote"));
 
-        foreach (var fragment in new[] { "pair-v1", "pair-v2", "local-v1", "hub-v1" })
+        foreach (var fragment in new[] { "pair-v1", "pair-v2", "local-v1", "desktop-v1", "hub-v1" })
         {
             var link = $"https://companion.invalid/#{fragment}.private";
             Assert.False(RuntimeUrlHelper.TryParse(link, out _));
@@ -101,6 +101,32 @@ public sealed class AppStartupOptionsParserTests
             Assert.Null(mixed.RuntimeHostPath);
         }
         Assert.Equal(AppLaunchRequestKind.Invalid, AppLaunchRequestParser.Parse(["--dev-package", "test", link]).Kind);
+    }
+
+    [Fact]
+    public void InstalledDesktopStartupIsLimitedToOrdinaryLocalLaunches()
+    {
+        using var environment = PreserveRuntimeEnvironment();
+        var address = new Uri("http://127.0.0.1:6100/");
+        bool Launch(params string[] args) => DesktopStartup.Eligible(AppStartupOptionsParser.Parse(args), address);
+        Assert.True(Launch());
+        Assert.True(Launch("--local"));
+        Assert.True(Launch("--open-at-login"));
+        Assert.False(Launch("--background"));
+        Assert.False(Launch("--remote"));
+        Assert.False(Launch("sunder://workspace/open"));
+        Assert.False(Launch("sunder://packages/details/demo"));
+        Assert.False(Launch("test.sunderstack"));
+        Assert.False(Launch("--dev-package", "."));
+        Assert.False(Launch("--runtime-host-path", "."));
+        Assert.False(Launch("--runtime-url", address.AbsoluteUri));
+        Assert.False(Launch("--unknown"));
+        foreach (var url in new[] { "https://example.invalid/", "https://localhost/", "http://localhost/other",
+                     "http://name@localhost/", "http://localhost/?next", "http://localhost/#local" })
+            Assert.False(DesktopStartup.Eligible(new(), new Uri(url)));
+        Environment.SetEnvironmentVariable("SUNDER_RUNTIME_URL", address.AbsoluteUri);
+        Assert.False(Launch());
+        Assert.True(Launch("--local"));
     }
 
     [Fact]

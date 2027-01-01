@@ -9,6 +9,8 @@
     <None Include="SdkCorpusAppProbe.cs" />
     <Compile Remove="PolicyHeartbeatProcessProbe.cs" />
     <None Include="PolicyHeartbeatProcessProbe.cs" />
+    <Compile Remove="DesktopBrowserProcessProbe.cs" />
+    <None Include="DesktopBrowserProcessProbe.cs" />
     <Compile Remove="PackageLifetimeProcessProbe.cs" />
     <None Include="PackageLifetimeProcessProbe.cs" />
     <Compile Remove="MacOsWindowDelegateProcessProbe.cs" />
@@ -33,6 +35,17 @@
     <Csc Sources="SdkCorpusAppProbe.cs;TestAppPackageHost.cs;RuntimeContractTestData.cs" DisabledWarnings="$(NoWarn)"
          References="@(ReferencePathWithRefAssemblies)" OutputAssembly="$(TargetDir)corpus-probe/Sunder.App.Tests.dll"
          TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="$(Nullable)"
+         NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
+         ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
+  </Target>
+
+  <Target Name="BuildDesktopBrowserProcessProbe" AfterTargets="Build" DependsOnTargets="ResolveReferences"
+          Inputs="$(MSBuildProjectDirectory)/DesktopBrowserProcessProbe.cs;@(ReferencePathWithRefAssemblies)"
+          Outputs="$(TargetDir)desktop-browser-probe/Sunder.App.Tests.dll">
+    <MakeDir Directories="$(TargetDir)desktop-browser-probe" />
+    <Csc Sources="DesktopBrowserProcessProbe.cs" References="@(ReferencePathWithRefAssemblies)" DisabledWarnings="$(NoWarn)"
+         OutputAssembly="$(TargetDir)desktop-browser-probe/Sunder.App.Tests.dll"
+         TargetType="Exe" TargetFramework="$(TargetFramework)" LangVersion="$(LangVersion)" Nullable="enable"
          NoConfig="true" NoLogo="true" NoStandardLib="true" Deterministic="true" TreatWarningsAsErrors="true"
          ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
   </Target>

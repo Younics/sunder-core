@@ -1,5 +1,14 @@
 namespace Sunder.Host.Contracts;
 
+// Requests to bring an existing trusted surface forward. No arguments,
+// enrollment, installation, or confirmation can travel on this stream.
+public enum HostDesktopWindow : byte
+{
+    Devices = 1,
+    RemoteAccess = 2,
+    Packages = 3,
+}
+
 // Local Supervisor control only. The encrypted companion channel never accepts
 // these commands and carries no Supervisor management credentials.
 public static class HostCompanionActions
@@ -20,6 +29,7 @@ public static class HostCompanionActions
     public const string UnlinkHub = "unlink-hub";
     public const string EnableDirect = "enable-direct";
     public const string LaunchBrowser = "launch-browser";
+    public const string LaunchDesktop = "launch-desktop";
 }
 
 public sealed record HostCompanionIdentity(string Fingerprint, string Route);
@@ -94,5 +104,9 @@ public sealed record HostCompanionReply(HostCompanionStatus Status, string? Invi
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? BrowserLink { get; init; }
+    // Owner-only correlation for waiting on, or abandoning, one handoff.
+    // This identifier cannot authorize a connection to the workspace.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DesktopLaunchId { get; init; }
     public override string ToString() => $"Host companion reply (revision {Status.OwnerRevision})";
 }

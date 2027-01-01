@@ -169,6 +169,8 @@ public sealed class RuntimeAvailabilityManager : IDisposable
     internal Task<bool> ConnectForStartupAsync(Uri runtimeUrl, CancellationToken cancellationToken)
         => ConnectAsync(runtimeUrl, ConnectionIntent.Startup, cancellationToken);
 
+    internal string? CommittedDeploymentIdentity => _userHostPayloadStore?.CommittedDeploymentIdentity;
+
     internal async Task<HostRuntimeStatus?> GetHostStatusAsync(CancellationToken token)
     {
         var session = _runtimeConnectionState.CurrentSession;

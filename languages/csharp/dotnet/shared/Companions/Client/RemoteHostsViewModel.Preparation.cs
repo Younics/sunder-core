@@ -21,9 +21,7 @@ internal sealed partial class RemoteHostsViewModel
         internal BrowserViewLink[] Links = [];
         internal CompanionViewChannel? Navigation;
         internal bool FollowingLink;
-        internal readonly TaskCompletionSource Downloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task<CompanionPresentation.Inventory?> Startup = null!;
-        internal TaskCompletionSource? Selected;
         internal long LastUse;
     }
 
@@ -36,11 +34,14 @@ internal sealed partial class RemoteHostsViewModel
     private readonly SemaphoreSlim _serviceSlots = new(MaxDocuments, MaxDocuments);
     private readonly SemaphoreSlim _legacySlots = new(6, 6);
     private readonly Dictionary<RuntimeBrowserPresentationKey, Task<CompanionPresentation.Inventory>> _inventories = [];
+    private sealed record Prefetch(CompanionPresentation.Inventory Inventory, Task<IReadOnlyDictionary<string, byte[]>> Files);
+    private Prefetch? _prefetch;
     private CancellationTokenSource? _documentLifetime;
     private long _lastUse;
     internal Task Preparation { get; private set; } = Task.CompletedTask;
     [ObservableProperty] private string _preparationStatus = "";
     internal Panel? Parking { get; set; }
+    internal Control? PresentationArea { get; set; }
 
     private Task<CompanionPresentation.Inventory> InventoryAsync(Selection attempt, IRemoteSession session,
         RuntimeBrowserPresentationKey key)
@@ -53,6 +54,7 @@ internal sealed partial class RemoteHostsViewModel
             if (_inventories.Count > MaxDocuments)
             {
                 var resident = _documents.Values.Select(d => d.Key).ToHashSet();
+                if (_prefetch is not null) resident.Add(_prefetch.Inventory.First.Key);
                 foreach (var stale in _inventories.Keys.Where(k => !resident.Contains(k)).ToArray())
                     _inventories.Remove(stale);
             }
@@ -64,94 +66,59 @@ internal sealed partial class RemoteHostsViewModel
     private async Task PrepareMenuAsync(Selection attempt, IRemoteSession session,
         RuntimeCompanionPackagePage catalog, IReadOnlyList<MenuRow> rows)
     {
-        // The restored panes already started outside the background queue.
-        // Give them the UI thread through first reveal, while fetching one
-        // projection ahead. Selection can still promote it immediately.
-        var foreground = Prioritize(Task.WhenAll(_panes.Values.Select(pane => pane.Placement)
-            .Append(_opening?.Placement ?? Task.CompletedTask)), attempt.Stop.Token);
-        const int parallelStarts = 2;
-        var starting = new List<Task>(parallelStarts);
+        // A menu entry authorizes discovery, never execution. Restored panes
+        // already own their downloads. Read one other projection at a time
+        // so discovery does not evict an active transfer from the Host cache.
         var ordered = rows.Where(row => row.CanOpen)
-            .OrderByDescending(row => row.Pinned).ThenByDescending(row => row.Item.View!.ShowInHotbar).ToArray();
+            .OrderByDescending(row => row.Pinned).ThenByDescending(row => row.Item.View!.ShowInHotbar)
+            .GroupBy(row => PresentationKey(catalog, row.Item.Package))
+            .Where(group => !_documents.Values.Any(document => document.Key == group.Key)).ToArray();
         if (ordered.Length == 0) return;
-        var preparing = new List<Task>(MaxDocuments);
-        var requested = new HashSet<RuntimeBrowserPresentationKey>();
-        var finished = 0;
-        // A stalled view must not prevent preparation of the rest of the menu.
-        static Task Prioritize(Task opening, CancellationToken token) => opening.IsCompleted
-            ? Task.CompletedTask : Task.WhenAny(opening, Task.Delay(TimeSpan.FromSeconds(5), token));
+        var foreground = Task.WhenAll(_panes.Values.Select(pane => pane.Placement)
+            .Append(_opening?.Placement ?? Task.CompletedTask));
+        var priority = foreground.IsCompleted ? Task.CompletedTask
+            : Task.WhenAny(foreground, Task.Delay(TimeSpan.FromSeconds(5), attempt.Stop.Token));
         bool Current() => _selection == attempt && _menu == rows && !session.ConnectionClosed.IsCancellationRequested;
-        void Report()
-        {
-            if (Current()) PreparationStatus = finished == ordered.Length ? "" : $"Preparing views… {finished} of {ordered.Length}";
-        }
-        async Task ObserveAsync(Document document)
-        {
-            await document.Startup;
-            ++finished;
-            Report();
-        }
-
-        Report();
-        foreach (var row in ordered)
+        for (var i = 0; i < ordered.Length; ++i)
         {
             if (!Current()) return;
-            if (!_documents.TryGetValue(row.Key, out var document))
-            {
-                if (_documents.Count >= MaxDocuments)
-                {
-                    // Keep the document limit independent of the number of
-                    // installations. Every view of a package uses the same files.
-                    var key = PresentationKey(catalog, row.Item.Package);
-                    if (requested.Add(key) && !_documents.Values.Any(d => d.Key == key))
-                        await PrepareFilesAsync(attempt, session, key, row.Item.View!);
-                    ++finished;
-                    Report();
-                    continue;
-                }
-                starting.RemoveAll(task => task.IsCompleted);
-                Task? available = !foreground.IsCompleted ? foreground
-                    : starting.Count < parallelStarts ? null : Task.WhenAny(starting);
-                document = StartDocument(attempt, session, catalog, row.Item.Package, row.Item.View!, null, available);
-                // Discovery loads the entire payload into the Host's two-entry
-                // cache. Finish reading it before discovering the next one.
-                // Frame startup still overlaps the next background transfer.
-                await document.Downloaded.Task;
-                if (available is not null) await available;
-                // If the user selected this download, let it start alone while
-                // we fetch the next view. With another startup in flight we
-                // must wait for a slot even if priority expires or is cancelled.
-                if (starting.Count == 0 && document.Owner is { } owner && IsLive(owner))
-                    foreground = Prioritize(document.Startup, owner.Stop.Token);
-                starting.Add(document.Startup);
-            }
-            requested.Add(document.Key);
-            preparing.Add(ObserveAsync(document));
+            PreparationStatus = $"Preparing view files… {i} of {ordered.Length}";
+            var group = ordered[i];
+            if (!_documents.Values.Any(document => document.Key == group.Key))
+                await PrepareFilesAsync(attempt, session, group);
+            // Give the first reveal priority, but never let a stalled frame
+            // prevent the remaining files from becoming available.
+            if (i == 0 && Current()) await priority;
         }
-        await Task.WhenAll(preparing);
+        if (Current()) PreparationStatus = "";
     }
 
-    private async Task PrepareFilesAsync(Selection attempt, IRemoteSession session, RuntimeBrowserPresentationKey key,
-        RuntimeBrowserView view)
+    private async Task PrepareFilesAsync(Selection attempt, IRemoteSession session,
+        IGrouping<RuntimeBrowserPresentationKey, MenuRow> group)
     {
+        var key = group.Key;
         var inspection = InventoryAsync(attempt, session, key);
         var token = _documentLifetime!.Token;
+        Prefetch? pending = null;
         try
         {
             var inventory = await inspection.WaitAsync(token);
-            if (!inventory.Views.Contains(view)) return;
-            await _downloads.DownloadAsync(session, inventory, static _ => { }, token, static () => false);
+            token.ThrowIfCancellationRequested();
+            bool Selected() => _documents.Values.Any(document => document.Key == key);
+            if (Selected() || !group.Any(row => inventory.Views.Contains(row.Item.View!))) return;
+            pending = _prefetch = new(inventory, _downloads.DownloadAsync(session, inventory, static _ => { }, token, Selected));
+            await pending.Files;
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            // A foreground selection can retry with fresh Host authorization.
+            if (_inventories.GetValueOrDefault(key) == inspection && !_documents.Values.Any(d => d.Key == key))
+                _inventories.Remove(key);
         }
         finally
         {
-            // Do not keep a full inventory per nonresident package. A foreground
-            // selection during the transfer can adopt this one.
-            if (_inventories.GetValueOrDefault(key) == inspection && !_documents.Values.Any(d => d.Key == key))
-                _inventories.Remove(key);
+            // Keep the bounded inventory and file cache, never a second set
+            // of file references per prepared package.
+            if (ReferenceEquals(_prefetch, pending)) _prefetch = null;
         }
     }
 
@@ -159,7 +126,8 @@ internal sealed partial class RemoteHostsViewModel
         => new(catalog.RuntimeInstanceId, catalog.SessionGeneration, package.PackageId, package.Version, package.SourceContentIdentity);
 
     private Document StartDocument(Selection attempt, IRemoteSession session, RuntimeCompanionPackagePage catalog,
-        RuntimeCompanionPackage package, RuntimeBrowserView view, Opening? owner, Task? previous = null)
+        RuntimeCompanionPackage package, RuntimeBrowserView view, Opening? owner,
+        Func<BrowserViewLink[], bool>? acceptLink = null)
     {
         var key = PresentationKey(catalog, package);
         var inventory = InventoryAsync(attempt, session, key);
@@ -167,12 +135,12 @@ internal sealed partial class RemoteHostsViewModel
             { Owner = owner, LastUse = ++_lastUse };
         if (owner is not null) owner.Document = document;
         _documents.Add(document.Id, document);
-        document.Startup = StartDocumentAsync(document, session, inventory, previous);
+        document.Startup = StartDocumentAsync(document, session, inventory, acceptLink);
         return document;
     }
 
     private async Task<CompanionPresentation.Inventory?> StartDocumentAsync(Document document,
-        IRemoteSession session, Task<CompanionPresentation.Inventory> inspection, Task? previous)
+        IRemoteSession session, Task<CompanionPresentation.Inventory> inspection, Func<BrowserViewLink[], bool>? acceptLink)
     {
         var token = document.Stop.Token;
         void Status(string text)
@@ -185,24 +153,20 @@ internal sealed partial class RemoteHostsViewModel
         {
             var inventory = await inspection.WaitAsync(token);
             if (!inventory.Views.Contains(document.View)) throw new InvalidDataException();
-            var files = await _downloads.DownloadAsync(session, inventory,
-                percent => Status($"Loading view… {percent}%"), token, () => document.Owner is not null || document.FollowingLink);
-            document.Downloaded.TrySetResult();
+            var files = _prefetch is { } pending && ReferenceEquals(pending.Inventory, inventory)
+                ? await pending.Files.WaitAsync(token)
+                : await _downloads.DownloadAsync(session, inventory, percent => Status($"Loading view… {percent}%"), token);
             token.ThrowIfCancellationRequested();
             if (files.TryGetValue(BrowserViewLink.FileName, out var links))
                 document.Links = BrowserViewLink.Read(document.Key.PackageId,
                     inventory.Views.Where(v => v.ShowInHotbar).Select(v => v.ViewId), links);
-            if (document.Owner is null && !document.FollowingLink && previous is { IsCompleted: false })
-            {
-                document.Selected = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                await Task.WhenAny(previous, document.Selected.Task).WaitAsync(token);
-                document.Selected = null;
-                await CompanionPresentation.RevalidateAsync(session, inventory, token);
-            }
+            if (document.Owner is null && acceptLink?.Invoke(document.Links) != true) throw new InvalidDataException();
             Status("Opening view…");
             var surface = document.Surface = createSurface?.Invoke() ?? throw new NotSupportedException();
             document.Navigation = new(surface, (body, stop) => FollowLinkAsync(document, body, stop));
             surface.SetLightTheme(LightTheme);
+            if (surface is ICompanionViewportSurface viewport && document.Owner is { } owner)
+                viewport.SetInitialSize(owner.Pane?.Viewport ?? PresentationArea?.Bounds.Size ?? default);
             Park(surface);
             _ = ObserveServicesAsync(document, session, surface, inventory.First, token);
             token.ThrowIfCancellationRequested();
@@ -216,7 +180,6 @@ internal sealed partial class RemoteHostsViewModel
             await RetireDocumentAsync(document);
             return null;
         }
-        finally { document.Downloaded.TrySetResult(); }
     }
 
     private async Task<CompanionPresentation.Inventory> AcquireAsync(Opening opening, IRemoteSession session,
@@ -232,7 +195,6 @@ internal sealed partial class RemoteHostsViewModel
                 || document.Key.SourceContentIdentity != package.SourceContentIdentity) throw new InvalidDataException();
             opening.Document = document;
             document.Owner = opening;
-            document.Selected?.TrySetResult();
             document.LastUse = ++_lastUse;
         }
         else
@@ -342,6 +304,7 @@ internal sealed partial class RemoteHostsViewModel
         document.Owner = null;
         opening.Document = null;
         if (failed || document.Stop.IsCancellationRequested || _selection != opening.Selection
+            || !document.Startup.IsCompletedSuccessfully && !document.FollowingLink
             || opening.Selection.Connection?.CanPrepare != true
             || !_menu.Any(row => row.Item.Package == opening.Row.Package && row.Item.View == opening.View))
             return RetireDocumentAsync(document);
@@ -377,6 +340,7 @@ internal sealed partial class RemoteHostsViewModel
         _documentLifetime?.Dispose();
         _documentLifetime = null;
         _inventories.Clear();
+        _prefetch = null;
         Preparation = Task.CompletedTask;
         PreparationStatus = "";
         return retiring;

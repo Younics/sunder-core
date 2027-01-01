@@ -4,18 +4,28 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sunder.Companions;
+using Sunder.Runtime.Contracts;
 
 namespace Sunder.Browser;
 
 // The profile, wrapping key and sealed seed share a single IndexedDB commit.
 // The Host can accept an enrollment only after we reopen and check that commit.
-internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetStore, ICompanionRoutePreferences
+internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLayout, ICompanionAssetBatchStore, ICompanionRoutePreferences
 {
     [JSImport("hashAsset", "profiles")]
     internal static partial Task<string> HashAssetAsync(byte[] bytes);
 
     [JSImport("readAsset", "profiles")]
     private static partial Task<JSObject> ReadAsset(string metadata, string digest, int size);
+
+    [JSImport("beginAssetRead", "profiles")]
+    private static partial JSObject BeginAssetRead();
+
+    [JSImport("cancelAssetRead", "profiles")]
+    private static partial void CancelAssetRead(JSObject read);
+
+    [JSImport("readAssets", "profiles")]
+    private static partial Task<JSObject> ReadAssets(string metadata, string[] digests, int[] sizes, JSObject read);
 
     [JSImport("saveAsset", "profiles")]
     private static partial Task SaveAsset(string metadata, string digest, byte[] bytes, int maxFiles, int maxBytes);
@@ -24,7 +34,36 @@ internal sealed partial class BrowserProfiles : ICompanionProfiles, ICompanionLa
     {
         token.ThrowIfCancellationRequested();
         using var result = await ReadAsset(Metadata(host), digest, size);
+        token.ThrowIfCancellationRequested();
         return result.HasProperty("bytes") ? result.GetPropertyAsByteArray("bytes") : null;
+    }
+
+    public async Task<ICompanionAssetBatch> ReadBatchAsync(RememberedHost host, RuntimeBrowserFile[] files,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var read = BeginAssetRead();
+        using var cancel = token.Register(() => CancelAssetRead(read));
+        return new AssetBatch(await ReadAssets(Metadata(host), files.Select(f => f.Sha256).ToArray(),
+            files.Select(f => f.Size).ToArray(), read));
+    }
+
+    private sealed class AssetBatch(JSObject result) : ICompanionAssetBatch
+    {
+        public byte[]? Take(RuntimeBrowserFile file)
+        {
+            if (!result.HasProperty(file.Sha256) || result.GetPropertyAsByteArray(file.Sha256) is not { } bytes
+                || bytes.Length != file.Size) return null;
+            // The immutable Blob is the source of this exact byte array.
+            // CompanionPresentation still verifies it before any handoff.
+            if (file.Size >= 64 * 1024 && file.Name.StartsWith("_framework/", StringComparison.Ordinal)
+                && (file.Name.EndsWith(".wasm", StringComparison.Ordinal) || file.Name.EndsWith(".dat", StringComparison.Ordinal))
+                && result.GetPropertyAsJSObject("blob:" + file.Sha256) is { } blob)
+                BrowserCompanionSurface.RememberBlob(bytes, file.Name, blob);
+            return bytes;
+        }
+
+        public void Dispose() => result.Dispose();
     }
 
     public Task SaveAsync(RememberedHost host, string digest, byte[] data, CancellationToken token)

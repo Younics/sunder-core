@@ -463,6 +463,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
 
     private string Reason(Exception error) => error switch
     {
+        RemoteRuntimeOfflineException { StoppedAt: not null } when InstalledDesktop => "The local Runtime is stopped.",
+        RemoteRuntimeOfflineException when InstalledDesktop => "The local Runtime isn’t ready yet.",
         RemoteRuntimeOfflineException => "Host authenticated. Start the Runtime on that computer, then reconnect.",
         CompanionRequestException { Code: CompanionMessage.Stale } => "The Runtime restarted. Reconnect to refresh the selection.",
         CompanionRequestException { Code: CompanionMessage.Unsupported } => "Update this Host to share views and installed packages.",
@@ -602,6 +604,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         OnPropertyChanged(nameof(Choosing));
         OnPropertyChanged(nameof(ShowStandard));
         OnPropertyChanged(nameof(WorkspaceHint));
+        OnPropertyChanged(nameof(CanStartRuntime));
         OnPropertyChanged(nameof(Verifying));
         OnPropertyChanged(nameof(Reviewing));
         OnPropertyChanged(nameof(CanCancel));

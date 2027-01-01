@@ -28,9 +28,13 @@ internal static class CompanionOwnerEndpoints
             HandleAsync(context, instance == instanceId, owner, write: false));
         app.MapPost(route, (Guid instance, HttpContext context, CompanionOwner owner) =>
             HandleAsync(context, instance == instanceId, owner, write: true));
+        app.MapMethods(route + "/desktop/{launch:guid}", ["GET", "DELETE", "POST"],
+            (Guid instance, Guid launch, HttpContext context, CompanionOwner owner) =>
+                HandleAsync(context, instance == instanceId, owner, HttpMethods.IsDelete(context.Request.Method), launch));
     }
 
-    private static async Task<IResult> HandleAsync(HttpContext context, bool current, CompanionOwner owner, bool write)
+    private static async Task<IResult> HandleAsync(HttpContext context, bool current, CompanionOwner owner, bool write,
+        Guid? launch = null)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (context.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip)
@@ -41,6 +45,23 @@ internal static class CompanionOwnerEndpoints
 
         try
         {
+            if (launch is { } id)
+            {
+                if (id == Guid.Empty || context.Request.ContentLength is > 0 || context.Request.Headers.ContainsKey("Transfer-Encoding"))
+                    return Results.BadRequest();
+                if (HttpMethods.IsPost(context.Request.Method))
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
+                        context.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+                    context.Response.ContentType = "application/octet-stream";
+                    try { await owner.AttachDesktopAsync(id, context.Response.Body, stop.Token); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                    catch (IOException) when (context.Response.HasStarted) { context.Abort(); }
+                    return Results.Empty;
+                }
+                await owner.DesktopHandoffAsync(id, abandon: write, context.RequestAborted);
+                return Results.Ok(id);
+            }
             if (!write) return Results.Ok(owner.Status());
             var request = context.Request;
             if (!request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);

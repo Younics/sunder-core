@@ -74,7 +74,8 @@ public sealed class InstalledPackageExecutionRuntimeBindingTests
         CanonicalPackageTestBuilder.WriteExplodedPackage(root, "bound.package", "1.0.0", typeof(PackageSessionOverlayTestPackageModule).Assembly.Location,
             roles: ["runtime"], runtimeIdentifiers: [binding.Rid]);
         var package = CanonicalPackageTestBuilder.CreateInstalledRecord(root, "bound.package", "1.0.0", executionRuntimeBindings: [binding]);
-        var projected = Assert.Single(new InstalledPackageStore(paths).ToDescriptor(package).ExecutionRuntimeBindings);
+        using var store = new InstalledPackageStore(paths);
+        var projected = Assert.Single((await store.ToDescriptorAsync(package)).ExecutionRuntimeBindings);
         Assert.Equal(binding.Requirement, projected.Requirement);
         Assert.Equal(binding.Runtime, projected.Runtime);
         Assert.Equal(binding.InstalledArtifact, projected.InstalledArtifact);

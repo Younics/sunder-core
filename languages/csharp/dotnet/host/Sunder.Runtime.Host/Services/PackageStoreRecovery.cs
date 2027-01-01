@@ -149,7 +149,8 @@ internal sealed class PackageStoreRecovery(
             PackageStoreFileSystem.TryDeleteDirectory(Path.GetDirectoryName(journalPath)!);
             return;
         }
-        var catalog = await store.ListAsync(CancellationToken.None);
+        using var update = await store.OpenUpdateAsync(CancellationToken.None);
+        var catalog = await update.ListAsync(CancellationToken.None);
         var catalogCommitted = PackageStorePolicy.CatalogsEqual(catalog, journal.DesiredPackages);
         var previousCatalogConfirmed = PackageStorePolicy.CatalogsEqual(catalog, journal.PreviousPackages);
         if (journal.Phase is PackageStoreTransactionPhase.Prepared or PackageStoreTransactionPhase.RolledBack)
@@ -219,7 +220,7 @@ internal sealed class PackageStoreRecovery(
                 $"Package transaction '{journal.TransactionId}' has an indeterminate authoritative catalog. Transaction evidence was preserved.");
         }
 
-        await transactions.RollBackAsync(journal, journalPath);
+        await transactions.RollBackAsync(update, journal, journalPath);
     }
 
     private async Task CollectGarbageAsync(CancellationToken cancellationToken)

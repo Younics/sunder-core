@@ -389,6 +389,18 @@ the verified presentation, including when two cultures use the same filename.
 Put icons under `Assets/` and use `assets/` paths in view declarations. Only
 referenced view icons are copied into the presentation.
 
+The companion can fetch and verify all files in a presentation before
+opening any of its views. Constructors, navigation callbacks and service
+calls run only when a view opens through selection, restoration or a link.
+Keep essential background work in the Worker. Avoid requesting keyboard
+focus during construction. A hidden or opening frame can lay out its
+controls while input is blocked. Let the user activate the editor.
+
+Switching back can reuse a live document with its existing service channel.
+Handle cancellation during startup and release subscriptions on disposal.
+A disconnect, package change, loss of access or eviction can end that
+document. Persist any state that must survive a fresh opening.
+
 For a user-selected file, open the Avalonia file picker from a user action
 and read `IStorageFile.OpenReadAsync()` with a byte limit and cancellation.
 Dispose the stream and the selected items. The file belongs to the client
@@ -496,7 +508,8 @@ of up to 512 characters without control characters. The serialized request
 must fit in 8,192 characters. Treat all values as untrusted. Validate item
 identity and access in the destination before using them.
 
-The companion reuses the prepared view. Implement
+The companion checks the reciprocal declaration in the verified files
+before starting a new destination. It can reuse a retained view. Implement
 `IPackageViewNavigationPreparationTarget` to check the request and return
 `false` before the shell changes the selection. Finish positioning the view
 in `OnNavigationPresentedAsync`. For a view that needs only the final

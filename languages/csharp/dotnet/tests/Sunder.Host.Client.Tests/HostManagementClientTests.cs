@@ -100,11 +100,68 @@ public sealed class HostManagementClientTests
             reply = reply with { BrowserLink = invalid };
             await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
         }
+        command = command with { Action = HostCompanionActions.LaunchDesktop };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host, command));
+        host = host with { SupportedFeatures = [.. host.SupportedFeatures, HostProtocolFeatures.DesktopWorkspaceV1] };
+        const string localOrigin = "http://127.0.0.1:49153";
+        var desktop = launch.Replace(origin + "/#local-v1.", localOrigin + "/#desktop-v1.");
+        reply = new(initial, null) { BrowserLink = desktop };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        reply = reply with { DesktopLaunchId = Guid.NewGuid() };
+        Assert.Equal(desktop, (await client.SubmitCompanionCommandAsync(host, command)).BrowserLink);
+        foreach (var invalid in new[] { launch, desktop.Replace("127.0.0.1", "localhost"), desktop.Replace(":49153", ":80"),
+                     desktop.Replace("49153", "049153"), desktop.Replace("/#", "/path/../#"),
+                     desktop.Replace("127.0.0.1", "127.0.0.1@other.invalid"), desktop.Replace("/#", "/?x#"),
+                     desktop.Replace(host.SupervisorInstanceId.ToString("N"), Guid.NewGuid().ToString("N")) })
+        {
+            reply = reply with { BrowserLink = invalid };
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
+        }
         command = command with { Action = HostCompanionActions.EnableDirect, Direct = "100.64.1.2" };
         reply = new(initial with { OwnerRevision = Guid.NewGuid(), Direct = "100.64.1.3" }, null);
         await Assert.ThrowsAsync<InvalidDataException>(() => client.SubmitCompanionCommandAsync(host, command));
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.SubmitCompanionCommandAsync(host,
             command with { Direct = "127.0.0.1" }));
+    }
+
+    [Fact]
+    public async Task DesktopAttachmentChecksLaunchAndLocalSelectionBeforeDispatchingWindows()
+    {
+        var host = new HostHandshakeResponse(HostProtocol.Identity, 1, 1, 1, Guid.NewGuid(), Guid.NewGuid(),
+            [HostProtocolFeatures.CompanionManagementV1, HostProtocolFeatures.DesktopWorkspaceV1],
+            new("Supervisor", "1", "1"));
+        var launch = Guid.NewGuid();
+        var local = new RuntimeConnectionInfo(new Uri("http://127.0.0.1:49153/"), "local-owner");
+        var selected = local;
+        var header = launch.ToByteArray(bigEndian: true);
+        byte[] bytes = [];
+        using var client = new HostManagementClient(() => selected, new RecordingHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal($"/api/host/v1/companions/{host.SupervisorInstanceId:D}/desktop/{launch:D}", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer local-owner", request.Headers.Authorization?.ToString());
+            Assert.Null(request.Content);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            response.Content.Headers.ContentType = new("application/octet-stream");
+            return Task.FromResult(response);
+        }));
+        var attachments = 0;
+        var panels = new List<HostDesktopWindow>();
+        Task Watch() => client.WatchDesktopAsync(host, launch, () => attachments++, panels.Add, CancellationToken.None);
+        await Assert.ThrowsAsync<EndOfStreamException>(Watch);
+        bytes = Guid.NewGuid().ToByteArray(bigEndian: true);
+        await Assert.ThrowsAsync<InvalidDataException>(Watch);
+        Assert.Equal(0, attachments);
+        bytes = [.. header, 0, 1];
+        await Assert.ThrowsAsync<InvalidDataException>(Watch);
+        bytes = [.. header, 1, 2, 3];
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.WatchDesktopAsync(host, launch,
+            () => selected = new(local.RuntimeUrl, "replacement"), panels.Add, CancellationToken.None));
+        Assert.Empty(panels);
+        selected = local;
+        await Watch();
+        Assert.Equal(2, attachments);
+        Assert.Equal([HostDesktopWindow.Devices, HostDesktopWindow.RemoteAccess, HostDesktopWindow.Packages], panels);
     }
 
     [Fact]

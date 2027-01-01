@@ -59,7 +59,7 @@ public sealed class RuntimeAuthenticatedHttpMessageHandler : DelegatingHandler
         RuntimeProtocolNegotiationCache negotiations,
         RuntimeClientResourceProfileStore resourceProfiles,
         bool ownsNegotiations)
-        : base(innerHandler ?? new HttpClientHandler { AllowAutoRedirect = false })
+        : base(innerHandler ?? new RuntimeHttpHandler())
     {
         _getConnection = getConnection ?? throw new ArgumentNullException(nameof(getConnection));
         _policy = policy;

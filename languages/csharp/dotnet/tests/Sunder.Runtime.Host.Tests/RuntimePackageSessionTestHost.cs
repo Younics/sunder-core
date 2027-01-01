@@ -172,10 +172,10 @@ internal sealed class RuntimePackageSessionTestHost
     public void MarkBootstrapReady() => _owner.MarkReady();
     public IReadOnlyList<ActivePackageDescriptor> GetActivePackages() => _sessions.GetActivePackages();
     public IReadOnlyList<SessionPackageDescriptor> GetSessionPackages() => _sessions.GetSessionPackages();
-    public IReadOnlyList<PackageUiSnapshotDescriptor> GetActivePackageUiSnapshots(string? appRid = null)
-        => _ui.GetActiveSnapshots(appRid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier());
-    public IReadOnlyList<PackageUiSnapshotDescriptor> GetStagedPackageUiSnapshots(string stageId, string? appRid = null)
-        => _ui.GetStageSnapshots(stageId, appRid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier());
+    public Task<IReadOnlyList<PackageUiSnapshotDescriptor>> GetActivePackageUiSnapshotsAsync(string? appRid = null)
+        => _ui.GetActiveSnapshotsAsync(appRid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier());
+    public Task<IReadOnlyList<PackageUiSnapshotDescriptor>> GetStagedPackageUiSnapshotsAsync(string stageId, string? appRid = null)
+        => _ui.GetStageSnapshotsAsync(stageId, appRid ?? PackageTargetSelection.GetCurrentRuntimeIdentifier());
     internal IReadOnlyList<RuntimePackageSource> GetActiveRuntimePackageSources() => _sessions.GetActiveSources();
     public PackageUiSnapshotLease? AcquireCurrentUiSnapshot(string snapshotId) => _ui.AcquireCurrent(snapshotId);
     public PackageUiSnapshotLease? AcquireStageUiSnapshot(string stageId, string snapshotId) => _ui.AcquireStage(stageId, snapshotId);
@@ -223,7 +223,6 @@ internal sealed class RuntimePackageSessionTestHost
     public Task ReapDevPackageOwnersAsync(CancellationToken token = default) => _devOwners.ReapExpiredAsync(token);
     public bool ContainsDevPackageOwner(string ownerId) => _devOwners.ContainsOwner(ownerId);
     public Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledPackagesAsync(CancellationToken token = default) => _installed.GetInstalledAsync(token);
-    public Task<string?> TryResolvePackageAssetPathAsync(string packageId, string assetPath, CancellationToken token = default) => _ui.TryResolveAssetPathAsync(packageId, assetPath, token);
     public IReadOnlyList<PackageSettingsSchemaDescriptor> GetSettingsSchemas() => _settings.GetSchemas();
     public Task<PackageSettingsValuesResponse?> GetSettingsValuesAsync(string packageId, CancellationToken token = default) => _settings.GetValuesAsync(packageId, token);
     public Task<bool> SaveSettingsValuesAsync(string packageId, UpdatePackageSettingsRequest request, CancellationToken token = default) => _settings.SaveValuesAsync(packageId, request, token);

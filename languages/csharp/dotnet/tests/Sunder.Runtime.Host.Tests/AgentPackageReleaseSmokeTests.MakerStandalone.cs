@@ -48,7 +48,7 @@ public sealed partial class AgentPackageReleaseSmokeTests
             Assert.Equal(makerId, package.PackageId);
             Assert.True(package.IsEnabled);
             Assert.Equal(PackageReadinessState.Ready, package.Readiness);
-            Assert.Equal(makerId, Assert.Single(host.GetActivePackageUiSnapshots()).PackageId);
+            Assert.Equal(makerId, Assert.Single(await host.GetActivePackageUiSnapshotsAsync()).PackageId);
             observedProcesses.UnionWith(GetWorkerProcessIds(host));
             Assert.Single(observedProcesses);
 

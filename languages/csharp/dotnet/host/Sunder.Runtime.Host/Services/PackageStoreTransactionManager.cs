@@ -6,7 +6,6 @@ namespace Sunder.Runtime.Host.Services;
 
 internal sealed class PackageStoreTransactionManager(
     RuntimePackagePaths paths,
-    InstalledPackageStore store,
     IPackageStoreFaultInjector? faultInjector)
 {
     internal const int JournalSchemaVersion = 5;
@@ -77,11 +76,9 @@ internal sealed class PackageStoreTransactionManager(
     }
 
     internal async Task<PackageStoreCommitResult> CommitAsync(
-        PendingStoreStage stage,
-        CancellationToken cancellationToken,
-        Action? durableCommitStarted = null)
+        PendingStoreStage stage, InstalledPackageStore.UpdateLease update,
+        CancellationToken cancellationToken, Action? durableCommitStarted)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var transactionDirectory = GetTransactionDirectory(stage.StageId);
         var journalPath = GetJournalPath(transactionDirectory);
         ValidateTransactionPaths(transactionDirectory, journalPath);
@@ -106,6 +103,9 @@ internal sealed class PackageStoreTransactionManager(
         try
         {
             Hit(PackageStoreFaultPoint.JournalPrepared);
+            // Policy preparation and journal validation can outlast the request.
+            // Once durable commit starts, finish or recover the whole transaction.
+            cancellationToken.ThrowIfCancellationRequested();
 
             journal = journal with { CutoverPhase = PackageStoreCutoverPhase.DurableCommitStarted };
             await WriteJournalAsync(journalPath, journal);
@@ -128,7 +128,7 @@ internal sealed class PackageStoreTransactionManager(
             journal = journal with { Phase = PackageStoreTransactionPhase.CatalogCommitting };
             await WriteJournalAsync(journalPath, journal);
             Hit(PackageStoreFaultPoint.CatalogReplacing);
-            await store.WriteAsync(stage.DesiredPackages, CancellationToken.None);
+            await update.WriteAsync(stage.DesiredPackages, CancellationToken.None);
             Hit(PackageStoreFaultPoint.CatalogReplaced);
             var committedJournal = journal with
             {
@@ -139,6 +139,13 @@ internal sealed class PackageStoreTransactionManager(
             await WriteJournalAsync(journalPath, committedJournal);
             journal = committedJournal;
             Hit(PackageStoreFaultPoint.CatalogCommitted);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested
+            && journal.CutoverPhase < PackageStoreCutoverPhase.DurableCommitStarted)
+        {
+            PackageStoreStageManager.Cleanup(stage.PreparedArchives);
+            await DiscardPreparedAsync(stage.StageId).ConfigureAwait(false);
+            throw;
         }
         catch (PackageStoreSimulatedCrashException)
         {
@@ -161,7 +168,7 @@ internal sealed class PackageStoreTransactionManager(
                 IReadOnlyList<InstalledPackageRecord> authoritativeCatalog;
                 try
                 {
-                    authoritativeCatalog = await store.ListAsync(CancellationToken.None);
+                    authoritativeCatalog = await update.ListAsync(CancellationToken.None);
                 }
                 catch (Exception readException)
                 {
@@ -185,6 +192,7 @@ internal sealed class PackageStoreTransactionManager(
                          && PackageStorePolicy.CatalogsEqual(authoritativeCatalog, journal.PreviousPackages))
                 {
                     return await RollBackOrReturnIndeterminateAsync(
+                        update,
                         stage,
                         journal,
                         journalPath,
@@ -200,6 +208,7 @@ internal sealed class PackageStoreTransactionManager(
             else
             {
                 return await RollBackOrReturnIndeterminateAsync(
+                    update,
                     stage,
                     journal,
                     journalPath,
@@ -296,6 +305,7 @@ internal sealed class PackageStoreTransactionManager(
     }
 
     private async Task<PackageStoreCommitResult> RollBackOrReturnIndeterminateAsync(
+        InstalledPackageStore.UpdateLease update,
         PendingStoreStage stage,
         PackageStoreTransactionJournal journal,
         string journalPath,
@@ -303,7 +313,7 @@ internal sealed class PackageStoreTransactionManager(
     {
         try
         {
-            await RollBackAsync(journal, journalPath).ConfigureAwait(false);
+            await RollBackAsync(update, journal, journalPath).ConfigureAwait(false);
             return new PackageStoreCommitResult(
                 PackageOperationResults.Failure(
                     $"Failed to commit package store transaction '{stage.StageId}': {commitException.Message}"),
@@ -328,10 +338,10 @@ internal sealed class PackageStoreTransactionManager(
             PackageStoreCommitDisposition.Indeterminate);
     }
 
-    internal async Task RollBackAsync(PackageStoreTransactionJournal journal, string journalPath)
+    internal async Task RollBackAsync(InstalledPackageStore.UpdateLease update, PackageStoreTransactionJournal journal, string journalPath)
     {
         journal = await _fileSystem.RollBackAsync(journal, journalPath);
-        await store.WriteAsync(journal.PreviousPackages, CancellationToken.None);
+        await update.WriteAsync(journal.PreviousPackages, CancellationToken.None);
         journal = journal with { Phase = PackageStoreTransactionPhase.RolledBack };
         await WriteJournalAsync(journalPath, journal);
         PackageStoreFileSystem.TryDeleteDirectory(Path.GetDirectoryName(journalPath)!);

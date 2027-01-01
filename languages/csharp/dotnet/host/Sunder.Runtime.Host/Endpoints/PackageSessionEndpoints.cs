@@ -70,15 +70,16 @@ internal static class PackageSessionEndpoints
 
         group.MapGet(
             "ui-snapshots",
-            (string appRid, RuntimePackageUiService packageUi) => Results.Ok(packageUi.GetActiveSnapshots(appRid)));
+            async (string appRid, RuntimePackageUiService packageUi, CancellationToken token) =>
+                Results.Ok(await packageUi.GetActiveSnapshotsAsync(appRid, token)));
 
         group.MapGet(
             "session/stage/{stageId}/ui-snapshots",
-            (string stageId, string appRid, RuntimePackageUiService packageUi) =>
+            async (string stageId, string appRid, RuntimePackageUiService packageUi, CancellationToken token) =>
             {
                 try
                 {
-                    return Results.Ok(packageUi.GetStageSnapshots(stageId, appRid));
+                    return Results.Ok(await packageUi.GetStageSnapshotsAsync(stageId, appRid, token));
                 }
                 catch (KeyNotFoundException exception)
                 {

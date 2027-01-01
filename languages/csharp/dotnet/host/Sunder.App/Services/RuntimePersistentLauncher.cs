@@ -12,7 +12,8 @@ internal sealed class HostServiceScope
     private HostServiceScope(string root)
     {
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        Id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Root)))[..32];
+        var identity = OperatingSystem.IsWindows() ? Root.ToUpperInvariant() : Root;
+        Id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..32];
     }
 
     public string Root { get; }
@@ -22,6 +23,9 @@ internal sealed class HostServiceScope
     public string DetachedName => $"sunder-host-{Id}";
     public string Unit => $"{DetachedName}.service";
     public string MarkerPath => Path.Combine(Root, "launcher", "detached.json");
+    public string WindowsJob => $@"Local\Younics.Sunder.Host.{Id}";
+    public string WindowsMutex => WindowsJob + ".Launch";
+    public string WindowsMarker => Path.Combine(Root, "launcher", $"windows-{Id}.json");
 
     internal static HostServiceScope? Current => FromOverride(Environment.GetEnvironmentVariable("SUNDER_HOST_STATE_ROOT"));
     internal static HostServiceScope? FromOverride(string? root)
@@ -44,7 +48,9 @@ internal static class RuntimePersistentLauncher
         }
         if (OperatingSystem.IsWindows())
         {
-            return new WindowsBreakawayRuntimeLauncher();
+            // Replacement drains the entire durable job. An explicitly isolated
+            // Host must never adopt or stop another installation's processes.
+            return new WindowsBreakawayRuntimeLauncher(scope?.WindowsMarker, scope?.WindowsJob, scope?.WindowsMutex);
         }
 
         return new DirectRuntimeLauncher();

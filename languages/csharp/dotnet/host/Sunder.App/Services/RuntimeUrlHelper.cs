@@ -6,6 +6,7 @@ public static class RuntimeUrlHelper
         => value is not null && (value.Contains("#pair-v1.", StringComparison.OrdinalIgnoreCase)
             || value.Contains("#pair-v2.", StringComparison.OrdinalIgnoreCase)
             || value.Contains("#local-v1.", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("#desktop-v1.", StringComparison.OrdinalIgnoreCase)
             || value.Contains("#hub-v1.", StringComparison.OrdinalIgnoreCase));
 
     public static bool TryParse(string? value, out Uri? uri)

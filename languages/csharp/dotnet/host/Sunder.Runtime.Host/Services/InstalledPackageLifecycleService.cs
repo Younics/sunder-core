@@ -79,11 +79,8 @@ internal sealed partial class InstalledPackageLifecycleService
 
     internal RuntimePackageStamp Stamp => _sessions.Stamp;
 
-    public async Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledAsync(CancellationToken cancellationToken = default)
-        => (await _installedPackages.ListAsync(cancellationToken))
-            .Select(_installedPackages.ToDescriptor)
-            .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+    public Task<IReadOnlyList<InstalledPackageDescriptor>> GetInstalledAsync(CancellationToken cancellationToken = default)
+        => _installedPackages.ListDescriptorsAsync(cancellationToken);
 
     internal async Task<RuntimeExecutionRuntimeImpact> GetExecutionRuntimeImpactAsync(
         ExecutionRuntimeIdentity identity,

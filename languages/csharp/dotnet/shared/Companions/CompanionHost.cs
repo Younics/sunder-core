@@ -9,11 +9,28 @@ internal sealed record CompanionHost(Guid Id, string Fingerprint, string Route)
     internal string Address => Origin + Route;
     internal string InvitationPrefix => $"{Address}{Marker}{Id:N}.{Fingerprint}.";
     internal static string WorkspacePrefix => Origin + "#local-v1.";
+    internal const string DesktopMarker = "/#desktop-v1.";
+
+    // The desktop listener has its own ephemeral origin. Only the authenticated
+    // owner reply can select it. Never take a port from a profile or invitation.
+    internal static string DesktopOrigin(int port) => port is >= 1024 and <= 65535
+        ? $"http://127.0.0.1:{port}" : throw new InvalidDataException("Invalid Desktop port.");
+
+    internal static CompanionHost ParseDesktop(string link, out int port, out string ticket)
+    {
+        if (link is not { Length: < 320 } || !Uri.TryCreate(link, UriKind.Absolute, out var address)
+            || address.Scheme != "http") throw new InvalidDataException("Invalid Desktop launch.");
+        port = address.Port;
+        return ParseWorkspace(link, DesktopOrigin(port) + DesktopMarker, out ticket);
+    }
 
     internal static CompanionHost ParseWorkspace(string link, out string ticket)
+        => ParseWorkspace(link, WorkspacePrefix, out ticket);
+
+    private static CompanionHost ParseWorkspace(string link, string prefix, out string ticket)
     {
-        if (link is not { Length: < 512 } || !link.StartsWith(WorkspacePrefix, StringComparison.Ordinal)
-            || link[WorkspacePrefix.Length..].Split('.') is not [var id, var instance, var pin, var value]
+        if (link is not { Length: < 512 } || !link.StartsWith(prefix, StringComparison.Ordinal)
+            || link[prefix.Length..].Split('.') is not [var id, var instance, var pin, var value]
             || !IsHex(id, 32) || !IsHex(value, 64)) throw new InvalidDataException("Invalid Browser launch.");
         var host = new CompanionHost(Guid.ParseExact(id, "N"), pin, instance);
         host.Validate();

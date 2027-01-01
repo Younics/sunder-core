@@ -8,6 +8,7 @@ using Sunder.App.Tests.TestSupport;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
 using Sunder.Companions;
+using Sunder.Host.Client;
 using Sunder.Host.Contracts;
 using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
@@ -571,6 +572,98 @@ public sealed class CompanionAccessViewModelTests
             Assert.DoesNotContain(host.Commands, command => command.Action == LinkHub);
         });
 
+    [Fact]
+    public Task DesktopLaunchUsesOnlyTheInstalledShellAndAPrivateHandoff()
+        => HeadlessAppCollection.DispatchAsync(async () =>
+        {
+            var host = new Host(current: true, desktop: true);
+            await using var model = host.Connect();
+            await model.RefreshAsync();
+            Assert.True(model.CanOpenBrowser);
+            Task<bool> Hosted(Uri _) => throw new InvalidOperationException();
+            Assert.False(await model.OpenBrowserAsync(Hosted, findBrowser: () => null));
+            Assert.Empty(host.Commands);
+            Assert.Contains("Install", model.Notice);
+            var root = Directory.CreateTempSubdirectory("sunder-local-launch-");
+            try
+            {
+                var inspected = false;
+                async Task Inspect(string executable, string launch, Func<CancellationToken, Task> confirm, CancellationToken token)
+                {
+                    Assert.Equal(host.Status.HostId, CompanionHost.ParseDesktop(launch, out var port, out var ticket).Id);
+                    Assert.Equal(49152, port);
+                    using var browser = new DesktopBrowser(root.FullName, executable, launch);
+                    var start = browser.StartInfo;
+                    Assert.False(start.UseShellExecute);
+                    Assert.DoesNotContain(start.Environment.Keys, k => k.StartsWith("SUNDER_", StringComparison.OrdinalIgnoreCase));
+                    Assert.DoesNotContain(start.ArgumentList, a => a.Contains(ticket) || a.Contains("#desktop"));
+                    var file = new Uri(Assert.Single(start.ArgumentList, a => a.StartsWith("--app="))[6..]);
+                    Assert.True(file.IsFile);
+                    Assert.Contains(launch, File.ReadAllText(file.LocalPath));
+                    var privatePath = Path.GetDirectoryName(file.LocalPath)!;
+                    Assert.Contains("--user-data-dir=" + Path.Combine(privatePath, "profile"), start.ArgumentList);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        foreach (var name in new[] { "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP" })
+                            Assert.Equal(Path.Combine(privatePath, "home"), start.Environment[name]);
+                    }
+                    else
+                        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                            File.GetUnixFileMode(privatePath));
+                    await confirm(token);
+                    inspected = true;
+                }
+                Assert.True(await model.OpenBrowserAsync(Hosted, findBrowser: () => Environment.ProcessPath!, openDesktop: Inspect));
+                Assert.True(inspected);
+                Assert.Empty(root.EnumerateFileSystemInfos());
+                Assert.Equal(LaunchDesktop, Assert.Single(host.Commands).Action);
+                Assert.Equal([HttpMethod.Get], host.Handoffs);
+                Assert.False(await model.OpenBrowserAsync(Hosted, findBrowser: () => Environment.ProcessPath!,
+                    openDesktop: (_, _, _, _) => throw new IOException("private path")));
+                Assert.DoesNotContain("private path", model.Notice);
+                Assert.Equal([HttpMethod.Get, HttpMethod.Delete], host.Handoffs);
+                Assert.Null(host.Status.Identity);
+                Assert.Empty(host.Status.Devices);
+            }
+            finally { root.Delete(true); }
+        });
+
+    [Fact]
+    public async Task AutomaticLaunchRequiresTheCommittedDeploymentAndManagedInstanceEvenWithHostedSupport()
+    {
+        var deployment = HostDeploymentIdentity.FromSha256(new string('e', 64));
+        using var host = new Host(current: true, desktop: true, deployment: deployment);
+        var instance = host.Instance;
+        var address = new Uri("http://127.0.0.1:6100/");
+        var connection = new RuntimeConnectionInfo(address, "test") { AppManagedSupervisorInstanceId = instance };
+        var state = new RuntimeConnectionState(address, _ => connection);
+        Task Open(string executable, string launch, Func<CancellationToken, Task> confirm, CancellationToken token)
+        {
+            Assert.Equal(host.Status.HostId, CompanionHost.ParseDesktop(launch, out _, out _).Id);
+            return confirm(token);
+        }
+        async Task<bool> Launch(Host server, string? expected)
+        {
+            var owner = state.BindLocalOperation(address)!;
+            using var client = new HostManagementClient(owner.GetConnection, server, disposeHandler: false);
+            return await DesktopStartup.TryLaunchAsync("browser", owner, client, expected, CancellationToken.None, Open);
+        }
+        Assert.False(await Launch(host, null));
+        Assert.False(await Launch(host, HostDeploymentIdentity.FromSha256(new string('f', 64))));
+        connection = connection with { AppManagedSupervisorInstanceId = null };
+        Assert.False(await Launch(host, deployment));
+        using var hosted = new Host(current: true, deployment: deployment);
+        connection = connection with { AppManagedSupervisorInstanceId = hosted.Instance };
+        Assert.False(await Launch(hosted, deployment));
+        Assert.False(await Launch(host, deployment));
+        Assert.Empty(hosted.Commands);
+        Assert.Empty(host.Commands);
+        connection = connection with { AppManagedSupervisorInstanceId = instance };
+        Assert.True(await Launch(host, deployment));
+        Assert.Equal(LaunchDesktop, Assert.Single(host.Commands).Action);
+        Assert.Equal([HttpMethod.Get], host.Handoffs);
+    }
+
     private sealed class Clock : TimeProvider
     {
         internal DateTimeOffset Now = DateTimeOffset.UtcNow;
@@ -579,6 +672,8 @@ public sealed class CompanionAccessViewModelTests
 
     private sealed class Host : HttpMessageHandler
     {
+        private Guid _desktop;
+        internal List<HttpMethod> Handoffs { get; } = [];
         private static readonly HostCompanionIdentity Identity = new(new string('a', 64), new string('b', 32));
         private readonly HostHandshakeResponse _host = new(HostProtocol.Identity, 1, 1, 1,
             Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.NewGuid(),
@@ -596,13 +691,20 @@ public sealed class CompanionAccessViewModelTests
             ? $"{CompanionOrigin.Current}/{Identity.Route}#pair-v1.{_host.HostId:N}.{Identity.Fingerprint}.{new string('c', 64)}"
             : $"{CompanionOrigin.Current}/#pair-v2.{_host.HostId:N}.{Identity.Fingerprint}.{Identity.Route}.{new string('c', 64)}.{Status.Direct}";
 
-        internal Host(bool loopback = false, bool current = false)
+        internal Guid Instance => _host.SupervisorInstanceId;
+        internal Host(bool loopback = false, bool current = false, bool desktop = false, string? deployment = null)
         {
+            if (deployment is not null)
+                _host = _host with { DeploymentIdentity = deployment, SupportedFeatures = [.. _host.SupportedFeatures,
+                    HostProtocolFeatures.RuntimeGatewayV1, HostProtocolFeatures.RuntimeLifecycleV1,
+                    HostProtocolFeatures.DurableOperationsV1, HostProtocolFeatures.RuntimeStartupDiagnosticsV1] };
             if (current)
                 _host = _host with { SupportedFeatures = [.. _host.SupportedFeatures, HostProtocolFeatures.CompanionDirectV1,
                     HostProtocolFeatures.BrowserWorkspaceV1] };
             if (loopback)
                 _host = _host with { SupportedFeatures = [.. _host.SupportedFeatures, HostProtocolFeatures.CompanionLoopbackV1] };
+            if (desktop)
+                _host = _host with { SupportedFeatures = [.. _host.SupportedFeatures, HostProtocolFeatures.DesktopWorkspaceV1] };
             Status = ClosedStatus();
         }
         private HostCompanionStatus ClosedStatus() => new(_host.HostId, _host.SupervisorInstanceId, Guid.NewGuid(), null, [], null, null)
@@ -616,6 +718,11 @@ public sealed class CompanionAccessViewModelTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.RequestUri!.AbsolutePath == "/api/host/handshake") return Json(_host);
+            if (_desktop != Guid.Empty && request.RequestUri.AbsolutePath.EndsWith($"/desktop/{_desktop:D}", StringComparison.Ordinal))
+            {
+                Handoffs.Add(request.Method);
+                return Json(_desktop);
+            }
             if (request.Method == HttpMethod.Get)
             {
                 var captured = Status;
@@ -626,10 +733,13 @@ public sealed class CompanionAccessViewModelTests
                 ?? throw new InvalidDataException();
             Commands.Add(command);
             if (command.ExpectedOwnerRevision != Status.OwnerRevision) return new(HttpStatusCode.Conflict);
-            if (command.Action == LaunchBrowser)
+            if (command.Action is LaunchBrowser or LaunchDesktop)
                 return Json(new HostCompanionReply(Status, null)
                 {
-                    BrowserLink = $"{CompanionHost.WorkspacePrefix}{_host.HostId:N}.{_host.SupervisorInstanceId:N}.{Identity.Fingerprint}.{new string('c', 64)}",
+                    DesktopLaunchId = command.Action == LaunchDesktop ? _desktop = Guid.NewGuid() : null,
+                    BrowserLink = (command.Action == LaunchBrowser ? CompanionHost.WorkspacePrefix
+                        : CompanionHost.DesktopOrigin(49152) + CompanionHost.DesktopMarker) +
+                        $"{_host.HostId:N}.{_host.SupervisorInstanceId:N}.{Identity.Fingerprint}.{new string('c', 64)}",
                 });
             Status = Status with { OwnerRevision = Guid.NewGuid() };
             string? link = null;

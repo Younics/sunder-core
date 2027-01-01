@@ -46,6 +46,9 @@ public sealed class RuntimeConnectionState
             EnsureCurrent();
             return connection;
         }
+
+        internal HostManagementClient CreateOwnerClient(HttpMessageHandler? handler = null)
+            => new(GetConnection, handler ?? RuntimeHttpHandler.CreateLocal());
     }
 
     internal HostSession CurrentSession

@@ -40,11 +40,21 @@
           <Path Classes="line" Width="14" Height="14" Data="M5 5L19 19M5 19L19 5" />
         </Button>
       </Grid>
-      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
-                 IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}">
+        <TextBlock.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!ShowAppearance" />
+            <Binding Path="Notice" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+          </MultiBinding>
+        </TextBlock.IsVisible>
+      </TextBlock>
       <TextBlock Text="{Binding Catalog.Activity}" TextWrapping="Wrap"
                  IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-      <views:CompanionMarket DataContext="{Binding Market}" IsVisible="{Binding ., Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <ContentControl IsVisible="{Binding Market, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <ContentControl.Template>
+          <ControlTemplate><views:CompanionMarket DataContext="{Binding Market}" /></ControlTemplate>
+        </ContentControl.Template>
+      </ContentControl>
       <StackPanel IsVisible="{Binding OnPackages}">
       <StackPanel IsVisible="{Binding PackagesMarket.Active}" Spacing="12">
         <TextBlock Text="{Binding Catalog.Range}" IsVisible="{Binding !Catalog.Rows.Count}" />
@@ -137,8 +147,12 @@
                       IsChecked="{Binding ReduceMotion, Mode=TwoWay}" />
             <TextBlock Classes="secondary" IsVisible="{Binding SystemReduceMotion}" TextWrapping="Wrap"
                        Text="Reduced motion is on in your device settings." />
+            <!-- A late save error must not move the theme and motion controls under the pointer. -->
+            <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Foreground="{DynamicResource Sunder.Brush.Focus}"
+                       IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="secondary" TextWrapping="Wrap"
-                       Text="Appearance is saved on this device for this Host. Older views may need to be reopened." />
+                       IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                       Text="Appearance applies to this device and Host. Reopen older views to apply the theme." />
           </StackPanel>
         </Border>
       </StackPanel>

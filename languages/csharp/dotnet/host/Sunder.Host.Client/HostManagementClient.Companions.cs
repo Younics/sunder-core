@@ -8,21 +8,13 @@ namespace Sunder.Host.Client;
 
 public sealed partial class HostManagementClient
 {
-    private readonly HttpClient _ownerClient;
-
-    private static HttpClient CreateLocalOwnerClient()
-        => new(new HttpClientHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false })
-        {
-            Timeout = Timeout.InfiniteTimeSpan,
-        };
-
     public async Task<HostCompanionStatus> GetCompanionStatusAsync(
         HostHandshakeResponse host, CancellationToken cancellationToken = default)
     {
         var connection = RequireLocalOwner(host);
         using var request = CreateRequest(HttpMethod.Get, CompanionPath(host), connection);
         var status = await SendAsync(request, ReadOwnerResponseAsync<HostCompanionStatus>,
-            cancellationToken, _ownerClient).ConfigureAwait(false);
+            cancellationToken).ConfigureAwait(false);
         CheckStatus(host, connection, status);
         return status;
     }
@@ -33,8 +25,10 @@ public sealed partial class HostManagementClient
         var connection = RequireLocalOwner(host);
         if (command.HostId != host.HostId || command.ExpectedOwnerRevision == Guid.Empty)
             throw new ArgumentException("The command needs a current local Host selection.", nameof(command));
-        if (command.Action == HostCompanionActions.LaunchBrowser
-            && HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.BrowserWorkspaceV1) is not null)
+        var desktop = command.Action == HostCompanionActions.LaunchDesktop;
+        if ((desktop || command.Action == HostCompanionActions.LaunchBrowser)
+            && HostProtocolCompatibility.GetIncompatibility(host, desktop
+                ? HostProtocolFeatures.DesktopWorkspaceV1 : HostProtocolFeatures.BrowserWorkspaceV1) is not null)
             throw new InvalidOperationException("This Host cannot open a local Browser workspace.");
         if (command.Action == HostCompanionActions.EnableDirect
             ? !CompanionDirect.Valid(command.Direct)
@@ -69,13 +63,17 @@ public sealed partial class HostManagementClient
         using var request = CreateRequest(HttpMethod.Post, CompanionPath(host), connection);
         request.Content = JsonContent.Create(command);
         var reply = await SendAsync(request, ReadOwnerResponseAsync<HostCompanionReply>,
-            cancellationToken, _ownerClient).ConfigureAwait(false);
+            cancellationToken).ConfigureAwait(false);
         var expected = CheckStatus(host, connection, reply.Status);
-        if (command.Action == HostCompanionActions.LaunchBrowser)
+        if (desktop != reply.DesktopLaunchId.HasValue || reply.DesktopLaunchId == Guid.Empty)
+            throw new InvalidDataException("Unexpected local Desktop handoff.");
+        if (desktop || command.Action == HostCompanionActions.LaunchBrowser)
         {
             if (reply.InvitationLink is not null || reply.Recovery is not null || reply.BrowserLink is not { } address
-                || reply.Status.OwnerRevision != command.ExpectedOwnerRevision || reply.Status.RelayOrigin != CompanionOrigin.Current
-                || CompanionHost.ParseWorkspace(address, out _) is not { } workspace || workspace.Id != host.HostId
+                || reply.Status.OwnerRevision != command.ExpectedOwnerRevision || !desktop && reply.Status.RelayOrigin != CompanionOrigin.Current)
+                throw new InvalidDataException("Unexpected local Browser workspace.");
+            var workspace = desktop ? CompanionHost.ParseDesktop(address, out _, out _) : CompanionHost.ParseWorkspace(address, out _);
+            if (workspace.Id != host.HostId
                 || workspace.Route != host.SupervisorInstanceId.ToString("N"))
                 throw new InvalidDataException("Unexpected local Browser workspace.");
             return reply;
@@ -113,11 +111,64 @@ public sealed partial class HostManagementClient
 
     private static string CompanionPath(HostHandshakeResponse host) => $"v1/companions/{host.SupervisorInstanceId:D}";
 
+    private RuntimeConnectionInfo RequireDesktop(HostHandshakeResponse host, Guid launchId)
+    {
+        var connection = RequireLocalOwner(host);
+        if (launchId == Guid.Empty || HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.DesktopWorkspaceV1) is not null)
+            throw new InvalidOperationException("This Host cannot confirm a Desktop launch.");
+        return connection;
+    }
+
+    // The local launcher keeps this response open for the entire browser
+    // lifetime. Never reconnect a lost attachment or follow another instance.
+    public async Task WatchDesktopAsync(HostHandshakeResponse host, Guid launchId, Action attached,
+        Action<HostDesktopWindow> show, CancellationToken cancellationToken)
+    {
+        var connection = RequireDesktop(host, launchId);
+        using var request = CreateRequest(HttpMethod.Post, $"{CompanionPath(host)}/desktop/{launchId:D}", connection);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(RequestTimeout);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+            deadline.Token).ConfigureAwait(false);
+        EnsureResponseOrigin(request, response);
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/octet-stream")
+            throw new InvalidDataException("Invalid Desktop attachment.");
+        var source = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+        var header = new byte[16];
+        await source.ReadExactlyAsync(header, deadline.Token).ConfigureAwait(false);
+        deadline.Token.ThrowIfCancellationRequested();
+        if (new Guid(header, bigEndian: true) != launchId || _getConnection() != connection)
+            throw new InvalidDataException("The local Desktop launch changed.");
+        deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+        attached();
+        var frame = header.AsMemory(0, 1);
+        while (await source.ReadAsync(frame, cancellationToken).ConfigureAwait(false) != 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var window = (HostDesktopWindow)header[0];
+            if (!Enum.IsDefined(window) || _getConnection() != connection)
+                throw new InvalidDataException("Unexpected Desktop window request.");
+            show(window);
+        }
+    }
+
+    public async Task DesktopHandoffAsync(HostHandshakeResponse host, Guid launchId, bool abandon,
+        CancellationToken cancellationToken)
+    {
+        var connection = RequireDesktop(host, launchId);
+        using var request = CreateRequest(abandon ? HttpMethod.Delete : HttpMethod.Get,
+            $"{CompanionPath(host)}/desktop/{launchId:D}", connection);
+        var confirmed = await SendAsync(request, ReadOwnerResponseAsync<Guid>, cancellationToken).ConfigureAwait(false);
+        if (_getConnection() != connection || confirmed != launchId)
+            throw new InvalidDataException("The local Desktop launch changed.");
+    }
+
     private RuntimeConnectionInfo RequireLocalOwner(HostHandshakeResponse host)
     {
         if (HostProtocolCompatibility.GetIncompatibility(host, HostProtocolFeatures.CompanionManagementV1) is not null
             || _getConnection() is not { } connection || connection.RuntimeUrl is not { IsAbsoluteUri: true } uri
-            || uri.Scheme != Uri.UriSchemeHttp || uri.AbsolutePath != "/" || uri.UserInfo.Length != 0
+            || !uri.IsLoopback || uri.Scheme != Uri.UriSchemeHttp || uri.AbsolutePath != "/" || uri.UserInfo.Length != 0
             || uri.Fragment.Length != 0 || uri.Query.Length != 0
             || (uri.Host != "localhost" && !(IPAddress.TryParse(uri.Host, out var address) && IPAddress.IsLoopback(address))))
             throw new InvalidOperationException("Companion management requires a compatible local Supervisor.");

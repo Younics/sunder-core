@@ -38,6 +38,9 @@ internal static class CompanionRelaySocket
     internal static Task<WebSocket> OpenWorkspaceAsync(CancellationToken token)
         => OpenAsync(CompanionLoopback.WorkspaceEndpoint, null, CompanionLoopback.WorkspaceProtocol, token);
 
+    internal static Task<WebSocket> OpenDesktopAsync(int port, CancellationToken token)
+        => OpenAsync(CompanionLoopback.DesktopEndpoint(port), null, CompanionLoopback.DesktopProtocol, token);
+
     internal static async Task<WebSocket> OpenDirectAsync(string? addresses, CancellationToken token,
         Func<Uri, CancellationToken, Task<WebSocket>>? open = null)
     {
@@ -115,6 +118,13 @@ internal static class CompanionLoopback
     internal const string WorkspacePath = "/companion/v1/workspace";
     internal const string WorkspaceProtocol = "sunder-workspace-v1";
     internal static readonly Uri WorkspaceEndpoint = new("ws://127.0.0.1:5275" + WorkspacePath);
+    internal const string DesktopPath = "/companion/v1/desktop";
+    internal const string DesktopProtocol = "sunder-desktop-v1";
+    internal static Uri DesktopEndpoint(int port)
+        => new UriBuilder(CompanionHost.DesktopOrigin(port)) { Scheme = "ws", Path = DesktopPath }.Uri;
+
+    internal static byte[] DesktopProof(CompanionHost host, byte[]? ticket)
+        => [ticket is null ? (byte)4 : (byte)3, .. host.Id.ToByteArray(true), .. Convert.FromHexString(host.Route), .. ticket ?? []];
 }
 
 internal static class CompanionPresence

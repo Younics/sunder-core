@@ -163,6 +163,11 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Classes="hint" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <StackPanel IsVisible="{Binding InstalledDesktop}" Spacing="6">
+              <Button Classes="pick amber" Content="Switch or add a device…" Command="{Binding ActionCommand}" CommandParameter="devices" />
+              <Button Classes="pick" Content="Remote access…" Command="{Binding ActionCommand}" CommandParameter="access" />
+              <Button Classes="pick" Content="Manage packages…" Command="{Binding ActionCommand}" CommandParameter="packages" />
+            </StackPanel>
             <Button Classes="pick" IsVisible="{Binding HubAvailable}" Content="Sunder Hub" Command="{Binding ActionCommand}" CommandParameter="hub" />
           </StackPanel>
           <StackPanel IsVisible="{Binding Hub}" Margin="8,14,8,7" Spacing="8">
@@ -173,7 +178,7 @@
           </StackPanel>
           <ContentControl Name="LocalContent" IsVisible="{Binding LocalDetails}" Margin="8,14,8,7" HorizontalContentAlignment="Stretch" />
           <StackPanel IsVisible="{Binding LocalDetails}">
-            <Button Classes="pick" IsVisible="{Binding RemoteAccess}" Command="{Binding ActionCommand}" CommandParameter="browser"
+            <Button Classes="pick" IsVisible="{Binding CanOpenBrowser}" Command="{Binding ActionCommand}" CommandParameter="browser"
                     Content="Open in browser" />
             <Button Classes="pick" Command="{Binding ActionCommand}" CommandParameter="hub" Content="Sync devices…" />
           </StackPanel>
@@ -227,7 +232,8 @@
       <StackPanel Grid.Row="3" IsVisible="{Binding Listing}" Spacing="7">
         <Border Classes="rule" />
         <Grid ColumnDefinitions="*,Auto,Auto">
-          <Button Classes="pick amber" Command="{Binding ActionCommand}" CommandParameter="add" IsEnabled="{Binding CanAdd}">
+          <Button Classes="pick amber" Command="{Binding ActionCommand}" CommandParameter="add" IsEnabled="{Binding CanAdd}"
+                  IsVisible="{Binding !InstalledDesktop}">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <Path Classes="stroke" Width="14" Height="14" Data="M4 12H20M12 4V20" />
               <TextBlock Text="Add device" FontSize="14" />

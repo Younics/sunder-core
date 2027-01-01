@@ -16,10 +16,7 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
     private const string DefaultJobName = @"Local\Younics.Sunder.Host";
     private const string DefaultLaunchMutexName = @"Local\Younics.Sunder.Host.Launch";
     private const int MarkerVersion = 1;
-    private const uint CreateSuspended = 0x00000004;
     private const uint DetachedProcess = 0x00000008;
-    private const uint CreateUnicodeEnvironment = 0x00000400;
-    private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateBreakawayFromJob = 0x01000000;
     private const uint CreateDefaultErrorMode = 0x04000000;
     private const uint JobObjectLimitBreakawayOk = 0x00000800;
@@ -32,7 +29,6 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
     private const uint Infinite = 0xffffffff;
     private const int JobObjectBasicAccountingInformationClass = 1;
     private const int JobObjectExtendedLimitInformationClass = 9;
-    private static readonly IntPtr ProcThreadAttributeJobList = new(0x0002000D);
     private static readonly TimeSpan ReconciliationTimeout = TimeSpan.FromSeconds(15);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ConcurrentDictionary<int, WindowsProcessLease> _processes = new();
@@ -101,32 +97,10 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
                 throw new InvalidOperationException(
                     "The Sunder Host executable could not be resolved to an absolute path on Windows.");
             }
-            var flags = CreateSuspended
-                        | DetachedProcess
-                        | CreateUnicodeEnvironment
-                        | ExtendedStartupInfoPresent
-                        | CreateDefaultErrorMode
-                        | GetBreakawayCreationFlag();
-            var commandLine = new StringBuilder(string.Join(
-                ' ',
-                new[] { executable }.Concat(startInfo.ArgumentList).Select(QuoteWindowsArgument)));
-            var environment = CreateEnvironmentBlock(startInfo);
-            ProcessInformation processInformation;
-            try
-            {
-                candidateLaunchSubmitted = true;
-                processInformation = CreateProcessInJob(
-                    executable,
-                    commandLine,
-                    flags,
-                    environment,
-                    startInfo.WorkingDirectory,
-                    jobHandle);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(environment);
-            }
+            var flags = DetachedProcess | CreateDefaultErrorMode | GetBreakawayCreationFlag();
+            var environment = RuntimeLauncherProcess.GetServiceEnvironment(startInfo).ToArray();
+            candidateLaunchSubmitted = true;
+            var processInformation = WindowsJobProcess.Create(executable, startInfo, environment, flags, jobHandle);
 
             var processHandle = processInformation.Process;
             var threadHandle = processInformation.Thread;
@@ -153,7 +127,7 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
                     executable,
                     "suspended");
                 WriteMarker(marker);
-                if (ResumeThread(threadHandle) == uint.MaxValue)
+                if (WindowsJobProcess.ResumeThread(threadHandle) == uint.MaxValue)
                 {
                     throw new Win32Exception(
                         Marshal.GetLastWin32Error(),
@@ -450,7 +424,7 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
             return 0;
         }
 
-        var size = Marshal.SizeOf<JobObjectExtendedLimitInformation>();
+        var size = Marshal.SizeOf<WindowsJobProcess.ExtendedLimits>();
         var buffer = Marshal.AllocHGlobal(size);
         try
         {
@@ -465,7 +439,7 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
                     Marshal.GetLastWin32Error(),
                     "Windows could not inspect the enclosing Sunder App job.");
             }
-            var information = Marshal.PtrToStructure<JobObjectExtendedLimitInformation>(buffer);
+            var information = Marshal.PtrToStructure<WindowsJobProcess.ExtendedLimits>(buffer);
             if ((information.BasicLimitInformation.LimitFlags & JobObjectLimitSilentBreakawayOk) != 0)
             {
                 return 0;
@@ -655,90 +629,6 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
         return builder.ToString();
     }
 
-    private static IntPtr CreateEnvironmentBlock(ProcessStartInfo startInfo)
-    {
-        var block = string.Join('\0', RuntimeLauncherProcess.GetServiceEnvironment(startInfo)
-            .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(static pair => $"{pair.Key}={pair.Value}")) + "\0\0";
-        return Marshal.StringToHGlobalUni(block);
-    }
-
-    private static ProcessInformation CreateProcessInJob(
-        string executable,
-        StringBuilder commandLine,
-        uint creationFlags,
-        IntPtr environment,
-        string? workingDirectory,
-        IntPtr jobHandle)
-    {
-        nuint attributeListSize = 0;
-        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeListSize);
-        if (attributeListSize == 0)
-        {
-            throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
-                "Windows could not size the Sunder Host process attribute list.");
-        }
-        var attributeList = Marshal.AllocHGlobal(checked((nint)attributeListSize));
-        var jobHandleValue = Marshal.AllocHGlobal(IntPtr.Size);
-        var attributeListInitialized = false;
-        try
-        {
-            if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref attributeListSize))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Windows could not initialize the Sunder Host process attribute list.");
-            }
-            attributeListInitialized = true;
-            Marshal.WriteIntPtr(jobHandleValue, jobHandle);
-            if (!UpdateProcThreadAttribute(
-                    attributeList,
-                    0,
-                    ProcThreadAttributeJobList,
-                    jobHandleValue,
-                    (nuint)IntPtr.Size,
-                    IntPtr.Zero,
-                    IntPtr.Zero))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Windows could not bind the Sunder Host process to its durable job at creation.");
-            }
-            var startup = new StartupInfoEx
-            {
-                StartupInfo = new StartupInfo { Size = Marshal.SizeOf<StartupInfoEx>() },
-                AttributeList = attributeList,
-            };
-            if (!CreateProcessExtended(
-                    executable,
-                    commandLine,
-                    IntPtr.Zero,
-                    IntPtr.Zero,
-                    false,
-                    creationFlags,
-                    environment,
-                    workingDirectory,
-                    ref startup,
-                    out var processInformation))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Windows could not create an independent Sunder Host process.");
-            }
-            return processInformation;
-        }
-        finally
-        {
-            if (attributeListInitialized)
-            {
-                DeleteProcThreadAttributeList(attributeList);
-            }
-            Marshal.FreeHGlobal(jobHandleValue);
-            Marshal.FreeHGlobal(attributeList);
-        }
-    }
-
     internal static string QuoteWindowsArgument(string value)
         => Sunder.Runtime.LocalState.WindowsCommandLine.Quote(value);
 
@@ -818,45 +708,6 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
         }
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
-    {
-        public int Size;
-        public IntPtr Reserved;
-        public IntPtr Desktop;
-        public IntPtr Title;
-        public int X;
-        public int Y;
-        public int XSize;
-        public int YSize;
-        public int XCountChars;
-        public int YCountChars;
-        public int FillAttribute;
-        public int Flags;
-        public short ShowWindow;
-        public short Reserved2;
-        public IntPtr ReservedPointer;
-        public IntPtr StandardInput;
-        public IntPtr StandardOutput;
-        public IntPtr StandardError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        public IntPtr Process;
-        public IntPtr Thread;
-        public int ProcessId;
-        public int ThreadId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfoEx
-    {
-        public StartupInfo StartupInfo;
-        public IntPtr AttributeList;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct FileTime
     {
@@ -878,78 +729,6 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
         public uint ActiveProcesses;
         public uint TotalTerminatedProcesses;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobObjectBasicLimitInformation
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IoCounters
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobObjectExtendedLimitInformation
-    {
-        public JobObjectBasicLimitInformation BasicLimitInformation;
-        public IoCounters IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CreateProcessExtended(
-        string? applicationName,
-        StringBuilder commandLine,
-        IntPtr processAttributes,
-        IntPtr threadAttributes,
-        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
-        uint creationFlags,
-        IntPtr environment,
-        string? currentDirectory,
-        ref StartupInfoEx startupInfo,
-        out ProcessInformation processInformation);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool InitializeProcThreadAttributeList(
-        IntPtr attributeList,
-        int attributeCount,
-        uint flags,
-        ref nuint size);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UpdateProcThreadAttribute(
-        IntPtr attributeList,
-        uint flags,
-        IntPtr attribute,
-        IntPtr value,
-        nuint size,
-        IntPtr previousValue,
-        IntPtr returnSize);
-
-    [DllImport("kernel32.dll")]
-    private static extern void DeleteProcThreadAttributeList(IntPtr attributeList);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateJobObject(IntPtr jobAttributes, string? name);
@@ -1000,9 +779,6 @@ internal sealed class WindowsBreakawayRuntimeLauncher : RuntimePersistentLaunche
         out FileTime exitTime,
         out FileTime kernelTime,
         out FileTime userTime);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint ResumeThread(IntPtr thread);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml;
+using Avalonia.VisualTree;
 
 namespace Sunder.App.Views;
 
@@ -15,7 +16,8 @@ public partial class CompanionDrawer : UserControl
 
     internal void FocusMenu(bool sheet)
     {
-        if (sheet) this.FindControl<DevicePicker>("Devices")!.FindControl<Button>("CloseButton")!.Focus();
+        if (sheet) this.FindControl<ContentControl>("Devices")!.GetVisualChildren()
+            .OfType<DevicePicker>().SingleOrDefault()?.FindControl<Button>("CloseButton")?.Focus();
         else this.FindControl<Button>("CloseMenu")!.Focus();
     }
 

@@ -12,6 +12,14 @@ namespace Sunder.App.ViewModels;
 
 public sealed partial class PackagesWindowViewModel
 {
+    private bool _localManagement;
+
+    internal void StartWithInstalledPackages()
+    {
+        _localManagement = true;
+        Mode = PackageWindowMode.Installed;
+    }
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -20,7 +28,7 @@ public sealed partial class PackagesWindowViewModel
             return;
         }
 
-        _updateChecks?.CheckOnOpen();
+        if (!_localManagement || IsMarketplaceMode) _updateChecks?.CheckOnOpen();
         if (IsMarketplaceMode)
         {
             var search = Marketplace.Packages.Count == 0 ? RefreshMarketplaceAsync(cancellationToken) : Task.CompletedTask;
@@ -97,6 +105,7 @@ public sealed partial class PackagesWindowViewModel
         Mode = PackageWindowMode.Marketplace;
         ApplySearchTextForCurrentMode();
         ClearWarnings();
+        if (_localManagement) _updateChecks?.CheckOnOpen();
         if (Marketplace.Packages.Count == 0)
         {
             await RefreshMarketplaceAsync();

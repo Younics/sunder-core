@@ -115,7 +115,7 @@ public sealed class AgentCurrentInputsTests
         {
             await owner.PublishAsync(session, owner.Sources.Snapshot(), [], [], owner.Generation);
             var ui = new RuntimePackageUiService(owner, snapshots, new InstalledPackageStore(paths));
-            var admitted = ui.GetActiveSnapshots(RuntimeInformation.RuntimeIdentifier);
+            var admitted = await ui.GetActiveSnapshotsAsync(RuntimeInformation.RuntimeIdentifier);
             Assert.Equal(baseline.AppPackageIds, admitted.Select(snapshot => snapshot.PackageId).Order(StringComparer.Ordinal));
             foreach (var snapshot in admitted)
             {

@@ -142,7 +142,6 @@ internal static class CompanionPackageCatalog
         var path = PackageAssetPathResolver.TryResolveInstalledAssetPath(root, icon);
         if (path is null || size is <= 0 or > RuntimeCompanionMenuPage.MaxIconBytes || offset < 0 || offset >= size)
             throw CompanionBrowserAccess.Stale();
-        PackageStorePathGuard.EnsureSafe(path, root);
         PackageStoreFileSystem.EnsureRegularFile(path);
         await using var stream = File.OpenRead(path);
         if (stream.Length != size) throw CompanionBrowserAccess.Stale();

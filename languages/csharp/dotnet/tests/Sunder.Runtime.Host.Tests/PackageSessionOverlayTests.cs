@@ -548,14 +548,14 @@ public sealed class PackageSessionOverlayTests
             WritePackageManifest(startupDevFolder, "startup.package", "1.1.0");
             var stage = await service.StagePackageLifecycleAsync(CreateHotReloadStageRequest(startupDevFolder));
             var stagedSession = service.GetStagedLifecycleSession(stage.StageId!);
-            var stagedSnapshot = Assert.Single(service.GetStagedPackageUiSnapshots(stage.StageId!));
+            var stagedSnapshot = Assert.Single(await service.GetStagedPackageUiSnapshotsAsync(stage.StageId!));
 
             var commit = await service.CommitPackageLifecycleStageAsync(stage.StageId!);
 
             Assert.True(commit.Success, string.Join(Environment.NewLine, commit.Errors));
             Assert.Same(stagedSession, service.ActiveSession);
             Assert.Equal(service.SessionGeneration, commit.CommittedStamp?.SessionGeneration);
-            var committedSnapshot = Assert.Single(service.GetActivePackageUiSnapshots());
+            var committedSnapshot = Assert.Single(await service.GetActivePackageUiSnapshotsAsync());
             Assert.NotEqual(stagedSnapshot.SnapshotId, committedSnapshot.SnapshotId);
             Assert.Equal(stagedSnapshot.ContentHash, committedSnapshot.ContentHash);
             Assert.DoesNotContain("/stage/", committedSnapshot.SnapshotUri, StringComparison.Ordinal);
@@ -594,14 +594,14 @@ public sealed class PackageSessionOverlayTests
         {
             var load = await service.LoadStartupDevPackagesAsync([folder]);
             Assert.True(load.Success, string.Join(Environment.NewLine, load.Errors));
-            Assert.Single(service.GetActivePackageUiSnapshots(currentRid));
+            Assert.Single(await service.GetActivePackageUiSnapshotsAsync(currentRid));
 
-            var exception = Assert.Throws<InvalidDataException>(
-                () => service.GetActivePackageUiSnapshots(missingRid));
+            var exception = await Assert.ThrowsAsync<InvalidDataException>(
+                () => service.GetActivePackageUiSnapshotsAsync(missingRid));
 
             Assert.Contains($"app/{missingRid}", exception.Message, StringComparison.Ordinal);
             Assert.Single(service.GetActivePackages());
-            Assert.Single(service.GetActivePackageUiSnapshots(currentRid));
+            Assert.Single(await service.GetActivePackageUiSnapshotsAsync(currentRid));
         }
         finally
         {
@@ -647,7 +647,7 @@ public sealed class PackageSessionOverlayTests
             var load = await service.LoadStartupDevPackagesAsync([folder]);
             Assert.True(load.Success, string.Join(Environment.NewLine, load.Errors));
 
-            var snapshot = Assert.Single(service.GetActivePackageUiSnapshots(RuntimeInformation.RuntimeIdentifier));
+            var snapshot = Assert.Single(await service.GetActivePackageUiSnapshotsAsync(RuntimeInformation.RuntimeIdentifier));
             Assert.Equal(SunderPackageFormat.WebTargetKind, snapshot.Target.Kind);
             Assert.Equal("test.package.main", Assert.Single(snapshot.Target.Views).ViewId);
             Assert.Single(service.GetActivePackages());
@@ -685,7 +685,7 @@ public sealed class PackageSessionOverlayTests
             Assert.True((await service.LoadStartupDevPackagesAsync([folder])).Success);
             WritePackageManifest(folder, "expiring.package", "1.1.0");
             var stage = await service.StagePackageLifecycleAsync(CreateHotReloadStageRequest(folder));
-            var snapshot = Assert.Single(service.GetStagedPackageUiSnapshots(stage.StageId!));
+            var snapshot = Assert.Single(await service.GetStagedPackageUiSnapshotsAsync(stage.StageId!));
             var pending = service.GetPackageStageStatus(stage.StageId!);
 
             Assert.NotNull(pending);
@@ -739,7 +739,7 @@ public sealed class PackageSessionOverlayTests
                 new PackageStoreMutationRequest(PackageStoreMutationKind.Enable, installed.PackageId),
             ]));
             Assert.True(stage.Success, string.Join(Environment.NewLine, stage.Errors));
-            var snapshot = Assert.Single(service.GetStagedPackageUiSnapshots(stage.StageId!));
+            var snapshot = Assert.Single(await service.GetStagedPackageUiSnapshotsAsync(stage.StageId!));
 
             clock.Advance(TimeSpan.FromMinutes(2));
             await service.SweepStoreStagesAsync(clock.GetUtcNow());

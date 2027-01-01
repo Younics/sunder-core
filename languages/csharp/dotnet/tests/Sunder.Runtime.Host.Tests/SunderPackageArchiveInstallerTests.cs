@@ -171,7 +171,7 @@ public sealed class SunderPackageArchiveInstallerTests
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         var installed = Assert.Single(await store.ListAsync());
         Assert.Equal(provenance, installed.Provenance);
-        var descriptor = store.ToDescriptor(installed);
+        var descriptor = await store.ToDescriptorAsync(installed);
         Assert.Equal(InstalledPackageSourceKind.Registry, descriptor.Provenance.SourceKind);
         Assert.Equal("https://registry.example/", descriptor.Provenance.RegistryOrigin);
         Assert.Equal("beta", descriptor.Provenance.RequestedTag);
@@ -297,7 +297,7 @@ public sealed class SunderPackageArchiveInstallerTests
             var validation = await InstalledPackageProjection.ValidateAsync(installed);
             Assert.True(validation.Success, string.Join(" | ", validation.Errors));
             Assert.Equal(3, validation.Manifest!.Targets!.Count);
-            Assert.Equal(PackageHostRoles.Runtime, store.ToDescriptor(installed).HostRoles);
+            Assert.Equal(PackageHostRoles.Runtime, (await store.ToDescriptorAsync(installed)).HostRoles);
             Assert.Empty(Directory.EnumerateDirectories(paths.StagingRootPath));
         }
         finally { TryDeleteDirectory(root); }
@@ -465,7 +465,7 @@ public sealed class SunderPackageArchiveInstallerTests
             var install = await host.InstallPackageFromRuntimePathAsync(archive);
             Assert.True(install.RuntimeSessionApplied, install.Message);
             var original = host.ActiveSession.LoadedPackageMap[agentId];
-            var appFingerprint = Assert.Single(host.GetActivePackageUiSnapshots()).ActivationFingerprint;
+            var appFingerprint = Assert.Single(await host.GetActivePackageUiSnapshotsAsync()).ActivationFingerprint;
             Assert.NotNull(appFingerprint);
             var caller = new RuntimeRpcCallerStamp(agentId, original.RuntimeActivationId);
             using (var call = host.RpcBroker.AcquirePublishedPackageDataLease(caller, original.ActivationSessionGeneration!.Value, original.Worker))
@@ -475,20 +475,20 @@ public sealed class SunderPackageArchiveInstallerTests
                 var rejected = await host.InstallPackageFromRuntimePathAsync(extension);
                 Assert.False(rejected.Success);
                 Assert.Single(await store.ListAsync());
-                AssertRetained();
+                await AssertRetainedAsync();
 
                 reject = false;
                 var added = await host.InstallPackageFromRuntimePathAsync(extension);
                 Assert.True(added.RuntimeSessionApplied, added.Message);
-                AssertRetained();
+                await AssertRetainedAsync();
 
                 var plan = PackageStorePolicy.CreateUninstallPlan(extensionId, await store.ListAsync());
                 Assert.False(plan.RequiresCascadeConsent);
                 var removed = await host.UninstallPackageAsync(extensionId, new(ConfirmationToken: plan.ConfirmationToken));
                 Assert.True(removed.RuntimeSessionApplied, removed.Message);
-                AssertRetained();
+                await AssertRetainedAsync();
 
-                void AssertRetained()
+                async Task AssertRetainedAsync()
                 {
                     var current = host.ActiveSession.LoadedPackageMap[agentId];
                     Assert.Same(original.Worker, current.Worker);
@@ -498,7 +498,7 @@ public sealed class SunderPackageArchiveInstallerTests
                     Assert.False(call.RetirementToken.IsCancellationRequested);
                     using var next = host.RpcBroker.AcquirePublishedPackageDataLease(caller, original.ActivationSessionGeneration.Value, current.Worker);
                     Assert.NotNull(next);
-                    Assert.Equal(appFingerprint, Assert.Single(host.GetActivePackageUiSnapshots(), item => item.PackageId == agentId).ActivationFingerprint);
+                    Assert.Equal(appFingerprint, Assert.Single(await host.GetActivePackageUiSnapshotsAsync(), item => item.PackageId == agentId).ActivationFingerprint);
                     Assert.Equal("edit made during cutover", File.ReadAllText(workspaceFile));
                 }
             }
@@ -1124,7 +1124,7 @@ public sealed class SunderPackageArchiveInstallerTests
             Assert.True(paths.IsCanonicalInstalledPath(installed.PackageId, installed.Version, source.SourceFolder));
             Assert.Equal(Path.GetFullPath(installed.InstallPath), Path.GetFullPath(source.SourceFolder));
             Assert.Null(source.SnapshotFolder);
-            var snapshot = Assert.Single(service.GetActivePackageUiSnapshots());
+            var snapshot = Assert.Single(await service.GetActivePackageUiSnapshotsAsync());
             Assert.Empty(snapshot.SnapshotUri);
             var projection = Assert.IsType<PackageUiProjectionReferenceDescriptor>(snapshot.ProjectionReference);
             Assert.Equal("app", projection.ConsumerRole);

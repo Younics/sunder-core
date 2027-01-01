@@ -95,15 +95,23 @@ internal sealed partial class RemoteHostsViewModel
     private void SaveLayout(CompanionLayout next)
     {
         _preferences = next;
-        if (Selected is not { } selected) return;
+        if (Selected is { } selected && layout is not null) _ = SaveLayoutAsync(next, selected, layout);
+    }
+
+    private async Task SaveLayoutAsync(CompanionLayout next, ProfileRow selected, ICompanionLayout storage)
+    {
         try
         {
-            layout?.Write(selected.Host.Profile.DeviceId, next.Serialize());
+            storage.Write(selected.Host.Profile.DeviceId, next.Serialize());
             MenuNotice = "";
+            await storage.FlushAsync();
         }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
         {
-            MenuNotice = Notice = "Changes apply to this session only. Check device storage.";
+            if (!_disposed && Selected == selected)
+                MenuNotice = Notice = InstalledDesktop
+                    ? "Couldn’t confirm the save. Further changes apply to this session only. Reopen from Sunder Desktop to try again."
+                    : "Changes apply to this session only. Check device storage.";
         }
     }
 
@@ -164,6 +172,7 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task ShowDevicesAsync()
     {
         if (_disposed || Busy || ShowStandard) return;
+        if (InstalledDesktop && Choosing) { await ThisDeviceAsync(); return; }
         if (DevicesOpen) { CloseDevices(); return; }
         // A slow local resume must never overtake a manual device choice.
         if (OpeningWorkspace) await LeaveAsync("");
