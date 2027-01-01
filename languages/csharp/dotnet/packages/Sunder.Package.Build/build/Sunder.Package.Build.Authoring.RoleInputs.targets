@@ -8,6 +8,8 @@
              Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' == 'true'" />
 
   <Target Name="_ValidateSunderNativeEvaluation">
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderPackageWorkerInputRid)' != '' and ('$(SunderPackageUiOnly)' == 'true' or '$(SunderPackageUsePrebuiltLeaves)' == 'true')"
+           Text="package-authoring.portable-invalid: SunderPackageWorkerInputRid is only for building a portable Worker and its tests." />
     <Error Condition="('$(SunderPackagePortable)' != '' and '$(SunderPackagePortable)' != 'false' and '$(SunderPackagePortable)' != 'true') or
                       ('$(SunderPackageUiOnly)' != '' and '$(SunderPackageUiOnly)' != 'false' and '$(SunderPackageUiOnly)' != 'true')"
            Text="package-authoring.portable-invalid: SunderPackagePortable and SunderPackageUiOnly must be true or false." />

@@ -259,6 +259,8 @@ type public sealed class Sunder.Package.Build.Tasks.ManageSunderPackageApiTask :
   property System.String ProjectIdentity { public get; public set; }
   property System.String RegistryOrigin { public get; public set; }
   property System.String RootNamespace { public get; public set; }
+  attribute Microsoft.Build.Framework.OutputAttribute
+  property System.String SelectedPackageContentIdentity { public get; private set; }
   property System.String Services { public get; public set; }
   property System.String TargetFramework { public get; public set; }
   property System.String VersionRange { public get; public set; }
