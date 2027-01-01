@@ -456,17 +456,41 @@ public sealed partial class RemoteHostsViewModelTests
         public void Dispose() => Releases++;
     }
 
+    private sealed class Draft(Surface source) : ICompanionDraft
+    {
+        internal int Releases;
+        internal int Restores;
+        public void Restore(ICompanionSurface replacement)
+        {
+            var target = Assert.IsType<Surface>(replacement);
+            Assert.Equal(1, source.Disposals);
+            Assert.NotSame(source, target);
+            Assert.Equal(source.View, target.View);
+            Assert.False(target.Revealing.Task.IsCompleted);
+            Assert.Equal(0, Releases);
+            Restores++;
+        }
+        public void Dispose() => Releases++;
+    }
+
     [Theory]
     [InlineData("ready")]
+    [InlineData("text-only")]
+    [InlineData("projection")]
+    [InlineData("revoked")]
     [InlineData("other-runtime")]
     [InlineData("generation")]
     [InlineData("move")]
+    [InlineData("reselected")]
+    [InlineData("different-mutation")]
+    [InlineData("package-operation")]
+    [InlineData("interrupted-edit")]
     [InlineData("resize")]
     [InlineData("popup")]
     [InlineData("dispose")]
     [InlineData("paired")]
     [InlineData("private")]
-    public Task OnlyVisibleLocalPanesCanKeepAnImageUntilAnAuthorizedReplacementIsReady(string scenario)
+    public Task OnlyVisibleLocalPanesCanKeepAnImageOrDraftForAnAuthorizedReplacement(string scenario)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var store = new Directory();
@@ -474,6 +498,7 @@ public sealed partial class RemoteHostsViewModelTests
             var local = new RememberedHost("This device", new(store.First.Profile.Host, Guid.Empty), new('d', 64));
             var first = WorkspaceSession(store, paired ? null : local);
             var held = new List<Frame>();
+            var drafts = new List<Draft>();
             var original = new List<Surface>();
             var reveal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var input = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -481,7 +506,9 @@ public sealed partial class RemoteHostsViewModelTests
             ICompanionSurface Create()
             {
                 if (first.Disposed) return new Surface { Reveal = reveal, InputReady = input };
-                var surface = new Surface { Capture = () => { held.Add(new()); return held[^1]; } };
+                var surface = new Surface();
+                if (scenario != "text-only") surface.Capture = () => { held.Add(new()); return held[^1]; };
+                surface.Draft = () => { drafts.Add(new(surface)); return drafts[^1]; };
                 original.Add(surface);
                 return surface;
             }
@@ -505,15 +532,37 @@ public sealed partial class RemoteHostsViewModelTests
             await model.Preparation;
             Assert.Equal(scenario == "private" ? 6 : 5, original.Count);
             Assert.All(original, surface => Assert.True(surface.Revealed));
+            Task? edit = null;
+            if (scenario == "interrupted-edit")
+            {
+                edit = model.FocusAsync(model.Views.First(row => !row.Primary));
+                await first.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(model.Editing);
+            }
             first.Change.SetException(new IOException());
             await AsyncAssert.WaitForConditionAsync(() => first.Disposed && model.Reconnecting);
+            if (edit is not null)
+            {
+                first.Receipt.SetException(new IOException());
+                await edit;
+            }
             Assert.All(original, surface => Assert.Equal(1, surface.Disposals));
-            Assert.Equal(scenario is "paired" or "private" ? 0 : 5, held.Count);
+            Assert.Equal(scenario is "paired" or "private" or "interrupted-edit" ? 0 : 5, drafts.Count);
+            Assert.Equal(scenario == "text-only" ? 0 : drafts.Count, held.Count);
             Assert.All(held, image => Assert.Equal(0, image.Releases));
+            Assert.All(drafts, draft => Assert.Equal(0, draft.Restores));
             var next = WorkspaceSession(store, first.Host);
+            next.Snapshot = first.Snapshot with { SequenceId = first.Snapshot.SequenceId + 1 };
             switch (scenario)
             {
                 case "other-runtime": next.Snapshot = first.Snapshot with { RuntimeInstanceId = Guid.NewGuid() }; break;
+                case "projection":
+                    next.Metadata = request => first.Metadata!(request) with { ProjectionIdentity = new('e', 64) };
+                    break;
+                case "revoked":
+                    next.Metadata = request => request.ProjectionIdentity is not null
+                        ? throw new UnauthorizedAccessException() : first.Metadata!(request);
+                    break;
                 case "generation":
                     var read = next.ReadPage!;
                     next.ReadPage = async page => (await read(page)) with { SessionGeneration = 2 };
@@ -522,6 +571,16 @@ public sealed partial class RemoteHostsViewModelTests
                     var nav = first.Snapshot.Navigation;
                     next.Snapshot = first.Snapshot with { Navigation = nav with { LeftTop = nav.RightTop, RightTop = nav.LeftTop } };
                     break;
+                case "reselected":
+                    next.Snapshot = first.Snapshot with { Revision = first.Snapshot.Revision + 2, LastMutationId = Guid.NewGuid() };
+                    break;
+                case "different-mutation":
+                    next.Snapshot = first.Snapshot with { LastMutationId = Guid.NewGuid() };
+                    break;
+                case "package-operation":
+                    var pageRead = next.ReadPage!;
+                    next.ReadPage = async page => (await pageRead(page)) with { PackageOperationActive = true };
+                    break;
                 case "resize": model.Compact = true; break;
                 case "popup": await model.ShowDevicesAsync(); break;
                 case "dispose": await model.DisposeAsync(); break;
@@ -529,6 +588,8 @@ public sealed partial class RemoteHostsViewModelTests
             pending.SetResult(next);
             await AsyncAssert.WaitForConditionAsync(() => model.Connected || next.Disposed);
             Assert.Equal(scenario == "dispose", next.Disposed);
+            await AsyncAssert.WaitForConditionAsync(() => drafts.All(draft => draft.Releases == 1));
+            Assert.All(drafts, draft => Assert.Equal(scenario is "ready" or "text-only" ? 1 : 0, draft.Restores));
             Assert.All(held, image => Assert.Equal(scenario == "ready" ? 0 : 1, image.Releases));
             reveal.SetResult();
             if (scenario == "ready")
@@ -540,6 +601,7 @@ public sealed partial class RemoteHostsViewModelTests
             }
             await model.DisposeAsync();
             Assert.All(held, image => Assert.Equal(1, image.Releases));
+            Assert.All(drafts, draft => Assert.Equal(1, draft.Releases));
             Assert.All(original, surface => Assert.Equal(1, surface.Disposals));
         });
 }

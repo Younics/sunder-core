@@ -1,5 +1,16 @@
 let port, attempts = 0;
-addEventListener("message", event => { [port] = event.ports; }, { once: true });
+addEventListener("message", event => {
+    [port] = event.ports;
+    if (event.data.drafts === true) {
+        let value = "";
+        globalThis.sunderPresentationDraft(() => value + " edited", text => {
+            value += document.body.inert ? text : "late";
+        });
+        globalThis.sunderPresentationDraft(() => "duplicate", () => {});
+    } else if (globalThis.sunderPresentationDraft) {
+        port.postMessage("unexpected draft capability");
+    }
+}, { once: true });
 document.addEventListener("click", event => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "file") return;

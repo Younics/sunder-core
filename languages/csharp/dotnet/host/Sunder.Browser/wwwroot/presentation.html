@@ -29,6 +29,15 @@
       document.documentElement.classList.toggle("light", theme === "light");
       let close, changeTheme, present, retired = false;
       let prepareLink, presentLink, abortLink, requested;
+      let captureDraft, restoreDraft, ready = false, presented = false;
+      // Opt in before ready. Drafts are synchronous, one-shot text transfers;
+      // they have no relationship to service calls or navigation parameters.
+      if (event.data.drafts === true) globalThis.sunderPresentationDraft = (capture, restore) => {
+          if (ready || retired || captureDraft || typeof capture !== "function" || typeof restore !== "function") return;
+          captureDraft = capture;
+          restoreDraft = restore;
+          send("draft:enabled");
+      };
       // Bind the port and capture real input before importing package code.
       // The parent independently checks focus, visibility and user activation.
       const now = performance.now.bind(performance);
@@ -110,7 +119,16 @@
       port.onmessage = async ({ data }) => {
           if (retired) return;
           if (data?.input) { input(data); return; }
+          if (typeof data?.draft === "string") {
+              if (!ready || presented || !restoreDraft || !data.draft.length || data.draft.length > 16384) return;
+              const restore = restoreDraft;
+              restoreDraft = null;
+              try { restore(data.draft); }
+              catch { /* An optional handoff must not prevent ordinary startup. */ }
+              return;
+          }
           if (data === "present") {
+              presented = true;
               try { await present?.(); }
               catch { if (!retired) send("unavailable"); }
               return;
@@ -143,7 +161,7 @@
               }
               return;
           }
-          if (data !== "close") {
+          if (data !== "close" && data !== "close:draft") {
               const { call, kind, body } = data;
               const resolve = pending.get(call);
               if (resolve) {
@@ -155,6 +173,13 @@
           }
           retired = true;
           body.inert = true;
+          if (data === "close:draft" && presented && captureDraft) {
+              try {
+                  const value = captureDraft();
+                  if (typeof value === "string" && value.length && value.length <= 16384) send({draft:value});
+              } catch { /* Retirement always continues. */ }
+          }
+          captureDraft = restoreDraft = null;
           requested?.resolve(false);
           requested = null;
           for (const resolve of pending.values()) resolve?.("failed:");
@@ -164,6 +189,7 @@
           finally { send("closed"); port.close(); }
       };
       const status = value => {
+          if (value === "ready") ready = true;
           if (!retired && (value === "ready" || value === "unavailable")) send(value);
       };
       try {

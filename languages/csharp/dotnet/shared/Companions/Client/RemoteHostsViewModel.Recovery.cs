@@ -23,8 +23,33 @@ internal sealed partial class RemoteHostsViewModel
 
     private Recovery? _recovery;
     private (RuntimeCompanionPackage Package, RuntimeBrowserView? View)? _pausedView;
-    private RuntimeShellNavigation? _capturedLayout;
-    private sealed record LastFrame(RuntimeBrowserPresentationKey Key, RuntimeBrowserView View, string? Region, IDisposable Image);
+    private RuntimeShellNavigationSnapshot? _capturedLayout;
+
+    private sealed class LastFrame(RememberedHost host, RuntimeBrowserPresentationKey key, string projection,
+        RuntimeBrowserView view, string? region, IDisposable? image, ICompanionDraft? draft) : IDisposable
+    {
+        internal RuntimeBrowserPresentationKey Key => key;
+        internal bool Matches(Document document, Opening opening) => opening.Selection.Connection?.Host == host
+            && document.Key == key && document.View == view && opening.Pane?.Region == region;
+
+        internal bool Restore(Document document, Opening opening, ICompanionSurface surface)
+        {
+            if (!Matches(document, opening) || document.ProjectionIdentity != projection) return false;
+            if (draft is { } transfer)
+            {
+                draft = null;
+                using (transfer) transfer.Restore(surface);
+            }
+            return true;
+        }
+
+        public void Dispose()
+        {
+            draft?.Dispose();
+            draft = null;
+            image?.Dispose();
+        }
+    }
     private readonly Dictionary<RuntimeShellView, LastFrame> _lastFrames = [];
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public bool HasWorkspace => Connected || _recovery?.RestoreLayout == true;
@@ -105,20 +130,26 @@ internal sealed partial class RemoteHostsViewModel
         ClearLastFrames();
         // Only the installed owner's visible workspace is eligible. A paired
         // connection may have been revoked. Never retain a private editor.
-        if (!InstalledDesktop || !Connected || _selection is not { Workspace: true, Current: { } current }
-            || DrawerOpen || ModalOpen || PopupOpen || _dragging || _dim || _cover.HasValue || PrivateView) return;
+        if (!InstalledDesktop || PrivateView || _selection is not
+            { Local: true, Workspace: true, Link: null, Current: { } current, Connection.Host: { Workspace: true } host,
+              Packages: { BootstrapState: RuntimeBootstrapState.Ready, PackageOperationActive: false } }) return;
         foreach (var document in _documents.Values)
         {
-            if (document.Owner is not { Ready: true } owner || !document.View.ShowInHotbar) continue;
-            if (document.Surface?.HoldLastFrame() is { } image)
-                _lastFrames.Add(document.Id, new(document.Key, document.View, owner.Pane?.Region, image));
+            if (document.Owner is not { } owner || !VisibleWorkspace(owner)
+                || document.Surface is not { } surface || document.ProjectionIdentity is not { } projection) continue;
+            // Ask before the transition makes the old document inert. The
+            // sandbox supplies an optional draft only during its bounded close.
+            var draft = surface.HoldDraft();
+            var image = surface.HoldLastFrame();
+            if (draft is not null || image is not null)
+                _lastFrames.Add(document.Id, new(host, document.Key, projection, document.View, owner.Pane?.Region, image, draft));
         }
-        if (_lastFrames.Count != 0) _capturedLayout = current.Navigation;
+        if (_lastFrames.Count != 0) _capturedLayout = current;
     }
 
     private void ClearLastFrames()
     {
-        foreach (var frame in _lastFrames.Values) frame.Image.Dispose();
+        foreach (var frame in _lastFrames.Values) frame.Dispose();
         _lastFrames.Clear();
         _capturedLayout = null;
     }
@@ -126,7 +157,7 @@ internal sealed partial class RemoteHostsViewModel
     private void ReleaseLastFrame(Opening opening)
     {
         if (opening.View is { } view && _lastFrames.Remove(new(opening.Row.Package.PackageId, view.ViewId), out var frame))
-            frame.Image.Dispose();
+            frame.Dispose();
         if (_lastFrames.Count == 0) _capturedLayout = null;
     }
 
@@ -199,8 +230,8 @@ internal sealed partial class RemoteHostsViewModel
         // A missing, moved or replaced view must never be covered by an old image.
         foreach (var (id, frame) in _lastFrames)
         {
-            if (_documents.TryGetValue(id, out var document) && document.Key == frame.Key
-                && document.View == frame.View && document.Owner?.Pane?.Region == frame.Region) continue;
+            if (_documents.TryGetValue(id, out var document) && document.Owner is { } opening
+                && frame.Matches(document, opening)) continue;
             ClearLastFrames();
             break;
         }
@@ -292,7 +323,7 @@ internal sealed partial class RemoteHostsViewModel
             session.ConnectionClosed.ThrowIfCancellationRequested();
             if (session.Rejected || catalog.RuntimeInstanceId != navigation.RuntimeInstanceId || !CompanionPackageRules.ValidPage(catalog, 0))
                 throw new InvalidDataException();
-            if (catalog.BootstrapState != RuntimeBootstrapState.Ready || _lastFrames.Values.Any(frame =>
+            if (catalog.BootstrapState != RuntimeBootstrapState.Ready || catalog.PackageOperationActive || _lastFrames.Values.Any(frame =>
                 frame.Key.RuntimeInstanceId != navigation.RuntimeInstanceId || frame.Key.SessionGeneration != catalog.SessionGeneration))
                 ClearLastFrames();
         }

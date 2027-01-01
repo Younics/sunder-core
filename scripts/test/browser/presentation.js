@@ -41,7 +41,7 @@ async function exerciseTransfer(rows) {
         const small = rows.find(([name]) => name === "_framework/dotnet.js")[1];
         if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
         await Promise.all([
-            shell.show(surface, "example.presentation.home", "dark"),
+            shell.show(surface, "example.presentation.home", "dark", true),
             shell.wait(surface).then(message => {
                 const [, call, body] = /^(\d+):submit:(.+)$/.exec(message);
                 if (JSON.parse(body).operation !== "rpc.profile") throw new Error();
@@ -49,6 +49,19 @@ async function exerciseTransfer(rows) {
             }),
         ]);
         if (small.byteLength || surface.rows.length || surface.frame.contentDocument !== null) throw new Error();
+        step = "one-use draft before placement";
+        const restore = (value, deadline = performance.now() + 30000) => {
+            const saved = {value, events:new AbortController(), deadline};
+            shell.restoreDraft(surface, saved);
+            if (saved.value !== null || !saved.events.signal.aborted) throw new Error();
+        };
+        if (!surface.drafts || shell.holdDraft(surface)) throw new Error();
+        restore("expired", 0);
+        restore("x".repeat(16385));
+        restore("unsent\ntext");
+        restore("repeated");
+        // Even a duplicate delivery cannot invoke the editor a second time.
+        surface.port.postMessage({draft:"duplicate"});
         step = "guarded placement";
         shell.reveal(surface);
         const { frame } = surface;
@@ -63,7 +76,7 @@ async function exerciseTransfer(rows) {
         await entered();
         step = "park and cancel placement";
         shell.cover(surface, 0, 0, 0, 0, false, false, true);
-        if (!frame.inert || surface.interactive || frame.style.display !== "none") throw new Error();
+        if (!frame.inert || surface.interactive || frame.style.display !== "none" || shell.holdDraft(surface)) throw new Error();
         shell.cover(surface, 0, 0, 0, 0, false, false, false);
         const first = surface.guard;
         shell.place(surface, 0, 0, 324, 517);
@@ -103,11 +116,17 @@ async function exerciseTransfer(rows) {
         if (surface.guard?.phase !== "waiting" || surface.interactive || key(document, "keyup", "KeyB")) throw new Error();
         step = "resume and retire";
         await entered();
+        const draft = shell.holdDraft(surface);
+        if (!draft || shell.holdDraft(surface)) throw new Error();
         shell.drawer(surface, true, 1, true);
         shell.drawer(surface, true, 0, false);
         const final = surface.guard;
         await shell.close(surface);
         if (surface.interactive || frame.isConnected || final.element.isConnected) throw new Error();
+        step = "bounded draft capture and visibility expiry";
+        if (draft.value !== "unsent\ntext edited") throw new Error();
+        document.dispatchEvent(new Event("visibilitychange"));
+        if (draft.value !== null || !draft.events.signal.aborted) throw new Error();
     } finally {
         await shell.close(surface);
         root.remove();

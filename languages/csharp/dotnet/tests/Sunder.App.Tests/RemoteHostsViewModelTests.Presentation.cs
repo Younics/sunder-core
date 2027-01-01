@@ -304,6 +304,8 @@ public sealed partial class RemoteHostsViewModelTests
         internal int Disposals;
         internal Func<IDisposable?>? Capture;
         public IDisposable? HoldLastFrame() => Capture?.Invoke();
+        internal Func<ICompanionDraft?>? Draft;
+        public ICompanionDraft? HoldDraft() => Draft?.Invoke();
         internal TaskCompletionSource? InputReady;
         public Task WaitForInputAsync(CancellationToken token) => InputReady?.Task.WaitAsync(token) ?? Task.CompletedTask;
         internal ChannelReader<string> Input { get; init; } = Channel.CreateUnbounded<string>().Reader;

@@ -405,6 +405,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     private async Task CommitNavigationAsync(Selection attempt, IRemoteSession connection,
         RuntimeShellNavigationSnapshot current, RuntimeShellNavigation navigation, Guid? mutationId = null)
     {
+        ClearLastFrames();
         Editing = true;
         Notice = "";
         var token = attempt.Stop.Token;
@@ -448,7 +449,11 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         var previousPrimary = Views.FirstOrDefault(row => row.Primary);
         attempt.Current = snapshot;
-        if (_capturedLayout is not null && snapshot.Navigation != _capturedLayout) ClearLastFrames();
+        // A heartbeat can advance the event cursor. A new selection, even
+        // one back to the same pane, ends the previous editor's handoff.
+        if (_capturedLayout is { } captured && (snapshot.Revision != captured.Revision
+            || snapshot.LastMutationId != captured.LastMutationId || snapshot.Navigation != captured.Navigation))
+            ClearLastFrames();
         if (attempt.Link is { } link && snapshot.LastMutationId != link.MutationId) link.Stop.Cancel();
         var nav = snapshot.Navigation;
         if (_opening is { View.ShowInHotbar: true } opening && !IsFocused(opening, nav))

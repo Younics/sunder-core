@@ -7,7 +7,7 @@ using Sunder.Runtime.Contracts;
 
 namespace Sunder.Browser;
 
-internal sealed partial class BrowserCompanionSurface : ICompanionSurface, ICompanionDrawerSurface,
+internal sealed partial class BrowserCompanionSurface(bool installedDesktop = false) : ICompanionSurface, ICompanionDrawerSurface,
     ICompanionWorkspaceSurface, ICompanionViewportSurface
 {
     // The verified asset cache already scopes byte arrays to an enrollment.
@@ -82,7 +82,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
                 RememberBlob(bytes, name, blob);
             }
         }
-        await Show(_surface, view.ViewId, _light ? "light" : "dark").WaitAsync(token);
+        await Show(_surface, view.ViewId, _light ? "light" : "dark", installedDesktop && view.ShowInHotbar).WaitAsync(token);
     }
 
     private void Arrange(object? sender, EventArgs args)
@@ -143,6 +143,30 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
         catch (JSException) { return null; }
     }
 
+    public ICompanionDraft? HoldDraft()
+    {
+        if (_disposed) return null;
+        try { return CaptureDraft(_surface) is { } draft ? new Draft(draft) : null; }
+        catch (JSException) { return null; }
+    }
+
+    private sealed class Draft(JSObject saved) : ICompanionDraft
+    {
+        public void Restore(ICompanionSurface replacement)
+        {
+            if (replacement is not BrowserCompanionSurface { _disposed: false } target) return;
+            try { RestoreDraft(target._surface, saved); }
+            catch (JSException) { /* A missing or retired editor cannot block recovery. */ }
+        }
+
+        public void Dispose()
+        {
+            try { DropDraft(saved); }
+            catch (JSException) { /* The browser may already have expired this draft. */ }
+            finally { saved.Dispose(); }
+        }
+    }
+
     public Task WaitForInputAsync(CancellationToken token)
         => WaitForInput(_surface).WaitAsync(TimeSpan.FromSeconds(10), token);
 
@@ -158,6 +182,12 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
 
     [JSImport("hold", "surface")]
     private static partial JSObject? Hold(JSObject surface);
+    [JSImport("holdDraft", "surface")]
+    private static partial JSObject? CaptureDraft(JSObject surface);
+    [JSImport("restoreDraft", "surface")]
+    private static partial void RestoreDraft(JSObject surface, JSObject draft);
+    [JSImport("dropDraft", "surface")]
+    private static partial void DropDraft(JSObject draft);
     [JSImport("release", "surface")]
     private static partial void Release(JSObject image);
     [JSImport("waitForInput", "surface")]
@@ -175,7 +205,7 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
     [JSImport("cover", "surface")]
     private static partial void SetCover(JSObject surface, double x, double y, double width, double height, bool dim, bool blocked, bool hidden);
     [JSImport("show", "surface")]
-    private static partial Task Show(JSObject surface, string view, string theme);
+    private static partial Task Show(JSObject surface, string view, string theme, bool drafts);
     [JSImport("changeTheme", "surface")]
     private static partial void ChangeTheme(JSObject surface, bool light);
     [JSImport("reveal", "surface")]

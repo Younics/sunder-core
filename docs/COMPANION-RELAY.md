@@ -389,8 +389,23 @@ panes show their titles while the connection is down.
 
 The shell closes the previous package documents and checks the Host's
 current selection, installation and permissions before opening replacements.
-Unsaved changes inside a package may be lost. Check the result of an
-interrupted change before submitting it again.
+On installed Desktop, a visible local package view can opt in to recover
+an unsent text edit. The shell keeps it in memory for up to 30 seconds.
+Hiding the window, changing devices, starting a package operation or
+changing the selection discards the handoff. This includes switching
+away and back while disconnected. Other unsaved changes can be lost.
+Check the result of an interrupted change before submitting it again.
+
+The local presentation bootstrap offers `sunderPresentationDraft(capture, restore)`
+only to hotbar views. Register once before reporting ready. During a transient
+disconnect the shell retires the service channel first. `capture` may return
+a string of at most 16,384 UTF-16 code units within the normal bounded close.
+The shell offers it once, before input, to the same Host, Runtime generation,
+package source, projection, view and pane after fresh authorization. Both
+callbacks are synchronous. The package must verify its current editor and
+selection, protect newer edits and exclude credentials, attachments, commands
+and submissions awaiting confirmation. Restoring text must never trigger a
+service request or submit a form.
 
 In the native app, **Reconnect** checks the selected address immediately.
 It leaves an address being edited in Devices untouched. The app continues

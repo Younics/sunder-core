@@ -36,12 +36,12 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
     }
 
     public ValueTask<Lease> EnterAsync(CancellationToken cancellationToken = default)
-        => EnterAsync(cancellationToken, classifyGateCancellation: false);
+        => EnterAsync(cancellationToken, stageSweep: false);
 
     internal ValueTask<Lease> EnterStageSweepAsync(CancellationToken cancellationToken = default)
-        => EnterAsync(cancellationToken, classifyGateCancellation: true);
+        => EnterAsync(cancellationToken, stageSweep: true);
 
-    private async ValueTask<Lease> EnterAsync(CancellationToken cancellationToken, bool classifyGateCancellation)
+    private async ValueTask<Lease> EnterAsync(CancellationToken cancellationToken, bool stageSweep)
     {
         lock (_syncRoot)
         {
@@ -56,7 +56,7 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
         {
             await _gate.WaitAsync(linkedCancellation.Token);
         }
-        catch (OperationCanceledException) when (classifyGateCancellation && _shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (stageSweep && _shutdown.IsCancellationRequested)
         {
             linkedCancellation.Dispose();
             lock (_syncRoot)
@@ -91,7 +91,9 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
             throw rejection;
         }
 
-        return new Lease(this, linkedCancellation, _eventStream?.BeginPackageOperation());
+        // The periodic check needs the gate to inspect stages consistently.
+        // Announcing an empty check interrupts editors on every timer tick.
+        return new Lease(this, linkedCancellation, stageSweep ? null : _eventStream?.BeginPackageOperation());
     }
 
     private RuntimeOperationRejectedException RejectionUnderLock()
@@ -252,6 +254,8 @@ internal sealed class RuntimeOperationGate : IAsyncDisposable
         }
 
         public CancellationToken CancellationToken => _cancellation.Token;
+
+        internal IDisposable? BeginStageCleanup() => _owner?._eventStream?.BeginPackageOperation();
 
         public ValueTask DisposeAsync()
         {

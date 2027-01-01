@@ -52,6 +52,7 @@ internal sealed partial class RemoteHostsViewModel
             return false;
 
         var mutation = Guid.NewGuid();
+        ClearLastFrames();
         attempt.Link = (mutation, stop);
         destination.FollowingLink = true;
         try
