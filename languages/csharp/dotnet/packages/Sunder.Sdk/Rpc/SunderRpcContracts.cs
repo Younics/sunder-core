@@ -156,19 +156,15 @@ public sealed class SunderRpcContractDescriptor
     private readonly IReadOnlyDictionary<string, SunderRpcServiceDescriptor> _serviceMap;
     private readonly IReadOnlyDictionary<string, SunderRpcErrorDeclaration> _errors;
     private readonly IReadOnlyDictionary<string, JsonElement> _definitions;
-    private readonly byte[] _canonicalUtf8;
-    private readonly byte[] _canonicalAbiProjectionUtf8;
+    private readonly Lazy<SunderRpcDescriptorProjection> _projection;
 
     internal SunderRpcContractDescriptor(
         string contractId,
         string version,
         IEnumerable<SunderRpcErrorDeclaration> errors,
         IEnumerable<SunderRpcServiceDescriptor> services,
-        IEnumerable<KeyValuePair<string, JsonElement>> definitions,
-        byte[] canonicalUtf8,
-        string sha256,
-        byte[] canonicalAbiProjectionUtf8,
-        string abiSha256)
+        Dictionary<string, JsonElement> definitions,
+        JsonElement root)
     {
         DescriptorVersion = SunderRpcProtocol.DescriptorVersion;
         SchemaProfile = SunderRpcProtocol.ValueSchemaProfile;
@@ -180,13 +176,13 @@ public sealed class SunderRpcContractDescriptor
             serviceSnapshot.ToDictionary(static service => service.ServiceId, StringComparer.Ordinal));
         _errors = new ReadOnlyDictionary<string, SunderRpcErrorDeclaration>(
             errors.ToDictionary(static declaration => declaration.Code, StringComparer.Ordinal));
-        _definitions = new ReadOnlyDictionary<string, JsonElement>(
-            definitions.ToDictionary(static pair => pair.Key, static pair => pair.Value.Clone(), StringComparer.Ordinal));
-        _canonicalUtf8 = canonicalUtf8.ToArray();
-        _canonicalAbiProjectionUtf8 = canonicalAbiProjectionUtf8.ToArray();
-        Sha256 = sha256;
-        AbiSha256 = abiSha256;
+        _definitions = new ReadOnlyDictionary<string, JsonElement>(definitions);
+        // Generated clients validate values against the parsed schemas. Only
+        // identity and export callers need the two canonical representations.
+        _projection = new(() => SunderRpcDescriptorProjector.Project(root, _definitions));
     }
+
+    internal bool IsProjectionCreated => _projection.IsValueCreated;
 
     /// <summary>Gets the parsed descriptor version.</summary>
     public int DescriptorVersion { get; }
@@ -201,10 +197,10 @@ public sealed class SunderRpcContractDescriptor
     public string Version { get; }
 
     /// <summary>Gets the canonical descriptor SHA-256 as lowercase hexadecimal.</summary>
-    public string Sha256 { get; }
+    public string Sha256 => _projection.Value.Sha256;
 
     /// <summary>Gets the domain-separated ABI SHA-256.</summary>
-    public string AbiSha256 { get; }
+    public string AbiSha256 => _projection.Value.AbiSha256;
 
     /// <summary>Gets the immutable service list in descriptor order.</summary>
     public IReadOnlyList<SunderRpcServiceDescriptor> Services => _services;
@@ -212,7 +208,7 @@ public sealed class SunderRpcContractDescriptor
     /// <summary>Gets immutable domain error declarations keyed by code.</summary>
     public IReadOnlyDictionary<string, SunderRpcErrorDeclaration> Errors => _errors;
 
-    /// <summary>Gets immutable clones of the validated schemas keyed by definition name.</summary>
+    /// <summary>Gets the immutable validated schemas keyed by definition name.</summary>
     public IReadOnlyDictionary<string, JsonElement> Definitions => _definitions;
 
     /// <summary>Parses and validates strict UTF-8 descriptor bytes.</summary>
@@ -221,10 +217,10 @@ public sealed class SunderRpcContractDescriptor
         => SunderRpcDescriptorParser.Parse(descriptorUtf8);
 
     /// <summary>Returns the deterministic JCS-compatible canonical descriptor bytes.</summary>
-    public byte[] GetCanonicalUtf8() => _canonicalUtf8.ToArray();
+    public byte[] GetCanonicalUtf8() => _projection.Value.CanonicalUtf8.ToArray();
 
     /// <summary>Returns the normalized canonical ABI projection bytes.</summary>
-    public byte[] GetCanonicalAbiProjectionUtf8() => _canonicalAbiProjectionUtf8.ToArray();
+    public byte[] GetCanonicalAbiProjectionUtf8() => _projection.Value.CanonicalAbiProjectionUtf8.ToArray();
 
     /// <summary>Gets a service by its case-sensitive identifier.</summary>
     public SunderRpcServiceDescriptor? FindService(string serviceId)
