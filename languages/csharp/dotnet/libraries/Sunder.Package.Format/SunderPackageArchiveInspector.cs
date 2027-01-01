@@ -140,12 +140,13 @@ public static class SunderPackageArchiveInspector
         IReadOnlyList<SunderPackageTargetKey> acquiredTargets,
         CancellationToken cancellationToken = default,
         ISunderPackageValidationIoObserver? ioObserver = null,
-        string? installedContentIdentity = null)
+        string? installedContentIdentity = null,
+        IEnumerable<(string Sha256, long Size, Func<Stream> Open)>? installedUiObjects = null)
     {
         ArgumentNullException.ThrowIfNull(acquiredTargets);
         return ValidateExtractedPackageCoreAsync(stagingPath,
             SunderArchiveExtractionOptions.Default.MaxMetadataJsonBytes, cancellationToken, ioObserver, acquiredTargets,
-            installedContentIdentity: installedContentIdentity);
+            installedContentIdentity: installedContentIdentity, installedUiObjects: installedUiObjects);
     }
 
     internal static async Task<SunderPackageArchiveValidationResult> ExtractAndValidateProjectionSetAsync(
@@ -167,7 +168,8 @@ public static class SunderPackageArchiveInspector
         IReadOnlyList<SunderPackageTargetKey>? acquiredTargets = null,
         bool inspect = false,
         string? installedContentIdentity = null,
-        bool development = false)
+        bool development = false,
+        IEnumerable<(string Sha256, long Size, Func<Stream> Open)>? installedUiObjects = null)
     {
         var warnings = new List<string>();
         var errors = new List<string>();
@@ -209,7 +211,7 @@ public static class SunderPackageArchiveInspector
                     selection = new(installedContentIdentity, declared.Ui is not null,
                         acquiredTargets.Count == 0 ? null : acquiredTargets[0].Rid);
                 }
-                var verified = await SunderPortableArchive.InspectDirectoryAsync(stagingPath, cancellationToken, selection);
+                var verified = await SunderPortableArchive.InspectDirectoryAsync(stagingPath, cancellationToken, selection, installedUiObjects);
                 if (development && verified.ContentIdentity != await CurrentIdentityAsync())
                     throw new IOException("Development metadata changed during output validation.");
                 return PortableResult(verified);

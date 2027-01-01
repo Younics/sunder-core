@@ -60,7 +60,7 @@ public static class RuntimeStateDescriptor
     public const string LinuxMasterKeyAttribute = "sunder-runtime-v2-master-key";
 
     public static bool IsLocalBrowserProjectionFile(string name)
-        => name.Length == 68 && name.EndsWith(".zip", StringComparison.Ordinal)
+        => name.Length >= 64 && name[64..] is ".zip" or ".ui"
            && name[..64].All(static character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public static IReadOnlyList<RuntimeStateCategoryDescriptor> ResetCategories { get; } = Array.AsReadOnly<RuntimeStateCategoryDescriptor>(

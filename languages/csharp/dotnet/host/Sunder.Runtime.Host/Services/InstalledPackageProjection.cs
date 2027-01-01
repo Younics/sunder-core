@@ -34,11 +34,14 @@ internal static class InstalledPackageProjection
             .Where(target => Includes(acquired, target.Role, target.Rid));
     }
 
-    internal static async Task<SunderPackageArchiveValidationResult> ValidateAsync(InstalledPackageRecord package, CancellationToken token = default)
+    internal static async Task<SunderPackageArchiveValidationResult> ValidateAsync(
+        RuntimePackagePaths paths, InstalledPackageRecord package, CancellationToken token,
+        IReadOnlyDictionary<InstalledPackageContentRecord, string>? replacements = null)
     {
         var result = Keys(package) is { } keys
             ? await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(package.InstallPath, keys, token,
-                installedContentIdentity: package.ContentIdentity)
+                installedContentIdentity: package.ContentIdentity,
+                installedUiObjects: LocalBrowserProjectionStore.InstalledObjects(paths, package, replacements))
             : await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package.InstallPath, token);
         if (result.Manifest is { } manifest) ValidateReceipt(package, manifest);
         return result;
@@ -61,9 +64,11 @@ internal static class InstalledPackageProjection
         ValidateScope(Keys(package), manifest);
     }
 
-    internal static async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token)
+    internal static async Task<SunderPackageManifest> VerifyRetainedManifestAsync(
+        RuntimePackagePaths paths, InstalledPackageRecord package, CancellationToken token,
+        IReadOnlyDictionary<InstalledPackageContentRecord, string>? replacements)
     {
-        var validation = await ValidateAsync(package, token);
+        var validation = await ValidateAsync(paths, package, token, replacements);
         if (!validation.Success || validation.Manifest is not { } manifest || manifest.Id != package.PackageId || manifest.Version != package.Version
             || validation.ContentIndex is null || !PackageSessionPreparer.InventoryMatches(validation.ContentIndex, package.ContentInventory)
             || PackageSessionPreparer.ComputeContentIdentity(package.InstallPath) != package.ContentIdentity)

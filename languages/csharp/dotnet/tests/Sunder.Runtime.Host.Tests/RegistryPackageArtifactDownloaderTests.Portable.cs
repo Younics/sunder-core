@@ -12,6 +12,97 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed partial class RegistryPackageArtifactDownloaderTests
 {
+    [Fact]
+    public async Task ExactReinstallRestoresSharedObjectOnlyAfterVerifyingEveryOtherOwner()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var responses = new Dictionary<string, byte[]>();
+            await using var provider = CreateProvider(Path.Combine(root, "store"), responses);
+            var paths = provider.GetRequiredService<RuntimePackagePaths>();
+            RuntimeLocalState.EnsureInitialized(paths.RootPath);
+            var store = provider.GetRequiredService<InstalledPackageStore>();
+            var coordinator = new PackageStoreCoordinator(paths, store, new(paths));
+            await coordinator.InitializeAsync();
+            async Task<(PackageStoreMutation Install, RegistryPackageInstallPlanItem Item)> Prepare(string id)
+            {
+                var folder = Path.Combine(root, id);
+                var source = CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(folder, "source"),
+                    id, Version, typeof(RegistryPackageArtifactDownloaderTests).Assembly.Location, roles: []);
+                Directory.Delete(Path.Combine(source, "payload/shared/lib"), recursive: true);
+                PortableTestPackage.Complete(source, true);
+                var package = Path.Combine(folder, id + ".sunderpkg");
+                await SunderArchive.WriteDeterministicAsync(source, package);
+                var validation = await SunderPackageArchiveInspector.InspectArchiveAsync(package);
+                var (layer, _) = await WriteProjectionAsync(folder, id, source, validation,
+                    Hash(await File.ReadAllBytesAsync(package)), SunderPackageProjectionKey.Shared);
+                var item = new RegistryPackageInstallPlanItem(id, Version, Version, validation.SourceContentIdentity!,
+                    RegistryPackageActionKinds.PackageUpdate, null, [], [], [layer]);
+                var provenance = new InstalledPackageProvenanceRecord(InstalledPackageSourceKind.Registry,
+                    InstalledPackageVersionPolicy.FollowTag, Origin, id, RequestedTag: "latest", SourceIdentity: item.PackageContentIdentity)
+                    { ProjectionFingerprint = PackageRuntimePrerequisiteService.ProjectionFingerprint(item) };
+                return (new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: package,
+                    Provenance: provenance, ConsentManifestSha256: layer.ManifestSha256) { RegistryProjectionTargets = [] }, item);
+            }
+
+            var peer = await Prepare("test.another");
+            var owner = await Prepare(PackageId);
+            var installed = await coordinator.ExecuteAsync([peer.Install, owner.Install]);
+            Assert.True(installed.Success, installed.Message);
+            var before = await store.ListAsync();
+            var retained = before.Single(p => p.PackageId == peer.Item.PackageId);
+            var shared = Assert.Single(Directory.GetFiles(paths.LocalBrowserProjectionRootPath));
+            var original = await File.ReadAllBytesAsync(shared);
+            var request = new RuntimeRegistryPackageBatchRequest(Origin, [new(PackageId, Version, [])], Reinstall: true);
+            var resolver = new RegistryPackagePlanResolver(provider.GetRequiredService<RegistryHttpClient>(),
+                store, NullLogger<RegistryPackagePlanResolver>.Instance, TimeProvider.System);
+            var url = new Uri(new Uri(Origin), RegistryApiRoutes.PackageResolvePackageChanges).AbsoluteUri;
+            void Reply(params RegistryPackageInstallPlanItem[] items) => responses[url] = JsonSerializer.SerializeToUtf8Bytes(
+                new RegistryResolveInstallPlanResponse(true, items, [], [], [], []), JsonSerializerOptions.Web);
+            var keep = peer.Item with { ActionKind = RegistryPackageActionKinds.Keep };
+            Reply(owner.Item);
+            var repair = owner.Install with { Kind = PackageStoreMutationKind.Upgrade, PackageId = PackageId, Reinstall = true };
+            var extra = Path.Combine(retained.InstallPath, "extra");
+            await File.WriteAllTextAsync(extra, "undeclared");
+            Assert.False((await resolver.ResolveAsync(request, default)).Plan.Success);
+            File.Delete(shared);
+            Assert.False((await resolver.ResolveAsync(request with { Reinstall = false }, default)).Plan.Success);
+            Reply(peer.Item);
+            Assert.False((await resolver.ResolveAsync(request, default)).Plan.Success);
+            Reply(keep, owner.Item);
+            Assert.False((await resolver.ResolveAsync(request, default)).Plan.Success);
+            Reply(peer.Item with { PackageContentIdentity = new('c', 64) }, owner.Item);
+            Assert.False((await resolver.ResolveAsync(request, default)).Plan.Success);
+            Reply(peer.Item with { Artifacts = [] }, owner.Item);
+            Assert.False((await resolver.ResolveAsync(request, default)).Plan.Success);
+            Reply(peer.Item, owner.Item);
+            Assert.True((await resolver.ResolveAsync(request, default)).Plan.Success);
+            Reply(owner.Item);
+            await Assert.ThrowsAsync<InvalidDataException>(() => coordinator.PrepareStageAsync([repair]));
+            Assert.False(File.Exists(shared));
+            Assert.Empty(Directory.GetFileSystemEntries(paths.StagingRootPath));
+            File.Delete(extra);
+            foreach (var corrupt in new[] { false, true })
+            {
+                if (corrupt) await File.WriteAllBytesAsync(shared, new byte[original.Length]);
+                var resolution = await resolver.ResolveAsync(request, default);
+                Assert.True(resolution.Plan.Success, string.Join("; ", resolution.Plan.Errors));
+                Assert.Equal(PackageId, Assert.Single(resolution.Plan.Items).PackageId);
+                var prerequisites = provider.GetRequiredService<PackageRuntimePrerequisiteService>();
+                await prerequisites.InspectRegistryAsync([resolution], default);
+                await Assert.ThrowsAsync<InvalidDataException>(() => prerequisites.InspectRegistryAsync(
+                    [resolution with { Plan = resolution.Plan with { Items = [keep, owner.Item] } }], default));
+                var repaired = await coordinator.ExecuteAsync([repair]);
+                Assert.True(repaired.Success, repaired.Message);
+                Assert.Equal(original, await File.ReadAllBytesAsync(shared));
+                Assert.True(PackageStorePolicy.CatalogsEqual([retained], [(await store.GetAsync(retained.PackageId))!]));
+                Assert.NotNull((await store.VerifyRetainedManifestAsync(retained, default)).Ui);
+            }
+        }
+        finally { await Sunder.Core.TestSupport.TemporaryDirectoryScopeOptions.Default.DeleteDirectory(root, default); }
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -127,7 +218,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 var row = Assert.Single(inventory.Files);
                 var file = new RuntimeBrowserFile(row.Path, row.Size, row.Sha256);
                 var original = await presentations.ObjectAsync(admission, file, default);
-                var path = Path.Combine(retained.InstallPath, SunderUiInventory.ObjectRoot, row.Sha256);
+                var path = LocalBrowserProjectionStore.ObjectPath(paths, row.Sha256);
                 await File.WriteAllBytesAsync(path, new byte[original.Length]);
                 await Assert.ThrowsAsync<InvalidDataException>(() => presentations.ObjectAsync(admission, file, default));
                 var replacement = plan with { CurrentVersion = Version, ActionKind = RegistryPackageActionKinds.PackageUpdate };

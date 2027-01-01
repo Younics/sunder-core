@@ -39,17 +39,10 @@ internal sealed class BrowserPresentationSource(RuntimePackagePaths paths, Insta
     private async Task<byte[]> ReadVerifiedAsync(CompanionBrowserAccess.Admission package, string relative, int size,
         string digest, CancellationToken token)
     {
-        var root = package.Installed?.InstallPath ?? package.Source.SnapshotFolder ?? throw CompanionBrowserAccess.Stale();
-        var path = ArchiveRelativePath.Parse(relative).ToPlatformPath(root);
         byte[] bytes;
         using (package.Installed is null ? null : await store.OpenReadAsync(token))
         {
-            // Development snapshots belong to the pinned session directory
-            // outside the installed catalog. Neither root comes from a client.
-            PackageStorePathGuard.EnsureSafe(path, package.Installed is null ? root : paths.RootPath);
-            PackageStoreFileSystem.EnsureRegularFile(path);
-            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var input = OpenSource();
             if (input.Length != size) throw new InvalidDataException("Portable UI object size changed.");
             bytes = new byte[size];
             await input.ReadExactlyAsync(bytes, token);
@@ -58,6 +51,24 @@ internal sealed class BrowserPresentationSource(RuntimePackagePaths paths, Insta
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != digest)
             throw new InvalidDataException("Portable UI object failed verification.");
         return bytes;
+
+        FileStream OpenSource()
+        {
+            if (package.Installed is { } installed && relative != SunderUiInventory.InventoryPath)
+            {
+                if (!installed.ContentInventory.Contains(new InstalledPackageContentRecord(relative, digest, size)))
+                    throw new InvalidDataException("The selected release does not contain this UI object.");
+                return LocalBrowserProjectionStore.OpenObject(paths, digest);
+            }
+            // Inventories stay with the release. Development snapshots keep
+            // their own objects in the pinned session directory.
+            var root = package.Installed?.InstallPath ?? package.Source.SnapshotFolder ?? throw CompanionBrowserAccess.Stale();
+            var path = ArchiveRelativePath.Parse(relative).ToPlatformPath(root);
+            PackageStorePathGuard.EnsureSafe(path, package.Installed is null ? root : paths.RootPath);
+            PackageStoreFileSystem.EnsureRegularFile(path);
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
     }
 
     internal async Task<SunderBrowserProjection> OpenAsync(InstalledPackageRecord expected, CancellationToken token)

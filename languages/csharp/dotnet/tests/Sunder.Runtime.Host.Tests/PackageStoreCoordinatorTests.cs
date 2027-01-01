@@ -46,6 +46,8 @@ public sealed class PackageStoreCoordinatorTests
         var installed = await fixture.Store.ListAsync();
         Assert.Empty(Directory.GetDirectories(fixture.Paths.StagingRootPath));
         Assert.Empty(Directory.GetDirectories(fixture.Paths.TransactionRootPath));
+        var objects = fixture.Paths.LocalBrowserProjectionRootPath;
+        Assert.Equal(ui && committed ? 1 : 0, Directory.Exists(objects) ? Directory.GetFiles(objects).Length : 0);
         if (!committed)
         {
             Assert.Empty(installed);
@@ -57,6 +59,7 @@ public sealed class PackageStoreCoordinatorTests
         Assert.Equal(identity, record.ContentIdentity);
         Assert.Equal(new InstalledPackageTargetRecord("runtime", current), Assert.Single(record.AcquiredTargets!));
         Assert.Equal(ui, Directory.Exists(Path.Combine(record.InstallPath, "ui")));
+        Assert.False(Directory.Exists(Path.Combine(record.InstallPath, SunderUiInventory.ObjectRoot)));
         var foreign = Path.Combine("payload", "runtime", other);
         Assert.False(Directory.Exists(Path.Combine(record.InstallPath, foreign)));
         foreach (var name in new[] { SunderPackageFormat.ManifestPath, SunderPackageFormat.ContentIndexPath })
@@ -83,6 +86,131 @@ public sealed class PackageStoreCoordinatorTests
         Directory.CreateDirectory(Path.Combine(record.InstallPath, foreign));
         File.WriteAllText(Path.Combine(record.InstallPath, foreign, "extra.txt"), "extra");
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.VerifyRetainedManifestAsync(record, default));
+    }
+
+    [Fact]
+    public async Task PortableObjectsAreVerifiedPerReleaseAndKeptUntilTheLastOwnerIsRemoved()
+    {
+        var fixture = await CreateFixtureAsync();
+        var paths = fixture.Paths;
+        var store = fixture.Store;
+        const string first = "test.first", second = "test.second";
+        async Task<PackageStoreMutation> Prepare(string id, string version, string? content = null)
+        {
+            var source = CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(fixture.Root, id + version),
+                id, version, typeof(PackageSessionOverlayTestPackageModule).Assembly.Location, roles: []);
+            Directory.Delete(Path.Combine(source, "payload/shared/lib"), recursive: true);
+            PortableTestPackage.Complete(source, true, entry: content);
+            var archive = source + ".sunderpkg";
+            await SunderArchive.WriteDeterministicAsync(source, archive);
+            return version == "1.0.0" ? new(PackageStoreMutationKind.Install, ArchiveFilePath: archive)
+                : new(PackageStoreMutationKind.Upgrade, id, archive);
+        }
+
+        var install = await Prepare(first, "1.0.0");
+        var pending = await fixture.Coordinator.PrepareStageAsync([install]);
+        using (var read = await store.OpenReadAsync(default))
+        using (var cancelled = new CancellationTokenSource())
+        {
+            var commit = fixture.Coordinator.CommitStageAsync(pending.Stage!.StageId, cancelled.Token);
+            Assert.False(commit.IsCompleted);
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => commit.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        Assert.False(Directory.Exists(paths.LocalBrowserProjectionRootPath));
+        Assert.Empty(Directory.GetFileSystemEntries(paths.StagingRootPath));
+        var added = await fixture.Coordinator.ExecuteAsync([install, await Prepare(second, "1.0.0")]);
+        Assert.True(added.Success, added.Message);
+        var original = await store.ListAsync();
+        Assert.Equal(2, original.Count);
+        var shared = Assert.Single(Directory.GetFiles(paths.LocalBrowserProjectionRootPath));
+        var bytes = await File.ReadAllBytesAsync(shared);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        Assert.Equal(digest + ".ui", Path.GetFileName(shared));
+        foreach (var package in original)
+        {
+            Assert.False(Directory.Exists(Path.Combine(package.InstallPath, SunderUiInventory.ObjectRoot)));
+            var manifest = await store.VerifyRetainedManifestAsync(package, default);
+            Assert.NotNull(manifest.Ui);
+            Assert.Contains(new InstalledPackageContentRecord(SunderUiInventory.ObjectRoot + digest, digest, bytes.Length),
+                package.ContentInventory);
+        }
+
+        // The shared store must never provide an alternate, unchecked copy in the package tree.
+        var duplicate = Path.Combine(original[0].InstallPath, SunderUiInventory.ObjectRoot, digest);
+        Directory.CreateDirectory(Path.GetDirectoryName(duplicate)!);
+        File.Copy(shared, duplicate);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.VerifyRetainedManifestAsync(original[0], default));
+        File.Delete(duplicate);
+
+        // Even a byte-identical link must not become a deletion alias outside the catalog.
+        var link = Path.Combine(fixture.Root, "alias");
+        Assert.True(OperatingSystem.IsWindows() ? CreateHardLinkWindows(link, shared, 0) : CreateHardLinkUnix(shared, link) == 0,
+            $"Could not create the hard link: {Marshal.GetLastPInvokeError()}");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.VerifyRetainedManifestAsync(original[0], default));
+        Assert.Throws<InvalidDataException>(() => LocalBrowserProjectionStore.OpenObject(paths, digest));
+        Assert.Throws<InvalidDataException>(() => LocalBrowserProjectionStore.CollectGarbage(paths, [], default));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(link));
+        File.Delete(link);
+
+        var upgrade = await Prepare(first, "2.0.0", "export function mount(){return {dispose(){}}} // second release");
+        var prepared = await fixture.Coordinator.PrepareStageAsync([upgrade]);
+        var staged = Assert.Single(Directory.GetFiles(paths.StagingRootPath, "*", SearchOption.AllDirectories),
+            path => Path.GetFileName(path).Length == 64);
+        var changed = await File.ReadAllBytesAsync(staged);
+        changed[0] ^= 1;
+        await File.WriteAllBytesAsync(staged, changed);
+        var rejected = await fixture.Coordinator.CommitStageAsync(prepared.Stage!.StageId);
+        Assert.False(rejected.Success);
+        Assert.Contains("Staged UI object changed", rejected.Message);
+        Assert.True(PackageStorePolicy.CatalogsEqual(original, await store.ListAsync()));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(shared));
+        Assert.Empty(Directory.GetFileSystemEntries(paths.StagingRootPath));
+
+        // Fail publication of the second release after the first object moved.
+        // A queued verifier must see the original catalog and restored directory.
+        var other = await Prepare(second, "2.0.0", "export function mount(){return {dispose(){}}} // different");
+        var batch = await fixture.Coordinator.PrepareStageAsync([upgrade, other]);
+        var secondStage = Assert.Single(Directory.GetFiles(paths.StagingRootPath, "*", SearchOption.AllDirectories),
+            path => Path.GetFileName(path).Length == 64 && File.ReadAllText(path).EndsWith("// different", StringComparison.Ordinal));
+        File.WriteAllText(secondStage + ".unexpected", "extra");
+        Task<PackageOperationResult> commitBatch;
+        Task<SunderPackageManifest> verify;
+        using (await store.OpenReadAsync(default))
+        {
+            commitBatch = fixture.Coordinator.CommitStageAsync(batch.Stage!.StageId);
+            verify = store.VerifyRetainedManifestAsync(original[0], default);
+            Assert.False(verify.IsCompleted);
+        }
+        var rolledBack = await commitBatch.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(rolledBack.Success);
+        Assert.Contains("Staged UI object inventory changed", rolledBack.Message);
+        Assert.Equal("1.0.0", (await verify.WaitAsync(TimeSpan.FromSeconds(10))).Version);
+        Assert.True(PackageStorePolicy.CatalogsEqual(original, await store.ListAsync()));
+        Assert.Empty(Directory.GetFileSystemEntries(paths.StagingRootPath));
+        await fixture.Coordinator.InitializeAsync();
+        Assert.Equal(shared, Assert.Single(Directory.GetFiles(paths.LocalBrowserProjectionRootPath)));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(shared));
+
+        var updated = await fixture.Coordinator.ExecuteAsync([upgrade, new PackageStoreMutation(PackageStoreMutationKind.Disable, second)]);
+        Assert.True(updated.Success, updated.Message);
+        var restarted = CreateCoordinator(paths, store);
+        await restarted.InitializeAsync();
+        Assert.Equal(2, Directory.GetFiles(paths.LocalBrowserProjectionRootPath).Length);
+        var replacement = (await store.GetAsync(first))!;
+        var declaration = await store.VerifyRetainedManifestAsync(replacement, default);
+        var presentations = new BrowserPresentationSource(paths, store);
+        var admission = new CompanionBrowserAccess.Admission(
+            new(first, PackageSourceKind.Installed, replacement.InstallPath, Manifest: declaration), replacement);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            presentations.ObjectAsync(admission, new("view.js", bytes.Length, digest), default));
+        Assert.True((await restarted.ExecuteAsync([new PackageStoreMutation(PackageStoreMutationKind.Uninstall, first)])).Success);
+        Assert.Equal(shared, Assert.Single(Directory.GetFiles(paths.LocalBrowserProjectionRootPath)));
+        var disabled = Assert.Single(await store.ListAsync());
+        Assert.False(disabled.IsEnabled);
+        Assert.NotNull((await store.VerifyRetainedManifestAsync(disabled, default)).Ui);
+        Assert.True((await restarted.ExecuteAsync([new PackageStoreMutation(PackageStoreMutationKind.Uninstall, second)])).Success);
+        Assert.Empty(Directory.GetFileSystemEntries(paths.LocalBrowserProjectionRootPath));
     }
 
     [Fact]
@@ -1871,4 +1999,11 @@ public sealed class PackageStoreCoordinatorTests
 
     [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
     private static extern int MkFifo(string path, uint mode);
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int CreateHardLinkUnix(string existingPath, string newPath);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkWindows(string newPath, string existingPath, nint securityAttributes);
 }

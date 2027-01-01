@@ -168,6 +168,25 @@ files. A UI-only installation has an empty Worker selection. The trusted
 installation record fixes this scope. A missing file fails verification
 and requires repair or reinstallation.
 
+On the Host, `ui/objects.json` stays in the installed package alongside
+the release metadata. Each distinct `ui/objects/<sha256>` file is stored
+once in `catalog/browser-projections/<sha256>.ui`. The original index
+still names every object. The Host checks membership, size and digest for
+each release. A copy inside the installed package is an unexpected file.
+Archives and development directories remain self-contained.
+
+The Host publishes verified objects before switching the installed catalog.
+Cleanup uses the committed catalog, including disabled packages. A failed
+commit can leave unreferenced objects for startup recovery. A reset of
+the startup cache keeps all installed objects.
+
+Reinstalling the exact Registry release can also restore a missing or
+damaged object used by other packages. The Host checks the original
+metadata and acquisition identity during review. Before committing, it
+verifies each retained owner against its own index and the staged files.
+Any additional damage must be repaired as well. Sharing files grants no
+access to another package's views or services.
+
 Desktop and paired clients can request installed views from the Host.
 The Host checks the session generation, active release, readiness and
 policy before serving a view. It verifies the inventory first and each

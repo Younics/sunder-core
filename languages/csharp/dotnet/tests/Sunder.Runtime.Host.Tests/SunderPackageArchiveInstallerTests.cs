@@ -201,7 +201,7 @@ public sealed class SunderPackageArchiveInstallerTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         var installed = Assert.Single(await store.ListAsync());
-        var validation = await InstalledPackageProjection.ValidateAsync(installed);
+        var validation = await store.ValidateProjectionAsync(installed, default);
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         Assert.Equal(4, validation.Manifest!.Targets!.Count);
         Assert.Equal(2, installed.AcquiredTargets!.Count);
@@ -294,7 +294,7 @@ public sealed class SunderPackageArchiveInstallerTests
             Assert.True(result.Success, string.Join(" | ", result.Errors));
             var installed = Assert.Single(await store.ListAsync());
             Assert.Equal(new InstalledPackageTargetRecord("runtime", current), Assert.Single(installed.AcquiredTargets!));
-            var validation = await InstalledPackageProjection.ValidateAsync(installed);
+            var validation = await store.ValidateProjectionAsync(installed, default);
             Assert.True(validation.Success, string.Join(" | ", validation.Errors));
             Assert.Equal(3, validation.Manifest!.Targets!.Count);
             Assert.Equal(PackageHostRoles.Runtime, (await store.ToDescriptorAsync(installed)).HostRoles);

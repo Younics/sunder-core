@@ -55,7 +55,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
                 string.Equals(package.PackageId, packageId, StringComparison.OrdinalIgnoreCase));
 
         internal Task<InstalledPackageDescriptor> ToDescriptorAsync(InstalledPackageRecord package, CancellationToken token)
-            => ValidateDescriptorAsync(package, token);
+            => Store.ValidateDescriptorAsync(package, token);
     }
 
     internal sealed class UpdateLease(InstalledPackageStore store, RateLimitLease lease) : ReadLease(store, lease)
@@ -142,10 +142,26 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
         return await read.GetAsync(packageId, cancellationToken);
     }
 
-    internal async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token)
+    internal async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token,
+        IReadOnlyDictionary<InstalledPackageContentRecord, string>? replacements = null)
     {
         using var read = await OpenReadAsync(token);
-        return await InstalledPackageProjection.VerifyRetainedManifestAsync(package, token);
+        return await InstalledPackageProjection.VerifyRetainedManifestAsync(paths, package, token, replacements);
+    }
+
+    internal async Task<bool> SharesDamagedObjectAsync(InstalledPackageRecord package, IEnumerable<InstalledPackageRecord> repairs,
+        CancellationToken token)
+    {
+        using var read = await OpenReadAsync(token);
+        foreach (var row in LocalBrowserProjectionStore.Objects(package).Intersect(repairs.SelectMany(LocalBrowserProjectionStore.Objects)))
+            if (await LocalBrowserProjectionStore.IsDamagedAsync(paths, row, token)) return true;
+        return false;
+    }
+
+    internal async Task<SunderPackageArchiveValidationResult> ValidateProjectionAsync(InstalledPackageRecord package, CancellationToken token)
+    {
+        using var read = await OpenReadAsync(token);
+        return await InstalledPackageProjection.ValidateAsync(paths, package, token);
     }
 
     // A single presentation can require thousands of small reads. Reuse the
@@ -373,10 +389,10 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
         return await read.ToDescriptorAsync(package, cancellationToken);
     }
 
-    private static async Task<InstalledPackageDescriptor> ValidateDescriptorAsync(
+    private async Task<InstalledPackageDescriptor> ValidateDescriptorAsync(
         InstalledPackageRecord package, CancellationToken cancellationToken)
     {
-        var validation = await InstalledPackageProjection.ValidateAsync(package, cancellationToken);
+        var validation = await InstalledPackageProjection.ValidateAsync(paths, package, cancellationToken);
         if (!validation.Success || validation.Manifest is null)
         {
             throw new InvalidDataException(
