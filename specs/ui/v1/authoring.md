@@ -63,24 +63,61 @@ exact names when looking up resources. The shell supplies the document.
 Use the [single-project Worker conventions](../../../docs/package-development/SINGLE-PROJECT-AUTHORING.md).
 Set `SunderPackagePortable` to `true`, keep the assembly package identity,
 service declarations, reviewed locks and Worker source, and omit
-`SunderPackageUiOnly`. For a headless Worker, omit all UI inputs. Otherwise
-add the root, entry and view items above. Keep native App declarations,
-`SunderPackageBrowser` and `SunderBrowser*` items out of this project.
+`SunderPackageUiOnly`. For a headless Worker, omit all UI inputs. For an
+existing bundle add the root, entry and view items above. For managed views
+follow the Avalonia instructions below. Remove `SunderPackageBrowser`,
+`SunderPackageBrowserCompile` and `SunderBrowser*` items in either case.
 
 The SDK generates one Worker per selected RID and one portable UI for the
 whole archive. `Build` selects the local RID by default; `PackSunderPackage`
 uses the declared selection. To compare the outputs, use the same
 `RuntimeIdentifier` on both commands.
 
+## Generate the UI from Avalonia views
+
+Use the Avalonia SDK reference and the usual C# view declarations and AXAML
+resources in the Worker project. Install the matching .NET `wasm-tools`
+workload. Omit `SunderUiRoot` and `SunderUiEntry`. Declare one `SunderUiView`
+for **every** C# view ID, including any hidden Settings view. An empty item
+grants no operations. For example:
+
+```xml
+<PropertyGroup>
+  <SunderPackagePortable>true</SunderPackagePortable>
+</PropertyGroup>
+<ItemGroup>
+  <SunderUiView Include="example.notes.help" />
+  <SunderUiView Include="example.notes.list"
+                RpcMethods="example.notes.query:notes:list"
+                ExtensionMethods="example.notes.editor:editor:describe" />
+  <SunderUiView Include="example.notes.settings" Settings="theme" />
+</ItemGroup>
+```
+
+The role plan supplies display names, icons and placement. The generated
+route is `/` followed by the view ID. Settings uses `<package-id>.settings`
+and stays out of the hotbar. The compiler defines `SUNDER_BROWSER` for
+the managed UI. Use `SunderBrowserApp` in MSBuild conditions to select
+browser-compatible dependencies or resources. Keep package identity, views,
+contracts and access declarations consistent across evaluations.
+
+The SDK publishes a single Wasm application with `avalonia.mjs` as its
+[entry module](mount.md). A view opens an RPC profile only if its own
+access list includes RPC methods. The intermediate managed assembly is a
+compiler input. The archive contains the UI inventory and objects plus
+the selected Workers, with no native App target.
+
 ## Access and navigation
 
-Specify `DisplayName`, `Route`, `DefaultPlacement` and `ShowInHotbar` on each
-`SunderUiView`. Optional `Icon` uses the same convention as the package icon.
+For a supplied bundle, specify `DisplayName`, `Route`, `DefaultPlacement`
+and `ShowInHotbar` on each `SunderUiView`. Optional `Icon` uses the same
+convention as the package icon. Omit all five fields for generated views.
 Use semicolon-separated lists for the following metadata:
 
 | Name | Example | Rule |
 | --- | --- | --- |
 | `RpcMethods` | `example.notes.query:notes:list` | Exact contract, service and method on this package's Worker. |
+| `ExtensionMethods` | `example.notes.editor:editor:describe` | Optional external providers of a public contract owned by this package. The package must have no local provider for that contract. |
 | `Resources` | `rpc.content.read;rpc.content.write` | Requires an RPC method on this view. |
 | `Settings` | `theme;font` | Only on a hidden `example.notes.settings` view. |
 | `StackProviders` | `example.notes.stack` | Must resolve to a local Runtime stack contributor. |
@@ -90,7 +127,10 @@ needed. Declare additional required RPC capabilities with
 `<SunderUiCapability Include="rpc.call-ownership.v1" />` or
 `<SunderUiCapability Include="rpc.extended-deadline.v1" />`. Each method
 must resolve in the owned descriptor. The build records the exact ABI,
-version, discovery and applicable call actions. Worker imports remain
+version, discovery and applicable call actions for role `ui`. A Worker method
+requires an available provider. Extension providers may be absent, so the
+view must handle an empty discovery result. A method cannot appear in both
+lists, even across views. Worker imports remain
 scoped to the Worker. This authoring path rejects UI calls to imported
 contracts until it can bind an explicit reviewed UI selection.
 
@@ -110,10 +150,14 @@ complete endpoint, list and capability rules.
 
 [Prebuilt Worker selection](../../../docs/package-development/PREBUILT-ROLE-INPUTS.md)
 retains the existing RID, toolset, source and payload evidence. Each
-Worker also records `PortableBinding`: `headless` or the SHA-256 of the
-serialized UI declaration including the inventory digest. All selected
-Workers must agree with the files, entry, views, links and grants at
-aggregation. A UI-only package has no RID evidence to select.
+Worker also records `PortableBinding`: `headless`, the SHA-256 of the
+declaration including the inventory digest for a supplied bundle, or
+the SHA-256 of the authored view access, extension selections, entry,
+links and capabilities for generated Avalonia. All selected Workers
+must agree on this binding and the reviewed source tree. For Avalonia
+the first selected RID additionally binds the managed compilation,
+derived views and exact published UI files. See [distributed qualification](../../../docs/package-development/PREBUILT-ROLE-INPUTS.md#generated-avalonia-ui)
+for the commands. A UI-only package has no RID evidence to select.
 
 The final pack step checks the archive against the aggregate identity,
 the evaluated declarations, the exact UI file set, referenced icons and

@@ -21,11 +21,11 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
 
     // The SDK reads the profile synchronously during composition. Resolve it
     // first, on the same service surface that owns all subsequent calls.
-    internal static async Task<PresentationHost> ConnectAsync(PresentationTasks tasks, CancellationToken token)
+    internal static async Task<PresentationHost> ConnectAsync(string viewId, PresentationTasks tasks, CancellationToken token)
     {
         var none = JsonElement.Parse("null");
         var host = new PresentationHost(none, tasks: tasks);
-        if (!Identity.UsesRpc || !HasServices()) return host;
+        if (!Identity.RpcViews.Contains(viewId, StringComparer.Ordinal) || !HasServices()) return host;
         var limits = await host.CallAsync("rpc.profile", none, token);
         if (limits.ValueKind != JsonValueKind.Object) throw Unavailable();
         return new PresentationHost(limits, tasks: tasks);

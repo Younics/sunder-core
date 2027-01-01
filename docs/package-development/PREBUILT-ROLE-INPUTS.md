@@ -42,6 +42,28 @@ evidence. Run native tests against these retained bytes and bind the evidence di
 into the owning CI/release provenance. The digest sidecar is convenient producer
 output; an unauthenticated sidecar alone is not release approval or native attestation.
 
+### Generated Avalonia UI
+
+For [portable Avalonia packages](../../specs/ui/v1/authoring.md#generate-the-ui-from-avalonia-views),
+run ordinary Build on the **first** RID selected for Pack. It exports a
+Worker and the complete generated UI in that RID's `sunder-dev/` leaf.
+Its `browserApp` evidence covers the separate managed compilation. It
+has no native App role. Each other native job uses the following target
+after locked restore, substituting its own RID:
+
+```sh
+dotnet msbuild Package.csproj -t:BuildSunderPackageWorkerInput \
+  -p:Configuration=Release -p:RuntimeIdentifier=win-x64
+```
+
+This target exports the Worker and its qualification bundle under
+`sunder-targets/win-x64/`. It skips Wasm publication and leaves the
+top-level development package untouched. Keep the whole RID bundle
+from each job and select them in the usual prebuilt Pack. Every RID
+must match the evaluated source and UI policy. Only the first may
+contribute compiled UI files. Fan-in verifies and copies those bytes
+without running a compiler. Use ordinary Build for local development.
+
 ### Browser inputs
 
 For a [Browser-enabled package](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental),

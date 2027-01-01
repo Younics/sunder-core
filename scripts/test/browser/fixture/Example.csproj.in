@@ -9,7 +9,7 @@
     <SelfContained>false</SelfContained>
     <UseAppHost>false</UseAppHost>
     <SunderPackageProject>true</SunderPackageProject>
-    <SunderPackageBrowser>true</SunderPackageBrowser>
+    <SunderPackageBrowser Condition="'$(SunderPackagePortable)' != 'true'">true</SunderPackageBrowser>
     <SunderPackageBuildTaskAssembly>$(SunderTaskRoot)/bin/Release/net11.0/Sunder.Package.Build.dll</SunderPackageBuildTaskAssembly>
     <SunderPackageBuildTaskSourceIsImmutable>true</SunderPackageBuildTaskSourceIsImmutable>
     <SunderPackageBuildProject>no-source.csproj</SunderPackageBuildProject>
@@ -19,8 +19,15 @@
     <PackageReference Include="Sunder.Sdk.Avalonia" Version="1.3.0" />
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <AvaloniaResource Include="greeting.txt" />
-    <SunderBrowserViewLink Include="example.presentation:example.presentation.home:example.presentation:example.presentation.other:sessionId" />
+    <SunderBrowserViewLink Condition="'$(SunderPackagePortable)' != 'true'" Include="example.presentation:example.presentation.home:example.presentation:example.presentation.other:sessionId" />
     <EmbeddedResource Include="worker.txt" SunderPackageAssetRole="worker" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SunderPackagePortable)' == 'true'">
+    <SunderUiView Include="example.presentation.home;example.presentation.picker" />
+    <SunderUiView Include="example.presentation.other" RpcMethods="example.presentation.greeting:greeting:read" />
+    <SunderUiView Include="example.presentation.settings" Settings="theme" />
+    <SunderUiLink Include="example.presentation.home" FromPackage="example.presentation"
+                  ToPackage="example.presentation" ToView="example.presentation.other" Parameters="sessionId" />
   </ItemGroup>
   <Import Project="$(SunderTaskRoot)/build/Sunder.Package.Build.targets" />
 </Project>

@@ -104,7 +104,9 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             var defines = frame.Properties["DefineConstants"].Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
             if (!defines.SequenceEqual(plan.GetProperty("defineConstants").EnumerateArray().Select(value => value.GetString()), StringComparer.Ordinal)) throw Invalid("Role-plan compiler constants differ from the captured frame.");
             var roles = new List<SunderPrebuiltRole>();
-            var hasApp = plan.GetProperty("hasApp").GetBoolean();
+            // The common source planner can describe a view without producing
+            // a native App. Only the Wasm producer compiles that role.
+            var hasApp = plan.GetProperty("hasApp").GetBoolean() && !frame.Properties.ContainsKey("AvaloniaUi");
             string[] selectedRoles = browser ? ["app"] : hasApp ? ["worker", "app"] : ["worker"];
             foreach (var role in selectedRoles)
             {
@@ -170,8 +172,10 @@ public sealed partial class ManageSunderPackageRoleInputsTask
     private static void BindPortableLeaf(ITaskItem result, SunderPrebuiltEvidence evidence)
     {
         if (!evidence.Inputs.Properties.TryGetValue("PortableBinding", out var binding)) return;
-        if (evidence.RolePlan.HasApp || evidence.BrowserApp is not null)
-            throw Invalid("A portable package cannot select a native or Browser App.");
+        var avalonia = evidence.Inputs.Properties.GetValueOrDefault("AvaloniaUi") == "true";
+        if (evidence.RolePlan.HasApp || !avalonia && evidence.BrowserApp is not null)
+            throw Invalid("A portable package cannot select a native or legacy Browser App.");
+        if (avalonia && evidence.BrowserApp is not null) result.SetMetadata("AvaloniaProducer", "true");
         if (binding != "headless") RequireHash(binding);
         byte[] Digest(string path) => Convert.FromHexString(evidence.Files.Single(file => file.Path == path).Sha256);
         result.SetMetadata("PortableBinding", binding);
@@ -312,9 +316,23 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         var names = evidence.RolePlan.Roles.Select(role => role.Role).ToArray();
         if (!names.SequenceEqual(evidence.RolePlan.HasApp ? new[] { "worker", "app" } : ["worker"])) throw Invalid("The complete Worker/App role set is required.");
         Equal(evidence.Files, Tree(leaf, source: false, _cancellation.Token), "Native leaf bytes/membership");
-        var validation = SunderPackageArchiveInspector.ValidateExtractedPackageAsync(leaf, _cancellation.Token).GetAwaiter().GetResult();
-        if (!validation.Success) throw Invalid("Canonical native leaf validation failed: " + string.Join(" | ", validation.Errors));
-        var manifest = validation.Manifest!;
+        SunderPackageManifest manifest;
+        var avalonia = frame.Properties.GetValueOrDefault("AvaloniaUi") == "true";
+        if (avalonia && evidence.BrowserApp is not null)
+        {
+            var inspected = SunderPortableArchive.InspectDirectoryAsync(leaf, _cancellation.Token).GetAwaiter().GetResult();
+            var ui = PortablePackageWriter.Ui.FromProject(ProjectDirectory, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
+            if (ui is not { IsAvalonia: true } || ui.AvaloniaPolicy() != frame.Properties["PortableBinding"])
+                throw Invalid("The selected Avalonia policy changed.");
+            manifest = PortablePackageWriter.WorkerManifest(inspected.Package);
+            PortablePackageWriter.VerifyManifest(leaf, manifest, ui.FromProducer(inspected), inspected);
+        }
+        else
+        {
+            var validation = SunderPackageArchiveInspector.ValidateExtractedPackageAsync(leaf, _cancellation.Token).GetAwaiter().GetResult();
+            if (!validation.Success) throw Invalid("Canonical native leaf validation failed: " + string.Join(" | ", validation.Errors));
+            manifest = validation.Manifest!;
+        }
         var browser = frame.Properties.GetValueOrDefault("SunderPackageBrowser") == "true";
         var native = manifest.Targets!.Where(target => target!.Rid != SunderPackageFormat.BrowserRid).ToArray();
         if (manifest.Id != frame.PackageId || manifest.Version != frame.PackageVersion
@@ -361,17 +379,17 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             var bundle = expected.Manifest.ContractBundles!.Single(value => value!.ContractId == descriptor.ContractId)!;
             if (bundle.Exposure != contract.Current!.Exposure.ToString().ToLowerInvariant()) throw Invalid("Owned API exposure differs from the reviewed baseline.");
         }
-        if (evidence.RolePlan.HasApp)
+        if (evidence.RolePlan.HasApp || avalonia && evidence.BrowserApp is not null)
         {
             var workerReceipt = JsonNode.Parse(evidence.RolePlan.Roles[0].Receipt)!;
-            var appReceipt = JsonNode.Parse(evidence.RolePlan.Roles[1].Receipt)!;
+            var appReceipt = JsonNode.Parse(avalonia ? evidence.BrowserApp!.App.Receipt : evidence.RolePlan.Roles[1].Receipt)!;
             var appContracts = workerReceipt["contracts"]!.AsArray()
                 .Where(contract => projections[0].Manifest.ContractBundles!.Any(bundle => bundle!.Source == "owned" && bundle.ContractId == contract!["contractId"]!.GetValue<string>()))
                 .Select(contract => { var copy = contract!.DeepClone().AsObject(); copy.Remove("runtimeUse"); return copy; })
                 .ToDictionary(contract => contract["contractId"]!.GetValue<string>(), StringComparer.Ordinal);
-            foreach (var contract in appReceipt["contracts"]!.AsArray().Where(contract => projections[1].Manifest.ContractBundles!.Any(bundle =>
+            foreach (var contract in appReceipt["contracts"]!.AsArray().Where(contract => avalonia || projections[1].Manifest.ContractBundles!.Any(bundle =>
                 bundle!.Source == "owned" && bundle.ContractId == contract!["contractId"]!.GetValue<string>())))
-                if (appContracts.TryGetValue(contract!["contractId"]!.GetValue<string>(), out var worker) && !JsonNode.DeepEquals(worker, contract))
+                if (appContracts.TryGetValue(contract!["contractId"]!.GetValue<string>(), out var worker) ? !JsonNode.DeepEquals(worker, contract) : avalonia)
                     throw Invalid("App and Worker receipts disagree on shared owned API/model projection or App-use policy.");
         }
         PackSunderPackageTask.RequireMatchingProjection(expected.Manifest, manifest);

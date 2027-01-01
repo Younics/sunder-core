@@ -25,6 +25,12 @@
        intermediate Compile items or inferred resource metadata. No restore runs. -->
   <Target Name="_CaptureSunderQualifiedRoleInputs" DependsOnTargets="_PrepareSunderPackageBuildTasks;ResolveLockFileAnalyzers;AddImplicitDefineConstants;_CaptureSunderPackageResourceItems"
           Returns="@(_SunderQualifiedRoleInputFrame)">
+    <!-- A project with managed views and no supplied module compiles the
+         presentation once. Capture the authored grants on every Worker. -->
+    <PropertyGroup Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderUiRoot)' == '' and '$(SunderUiEntry)' == '' and '@(SunderUiView)' != ''">
+      <_SunderGenerateAvalonia>true</_SunderGenerateAvalonia>
+      <_SunderCompileBrowser Condition="'$(_SunderWorkerInputOnly)' != 'true' and ('$(_SunderBrowserProducerRid)' == '' or '$(_SunderBrowserProducerRid)' == '$(RuntimeIdentifier)')">true</_SunderCompileBrowser>
+    </PropertyGroup>
     <Error Condition="'$(SunderPackageBrowser)' != '' and '$(SunderPackageBrowser)' != 'true' and '$(SunderPackageBrowser)' != 'false'"
            Text="package-authoring.browser-invalid: SunderPackageBrowser must be true or false." />
     <Error Condition="'$(SunderPackageBrowserCompile)' != '' and '$(SunderPackageBrowserCompile)' != 'true' and '$(SunderPackageBrowserCompile)' != 'false'"
@@ -91,6 +97,7 @@
       <Output TaskParameter="TargetOutputs" ItemName="_SunderBrowserAppInput" />
     </MSBuild>
     <ManageSunderPackageRoleInputsTask Action="Validate" ProjectDirectory="$(MSBuildProjectDirectory)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
+                                      UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                       CapturedInputs="@(_SunderQualifiedRoleInputFrame)" BrowserInputs="@(_SunderBrowserAppInput)" SelectionFile="$(SunderPackagePrebuiltRoleInputsFile)">
       <Output TaskParameter="Result" ItemName="_SunderValidatedRoleInput" />
     </ManageSunderPackageRoleInputsTask>

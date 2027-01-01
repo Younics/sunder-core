@@ -35,7 +35,7 @@ internal sealed partial class PresentationApp : Application
         // The frame already has its private service port. Let the read-only
         // profile request run during Avalonia startup. Composition still waits
         // for the reply, including the negotiated content and response limits.
-        _connection = PresentationHost.ConnectAsync(Tasks, Lifetime.Token);
+        _connection = PresentationHost.ConnectAsync(id, Tasks, Lifetime.Token);
         try { await StartAvaloniaAsync(); }
         catch
         {

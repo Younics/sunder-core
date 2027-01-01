@@ -1,11 +1,13 @@
-// The companion bootstrap asks for limits even when the view uses no services.
+// Only the V2 fixture asks for limits on every view.
 const profile = JSON.stringify({
     effectiveProfileHash: "0".repeat(64), maximumRpcValueBytes: 65536, maximumValueDepth: 32,
     maximumValueNodes: 1000, maximumObjectMembers: 128, maximumInlineDecodedBytes: 0,
     maximumContentReferenceBytes: 0,
 });
 let step = "start";
-const entry = "sunder-bridge-v2.mjs";
+const paths = await (await fetch("/paths.json")).json();
+const portable = paths.includes("/package/avalonia.mjs");
+const entry = portable ? "avalonia.mjs" : "sunder-bridge-v2.mjs";
 
 // Exercise the shell's real transfer list. Sending rows without it would
 // silently clone the small files and miss a non-transferable Blob entry.
@@ -43,7 +45,7 @@ async function exerciseTransfer(rows) {
         if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
         await Promise.all([
             shell.show(surface, "example.presentation.home", entry, "dark", true),
-            shell.wait(surface).then(message => {
+            !portable && shell.wait(surface).then(message => {
                 const [, call, body] = /^(\d+):submit:(.+)$/.exec(message);
                 if (JSON.parse(body).operation !== "rpc.profile") throw new Error();
                 shell.reply(surface, Number(call), "value", profile);
@@ -174,11 +176,11 @@ async function exercise(view, theme, width, expected, rows) {
                 if (await next !== "closed") throw new Error();
                 return;
             }
-            if (first?.action === "submit") {
-                if (JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
+            if (!portable || view === "other") {
+                if (first?.action !== "submit" || JSON.parse(first.body).operation !== "rpc.profile") throw new Error();
                 next = receive();
                 port1.postMessage({ call: first.call, kind: "value", body: profile });
-            }
+            } else if (first?.action === "submit") throw new Error("A view without RPC grants opened a service caller.");
             if (await next !== "ready") throw new Error();
             next = receive();
             if (view === "other") {
@@ -232,18 +234,23 @@ async function exercise(view, theme, width, expected, rows) {
 }
 
 try {
-    await exercise("home", "dark", 360, "closed"); // Close while the runtime is loading.
-    await exercise("home", "dark", 360, "ready");
-    await exercise("other", "light", 1040, "ready");
-    await exercise("settings", "dark", 360, "ready");
-    await exercise("unknown", "dark", 360, "unavailable");
+    if (!portable) {
+        await exercise("home", "dark", 360, "closed"); // Close while the runtime is loading.
+        await exercise("home", "dark", 360, "ready");
+        await exercise("other", "light", 1040, "ready");
+        await exercise("settings", "dark", 360, "ready");
+        await exercise("unknown", "dark", 360, "unavailable");
+    }
     step = "transfer picker assets";
-    const paths = await (await fetch("/paths.json")).json();
     const rows = await Promise.all(paths.map(async path => [
         path.slice("/package/".length), new Uint8Array(await (await fetch(path)).arrayBuffer()),
     ]));
-    await exercise("home", "dark", 360, "close during profile", rows);
-    await exercise("home", "dark", 360, "reject profile", rows);
+    if (portable) {
+        await exercise("settings", "dark", 360, "ready", rows);
+        await exercise("unknown", "dark", 360, "bootstrap rejection", rows);
+    }
+    await exercise("other", "dark", 360, "close during profile", rows);
+    await exercise("other", "dark", 360, "reject profile", rows);
     await exercise("other", "dark", 360, "ready", rows);
     await exercise("picker", "dark", 360, "ready", rows);
     // Missing runtime bytes must fail inside the sandbox before any service call.
