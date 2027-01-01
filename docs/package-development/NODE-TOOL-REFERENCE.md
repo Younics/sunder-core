@@ -2,7 +2,8 @@
 
 Detailed generation, API selection, contract evolution, and packaging reference.
 Start with the [Node build-and-package tutorial](../../languages/typescript/node/packages/package-tool/README.md).
-The tool builds thin Node 24 Worker V2 packages and optional Vite web App targets.
+The tool builds thin Node 24 Worker V2 packages with optional portable views
+or a Vite web App target.
 It emits one bundled CommonJS `bin/worker.cjs`, never a Node executable or runtime
 distribution. The Host launches it with `sunder.runtime.node`, range
 `>=24.18.1 <25.0.0`, ABI `sunder.node-worker-module.v1`.
@@ -56,6 +57,57 @@ sunder runtime ensure sunder.runtime.node ">=24.18.1 <25.0.0" sunder.node-worker
 
 Normal generation/build/dev/pack is offline. It never chooses a Registry, refreshes
 dependencies, accepts API drift, freezes a release or rewrites tracked locks.
+
+### Portable UI
+
+`ui` in `sunder.package.json` selects one portable presentation for Desktop and
+Browser. The [package tool example](../../languages/typescript/node/packages/package-tool/README.md#add-a-portable-view)
+uses a generated Worker client. `ui` and the Vite `app` target are mutually
+exclusive. `build` still emits ordinary Worker leaves for each selected RID.
+`dev` and `package` compose a V3 manifest, `ui/objects.json` and one
+`ui/objects/<sha256>` file per distinct client asset. Changing only the
+presentation allows reuse of independently verified Worker leaves.
+
+- Set `root` to a dedicated prebuilt directory in the project and `entry` to an
+  ES module (`.js` or `.mjs`) relative to that directory. Bundle all imports
+  into the entry. The tool includes every file under `root`, including source
+  maps if present. Keep private data, source, dependencies, generated package
+  outputs and shared icons outside it. Use regular files and directories.
+  The limits are 512 paths, 32 MiB per file and 64 MiB total, counting aliases.
+- Export `mount(view)` and return a `dispose` method. For TypeScript use
+  `UiMount` from `@younics/sunder-sdk/ui`. Render in `view.root`; get other
+  verified assets with `view.asset(path)`. The iframe has an opaque origin.
+  Use the supplied services and handle input locally. Network requests,
+  form submission, direct access to the shell and browser storage are blocked.
+- Declare 1–32 `views`. Each requires `viewId`, `displayName`, `route`,
+  `defaultPlacement`, `showInHotbar` and `access` (use `{}` for a visual-only
+  view). An optional `icon` names a project file under `assets/` copied to
+  shared payload. Use a matching raster extension, at most 1 MiB and at most
+  8192 pixels on either axis.
+- `access.rpcMethods` selects `contractId:serviceId:methodId` on the package's
+  Worker. `extensionMethods` selects optional external providers of the
+  package's own public contracts. API generation alone grants no access.
+  A method that exchanges a service reference needs a method on the referenced
+  contract selected for the same view and connection. Permissions on other
+  views or on the Worker do not carry over.
+  Content handles require `rpc.content.read` or `rpc.content.write` in
+  `access.resources`. `stackProviders` names local Worker Stack providers.
+  Only the hidden `<packageId>.settings` view can declare `access.settings`.
+  Its client can call `uiSettings(view)` for those keys.
+- `access.desktop` may add `rpcMethods` and `settings` restricted to local
+  Desktop. The Host enforces this on its authenticated connection. Use
+  `view.localDesktop` only to decide which controls to show. A Desktop method
+  cannot also be shared through another view.
+- Optional `links` declare `fromPackage`, `fromView`, `toPackage`, `toView`
+  and allowed `parameters`. Both endpoints must identify public views, and
+  at least one must belong to this package. The tool derives ordinary UI
+  capabilities from access declarations. `requiredHostCapabilities` can
+  additionally request `rpc.call-ownership.v1` or `rpc.extended-deadline.v1`.
+
+When developing, run the browser bundler separately. Watch observes the
+finished bundle and validates it again before replacing `dist/sunder-dev`.
+With service authoring, an isolated UI edit reuses the verified Worker.
+A failed or superseded build keeps the last complete generation.
 
 ### Advanced: descriptor-only generation
 

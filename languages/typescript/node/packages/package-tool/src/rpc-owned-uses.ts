@@ -127,16 +127,37 @@ export function validateServiceReferenceRoleUses(
   providers: readonly Pick<ProviderConfig, "role" | "contractId">[],
   roles: ReadonlySet<PackageRole>,
 ): void {
-  const materialized = new Map(contracts.map(contract => [contract.descriptor.contractId, contract]));
   for (const role of roles) {
     const reviewed = new Map(uses.filter(use => use.role === role).map(use => [use.contractId, use]));
     const provided = new Set(providers.filter(provider => provider.role === role).map(provider => provider.contractId));
+    validateReferenceTargets(contracts, role,
+      contract => reviewed.get(contract)?.actions.includes("discover") === true,
+      (contract, _service, _method, kind) => provided.has(contract)
+        || reviewed.get(contract)?.actions.includes(kind === "unary" ? "invoke" : "subscribe") === true);
+  }
+}
+
+// The Host filters UI contract discovery by the exact methods of this view
+// and connection. A grant on another view cannot satisfy a returned reference.
+export function validateUiServiceReferences(contracts: readonly LoadedContract[], methods: readonly string[]): void {
+  if (!methods.length || !contracts.some(c => Object.keys(c.modelProjection.serviceReferences).length)) return;
+  const selected = new Set(methods);
+  const visible = new Set(methods.map(name => name.split(":")[0]));
+  validateReferenceTargets(contracts, "ui", contract => visible.has(contract),
+    (contract, service, method) => selected.has(`${contract}:${service}:${method}`));
+}
+
+function validateReferenceTargets(
+  contracts: readonly Pick<LoadedContract, "descriptor" | "modelProjection">[],
+  role: PackageRole | "ui",
+  discovers: (contract: string) => boolean,
+  executes: (contract: string, service: string, method: string, kind: "unary" | "server-stream") => boolean,
+): void {
+    const materialized = new Map(contracts.map(contract => [contract.descriptor.contractId, contract]));
     for (const { descriptor, modelProjection } of contracts) {
-      const use = reviewed.get(descriptor.contractId);
-      const methods = Object.values(descriptor.services).flatMap(service => Object.values(service.methods)).filter(method =>
-        provided.has(descriptor.contractId)
-        || method.kind === "unary" && use?.actions.includes("invoke")
-        || method.kind === "server-stream" && use?.actions.includes("subscribe"));
+      const methods = Object.entries(descriptor.services).flatMap(([serviceId, service]) =>
+        Object.entries(service.methods).flatMap(([id, method]) =>
+          executes(descriptor.contractId, serviceId, id, method.kind) ? [method] : []));
       const pending = methods.flatMap(method => [method.requestSchema.$ref,
         method.kind === "unary" ? method.responseSchema.$ref : method.eventSchema.$ref]);
       for (const code of new Set(methods.flatMap(method => method.errors))) {
@@ -164,11 +185,10 @@ export function validateServiceReferenceRoleUses(
         if (target) {
           if (!Object.hasOwn(materialized.get(target.contractId)?.descriptor.services ?? {}, target.serviceId))
             throw new Error("rpc-authoring.model-projection-invalid: Reachable service target is not materialized: " + target.contractId);
-          if (!reviewed.get(target.contractId)?.actions.includes("discover"))
+          if (!discovers(target.contractId))
             throw new Error(`rpc-authoring.service-reference-use-missing: Role '${role}' has no reviewed discover use of '${target.contractId}' referenced by reachable contract '${descriptor.contractId}'; a projected service reference cannot widen grants.`);
         }
         visit(descriptor.$defs[definition]);
       }
     }
-  }
 }

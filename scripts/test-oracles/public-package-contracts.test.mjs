@@ -326,6 +326,8 @@ function verifyRole(role, manifest) {
       assert.ok(manifest.files.includes("!template/.sunder"));
       assert.ok(manifest.files.includes("template-react-node"));
       assert.ok(manifest.files.includes("!template-react-node/.sunder"));
+      assert.ok(manifest.files.includes("template-ui-node"));
+      assert.ok(manifest.files.includes("!template-ui-node/.sunder"));
       break;
     default:
       assert.fail(`Unknown public npm package role '${role}'.`);

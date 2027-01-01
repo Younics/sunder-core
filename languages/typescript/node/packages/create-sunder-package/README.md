@@ -16,9 +16,10 @@ panel inside the Sunder workspace.
 | Preset | Best for | Includes |
 | --- | --- | --- |
 | `node` (default) | Headless services and integrations | Node worker, sample service, tests |
-| `react-node` | Desktop panels backed by Node | Everything above plus React, Vite, and a connected App view |
+| `ui-node` | Desktop and Browser | Node worker, generated client, portable view, esbuild, tests |
+| `react-node` | Desktop panels backed by Node | Node worker, React, Vite, a connected App view, tests |
 
-Both presets support TypeScript (`--language ts`, the default) and checked
+All presets support TypeScript (`--language ts`, the default) and checked
 JavaScript (`--language js`). JavaScript projects use `.js`/`.jsx` with JSDoc.
 
 ## Prerequisites
@@ -26,6 +27,21 @@ JavaScript (`--language js`). JavaScript projects use `.js`/`.jsx` with JSDoc.
 - **Node 24.18.1 or newer within Node 24** and npm.
 - **Sunder and its CLI** to run, smoke-test, and install the package.
 - A Sunder-managed **Node 24 runtime**, selected before running the package.
+
+## Start a portable panel
+
+```sh
+npm create @younics/sunder-package@latest hello-panel -- --preset ui-node --package-id example.panel
+cd hello-panel
+npm install
+npm test
+npm run sunder:dev:once
+```
+
+The `ui-node` preset bundles one ES module in `bundle/view.mjs`. It uses
+`@younics/sunder-sdk/ui` and the generated `#sunder/api` client. Its only
+service permission is `example.panel.messages:messages:send`. Use a Host
+and CLI with V3 support. Follow the generated README for running and packaging.
 
 ## Tutorial: your first React and Node extension
 

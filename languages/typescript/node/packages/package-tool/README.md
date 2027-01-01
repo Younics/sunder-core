@@ -144,6 +144,68 @@ Commit source, configuration, and `sunder-contracts.lock.json`. Generated files
 under `.sunder/` and `dist/` are outputs. Run generation before invoking standalone
 TypeScript or Vite commands.
 
+## Add a portable view
+
+Use `--preset ui-node` with the initializer for a working example. To add
+a view to an existing project, add `ui` to `sunder.package.json` and place a bundled
+ES module in its own directory. A project can select either `ui` or `app`.
+For example, the `example.worker` service above can display a greeting:
+
+```json
+{
+  "ui": {
+    "root": "bundle",
+    "entry": "view.mjs",
+    "views": [{
+      "viewId": "example.worker.main",
+      "displayName": "Greeting",
+      "route": "/",
+      "defaultPlacement": "middle",
+      "showInHotbar": true,
+      "access": { "rpcMethods": ["example.worker.messages:messages:send"] }
+    }]
+  }
+}
+```
+
+In `src/view.js`, use the generated API and the browser SDK:
+
+```js
+import { Self } from "#sunder/api";
+import { createUiContext } from "@younics/sunder-sdk/ui";
+
+/** @type {import("@younics/sunder-sdk/ui").UiMount} */
+export const mount = view => {
+  const owner = createUiContext(Self, view);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Say hello";
+  button.onclick = async () => {
+    button.disabled = true;
+    try { button.textContent = await owner.api(Self).messages.send("Sunder"); }
+    catch { button.textContent = "Try again"; }
+    finally { button.disabled = false; }
+  };
+  view.root.replaceChildren(button);
+  return { async dispose() { button.remove(); await owner.disposeAsync(); } };
+};
+```
+
+Generate bindings first, bundle the client with your browser build tool, then
+run `dev` or `package`. For example, with `esbuild` installed:
+
+```sh
+npx sunder-package generate
+npx esbuild src/view.js --bundle --platform=browser --format=esm --minify --outfile=bundle/view.mjs
+npx sunder-package dev
+```
+
+The tool includes all files under `bundle` once in the V3 package. Only put
+public client assets there. For watch mode, run your browser bundler in watch
+mode alongside `sunder-package dev --watch`. See the
+[portable UI reference](../../../../../docs/package-development/NODE-TOOL-REFERENCE.md#portable-ui)
+for permissions, assets and isolation.
+
 ## Consume another package
 
 Select a local archive using its package ID and a compatible version range:

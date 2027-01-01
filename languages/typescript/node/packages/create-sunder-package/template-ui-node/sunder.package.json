@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 3,
+  "id": "sunderpackageidscaffoldtoken",
+  "name": "__SUNDER_PACKAGE_NAME_JSON__",
+  "summary": "A portable greeting panel backed by a Node Worker.",
+  "version": "1.0.0",
+  "services": { "module": "src/services.ts" },
+  "ui": {
+    "root": "bundle",
+    "entry": "view.mjs",
+    "views": [
+      {
+        "viewId": "sunderpackageidscaffoldtoken.main",
+        "displayName": "__SUNDER_PACKAGE_NAME_JSON__",
+        "route": "/",
+        "defaultPlacement": "middle",
+        "showInHotbar": true,
+        "access": { "rpcMethods": ["sunderpackageidscaffoldtoken.messages:messages:send"] }
+      }
+    ]
+  }
+}

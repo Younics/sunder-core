@@ -62,6 +62,7 @@ export interface ResolvedNodePackageConfig {
   readonly outputDirectory?: string;
   readonly maximumPackageBytes?: number;
   readonly app?: AppConfig;
+  readonly ui?: UiConfig;
   readonly nativeAssets?: NativeAssetsConfig;
 }
 
@@ -86,6 +87,34 @@ export interface AppViewConfig {
   readonly icon?: string;
   readonly defaultPlacement: "leftTop" | "middle" | "rightTop" | "leftBottom" | "rightBottom";
   readonly showInHotbar: boolean;
+}
+
+/** A prebuilt ES module and assets shared by all exact Worker targets. */
+export interface UiConfig {
+  readonly root: string;
+  readonly entry: string;
+  readonly views: readonly UiViewConfig[];
+  readonly links?: readonly UiLinkConfig[];
+  readonly requiredHostCapabilities?: readonly ("rpc.call-ownership.v1" | "rpc.extended-deadline.v1")[];
+}
+
+export interface UiViewConfig extends AppViewConfig {
+  readonly access: {
+    readonly rpcMethods?: readonly string[];
+    readonly extensionMethods?: readonly string[];
+    readonly settings?: readonly string[];
+    readonly stackProviders?: readonly string[];
+    readonly resources?: readonly ("rpc.content.read" | "rpc.content.write")[];
+    readonly desktop?: { readonly rpcMethods?: readonly string[]; readonly settings?: readonly string[] };
+  };
+}
+
+export interface UiLinkConfig {
+  readonly fromPackage: string;
+  readonly fromView: string;
+  readonly toPackage: string;
+  readonly toView: string;
+  readonly parameters?: readonly string[];
 }
 
 export interface ContractConfig {
@@ -193,6 +222,19 @@ export async function loadProjectConfiguration(projectPath: string): Promise<{ p
   if (portablePathsContainOneAnother(outputDirectory, RPC_BINDINGS_OUTPUT_PATH)) {
     throw new Error(`outputDirectory '${outputDirectory}' must not equal, contain, or be contained by the owned RPC binding output '${RPC_BINDINGS_OUTPUT_PATH}'.`);
   }
+  if (config.ui) {
+    await validateUiOutput(root, outputDirectory);
+    const { root: bundleRoot, views } = config.ui;
+    const icons = views.flatMap(view => view.icon ? [view.icon] : []);
+    if ([bundleRoot, ...icons].some(input => portablePathsContainOneAnother(outputDirectory, input)
+        || portablePathsContainOneAnother(RPC_BINDINGS_OUTPUT_PATH, input)))
+      throw new Error("Portable UI inputs must be separate from generated package and RPC outputs.");
+    const nativeSources = Object.values(config.nativeAssets ?? {}).flatMap(assets => assets.map(asset => asset.sourcePath));
+    if ([config.services?.module ?? config.entry, ...icons, ...nativeSources, "sunder.package.json", "package.json"].some(input =>
+      portablePathsContainOneAnother(bundleRoot, input)) || [bundleRoot, ...icons].some(input =>
+        input.split("/").some(part => /^(?:node_modules|\.git|\.sunder(?:-.*)?|\.vite-temp)$/iu.test(part))))
+      throw new Error("ui.root must be a dedicated bundle directory separate from source, dependencies and shared icons.");
+  }
   for (const assets of Object.values(config.nativeAssets ?? {})) {
     for (const asset of assets) {
       if (portablePathsContainOneAnother(outputDirectory, asset.sourcePath)) {
@@ -204,6 +246,29 @@ export async function loadProjectConfiguration(projectPath: string): Promise<{ p
   if (config.services !== undefined && portablePathsContainOneAnother(outputDirectory, config.services.module)) throw new Error("Service source must remain outside generated outputDirectory.");
   const project = { root, configPath, config, outputRoot, contracts: [], sdk: projectSdkCompatibility(root) };
   return { project, configBytes };
+}
+
+// A lexical check alone would let a generated directory point back into
+// the bundle, potentially publishing Worker outputs as browser assets.
+export async function validateUiOutput(root: string, outputDirectory = "dist"): Promise<void> {
+  async function check(directory: string): Promise<void> {
+    try {
+      if (!(await lstat(directory)).isDirectory())
+        throw new Error("Portable UI package output must use regular directories without links.");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+  }
+  let directory = root;
+  for (const segment of outputDirectory.split("/")) {
+    directory = resolve(directory, segment);
+    await check(directory);
+  }
+  // These containers are parents of replaceable per-RID outputs. A junction
+  // here would redirect the staging and cleanup of every Worker in the tree.
+  await check(resolve(directory, "targets"));
+  await check(resolve(directory, ".sunder-module"));
 }
 
 export function resolveInside(root: string, path: string, label: string): string {
@@ -225,8 +290,9 @@ export function currentRid(): SunderRid {
 function validateConfig(value: unknown): ResolvedNodePackageConfig {
   const config = record(value, "sunder.package.json");
   if (config.schemaVersion !== 3) throw new Error("sunder.package.json schemaVersion must be 3. Migrate descriptor/router authoring to defineService and services.module; legacy authoring modes are retired.");
-  const allowed = new Set(["schemaVersion", "id", "name", "summary", "version", "entry", "workerCapabilities", "services", "dependencies", "outputDirectory", "maximumPackageBytes", "app", "nativeAssets"]);
+  const allowed = new Set(["schemaVersion", "id", "name", "summary", "version", "entry", "workerCapabilities", "services", "dependencies", "outputDirectory", "maximumPackageBytes", "app", "ui", "nativeAssets"]);
   for (const key of Object.keys(config)) if (!allowed.has(key)) throw new Error(`sunder.package.json contains unknown property '${key}'.`);
+  if (config.ui !== undefined && config.app !== undefined) throw new Error("Choose either a portable ui or an app.");
   let services: ResolvedNodePackageConfig["services"];
   if (config.services !== undefined) {
     const input = record(config.services, "services"); only(input, "module");
@@ -297,6 +363,7 @@ function validateConfig(value: unknown): ResolvedNodePackageConfig {
     ...(config.outputDirectory === undefined ? {} : { outputDirectory: projectPath(config.outputDirectory, "outputDirectory", 200, 24) }),
     ...(config.maximumPackageBytes === undefined ? {} : { maximumPackageBytes: boundedPositiveInteger(config.maximumPackageBytes, "maximumPackageBytes", MAXIMUM_COMPRESSED_PACKAGE_BYTES) }),
     ...(app === undefined ? {} : { app }),
+    ...(config.ui === undefined ? {} : { ui: validateUi(config.ui, id) }),
   };
 }
 
@@ -405,41 +472,122 @@ function validateApp(value: unknown, packageId: string): AppConfig {
   const root = app.root === undefined || app.root === "." ? "." : projectPath(app.root, "app.root", 200, 24);
   const entryPoint = app.entryPoint === undefined ? "index.html" : logicalPath(app.entryPoint, "app.entryPoint");
   if (!entryPoint.endsWith(".html")) throw new Error("app.entryPoint must end with '.html'.");
-  const views = boundedArray(app.views, "app.views", 32).map((item, index) => {
-    const view = record(item, `app.views[${index}]`);
-    only(view, "viewId", "displayName", "route", "icon", "defaultPlacement", "showInHotbar");
-    const viewId = text(view.viewId, `app.views[${index}].viewId`, 128);
+  const views = validateViews(app.views, packageId, "app");
+  return { root, entryPoint, views,
+    ...(app.systemPermissions === undefined ? {} : { systemPermissions: boolean(app.systemPermissions, "app.systemPermissions") }) };
+}
+
+function validateViews(value: unknown, packageId: string, role: "app" | "ui"): AppViewConfig[] {
+  const views = boundedArray(value, `${role}.views`, 32).map((item, index) => {
+    const label = `${role}.views[${index}]`;
+    const view = record(item, label);
+    only(view, "viewId", "displayName", "route", "icon", "defaultPlacement", "showInHotbar", ...(role === "ui" ? ["access"] : []));
+    const viewId = text(view.viewId, `${label}.viewId`, 128);
     if (!isPackageId(viewId) || !viewId.startsWith(`${packageId}.`)) {
-      throw new Error(`app.views[${index}].viewId must be a lowercase package id namespaced below '${packageId}'.`);
+      throw new Error(`${label}.viewId must be a lowercase package id namespaced below '${packageId}'.`);
     }
-    const route = text(view.route, `app.views[${index}].route`, 200);
-    if (!webRoute(route)) throw new Error(`app.views[${index}].route is not canonical.`);
-    const placement = text(view.defaultPlacement, `app.views[${index}].defaultPlacement`, 32);
+    const route = text(view.route, `${label}.route`, 200);
+    if (!webRoute(route)) throw new Error(`${label}.route is not canonical.`);
+    const placement = text(view.defaultPlacement, `${label}.defaultPlacement`, 32);
     if (!["leftTop", "middle", "rightTop", "leftBottom", "rightBottom"].includes(placement)) {
-      throw new Error(`app.views[${index}].defaultPlacement is invalid.`);
+      throw new Error(`${label}.defaultPlacement is invalid.`);
     }
     return {
       viewId,
-      displayName: displayText(view.displayName, `app.views[${index}].displayName`, 128),
+      displayName: displayText(view.displayName, `${label}.displayName`, 128),
       route,
-      ...(view.icon === undefined ? {} : { icon: logicalPath(view.icon, `app.views[${index}].icon`) }),
+      ...(view.icon === undefined ? {} : { icon: logicalPath(view.icon, `${label}.icon`) }),
       defaultPlacement: placement as AppViewConfig["defaultPlacement"],
-      showInHotbar: boolean(view.showInHotbar, `app.views[${index}].showInHotbar`),
+      showInHotbar: boolean(view.showInHotbar, `${label}.showInHotbar`),
     };
   });
-  if (views.length === 0) throw new Error("app.views must contain between one and 32 views.");
+  if (views.length === 0) throw new Error(`${role}.views must contain between one and 32 views.`);
   const ids = new Set<string>();
   const routes = new Set<string>();
   for (const view of views) {
     const foldedId = view.viewId.toLowerCase();
     const foldedRoute = view.route.toLowerCase();
-    if (ids.has(foldedId)) throw new Error(`App view id '${view.viewId}' is duplicate or case-colliding.`);
-    if (routes.has(foldedRoute)) throw new Error(`App view route '${view.route}' is duplicate or case-colliding.`);
+    const target = role === "ui" ? "Portable UI" : "App";
+    if (ids.has(foldedId)) throw new Error(`${target} view id '${view.viewId}' is duplicate or case-colliding.`);
+    if (routes.has(foldedRoute)) throw new Error(`${target} view route '${view.route}' is duplicate or case-colliding.`);
     ids.add(foldedId);
     routes.add(foldedRoute);
   }
-  return { root, entryPoint, views,
-    ...(app.systemPermissions === undefined ? {} : { systemPermissions: boolean(app.systemPermissions, "app.systemPermissions") }) };
+  return views;
+}
+
+function validateUi(value: unknown, packageId: string): UiConfig {
+  const ui = record(value, "ui");
+  only(ui, "root", "entry", "views", "links", "requiredHostCapabilities");
+  const root = projectPath(ui.root, "ui.root", 200, 24);
+  const entry = logicalPath(ui.entry, "ui.entry");
+  if (!/\.m?js$/u.test(entry)) throw new Error("ui.entry must name a JavaScript module.");
+  function list(input: unknown, name: string, maximum: number, valid: (item: string) => boolean): string[] {
+    if (input === undefined) return [];
+    const items = boundedArray(input, name, maximum).map(item => text(item, name, 386));
+    if (!items.every(valid)) throw new Error(`Invalid portable UI ${name}.`);
+    requireUnique(items, name);
+    return items.sort();
+  }
+  const requiredHostCapabilities = list(ui.requiredHostCapabilities, "requiredHostCapabilities", 2,
+    v => v === "rpc.call-ownership.v1" || v === "rpc.extended-deadline.v1") as UiConfig["requiredHostCapabilities"];
+  const method = (v: string) => {
+    const [contract, ...members] = v.split(":");
+    return isPackageId(contract!) && members.length === 2 && members.every(id => /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u.test(id));
+  };
+  const setting = (v: string) => /^[A-Za-z0-9._-]{1,256}$/u.test(v);
+  const shared = new Set<string>(), local = new Set<string>();
+  const raw = boundedArray(ui.views, "ui.views", 32);
+  const views = validateViews(raw, packageId, "ui").map((view, index): UiViewConfig => {
+    const access = record(record(raw[index], "view").access, `ui.views[${index}].access`);
+    only(access, "rpcMethods", "extensionMethods", "settings", "resources", "stackProviders", "desktop");
+    const rpcMethods = list(access.rpcMethods, "rpcMethods", 512, method);
+    const extensionMethods = list(access.extensionMethods, "extensionMethods", 512 - rpcMethods.length, method);
+    requireUnique([...rpcMethods, ...extensionMethods], "UI method");
+    for (const name of [...rpcMethods, ...extensionMethods]) shared.add(name);
+    const settings = list(access.settings, "settings", 256, setting);
+    const stackProviders = list(access.stackProviders, "stackProviders", 128, isPackageId);
+    const resources = list(access.resources, "resources", 2,
+      v => v === "rpc.content.read" || v === "rpc.content.write") as NonNullable<UiViewConfig["access"]["resources"]>;
+    let desktop;
+    if (access.desktop !== undefined) {
+      const extra = record(access.desktop, "access.desktop");
+      only(extra, "rpcMethods", "settings");
+      desktop = {
+        rpcMethods: list(extra.rpcMethods, "desktop.rpcMethods", 512 - rpcMethods.length - extensionMethods.length, method),
+        settings: list(extra.settings, "desktop.settings", 256 - settings.length, setting),
+      };
+      if (!desktop.rpcMethods.length && !desktop.settings.length) throw new Error("Empty UI desktop access.");
+      requireUnique([...settings, ...desktop.settings], "UI setting");
+      for (const name of desktop.rpcMethods) local.add(name);
+    }
+    if (resources.length && !rpcMethods.length && !extensionMethods.length && !desktop?.rpcMethods.length)
+      throw new Error("Portable UI content requires selected RPC methods.");
+    if ((settings.length || desktop?.settings.length) && (view.showInHotbar || view.viewId !== `${packageId}.settings`))
+      throw new Error("Only the hidden settings view can access settings.");
+    if (view.icon !== undefined && !view.icon.startsWith("assets/")) throw new Error("Portable UI icons must be under assets/.");
+    return { ...view, access: { rpcMethods, extensionMethods, settings, stackProviders, resources, ...(desktop ? { desktop } : {}) } };
+  });
+  if ([...local].some(name => shared.has(name))) throw new Error("A Desktop method cannot also be available to paired views.");
+  if (requiredHostCapabilities?.length && !shared.size && !local.size)
+    throw new Error("Portable UI RPC capabilities require selected RPC methods.");
+  function endpoint(id: string, viewId: string): boolean {
+    return isPackageId(id) && isPackageId(viewId) && viewId.startsWith(id + ".") && viewId !== id + ".settings"
+      && (id === packageId ? views.some(v => v.viewId === viewId && v.showInHotbar) : !views.some(v => v.viewId === viewId));
+  }
+  const links = boundedArray(ui.links === undefined ? [] : ui.links, "ui.links", 64).map(item => {
+    const link = record(item, "ui link");
+    only(link, "fromPackage", "fromView", "toPackage", "toView", "parameters");
+    const fromPackage = text(link.fromPackage, "fromPackage", 128), fromView = text(link.fromView, "fromView", 128);
+    const toPackage = text(link.toPackage, "toPackage", 128), toView = text(link.toView, "toView", 128);
+    if (!endpoint(fromPackage, fromView) || !endpoint(toPackage, toView) || fromView === toView
+        || fromPackage !== packageId && toPackage !== packageId) throw new Error("Invalid portable UI link.");
+    const parameters = list(link.parameters, "parameters", 16, v => /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u.test(v));
+    requireUnique(parameters.map(asciiCaseFold), "link parameter");
+    return { fromPackage, fromView, toPackage, toView, parameters };
+  });
+  requireUnique(links.map(l => `${l.fromPackage}:${l.fromView}:${l.toView}`), "UI link");
+  return { root, entry, views, links, requiredHostCapabilities };
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
