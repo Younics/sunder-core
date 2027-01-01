@@ -40,6 +40,7 @@ public sealed class CompanionChannelTests
         // A duplicated ciphertext must end this session before another dispatch.
         await host.Relay.SendAsync(encrypted.AsMemory(), WebSocketMessageType.Binary, true, token);
         await Assert.ThrowsAnyAsync<IOException>(() => supervisor.ReadAsync(token));
+        Assert.True(supervisor.Rejected);
         Assert.Equal(WebSocketState.Closed, host.End.State);
     }
 
@@ -53,8 +54,9 @@ public sealed class CompanionChannelTests
         var device = new CompanionKey(RandomNumberGenerator.GetBytes(32));
         using var wire = await CompanionTestLink.OpenAsync(token);
         var server = CompanionChannel.AcceptAsync(wire.Relay, other, token);
-        await Assert.ThrowsAnyAsync<IOException>(() =>
+        var error = await Assert.ThrowsAnyAsync<IOException>(() =>
             CompanionChannel.ConnectAsync(wire.End, device, host.Fingerprint, token));
+        Assert.True(CompanionChannel.IsRejection(error));
         await Assert.ThrowsAsync<WebSocketException>(() => server);
     }
 
@@ -75,7 +77,7 @@ public sealed class CompanionChannelTests
         using var bad = await CompanionTestLink.OpenAsync(token);
         var accepting = CompanionChannel.AcceptAsync(bad.End, host, token);
         await bad.Relay.SendAsync("unexpected"u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, token);
-        await Assert.ThrowsAsync<EndOfStreamException>(() => accepting);
+        await Assert.ThrowsAsync<InvalidDataException>(() => accepting);
         Assert.NotEqual(WebSocketState.Open, bad.End.State);
     }
 

@@ -19,6 +19,9 @@ internal interface ICompanionSurface : IAsyncDisposable
     Task<string> NextAsync(CancellationToken token);
     Task ReplyAsync(int call, string kind, string body, CancellationToken token);
     Task ViewCommandAsync(int id, string action, string body, CancellationToken token);
+    // Optional compositor image. The document and service channel still retire.
+    IDisposable? HoldLastFrame() => null;
+    Task WaitForInputAsync(CancellationToken token) => Task.CompletedTask;
 }
 
 internal interface ICompanionDrawerSurface
@@ -241,13 +244,16 @@ internal sealed partial class RemoteHostsViewModel
     [RelayCommand]
     internal async Task CloseViewAsync()
     {
-        if (_opening is not { } opening) return;
+        var opening = _opening;
+        if (opening is null && _pausedView is null) return;
+        _pausedView = null;
         _opening = null;
         UpdateCurrentView();
         ShowingPresentation = false;
         PrivateView = false;
         PresentationTitle = PresentationStatus = "";
         PresentationViews = [];
+        if (opening is null) return;
         opening.Stop.Cancel();
         opening.Stop.Dispose();
         await ReleaseSurfaceAsync(opening);

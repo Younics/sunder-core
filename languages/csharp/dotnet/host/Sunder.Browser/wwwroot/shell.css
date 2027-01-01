@@ -24,6 +24,22 @@ html, body {
 }
 #sunder:has(iframe.compact) ~ .drawer-edge { pointer-events: auto; }
 canvas { display: block; }
+.last-frame {
+    position: absolute;
+    overflow: clip;
+    pointer-events: none;
+    /* Keep the old image above the new view's opaque input cover. */
+    z-index: 4;
+    background: #19191c;
+}
+.light .last-frame { background: #ededec; }
+@keyframes hold-frame { from, to { opacity: 1; } }
+.last-frame::view-transition-old(root) {
+    animation: hold-frame 10s step-end both;
+    mix-blend-mode: normal;
+    filter: brightness(.78);
+}
+.last-frame::view-transition-new(root) { display: none; }
 #status {
     position: absolute;
     inset: 0;

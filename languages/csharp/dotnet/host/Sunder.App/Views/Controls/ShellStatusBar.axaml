@@ -12,7 +12,12 @@
       <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="12">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse Width="8" Height="8" Fill="{Binding RuntimeStatusBrush}" />
-          <TextBlock Classes="status-text" Text="{Binding SystemStatusText}" />
+          <TextBlock Classes="status-text" Text="{Binding SystemStatusText}" IsVisible="{Binding !CanReconnect}"
+                     AutomationProperties.LiveSetting="Polite" />
+          <Button Command="{Binding ReconnectCommand}" Content="Reconnect" IsVisible="{Binding CanReconnect}"
+                  AutomationProperties.LiveSetting="Polite" Cursor="Hand" Height="22" MinHeight="0" MinWidth="0"
+                  Foreground="{DynamicResource Sunder.Brush.Focus}" FontSize="12" FontWeight="SemiBold"
+                  Background="Transparent" BorderThickness="0" Padding="0" />
         </StackPanel>
         <Border Width="1" Height="12" Background="{DynamicResource Sunder.Brush.Border.Subtle}" />
         <StackPanel Orientation="Horizontal" Spacing="6">

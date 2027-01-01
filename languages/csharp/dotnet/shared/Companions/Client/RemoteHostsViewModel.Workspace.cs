@@ -16,10 +16,11 @@ internal sealed partial class RemoteHostsViewModel
         internal Size Viewport { get; set; }
         [ObservableProperty] private IReadOnlyList<MenuRow> _items = [];
         [ObservableProperty, NotifyPropertyChangedFor(nameof(Empty))] private MenuRow? _selected;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(Empty))] private string? _pausedTitle;
         [ObservableProperty] private Control? _content;
         [ObservableProperty] private string _status = "";
         [ObservableProperty] private bool _failed;
-        public bool Empty => Selected is null;
+        public bool Empty => Selected is null && PausedTitle is null;
     }
 
     private readonly Dictionary<WorkspacePane, Opening> _panes = [];
@@ -41,13 +42,16 @@ internal sealed partial class RemoteHostsViewModel
     public bool ActivityOpen => Popup == "activity";
     public bool PopupOpen => Popup.Length != 0;
     public string DeviceNameLabel => Selected?.Name ?? "Devices";
-    public bool ShowWelcome => CompactShell && (!Connected || ShowHome && OnPackages && !ShowingPackages);
-    public string DeviceActionLabel => InstalledDesktop ? Connected ? "Devices" : "Reconnect"
+    public bool ShowWelcome => CompactShell && (!HasWorkspace || ShowHome && OnPackages && !ShowingPackages);
+    public string DeviceActionLabel => InstalledDesktop ? "Devices"
         : Connected ? "Pair a device" : "Choose a device";
     [ObservableProperty] private DevicePickerViewModel? _picker;
     internal Func<Task>? SwitchToLocal { get; set; }
     internal CompanionDimensions Dimensions => _preferences.Dimensions ?? new();
-    internal void ResizePanes(CompanionDimensions next) => SaveLayout(_preferences with { Dimensions = next });
+    internal void ResizePanes(CompanionDimensions next)
+    {
+        if (WideConnected) SaveLayout(_preferences with { Dimensions = next });
+    }
 
     private Rect? _cover;
     private bool _dim, _dragging;
@@ -55,7 +59,11 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (!force && _cover == rect && _dim == dim && _dragging == dragging) return;
         (_cover, _dim, _dragging) = (rect, dim, dragging);
-        if (dragging) _selection?.Link?.Stop.Cancel();
+        if (dragging)
+        {
+            ClearLastFrames();
+            _selection?.Link?.Stop.Cancel();
+        }
         foreach (var opening in _panes.Values) ApplyCover(opening);
     }
 
@@ -85,9 +93,9 @@ internal sealed partial class RemoteHostsViewModel
         if (Picker is { } prior) _checkingDevices = prior.Stop();
         Picker = null;
         if (value != "devices") return;
-        var picker = Picker = new DevicePickerViewModel(companions, _selection?.Connection?.Host,
+        var picker = Picker = new DevicePickerViewModel(companions, _selection?.Connection?.Host ?? _recovery?.Host,
             SwitchToLocal is null ? null : Environment.MachineName, PickAsync,
-            SupportsLocalBrowser ? _selection?.Local == true : _preferences.ThisDevice)
+            SupportsLocalBrowser ? (_selection?.Local ?? _recovery?.Local) == true : _preferences.ThisDevice)
         {
             CanScan = CanScan, Loopback = Loopback, HasWorkspace = Workspace is not null, Online = () => _online,
             HubAvailable = HubAvailable, Compact = Compact, InstalledDesktop = InstalledDesktop,
@@ -98,12 +106,19 @@ internal sealed partial class RemoteHostsViewModel
                 SetInventory(saved);
             },
         };
+        picker.SetInterruption(DeviceInterruption, CanStartRuntime);
         _checkingDevices = picker.StartAsync(_checkingDevices, _chooserActive);
     }
 
     private async Task PickAsync(DevicePickerViewModel source, string action, RememberedHost? host)
     {
         if (Picker != source || Busy || _disposed) return;
+        if (action == "start" && CanStartRuntime && source.Detail is { Selected: true, Local: true })
+        {
+            CloseDevices();
+            await StartRuntimeHereAsync();
+            return;
+        }
         if (InstalledDesktop && action is "devices" or "access" or "packages")
         {
             await OpenDesktopPanelAsync(action);

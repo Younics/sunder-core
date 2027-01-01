@@ -24,9 +24,9 @@ internal sealed class DesktopWorkspace : ICompanionConnections, ICompanionLayout
         _opening = ConnectAsync(launch, null, _startup.Token);
     }
 
-    internal async Task<IRemoteSession?> OpenAsync(string? launch, CancellationToken token)
+    internal async Task<IRemoteSession?> OpenAsync(string? launch, RememberedHost? expected, CancellationToken token)
     {
-        if (launch is not null) throw new InvalidDataException();
+        if (launch is not null || expected is not null && _peer?.Host != expected) throw new InvalidDataException();
         if (_opening is not { } pending) return await ConnectAsync(null, null, token);
         _opening = null;
         using (_startup)

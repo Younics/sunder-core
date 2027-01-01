@@ -87,10 +87,26 @@ public sealed class RuntimeHostStartupIntegrationTests
             await model.ObserveConnectionAsync(false, token);
             var statusBar = Assert.Single(window.GetVisualDescendants().OfType<ShellStatusBar>());
             var message = Assert.Single(statusBar.GetVisualDescendants().OfType<TextBlock>(),
-                text => text.IsEffectivelyVisible && text.Text == "Runtime reconnecting...");
+                text => text.IsEffectivelyVisible && text.Text == "Reconnecting…");
             var dot = Assert.Single(Assert.IsType<StackPanel>(message.GetVisualParent()).Children.OfType<Ellipse>());
             Assert.NotNull(dot.Fill);
             Assert.Same(Application.Current!.Resources[SunderThemeKeys.WarningBrush], dot.Fill);
+            window.UpdateLayout();
+            var label = message.TranslatePoint(default, statusBar)!.Value;
+            await model.ObserveConnectionAsync(false, token);
+            window.UpdateLayout();
+            var reconnect = Assert.Single(statusBar.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && Equals(button.Content, "Reconnect"));
+            Assert.False(message.IsEffectivelyVisible);
+            Assert.Same(model.ReconnectCommand, reconnect.Command);
+            Assert.Equal(label.X, reconnect.TranslatePoint(default, statusBar)!.Value.X);
+            Assert.Equal(22, reconnect.Bounds.Height);
+            ManagementWindowAssert.Click(window, reconnect);
+            await model.ReconnectCommand.ExecutionTask!.WaitAsync(token);
+            Assert.True(message.IsEffectivelyVisible);
+            Assert.Equal("Reconnecting…", message.Text);
+            Assert.False(reconnect.IsEffectivelyVisible);
+            Assert.False(File.Exists(discovery));
             var selector = Assert.Single(window.GetVisualDescendants().OfType<RuntimeStatusButton>());
             selector.Connections = new CompanionConnections(new NativeCompanionProfiles(root.GetPath("app")));
             var trigger = Assert.IsType<Button>(selector.Content);
@@ -120,7 +136,8 @@ public sealed class RuntimeHostStartupIntegrationTests
             Assert.Equal(model.RuntimeStatusText, local.Availability);
             Assert.False(local.Ready);
             Assert.False(start.IsEffectivelyVisible);
-            Assert.True(controls.Single(button => Equals(button.Content, "Start Runtime")).IsEffectivelyVisible);
+            var startRuntime = Assert.Single(controls, button => button.IsEffectivelyVisible && Equals(button.Content, "Start Runtime"));
+            Assert.Same(model.StartRuntimeCommand, startRuntime.Command);
             var replacement = await host.GetHandshakeAsync(token);
             Assert.Equal(original.HostId, replacement.HostId);
             Assert.NotEqual(original.SupervisorInstanceId, replacement.SupervisorInstanceId);
@@ -129,6 +146,13 @@ public sealed class RuntimeHostStartupIntegrationTests
             Assert.Equal(HostRuntimeDesiredState.Stopped, status.DesiredState);
             Assert.Equal(HostRuntimeState.Stopped, status.State);
             Assert.Null(status.RuntimeInstanceId);
+            Assert.True(reconnect.IsEffectivelyVisible);
+            Assert.False(message.IsEffectivelyVisible);
+            Assert.DoesNotContain(statusBar.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && button.Content is "Start Runtime" or "Stop Runtime");
+            await model.ReconnectCommand.ExecuteAsync(null).WaitAsync(token);
+            Assert.True(reconnect.IsEffectivelyVisible);
+            Assert.Equal(status.DeploymentGeneration, (await host.GetStatusAsync(token)).DeploymentGeneration);
             await devices.RefreshCommand.ExecuteAsync(null);
             Assert.Equal(model.RuntimeStatusText, local.Availability);
             await devices.ActionCommand.ExecuteAsync("back");
@@ -208,6 +232,9 @@ public sealed class RuntimeHostStartupIntegrationTests
             Assert.Equal(HostRuntimeState.Stopped, (await host.GetStatusAsync(token)).State);
             await model.StartRuntimeCommand.ExecuteAsync(null).WaitAsync(token);
             Assert.True(model.IsRuntimeReady, model.RuntimeLastError);
+            Assert.False(reconnect.IsEffectivelyVisible);
+            Assert.True(message.IsEffectivelyVisible);
+            Assert.Equal("Runtime ready", message.Text);
             await window.ShowDesktopPanelAsync(HostDesktopWindow.Packages);
             Assert.Equal(1, windows.PackagesOpened);
             await host.ShutdownHostAsync(token);

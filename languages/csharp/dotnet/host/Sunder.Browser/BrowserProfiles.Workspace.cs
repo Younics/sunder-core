@@ -15,7 +15,7 @@ internal sealed partial class BrowserProfiles
 
     private string? _workspaceLayout;
 
-    internal async Task<IRemoteSession?> OpenWorkspaceAsync(string? launch, CancellationToken token)
+    internal async Task<IRemoteSession?> OpenWorkspaceAsync(string? launch, RememberedHost? expected, CancellationToken token)
     {
         byte[]? seed = null;
         byte[]? ticket = null;
@@ -42,6 +42,9 @@ internal sealed partial class BrowserProfiles
                 }
                 finally { Clear(stored); }
             }
+            // A new launch in another tab can replace the saved workspace.
+            // Never use the replacement key to reconnect this tab.
+            if (expected is not null && local != expected) throw new InvalidDataException();
             var key = new CompanionKey(seed);
             if (key.Fingerprint != local.DeviceFingerprint) throw new InvalidDataException();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);

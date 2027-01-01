@@ -136,6 +136,32 @@ internal sealed partial class BrowserCompanionSurface : ICompanionSurface, IComp
         }
     }
 
+    public IDisposable? HoldLastFrame()
+    {
+        if (_disposed) return null;
+        try { return Hold(_surface) is { } image ? new LastFrame(image) : null; }
+        catch (JSException) { return null; }
+    }
+
+    public Task WaitForInputAsync(CancellationToken token)
+        => WaitForInput(_surface).WaitAsync(TimeSpan.FromSeconds(10), token);
+
+    private sealed class LastFrame(JSObject image) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { Release(image); }
+            catch (JSException) { /* The browser may already have discarded the image. */ }
+            finally { image.Dispose(); }
+        }
+    }
+
+    [JSImport("hold", "surface")]
+    private static partial JSObject? Hold(JSObject surface);
+    [JSImport("release", "surface")]
+    private static partial void Release(JSObject image);
+    [JSImport("waitForInput", "surface")]
+    private static partial Task WaitForInput(JSObject surface);
     [JSImport("create", "surface")]
     private static partial JSObject Create();
     [JSImport("add", "surface")]

@@ -17,7 +17,7 @@ public sealed partial class RemoteHostsViewModelTests
             await using var model = new RemoteHostsViewModel(store)
             {
                 InstalledDesktop = true,
-                Workspace = (_, _) => Task.FromResult<IRemoteSession?>(new Session(local)),
+                Workspace = (_, _, _) => Task.FromResult<IRemoteSession?>(new Session(local)),
                 ShowDesktopPanel = (panel, _) =>
                 {
                     panels.Add(panel);
@@ -52,7 +52,7 @@ public sealed partial class RemoteHostsViewModelTests
             await using var model = new RemoteHostsViewModel(store)
             {
                 InstalledDesktop = true,
-                Workspace = (_, _) => throw new RemoteRuntimeOfflineException(++checks == 1 ? 17 : null),
+                Workspace = (_, _, _) => throw new RemoteRuntimeOfflineException(++checks == 1 ? 17 : null),
                 StartRuntime = (generation, _) =>
                 {
                     starts.Add(generation);
@@ -66,12 +66,14 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Empty(starts);
             await model.StartRuntimeHereAsync();
             Assert.True(model.CanStartRuntime);
-            await model.ShowDevicesAsync();
+            var retry = model.ReconnectAsync();
             Assert.False(model.CanStartRuntime);
             await model.StartRuntimeHereAsync();
             Assert.Equal(2, checks);
             Assert.Equal([17L], starts);
             Assert.False(model.Connected || model.Pairing);
+            await model.BackAsync();
+            await retry;
         });
 
     [Theory]
@@ -93,7 +95,7 @@ public sealed partial class RemoteHostsViewModelTests
             await using var model = new RemoteHostsViewModel(store)
             {
                 Loopback = store, Compact = compact, RequestWorkspace = () => ++requests,
-                Workspace = (launch, _) => Task.FromResult<IRemoteSession?>(launch is null ? workspace : workspace = new(local)),
+                Workspace = (launch, _, _) => Task.FromResult<IRemoteSession?>(launch is null ? workspace : workspace = new(local)),
             };
             await model.RefreshAsync();
             await model.OpenWorkspaceAsync(null);
@@ -177,7 +179,7 @@ public sealed partial class RemoteHostsViewModelTests
             var requests = 0;
             await using var model = new RemoteHostsViewModel(store)
             {
-                Loopback = store, Workspace = (_, _) => pending.Task, RequestWorkspace = () => ++requests,
+                Loopback = store, Workspace = (_, _, _) => pending.Task, RequestWorkspace = () => ++requests,
             };
             var opening = model.ThisDeviceAsync();
             Assert.True(model.Connecting);
@@ -266,8 +268,19 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.False(model.Selected!.Local);
             Assert.Empty(direct.Local);
             await model.NetworkChangedAsync(false);
-            Assert.True(model.Choosing);
+            Assert.False(model.Connected || model.Choosing || model.ShowStandard);
+            Assert.Equal("Reconnect", model.ConnectionStatus);
+            await model.ShowDevicesAsync();
+            Assert.Equal("Offline", Assert.Single(model.Picker!.Rows, row => row.Selected).Availability);
+            Assert.True(model.HasWorkspace);
             Assert.True(relay.Next.Disposed);
+            Assert.Equal([remote, remote, local], relay.Connections);
+            relay.Next = new Session(local);
+            await model.NetworkChangedAsync(true);
+            Assert.True(model.Connected);
+            Assert.False(model.Selected!.Local);
+            Assert.Equal([remote, remote, local, local], relay.Connections);
+            Assert.Equal([local, local], direct.Connections);
         });
 
     [Theory]

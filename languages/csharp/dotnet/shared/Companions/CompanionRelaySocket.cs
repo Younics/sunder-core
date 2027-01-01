@@ -19,7 +19,7 @@ internal static class CompanionRelaySocket
         {
             deadline.Token.ThrowIfCancellationRequested();
             try { return await open(endpoint, deadline.Token).ConfigureAwait(false); }
-            catch (WebSocketException) when (attempt < 3)
+            catch (WebSocketException error) when (attempt < 3 && !CompanionChannel.IsRejection(error))
             {
                 await Task.Delay(Random.Shared.Next(150, 301) << attempt, deadline.Token).ConfigureAwait(false);
             }
@@ -57,7 +57,7 @@ internal static class CompanionRelaySocket
                 return await OpenAsync(endpoint, OperatingSystem.IsBrowser() ? null : Native.Direct,
                     CompanionDirect.Protocol, timeout.Token).ConfigureAwait(false);
             }
-            catch (Exception error) when (i + 1 < targets.Length && !token.IsCancellationRequested
+            catch (Exception error) when (i + 1 < targets.Length && !token.IsCancellationRequested && !CompanionChannel.IsRejection(error)
                 && error is WebSocketException or OperationCanceledException or HttpRequestException) { }
         }
     }

@@ -302,6 +302,10 @@ public sealed partial class RemoteHostsViewModelTests
         internal RuntimeBrowserView? View;
         internal IReadOnlyDictionary<string, byte[]>? Files;
         internal int Disposals;
+        internal Func<IDisposable?>? Capture;
+        public IDisposable? HoldLastFrame() => Capture?.Invoke();
+        internal TaskCompletionSource? InputReady;
+        public Task WaitForInputAsync(CancellationToken token) => InputReady?.Task.WaitAsync(token) ?? Task.CompletedTask;
         internal ChannelReader<string> Input { get; init; } = Channel.CreateUnbounded<string>().Reader;
         internal Channel<(int, string, string)> Output { get; } = Channel.CreateUnbounded<(int, string, string)>();
         internal Channel<(int, string, string)> Commands { get; } = Channel.CreateUnbounded<(int, string, string)>();

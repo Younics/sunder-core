@@ -58,12 +58,14 @@ internal sealed partial class RemoteHostsViewModel
     public bool OnStacks => Destination == "stacks";
     public bool OnSettings => Destination == "settings";
     public bool OnProfile => Destination == "profile";
-    public bool ShowHome => Connected && (Compact || ShowingPackages || WideDialog) && !ShowingPresentation;
-    public bool ModalOpen => WideConnected && (ShowHome || ShowingPresentation);
-    public bool ShowContent => CompactConnected && !ShowWelcome || ModalOpen;
+    public bool ShowHome => HasWorkspace && (Compact || ShowingPackages || WideDialog) && !ShowingPresentation;
+    public bool ModalOpen => HasWorkspace && !Compact && (ShowHome || ShowingPresentation);
+    public bool ShowContent => HasWorkspace && Compact && !ShowWelcome || ModalOpen;
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(DrawerOpen) or nameof(PopupOpen) or nameof(ModalOpen)
+            && (DrawerOpen || PopupOpen || ModalOpen)) ClearLastFrames();
         if (e.PropertyName == nameof(ShowStandard))
         {
             OnPropertyChanged(nameof(CompactShell));
@@ -72,6 +74,14 @@ internal sealed partial class RemoteHostsViewModel
         if (e.PropertyName is nameof(CompactShell) or nameof(ShowHome) or nameof(ShowingPackages) or nameof(OnPackages))
             OnPropertyChanged(nameof(ShowWelcome));
         if (e.PropertyName == nameof(Connected)) OnPropertyChanged(nameof(DeviceActionLabel));
+        if (e.PropertyName == nameof(HasWorkspace))
+        {
+            OnPropertyChanged(nameof(ShowWelcome));
+            OnPropertyChanged(nameof(ShowHome));
+            OnPropertyChanged(nameof(ModalOpen));
+            OnPropertyChanged(nameof(WideSettings));
+            OnPropertyChanged(nameof(CanCloseHome));
+        }
         if (e.PropertyName is nameof(ModalOpen) or nameof(CompactConnected) or nameof(ShowWelcome)) OnPropertyChanged(nameof(ShowContent));
         if (e.PropertyName is nameof(WideConnected) or nameof(OnSettings)) OnPropertyChanged(nameof(WideSettings));
         if (e.PropertyName is nameof(WideSettings) or nameof(ShowWelcome) or nameof(AppearanceRequested) or nameof(FieldPage))
@@ -87,22 +97,32 @@ internal sealed partial class RemoteHostsViewModel
     // Only a requested action (pair, approve, sign in, forget or connect)
     // replaces the workspace. Local startup stays in the normal shell.
     private bool OpeningWorkspace => Connecting && _selection?.Workspace == true;
-    public bool ShowStandard => !Connected && !Choosing && !OpeningWorkspace;
+    public bool ShowStandard => !Connected && !Choosing && !OpeningWorkspace && _recovery is null;
     public bool CompactShell => Compact && !ShowStandard;
     public bool WideShell => !Compact && !ShowStandard;
     public string WorkspaceHint => OpeningWorkspace ? "Connecting to this device…"
-        : CanStartRuntime ? "Start the Runtime to open your local packages and conversations."
-        : InstalledDesktop && !Connected ? "Check the Runtime in Sunder Desktop, then reconnect here."
-        : !Connected ? "Open Sunder on this device or connect to another computer."
+        : ShowWelcomeStart ? "Start the Runtime to open your local packages and conversations."
+        : InstalledDesktop && !HasWorkspace ? "Your local workspace runs on this computer."
+        : !HasWorkspace ? "Open Sunder on this device or connect to another computer."
         : Selected?.Host.Workspace == true ? "Browse Stacks and packages here, then install them in Sunder Desktop on this computer."
         : "Start with a Stack or choose individual packages for this workspace.";
     public bool PackagesSelected => OnPackages && ShowingPackages && _opening?.View?.ShowInHotbar != true;
 
     partial void OnCompactChanged(bool value)
     {
+        ClearLastFrames();
         DrawerOpen = EditingPins = false;
         ClosePopup();
-        if (!Connected || _selection is null) return;
+        if (!Connected || _selection is null)
+        {
+            if (HasWorkspace)
+            {
+                WideDialog = !value && (!OnPackages || ShowingPackages || PrivateView);
+                _follow = value && OnPackages && !ShowingPackages && !PrivateView;
+                RefreshVisibility();
+            }
+            return;
+        }
         _selection.Link?.Stop.Cancel();
         ++_selectionTicket;
         _pendingFollow = false;
@@ -149,6 +169,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private void ResetLayout(Selection? previous)
     {
+        ClearLastFrames();
         ++_selectionTicket;
         _follow = _pendingFollow = false;
         previous?.MenuStop?.Cancel();
@@ -162,6 +183,7 @@ internal sealed partial class RemoteHostsViewModel
         _preferences = CompanionLayout.Empty;
         RefreshAppearance(light);
         UpdateProfile();
+        ClearPausedPanes();
         SetMenu([]);
         MenuNotice = "";
         RefreshVisibility();
@@ -228,8 +250,7 @@ internal sealed partial class RemoteHostsViewModel
             MenuNotice = MenuViews.Count == 0 ? "No package views available." : "";
             // Load artwork independently of view availability. A malformed or
             // missing image leaves the glyph, never a package activation error.
-            if (WideConnected) SyncWorkspace();
-            else if (_follow) FollowPrimary();
+            RestoreViews();
             if (createSurface is not null && session.CanPrepare)
                 Preparation = PrepareMenuAsync(attempt, session, catalog, rows);
             _canDiscoverFields = groups && catalog.TotalPackages != 0;
@@ -248,7 +269,13 @@ internal sealed partial class RemoteHostsViewModel
         }
         catch (Exception e) when (AppPackageUiFaultPolicy.IsRecoverable(e))
         {
-            if (!token.IsCancellationRequested) MenuNotice = "Views unavailable. Open Packages or refresh.";
+            if (!token.IsCancellationRequested)
+            {
+                ClearLastFrames();
+                ClearPausedPanes();
+                if (_pausedView.HasValue) await CloseViewAsync();
+                MenuNotice = "Views unavailable. Open Packages or refresh.";
+            }
         }
         finally
         {

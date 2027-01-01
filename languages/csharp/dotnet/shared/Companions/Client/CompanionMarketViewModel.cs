@@ -82,6 +82,21 @@ internal sealed partial class CompanionMarketViewModel(IRemoteSession session, G
     public bool Paginated => HasPrevious || HasNext;
     public string PageNumber => $"Page {(Page?.Request.Page ?? 0) + 1}";
 
+    internal void RestoreBrowse(CompanionMarketViewModel previous)
+    {
+        if (previous.Packages != Packages || previous.Active) return;
+        Tab = previous.Tab;
+        Query = previous.Query;
+        Sort = previous.Sort;
+        // Only restore a read. Never carry a review, a form or a continuation
+        // ticket to a new connection, even if it is the same Runtime.
+        Request? Browse(Request? prior) => prior is not null && CompanionManagementRules.Browse(prior.Operation)
+            ? new(instance, prior.Operation, prior.Id, Query: prior.Query, Page: prior.Page, Sort: prior.Sort)
+            : null;
+        _list = Browse(previous._list);
+        if ((Browse(previous._current) ?? _list) is { } page) _ = SendAsync(page);
+    }
+
     internal const int MaxSettingsIcons = 64;
 
     // Prioritize the visible package list over Settings artwork. Load one

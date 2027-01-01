@@ -112,7 +112,7 @@ internal sealed partial class RemoteHostsViewModel
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_selection == attempt) await LeaveAsync(Reason(error));
+            await ConnectionLostAsync(attempt, error);
         }
         finally { if (_selection == attempt) ChangingPage = false; }
     }
@@ -132,7 +132,7 @@ internal sealed partial class RemoteHostsViewModel
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_selection == attempt && !stop.IsCancellationRequested) await LeaveAsync(Reason(error));
+            if (!stop.IsCancellationRequested) await ConnectionLostAsync(attempt, error);
         }
         finally { attempt.PageStop = null; }
     }
@@ -165,7 +165,10 @@ internal sealed partial class RemoteHostsViewModel
         if (Connected && (prior?.SessionGeneration != result.SessionGeneration
             || prior.BootstrapState != result.BootstrapState || prior.TotalPackages != result.TotalPackages
             || prior.Page == result.Page && !prior.Packages.SequenceEqual(result.Packages)))
+        {
+            ClearLastFrames();
             RefreshMenu(attempt);
+        }
         else if (Connected && prior?.PackageOperationActive != result.PackageOperationActive)
             RefreshFields(attempt);
     }

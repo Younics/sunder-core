@@ -84,6 +84,78 @@ public sealed class RuntimeStatusViewModelTests
     }
 
     [Fact]
+    public async Task ReconnectOnlyChecksTheObservedSessionAndWaitsForPolicyReadmission()
+    {
+        var address = AppStartupOptions.DefaultRuntimeUrl;
+        var state = new RuntimeConnectionState(address, _ => null);
+        using var manager = new RuntimeAvailabilityManager(new(), state,
+            tryGetHostStatusAsync: (_, _) => Task.FromResult<Sunder.Host.Contracts.HostRuntimeStatus?>(null));
+        var status = new SystemStatusResponse("Host", "1.2.3", true, DateTimeOffset.UtcNow);
+        var reply = new TaskCompletionSource<SystemStatusResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = new FakeRuntimeApiClientFactory(new FakeRuntimeApiClient { GetSystemStatus = _ => reply.Task });
+        var model = new RuntimeStatusViewModel(state, factory, manager, "", status, [],
+            _ => Assert.Fail("Unexpected address change."), (_, _) => throw new InvalidOperationException("Unexpected start."));
+        reply.SetResult(status);
+        for (var i = 0; i < 3; i++) await model.ObserveConnectionAsync(true, default);
+        Assert.True(model.CanReconnect);
+        Assert.False(model.IsRuntimeReady);
+        model.RuntimeAddressText = "https://another.example/";
+        reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manual = model.ReconnectAsync(default);
+        Assert.Equal("Reconnecting…", model.SystemStatusText);
+        Assert.False(model.CanReconnect);
+        await model.ReconnectAsync(default);
+        Assert.Equal(4, factory.CreateCount);
+        reply.SetResult(status);
+        await manual;
+        Assert.False(model.IsRuntimeReady);
+        Assert.Equal(address, state.RuntimeUrl);
+        Assert.Equal("https://another.example/", model.RuntimeAddressText);
+        await model.ObserveConnectionAsync(false, default, 2);
+        Assert.True(model.IsRuntimeReady);
+        Assert.False(model.CanReconnect);
+        await model.ReconnectAsync(default);
+        Assert.Equal(5, factory.CreateCount);
+    }
+
+    [Fact]
+    public async Task DiscoveryFailureAndInterruptedRetryLeaveTheSameHostRetryable()
+    {
+        var state = new RuntimeConnectionState(AppStartupOptions.DefaultRuntimeUrl, _ => null);
+        var discovery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = false;
+        using var manager = new RuntimeAvailabilityManager(new(), state, tryGetHostStatusAsync: async (_, token) =>
+        {
+            if (ready) return null;
+            if (!token.CanBeCanceled) throw new IOException("private diagnostics");
+            discovery.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return null;
+        });
+        var status = new SystemStatusResponse("Host", "1.2.3", true, DateTimeOffset.UtcNow);
+        var factory = new FakeRuntimeApiClientFactory(new FakeRuntimeApiClient
+        {
+            GetSystemStatus = _ => Task.FromResult<SystemStatusResponse?>(status),
+        });
+        var model = new RuntimeStatusViewModel(state, factory, manager, "", status, [], _ => Assert.Fail());
+        for (var i = 0; i < 3; i++) await model.ObserveConnectionAsync(false, default);
+        Assert.True(model.CanReconnect);
+        Assert.DoesNotContain("private", model.RuntimeLastError);
+        using var stop = new CancellationTokenSource();
+        var retry = model.ReconnectAsync(stop.Token);
+        await discovery.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => retry);
+        Assert.False(model.IsRuntimeBusy);
+        Assert.True(model.CanReconnect);
+        Assert.Equal(0, factory.CreateCount);
+        ready = true;
+        await model.ReconnectAsync(default);
+        Assert.True(model.IsRuntimeReady);
+        Assert.False(model.CanReconnect);
+    }
+
+    [Fact]
     public async Task PassiveObservationCannotMakeAnotherHostReadyOrReuseItsGeneration()
     {
         var first = AppStartupOptions.DefaultRuntimeUrl;
