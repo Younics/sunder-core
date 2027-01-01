@@ -6,7 +6,8 @@ internal static class PackageRpcImportValidator
 {
     private const int MaxEntries = 128;
 
-    public static void Validate(SunderPackageManifest manifest, ICollection<string> errors)
+    public static void Validate(SunderPackageManifest manifest, ICollection<string> errors,
+        IReadOnlySet<string>? roles = null)
     {
         if (manifest is null)
         {
@@ -66,7 +67,7 @@ internal static class PackageRpcImportValidator
         {
             providers.TryAdd(Key(provider.Role, provider.ProviderId, provider.ContractId, provider.ContractVersion), provider);
         }
-        var roles = (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest))
+        roles ??= (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest))
             .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
             .Select(static target => target!.Role!).ToHashSet(StringComparer.Ordinal);
 
@@ -176,7 +177,7 @@ internal static class PackageRpcImportValidator
                 var key = Key(reference.Role, reference.ContractId, reference.ContractVersion);
                 useRefs.Add(key);
                 roots.Add(Key(reference.ContractId, reference.ContractVersion));
-                if (!SunderPackageFormat.IsHostRole(reference.Role) || !roles.Contains(reference.Role!))
+                if (reference.Role is null || !roles.Contains(reference.Role))
                 {
                     errors.Add($"Package API use reference '{reference.ContractId}' role '{reference.Role}' has no matching package target.");
                 }

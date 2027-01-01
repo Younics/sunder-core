@@ -2350,7 +2350,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
             PlatformImports = [],
         };
 
-    private static SunderPackageTargetManifest CreateTarget(
+    internal static SunderPackageTargetManifest CreateTarget(
         string role,
         string rid,
         string kind,
@@ -2416,7 +2416,7 @@ public sealed partial class SunderPackageArchiveInspectorTests
             ModuleAbi = moduleAbi,
         };
 
-    private static Dictionary<string, byte[]> CreateDotNetWorkerFiles(
+    internal static Dictionary<string, byte[]> CreateDotNetWorkerFiles(
         string payloadRoot,
         string rid,
         string moduleName,

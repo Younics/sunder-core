@@ -114,7 +114,7 @@ internal static class PackageWebViewValidator
         }
     }
 
-    private static bool ValidateView(
+    internal static bool ValidateView(
         string? packageId,
         string targetKey,
         SunderPackageWebViewManifest view,

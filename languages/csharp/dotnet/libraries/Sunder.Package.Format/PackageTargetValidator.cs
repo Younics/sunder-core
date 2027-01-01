@@ -9,7 +9,9 @@ internal static class PackageTargetValidator
         SunderPackageManifest manifest,
         IEnumerable<ArchiveRelativePath> physicalPaths,
         ICollection<string> errors,
-        IReadOnlySet<SunderPackageTargetKey>? acquiredTargets = null)
+        IReadOnlySet<SunderPackageTargetKey>? acquiredTargets = null,
+        bool hasPortableUi = false,
+        IReadOnlyDictionary<string, SunderPackageContentIndexEntry>? index = null)
     {
         var paths = physicalPaths.ToArray();
         var targets = manifest.Targets;
@@ -18,7 +20,7 @@ internal static class PackageTargetValidator
             errors.Add("Package manifest is missing targets.");
             targets = [];
         }
-        if (targets.Count == 0 && !(manifest.ContractBundles?.Any(static bundle => bundle is not null) ?? false))
+        if (targets.Count == 0 && !hasPortableUi && !(manifest.ContractBundles?.Any(static bundle => bundle is not null) ?? false))
         {
             errors.Add("Package manifest must declare at least one target or contract bundle.");
         }
@@ -78,6 +80,10 @@ internal static class PackageTargetValidator
                     if (!plan.TryResolveLogicalPath(entryPoint, out var physicalEntryPoint))
                     {
                         errors.Add($"Package target '{key}' entry point '{target.EntryPoint}' does not resolve in its payload union.");
+                    }
+                    else if (index is not null && index[physicalEntryPoint.ToString()].Size == 0)
+                    {
+                        errors.Add($"Package target '{key}' entry point '{target.EntryPoint}' is empty.");
                     }
                 }
                 PackageWebViewValidator.ValidateResolvedIcons(target, plan, errors, "Package");
@@ -361,7 +367,11 @@ internal static class PackageTargetValidator
     }
 
     internal static bool IsBoundedStableMajorRange(string? value)
+        => TryGetStableMajor(value, out _);
+
+    private static bool TryGetStableMajor(string? value, out string? effectiveMajor)
     {
+        effectiveMajor = null;
         if (!PackageVersionRange.TryParse(value, out _)) return false;
 
         var constraints = value!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -381,6 +391,7 @@ internal static class PackageTargetValidator
         var equality = parsed.Where(static constraint => constraint.Operator is RangeOperator.Exact or RangeOperator.Equal).ToArray();
         if (equality.Length > 0)
         {
+            effectiveMajor = equality[0].Version.Major;
             return equality.Length == 1 && parsed.Length == 1;
         }
 
@@ -423,17 +434,14 @@ internal static class PackageTargetValidator
             ? SemanticVersion.Parse(
                 $"{lower.Value.Version.Major}.{lower.Value.Version.Minor}.{BigInteger.Parse(lower.Value.Version.Patch, System.Globalization.CultureInfo.InvariantCulture) + BigInteger.One}")
             : lower.Value.Version;
+        // The tightest lower bound determines the selected runtime, even if a
+        // redundant bound for an older major appeared first.
+        effectiveMajor = candidate.Major;
         return parsed.All(constraint => constraint.IsSatisfiedBy(candidate));
     }
 
     internal static int RuntimeMajor(string range)
-    {
-        if (!IsBoundedStableMajorRange(range)) return -1;
-        var lower = range.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Select(part => RangeConstraint.TryParse(part, out var constraint) ? constraint : default)
-            .First(value => value.Operator is RangeOperator.Exact or RangeOperator.Equal or RangeOperator.GreaterThan or RangeOperator.GreaterThanOrEqual);
-        return int.TryParse(lower.Version.Major, out var major) ? major : -1;
-    }
+        => TryGetStableMajor(range, out var effective) && int.TryParse(effective, out var major) ? major : -1;
 
     private static void RequireRuntimeCapability(
         SunderPackageTargetManifest target,

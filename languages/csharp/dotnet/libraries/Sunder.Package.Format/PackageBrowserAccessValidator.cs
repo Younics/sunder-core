@@ -6,8 +6,8 @@ namespace Sunder.Package.Format;
 
 internal static class PackageBrowserAccessValidator
 {
-    private const int MaximumMethods = 512;
-    private const int MaximumSettings = 256;
+    internal const int MaximumMethods = 512;
+    internal const int MaximumSettings = 256;
 
     internal static void ValidateTarget(SunderPackageTargetManifest target, IReadOnlySet<string> capabilities,
         ICollection<string> errors)
@@ -31,7 +31,7 @@ internal static class PackageBrowserAccessValidator
             errors.Add("Browser stackProviders must be an ordered list of distinct provider IDs within the package limit.");
     }
 
-    private static bool ValidList(IReadOnlyList<string>? entries, int maximum, Func<string, bool> valid)
+    internal static bool ValidList(IReadOnlyList<string>? entries, int maximum, Func<string, bool> valid)
     {
         if (entries is null || entries.Count > maximum) return false;
         string? previous = null;
@@ -43,7 +43,7 @@ internal static class PackageBrowserAccessValidator
         return true;
     }
 
-    private static bool ValidMethod(string name)
+    internal static bool ValidMethod(string name)
     {
         static bool Member(string id) => id.Length is > 0 and <= 128
             && char.IsAsciiLetterOrDigit(id[0]) && char.IsAsciiLetterOrDigit(id[^1])
@@ -71,18 +71,25 @@ internal static class PackageBrowserAccessValidator
             if (selectedProviders.Any(id => !stack.Contains(id)))
                 errors.Add("Each Browser stackProviders entry must identify a Runtime Stack provider in this package.");
         }
-        if (access.RpcMethods is not { Count: > 0 and <= MaximumMethods }) return;
+        ValidateMethods(manifest, access.RpcMethods, SunderPackageFormat.AppHostRole, descriptors, selectors, errors);
+    }
 
+    internal static void ValidateMethods(SunderPackageManifest manifest, IReadOnlyList<string>? methods, string role,
+        IReadOnlyDictionary<string, SunderRpcContractDescriptor>? descriptors,
+        IReadOnlyDictionary<string, SunderRpcConsumerRequirements> selectors, ICollection<string> errors)
+    {
+        if (methods is not { Count: > 0 and <= MaximumMethods }) return;
+        var caller = role == SunderPackageFormat.AppHostRole ? "App" : "UI";
         var uses = (manifest.UsesContracts ?? []).Take(SunderPackageFormat.MaxContractUses)
-            .OfType<SunderPackageContractUseManifest>().Where(use => use.Role == SunderPackageFormat.AppHostRole).ToArray();
-        foreach (var name in access.RpcMethods)
+            .OfType<SunderPackageContractUseManifest>().Where(use => use.Role == role).ToArray();
+        foreach (var name in methods)
         {
             if (name is null || !ValidMethod(name)) continue; // Reported during target validation.
             var parts = name.Split(':');
             var use = uses.FirstOrDefault(use => use.ContractId == parts[0]);
             if (use?.Actions is not { Count: <= 3 } actions || !actions.Any(action => action is "invoke" or "subscribe"))
             {
-                errors.Add($"Browser method '{name}' requires a matching App contract use.");
+                errors.Add($"Browser method '{name}' requires a matching {caller} contract use.");
                 continue;
             }
             // A role projection may lack the shared descriptors. Check the exact
@@ -91,7 +98,7 @@ internal static class PackageBrowserAccessValidator
             var method = descriptors.GetValueOrDefault(parts[0])?.FindService(parts[1])?.FindMethod(parts[2]);
             if (method is null || !actions.Contains(method.Kind == SunderRpcMethodKind.Unary ? "invoke" : "subscribe")
                 || selectors.TryGetValue(parts[0], out var selected) && !selected.Methods.Contains(new(parts[1], parts[2])))
-                errors.Add($"Browser method '{name}' is outside the App's selected RPC methods.");
+                errors.Add($"Browser method '{name}' is outside the {caller}'s selected RPC methods.");
         }
     }
 }
