@@ -8,7 +8,9 @@ namespace Sunder.Package.Format;
 
 // Projection selection comes from the caller's verified full release. Missing
 // bytes in a ZIP can never turn full inspection into projection inspection.
-internal sealed record SunderPortableProjection(string ContentIdentity, bool IncludeUi, string? WorkerRid);
+// A null IncludeUi requires every declared UI file, including for a package
+// whose declaration will only be read during installation.
+internal sealed record SunderPortableProjection(string ContentIdentity, bool? IncludeUi, string? WorkerRid);
 
 internal sealed record SunderPortableInspection(SunderPackageManifest Package, SunderPackageContentIndex Index,
     string ContentIdentity, SunderUiDeclaration? Ui, SunderUiInventory? Inventory, IReadOnlyList<string> WorkerRids)
@@ -39,12 +41,13 @@ internal static class SunderPortableArchive
 
     internal static async Task<SunderPortableInspection> InspectAsync(Stream input,
         SunderPortableProjection? projection = null, CancellationToken token = default,
-        (string Directory, string? Rid)? extract = null)
+        (string Directory, string? Rid)? extract = null, SunderArchiveExtractionOptions? limits = null)
     {
         token.ThrowIfCancellationRequested();
         if (!input.CanSeek || input.Length is <= 0 or > MaxArchiveBytes)
             throw new InvalidDataException("A bounded, seekable portable package is required.");
-        var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
+        var options = (limits ?? SunderArchiveExtractionOptions.Default) with { CancellationToken = token };
+        options.Validate();
         using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: Encoding.UTF8);
         var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
         foreach (var (entry, path, directory) in SunderArchiveExtractor.CheckedEntries(archive, options))
@@ -61,6 +64,26 @@ internal static class SunderPortableArchive
         SunderPortableProjection? projection = null)
     {
         var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
+        return InspectEntriesAsync(DirectoryEntries(root, options), projection, options);
+    }
+
+    // A distribution file is only one part of an acquisition. It has a
+    // descriptor in addition to the complete, byte-exact release metadata.
+    // Only the combined acquisition can be used as an installation.
+    internal static Task<SunderPortableInspection> InspectLayerAsync(string root, SunderPackageProjectionKey layer,
+        CancellationToken token)
+    {
+        var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
+        var entries = DirectoryEntries(root, options);
+        if (!entries.Remove(SunderPackageProjectionFormat.DescriptorPath) || !layer.IsValid
+            || layer.Kind is not (SunderPackageProjectionFormat.SharedKind or RuntimeHostRole))
+            throw new InvalidDataException("A portable projection requires a shared or exact Worker descriptor.");
+        return InspectEntriesAsync(entries, null, options, layer: layer);
+    }
+
+    private static Dictionary<string, Entry> DirectoryEntries(string root, SunderArchiveExtractionOptions options)
+    {
+        var token = options.CancellationToken;
         token.ThrowIfCancellationRequested();
         SunderPackageInspectionFiles.EnsureSafePath(root);
         var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
@@ -72,12 +95,12 @@ internal static class SunderPortableArchive
                 return File.OpenRead(file);
             }));
         }
-        return InspectEntriesAsync(entries, projection, options);
+        return entries;
     }
 
     private static async Task<SunderPortableInspection> InspectEntriesAsync(Dictionary<string, Entry> entries,
         SunderPortableProjection? projection, SunderArchiveExtractionOptions options,
-        (string Directory, string? Rid)? extract = null)
+        (string Directory, string? Rid)? extract = null, SunderPackageProjectionKey? layer = null)
     {
         var token = options.CancellationToken;
 
@@ -101,14 +124,16 @@ internal static class SunderPortableArchive
         }
         var manifest = source.Package;
         var targets = SunderPackageTargetResolver.EnumerateTargets(manifest);
-        var includeUi = projection?.IncludeUi ?? source.Ui is not null;
-        var acquired = targets.Where(key => projection is null || key.Rid == projection.WorkerRid).ToHashSet();
-        if (includeUi && source.Ui is null || !includeUi && acquired.Count == 0
-            || projection?.WorkerRid is not null && acquired.Count != 1)
+        var includeShared = layer?.Kind != RuntimeHostRole;
+        var includeUi = includeShared && (projection?.IncludeUi ?? source.Ui is not null);
+        var workerRid = layer?.Rid ?? projection?.WorkerRid;
+        var acquired = targets.Where(key => layer is null && projection is null || key.Rid == workerRid).ToHashSet();
+        if (includeUi && source.Ui is null || !includeUi && acquired.Count == 0 && layer is null
+            || workerRid is not null && acquired.Count != 1)
             throw new InvalidDataException("Portable projection requests an unavailable role.");
 
         var rows = ValidateIndex(index, entries, manifestBytes.Length, Convert.ToHexStringLower(manifestHash),
-            source, includeUi, acquired, options);
+            source, includeShared, includeUi, acquired, options);
         var errors = new List<string>();
         // Check the full declaration, even for RIDs that were not downloaded.
         PackageTargetValidator.Validate(manifest, rows.Keys.Select(name => ArchiveRelativePath.Parse(name)),
@@ -154,18 +179,21 @@ internal static class SunderPortableArchive
                 // Retain only the selected union, in the same transaction as
                 // its UI files. Other Workers never enter installed storage.
                 var destination = scratch.FullName;
-                if (extract is { } selected && TryClassifyPayloadPath(name, out var layer, out _, out var rid, out _)
-                    && (selected.Rid is null || layer != SunderPackagePayloadLayer.Target || rid == selected.Rid))
+                if (extract is { } selected && TryClassifyPayloadPath(name, out var payloadLayer, out _, out var rid, out _)
+                    && (selected.Rid is null || payloadLayer != SunderPackagePayloadLayer.Target || rid == selected.Rid))
                     destination = selected.Directory;
                 var path = ArchiveRelativePath.Parse(name).ToPlatformPath(destination);
                 await VerifyAndStageAsync(entry, path, rows[name], buffer, token);
                 files.Add(name, path);
             }
-            PackageAssetValidator.ValidateIcon(manifest, files, errors);
-            if (source.Ui is not null)
-                foreach (var view in source.Ui.Views)
-                    PackageAssetValidator.ValidateIconPath(view.Icon, files, errors);
-            PackageContractValidator.Validate(manifest, files, errors, ui: source.Ui);
+            if (includeShared)
+            {
+                PackageAssetValidator.ValidateIcon(manifest, files, errors);
+                if (source.Ui is not null)
+                    foreach (var view in source.Ui.Views)
+                        PackageAssetValidator.ValidateIconPath(view.Icon, files, errors);
+            }
+            PackageContractValidator.Validate(manifest, files, errors, validateDescriptorPayload: includeShared, ui: source.Ui);
             PackageDotNetWorkerValidator.Validate(manifest, files, errors, acquired);
             token.ThrowIfCancellationRequested();
             if (errors.Count != 0) throw new InvalidDataException(string.Join(" | ", errors));
@@ -198,7 +226,7 @@ internal static class SunderPortableArchive
 
     private static Dictionary<string, SunderPackageContentIndexEntry> ValidateIndex(SunderPackageContentIndex? index,
         IReadOnlyDictionary<string, Entry> entries, int manifestSize, string manifestDigest,
-        SunderPortableManifest source, bool includeUi, IReadOnlySet<SunderPackageTargetKey> acquired,
+        SunderPortableManifest source, bool includeShared, bool includeUi, IReadOnlySet<SunderPackageTargetKey> acquired,
         SunderArchiveExtractionOptions options)
     {
         if (index is not { SchemaVersion: CurrentContentIndexVersion, Files: { Count: > 0 and <= MaxContentIndexEntries } files }
@@ -231,7 +259,7 @@ internal static class SunderPortableArchive
                     || role is not (null or RuntimeHostRole))
                     throw new InvalidDataException($"File '{name}' is outside the portable package roots.");
                 PackageContentIndexValidator.ValidateModelProjectionPath(name, errors);
-                selected = layer == SunderPackagePayloadLayer.Shared ||
+                selected = layer == SunderPackagePayloadLayer.Shared ? includeShared :
                     acquired.Any(key => layer == SunderPackagePayloadLayer.RoleShared || key.Rid == rid);
             }
             if (!selected) continue;

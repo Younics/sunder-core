@@ -74,7 +74,7 @@ internal static class PackageContractValidator
             }
         }
         PackageBrowserAccessValidator.ValidateContracts(manifest, validateDescriptorPayload ? descriptors : null, selectors, errors);
-        ui?.ValidateContracts(manifest, descriptors, selectors, errors);
+        if (validateDescriptorPayload) ui?.ValidateContracts(manifest, descriptors, selectors, errors);
         ValidateProviders(manifest.Provides, localContracts, targetRoles, errors);
     }
 

@@ -31,7 +31,8 @@ public sealed record RegistryClientCompatibilityProfile
     public string Rid { get; }
 }
 
-/// <summary>One complete role/kind implementation, with independent SDK-major, protocol, and shared-framework support.</summary>
+/// <summary>One complete implementation. A portable UI uses role "ui", its protocol as kind
+/// and empty SDK and framework lists. Its requirements are independent of the Worker.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RegistrySupportedPackageProfile(
     string Role,

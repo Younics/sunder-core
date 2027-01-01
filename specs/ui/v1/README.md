@@ -7,8 +7,10 @@ of Worker language, runtime identifier and UI framework. The [portable
 package inspector](portable-package.md) binds the inventory to a manifest
 and content index. [Build a portable package](authoring.md) with the
 source SDK. The matching source Host can [install a complete local
-archive](portable-package.md#local-installation-and-development) or run a
-verified development copy. Published Host 1.5.2 predates this format.
+archive](portable-package.md#local-installation-and-development), run a
+verified development copy or [acquire a release from a compatible
+Registry](portable-package.md#registry-distribution). Published Host 1.5.2
+predates this format.
 
 ## Encoding and verification
 

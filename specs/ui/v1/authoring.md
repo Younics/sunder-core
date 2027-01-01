@@ -5,7 +5,8 @@ Use a private test feed containing a fresh build of the SDK and pin that
 build in the project or `global.json`. Published SDK 1.5.0 predates these
 options. Use the matching source CLI and Host for
 [local installation and development](portable-package.md#local-installation-and-development).
-Registry publication is a separate step and does not yet support V3.
+For [Registry distribution](portable-package.md#registry-distribution),
+publish the complete archive to a Registry with manifest V3 support.
 
 ## UI only
 

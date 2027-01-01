@@ -524,7 +524,8 @@ public sealed partial class PackagesWindowViewModel
     private void ApplyDeviceRelease(RegistryPackageDeviceRelease release)
     {
         Marketplace.SetRelease(release);
-        Platforms = PackagePlatformsViewModel.Create(release.Platforms.Select(target => (target.Role, target.Rid)), release.Rid, release.Version);
+        Platforms = PackagePlatformsViewModel.Create(release.Platforms.Select(target => (target.Role, target.Rid)), release.Rid,
+            release.Version, portableUi: release.Information?.HasPortableUi == true);
         Information = CreateDeviceInformation(release);
         SelectedPackageSummary = _marketplaceOverviewSummary.Length > 0 ? _marketplaceOverviewSummary : release.Summary?.Trim() ?? string.Empty;
     }

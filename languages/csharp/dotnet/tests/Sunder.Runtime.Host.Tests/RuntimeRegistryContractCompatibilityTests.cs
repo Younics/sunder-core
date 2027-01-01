@@ -167,12 +167,21 @@ public sealed class RuntimeRegistryContractCompatibilityTests
     public void RegistryCompatibilityProfile_TracksCurrentManifestWorkerAndSdkSupport()
     {
         var compatibility = RuntimeRegistryContractMapper.CompatibilityProfile;
-        Assert.Equal(3, compatibility.Profiles.Count);
+        Assert.Equal(4, compatibility.Profiles.Count);
         var profile = Assert.Single(compatibility.Profiles, value => value.Role == "runtime");
+        var ui = Assert.Single(compatibility.Profiles, value => value.Role == "ui");
+        Assert.Equal("sunder.ui.v1", ui.Kind);
+        Assert.Empty(ui.SdkMajors);
+        Assert.Empty(ui.TargetFrameworks);
+        Assert.Contains("views.v1", ui.HostCapabilities);
+        Assert.Contains("settings.v1", ui.HostCapabilities);
+        Assert.DoesNotContain(SunderWorkerProtocol.V2Capability, ui.HostCapabilities);
+        Assert.Equal([3], ui.ManifestVersions);
+        Assert.Equal([1, 2, 3], profile.ManifestVersions);
 
         Assert.All(compatibility.Profiles, implementation =>
         {
-            Assert.Equal([1, 2], implementation.ManifestVersions);
+            if (implementation.Role == "app") Assert.Equal([1, 2], implementation.ManifestVersions);
             Assert.NotEqual(SunderPackageFormat.BrowserTargetKind, implementation.Kind);
             Assert.DoesNotContain(SunderPackageFormat.BrowserBridgeV1Capability, implementation.HostCapabilities);
         });

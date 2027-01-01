@@ -907,6 +907,7 @@ type public sealed class Sunder.Registry.Contracts.RegistryPackageFeature : Syst
   method public static System.Boolean op_Inequality(Sunder.Registry.Contracts.RegistryPackageFeature? left, Sunder.Registry.Contracts.RegistryPackageFeature? right)
 type public sealed class Sunder.Registry.Contracts.RegistryPackageInformation : System.IEquatable<Sunder.Registry.Contracts.RegistryPackageInformation>
   method public .ctor(System.String PackageContentIdentity, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageFeature> Features, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageRelationship> Dependencies, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackagePublicBinding> PublicBindings, System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackagePublicUse> PublicUses)
+  property System.Boolean HasPortableUi { public get; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackageFeature> Features { public get; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackagePublicBinding> PublicBindings { public get; }
   property System.Collections.Generic.IReadOnlyList<Sunder.Registry.Contracts.RegistryPackagePublicUse> PublicUses { public get; }

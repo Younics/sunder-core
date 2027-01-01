@@ -4,8 +4,8 @@ The internal `SunderPortableArchive` reader validates a candidate release or
 an explicitly selected part of a previously verified release. It runs no
 package code. [Portable builds](authoring.md) use the same inspection for
 the development directory and the archive. The source Host and CLI
-recognize V3 for local use. Registry publication still requires its own
-admission checks.
+recognize V3. Registry publication additionally checks the full release,
+ownership, dependencies and distribution policy.
 
 ## Manifest
 
@@ -96,7 +96,7 @@ the original manifest and index bytes, in that order. Re-encoding metadata
 changes this identity. Matching UI objects alone cannot authorize a view.
 
 Full inspection requires exact ZIP membership and verifies every listed
-size and digest. A projection requires the expected full release identity
+size and digest. A partial acquisition requires the expected full release identity
 from a trusted caller. It preserves both metadata files verbatim and always
 includes `payload/shared/`. Request the `ui/` layer, one Worker RID, or
 both. Selecting a Worker includes `payload/runtime/shared/` and that RID's
@@ -108,6 +108,36 @@ The inspection result reports the selected Worker RIDs and, if acquired,
 the immutable view declarations and UI inventory. It conveys no launch
 authority. Distribution policy, installation, current grants and the
 lifetimes of callers remain Host responsibilities.
+
+## Registry distribution
+
+Publish a complete `.sunderpkg`. Manifest V3 uses projection format 2,
+with archive and content index format 1. Each projection carries its
+descriptor, the original manifest and the complete original index. A
+projection's file list is determined by its key:
+
+| Key | Files in addition to metadata |
+| --- | --- |
+| `shared` | `payload/shared/` and all of `ui/` when declared |
+| `runtime/<rid>` | `payload/runtime/shared/` and `payload/runtime/<rid>/` |
+
+The Host requests `shared` and, for any package with Workers, exactly
+the Worker for the Host RID. A UI-only package has no native target.
+The portable UI needs a single compatibility profile with role `ui`,
+kind `sunder.ui.v1`, manifest versions `[3]` and every required UI
+capability. Its SDK major and target framework lists are empty. A Worker
+must independently match the Runtime profile. The UI has no separate
+platform download.
+
+The Host verifies the selected artifacts, layer membership and release
+identity before combining them. The original index can describe other
+Workers; their bytes are excluded from the installation. Installed views
+can reopen without contacting the Registry. A damaged object fails the
+Host's read checks. An exact reinstall from the same Registry can use the
+intact manifest, index and installation receipt to plan a replacement.
+It requires current acquisition authority and must download and verify
+the original release again. If the receipt or metadata fails validation,
+remove the installation before acquiring a new copy.
 
 ## Local installation and development
 

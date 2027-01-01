@@ -743,7 +743,7 @@ internal sealed class PackageSessionPreparer
             }
             var validation = await ReadTrustedInstalledMetadataAsync(
                 physicalSourceRoot,
-                package.PackageId,
+                package,
                 errors,
                 cancellationToken,
                 startupTrace);
@@ -751,29 +751,8 @@ internal sealed class PackageSessionPreparer
             {
                 return null;
             }
-            if (!string.Equals(validation.Manifest.Id, package.PackageId, StringComparison.Ordinal)
-                || !string.Equals(validation.Manifest.Version, package.Version, StringComparison.Ordinal)
-                || !string.Equals(validation.Manifest.Name, package.Name, StringComparison.Ordinal)
-                || !string.Equals(validation.Manifest.Summary, package.Summary, StringComparison.Ordinal)
-                || !string.Equals(validation.Manifest.Icon, package.Icon, StringComparison.Ordinal))
-            {
-                errors.Add($"Installed package '{package.PackageId}' catalog identity does not match its strict manifest.");
-                return null;
-            }
-            if (!string.Equals(validation.ContentIdentity, package.ContentIdentity, StringComparison.Ordinal)
-                || !InventoryMatches(validation.ContentIndex, package.ContentInventory))
-            {
-                errors.Add($"Installed package '{package.PackageId}' content identity or inventory does not match its strict package content.");
-                return null;
-            }
-            try
-            {
-                InstalledPackageProjection.ValidateReceipt(package, validation.Manifest);
-                InstalledPackageProjection.ValidateScope(InstalledPackageProjection.Keys(package), validation.Manifest);
-            }
-            catch (InvalidDataException exception) { errors.Add(exception.Message); return null; }
             outcome = "Succeeded";
-            return new ValidatedPackage(validation.Manifest, validation.ContentIndex);
+            return validation;
         }
         catch (OperationCanceledException)
         {
@@ -802,9 +781,20 @@ internal sealed class PackageSessionPreparer
         }
     }
 
-    private static async Task<TrustedInstalledMetadata?> ReadTrustedInstalledMetadataAsync(
+    // Repair planning needs the original release and target declarations.
+    // It must never take payload bytes from the damaged installation.
+    internal static async Task<SunderPackageManifest> ReadRepairManifestAsync(InstalledPackageRecord package, CancellationToken token)
+    {
+        var errors = new List<string>();
+        var metadata = await ReadTrustedInstalledMetadataAsync(package.InstallPath, package, errors, token, null);
+        if (metadata is null) throw new InvalidDataException(string.Join(" | ", errors));
+        if (metadata.Manifest.Ui is null) throw new InvalidDataException("A portable UI repair requires its original declaration.");
+        return metadata.Manifest;
+    }
+
+    private static async Task<ValidatedPackage?> ReadTrustedInstalledMetadataAsync(
         string sourceRoot,
-        string packageId,
+        InstalledPackageRecord package,
         ICollection<string> errors,
         CancellationToken cancellationToken,
         PackageSessionStartupTracePackage? startupTrace)
@@ -833,10 +823,15 @@ internal sealed class PackageSessionPreparer
             using var identity = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             identity.AppendData(SHA256.HashData(manifestBytes));
             identity.AppendData(SHA256.HashData(contentIndexBytes));
-            return new TrustedInstalledMetadata(
-                manifest,
-                contentIndex,
-                Convert.ToHexStringLower(identity.GetHashAndReset()));
+            if (manifest.Id != package.PackageId || manifest.Version != package.Version || manifest.Name != package.Name
+                || manifest.Summary != package.Summary || manifest.Icon != package.Icon)
+                throw new InvalidDataException("The catalog identity does not match its strict manifest.");
+            if (Convert.ToHexStringLower(identity.GetHashAndReset()) != package.ContentIdentity
+                || !InventoryMatches(contentIndex, package.ContentInventory))
+                throw new InvalidDataException("The content identity or inventory does not match its strict package content.");
+            InstalledPackageProjection.ValidateReceipt(package, manifest);
+            InstalledPackageProjection.ValidateScope(InstalledPackageProjection.Keys(package), manifest);
+            return new ValidatedPackage(manifest, contentIndex);
         }
         catch (OperationCanceledException)
         {
@@ -847,7 +842,7 @@ internal sealed class PackageSessionPreparer
                                            or JsonException
                                            or InvalidDataException)
         {
-            errors.Add($"Installed package '{packageId}' metadata receipt is invalid: {exception.Message}");
+            errors.Add($"Installed package '{package.PackageId}' metadata receipt is invalid: {exception.Message}");
             return null;
         }
     }
@@ -1129,11 +1124,6 @@ internal sealed class PackageSessionPreparer
         SunderPackageManifest Manifest,
         SunderPackageContentIndex ContentIndex,
         string? PortableIdentity = null);
-
-    private sealed record TrustedInstalledMetadata(
-        SunderPackageManifest Manifest,
-        SunderPackageContentIndex ContentIndex,
-        string ContentIdentity);
 
     internal sealed record InstalledPackageValidation(
         SunderPackageManifest Manifest,

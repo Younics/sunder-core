@@ -1347,7 +1347,12 @@ public sealed partial class PackagesWindowViewModelTests
                         "net11.0",
                         "1.1.0",
                         ["execution-runtime.v1", "rpc.v1", "worker-protocol.v2"],
-                        ExecutionRuntime: requirement)]), device) }),
+                        ExecutionRuntime: requirement)]) with
+                    {
+                        ManifestFormatVersion = 3,
+                        Information = new(new string('a', 64), [new("runtime", rid, "core.v1"),
+                            new("ui", "browser-wasm", "views.v1"), new("ui", "browser-wasm", "settings.v1")], [], [], []),
+                    }, device) }),
             VersionDetails = (_, _, _) => throw new InvalidOperationException("An overview already contains the selected release."),
         };
         var runtimeArtifact = CreateResolvedRuntimeArtifact(rid, RuntimeExecutionRuntimeSupportState.Supported);
@@ -1367,6 +1372,10 @@ public sealed partial class PackagesWindowViewModelTests
         Assert.Equal("1.0.0", viewModel.SelectedMarketplaceVersion!.Version);
         Assert.Equal(["2.0.0", "1.0.0"], viewModel.Marketplace.Versions.Select(item => item.Version));
         Assert.Equal(requirement, Assert.Single(viewModel.Marketplace.Release.RuntimeRequirements));
+        Assert.True(viewModel.Marketplace.Release.Information!.HasPortableUi);
+        Assert.Equal("Background worker + Desktop and Browser UI", viewModel.Platforms.DeviceComponents);
+        Assert.Contains(viewModel.Information.Features, feature =>
+            feature.Identifiers == "settings.v1" && feature.Scope.Contains("Desktop and Browser UI", StringComparison.Ordinal));
         await viewModel.SearchMarketplaceCommand.ExecuteAsync(null);
         await viewModel.InitializeAsync();
         Assert.Equal(1, registryClient.OverviewCalls);

@@ -61,10 +61,10 @@ public static class SunderPackageProjectionArchiveWriter
             throw new DirectoryNotFoundException($"Extracted package directory '{sourceRoot}' was not found.");
         }
 
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
-            sourceRoot,
-            options.MaxMetadataJsonBytes,
-            cancellationToken);
+        var portable = manifest.ManifestVersion == SunderPortableManifest.Version;
+        var validation = portable
+            ? await SunderPackageArchiveInspector.InspectDevelopmentAsync(sourceRoot, cancellationToken)
+            : await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(sourceRoot, options.MaxMetadataJsonBytes, cancellationToken);
         if (!validation.Success)
         {
             throw new InvalidDataException(
@@ -94,17 +94,31 @@ public static class SunderPackageProjectionArchiveWriter
         var manifestSha256 = Hash(manifestBytes);
         VerifyManifestIndexEntry(contentIndex, manifestBytes.LongLength, manifestSha256);
 
-        var selectedEntries = SelectEntries(contentIndex, key);
-        var projectionIndex = new SunderPackageContentIndex(
-            SunderPackageProjectionFormat.CurrentContentIndexVersion,
-            selectedEntries);
-        var contentIndexBytes = JsonSerializer.SerializeToUtf8Bytes(
-            projectionIndex,
-            JsonContext.SunderPackageContentIndex);
+        var selectedEntries = SelectEntries(contentIndex, key, portable);
+        var format = portable ? SunderPackageProjectionFormat.PortableProjectionFormatVersion
+            : SunderPackageProjectionFormat.CurrentProjectionFormatVersion;
+        byte[] contentIndexBytes;
+        if (portable)
+        {
+            // Both layers carry the exact same release index. Re-encoding
+            // even an unchanged index would break the source identity.
+            var path = SunderPackageProjectionFormat.ContentIndexPath;
+            contentIndexBytes = await ReadBoundedFileAsync(SunderArchive.ResolveFile(sourceRoot, ArchiveRelativePath.Parse(path)),
+                options.MaxMetadataJsonBytes, path, cancellationToken);
+            if (SunderPackageInspectionFiles.ContentIdentity(SHA256.HashData(manifestBytes), SHA256.HashData(contentIndexBytes))
+                != validation.SourceContentIdentity)
+                throw new InvalidDataException("Portable metadata changed during projection.");
+        }
+        else
+        {
+            var projectionIndex = new SunderPackageContentIndex(
+                SunderPackageProjectionFormat.CurrentContentIndexVersion, selectedEntries);
+            contentIndexBytes = JsonSerializer.SerializeToUtf8Bytes(projectionIndex, JsonContext.SunderPackageContentIndex);
+        }
 
         var descriptor = new SunderPackageProjectionDescriptor
         {
-            ProjectionFormatVersion = SunderPackageProjectionFormat.CurrentProjectionFormatVersion,
+            ProjectionFormatVersion = format,
             PackageId = manifest.Id,
             PackageVersion = manifest.Version,
             SourceArchiveSha256 = sourceArchiveSha256,
@@ -112,7 +126,7 @@ public static class SunderPackageProjectionArchiveWriter
             Rid = key.Rid,
             ManifestSha256 = manifestSha256,
             ProjectionSha256 = SunderPackageProjectionIdentity.Compute(
-                SunderPackageProjectionFormat.CurrentProjectionFormatVersion,
+                format,
                 manifest.Id!,
                 manifest.Version!,
                 sourceArchiveSha256,
@@ -166,7 +180,8 @@ public static class SunderPackageProjectionArchiveWriter
 
     private static IReadOnlyList<SunderPackageContentIndexEntry> SelectEntries(
         SunderPackageContentIndex contentIndex,
-        SunderPackageProjectionKey key)
+        SunderPackageProjectionKey key,
+        bool portable)
     {
         var selected = new List<SunderPackageContentIndexEntry>();
         foreach (var entry in contentIndex.Files ?? [])
@@ -181,7 +196,8 @@ public static class SunderPackageProjectionArchiveWriter
             {
                 throw new InvalidDataException("Validated package content index contains an invalid entry.");
             }
-            if (SunderPackageProjectionFormat.TryMapPayloadPath(key, path, out _, out _))
+            if (portable ? SunderPackageProjectionFormat.IncludesPortableFile(key, path)
+                : SunderPackageProjectionFormat.TryMapPayloadPath(key, path, out _, out _))
             {
                 selected.Add(entry);
             }
@@ -310,7 +326,10 @@ public static class SunderPackageProjectionArchiveWriter
         SunderPackageManifest right)
         => JsonSerializer.SerializeToUtf8Bytes(left, JsonContext.SunderPackageManifest)
             .AsSpan()
-            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right, JsonContext.SunderPackageManifest));
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right, JsonContext.SunderPackageManifest))
+            && (left.Ui is null ? right.Ui is null : right.Ui is not null
+                && JsonSerializer.SerializeToUtf8Bytes(left.Ui, SunderPortableManifest.Json.SunderUiDeclaration)
+                    .AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right.Ui, SunderPortableManifest.Json.SunderUiDeclaration)));
 
     private static bool CanonicalContentIndexEquals(
         SunderPackageContentIndex left,

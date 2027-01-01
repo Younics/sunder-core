@@ -82,7 +82,7 @@ public sealed class PackageArchivePicker(Window owner) : IPackageArchivePicker
         try
         {
             var originalHash = await ComputeSha256Async(packagePath, cancellationToken);
-            var validation = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(
+            var validation = await SunderPackageArchiveInspector.ExtractAndInspectReleaseAsync(
                 packagePath,
                 stagingPath,
                 cancellationToken);

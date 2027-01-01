@@ -15,6 +15,55 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
+    public async Task PortableDistributionPreservesReleaseBytesAndOnlyHandsOffVerifiedLayerFiles(bool ui, bool worker)
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var files = PortablePackage(ui, worker);
+            files[ContentIndexPath] = [.. files[ContentIndexPath], 10];
+            using var zip = PortableZip(files);
+            var archive = Path.Combine(root, "full.sunderpkg");
+            await File.WriteAllBytesAsync(archive, zip.ToArray());
+            var extracted = Path.Combine(root, "release");
+            var release = await SunderPackageArchiveInspector.ExtractAndInspectReleaseAsync(archive, extracted, default);
+            Assert.True(release.Success, string.Join(" | ", release.Errors));
+            var fixture = new PackageFixture(root, archive, extracted, Hash(zip.ToArray()), release);
+            await Check(SunderPackageProjectionKey.Shared, "shared");
+            if (worker) await Check(SunderPackageProjectionKey.Runtime("linux-x64"), "linux");
+
+            async Task Check(SunderPackageProjectionKey key, string name)
+            {
+                var layer = await WriteProjectionAsync(fixture, key, name);
+                var inspected = await InspectAsync(root, layer, name);
+                AssertSuccess(inspected);
+                Assert.Equal(2, inspected.Descriptor!.ProjectionFormatVersion);
+                Assert.Equal(release.SourceContentIdentity, inspected.SourceContentIdentity);
+                var output = inspected.ExtractedProjection!;
+                Assert.Equal(key, output.Key);
+                var expected = files.Keys.Where(path => key.Rid is null
+                    ? path.StartsWith("payload/shared/", StringComparison.Ordinal) || path.StartsWith("ui/", StringComparison.Ordinal)
+                    : path.StartsWith("payload/runtime/shared/", StringComparison.Ordinal)
+                        || path.StartsWith("payload/runtime/linux-x64/", StringComparison.Ordinal)).ToHashSet();
+                Assert.Equal(expected, output.PayloadPaths.Select(p => p.ToString()).ToHashSet());
+                foreach (var member in expected.Append(ManifestPath).Append(ContentIndexPath))
+                    Assert.Equal(files[member], await File.ReadAllBytesAsync(ToFilePath(output.RootPath, member)));
+
+                var extra = key.Rid is null ? "payload/runtime/win-x64/start.cjs" : RpcModelProjectionPath;
+                WriteFile(output.RootPath, extra, files.GetValueOrDefault(extra) ?? [1]);
+                Assert.False((await SunderPackageProjectionArchiveInspector.ValidateExtractedProjectionAsync(output.RootPath)).Success);
+                File.Delete(ToFilePath(output.RootPath, extra));
+                File.Delete(ToFilePath(output.RootPath, expected.First()));
+                Assert.False((await SunderPackageProjectionArchiveInspector.ValidateExtractedProjectionAsync(output.RootPath)).Success);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
     public async Task PortablePackageSeparatesUiFromExactPlatformWorkers(bool ui, bool worker)
     {
         var files = PortablePackage(ui, worker);
