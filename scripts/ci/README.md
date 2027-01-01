@@ -81,6 +81,17 @@ artifacts and `rehearsal.json`; publication uses the hosted selected-release flo
 `candidate` is that workflow's pack/feed/template command, consuming its existing
 `artifacts/release-plan.json` and tested build outputs.
 
+The generated-template scenario builds the portable Avalonia, TypeScript,
+JavaScript, Rust, C and C++ views from the packed templates. For `rehearse` and
+`candidate`, install `dotnet workload install wasm-tools`, Rust 1.85 or newer
+with `rustup target add wasm32-unknown-unknown`, and Clang (`clang` and `clang++`) with WebAssembly
+support and `wasm-ld` on PATH. The ordinary `portable` lane needs none of
+these additional compilers.
+An independent SDK or tool release can still consume an older published
+generator. The feed marks those published versions that predate portable
+options. Their original scenarios still run. Every candidate generator must
+produce the portable starters, including during local rehearsal.
+
 ## Hosted navigation
 
 - **Release** at `sunder-sdk-release.yml` is the single entry point, preserving

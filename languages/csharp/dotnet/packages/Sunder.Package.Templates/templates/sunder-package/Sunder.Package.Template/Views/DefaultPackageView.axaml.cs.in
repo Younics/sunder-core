@@ -1,5 +1,8 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Sunder.Sdk.Packaging;
 
 namespace Sunder.Package.Template.Views;
@@ -7,42 +10,74 @@ namespace Sunder.Package.Template.Views;
 [SunderPackageView("SUNDER_PACKAGE_ID_CSHARP.default", "SUNDER_PACKAGE_NAME_CSHARP", ViewModel = typeof(DefaultPackageViewModel), IconPath = "assets/icon.png")]
 public partial class DefaultPackageView : UserControl, IDisposable
 {
-    private CancellationTokenSource? _greeting;
+    private readonly CancellationTokenSource _lifetime = new();
+    private bool _enterDown;
+
     public DefaultPackageView()
     {
         InitializeComponent();
     }
 
-    private async void GreetOnClick(object? sender, RoutedEventArgs e)
+    private async void OnLoaded(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not DefaultPackageViewModel model) return;
-        _greeting?.Cancel();
-        using var cancellation = new CancellationTokenSource();
-        _greeting = cancellation;
+        Loaded -= OnLoaded;
+        await GreetAsync();
+    }
+
+    private async void GreetOnClick(object? sender, RoutedEventArgs e) => await GreetAsync();
+
+    private async void NameOnKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _enterDown ||
+            NameInput.GetVisualDescendants().OfType<TextPresenter>().Any(p => !string.IsNullOrEmpty(p.PreeditText))) return;
+        _enterDown = true;
+        e.Handled = true;
+        await GreetAsync();
+    }
+
+    private void NameOnKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) _enterDown = false;
+    }
+
+    private void NameOnLostFocus(object? sender, RoutedEventArgs e) => _enterDown = false;
+
+    private async Task GreetAsync()
+    {
+        if (!SendButton.IsEnabled || _lifetime.IsCancellationRequested || DataContext is not DefaultPackageViewModel model) return;
+        SendButton.IsEnabled = false;
+        ActionText.Text = "Sending…";
+        Signal.Classes.Remove("ready");
+        Signal.Classes.Remove("error");
+        StatusText.Text = "Waiting for the Worker…";
         try
         {
-            StatusText.Text = "Creating greeting...";
-            var message = await model.GreetAsync(NameInput.Text ?? string.Empty, cancellation.Token);
-            if (ReferenceEquals(_greeting, cancellation)) StatusText.Text = message;
-        }
-        catch (OperationCanceledException)
-        {
-            if (ReferenceEquals(_greeting, cancellation)) StatusText.Text = "Greeting cancelled.";
+            var name = NameInput.Text?.Trim();
+            var message = await model.GreetAsync(string.IsNullOrEmpty(name) ? "Sunder App" : name, _lifetime.Token);
+            if (_lifetime.IsCancellationRequested) return;
+            Signal.Classes.Add("ready");
+            StatusText.Text = message;
         }
         catch (Exception)
         {
-            if (ReferenceEquals(_greeting, cancellation)) StatusText.Text = "The greeting failed. Check package logs.";
+            if (_lifetime.IsCancellationRequested) return;
+            Signal.Classes.Add("error");
+            StatusText.Text = "Couldn’t reach the Worker. Check package permissions and try again.";
         }
         finally
         {
-            if (ReferenceEquals(_greeting, cancellation)) _greeting = null;
+            if (!_lifetime.IsCancellationRequested)
+            {
+                ActionText.Text = "Say hello";
+                SendButton.IsEnabled = true;
+            }
         }
     }
 
     public void Dispose()
     {
-        var cancellation = _greeting;
-        _greeting = null;
-        cancellation?.Cancel();
+        if (_lifetime.IsCancellationRequested) return;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
     }
 }

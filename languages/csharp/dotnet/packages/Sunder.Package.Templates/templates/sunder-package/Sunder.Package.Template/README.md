@@ -7,6 +7,8 @@ A Sunder extension built with C# services and optional Avalonia UI.
 - The .NET 11 SDK selected by `global.json`.
 - Sunder and the `sunder` CLI on PATH.
 - A Sunder-managed .NET 11 runtime for running the package.
+- For a project with `SunderPackagePortable` enabled, run `dotnet workload
+  install wasm-tools` in this directory. Use a Host and CLI with manifest V3 support.
 
 ## Build and run
 
@@ -24,10 +26,16 @@ locked Registry origin. No preparation script is required. Keep local candidate
 and catalog paths in your repository build configuration; a content hash cannot
 locate missing source bytes. `--no-restore` uses existing verified evidence only.
 
-With the Avalonia option, open the package's view in Sunder and choose **Create
-greeting**. The view calls `Services/SampleService.cs` through its generated
+With the Avalonia option, open the package's view in Sunder to see the Worker
+greet “Sunder App”. Type your name and press Enter or choose **Say hello**.
+The view calls `Services/SampleService.cs` through its generated
 `ISampleService` API. The default headless preset runs the service without adding
 a workspace view.
+
+For a portable view, the project declares the exact method it may call in
+`SunderUiView`. Add a grant there when you expose another method to the view.
+Use local Desktop for development. Install the packaged archive on the Host
+to open the same Avalonia view in a paired Browser.
 
 ## Make it your own
 

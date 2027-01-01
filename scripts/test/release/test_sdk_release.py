@@ -184,6 +184,21 @@ class PackageReleaseTests(unittest.TestCase):
             records = sdk.c.decode((feed / "test-feed.json").read_bytes())["packages"]
             self.assertEqual([(row["name"], row["version"]) for row in primary],
                              [(row["name"], row["version"]) for row in records])
+            self.assertFalse(any("retainedLegacyStarter" in row for row in records))
+
+            creator = "@younics/create-sunder-package"
+            for selected in (True, False):
+                with self.subTest(candidate=selected):
+                    rows = [dict(kind=kind, name=name, version=version, archive=metadata.archive_name(kind, name, version), selected=selected)
+                            for kind, name, version in (("nuget", template, "1.5.0"), ("npm", creator, "1.4.0"))]
+                    for row in rows:
+                        write_package(candidate / row["archive"], row["name"], row["version"])
+                    output = root / str(selected)
+                    with patch.object(sdk, "package_history", return_value={"present": True}), \
+                         patch.object(sdk, "download_dependency", side_effect=download):
+                        sdk.feed(dict(packages=rows), candidate, output)
+                    for row in sdk.c.decode((output / "test-feed.json").read_bytes())["packages"]:
+                        self.assertEqual(not selected, row.get("retainedLegacyStarter", False))
 
     def test_protected_main_source_is_automatic_not_an_approval_variable(self):
         plan = sdk.select(self.packages, SOURCE, [], lambda _: None)

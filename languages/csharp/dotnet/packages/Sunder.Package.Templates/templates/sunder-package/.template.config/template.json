@@ -4,7 +4,7 @@
   "classifications": ["Sunder", "Package", "Avalonia"],
   "identity": "Sunder.Package",
   "name": "Sunder Package",
-  "description": "Creates one Sunder package project with typed services and optional Avalonia UI; Sunder generates isolated Worker/App outputs.",
+  "description": "Creates one Sunder package project with typed services and an optional Avalonia view for Desktop and Browser.",
   "shortName": "sunder-package",
   "sourceName": "Sunder.Package.Template",
   "preferNameDirectory": true,
@@ -28,6 +28,12 @@
       "valueSource": "packageId",
       "valueTransform": "csharpString",
       "replaces": "SUNDER_PACKAGE_ID_CSHARP"
+    },
+    "packageIdXml": {
+      "type": "derived",
+      "valueSource": "packageId",
+      "valueTransform": "xmlAttribute",
+      "replaces": "SUNDER_PACKAGE_ID_XML"
     },
     "packageNamespace": {
       "type": "generated",
@@ -84,6 +90,13 @@
       "datatype": "bool",
       "defaultValue": false,
       "description": "Add Avalonia UI support and a default package view."
+    },
+    "portable": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": false,
+      "isEnabled": "withAvalonia == true && noDefaultView == false",
+      "description": "Build the default Avalonia view once for Desktop and Browser. Requires the wasm-tools workload."
     },
     "withStacks": {
       "type": "parameter",

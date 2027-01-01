@@ -2,10 +2,9 @@
 
 # @younics/create-sunder-package
 
-**Start a Sunder extension in TypeScript or JavaScript.**
+**Start a Sunder extension with a Node service and an optional interactive view.**
 
-Create a ready-to-build Node service package or a React interface with its own
-Node backend. The initializer sets up the SDK, build scripts, generated API
+Choose a TypeScript, JavaScript, Rust, C or C++ view. The initializer sets up the SDK, build scripts, generated API
 imports, sample services, and tests for [Sunder](https://sunderapp.io).
 
 Use it for a headless integration, a personal automation tool, or an interactive
@@ -21,6 +20,8 @@ panel inside the Sunder workspace.
 
 All presets support TypeScript (`--language ts`, the default) and checked
 JavaScript (`--language js`). JavaScript projects use `.js`/`.jsx` with JSDoc.
+For a Rust, C or C++ view, choose `ui-node` and `--language rust`, `c` or `cpp`.
+These compile the panel to WebAssembly and use the same JavaScript Worker.
 
 ## Prerequisites
 
@@ -38,10 +39,28 @@ npm test
 npm run sunder:dev:once
 ```
 
-The `ui-node` preset bundles one ES module in `bundle/view.mjs`. It uses
+The `ui-node` preset bundles `view.mjs` and `view.css` with an offline Inter font. It uses
 `@younics/sunder-sdk/ui` and the generated `#sunder/api` client. Its only
 service permission is `example.panel.messages:messages:send`. Use a Host
 and CLI with V3 support. Follow the generated README for running and packaging.
+
+### Rust, C and C++ panels
+
+```sh
+npm create @younics/sunder-package@latest hello-rust -- --preset ui-node --language rust --package-id example.rust
+npm create @younics/sunder-package@latest hello-c -- --preset ui-node --language c --package-id example.c
+npm create @younics/sunder-package@latest hello-cpp -- --preset ui-node --language cpp --package-id example.cpp
+```
+
+For Rust, install Rust 1.85 or later and run `rustup target add wasm32-unknown-unknown`.
+For C or C++, use Clang (`clang` or `clang++`) with the WebAssembly target
+and `wasm-ld`. The C++20 example is freestanding. Run `npm install`
+and `npm test` inside the generated project. The tests compile the panel and
+check its controls, imports and memory limit. `npm run bundle` writes
+`view.mjs`, `view.css` and `panel.wasm`. The adapter reads the verified module from
+`view.asset("panel.wasm")` and renders its labels into the view. Opening the
+panel requests a greeting for “Sunder App”. Type your name and press Enter or
+choose **Say hello** to see a new reply.
 
 ## Tutorial: your first React and Node extension
 
@@ -106,7 +125,8 @@ sunder dev package run dist/sunder-dev --watch
 ```
 
 Open **Hello Sunder** in the workspace. Its view displays
-**Hello from Hello Sunder: Sunder App** after the worker responds.
+**Hello from Hello Sunder: Sunder App** after the worker responds. Enter a
+name and choose **Say hello** to call it again.
 
 In a second terminal, run `npm run sunder:dev`. Change the heading in
 `app/src/App.tsx` or add a service method in `src/services.ts`. The producer
@@ -151,8 +171,8 @@ npm create @younics/sunder-package@latest my-panel -- --preset react-node --lang
 | --- | --- |
 | Positional name | Destination folder. |
 | `--output <directory>` | Explicit destination; takes precedence over the positional name. |
-| `--preset node\|react-node` | Headless service or React plus Node. |
-| `--language ts\|js` | TypeScript or checked JavaScript. |
+| `--preset node\|ui-node\|react-node` | Headless service, portable view or React App. |
+| `--language ts\|js\|rust\|c\|cpp` | TypeScript or checked JavaScript; Rust, C and C++ are available for `ui-node` views. |
 | `--package-id <id>` | Stable lowercase dotted package identity, such as `example.panel`. |
 | `--package-name <name>` | User-facing display name. |
 
@@ -179,7 +199,7 @@ lives in `sunder.package.json`; it is independent of the initializer's npm versi
 - **Destination is not empty:** choose a new folder or `--output` path.
 - **Unsupported Node version:** install Node 24 within the declared engine range.
 - **View cannot connect in a regular browser:** load it inside Sunder to provide the bridge.
-- **No view appears for the Node preset:** that preset is headless; choose `react-node` for a UI.
+- **No view appears for the Node preset:** that preset is headless; choose `ui-node` for a portable view.
 - [Add your own typed service](../sdk/README.md)
 - [Tool commands and package configuration](../package-tool/README.md)
 - [Node development guide](../../../../../docs/SUNDER-NODE-PROCESS-PACKAGES.md)

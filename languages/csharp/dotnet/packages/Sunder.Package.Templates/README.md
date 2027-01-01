@@ -4,12 +4,12 @@
 
 **Create your first Sunder package with `dotnet new`.**
 
-Start with a working C# service, add an optional Avalonia desktop view, and build
+Start with a working C# service, add an optional Avalonia view, and build
 an installable extension for [Sunder](https://sunderapp.io). The template configures
 the SDK, build tooling, package metadata, and generated service integration so you
 can start with application code.
 
-Choose a headless service for automation or integrations, a desktop package for
+Choose a headless service for automation or integrations, a portable view for
 interactive tools, or add Stack support to share portable package setup.
 
 ## Prerequisites
@@ -30,11 +30,12 @@ application. Use `dotnet new sunder-package --help` to inspect its options.
 
 ## Tutorial: build a greeting extension
 
-### 1. Create a project with a desktop view
+### 1. Create a project for Desktop and Browser
 
 ```sh
-dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --output HelloSunder
+dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --portable --output HelloSunder
 cd HelloSunder
+dotnet workload install wasm-tools
 ```
 
 The generated project looks like this:
@@ -61,13 +62,20 @@ and a streaming `GreetManyAsync` method. The greeting implementation is ordinary
 public Task<string> GreetAsync(string name, CancellationToken cancellationToken = default)
 {
     cancellationToken.ThrowIfCancellationRequested();
-    return Task.FromResult($"Hello, {name}!");
+    const string packageName = "Hello Sunder";
+    return Task.FromResult($"Hello from {packageName}: {name}");
 }
 ```
 
 The build generates `ISampleService`. The view model receives it through its
-constructor and calls it when the user chooses **Create greeting**. Change the
-returned text to personalize the extension.
+constructor. Open the view to see a live greeting from the Worker. Type your
+name and press Enter or choose **Say hello** to call it again. Change the returned
+text to personalize the extension.
+
+The Worker runs on the Host. `SunderPackagePortable` builds one Avalonia
+WebAssembly view for both clients. Its `SunderUiView` declaration grants
+`example.hello.sample:sample:greet`. The streaming example is available in
+the service, but the view needs a separate grant to call it.
 
 ### 3. Build and run
 
@@ -77,8 +85,9 @@ sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-wor
 dotnet run --no-build
 ```
 
-Open **Hello Sunder** in the workspace, enter your name, and create a greeting.
-Sunder loads the UI and launches its worker from the generated development package.
+Open **Hello Sunder** in the local Desktop workspace, enter your name, and
+create a greeting. Development packages are local to Desktop. Install the
+archive from step 5 on the Host to use the same view in a paired Browser.
 
 ### 4. Develop with reload
 
@@ -119,7 +128,8 @@ template and SDK package versions.
 | Option | What you get |
 | --- | --- |
 | Default | A headless C# worker with a sample service. |
-| `--withAvalonia` | A view, view model, and App SDK reference. |
+| `--withAvalonia --portable` | One Avalonia view for Desktop and Browser, with a Host service. Requires `wasm-tools` and a Host and CLI with manifest V3 support. |
+| `--withAvalonia` | A native Desktop view, view model, and App SDK reference. |
 | `--withAvalonia --noDefaultView` | Avalonia references so you can author your own first view. |
 | `--withStacks` | A Stack contributor stub for portable export/import. |
 | `--withPackageDependency` | An explicit installed-package dependency. |

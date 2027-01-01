@@ -12,6 +12,7 @@
         "viewId": "sunderpackageidscaffoldtoken.main",
         "displayName": "__SUNDER_PACKAGE_NAME_JSON__",
         "route": "/",
+        "icon": "assets/icon.png",
         "defaultPlacement": "middle",
         "showInHotbar": true
       }

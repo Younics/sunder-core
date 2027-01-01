@@ -16,7 +16,8 @@ sunder dev package run dist/sunder-dev --watch
 ```
 
 Open this package's view in Sunder. After connecting to the worker, it displays
-a greeting from the `messages.send` service.
+a greeting from the `messages.send` service. Type your name and press Enter
+or choose **Say hello** to request a new greeting.
 
 ## Customize your first feature
 
@@ -24,6 +25,9 @@ a greeting from the `messages.send` service.
 2. Edit the greeting returned by `send` in the configured `src/services` module.
 3. Update the expected greeting in `test/package.test.cjs`.
 4. Run `npm test`, rebuild, and open the view again.
+
+The build bundles Inter for offline use. Keep the font license in
+`app/src/styles.css` when distributing the font.
 
 The App uses `useApi(Self)` to call generated services. Its root creates a browser
 context and supplies `ApiProvider`; keep that setup when adding components. Make

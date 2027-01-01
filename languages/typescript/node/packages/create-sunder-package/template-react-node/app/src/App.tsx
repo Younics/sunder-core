@@ -2,50 +2,80 @@ import { useEffect, useState } from "react";
 import { useApi } from "@younics/sunder-sdk/react";
 import { Self } from "#sunder/api";
 
-type Status =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly message: string }
-  | { readonly kind: "error"; readonly message: string };
-
 const packageId = "__SUNDER_PACKAGE_ID_JSON__";
 const packageName = "__SUNDER_PACKAGE_NAME_JSON__";
+const defaultName = "Sunder App";
+const pending = { kind: "loading", message: "Waiting for the Worker…" };
 
 export function App() {
   const api = useApi(Self);
-  const [status, setStatus] = useState<Status>({ kind: "loading" });
+  const [name, setName] = useState("");
+  const [request, setRequest] = useState({ name: defaultName });
+  const [status, setStatus] = useState(pending);
+  const busy = status.kind === "loading";
 
   useEffect(() => {
     const cancellation = new AbortController();
-    void api.messages.send("Sunder App", { signal: cancellation.signal }).then(
-      (message) => setStatus({ kind: "ready", message }),
-      (error: unknown) => {
-        if (cancellation.signal.aborted) return;
-        const message = error instanceof Error ? error.message : "The package service is unavailable.";
-        setStatus({ kind: "error", message });
+    const signal = cancellation.signal;
+    void api.messages.send(request.name, { signal }).then(
+      message => { if (!signal.aborted) setStatus({ kind: "ready", message }); },
+      () => {
+        if (!signal.aborted) setStatus({
+          kind: "error", message: "Couldn’t reach the Worker. Check package permissions and try again.",
+        });
       },
     );
     return () => cancellation.abort();
-  }, [api]);
+  }, [api, request]);
+
+  function send() {
+    if (busy) return;
+    setStatus(pending);
+    setRequest({ name: name.trim() || defaultName });
+  }
 
   return (
     <main className="shell">
-      <section className="hero">
-        <p className="eyebrow">{packageId}</p>
-        <h1>{packageName}</h1>
-        <p className="lede">A sandboxed React view backed by an exact Node Runtime activation.</p>
-      </section>
-      <section className={`status status--${status.kind}`} aria-live="polite">
-        <span className="status__signal" />
-        <div>
-          <p className="status__label">Runtime bridge</p>
-          <p className="status__message">
-            {status.kind === "loading" ? "Loading the greeting..." : status.message}
-          </p>
-        </div>
-      </section>
-      {status.kind === "error" && (
-        <p className="hint">Check this package's permissions in Sunder Settings, then reload the view.</p>
-      )}
+      <div className="content">
+        <header>
+          <div className="eyebrow">
+            <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+              <path d="M4 9 14 5 24 9 14 13Z M4 9 1.5 13 11.5 17 14 13 16.5 17 26.5 13 24 9
+                       M4 14V22L14 26 24 22V14 M14 13V26 M4 9 1.5 5.5 11.5 1.5 14 5 16.5 1.5 26.5 5.5 24 9"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+            <span>{packageId}</span>
+          </div>
+          <h1>{packageName}</h1>
+          <p className="lede">Send a name to your Worker for a greeting.</p>
+        </header>
+        <section className="panel">
+          <div className="editor">
+            <label htmlFor="name">Your name</label>
+            <div className="controls">
+              <input id="name" maxLength={256} placeholder={defaultName} enterKeyHint="send" autoComplete="off"
+                     value={name} onChange={event => setName(event.currentTarget.value)}
+                     onKeyDown={event => {
+                       if (event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing) {
+                         event.preventDefault();
+                         send();
+                       }
+                     }} />
+              <button type="button" disabled={busy} onClick={send}>
+                <span>{busy ? "Sending…" : "Say hello"}</span>
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="M2 9H16 M10 3 16 9 10 15" fill="none" stroke="currentColor" strokeWidth="2"
+                        strokeLinejoin="round" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div className={`status status--${status.kind}`}>
+            <div className="status__label"><span className="status__signal" /><span>Worker reply</span></div>
+            <output className="status__message" htmlFor="name" aria-live="polite">{status.message}</output>
+          </div>
+        </section>
+      </div>
     </main>
   );
 }

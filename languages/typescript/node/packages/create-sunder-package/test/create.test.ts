@@ -44,10 +44,13 @@ test("npm create entrypoint scaffolds a usable token-free Node Runtime package",
   }
 });
 
-test("ui-node reuses the service starter and grants one portable method in both languages", async () => {
+test("ui-node grants the same service method to script and Wasm views", async () => {
   const cli = resolve(__dirname, "../../dist/cli.js");
-  const version = JSON.parse(await readFile(resolve(__dirname, "../../package.json"), "utf8")).version;
-  for (const language of ["js", "ts"]) {
+  const styles = await readFile(resolve(__dirname, "../../template-react-node/app/src/styles.css"), "utf8");
+  const react = JSON.parse(await readFile(resolve(__dirname, "../../template-react-node/package.json"), "utf8"));
+  for (const language of ["js", "ts", "rust", "c", "cpp"]) {
+    const script = language === "ts" ? "ts" : "js";
+    const wasm = ["rust", "c", "cpp"].includes(language);
     const root = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
     try {
       await run(process.execPath, [cli, root, "--preset", "ui-node", "--language", language,
@@ -55,27 +58,68 @@ test("ui-node reuses the service starter and grants one portable method in both 
       const read = (file: string) => readFile(resolve(root, file), "utf8");
       const config = JSON.parse(await read("sunder.package.json"));
       assert.equal(config.app, undefined);
-      assert.equal(config.services.module, `src/services.${language}`);
+      assert.equal(config.services.module, `src/services.${script}`);
       assert.equal(config.ui.entry, "view.mjs");
       assert.equal(config.ui.root, "bundle");
       assert.equal(config.ui.views.length, 1);
       assert.equal(config.ui.views[0].viewId, "sample.panel.main");
       assert.equal(config.ui.views[0].displayName, 'Panel "1"');
+      assert.equal(config.ui.views[0].icon, "assets/icon.png");
+      assert.deepEqual(await readFile(resolve(root, config.ui.views[0].icon)),
+        await readFile(resolve(__dirname, "../../template-react-node/app/public/assets/icon.png")));
       assert.deepEqual(config.ui.views[0].access, { rpcMethods: ["sample.panel.messages:messages:send"] });
-      assert.match(await read(`src/view.${language}`), /api\.messages\.send\(message\)/u);
+      const entry = await read(`src/view.${script}`);
+      assert.match(entry, /api\.messages\.send\(message\)/u);
       assert.match(await read("src/screen.mjs"), /!event\.isComposing/u);
-      assert.equal(await exists(resolve(root, `src/view.${language === "ts" ? "js" : "ts"}`)), false);
+      assert.equal(await read("src/styles.css"), styles);
+      assert.equal(await exists(resolve(root, `src/view.${script === "ts" ? "js" : "ts"}`)), false);
       const pkg = JSON.parse(await read("package.json"));
-      assert.equal(pkg.dependencies["@younics/sunder-sdk"], `^${version}`);
-      assert.equal(pkg.devDependencies["@younics/sunder-package-tool"], `^${version}`);
+      assert.equal(pkg.dependencies["@younics/sunder-sdk"], "^1.5.0");
+      assert.equal(pkg.devDependencies["@younics/sunder-package-tool"], "^1.5.0");
+      assert.equal(pkg.devDependencies["@fontsource-variable/inter"], react.devDependencies["@fontsource-variable/inter"]);
       assert.equal(pkg.allowScripts[`esbuild@${pkg.devDependencies.esbuild}`], true);
-      assert.ok(pkg.scripts.bundle.includes(`esbuild src/view.${language} `));
+      assert.ok(pkg.scripts.bundle.includes(`esbuild src/view.${script} `));
       assert.ok(pkg.scripts.bundle.endsWith(`--outfile=${config.ui.root}/${config.ui.entry}`));
       assert.match(pkg.scripts.package, /^npm run bundle && sunder-package package$/u);
+      assert.equal(await exists(resolve(root, "wasm")), false);
+      assert.equal(await exists(resolve(root, "src/panel.rs")), language === "rust");
+      assert.equal(await exists(resolve(root, "src/panel.c")), language === "c");
+      assert.equal(await exists(resolve(root, "src/panel.cpp")), language === "cpp");
+      for (const path of ["build-wasm.mjs", "src/labels.mjs", "test/panel.test.cjs"])
+        assert.equal(await exists(resolve(root, path)), wasm);
+      assert.equal(entry.includes('view.asset("panel.wasm")'), wasm);
+      assert.equal(pkg.scripts.wasm, wasm ? `node build-wasm.mjs ${language}` : undefined);
+      for (const task of ["test", "bundle"]) assert.equal(pkg.scripts[task].startsWith("npm run wasm && "), wasm);
       assert.match(await read(".gitignore"), /^bundle\/$/mu);
       if (language === "ts") await assertOwnedSource(root, "sample.panel");
     } finally { await rm(root, { recursive: true, force: true }); }
   }
+});
+
+test("a Wasm language requires a portable view and never selects a native Worker", async () => {
+  const cli = resolve(__dirname, "../../dist/cli.js");
+  for (const preset of ["node", "react-node"]) {
+    const output = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
+    for (const language of ["rust", "c", "cpp"])
+      await assert.rejects(run(process.execPath, [cli, output, "--language", language, "--preset", preset], process.cwd()),
+        /views require --preset ui-node/u);
+    assert.equal(await exists(output), false);
+  }
+});
+
+test("the JavaScript and TypeScript React starters share one component and stylesheet", async () => {
+  const root = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
+  try {
+    for (const language of ["js", "ts"]) {
+      const dest = resolve(root, language);
+      await run(process.execPath, [resolve(__dirname, "../../dist/cli.js"), dest, "--preset", "react-node",
+        "--language", language, "--package-id", "sample.panel"], process.cwd());
+      assert.equal(await exists(resolve(dest, `app/src/App.${language === "ts" ? "jsx" : "tsx"}`)), false);
+    }
+    const app = (language: string, file: string) => readFile(resolve(root, language, "app/src", file), "utf8");
+    assert.equal(await app("js", "App.jsx"), await app("ts", "App.tsx"));
+    assert.equal(await app("js", "styles.css"), await app("ts", "styles.css"));
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("react-node template scaffolds a namespaced web view with the browser-only SDK", async () => {
@@ -98,7 +142,9 @@ test("react-node template scaffolds a namespaced web view with the browser-only 
     assert.equal("workerCapabilities" in config || "maximumPackageBytes" in config, false);
     assert.equal(config.app.views[0]?.viewId, "sample.react.main");
     assert.equal(config.app.views[0]?.route, "/");
-    assert.equal("icon" in config.app.views[0]!, false);
+    assert.equal(config.app.views[0]?.icon, "assets/icon.png");
+    assert.deepEqual(await readFile(resolve(output, "app/public/assets/icon.png")),
+      await readFile(resolve(__dirname, "../../template-react-node/app/public/assets/icon.png")));
     assert.deepEqual(config.services, { module: "src/services.ts" });
     for (const key of ["contracts", "providers", "usesContracts", "rpcBindings"]) assert.equal(key in config, false);
     const packageManifest = JSON.parse(await readFile(resolve(output, "package.json"), "utf8")) as {
@@ -304,5 +350,5 @@ interface ScaffoldPackageConfig {
 }
 
 interface ReactScaffoldPackageConfig extends ScaffoldPackageConfig {
-  readonly app: { readonly views: readonly { readonly viewId: string; readonly route: string }[] };
+  readonly app: { readonly views: readonly { readonly viewId: string; readonly route: string; readonly icon: string }[] };
 }
