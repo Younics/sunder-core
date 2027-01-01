@@ -34,6 +34,7 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 plan, [new("app", "browser-wasm")], [], default));
             Assert.Contains("current RID", rejected.Message);
             var upload = await downloader.DownloadAsync(new(Origin), plan, RuntimeSelection(), [], default);
+            Assert.Null(upload.Browser);
             var transfers = provider.GetRequiredService<RuntimeContentTransferStore>();
             var lease = transfers.AcquireUpload(upload.UploadId, RuntimeUploadKind.Package,
                 provider.GetRequiredService<PackageSessionLifecycleService>().Generation, consume: false)!;

@@ -510,14 +510,15 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             // expires with its exact generation even if the version survives.
             await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
             await services.ExchangeAsync(service, default);
-            // Rebind the same manifest to a Registry installation in a new
-            // generation. A range miss must never renew distribution approval.
+            // Rebind the same verified files to a Registry installation in a
+            // new generation. Cold reads must be local after lease expiry.
             const string origin = ActivePolicyTestContext.Origin + "/";
             var registry = record with
             {
-                LocalBrowserArchiveSha256 = null,
+                RegistryBrowserSourceArchiveSha256 = record.Provenance.SourceIdentity,
                 Provenance = new(InstalledPackageSourceKind.Registry, InstalledPackageVersionPolicy.ExplicitVersion,
-                    origin, id, RequestedVersion: version, SourceIdentity: subject.PackageContentIdentity),
+                    origin, id, RequestedVersion: version, SourceIdentity: subject.PackageContentIdentity)
+                    { ProjectionFingerprint = new('e', 64) },
             };
             await store.WriteAsync([registry]);
             var prior = owner.State.ActiveSession;
@@ -534,25 +535,20 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             var current = key with { SessionGeneration = owner.Generation };
             var access = server.Services.GetRequiredService<CompanionBrowserAccess>();
             await access.RequireAsync(current, default);
-            var refreshes = 0;
-            policy.Response = sync =>
-            {
-                Assert.Equal(subject, Assert.Single(sync.Packages));
-                refreshes++;
-                return ActivePolicyTestContext.Allowed(sync);
-            };
+            policy.Response = _ => throw new InvalidOperationException("Reading installed files cannot refresh the Registry.");
             policy.Clock.Advance(TimeSpan.FromHours(25));
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
-                client.ReadBrowserChunkAsync(resume with { Key = current }))).StatusCode);
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
-                client.ReadBrowserPageAsync(new(current, first.ProjectionIdentity, 0)))).StatusCode);
-            Assert.Equal(0, refreshes);
-            await access.AuthorizeAcquisitionAsync(current, default);
-            await access.RequireAsync(current, default);
-            Assert.Equal(1, refreshes);
+            Assert.Equal(bytes[resume.Offset..], (await client.ReadBrowserChunkAsync(resume with { Key = current })).Data.ToArray());
+            Assert.Equal(first.ProjectionIdentity, (await client.ReadBrowserPageAsync(new(current, null, 0))).ProjectionIdentity);
+            await policy.Cache.InvalidateClockAsync(ActivePolicyTestContext.Origin);
+            var rebound = service with { Frame = service.Frame with { Presentation = new(current, first.ProjectionIdentity, 0) } };
+            Assert.Equal("ack", (await services.ExchangeAsync(rebound, default)).Kind);
             await store.WriteAsync([registry with { Policy = new("PolicyBlocked", "blocked", ActivePolicyTestContext.Origin, subject, []) }]);
-            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => access.AuthorizeAcquisitionAsync(current, default));
-            Assert.Equal(1, refreshes);
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => access.RequireAsync(current, default));
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => services.ExchangeAsync(take, default));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Assert.ThrowsAsync<RuntimeClientException>(() =>
+                client.ReadBrowserPageAsync(new(current, null, 0)))).StatusCode);
+            await store.WriteAsync([registry with { LocalBrowserArchiveSha256 = null, RegistryBrowserSourceArchiveSha256 = null }]);
+            await Assert.ThrowsAsync<RuntimeUnavailableException>(() => access.RequireAsync(current, default));
         }
         finally { await owner.State.ClearActiveSessionAsync(); }
     }

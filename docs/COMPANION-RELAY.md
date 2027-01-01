@@ -608,9 +608,17 @@ view. Package actions, such as selecting a conversation, can still update
 shared data. A link to package settings stays private and cannot select a
 credential field.
 
-The Host checks the installed version and generation, reads the retained local
-projection or obtains the exact Registry projection, and returns a bounded
-inventory and file ranges over the encrypted connection. Each pairing can
+When you install an App that includes a Browser presentation, the Host verifies
+and saves its presentation files with the installation. For Registry installs
+the download total includes these files. Installing only a Worker does not
+download the presentation or grant App access. An installed view can open after
+a restart without contacting the Registry. If the Host's files are missing or
+damaged, reinstall the package from its original source. This also applies to
+older Registry installations that did not save the presentation.
+
+The Host checks the installed version, permissions, readiness and generation,
+reads the verified local projection, and returns a bounded inventory and file
+ranges over the encrypted connection. Each pairing can
 keep up to 2,048 verified UI files (256 MiB) on the device, including framework
 files common to several packages and menu artwork. Switching Hosts closes
 the previous Host's documents and service connections. Returning to a Host

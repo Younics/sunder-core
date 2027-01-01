@@ -65,11 +65,18 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 Assert.True((await client.GetCompanionPackagesAsync(0)).PackageOperationActive);
                 events.PublishOperationPhase(RuntimeOperationPhase.Idle);
             }
+            var before = events.GetSnapshot().SequenceId;
             var first = await client.GetCompanionPackagesAsync(0);
             Assert.Equal(RuntimeBootstrapState.Ready, first.BootstrapState);
             Assert.True(first.PackageOperationActive);
             Assert.Equal(owner.Generation, first.SessionGeneration);
-            Assert.Equal(events.GetSnapshot().SequenceId, first.SequenceId);
+            // The automatic runtime check can publish an invalidation while
+            // the HTTP response is in flight. Its event must remain replayable.
+            var after = events.GetSnapshot(first.SequenceId);
+            Assert.InRange(first.SequenceId, before, after.SequenceId);
+            Assert.False(after.HistoryGap);
+            Assert.Equal(after.SequenceId - first.SequenceId, after.Events.Count);
+            Assert.All(after.Events, item => Assert.Equal(RuntimeEventKind.ExecutionRuntimesChanged, item.Kind));
             Assert.Equal(size + 1, first.TotalPackages);
             Assert.Equal(Enumerable.Range(0, size).Select(i => $"pkg.{i:D2}"), first.Packages.Select(p => p.PackageId));
             Assert.Equal("", first.Packages[0].DisplayName);

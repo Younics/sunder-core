@@ -107,6 +107,17 @@ runtime bindings and App loading are restricted to acquired roles/targets. The o
 manifest SHA remains the consent and source-metadata fence. Acquisition scope is part
 of the durable installed/journal identity even when shared payload bytes are unchanged.
 
+When an acquired App has a Browser presentation, the Host obtains its exact
+projection during installation. It verifies the release, native projection
+inventory, manifest and download origins against the selected plan. The
+presentation shares the install transaction and distribution checks. Its ZIP
+digest and original archive digest are retained separately from the native
+role selection. Opening installed files or reconnecting requires no fresh
+distribution lease. An explicit local denial, disabled package, changed
+generation or unsatisfied dependency still prevents access. Missing or
+damaged Host files require an explicit reinstall with current acquisition
+authority. A companion request cannot initiate that download.
+
 **Install from Disk** retains the reviewed upload. **Trust and install this build**
 approves that package ID, version and full source content, including unacquired targets.
 Different bytes at the same version require a new review. Local installation verifies

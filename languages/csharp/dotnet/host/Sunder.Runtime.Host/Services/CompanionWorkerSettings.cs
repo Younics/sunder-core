@@ -105,7 +105,7 @@ internal sealed class CompanionWorkerSettings(RuntimeSessionOwner sessions, Inst
         void Commit(Action complete)
         {
             // Storage can wait on a concurrent writer. Recheck readiness and
-            // the active policy lease before issuing a ticket or replacing a file.
+            // the installed source before issuing a ticket or replacing a file.
             var (current, operation) = sessions.CaptureSnapshot();
             if (current.BootstrapState != RuntimeBootstrapState.Ready || current.SessionGeneration != lease.Generation
                 || operation == RuntimeOperationPhase.PackageOperation) throw CompanionBrowserAccess.Stale();
@@ -117,7 +117,7 @@ internal sealed class CompanionWorkerSettings(RuntimeSessionOwner sessions, Inst
                     || !lease.Session.TryGetPackageSource(row.Package.PackageId, out var source)
                     || source is not { Kind: PackageSourceKind.Installed, Manifest: { } manifest }
                     || source.ContentIdentity != row.Package.SourceContentIdentity) throw CompanionBrowserAccess.Stale();
-                policy.RequirePolicy(installed, source, manifest, beforeRefresh: false);
+                policy.RequirePolicy(installed, source, manifest);
                 lock (_edits)
                 {
                     stop.Token.ThrowIfCancellationRequested();
@@ -181,7 +181,7 @@ internal sealed class CompanionWorkerSettings(RuntimeSessionOwner sessions, Inst
             || source.ContentIndex is not { } index
             || RuntimeRpcPackageMetadata.GetManifestSha256(index) != PackageSensitiveCapabilityPolicy.GetManifestSha256(record))
             throw CompanionBrowserAccess.Stale();
-        policy.RequirePolicy(record, source, source.Manifest!, beforeRefresh: false);
+        policy.RequirePolicy(record, source, source.Manifest!);
         return record;
     }
 

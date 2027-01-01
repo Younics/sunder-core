@@ -58,7 +58,8 @@ internal sealed class PackageStoreStageManager(
                     cancellationToken,
                     mutation.Provenance,
                     mutation.ConsentManifestSha256,
-                    mutation.RegistryProjectionTargets);
+                    mutation.RegistryProjectionTargets,
+                    registryBrowser: mutation.RegistryBrowser);
                 if (!preparation.Success || preparation.Mutation is null)
                 {
                     return FailResult(preparation.Failure

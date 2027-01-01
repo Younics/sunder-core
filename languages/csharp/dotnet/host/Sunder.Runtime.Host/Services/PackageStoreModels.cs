@@ -22,6 +22,7 @@ internal sealed record PackageStoreMutation(
 {
     internal Sunder.Registry.Contracts.RegistryPackageResolutionPolicy? ResolutionPolicy { get; init; }
     internal IReadOnlyList<Sunder.Package.Format.SunderPackageTargetKey>? RegistryProjectionTargets { get; init; }
+    internal RegistryBrowserInput? RegistryBrowser { get; init; }
 }
 
 internal sealed record PackageExecutionRuntimeRebindMutation(
@@ -37,6 +38,7 @@ internal sealed record RegistryPackageUploadMetadata(
 {
     internal Sunder.Registry.Contracts.RegistryPackageResolutionPolicy? ResolutionPolicy { get; init; }
     internal IReadOnlyList<Sunder.Package.Format.SunderPackageTargetKey>? AcquiredTargets { get; init; }
+    internal RegistryBrowserInput? Browser { get; init; }
 }
 
 internal enum PackageStoreTransactionPhase

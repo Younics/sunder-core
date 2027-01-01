@@ -35,6 +35,10 @@ internal sealed record InstalledPackageRecord(
     // A separately retained projection is never part of native acquisition.
     [JsonPropertyName("localBrowserArchiveSha256"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LocalBrowserArchiveSha256 { get; init; }
+    // A Registry source identity names the complete content, not the original
+    // ZIP. Retain the canonical ZIP digest separately for descriptor checks.
+    [JsonPropertyName("registryBrowserSourceArchiveSha256"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RegistryBrowserSourceArchiveSha256 { get; init; }
     [JsonPropertyName("compatibility"), JsonRequired]
     public InstalledPackageCompatibilityRecord? Compatibility { get; init; }
     [JsonPropertyName("localImports"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

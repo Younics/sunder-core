@@ -8,8 +8,7 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, BrowserPresentationSource source)
 {
     // Keep inventories separate from the two payloads (at most 128 MiB).
-    // Checking a live view must not evict another package's transfer or go
-    // back to the Registry just because the files have left memory.
+    // Checking a live view must not evict another package's transfer.
     private readonly SemaphoreSlim _loading = new(1);
     private readonly List<Payload> _recent = [];
     private readonly List<Inventory> _inventories = [];
@@ -61,25 +60,16 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
     private async Task<Inventory> InspectAsync(RuntimeBrowserPresentationKey key, string? projection, CancellationToken token)
     {
         Inventory? inventory;
-        try
+        var installed = await access.RequireAsync(key, token);
+        lock (_recent)
         {
-            var installed = await access.RequireAsync(key, token);
-            lock (_recent)
+            inventory = _inventories.Find(item => item.Key == key);
+            if (inventory is not null)
             {
-                inventory = _inventories.Find(item => item.Key == key);
-                if (inventory is not null)
-                {
-                    RequireBinding(inventory, installed);
-                    _inventories.Remove(inventory);
-                    _inventories.Add(inventory);
-                }
+                RequireBinding(inventory, installed);
+                _inventories.Remove(inventory);
+                _inventories.Add(inventory);
             }
-        }
-        catch (RuntimeUnavailableException) when (projection is null)
-        {
-            // Only a new, unbound discovery may refresh distribution authority.
-            // Range reads and already-open views never extend their own lease.
-            inventory = null;
         }
         inventory ??= (await LoadAsync(key, projection, token)).Index;
         if (projection is not null && inventory.Identity != projection) throw Stale();
@@ -114,9 +104,7 @@ internal sealed class CompanionBrowserDelivery(CompanionBrowserAccess access, Br
         {
             // A bound request may have been evicted during the transfer. It
             // can restore the verified bytes only under existing authority.
-            var installed = projection is null
-                ? await access.AuthorizeAcquisitionAsync(key, token)
-                : await access.RequireAsync(key, token);
+            var installed = await access.RequireAsync(key, token);
             if (Find(key, installed) is { } hit) return hit;
             lock (_recent)
             {

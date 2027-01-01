@@ -7,8 +7,7 @@ namespace Sunder.Runtime.Host.Services;
 
 // This is the Host's source of verified files. Opening a source does not
 // authorize a caller or establish a package session.
-internal sealed class BrowserPresentationSource(
-    RuntimePackagePaths paths, InstalledPackageStore store, RegistryPackageArtifactDownloader registry)
+internal sealed class BrowserPresentationSource(RuntimePackagePaths paths, InstalledPackageStore store)
 {
     internal static readonly SunderPackageTargetKey Target = new(SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid);
     // Allow the three bounded metadata documents and ZIP overhead.
@@ -29,12 +28,9 @@ internal sealed class BrowserPresentationSource(
         try
         {
             var copy = Path.Combine(directory, "verified.zip");
-            var projection = expected.Provenance.SourceKind switch
-            {
-                InstalledPackageSourceKind.LocalArchive => await LocalBrowserProjectionStore.ReadAsync(paths, expected, copy, token),
-                InstalledPackageSourceKind.Registry => await registry.ReadBrowserAsync(expected, manifest, copy, token),
-                _ => throw new InvalidDataException("Unsupported Browser presentation source."),
-            };
+            if (expected.Provenance.SourceKind is not (InstalledPackageSourceKind.LocalArchive or InstalledPackageSourceKind.Registry))
+                throw new InvalidDataException("Unsupported Browser presentation source.");
+            var projection = await LocalBrowserProjectionStore.ReadAsync(paths, store, expected, copy, token);
             var descriptor = projection.Descriptor;
             if (descriptor.PackageId != expected.PackageId || descriptor.PackageVersion != expected.Version
                 || descriptor.ManifestSha256 != PackageSensitiveCapabilityPolicy.GetManifestSha256(expected))
@@ -70,7 +66,8 @@ internal sealed class BrowserPresentationSource(
     internal static async Task CopyVerifiedAsync(string source, FileStream output, string expectedHash, CancellationToken token)
     {
         PackageStoreFileSystem.EnsureRegularFile(source);
-        await using var input = File.OpenRead(source);
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var length = input.Length;
         if (length is <= 0 or > MaxArchiveBytes)
             throw new InvalidDataException("Invalid Browser projection archive size.");

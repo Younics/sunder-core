@@ -1348,6 +1348,14 @@ internal sealed partial class InstalledPackageLifecycleService
                             $"Registry metadata is missing for package upload '{request.UploadId}'.");
                 var provenance = registryMetadata?.Provenance
                     ?? InstalledPackageProvenanceRecord.LocalArchive(lease.ContentHash);
+                if (registryMetadata?.Browser is { } browser)
+                {
+                    var input = _transfers.AcquireUpload(browser.Upload.UploadId, RuntimeUploadKind.Package, _sessions.Generation, consume: true)
+                        ?? throw new InvalidDataException("The Browser upload expired or belongs to a stale Runtime generation.");
+                    leases.Add(input);
+                    if (input != browser.Upload)
+                        throw new InvalidDataException("The Browser upload changed before staging.");
+                }
                 mutations.Add(new PackageStoreMutation(
                     request.Kind,
                     request.PackageId,
@@ -1363,6 +1371,7 @@ internal sealed partial class InstalledPackageLifecycleService
                 {
                     ResolutionPolicy = registryMetadata?.ResolutionPolicy,
                     RegistryProjectionTargets = registryMetadata?.AcquiredTargets,
+                    RegistryBrowser = registryMetadata?.Browser,
                 });
                 continue;
             }
