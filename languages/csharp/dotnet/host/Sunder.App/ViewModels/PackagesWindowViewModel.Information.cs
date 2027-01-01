@@ -19,8 +19,17 @@ public sealed partial class PackagesWindowViewModel
     [NotifyPropertyChangedFor(nameof(InstalledComponents), nameof(InstalledSource))]
     private PackageInformationDescriptor? _localDetails;
 
-    public string InstalledComponents => LocalDetails?.AcquiredTargets is not { } targets ? "Unavailable"
-        : PackagePlatformsViewModel.Components(targets.Where(target => target.Rid == AppPackageTargetEnvironment.CurrentRid).Select(target => target.Role), targets.Count);
+    public string InstalledComponents
+    {
+        get
+        {
+            if (LocalDetails?.AcquiredTargets is not { } targets) return "Unavailable";
+            var roles = targets.Where(target => target.Rid == AppPackageTargetEnvironment.CurrentRid).Select(target => target.Role);
+            if (LocalDetails.Features.Any(feature => feature.Role == Sunder.Package.Format.SunderUiDeclaration.Role))
+                roles = roles.Append(Sunder.Package.Format.SunderUiDeclaration.Role);
+            return PackagePlatformsViewModel.Components(roles, targets.Count);
+        }
+    }
     public string InstalledSource => LocalDetails?.SourceKind == PackageSourceKind.Dev ? "Development folder"
         : GetInstalledPackage(Installed.SelectedPackage?.PackageId ?? "")?.Provenance is { } source
             ? source.RegistryOrigin ?? (source.SourceKind == InstalledPackageSourceKind.LocalArchive ? "Local archive" : "Source unavailable")

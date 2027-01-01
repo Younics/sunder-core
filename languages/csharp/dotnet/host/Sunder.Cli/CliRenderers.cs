@@ -58,7 +58,8 @@ internal static class CliRenderers
         {
             output.Line($"  {target.Role}/{target.Rid}  {target.Kind}  {target.EntryPoint}  {target.TargetFramework ?? "-"}");
         }
-        if (version.Targets.Count == 0) output.Line("  none (shared content and contract bundles only)");
+        if (version.Information?.HasPortableUi == true) output.Line("  Desktop and Browser UI (all supported devices)");
+        else if (version.Targets.Count == 0) output.Line("  none (shared content and contract bundles only)");
         output.Line("Dependencies:");
         foreach (var dependency in version.DependsOn.OrderBy(item => item.PackageId, StringComparer.OrdinalIgnoreCase))
             output.Line($"  {dependency.PackageId} {dependency.VersionRange}");

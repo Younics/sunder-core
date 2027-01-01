@@ -49,8 +49,8 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
         if (request.Operation == "package")
         {
             var package = await PackageAsync(request.Id!, token);
-            var pinned = (await installed.ListAsync(token)).Any(p => p.PackageId == request.Id
-                && p.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion);
+            var current = await installed.GetAsync(package.PackageId, token);
+            var pinned = current?.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion;
             var versions = package.Versions.OrderByDescending(v => v.Version == package.DeviceCompatibility?.RecommendedVersion)
                 .Skip(skip).Take(PageSize + 1);
             return Page(request, Name(package.Name, package.PackageId), $"{package.PackageId} · {Rid}\n{Text(package.Summary)}",
@@ -59,7 +59,8 @@ internal sealed class CompanionMarketplace(CompanionMarketplaceOrigin origin, IH
                     var compatible = CanInstall(package, v);
                     var latest = !pinned && package.DeviceCompatibility?.LatestTagVersion == v.Version;
                     var recommendation = package.DeviceCompatibility?.RecommendedVersion == v.Version ? " · Recommended" : "";
-                    var detail = compatible ? latest ? "Install and follow latest" : "Install and pin this version"
+                    var action = current?.Version == v.Version ? "Reinstall" : "Install";
+                    var detail = compatible ? latest ? $"{action} and follow latest" : $"{action} and pin this version"
                         : v.IsYanked ? "Withdrawn" : Text(v.DeviceCompatibility?.Reason ?? "Compatibility unavailable");
                     if (!string.IsNullOrEmpty(v.DeprecatedMessage)) detail += " · Deprecated: " + v.DeprecatedMessage;
                     return new Item(!compatible ? "incompatible" : latest ? "track" : "install", package.PackageId,

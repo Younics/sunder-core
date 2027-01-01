@@ -46,19 +46,32 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
             if (registryProjectionTargets is not null && provenance.SourceKind != InstalledPackageSourceKind.Registry)
                 throw new InvalidDataException("Partial package input requires the private Registry projection handoff.");
             var currentRid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
-            if (provenance.SourceKind == InstalledPackageSourceKind.LocalArchive)
+            if (provenance.SourceKind == InstalledPackageSourceKind.LocalArchive || registryProjectionTargets is not null)
             {
                 await using var input = File.OpenRead(packagePath);
                 if (await SunderPortableArchive.IsPortableAsync(input, cancellationToken))
                 {
                     if (registryBrowser is not null)
-                        throw new InvalidDataException("A portable local package cannot select a Registry Browser projection.");
+                        throw new InvalidDataException("A portable package cannot select a separate Browser projection.");
+                    SunderPortableProjection? selection = null;
+                    if (registryProjectionTargets is not null)
+                    {
+                        if (consentManifestSha256 is null || provenance.SourceIdentity is null
+                            || registryProjectionTargets.Count > 1 || registryProjectionTargets.Any(target =>
+                                target.Role != SunderPackageFormat.RuntimeHostRole || target.Rid != currentRid))
+                            throw new InvalidDataException("Invalid portable Registry acquisition scope.");
+                        selection = new(provenance.SourceIdentity, IncludeUi: null,
+                            registryProjectionTargets.Count == 0 ? null : currentRid);
+                    }
+                    else
+                    {
+                        input.Position = 0;
+                        if (provenance.SourceIdentity != Convert.ToHexStringLower(await SHA256.HashDataAsync(input, cancellationToken)))
+                            throw new InvalidDataException("The selected portable package archive changed.");
+                    }
                     input.Position = 0;
-                    if (provenance.SourceIdentity != Convert.ToHexStringLower(await SHA256.HashDataAsync(input, cancellationToken)))
-                        throw new InvalidDataException("The selected portable package archive changed.");
-                    input.Position = 0;
-                    var portable = await SunderPortableArchive.InspectAsync(input, token: cancellationToken, extract: (stagingPath, currentRid));
-                    var selected = SunderPackageTargetResolver.EnumerateTargets(portable.Package)
+                    var portable = await SunderPortableArchive.InspectAsync(input, selection, cancellationToken, (stagingPath, currentRid));
+                    var selected = registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(portable.Package)
                         .Where(key => key.Rid == currentRid).ToArray();
                     PackageManifestAdmissionPolicy.EnsureSupported(portable.Package);
                     return Complete(portable.Package, portable.Index, portable.ContentIdentity, selected, null);
@@ -181,8 +194,7 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                 AcquiredTargets = targets.OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal)
                     .Select(key => new InstalledPackageTargetRecord(key.Role, key.Rid)).ToArray(),
             };
-            if (manifest.ManifestVersion == SunderPortableManifest.Version && installedRecord.ContentIdentity != sourceIdentity)
-                throw new InvalidDataException("The portable installation does not match the selected release.");
+            InstalledPackageProjection.ValidateReceipt(installedRecord, manifest);
             return new PackageArchiveMutationPreparationResult(
                 new PreparedPackageArchiveMutation(
                     stagingPath,

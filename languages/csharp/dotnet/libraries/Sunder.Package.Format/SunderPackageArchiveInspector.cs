@@ -28,7 +28,7 @@ public static class SunderPackageArchiveInspector
             var copy = Path.Combine(temporary.FullName, "candidate.sunderpkg");
             var hash = await SunderPackageInspectionFiles.HashArchiveAsync(source, copy, cancellationToken);
             var root = Path.Combine(temporary.FullName, "extracted");
-            var result = await ExtractAndInspectLocalAsync(copy, root, cancellationToken);
+            var result = await ExtractAndInspectReleaseAsync(copy, root, cancellationToken);
             if (!result.Success) return result;
             if (hash != await SunderPackageInspectionFiles.HashArchiveAsync(source, null, cancellationToken))
                 throw new IOException("The selected archive changed during inspection.");
@@ -37,19 +37,20 @@ public static class SunderPackageArchiveInspector
         finally { SunderArchiveFileSystem.TryDeleteDirectory(temporary.FullName); }
     }
 
-    // Used only for independent local inspection, including CLI export and
-    // explicit development candidates. No projected archive is accepted here.
+    // CLI export, explicit candidates and Registry publication all inspect
+    // complete releases. No projected archive is accepted here.
     // The caller owns a new private directory and removes it on every exit.
-    internal static async Task<SunderPackageArchiveValidationResult> ExtractAndInspectLocalAsync(
-        string packagePath, string destination, CancellationToken token)
+    internal static async Task<SunderPackageArchiveValidationResult> ExtractAndInspectReleaseAsync(
+        string packagePath, string destination, CancellationToken token, SunderArchiveExtractionOptions? limits = null)
     {
+        var options = (limits ?? SunderArchiveExtractionOptions.Default) with { CancellationToken = token };
         await using var input = File.OpenRead(packagePath);
         try
         {
             if (await SunderPortableArchive.IsPortableAsync(input, token))
             {
                 input.Position = 0;
-                var inspected = await SunderPortableArchive.InspectAsync(input, token: token, extract: (destination, null));
+                var inspected = await SunderPortableArchive.InspectAsync(input, token: token, extract: (destination, null), limits: options);
                 return PortableResult(inspected);
             }
         }
@@ -57,9 +58,8 @@ public static class SunderPackageArchiveInspector
         {
             return new(null, [], [ex.Message]);
         }
-        await SunderArchive.ExtractAtomicAsync(packagePath, destination,
-            SunderArchiveExtractionOptions.Default with { CancellationToken = token });
-        return await ValidateExtractedPackageCoreAsync(destination, SunderArchiveExtractionOptions.Default.MaxMetadataJsonBytes,
+        await SunderArchive.ExtractAtomicAsync(packagePath, destination, options);
+        return await ValidateExtractedPackageCoreAsync(destination, options.MaxMetadataJsonBytes,
             token, ioObserver: null, inspect: true);
     }
 
@@ -126,8 +126,7 @@ public static class SunderPackageArchiveInspector
             cancellationToken,
             ioObserver);
 
-    // A Host development source contains every declared file. This is
-    // intentionally separate from V1/V2 installation and publication.
+    // A Host development source contains every declared file.
     internal static Task<SunderPackageArchiveValidationResult> ValidateDevelopmentAsync(
         string folder, CancellationToken token, ISunderPackageValidationIoObserver? observer = null)
         => ValidateExtractedPackageCoreAsync(folder, SunderArchiveExtractionOptions.Default.MaxMetadataJsonBytes,

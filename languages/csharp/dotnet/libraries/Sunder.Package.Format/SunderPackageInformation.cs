@@ -8,6 +8,9 @@ public sealed record SunderPackageInformation(
     IReadOnlyList<SunderPackagePublicUse> PublicUses)
 {
     public static SunderPackageInformation FromManifest(SunderPackageManifest manifest)
+        => FromDeclarations(manifest, manifest.Ui?.RequiredHostCapabilities ?? []);
+
+    internal static SunderPackageInformation FromDeclarations(SunderPackageManifest manifest, IReadOnlyList<string> uiCapabilities)
     {
         var bundles = (manifest.ContractBundles ?? []).OfType<SunderPackageContractBundleManifest>().ToArray();
         var providers = (manifest.Provides ?? []).OfType<SunderPackageProviderManifest>().ToArray();
@@ -51,8 +54,8 @@ public sealed record SunderPackageInformation(
                 .Select(capability => new SunderPackageFeature(target.Role!, target.Rid!, capability)))
             // This identifies the client platform for display. It does not
             // introduce a native target or expand Worker acquisition.
-            .Concat(manifest.Ui is { } ui ? ui.RequiredHostCapabilities.Select(capability =>
-                new SunderPackageFeature(SunderUiDeclaration.Role, SunderPackageFormat.BrowserRid, capability)) : [])
+            .Concat(uiCapabilities.Select(capability =>
+                new SunderPackageFeature(SunderUiDeclaration.Role, SunderPackageFormat.BrowserRid, capability)))
             .Distinct().OrderBy(value => value.Capability, StringComparer.Ordinal).ThenBy(value => value.Role, StringComparer.Ordinal)
             .ThenBy(value => value.Rid, StringComparer.Ordinal).ToArray();
         return new(features, dependencies, bindings, publicUses);

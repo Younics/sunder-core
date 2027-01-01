@@ -3,6 +3,7 @@ namespace Sunder.Package.Format;
 public static class SunderPackageProjectionFormat
 {
     public const int CurrentProjectionFormatVersion = 1;
+    internal const int PortableProjectionFormatVersion = 2;
     public const int CurrentContentIndexVersion = 1;
     public const string SharedKind = "shared";
     public const string AppKind = "app";
@@ -10,6 +11,12 @@ public static class SunderPackageProjectionFormat
     public const string DescriptorPath = "manifest/sunder-projection.json";
     public const string ManifestPath = SunderPackageFormat.ManifestPath;
     public const string ContentIndexPath = SunderPackageFormat.ContentIndexPath;
+
+    // V3 distributes the UI with the shared assets, independently of any
+    // platform. A Worker projection contains only its own payload union.
+    internal static bool IncludesPortableFile(SunderPackageProjectionKey key, ArchiveRelativePath path)
+        => key.Kind == SharedKind && path.ToString().StartsWith("ui/", StringComparison.Ordinal)
+            || TryMapPayloadPath(key, path, out _, out _);
 
     internal static bool TryMapPayloadPath(
         SunderPackageProjectionKey key,

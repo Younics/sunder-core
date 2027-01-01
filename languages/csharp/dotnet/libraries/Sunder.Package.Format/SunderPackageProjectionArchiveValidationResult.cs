@@ -14,6 +14,8 @@ public sealed record SunderPackageProjectionArchiveValidationResult(
 {
     public SunderPackageExtractedProjection? ExtractedProjection { get; init; }
 
+    internal string? SourceContentIdentity { get; init; }
+
     public bool Success => Descriptor is not null
                            && Manifest is not null
                            && ContentIndex is not null

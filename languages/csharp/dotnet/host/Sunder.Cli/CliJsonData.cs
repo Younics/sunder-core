@@ -45,6 +45,7 @@ internal static class CliJsonData
         deprecatedMessage = version.DeprecatedMessage,
         manifestFormatVersion = version.ManifestFormatVersion,
         archiveFormatVersion = version.ArchiveFormatVersion,
+        portableUi = version.Information?.HasPortableUi == true,
         dependencies = version.DependsOn.Select(item => new { packageId = item.PackageId, versionRange = item.VersionRange }).ToArray(),
         targets = version.Targets.Select(target => new
         {

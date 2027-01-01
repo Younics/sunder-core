@@ -61,10 +61,15 @@ public static class PackageHostCompatibility
 
     public static RegistryClientCompatibilityProfile CreateRegistryProfile(string rid)
         => new(SupportedProfiles.Select(profile => new RegistrySupportedPackageProfile(
-            profile.Role, profile.Kind, [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion],
+            profile.Role, profile.Kind, profile.Role == SunderPackageFormat.RuntimeHostRole
+                ? [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion, SunderPortableManifest.Version]
+                : [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion],
             profile.SdkMajors.Order().ToArray(),
             profile.HostCapabilities.Order(StringComparer.Ordinal).ToArray(), profile.TargetFrameworks.Order(StringComparer.Ordinal).ToArray(),
-            profile.AvaloniaVersion)).ToArray(), rid);
+            profile.AvaloniaVersion))
+            .Append(new(SunderUiDeclaration.Role, SunderUiInventory.Protocol, [SunderPortableManifest.Version], [],
+                SunderUiDeclaration.SupportedCapabilities.Order(StringComparer.Ordinal).ToArray(), []))
+            .ToArray(), rid);
 
     public static IReadOnlyList<string> Validate(
         string? packageId,

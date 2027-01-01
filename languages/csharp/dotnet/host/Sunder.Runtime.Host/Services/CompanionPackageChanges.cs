@@ -152,10 +152,11 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
                 || current?.Provenance.VersionPolicy == InstalledPackageVersionPolicy.ExplicitVersion)) return Changed();
         var downgrade = current is not null && SemanticVersion.Parse(version.Version)
             .ComparePrecedenceTo(SemanticVersion.Parse(current.Version)) < 0;
+        var reinstall = current?.Version == version.Version;
         var selection = new RuntimeRegistryPackageChangeRequest(id, follow ? null : version.Version, [], follow ? "latest" : null,
             follow && current?.Provenance.RequestedTag == "latest" ? current.Provenance.VersionRange : null);
         var batch = new RuntimeRegistryPackageBatchRequest(address, [selection], current?.Provenance.IncludePrerelease == true,
-            AllowDowngrade: downgrade)
+            AllowDowngrade: downgrade, Reinstall: reinstall)
             { ReviewDependents = true, IncludeQueueReview = true };
         var preview = await registry.ResolveAsync(batch, token);
         if (!preview.Success || preview.Conflicts.Count != 0 || preview.CompatibilityConflicts.Count != 0 || preview.Errors.Count != 0)
@@ -163,11 +164,13 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         if (!IsHash(preview.ResolutionFingerprint) || preview.QueueReview is null
             || preview.Items.SingleOrDefault(p => p.PackageId == id) is not { } root
             || root.Version != version.Version || root.CurrentVersion != current?.Version) return Changed();
-        var title = (downgrade, follow) switch
+        var title = (downgrade, reinstall, follow) switch
         {
-            (true, true) => "Downgrade and follow latest",
-            (true, false) => "Downgrade and pin version",
-            (false, true) => "Install and follow latest",
+            (true, _, true) => "Downgrade and follow latest",
+            (true, _, false) => "Downgrade and pin version",
+            (_, true, true) => "Reinstall and follow latest",
+            (_, true, false) => "Reinstall and pin version",
+            (_, _, true) => "Install and follow latest",
             _ => "Pin exact package version",
         };
         return Review(title,
@@ -245,6 +248,7 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
             var action = p.ActionKind switch
             {
                 RegistryPackageActionKinds.Keep => "Keep", RegistryPackageActionKinds.PackageInstall => "Install",
+                RegistryPackageActionKinds.PackageUpdate when p.CurrentVersion == p.Version => "Reinstall",
                 RegistryPackageActionKinds.PackageUpdate => "Update", RegistryPackageActionKinds.PackageRemove => "Remove",
                 _ => throw new InvalidDataException(),
             };

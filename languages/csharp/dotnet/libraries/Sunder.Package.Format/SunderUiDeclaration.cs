@@ -21,8 +21,7 @@ internal sealed record SunderUiDeclaration(
             throw new InvalidDataException("Invalid portable UI protocol or inventory digest.");
         if (Views.Length is 0 or > SunderPackageFormat.MaxWebViewsPerTarget || Links.Length > 64)
             throw new InvalidDataException("A portable UI must declare 1–32 views and at most 64 links.");
-        if (!ValidList(RequiredHostCapabilities, SunderPackageFormat.MaxHostCapabilities, SupportedCapability)
-            || !Requires(SunderSdkCapabilities.CoreV1) || !Requires(SunderSdkCapabilities.ViewsV1))
+        if (!ValidCapabilities(RequiredHostCapabilities))
             throw new InvalidDataException("Invalid portable UI requiredHostCapabilities.");
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -101,11 +100,18 @@ internal sealed record SunderUiDeclaration(
 
     private bool Requires(string capability) => RequiredHostCapabilities.Contains(capability, StringComparer.Ordinal);
 
-    private static bool SupportedCapability(string value) => value is
-        SunderSdkCapabilities.CoreV1 or SunderSdkCapabilities.ViewsV1 or SunderSdkCapabilities.SettingsV1
-        or SunderSdkCapabilities.RpcV1 or SunderSdkCapabilities.RpcConsumerRequirementsV1
-        or SunderSdkCapabilities.RpcCallOwnershipV1 or SunderSdkCapabilities.RpcExtendedDeadlineV1
-        or SunderSdkCapabilities.PackageApiSelectionV1;
+    internal static ImmutableArray<string> SupportedCapabilities { get; } =
+    [
+        SunderSdkCapabilities.CoreV1, SunderSdkCapabilities.ViewsV1, SunderSdkCapabilities.SettingsV1,
+        SunderSdkCapabilities.RpcV1, SunderSdkCapabilities.RpcConsumerRequirementsV1,
+        SunderSdkCapabilities.RpcCallOwnershipV1, SunderSdkCapabilities.RpcExtendedDeadlineV1,
+        SunderSdkCapabilities.PackageApiSelectionV1,
+    ];
+
+    internal static bool ValidCapabilities(IReadOnlyList<string> values)
+        => ValidList(values, SunderPackageFormat.MaxHostCapabilities, SupportedCapabilities.Contains)
+            && values.Contains(SunderSdkCapabilities.CoreV1, StringComparer.Ordinal)
+            && values.Contains(SunderSdkCapabilities.ViewsV1, StringComparer.Ordinal);
 }
 
 internal sealed record SunderUiView(string ViewId, string DisplayName, string Route, string DefaultPlacement,

@@ -104,7 +104,8 @@ internal sealed class RegistryPackagePlanResolver(
     {
         var started = Stopwatch.GetTimestamp();
         var localCatalog = catalog ?? discovery?.Catalog ?? await installedPackages.ListAsync(cancellationToken);
-        var installed = await InstalledStatesAsync(origin, request, localCatalog, discovery, cancellationToken);
+        var repairs = request.Reinstall && discovery is null ? new List<InstalledPackageRecord>() : null;
+        var installed = await InstalledStatesAsync(origin, request, localCatalog, discovery, cancellationToken, repairs);
         var inventoryElapsed = Stopwatch.GetElapsedTime(started);
         var requestStarted = Stopwatch.GetTimestamp();
         var catalogFingerprint = request.ReviewDependents ? discovery?.Fingerprint ?? PackageStorePolicy.ReviewFingerprint(localCatalog) : null;
@@ -132,6 +133,18 @@ internal sealed class RegistryPackagePlanResolver(
         var result = await registryClient.ReadJsonAsync<RegistryResolveInstallPlanResponse>(response, cancellationToken);
         if (result is not null)
         {
+            if (result.Success && repairs is not null)
+            {
+                foreach (var package in repairs)
+                {
+                    if (result.Items.Where(item => item.PackageId == package.PackageId).ToArray() is not [var replacement]
+                        || replacement.ActionKind != RegistryPackageActionKinds.PackageUpdate
+                        || replacement.CurrentVersion != package.Version || replacement.Version != package.Version
+                        || replacement.PackageContentIdentity != package.ContentIdentity
+                        || PackageRuntimePrerequisiteService.ProjectionFingerprint(replacement) != package.Provenance.ProjectionFingerprint)
+                        throw new InvalidDataException($"The Registry did not return the exact release for repair of '{package.PackageId}'.");
+                }
+            }
             if (result.DependentChanges is { Count: > 0 } && !request.ReviewDependents)
                 throw new InvalidDataException("The Registry returned dependent changes outside a dependent review.");
             if (result.Success && updateTrackedTags && RegistryUpdateDiscovery.TrackingRangeErrors(request.Packages,
@@ -167,7 +180,7 @@ internal sealed class RegistryPackagePlanResolver(
 
     private async Task<List<RegistryInstalledPackageState>> InstalledStatesAsync(Uri origin,
         RuntimeRegistryPackageBatchRequest request, IReadOnlyList<InstalledPackageRecord> localCatalog,
-        RegistryDiscoveryInventory? discovery, CancellationToken cancellationToken)
+        RegistryDiscoveryInventory? discovery, CancellationToken cancellationToken, List<InstalledPackageRecord>? repairs = null)
     {
         var installed = new List<RegistryInstalledPackageState>();
         foreach (var package in localCatalog)
@@ -179,7 +192,19 @@ internal sealed class RegistryPackagePlanResolver(
                 installed.Add(verified);
                 continue;
             }
-            var manifest = await installedPackages.VerifyRetainedManifestAsync(package, cancellationToken);
+            SunderPackageManifest manifest;
+            try
+            {
+                manifest = await installedPackages.VerifyRetainedManifestAsync(package, cancellationToken);
+            }
+            catch (InvalidDataException) when (repairs is not null && CanRepair(package, request, origin))
+            {
+                // Only an exact replacement may plan from verified metadata alone.
+                // Never cache this as a verified installation for discovery or reuse.
+                using var read = await installedPackages.OpenReadAsync(cancellationToken);
+                manifest = await PackageSessionPreparer.ReadRepairManifestAsync(package, cancellationToken);
+                repairs.Add(package);
+            }
             var acquired = (InstalledPackageProjection.Keys(package) ?? SunderPackageTargetResolver.EnumerateTargets(manifest))
                 .Select(target => new RegistryPackageProjectionKey(target.Role, target.Rid))
                 .Prepend(new RegistryPackageProjectionKey(SunderPackageProjectionFormat.SharedKind, null)).ToArray();
@@ -192,6 +217,15 @@ internal sealed class RegistryPackagePlanResolver(
         }
         return installed;
     }
+
+    private static bool CanRepair(InstalledPackageRecord package, RuntimeRegistryPackageBatchRequest request, Uri origin)
+        => package.Provenance.SourceKind == InstalledPackageSourceKind.Registry
+            && package.Provenance.RegistryOrigin == origin.AbsoluteUri
+            && package.ContentInventory.Any(entry => entry.Path == SunderUiInventory.InventoryPath)
+            && request.Packages.Any(root => root.Required && root.PackageId == package.PackageId
+                && (root.Version == package.Version || root.Version is null && root.Tag is not null
+                    && package.Provenance.VersionPolicy == InstalledPackageVersionPolicy.FollowTag
+                    && root.Tag == package.Provenance.RequestedTag && root.VersionRange == package.Provenance.VersionRange));
 
     internal static void ValidateRuntimeBindings(
         InstalledPackageRecord package,

@@ -49,7 +49,12 @@ internal static class InstalledPackageProjection
         if (manifest.ManifestVersion != SunderPortableManifest.Version) return;
         if (package.SourcePackageContentIdentity != package.ContentIdentity
             || package.LocalBrowserArchiveSha256 is not null || package.RegistryBrowserSourceArchiveSha256 is not null
-            || package.Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+            || package.Provenance.SourceKind is not (InstalledPackageSourceKind.LocalArchive or InstalledPackageSourceKind.Registry)
+            || package.Provenance.SourceKind == InstalledPackageSourceKind.Registry
+                && (package.Provenance.SourceIdentity != package.ContentIdentity
+                    || package.Provenance.SourcePackageId != package.PackageId
+                    || string.IsNullOrEmpty(package.Provenance.RegistryOrigin)
+                    || !PackageSensitiveCapabilityPolicy.IsSha256(package.Provenance.ProjectionFingerprint))
             || !PackageSensitiveCapabilityPolicy.IsSha256(package.Provenance.SourceIdentity)
             || package.AcquiredTargets is null)
             throw new InvalidDataException("Invalid portable release or installation evidence.");

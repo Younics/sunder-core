@@ -751,7 +751,7 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var events = new RuntimeEventStreamService();
         var discarded = new List<string>();
         var attempts = 0;
         await using var watcher = new DevPackageWatchService(
@@ -771,22 +771,27 @@ public sealed class RuntimeWatchAndStreamOwnershipTests
             (stage, _) =>
             {
                 Assert.Equal("latest", stage);
-                committed.TrySetResult();
                 return Task.FromResult(CreateReloadResult(true));
             },
             (stage, _) => { discarded.Add(stage); return Task.FromResult(true); },
-            new RuntimeEventStreamService(), NullLogger<DevPackageWatchService>.Instance,
+            events, NullLogger<DevPackageWatchService>.Instance,
             (delay, token) => Task.Delay(delay == DevPackageWatchService.DebounceDelay ? TimeSpan.FromMilliseconds(50) : TimeSpan.Zero, token));
         try
         {
+            // End each publication with a single journal removal. Separate size
+            // and write events for the second edit can interrupt its own retry.
+            var journal = second + ".sunder-output-transaction.json";
+            await File.WriteAllTextAsync(journal, "publication in progress");
+            await File.AppendAllTextAsync(GetDevPackagePayloadPath(second), "second edit");
             await StartPendingReloadAsync(watcher, first, second, entered.Task);
             Assert.Equal(["first"], firstStage);
             Assert.False(canceled.Task.IsCompleted);
-            await File.AppendAllTextAsync(GetDevPackagePayloadPath(second), "second edit");
+            File.Delete(journal);
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (withdrawFirst) await watcher.SynchronizeAsync([new("second", second)]);
             release.TrySetResult();
-            await committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => events.GetSnapshot().Events.Any(item => item.Kind == RuntimeEventKind.DevReloadCompleted));
+            Assert.True(Assert.Single(events.GetSnapshot().Events, item => item.Kind == RuntimeEventKind.DevReloadCompleted).Success);
             Assert.Equal(["interrupted"], discarded);
         }
         finally

@@ -12,6 +12,9 @@ public sealed record RegistryPackageInformation(
     public IReadOnlyList<RegistryPackageRelationship> Dependencies { get; } = PolicyCollections.FreezeBounded(Dependencies, 128);
     public IReadOnlyList<RegistryPackagePublicBinding> PublicBindings { get; } = PolicyCollections.FreezeBounded(PublicBindings, 128);
     public IReadOnlyList<RegistryPackagePublicUse> PublicUses { get; } = PolicyCollections.FreezeBounded(PublicUses, 128);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasPortableUi => Features.Any(feature => feature is { Role: "ui", Rid: "browser-wasm" });
 }
 public sealed record RegistryPackageFeature(string Role, string Rid, string Capability);
 public sealed record RegistryPackageIntegration(string Role, string ContractId, string Version, string Kind);

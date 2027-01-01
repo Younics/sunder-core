@@ -76,7 +76,8 @@ public sealed record RegistryPackageDeviceRelease(
             release.Targets.Select(target => new RegistryPackageTargetRequest(target.Role, target.Rid)).ToArray(),
             release.Targets.Where(target => target.Rid == rid).Select(target => target.ExecutionRuntime)
                 .OfType<RegistryExecutionRuntimeRequirement>().Distinct().ToArray(),
-            info is null ? null : new(info.PackageContentIdentity, info.Features.Where(feature => feature.Rid == rid).ToArray(),
+            info is null ? null : new(info.PackageContentIdentity, info.Features.Where(feature =>
+                feature.Rid == rid || feature is { Role: "ui", Rid: "browser-wasm" }).ToArray(),
                 info.Dependencies, info.PublicBindings, info.PublicUses), release.CanonicalArtifact.Sha256, release.CanonicalArtifact.Size);
     }
 }

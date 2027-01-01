@@ -348,8 +348,15 @@ internal sealed partial class RegistryPackageArtifactDownloader(
         PackageManifestAdmissionPolicy.EnsureSupported(sourceManifest);
         var selectedTargets = item.Artifacts
             .Where(artifact => artifact.Rid is not null)
-            .Select(artifact => (Role: artifact.Kind, Rid: artifact.Rid!))
-            .ToHashSet();
+            .Select(artifact => new SunderPackageTargetKey(artifact.Kind, artifact.Rid!))
+            .ToArray();
+        var portable = sourceManifest.ManifestVersion == SunderPortableManifest.Version;
+        if (portable)
+        {
+            InstalledPackageProjection.ValidateScope(selectedTargets, sourceManifest);
+            if (projections.Any(projection => projection.SourceContentIdentity != item.PackageContentIdentity))
+                throw new InvalidDataException("Portable projections do not match the selected release content identity.");
+        }
 
         var sourcePath = Path.Combine(temporaryRoot, "composed-source");
         Directory.CreateDirectory(sourcePath);
@@ -383,6 +390,33 @@ internal sealed partial class RegistryPackageArtifactDownloader(
                 throw new InvalidDataException("Projection source manifest changed before composition.");
         }
         var contentIndexPath = Path.Combine(sourcePath, "manifest", "content-index.json");
+        if (portable)
+        {
+            // The complete index commits to every RID, including those omitted
+            // from this acquisition. Its exact bytes are part of the release.
+            File.Copy(ArchiveRelativePath.Parse(SunderPackageFormat.ContentIndexPath)
+                .ToPlatformPath(projections[0].ExtractedProjection!.RootPath), contentIndexPath);
+        }
+        else await WriteAcquiredIndexAsync(sourcePath, contentIndexPath, cancellationToken);
+
+        var validation = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(
+            sourcePath, selectedTargets, cancellationToken, installedContentIdentity: portable ? item.PackageContentIdentity : null);
+        if (!validation.Success)
+        {
+            throw new InvalidDataException(
+                $"Package '{item.PackageId}' projection composition failed validation: {string.Join(" | ", validation.Errors)}");
+        }
+
+        var archivePath = Path.Combine(temporaryRoot, "composed.sunderpkg");
+        await SunderArchive.WriteDeterministicAsync(
+            sourcePath,
+            archivePath,
+            SunderArchiveExtractionOptions.Default with { CancellationToken = cancellationToken });
+        return archivePath;
+    }
+
+    private static async Task WriteAcquiredIndexAsync(string sourcePath, string contentIndexPath, CancellationToken cancellationToken)
+    {
         var entries = new List<SunderPackageContentIndexEntry>();
         foreach (var path in Directory.EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories)
                      .Where(path => !PathsEqual(path, contentIndexPath))
@@ -401,20 +435,6 @@ internal sealed partial class RegistryPackageArtifactDownloader(
                 JsonOptions),
             cancellationToken);
 
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(
-            sourcePath, selectedTargets.Select(target => new SunderPackageTargetKey(target.Role, target.Rid)).ToArray(), cancellationToken);
-        if (!validation.Success)
-        {
-            throw new InvalidDataException(
-                $"Package '{item.PackageId}' projection composition failed validation: {string.Join(" | ", validation.Errors)}");
-        }
-
-        var archivePath = Path.Combine(temporaryRoot, "composed.sunderpkg");
-        await SunderArchive.WriteDeterministicAsync(
-            sourcePath,
-            archivePath,
-            SunderArchiveExtractionOptions.Default with { CancellationToken = cancellationToken });
-        return archivePath;
     }
 
     private static void ValidateArtifactInventory(

@@ -97,6 +97,8 @@ public static partial class SunderPackageProjectionArchiveInspector
             metadataFiles[SunderPackageProjectionFormat.ContentIndexPath] = await ReadMetadataAsync(
                 stagingPath, ContentIndexPath, maxMetadataJsonBytes, cancellationToken);
 
+            if (SunderPortableManifest.IsPortable(metadataFiles[SunderPackageProjectionFormat.ManifestPath].Bytes))
+                return await InspectPortableAsync(stagingPath, metadataFiles, cancellationToken);
             (descriptor, manifest, contentIndex) = ParseMetadata(metadataFiles);
         }
         catch (OperationCanceledException)
@@ -162,16 +164,17 @@ public static partial class SunderPackageProjectionArchiveInspector
 
     private static SunderPackageProjectionKey? ValidateDescriptor(
         SunderPackageProjectionDescriptor? descriptor,
-        ICollection<string> errors)
+        ICollection<string> errors,
+        int format = SunderPackageProjectionFormat.CurrentProjectionFormatVersion)
     {
         if (descriptor is null)
         {
             errors.Add("Projection descriptor is empty or invalid.");
             return null;
         }
-        if (descriptor.ProjectionFormatVersion != SunderPackageProjectionFormat.CurrentProjectionFormatVersion)
+        if (descriptor.ProjectionFormatVersion != format)
         {
-            errors.Add($"Projection descriptor must declare projectionFormatVersion {SunderPackageProjectionFormat.CurrentProjectionFormatVersion}.");
+            errors.Add($"Projection descriptor must declare projectionFormatVersion {format}.");
         }
         if (!PackageId.TryParse(descriptor.PackageId, out _))
         {

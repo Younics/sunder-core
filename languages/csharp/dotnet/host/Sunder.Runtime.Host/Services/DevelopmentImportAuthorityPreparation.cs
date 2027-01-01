@@ -46,7 +46,7 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
                 var extracted = Path.Combine(Path.GetTempPath(), "sunder-development-import-" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    var inspected = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(path, extracted, token);
+                    var inspected = await SunderPackageArchiveInspector.ExtractAndInspectReleaseAsync(path, extracted, token);
                     if (!inspected.Success || inspected.Manifest is not { } candidateManifest)
                         throw DevelopmentImportAuthorityStore.Invalid("A local candidate is not a complete canonical package archive.");
                     var inventory = SunderPackagePublicApiInspection.ReadValidated(extracted, candidateManifest).Inventory;
