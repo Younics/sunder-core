@@ -70,6 +70,29 @@ test("already-generated private React starter edits metadata, invalidates old re
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("private portable starter edits must move the view and its exact service grant with the owner", async () => {
+  const root = await project();
+  try {
+    const path = resolve(root, "sunder.package.json");
+    const source = await readFile(resolve(template, "../template-ui-node/sunder.package.json"), "utf8");
+    await writeFile(path, source.replaceAll("sunderpackageidscaffoldtoken", "example.old")
+      .replaceAll("__SUNDER_PACKAGE_NAME_JSON__", "Old display"));
+    const input = await request(root);
+    const edits = input.edits.filter(edit => !edit.path.startsWith("app/"));
+    const change = edits.find(edit => edit.path === "sunder.package.json")!;
+    const stale = Buffer.from(change.afterBase64, "base64").toString().replace("example.new.messages", "example.old.messages");
+    const before = await files(root);
+    await assert.rejects(editPrivateProjectMetadata(root, { ...input, edits: [{ ...change, afterBase64: Buffer.from(stale).toString("base64") }] }),
+      /Only config id\/name/u);
+    assert.deepEqual(await files(root), before);
+    await editPrivateProjectMetadata(root, { ...input, edits });
+    const view = JSON.parse(await readFile(path, "utf8")).ui.views[0];
+    assert.equal(view.viewId, "example.new.main");
+    assert.equal(view.displayName, "New display");
+    assert.deepEqual(view.access, { rpcMethods: ["example.new.messages:messages:send"] });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("unknown generated files, stale source snapshots, and unsupported source edits preserve the entire tree", async () => {
   const root = await project();
   try {

@@ -44,6 +44,40 @@ test("npm create entrypoint scaffolds a usable token-free Node Runtime package",
   }
 });
 
+test("ui-node reuses the service starter and grants one portable method in both languages", async () => {
+  const cli = resolve(__dirname, "../../dist/cli.js");
+  const version = JSON.parse(await readFile(resolve(__dirname, "../../package.json"), "utf8")).version;
+  for (const language of ["js", "ts"]) {
+    const root = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
+    try {
+      await run(process.execPath, [cli, root, "--preset", "ui-node", "--language", language,
+        "--package-id", "sample.panel", "--package-name", 'Panel "1"'], process.cwd());
+      const read = (file: string) => readFile(resolve(root, file), "utf8");
+      const config = JSON.parse(await read("sunder.package.json"));
+      assert.equal(config.app, undefined);
+      assert.equal(config.services.module, `src/services.${language}`);
+      assert.equal(config.ui.entry, "view.mjs");
+      assert.equal(config.ui.root, "bundle");
+      assert.equal(config.ui.views.length, 1);
+      assert.equal(config.ui.views[0].viewId, "sample.panel.main");
+      assert.equal(config.ui.views[0].displayName, 'Panel "1"');
+      assert.deepEqual(config.ui.views[0].access, { rpcMethods: ["sample.panel.messages:messages:send"] });
+      assert.match(await read(`src/view.${language}`), /api\.messages\.send\(message\)/u);
+      assert.match(await read("src/screen.mjs"), /!event\.isComposing/u);
+      assert.equal(await exists(resolve(root, `src/view.${language === "ts" ? "js" : "ts"}`)), false);
+      const pkg = JSON.parse(await read("package.json"));
+      assert.equal(pkg.dependencies["@younics/sunder-sdk"], `^${version}`);
+      assert.equal(pkg.devDependencies["@younics/sunder-package-tool"], `^${version}`);
+      assert.equal(pkg.allowScripts[`esbuild@${pkg.devDependencies.esbuild}`], true);
+      assert.ok(pkg.scripts.bundle.includes(`esbuild src/view.${language} `));
+      assert.ok(pkg.scripts.bundle.endsWith(`--outfile=${config.ui.root}/${config.ui.entry}`));
+      assert.match(pkg.scripts.package, /^npm run bundle && sunder-package package$/u);
+      assert.match(await read(".gitignore"), /^bundle\/$/mu);
+      if (language === "ts") await assertOwnedSource(root, "sample.panel");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
 test("react-node template scaffolds a namespaced web view with the browser-only SDK", async () => {
   const output = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
   try {
@@ -136,7 +170,7 @@ test("all presets exclude locally generated .sunder directories from scaffold ou
   const sources: Array<{ readonly generatedDirectory: string; readonly existed: boolean; readonly marker: string }> = [];
   const outputs: string[] = [];
   try {
-    for (const [preset, templateDirectory] of [["node", "template"], ["react-node", "template-react-node"]] as const) {
+    for (const [preset, templateDirectory] of [["node", "template"], ["ui-node", "template-ui-node"], ["react-node", "template-react-node"]] as const) {
       const generatedDirectory = resolve(__dirname, "..", "..", templateDirectory, ".sunder");
       const existed = await exists(generatedDirectory);
       const marker = resolve(generatedDirectory, `scaffold-copy-regression-${randomUUID()}.txt`);
@@ -163,17 +197,19 @@ test("all presets accept the longest package id whose generated provider id fits
   const packageId = "a".repeat(110);
   const outputs: string[] = [];
   try {
-    for (const preset of ["node", "react-node"] as const) {
+    for (const preset of ["node", "ui-node", "react-node"] as const) {
       const output = resolve(tmpdir(), "create-sunder-package-tests", randomUUID());
       outputs.push(output);
       await run(process.execPath, [cli, output, "--preset", preset, "--package-id", packageId, "--yes"], process.cwd());
       const config = JSON.parse(await readFile(resolve(output, "sunder.package.json"), "utf8")) as {
         readonly id: string;
         readonly app?: { readonly views: readonly { readonly viewId: string }[] };
+        readonly ui?: { readonly views: readonly { readonly viewId: string }[] };
       };
       assert.equal(config.id, packageId);
        assert.equal(`${packageId}.messages.provider`.length, 128);
       if (preset === "react-node") assert.equal(config.app?.views[0]?.viewId, `${packageId}.main`);
+      if (preset === "ui-node") assert.equal(config.ui?.views[0]?.viewId, `${packageId}.main`);
     }
   } finally {
     await Promise.all(outputs.map((output) => rm(output, { recursive: true, force: true })));

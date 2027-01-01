@@ -198,6 +198,49 @@ for (const extension of ["ts", "js"] as const) test(`watch routes React/${extens
   }
 });
 
+test("watch publishes portable UI edits without rebuilding the Worker and retains both roles on failure", async () => {
+  const root = await fixture("ts");
+  let watching: ReturnType<typeof watch> | undefined;
+  try {
+    const configPath = resolve(root, "sunder.package.json");
+    const { app, ...config } = JSON.parse(await text(configPath));
+    const ui = { root: "bundle", entry: "view.mjs",
+      views: [{ ...app.views[0], access: { rpcMethods: ["example.rpc.first:first:invoke"] } }] };
+    await writeFile(configPath, JSON.stringify({ ...config, ui }));
+    await mkdir(resolve(root, ui.root));
+    const entry = resolve(root, ui.root, ui.entry);
+    const put = (value: string) => writeFile(entry, `export function mount({root}){root.textContent=${JSON.stringify(value)};return {dispose(){}};}`);
+    await put("First");
+    const dev = resolve(root, "dist/sunder-dev");
+    watching = watch(root, true);
+    const { count, states } = watching;
+    await watching.wait(() => count() === 1, "initial portable watch output");
+    const before = await workerBuild(root);
+    const initial = await snapshot(dev);
+    await watching.edit(() => put("Second"));
+    assert.deepEqual(await workerBuild(root), before);
+    const second = await snapshot(dev);
+    assert.notEqual(second["ui/objects.json"], initial["ui/objects.json"]);
+    assert.equal(second["payload/runtime/shared/bin/worker.cjs"], initial["payload/runtime/shared/bin/worker.cjs"]);
+    await assertComplete(dev);
+    await rm(entry);
+    await watching.wait(() => states().at(-1)?.state === "failed", "missing entry rejected");
+    assert.deepEqual(await snapshot(dev), second);
+    await watching.edit(() => put("Recovered"));
+    assert.deepEqual(await workerBuild(root), before);
+    await watching.edit(() => writeFile(resolve(root, "src/worker.ts"), 'export const worker="WORKER_CHANGED";'));
+    assert.match(await text(resolve(dev, "payload/runtime/shared/bin/worker.cjs")), /WORKER_CHANGED/u);
+    const objects = await readdir(resolve(dev, "ui/objects"));
+    assert.equal(objects.length, 1);
+    assert.equal(await text(resolve(dev, "ui/objects", objects[0]!)), await text(entry));
+    await assertComplete(dev);
+    await watching.close();
+  } finally {
+    await watching?.kill();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("watch recovers raw Worker syntax errors and invalidates new resolution candidates", async () => {
   const sandbox = await mkdtemp(resolve(tmpdir(), "sunder-watch-raw-"));
   await installFixtureSdk(sandbox);

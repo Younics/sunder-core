@@ -36,6 +36,7 @@ import { NODE_TARGET, NODE_RUNTIME_RANGE, NODE_RUNTIME_RANGES, SUPPORTED_NODE_TA
 import type { RegistryOriginOptions } from "./rpc-contract-lock";
 import { validateDependencyVersionRange } from "./dependency-range";
 import { readProjectDescriptorFile } from "./descriptor-files";
+import { prepareUi } from "./ui-bundle";
 import {
   detectRuntimeBinaryFingerprint,
   inspectNativeBinary,
@@ -63,7 +64,7 @@ import { ownedRpcPlugins, revalidateOwnedRpc } from "./rpc-authoring-plugin";
 import { validateBaselineSource } from "./rpc-baseline";
 import { authority, importProjection, importedContractsForRoles, importedDependenciesForRoles } from "./rpc-package-imports";
 import { withBaselineLease } from "./rpc-baseline-store";
-import { workerResolutionOptions } from "./rpc-runtime-inputs";
+import { runtimePathIdentity, workerResolutionOptions } from "./rpc-runtime-inputs";
 import { emptyModelProjection, MODEL_PROJECTION_ARCHIVE_PATH, MODEL_PROJECTION_PATH, projectionDocumentBytes, validateModelProjectionSet } from "./rpc-model-projection";
 import { consumerRequirementsOuter, readConsumerRequirements } from "./rpc-consumer-requirements";
 import type { OuterObject } from "./rpc-baseline-json";
@@ -223,7 +224,7 @@ export async function buildDevPackage(options: DevBuildOptions): Promise<void> {
             webRoot = resolve(stagingRoot, "web");
             await buildWebAssetsLocked(project, webRoot);
           }
-          const result = await buildEsbuild(devBuildOptions(project, bundlePath));
+          const result = await buildEsbuild(workerBuildOptions(project, "dev", bundlePath));
           const workerNoticePath = await writeWorkerNotice(project, bundlePath, result.metafile);
           await emitDevTree(project, rid, bundlePath, workerNoticePath, webRoot);
         },
@@ -240,18 +241,18 @@ export async function buildDevPackage(options: DevBuildOptions): Promise<void> {
   });
 }
 
-function devBuildOptions(project: PreparedProject, bundlePath: string): BuildOptions {
+function workerBuildOptions(project: PreparedProject, mode: "dev" | "release", bundlePath?: string): BuildOptions {
   return {
     absWorkingDir: project.root,
     entryPoints: [resolveInside(project.root, project.config.entry, "entry")],
-    outfile: bundlePath,
+    ...(bundlePath === undefined ? { write: false, logLevel: "silent" } : { outfile: bundlePath, logLevel: "info" }),
     bundle: true,
     platform: "node",
     format: "cjs",
     target: NODE_TARGET,
     sourcemap: false,
     metafile: true,
-    logLevel: "info",
+    ...(mode === "release" ? { minify: true, legalComments: "none" } : {}),
     ...workerResolutionOptions(project.sdk),
     ...(project.ownedRpc === undefined ? {} : { tsconfigRaw: {} }),
     plugins: ownedRpcPlugins(project),
@@ -339,7 +340,7 @@ async function watchDevPackage(projectRoot: string, rid: SunderRid, options: Reg
     let buildContext: BuildContext;
     try {
       buildContext = await context({
-        ...devBuildOptions(project, bundlePath),
+        ...workerBuildOptions(project, "dev", bundlePath),
         // This plugin replays immutable, captured input bytes. These private
         // intermediates cannot activate a package: emitDevTree revalidates the
         // complete source/identity snapshot immediately before publication.
@@ -368,6 +369,8 @@ async function watchDevPackage(projectRoot: string, rid: SunderRid, options: Reg
       ...Object.values(project.config.nativeAssets ?? {}).flatMap(assets => assets.map(asset => resolveInside(project.root, asset.sourcePath, "native asset source"))),
     ].map(inputIdentity));
     const affects = (paths: Iterable<string>, changed: string): boolean => [...paths].some(path => path === changed || isInside(changed, path));
+    const uiRoot = project.config.ui && inputIdentity(resolve(project.root, project.config.ui.root));
+    const icons = project.config.ui?.views.flatMap(view => view.icon ? [inputIdentity(resolve(project.root, view.icon))] : []);
     let worker = forceRestart;
     let web = forceRestart;
     let restart = forceRestart;
@@ -380,7 +383,11 @@ async function watchDevPackage(projectRoot: string, rid: SunderRid, options: Reg
         continue;
       }
       const workerInput = affects(session.workerInputs, path);
-      const webInput = affects(session.webInputs?.files ?? [], path)
+      // Only a revalidated service snapshot rules out a new UI file changing
+      // module resolution in the Worker. Raw Workers must resolve again.
+      const webInput = project.ownedRpc !== undefined && uiRoot !== undefined
+          && (path === uiRoot || isInside(uiRoot, path) || icons?.includes(path) === true)
+        || affects(session.webInputs?.files ?? [], path)
         || [...(session.webInputs?.publicDirectories ?? [])].some(directory => path === directory || isInside(directory, path));
       if (workerInput || webInput) {
         worker ||= workerInput;
@@ -544,23 +551,7 @@ export async function bundleProduction(project: PreparedProject, rid: SunderRid,
 export async function bundleProductionWithGeneratedRpcBindings(project: PreparedProject, rid: SunderRid, outputPath: string): Promise<string> {
   if (!SUPPORTED_RIDS.includes(rid)) throw new Error(`Unsupported exact RID '${rid}'.`);
   await mkdir(dirname(outputPath), { recursive: true });
-  const result = await buildEsbuild({
-    absWorkingDir: project.root,
-    entryPoints: [resolveInside(project.root, project.config.entry, "entry")],
-    outfile: outputPath,
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    target: NODE_TARGET,
-    sourcemap: false,
-    metafile: true,
-    minify: true,
-    legalComments: "none",
-    logLevel: "info",
-    ...workerResolutionOptions(project.sdk),
-    ...(project.ownedRpc === undefined ? {} : { tsconfigRaw: {} }),
-    plugins: ownedRpcPlugins(project),
-  });
+  const result = await buildEsbuild(workerBuildOptions(project, "release", outputPath));
   return await writeWorkerNotice(project, outputPath, result.metafile);
 }
 
@@ -751,14 +742,17 @@ export async function aggregateAndPack(
         if (targets.some((target) => target.role === "app")) completeRoles.add("app");
         const complete = configuredRpcDeclarations(project, completeRoles);
         if (canonicalizeDescriptor(asJsonValue(complete)) !== canonicalizeDescriptor(asJsonValue(declarations))) throw new Error("Owned release requires the complete source provider/use set, including every runtime provider.");
-        // Prebuilt leaves are not source evidence. Compile fresh ordinary source
-        // and compare the production module too, even for metadata-identical edits.
-        const fresh = await buildEsbuild({ absWorkingDir: project.root, entryPoints: [resolveInside(project.root, project.config.entry, "entry")],
-          bundle: true, platform: "node", format: "cjs", target: NODE_TARGET, sourcemap: false, minify: true, legalComments: "none", logLevel: "silent",
-          ...workerResolutionOptions(project.sdk), tsconfigRaw: {}, write: false, plugins: ownedRpcPlugins(project) });
+      }
+      if (project.ownedRpc || project.config.ui) {
+        // Inspect current Worker inputs even if the UI was added after the
+        // leaves were built. A matching module hash alone cannot prove that
+        // its source files are outside the public bundle.
+        const fresh = await buildEsbuild(workerBuildOptions(project, "release"));
+        await checkWorkerInputs(project, fresh.metafile);
         const expectedHash = sha256(fresh.outputFiles![0]!.contents);
         for (const leaf of leaves) if (leaf.manifest.targets[0]!.role === "runtime" && leaf.files.get(NODE_WORKER_ENTRY_POINT)?.sha256 !== expectedHash) throw new Error("Prebuilt Worker module differs from fresh full ordinary source; rebuild before release packing.");
       }
+      const ui = await prepareUi(project);
       const stagedPackage = await stageGeneratedDirectory(
         packageRoot,
         "Sunder package aggregate generated output v1\n",
@@ -807,7 +801,7 @@ export async function aggregateAndPack(
           const projectionPath = resolve(stagingRoot, ...MODEL_PROJECTION_ARCHIVE_PATH.split("/"));
           await mkdir(dirname(projectionPath), { recursive: true });
           await writeFile(projectionPath, packageProjectionBytes(project, aggregateManifest.contractBundles.map(bundle => bundle.contractId)));
-          await writeCanonicalPackageMetadata(stagingRoot, aggregateManifest);
+          await writeCanonicalPackageMetadata(stagingRoot, aggregateManifest, ui);
         },
       );
       const stagedArchive: StagedOutput = {
@@ -821,7 +815,7 @@ export async function aggregateAndPack(
       const stagedOutputs = [stagedPackage.output, stagedPackage.marker, stagedArchive, stagedEvidence];
       try {
         const maximum = project.config.maximumPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES;
-        const bytes = await writeDeterministicZip(stagedPackage.output.stagedPath, stagedArchive.stagedPath, maximum);
+        const bytes = await writeDeterministicZip(stagedPackage.output.stagedPath, stagedArchive.stagedPath, maximum, !!ui);
         const evidence = await createPackageOwnershipEvidence(
           stagedPackage.output.stagedPath,
           aggregateManifest,
@@ -831,6 +825,7 @@ export async function aggregateAndPack(
         );
         await writeJson(stagedEvidence.stagedPath, evidence);
         const commit = async (): Promise<void> => {
+          await ui?.revalidate();
           await revalidateOwnedRpc(project);
           assertRpcReleaseSupported(project);
           await commitStagedOutputs(stagedOutputs);
@@ -881,6 +876,7 @@ async function emitDevTree(
   const manifest = createManifest(project, targets);
   await withOutputLocks([root], async () => {
     await assertReplaceableGeneratedDirectory(root);
+    const ui = await prepareUi(project);
     const stagedDirectory = await stageGeneratedDirectory(
       root,
       "Sunder Node dev generated output v1\n",
@@ -896,11 +892,12 @@ async function emitDevTree(
           await copyDirectory(webRoot, resolve(stagingRoot, "payload", "app", rid));
         }
         await copyContracts(project, stagingRoot, new Set(targets.map(target => target.role)));
-        await writeCanonicalPackageMetadata(stagingRoot, manifest);
+        await writeCanonicalPackageMetadata(stagingRoot, manifest, ui);
       },
     );
     const stagedOutputs = [stagedDirectory.output, stagedDirectory.marker];
     try {
+      await ui?.revalidate();
       await revalidateOwnedRpc(project);
       beforeCommit?.();
       await commitStagedOutputs(stagedOutputs);
@@ -1050,12 +1047,24 @@ async function copyNativeAssets(project: PreparedProject, rid: SunderRid, packag
   }
 }
 
+async function checkWorkerInputs(project: PreparedProject, metafile: Metafile | undefined): Promise<void> {
+  if (!project.config.ui) return;
+  if (!metafile) throw new Error("Missing Worker input metadata.");
+  const canonical = runtimePathIdentity(project.root, await realpath(project.root));
+  const ui = canonical(resolve(project.root, project.config.ui.root));
+  for (const id of Object.keys(metafile.inputs)) {
+    if (!isVirtualBundlerModuleId(id) && isInside(ui, canonical(resolve(project.root, id))))
+      throw new Error("The portable UI bundle must not include Worker source files.");
+  }
+}
+
 async function writeWorkerNotice(
   project: PreparedProject,
   bundlePath: string,
   metafile: Metafile | undefined,
 ): Promise<string> {
   if (metafile === undefined) throw new Error("esbuild did not return required bundled-module attribution metadata.");
+  await checkWorkerInputs(project, metafile);
   const moduleIds = new Set<string>();
   for (const output of Object.values(metafile.outputs)) {
     for (const [moduleId, contribution] of Object.entries(output.inputs)) {
@@ -1205,16 +1214,24 @@ function webTarget(app: AppConfig, rid: SunderRid, project: LoadedProject): Targ
   };
 }
 
-async function writeCanonicalPackageMetadata(root: string, manifest: PackageManifest): Promise<{ contentIdentity: string }> {
+async function writeCanonicalPackageMetadata(root: string, manifest: PackageManifest,
+  ui?: Awaited<ReturnType<typeof prepareUi>>): Promise<{ contentIdentity: string }> {
   const manifestPath = resolve(root, ...MANIFEST_PATH.split("/"));
   await mkdir(dirname(manifestPath), { recursive: true });
-  await writeJson(manifestPath, manifest);
+  if (ui) {
+    if (!manifest.targets.length || manifest.targets.some(t => t.role !== "runtime" || t.kind !== "worker"))
+      throw new Error("Portable Node packages require only exact Worker leaves.");
+    const usesContracts = [...manifest.usesContracts, ...ui.uses];
+    if (usesContracts.length > 128) throw new Error("A package may declare at most 128 contract uses.");
+    await ui.write(root);
+    await writeJson(manifestPath, { ...manifest, manifestVersion: 3, usesContracts, ui: ui.declaration });
+  } else await writeJson(manifestPath, manifest);
   if ((await stat(manifestPath)).size > MAXIMUM_METADATA_BYTES) throw new Error("Package manifest exceeds the 1 MiB metadata limit.");
-  const entries = await enumerateCanonicalFiles(root);
+  const entries = await enumerateCanonicalFiles(root, !!ui);
   if (entries.length + 1 > MAXIMUM_ARCHIVE_ENTRIES) {
     throw new Error(`Canonical package output exceeds the ${MAXIMUM_ARCHIVE_ENTRIES}-file content-index limit.`);
   }
-  for (const entry of entries) { canonicalArchivePath(entry); assertProjectionPath(entry); }
+  for (const entry of entries) assertProjectionPath(entry);
   const files: ContentIndexEntry[] = [];
   for (const entry of entries.filter((entry) => entry !== INDEX_PATH)) {
     const path = resolve(root, ...entry.split("/"));
@@ -1299,8 +1316,8 @@ async function createPackageOwnershipEvidence(
       .map(([path, item]) => `${path} (${item.detail})`)
       .join(", ")}.`);
   }
-  const payloadEntries = entries.filter((entry) => entry.path.startsWith("payload/"));
-  const metadataEntries = entries.filter((entry) => entry.path.startsWith("manifest/"));
+  const payloadEntries = entries.filter((entry) => entry.path.startsWith("payload/") || entry.path.startsWith("ui/objects/"));
+  const metadataEntries = entries.filter((entry) => entry.path.startsWith("manifest/") || entry.path === "ui/objects.json");
   const contentIndexBytes = (await stat(resolve(packageRoot, ...INDEX_PATH.split("/")))).size;
   return {
     schemaVersion: 1,
@@ -1333,7 +1350,7 @@ function targetPayloadOwnership(
   return null;
 }
 
-async function enumerateCanonicalFiles(root: string): Promise<string[]> {
+async function enumerateCanonicalFiles(root: string, portable = false): Promise<string[]> {
   const output: string[] = [];
   const visit = async (directory: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -1346,7 +1363,7 @@ async function enumerateCanonicalFiles(root: string): Promise<string[]> {
   };
   await visit(root);
   const paths = output.sort(ordinal);
-  for (const path of paths) canonicalArchivePath(path);
+  for (const path of paths) canonicalArchivePath(path, portable);
   validatePortablePathCollisions(paths);
   return paths;
 }
@@ -1798,11 +1815,12 @@ function canonicalWebRoute(value: string): boolean {
   return value.slice(1).split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== ".." && /^[A-Za-z0-9._~-]+$/u.test(segment));
 }
 
-function canonicalArchivePath(value: unknown): string {
+function canonicalArchivePath(value: unknown, portable = false): string {
   if (typeof value !== "string" || !isArchiveRelativePath(value, 240, 32)) {
     throw new Error("Target leaf content index contains an invalid canonical archive path.");
   }
-  if (!value.startsWith("manifest/") && !value.startsWith("payload/")) {
+  if (!value.startsWith("manifest/") && !value.startsWith("payload/")
+      && !(portable && /^ui\/objects(?:\.json|\/[a-f0-9]{64})$/u.test(value))) {
     throw new Error(`Target leaf content index path '${value}' is outside canonical package roots.`);
   }
   return value;
@@ -2185,11 +2203,11 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function writeDeterministicZip(root: string, outputPath: string, maximumBytes: number): Promise<number> {
+async function writeDeterministicZip(root: string, outputPath: string, maximumBytes: number, portable: boolean): Promise<number> {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes <= 0 || maximumBytes > MAXIMUM_COMPRESSED_PACKAGE_BYTES) {
     throw new Error(`maximumPackageBytes must be from 1 through ${MAXIMUM_COMPRESSED_PACKAGE_BYTES}.`);
   }
-  const files = await enumerateCanonicalFiles(root);
+  const files = await enumerateCanonicalFiles(root, portable);
   if (files.length > MAXIMUM_ARCHIVE_ENTRIES) throw new Error(`Package archive contains more than ${MAXIMUM_ARCHIVE_ENTRIES} files.`);
   const centralParts: Buffer[] = [];
   let totalUncompressedBytes = 0;
@@ -2198,7 +2216,6 @@ async function writeDeterministicZip(root: string, outputPath: string, maximumBy
   const writer = new BoundedFileWriter(handle, maximumBytes);
   try {
     for (const path of files) {
-      canonicalArchivePath(path);
       const fullPath = resolve(root, ...path.split("/"));
       const observed = await stat(fullPath);
       const observedBytes = observed.size;

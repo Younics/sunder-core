@@ -2,7 +2,8 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-export async function readProjectDescriptorFile(root: string, path: string, label: string, maximumBytes = 4_194_304): Promise<Buffer> {
+export async function readProjectDescriptorFile(root: string, path: string, label: string, maximumBytes = 4_194_304,
+  options?: { readonly rejectHardLinks: boolean }): Promise<Buffer> {
   const beforePath = await inspectRegularProjectFile(root, path, label);
   let handle: FileHandle;
   try {
@@ -24,6 +25,7 @@ export async function readProjectDescriptorFile(root: string, path: string, labe
     if (!beforeHandle.isFile() || !sameStableFile(beforePath, beforeHandle)) {
       throw changedDuringReadError(label);
     }
+    if (options?.rejectHardLinks && beforeHandle.nlink !== 1n) throw new Error(`${label} must not be a hard link.`);
     if (beforeHandle.size > BigInt(maximumBytes)) throw new Error(`${label}: rpc-authoring.source-limit-exceeded: input exceeds ${maximumBytes} bytes.`);
     // Never let a concurrently growing input turn a bounded read into readFile's
     // unbounded allocation. Read at most the admitted size in bounded chunks.

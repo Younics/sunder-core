@@ -39,7 +39,7 @@ function isCanonicalInput(path) {
   return /^(?:specs|compatibility|eng\/(?:platform-contracts|compatibility))\//u.test(path)
     || /(?:^|\/)sunder-contracts\.(?:lock|owned)\.json$/u.test(path)
     || path.endsWith(".rpc.json")
-    || /(?:^|\/)(?:test|tests|template|template-react-node|templates)\//u.test(path);
+    || /(?:^|\/)(?:test|tests|template|template-react-node|template-ui-node|templates)\//u.test(path);
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

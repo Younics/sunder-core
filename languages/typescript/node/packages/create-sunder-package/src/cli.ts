@@ -13,6 +13,11 @@ const PRESETS: ReadonlyMap<string, ScaffoldPreset> = new Map([
     defaultOutput: "sunder-node-package",
     label: "Node process",
   }],
+  ["ui-node", {
+    templateDirectory: "template-ui-node",
+    defaultOutput: "sunder-ui-node-package",
+    label: "portable view + Node process",
+  }],
   ["react-node", {
     templateDirectory: "template-react-node",
     defaultOutput: "sunder-react-node-package",
@@ -36,6 +41,8 @@ async function main(): Promise<void> {
   if (packageName.length === 0 || packageName.length > 256 || packageName.trim() !== packageName || /\p{Cc}/u.test(packageName)) {
     throw new Error("--package-name must be trimmed, non-empty, control-free, and at most 256 characters.");
   }
+  if (options.preset === "ui-node" && packageName.length > 128)
+    throw new Error("--package-name must fit the 128-character view name limit.");
   try {
     const existing = await readdir(output);
     if (existing.length > 0) throw new Error(`Output directory '${output}' is not empty.`);
@@ -54,6 +61,21 @@ async function main(): Promise<void> {
     ["SUNDER_PACKAGE_ID", escapeMarkdown(packageId)],
     ["SUNDER_PACKAGE_NAME", escapeMarkdown(packageName)],
   ]);
+  if (options.preset === "ui-node") {
+    // Keep service source, tests, lock, toolchain and API mapping identical to
+    // the headless starter. Only the presentation and its build step differ.
+    await copyTemplate(resolve(__dirname, "../template"), output, replacements, options.language);
+    const path = resolve(output, "package.json");
+    const project = JSON.parse(await readFile(path, "utf8"));
+    const { version } = JSON.parse(await readFile(resolve(__dirname, "../package.json"), "utf8"));
+    project.dependencies["@younics/sunder-sdk"] = `^${version}`;
+    project.devDependencies["@younics/sunder-package-tool"] = `^${version}`;
+    project.devDependencies.esbuild = "0.28.2";
+    project.scripts.bundle = `sunder-package generate && esbuild src/view.${options.language} --bundle --platform=browser --target=es2023 --format=esm --minify --outfile=bundle/view.mjs`;
+    for (const script of ["sunder:dev", "sunder:dev:once", "build", "smoke", "package"])
+      project.scripts[script] = `npm run bundle && ${project.scripts[script]}`;
+    await writeFile(path, JSON.stringify(project, null, 2) + "\n");
+  }
   await copyTemplate(templateRoot, output, replacements, options.language);
   process.stdout.write(`Created Sunder ${preset.label} ${options.language === "js" ? "JavaScript" : "TypeScript"} package at ${output}\n\nNext steps:\n  npm install\n  npm test\n  npm run sunder:dev\n  npm run build\n  npm run smoke\n  npm run package\n\nPrivate services follow your package version and need no Accept/Freeze. Review and commit sunder-contracts.lock.json. Public services require explicit contracts accept/freeze.\n`);
 }

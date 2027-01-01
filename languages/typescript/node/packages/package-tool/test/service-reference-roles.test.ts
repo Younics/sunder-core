@@ -12,6 +12,7 @@ import { parseContractLock } from "../src/rpc-contract-lock";
 import { publishContractCache } from "../src/rpc-contract-cache";
 import { publishModelProjectionCache } from "../src/rpc-model-projection-cache";
 import { preparePackageImports } from "../src/rpc-package-imports";
+import { prepareUi } from "../src/ui-bundle";
 import { canonicalCandidateFixture } from "./model-projection-fixtures";
 import { emptyLock, fixtureSource, installFixtureSdk } from "./service-fixtures";
 
@@ -94,6 +95,23 @@ for (const language of ["ts", "js"] as const) test(`${language} reference role c
       assert.deepEqual(runtime.config.usesContracts!.map(use=>[use.role,use.contractId,use.actions]), [
         ["runtime",behaviorId,["discover"]],["runtime",controlId,["discover"]],
       ]);
+    });
+    await t.test("portable UI references follow each view's shared and local method selection", async () => {
+      const run = `${behaviorId}:behavior:run`, watch = `${behaviorId}:behavior:watch`, step = `${controlId}:run-control:step`;
+      await writeFile(join(c.root, "app/view.mjs"), "export const mount=()=>({dispose(){}});");
+      const select = (rpcMethods: string[], desktop?: string[]) => prepareUi({
+        ...runtime, config: { ...runtime.config, ui: { root: "app", entry: "view.mjs", views: [
+          { viewId: "example.roles.main", displayName: "Main", route: "/", defaultPlacement: "middle", showInHotbar: true,
+            access: { rpcMethods, ...(desktop ? { desktop: { rpcMethods: desktop } } : {}) } },
+          { viewId: "example.roles.other", displayName: "Other", route: "/other", defaultPlacement: "middle", showInHotbar: true,
+            access: { rpcMethods: [watch, step] } },
+        ] } },
+      });
+      await select([watch]);
+      await select([run, step]);
+      await assert.rejects(select([run]), /Role 'ui' has no reviewed discover use/);
+      await assert.rejects(select([run], [step]), /Role 'ui' has no reviewed discover use/);
+      await assert.rejects(select([], [run]), /Role 'ui' has no reviewed discover use/);
     });
     await t.test("Unrelated App Models add no uses; unused invalid metadata still fails the full graph", async () => {
       await c.configure(true); await contractsCommand("check", c.root);

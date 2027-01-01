@@ -55,10 +55,21 @@ export async function editPrivateProjectMetadata(root: string, request: PrivateM
     if (typeof newId !== "string" || !isPackageId(newId) || !isPackageId(newId + ".messages.provider") || !isPackageId(newId + ".main") || typeof newName !== "string"
       || !newName.length || newName.length > 256 || newName.trim() !== newName || /\p{Cc}/u.test(newName)) throw new Error("metadata.identity: Invalid package or derived metadata.");
     const allowed = structuredClone(before); allowed.id = newId; allowed.name = newName;
-    const app = allowed.app as { views: Array<{ viewId: string; displayName: string }> } | undefined;
-    if (app) for (const view of app.views) {
+    const presentation = (allowed.app ?? allowed.ui) as { views: Array<{
+      viewId: string; displayName: string; access?: { rpcMethods?: string[] };
+    }> } | undefined;
+    if (allowed.ui && project.config.ui?.links?.length)
+      throw new Error("metadata.identity: Custom view links require manual review.");
+    if (presentation) for (const view of presentation.views) {
       if (view.viewId !== project.config.id + ".main") throw new Error("metadata.identity: Custom view identities require manual review.");
       view.viewId = newId + ".main";
+      if (allowed.ui) {
+        const access = view.access;
+        if (!access || Object.keys(access).length !== 1 || access.rpcMethods?.length !== 1
+            || access.rpcMethods[0] !== project.config.id + ".messages:messages:send")
+          throw new Error("metadata.identity: Custom portable access requires manual review.");
+        access.rpcMethods[0] = newId + ".messages:messages:send";
+      }
       if (view.displayName === project.config.name) {
         if (newName.length > 128) throw new Error("metadata.identity: Mirrored view names must fit the 128-character view limit.");
         view.displayName = newName;

@@ -23,6 +23,8 @@
     "!template/.sunder",
     "template-react-node",
     "!template-react-node/.sunder",
+    "template-ui-node",
+    "!template-ui-node/.sunder",
     "README.md",
     "LICENSE",
     "NOTICE"

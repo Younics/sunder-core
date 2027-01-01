@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, copyFile, mkdir, open, readFile, readlink, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, link, mkdir, open, readFile, readlink, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
@@ -12,6 +12,8 @@ import { inflateRawSync } from "node:zlib";
 import { canonicalizeDescriptor, parseRpcContractDescriptor, type JsonValue } from "@younics/sunder-sdk";
 import { currentRid, SUPPORTED_RIDS, SUPPORTED_WORKER_CAPABILITIES } from "../src/model";
 import { contractsCommand } from "../src/rpc-contracts";
+import { verifyUiInventory } from "../src/ui-inventory";
+import { prepareUi } from "../src/ui-bundle";
 import { buildModuleTarget, buildModuleTargetForPreparedProject, smokeModuleTarget } from "../src/module";
 import { classifyBundlerVirtualPackage, resolveRolldownPackageJsonFromVite } from "../src/notices";
 import { targetLeafDiscoveryKey, withOutputLocks } from "../src/output";
@@ -366,6 +368,192 @@ test("target leaves are AggregateSunderPackageTask-compatible thin runtime-backe
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("one portable UI serves unchanged Worker leaves with exact per-view access and verified objects", async () => {
+  const root = await createFixture();
+  try {
+    const configPath = resolve(root, "sunder.package.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    const worker = await prepareProject(root);
+    const module = resolve(root, "worker.cjs");
+    await bundleProduction(worker, currentRid(), module);
+    const rids = ["win-x64", "linux-arm64"] as const;
+    for (const rid of rids) await writeTargetLeaf({ project: worker, rid, modulePath: module,
+      workerNoticePath: workerNoticePath(root), discoveryRoot: targetDiscoveryRoot(worker) });
+    const entry = Buffer.from("export function mount({root}) { root.textContent='Ready'; return { dispose(){} }; }\n");
+    const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+    await mkdir(resolve(root, "bundle"));
+    await writeFile(resolve(root, "bundle/view.mjs"), entry);
+    await writeFile(resolve(root, "bundle/module.wasm"), wasm);
+    await writeFile(resolve(root, "bundle/alias.wasm"), wasm);
+    const icon = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    await mkdir(resolve(root, "assets"), { recursive: true });
+    await writeFile(resolve(root, "assets/example.png"), icon);
+    const ui = { root: "bundle", entry: "view.mjs", views: [
+      { viewId: config.id + ".main", displayName: "Example", route: "/", defaultPlacement: "middle", showInHotbar: true,
+        icon: "assets/example.png", access: { rpcMethods: ["example.rpc:messages:send"] } },
+      { viewId: config.id + ".settings", displayName: "Settings", route: "/settings", defaultPlacement: "rightTop", showInHotbar: false,
+        access: { settings: ["display"], desktop: { rpcMethods: ["example.rpc:messages:watch"], settings: ["endpoint"] } } },
+    ] };
+    await writeFile(configPath, JSON.stringify({ ...config, ui }));
+    await buildDevPackage({ projectPath: root, watch: false });
+    const dev = JSON.parse(await readFile(resolve(root, "dist/sunder-dev/manifest/sunder-package.json"), "utf8"));
+    const packed = await aggregateAndPack(root);
+    const first = await readFile(packed.archivePath);
+    const entries = zipEntries(first);
+    const get = (name: string) => assertSingle(entries.filter(e => e.name === name)).data;
+    const manifest = JSON.parse(get("manifest/sunder-package.json").toString());
+    assert.equal(manifest.manifestVersion, 3);
+    assert.deepEqual(dev.ui, manifest.ui);
+    assert.deepEqual(manifest.ui.requiredHostCapabilities, ["core.v1", "rpc.v1", "settings.v1", "views.v1"]);
+    assert.deepEqual(manifest.ui.views[0].access, { rpcMethods: ["example.rpc:messages:send"], resources: [], stackProviders: [], settings: [] });
+    assert.deepEqual(manifest.ui.views[1].access.desktop, ui.views[1]!.access.desktop);
+    assert.deepEqual(manifest.usesContracts, [{ role: "ui", contractId: "example.rpc", required: true,
+      contractVersion: worker.contracts[0]!.descriptor.version, abiSha256: worker.contracts[0]!.abiSha256, actions: ["discover", "invoke", "subscribe"] }]);
+    assert.deepEqual(manifest.targets.map((t: { role: string; rid: string }) => [t.role, t.rid]), rids.map(rid => ["runtime", rid]));
+    assert.deepEqual(get("payload/runtime/shared/bin/worker.cjs"), await readFile(module));
+    assert.deepEqual(get("payload/shared/assets/example.png"), icon);
+    assert.equal(entries.filter(e => e.name.endsWith("/example.png")).length, 1);
+    const inventory = get("ui/objects.json");
+    assert.equal(sha256(inventory), manifest.ui.inventorySha256);
+    const objects = entries.filter(e => e.name.startsWith("ui/objects/"));
+    assert.equal(objects.length, 2);
+    verifyUiInventory(inventory, objects.map(e => [e.name.slice("ui/objects/".length), e.data]));
+    const evidence = JSON.parse(await readFile(packed.evidencePath, "utf8"));
+    assert.equal(evidence.payloadBytes + evidence.metadataBytes, entries.reduce((sum, e) => sum + e.data.length, 0));
+    assert.deepEqual(await readFile((await aggregateAndPack(root)).archivePath), first);
+
+    const snapshot = await prepareUi(await prepareProject(root));
+    const oversized = Buffer.from(icon);
+    oversized.writeUInt32BE(8193, 16);
+    await writeFile(resolve(root, "assets/example.png"), oversized);
+    await assert.rejects(snapshot!.revalidate(), /dimensions/);
+    await writeFile(resolve(root, "assets/example.png"), icon);
+    await writeFile(resolve(root, "bundle/new.css"), ".app{}");
+    await assert.rejects(snapshot!.revalidate(), /bundle changed/);
+    await rm(resolve(root, "bundle/view.mjs"));
+    await assert.rejects(aggregateAndPack(root), /nonempty JavaScript module/);
+    assert.deepEqual(await readFile(packed.archivePath), first);
+    await assert.rejects(buildDevPackage({ projectPath: root, watch: false }), /nonempty JavaScript module/);
+    assert.deepEqual(await readFile(resolve(root, "dist/sunder-dev/ui/objects.json")), inventory);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("portable UI configuration rejects overlapping outputs, permissions and undeclared services", async () => {
+  const root = await createFixture();
+  try {
+    const path = resolve(root, "sunder.package.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    const view = { viewId: config.id + ".main", displayName: "Main", route: "/", defaultPlacement: "middle",
+      showInHotbar: true, access: {} };
+    const ui = { root: "bundle", entry: "entry.js", views: [view] };
+    await mkdir(resolve(root, "bundle"));
+    await writeFile(resolve(root, "bundle/entry.js"), "export const mount=()=>({dispose(){}});");
+    async function reject(change: unknown, error: RegExp): Promise<void> {
+      await writeFile(path, JSON.stringify(change));
+      await assert.rejects(prepareProject(root).then(prepareUi), error);
+    }
+    await reject({ ...config, app: {}, ui }, /either/);
+    await reject({ ...config, ui: { ...ui, root: "Dist/views" } }, /generated/);
+    await symlink(resolve(root, "bundle"), resolve(root, "redirect"), process.platform === "win32" ? "junction" : "dir");
+    await reject({ ...config, ui, outputDirectory: "redirect/out" }, /regular directories/);
+    await mkdir(resolve(root, "out"));
+    for (const container of ["targets", ".sunder-module"]) {
+      const path = resolve(root, "out", container);
+      await symlink(resolve(root, "bundle"), path, process.platform === "win32" ? "junction" : "dir");
+      await reject({ ...config, ui, outputDirectory: "out" }, /regular directories/);
+      await rm(path, { force: true });
+    }
+    await reject({ ...config, ui: { ...ui, root: "src" } }, /dedicated/);
+    await reject({ ...config, ui: { ...ui, requiredHostCapabilities: ["rpc.extended-deadline.v1"] } }, /selected RPC/);
+    await writeFile(path, JSON.stringify({ ...config, ui }));
+    await writeFile(resolve(root, "src/worker.ts"), `import "../bundle/helper";\n${packageServiceSource()}`);
+    await writeFile(resolve(root, "bundle/helper.ts"), "export const message = 'private';");
+    await assert.rejects(buildDevPackage({ projectPath: root, watch: false }), /Worker source files/);
+    await writeFile(resolve(root, "src/worker.ts"), packageServiceSource());
+    await rm(resolve(root, "bundle/helper.ts"));
+    await reject({ ...config, ui, nativeAssets: { "win-x64": [{ sourcePath: "bundle/helper.node", targetPath: "lib/helper.node" }] } }, /dedicated/);
+    const access = (access: unknown) => ({ ...config, ui: { ...ui, views: [{ ...view, access }] } });
+    await reject(access({ settings: ["key"] }), /hidden settings/);
+    await reject(access({ desktop: {} }), /Empty/);
+    await reject(access({ resources: ["rpc.content.read"] }), /selected RPC/);
+    await reject(access({ rpcMethods: ["example.rpc:messages:missing"] }), /owned Worker/);
+    await reject(access({ extensionMethods: ["example.rpc:messages:send"] }), /owned Worker/);
+    const rpcMethods = ["example.rpc:messages:send"];
+    await reject({ ...config, ui: { ...ui, views: [{ ...view, access: { rpcMethods } },
+      { ...view, viewId: config.id + ".detail", route: "/detail", access: { desktop: { rpcMethods } } }] } }, /paired views/);
+    await reject({ ...config, ui: { ...ui, links: [{ fromPackage: config.id, fromView: view.viewId,
+      toPackage: config.id, toView: config.id + ".settings" }] } }, /Invalid portable UI link/);
+    await mkdir(resolve(root, "assets"), { recursive: true });
+    await writeFile(resolve(root, "assets/fake.png"), Buffer.from("GIF89a\x01\x00\x01\x00", "latin1"));
+    await reject({ ...config, ui: { ...ui, views: [{ ...view, icon: "assets/fake.png" }] } }, /signature/);
+    await link(resolve(root, "src/worker.ts"), resolve(root, "bundle/source.js"));
+    await reject({ ...config, ui }, /hard link/);
+    await rm(resolve(root, "bundle/source.js"));
+    await symlink(resolve(root, "src"), resolve(root, "bundle/linked"), process.platform === "win32" ? "junction" : "dir");
+    await reject({ ...config, ui }, /regular portable UI files/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("portable UI added to prebuilt raw Workers rejects private input overlap and stale modules", async () => {
+  const root = await createFixture();
+  try {
+    const configPath = resolve(root, "sunder.package.json");
+    const { services, ...config } = JSON.parse(await readFile(configPath, "utf8"));
+    const worker = { ...config, entry: services.module };
+    const ui = { root: "bundle", entry: "view.mjs", views: [{ viewId: config.id + ".main",
+      displayName: "Example", route: "/", defaultPlacement: "middle", showInHotbar: true, access: {} }] };
+    await rm(resolve(root, "sunder-contracts.lock.json"));
+    await writeFile(configPath, JSON.stringify(worker));
+    await mkdir(resolve(root, "bundle"));
+    await writeFile(resolve(root, "bundle/view.mjs"), "export function mount(){return {dispose(){}}}");
+    await writeFile(resolve(root, "bundle/private.json"), '{"message":"Hello"}');
+    const entry = resolve(root, worker.entry);
+    await writeFile(entry, 'import data from "../bundle/private.json"; console.log(data.message);');
+    await buildModuleTarget({ projectPath: root });
+    await writeFile(configPath, JSON.stringify({ ...worker, ui }));
+    await assert.rejects(aggregateAndPack(root), /Worker source files/);
+    await assert.rejects(buildDevPackage({ projectPath: root, watch: false }), /Worker source files/);
+    await rename(resolve(root, "bundle/private.json"), resolve(root, "src/private.json"));
+    await writeFile(entry, 'import data from "./private.json"; console.log(data.message);');
+    const first = await aggregateAndPack(root);
+    const archive = await readFile(first.archivePath);
+    assert.equal(zipEntries(archive).filter(e => e.name.startsWith("ui/objects/")).length, 1);
+    await writeFile(entry, 'console.log("New module");');
+    await assert.rejects(aggregateAndPack(root), /Prebuilt Worker module differs/);
+    assert.deepEqual(await readFile(first.archivePath), archive);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("portable UI extensions require public declarations without a local implementation", async () => {
+  const root = await createFixture();
+  try {
+    const path = resolve(root, "sunder.package.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    const view = { viewId: config.id + ".main", displayName: "Example", route: "/", defaultPlacement: "middle",
+      showInHotbar: true, access: { extensionMethods: ["example.extension:editor:read"] } };
+    const ui = { root: "bundle", entry: "view.mjs", views: [view] };
+    await mkdir(resolve(root, ui.root));
+    await writeFile(resolve(root, ui.root, ui.entry), "export const mount=()=>({dispose(){}});");
+    const service = (exposure: string) => packageServiceSource() + `
+      export const editor=defineService<{read():string}>(null,{declarationOnly:true,exposure:"${exposure}",contractId:"example.extension"});`;
+    await writeFile(path, JSON.stringify({ ...config, ui }));
+    await writeFile(resolve(root, "src/worker.ts"), service("package"));
+    await assert.rejects(prepareProject(root).then(prepareUi), /public extension/);
+    await writeFile(resolve(root, "src/worker.ts"), service("public"));
+    await contractsCommand("accept", root);
+    await contractsCommand("freeze", root);
+    await buildModuleTarget({ projectPath: root });
+    const packed = await aggregateAndPack(root);
+    const manifest = JSON.parse(await readFile(resolve(packed.packageRoot, "manifest/sunder-package.json"), "utf8"));
+    const use = assertSingle(manifest.usesContracts as { role: string; contractId: string; required: boolean; actions: string[] }[]);
+    assert.deepEqual([use.role, use.contractId, use.required, use.actions], ["ui", "example.extension", false, ["discover", "invoke"]]);
+    assert.deepEqual(manifest.ui.views[0].access.rpcMethods, view.access.extensionMethods);
+    assert.deepEqual(manifest.provides.map((item: { contractId: string }) => item.contractId), ["example.rpc"]);
+    await writeFile(path, JSON.stringify({ ...config, ui: { ...ui, views: [{ ...view, access: { rpcMethods: view.access.extensionMethods } }] } }));
+    await assert.rejects(prepareProject(root).then(prepareUi), /owned Worker/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("Vite web leaf aggregates with a Node Runtime leaf and preserves declarative views", async () => {
