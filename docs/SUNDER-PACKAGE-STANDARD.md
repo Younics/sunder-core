@@ -1,6 +1,6 @@
 # Sunder Package Standard
 
-This document describes archive format V1 and package manifest V1. It also specifies the draft manifest V2 extension for Browser presentations. [Single-project Avalonia authoring](package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental) supports experimental V2 builds. Publication and companion activation require compatible services.
+This document describes archive format V1, package manifest V1 and the draft manifest V2 extension for Browser presentations. [Manifest V3](../specs/ui/v1/portable-package.md) uses the same archive format with one optional portable UI for Desktop and Browser. See [portable package authoring](../specs/ui/v1/authoring.md) for examples. Publication and companion activation require compatible services.
 
 Source authoring and reviewed imports generate the manifest and contract evidence.
 Format validation establishes structural integrity; Registry/Host admission separately
@@ -21,7 +21,7 @@ A package version is published as one canonical universal `.sunderpkg` archive. 
 
 Managed .NET authors declare identity and runtime dependencies with `Sunder.Sdk.Packaging` attributes, and `Sunder.Package.Build` generates the manifest, development tree, and archive. Other toolchains may use their own validated source configuration. No authoring route should hand-copy the canonical output `manifest/sunder-package.json`; tooling must generate and validate it with the content index and target payload.
 
-A package normally declares at least one exact target. A shared-only package may declare zero targets only when it bundles at least one RPC contract descriptor.
+A package normally declares at least one exact target. A shared-only V1 package may declare zero targets when it bundles at least one RPC contract descriptor. A V3 UI-only package uses an empty `targets` array.
 
 ## Identity And Versions
 
@@ -183,8 +183,8 @@ framework and same-major Avalonia at least as new as the package requirement.
 
 ### Browser presentation (draft)
 
-Packages with a Browser presentation use `manifestVersion: 2`. All other packages
-keep `manifestVersion: 1`. The archive, index and projection encodings stay at V1.
+Packages with a native App and an additional Browser target use `manifestVersion: 2`.
+The archive, index and projection encodings for these packages stay at V1.
 A V2 package contains at least one native App target and exactly one additional
 `app/browser-wasm` target, for a maximum of thirteen targets. The Browser target
 has `kind: "browser"`, a nonempty `index.html` at its root, an SDK version and
@@ -374,6 +374,10 @@ A shared-only package has no module activation. Its descriptors remain available
 ## Canonical And Derived Artifacts
 
 The `.sunderpkg` is the only publication input and canonical package artifact. Registry publication validates and stores its exact bytes and SHA-256 before deriving projections.
+
+For manifest V3, [projection format 2](../specs/ui/v1/portable-package.md#registry-distribution)
+preserves the complete source index and puts the UI in `shared`. The following
+projection format 1 rules apply to manifests V1 and V2.
 
 A `.sunderprojection` is an immutable derivative for one of:
 

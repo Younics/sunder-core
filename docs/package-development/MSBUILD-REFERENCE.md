@@ -20,7 +20,7 @@ One library generates isolated Worker/App outputs, composition and one developme
 Use the versioned MSBuild SDK entry point in the canonical project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.5.0">
+<Project Sdk="Sunder.Package.Build/1.6.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
@@ -30,8 +30,8 @@ Use the versioned MSBuild SDK entry point in the canonical project:
 The SDK includes `Microsoft.NET.Sdk`; no additional Build `PackageReference` is needed.
 It is available on the first restore, unlike ordinary NuGet `buildTransitive` imports.
 It enables `SunderPackageProject`, selects all six RIDs for restore, and supplies
-an exact `Sunder.Sdk.Worker` reference. Build 1.5.0 defaults to Worker 1.5.0.
-The base SDK, Avalonia and Stacks packages remain at 1.4.0.
+an exact `Sunder.Sdk.Worker` reference. Build 1.6.0 defaults to Worker 1.6.0.
+Worker, Avalonia 1.5.0 and Stacks 1.5.0 depend on `Sunder.Sdk` 1.5.0.
 The SDK also enables lock files and copies implementation assemblies for role planning.
 Commit `packages.lock.json` and review it on upgrades. An existing Worker
 `PackageReference` takes precedence. With central package management, a
@@ -39,6 +39,15 @@ Commit `packages.lock.json` and review it on upgrades. An existing Worker
 Keep the Worker, core SDK and optional role SDKs on compatible versions. Build
 rejects a Worker from another major. For a repository-wide Build pin, set
 `msbuild-sdks` in `global.json` and use `<Project Sdk="Sunder.Package.Build">`.
+
+### Portable views
+
+Set `SunderPackagePortable` to `true` for manifest V3. For an Avalonia
+project, install `wasm-tools` and declare each view's access in a `SunderUiView`
+item. For a supplied ES module, set `SunderUiRoot` and `SunderUiEntry`.
+`SunderPackageUiOnly` skips the Worker reference and RID restore for
+standalone bundles. See [portable package authoring](../../specs/ui/v1/authoring.md)
+for complete examples, access declarations and test references.
 
 ### Advanced: building the tooling from source
 
@@ -79,7 +88,7 @@ See [task-loading details and regression coverage](https://github.com/Younics/su
 
 `Sunder.Package.Build` adds build targets that:
 
-- Generate an archive-format V1, Manifest V1 package with exact role/RID targets from SDK metadata, MSBuild declarations, and build output.
+- Generate an archive-format V1 package from SDK metadata, MSBuild declarations and build output. Native targets use exact RIDs; a portable UI is shared by all RIDs.
 - Emit an unpacked, content-indexed, consumer-valid `sunder-dev` archive tree after `dotnet build`.
 - Create a `.sunderpkg` archive after `dotnet publish`.
 - Provide an explicit `PackSunderPackage` MSBuild target.
@@ -262,7 +271,7 @@ test targets with the same SDK version as the package:
   <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="worker" Aliases="Worker" />
   <SunderPackageReference Include="../MyPackage/MyPackage.csproj" Role="app" Aliases="App" />
 </ItemGroup>
-<Import Project="TestReferences.targets" Sdk="Sunder.Package.Build" Version="1.5.0" />
+<Import Project="TestReferences.targets" Sdk="Sunder.Package.Build" Version="1.6.0" />
 ```
 
 Use `extern alias Worker;` / `extern alias App;` when testing both role-local type

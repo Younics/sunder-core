@@ -146,7 +146,8 @@ TypeScript or Vite commands.
 
 ## Add a portable view
 
-Use `--preset ui-node` with the initializer for a working example. To add
+Use SDK and package tool 1.5.0 or later, and a Host and CLI with manifest V3
+support. Choose `--preset ui-node` in the initializer for a working example. To add
 a view to an existing project, add `ui` to `sunder.package.json` and place a bundled
 ES module in its own directory. A project can select either `ui` or `app`.
 For example, the `example.worker` service above can display a greeting:

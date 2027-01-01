@@ -1,6 +1,6 @@
 # Testing And CI
 
-> **Applies to:** Sunder SDK `1.4.0`, package manifest V1, .NET 11, and Runtime protocol revision 1.
+> **Applies to:** Sunder SDK `1.5.0`, .NET 11, and Runtime protocol revision 1. For manifest V3, also see [portable UI tests and qualification](../../specs/ui/v1/authoring.md#generate-the-ui-from-avalonia-views).
 
 Package tests should cover package-owned behavior at the narrowest boundary, then prove that Release output can be activated and packaged. Do not reference App or Runtime implementation projects just to make a unit test easier.
 

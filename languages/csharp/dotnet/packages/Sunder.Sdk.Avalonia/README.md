@@ -2,13 +2,13 @@
 
 # Sunder.Sdk.Avalonia
 
-**Create desktop views that feel at home in Sunder.**
+**Build Avalonia views for Sunder Desktop and Browser.**
 
 Add Avalonia views, custom settings pages, navigation, and theme-aware controls to
 a [Sunder](https://sunderapp.io) package. This SDK connects your Avalonia UI to the
 Sunder shell and supplies semantic colors, spacing, and control styles.
 
-Use it for dashboards, editors, integration panels, and other interactive desktop
+Use it for dashboards, editors, integration panels, and other interactive
 tools. Your UI calls typed package services while the backend runs in a managed
 worker process.
 
@@ -25,7 +25,7 @@ dotnet add package Sunder.Sdk.Avalonia
 Keep the reference scoped to the generated App role, as the template does:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Avalonia" Version="1.4.0" SunderPackageAssetRole="app" />
+<PackageReference Include="Sunder.Sdk.Avalonia" Version="[1.5.0]" SunderPackageAssetRole="app" />
 ```
 
 ## Tutorial: a themed greeting panel
@@ -34,8 +34,9 @@ Keep the reference scoped to the generated App role, as the template does:
 
 ```sh
 dotnet new install Sunder.Package.Templates
-dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --output HelloSunder
+dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --portable --output HelloSunder
 cd HelloSunder
+dotnet workload install wasm-tools
 ```
 
 The starter contains a service, view model, and working button handler. The view
@@ -49,7 +50,7 @@ namespace HelloSunder.Views;
 
 public sealed class DefaultPackageViewModel(IPackageContext packageContext, ISampleService sample)
 {
-    public string PackageId { get; } = packageContext.PackageId;
+    public string PackageId { get; } = packageContext.PackageId.ToUpperInvariant();
 
     public Task<string> GreetAsync(string name, CancellationToken cancellationToken)
         => sample.GreetAsync(name, cancellationToken);
@@ -58,34 +59,18 @@ public sealed class DefaultPackageViewModel(IPackageContext packageContext, ISam
 
 ### 2. Style the view
 
-Replace `Views/DefaultPackageView.axaml` with the following. Keep the generated
-`DefaultPackageView.axaml.cs`; its `GreetOnClick` handler calls the view model,
-handles errors, and cancels outstanding work when the view is disposed.
+In `Views/DefaultPackageView.axaml`, try changing the introductory text
+above the name field. Keep the named controls and handlers so the generated
+code can update the button, status indicator and Worker reply.
 
 ```xml
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="using:HelloSunder.Views"
-             x:Class="HelloSunder.Views.DefaultPackageView"
-             x:DataType="vm:DefaultPackageViewModel"
-             x:CompileBindings="True">
-  <Border Classes="workspace-surface" Padding="24">
-    <StackPanel Spacing="12">
-      <TextBlock Classes="page-title" Text="Hello Sunder"
-                 Foreground="{DynamicResource Sunder.Brush.Foreground.Primary}" />
-      <TextBlock Classes="muted" Text="A desktop view backed by your C# service." />
-      <TextBlock Text="{Binding PackageId}" />
-      <TextBox x:Name="NameInput" Text="Sunder" MaxLength="120"
-               PlaceholderText="Your name" />
-      <Button Classes="primary-action" Content="Create greeting" Click="GreetOnClick" />
-      <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
-    </StackPanel>
-  </Border>
-</UserControl>
+<TextBlock Classes="lede" Text="Who should the Worker greet?"
+           Foreground="{DynamicResource Sunder.Brush.Foreground.Secondary}"
+           TextWrapping="Wrap" />
 ```
 
-`x:DataType` enables typed bindings. `DynamicResource` uses the active Sunder theme,
-so your view follows shell theme changes.
+`DynamicResource` uses the active Sunder theme. The generated view model
+and code-behind work with both compact and wide layouts.
 
 ### 3. Run it
 
@@ -95,8 +80,16 @@ sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-wor
 dotnet run --no-build
 ```
 
-Open **Hello Sunder**, enter a name, and choose **Create greeting**. The response
-comes from the worker's `SampleService`, through the generated interface.
+Use a Host and CLI that support manifest V3. Open **Hello Sunder** in Desktop,
+enter a name, and choose **Say hello**. The response comes from the Worker's
+`SampleService` through the generated interface. Install the packaged archive
+on the Host to open the same view in a paired Browser.
+
+The generated project declares the greeting method in `SunderUiView`.
+Declare access for each view separately. `PackagePresentation.IsLocalDesktop`
+can control which buttons to show. The Host checks access to Desktop-only
+operations on its authenticated connection. See the
+[portable UI guide](../../../../../specs/ui/v1/authoring.md#access-and-navigation).
 
 ## Register views and settings
 
@@ -118,7 +111,10 @@ For preferences, choose the simplest fit:
 - **Custom settings UI:** mark an Avalonia control with `SunderPackageSettingsView`
   and persist values through package settings/secrets.
 
-## Useful UI capabilities
+## Native App capabilities
+
+The following APIs are for native App projects. Portable views run in the
+browser sandbox on both clients. Use their declared services and navigation.
 
 | Capability | Use it for |
 | --- | --- |

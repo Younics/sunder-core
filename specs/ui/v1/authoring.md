@@ -1,9 +1,10 @@
 # Build a portable package
 
-The source version of `Sunder.Package.Build` can generate [manifest V3](portable-package.md).
-Use a private test feed containing a fresh build of the SDK and pin that
-build in the project or `global.json`. Published SDK 1.5.0 predates these
-options. Use the matching source CLI and Host for
+`Sunder.Package.Build` 1.6.0 can generate [manifest V3](portable-package.md).
+Pin the build SDK in the project or `global.json`. For a working Avalonia
+example, use [the .NET starter](../../../languages/csharp/dotnet/packages/Sunder.Package.Templates/README.md).
+For TypeScript, JavaScript, Rust, C or C++, use [the Node starter](../../../languages/typescript/node/packages/create-sunder-package/README.md#start-a-portable-panel).
+Use a CLI and Host with V3 support for
 [local installation and development](portable-package.md#local-installation-and-development).
 For [Registry distribution](portable-package.md#registry-distribution),
 publish the complete archive to a Registry with manifest V3 support.
@@ -12,11 +13,10 @@ publish the complete archive to a Registry with manifest V3 support.
 
 Put a bundled JavaScript module at `bundle/entry.mjs` and its data, Wasm
 and other resources under `bundle/`. Use a separate directory for package
-icons. Start with this project, replacing `VERSION` with the exact local
-SDK version:
+icons. Start with this project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/VERSION">
+<Project Sdk="Sunder.Package.Build/1.6.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Version>1.0.0</Version>
