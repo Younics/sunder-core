@@ -90,6 +90,15 @@ public sealed partial class SunderRpcImportedBuildTests
         Assert.DoesNotContain("registryOrigin", File.ReadAllText(LockPath), StringComparison.Ordinal);
         Assert.DoesNotContain(archive, File.ReadAllText(LockPath), StringComparison.Ordinal);
         Assert.False(File.Exists(ownedPath));
+        var repeat = CreatePackageApiTask("Add");
+        repeat.ContractCacheRoot = cache;
+        repeat.Candidate = archive;
+        repeat.VersionRange = request.VersionRange!;
+        AssertSuccess(repeat);
+        Assert.Equal(selected.ContractLock.PackageArtifacts[DependencyId].SelectedPackageContentIdentity, repeat.SelectedPackageContentIdentity);
+        repeat.Candidate = archive + ".missing";
+        Assert.False(repeat.Execute());
+        Assert.Empty(repeat.SelectedPackageContentIdentity);
         var accept = CreateGeneration(); accept.ContractCacheRoot = cache; accept.ContractOperation = "Accept";
         AssertSuccess(accept);
         var generation = CreateGeneration(); generation.ContractCacheRoot = cache;

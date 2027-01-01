@@ -64,6 +64,27 @@ must match the evaluated source and UI policy. Only the first may
 contribute compiled UI files. Fan-in verifies and copies those bytes
 without running a compiler. Use ordinary Build for local development.
 
+When a non-producer job builds a solution with managed view tests, pass the
+job's RID to Build after restore:
+
+```sh
+dotnet build Tests.slnx -c Release --no-restore -p:SunderPackageWorkerInputRid=linux-x64
+```
+
+For portable Worker projects this selects the same Worker input and compiles
+the managed `Role="ui"` assembly for tests. The job needs no Wasm workload.
+The RID must match the build RID. Read the Worker manifest under
+`sunder-targets/<rid>/sunder-dev`; the top-level development package stays
+untouched. Omit the property on the UI producer and when running or packing.
+
+For tests that exercise generated API consumers, `GetSunderPackageRoleInputs`
+returns the qualified leaf directory and its `WorkerContentIdentity` metadata.
+An intermediate archive of that directory can supply the local candidate for
+`ManageSunderPackageApiTask`. Compare its `SelectedPackageContentIdentity` output
+with the returned identity before generating consumers. A Worker-only test
+candidate must stay private to the test build; release composition still
+requires the complete selection including the UI producer.
+
 ### Browser inputs
 
 For a [Browser-enabled package](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental),

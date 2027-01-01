@@ -22,12 +22,15 @@ const dev = join(output, "sunder-dev");
 const stamp = randomUUID();
 const workerAsset = "Worker resource " + randomUUID();
 function build(target, ...args) {
-    execFileSync("dotnet", ["msbuild", "Example.csproj", `-t:${target}`, "-p:Configuration=Release",
+    const rejection = args.at(-1) instanceof RegExp ? args.pop() : null;
+    const run = () => execFileSync("dotnet", ["msbuild", "Example.csproj", `-t:${target}`, "-p:Configuration=Release",
         `-p:SunderTaskRoot=${tasks}`, `-p:SunderPackageBuildTaskShadowStamp=${stamp}`,
         `-p:SunderPackagePortable=${portable}`, "-nologo", "-warnaserror", ...args],
         // Reusable MSBuild nodes can keep the temporary task assemblies
         // locked on Windows, including in child builds of generated roles.
-        { cwd: root, stdio: "inherit", timeout: 900000, env: { ...process.env, MSBUILDDISABLENODEREUSE: "1" } });
+        { cwd: root, stdio: rejection ? "pipe" : "inherit", timeout: 900000, env: { ...process.env, MSBUILDDISABLENODEREUSE: "1" } });
+    if (rejection) assert.throws(run, error => error.status === 1 && rejection.test(String(error.stdout)));
+    else run();
 }
 
 try {
@@ -47,11 +50,27 @@ try {
         // or replacing the development aggregate with an incomplete package.
         build("BuildSunderPackageWorkerInput", "-restore", "-p:RuntimeIdentifier=linux-x64");
         const leaf = join(output, "sunder-targets/linux-x64");
-        const worker = JSON.parse(readFileSync(join(leaf, "role-inputs.v1.json")));
+        const qualification = join(leaf, "role-inputs.v1.json");
+        const bytes = readFileSync(qualification);
+        const worker = JSON.parse(bytes);
         assert.equal(worker.inputs.properties.AvaloniaUi, "true");
         assert(!worker.browserApp && !existsSync(join(leaf, "sunder-dev/ui")));
         assert(!existsSync(dev) && !existsSync(join(output, "sunder-roles/browser")));
         assert.deepEqual(worker.rolePlan.roles.map(role => role.role), ["worker"]);
+        // The same native job may also run the managed view tests. The test
+        // assembly must never enter or change the retained Worker bundle.
+        const testInput = ["-p:RuntimeIdentifier=linux-x64", "-p:SunderPackageWorkerInputRid=linux-x64"];
+        const result = join(output, "test-ui-reference.json");
+        build("GetSunderPackageRoleReference", ...testInput, "-p:SunderPackageReferenceRole=ui",
+            "-getTargetResult:GetSunderPackageRoleReference", `-getResultOutputFile:${result}`);
+        const items = JSON.parse(readFileSync(result)).TargetResults.GetSunderPackageRoleReference.Items;
+        assert.deepEqual(items.map(item => realpathSync(item.Identity)),
+            [realpathSync(join(output, "sunder-roles/browser/linux-x64/Example.App.dll"))]);
+        assert.deepEqual(readFileSync(qualification), bytes);
+        assert(!existsSync(dev) && !existsSync(join(leaf, "sunder-dev/ui")));
+        build("Build", "-p:RuntimeIdentifier=linux-x64", "-p:SunderPackageWorkerInputRid=osx-arm64", /package-authoring.rid-invalid/);
+        build("BuildSunderPackageWorkerInput", ...testInput, /package-authoring.portable-invalid/);
+        build("PackSunderPackage", ...testInput, /package-authoring.portable-invalid/);
         renameSync(leaf, join(output, "qualified-worker"));
     }
     build("PackSunderPackage", "-restore");

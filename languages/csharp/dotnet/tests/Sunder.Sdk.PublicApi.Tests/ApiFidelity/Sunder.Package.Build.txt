@@ -184,6 +184,7 @@ type Sunder.Package.Build.Tasks.ManageSunderPackageApiTask
   property System.String RegistryOrigin { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] ResourceItems { public get; public set; }
   property System.String RootNamespace { public get; public set; }
+  property System.String SelectedPackageContentIdentity { public get; private set; } [Microsoft.Build.Framework.OutputAttribute]
   property System.String Services { public get; public set; }
   property Microsoft.Build.Framework.ITaskItem[] SourceFiles { public get; public set; }
   property System.String TargetFramework { public get; public set; }

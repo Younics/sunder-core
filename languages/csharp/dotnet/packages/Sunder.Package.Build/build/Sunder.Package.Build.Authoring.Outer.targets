@@ -78,10 +78,12 @@
   </Target>
 
   <Target Name="_BuildSunderPackageRoles" DependsOnTargets="_ValidateSunderNativeEvaluation;_PlanSunderPackageRoles;_AcquireSunderPackageRoleBuildLease;_CleanSunderUnusedPackageApp;_CompileSunderPackageRoles" Returns="@(_SunderPackageRidResult)">
+    <!-- A non-producer test job needs the managed UI implementation, but
+         only a producer can contribute Browser inputs to export or Pack. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderBrowserApp" BuildInParallel="false" StopOnFirstFailure="true"
-             Condition="'$(_SunderCompileBrowser)' == 'true'"
-             Properties="SunderBrowserApp=true;IntermediateOutputPath=$(_SunderRoleIntermediateRoot)sunder-browser-analysis/$(_SunderRoleRid)/">
-      <Output TaskParameter="TargetOutputs" ItemName="_SunderBrowserAppInput" />
+             Condition="'$(_SunderCompileBrowser)' == 'true' or ('$(_SunderGenerateAvalonia)' == 'true' and '$(_SunderWorkerInputOnly)' == 'true' and '$(SunderPackageWorkerInputRid)' != '')"
+             Properties="SunderBrowserApp=true;_SunderWorkerInputOnly=false;IntermediateOutputPath=$(_SunderRoleIntermediateRoot)sunder-browser-analysis/$(_SunderRoleRid)/">
+      <Output TaskParameter="TargetOutputs" ItemName="_SunderBrowserAppInput" Condition="'$(_SunderCompileBrowser)' == 'true'" />
     </MSBuild>
     <ItemGroup>
       <_SunderRoleLeaf Include="$(_SunderRoleOutputRoot)sunder-roles/%(_SunderPackageRole.Identity)/$(_SunderRoleRid)/sunder-dev"

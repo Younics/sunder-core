@@ -48,10 +48,14 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
     public ITaskItem[] GeneratorProperties { get; set; } = [];
     public string RootNamespace { get; set; } = string.Empty;
 
+    /// <summary>The committed selection for the requested package, when one exists.</summary>
+    [Output] public string SelectedPackageContentIdentity { get; private set; } = string.Empty;
+
     public void Cancel() => _cancellation.Cancel();
 
     public override bool Execute()
     {
+        SelectedPackageContentIdentity = string.Empty;
         try
         {
             var prerelease = Option("SunderPackageIncludePrerelease", IncludePrerelease);
@@ -99,6 +103,8 @@ public sealed class ManageSunderPackageApiTask : Microsoft.Build.Utilities.Task,
                     import.Key, import.ContractId, import.ResolvedContractVersion, import.SelectedAuthorityContentIdentity, import.RegistryOrigin ?? "local");
             if (result.CandidateAuthorityUnconfirmed)
                 Log.LogMessage(MessageImportance.High, "package-api.candidate-authority-unconfirmed: Candidate bytes support local builds; Registry publication must confirm ownership before dependent publication.");
+            if (!Preview && request.PackageId is { } id && result.ContractLock.PackageArtifacts.TryGetValue(id, out var selected))
+                SelectedPackageContentIdentity = selected.SelectedPackageContentIdentity;
             return true;
         }
         catch (Exception error)

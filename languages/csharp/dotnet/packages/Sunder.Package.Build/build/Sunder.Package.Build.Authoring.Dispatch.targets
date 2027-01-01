@@ -9,6 +9,7 @@
   <Target Name="CoreCompile" DependsOnTargets="$(_SunderSelectedBuildTarget)" />
 
   <Target Name="ComputeRunArguments" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch">
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderPackageWorkerInputRid)' != ''" Text="package-authoring.portable-invalid: Worker qualification does not publish a runnable development package." />
     <Error Condition="'$(_SunderDispatchRid)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="package-authoring.run-rid-invalid: Development launch requires the current native host RID." />
     <Error Condition="!Exists('$(SunderDevOutputPath)/manifest/sunder-package.json')" Text="package-authoring.run-output-missing: Build the package before launching it with --no-build." />
     <PropertyGroup>
@@ -80,11 +81,19 @@
 
   <Target Name="_BuildSunderSelectedRid" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch">
     <Error Condition="'@(_SunderUnknownBuildRid)' != ''" Text="package-authoring.rid-invalid: Build requires a declared RuntimeIdentifier." />
+    <!-- A native test graph can include the package as a root and as both
+         Worker and UI references. Converge all three on the same invocation. -->
+    <PropertyGroup>
+      <_SunderTestWorkerInput>false</_SunderTestWorkerInput>
+      <_SunderTestWorkerInput Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderPackageWorkerInputRid)' != ''">true</_SunderTestWorkerInput>
+    </PropertyGroup>
+    <Error Condition="'$(_SunderTestWorkerInput)' == 'true' and '$(SunderPackageWorkerInputRid)' != '$(_SunderDispatchRid)'"
+           Text="package-authoring.rid-invalid: SunderPackageWorkerInputRid must match the selected build RID." />
     <!-- Role selection is a reference projection, not a different package build.
          Rendezvous before taking the external lease. Preserve all other caller
          globals, including genuine source/configuration overrides. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderSelectedRidUnderLease" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid);_SunderWorkerInputOnly=false"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid);_SunderWorkerInputOnly=$(_SunderTestWorkerInput)"
              RemoveProperties="SunderPackageReferenceRole">
       <Output TaskParameter="TargetOutputs" ItemName="_SunderBuiltRid" />
     </MSBuild>
@@ -95,8 +104,8 @@
        Never publish that partial input as a runnable development package. -->
   <Target Name="BuildSunderPackageWorkerInput" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch"
           Returns="@(_SunderWorkerInput)">
-    <Error Condition="'$(SunderPackagePortable)' != 'true' or '$(SunderPackageUiOnly)' == 'true' or '$(RuntimeIdentifier)' == ''"
-           Text="package-authoring.portable-invalid: Building a Worker input requires a portable Worker and an explicit RuntimeIdentifier." />
+    <Error Condition="'$(SunderPackagePortable)' != 'true' or '$(SunderPackageUiOnly)' == 'true' or '$(RuntimeIdentifier)' == '' or '$(SunderPackageWorkerInputRid)' != ''"
+           Text="package-authoring.portable-invalid: Building a Worker input requires a portable Worker and an explicit RuntimeIdentifier. Set SunderPackageWorkerInputRid only for test graph builds." />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_BuildSunderSelectedRidUnderLease" BuildInParallel="false" StopOnFirstFailure="true"
              Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid);_SunderWorkerInputOnly=true"
              RemoveProperties="SunderPackageReferenceRole">
@@ -135,6 +144,7 @@
   <Target Name="GetSunderPackageRoleInputs" DependsOnTargets="Build" Returns="@(_SunderBuiltRid)" />
 
   <Target Name="_PackSunderPackageFromSource" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch">
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and '$(SunderPackageWorkerInputRid)' != ''" Text="package-authoring.portable-invalid: Remove SunderPackageWorkerInputRid before packing the complete package." />
     <PropertyGroup>
       <_SunderPackRids Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SunderPackRids>
       <_SunderPackRids Condition="'$(_SunderPackRids)' == '' and '$(_SunderPackageComposeRidsWereSpecified)' == 'true'">$(SunderPackageComposeRuntimeIdentifiers)</_SunderPackRids>
