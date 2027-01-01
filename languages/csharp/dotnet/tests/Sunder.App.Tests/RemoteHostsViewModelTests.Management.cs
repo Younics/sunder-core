@@ -45,7 +45,7 @@ public sealed partial class RemoteHostsViewModelTests
             session.Management = request => Task.FromResult(MarketPage(request, false));
             await using var model = new RemoteHostsViewModel(store)
             {
-                Workspace = (_, _) => Task.FromResult<IRemoteSession?>(session), Loopback = store, SystemReduceMotion = true,
+                Workspace = (_, _, _) => Task.FromResult<IRemoteSession?>(session), Loopback = store, SystemReduceMotion = true,
             };
             var window = new RemoteHostsWindow { DataContext = model };
             window.Show();
@@ -312,8 +312,10 @@ public sealed partial class RemoteHostsViewModelTests
             Assert.Equal(observation, calls[6].Ticket);
         });
 
-    [Fact]
-    public Task UnknownResultAndReconnectionNeverReplayOrRetargetPackageChanges()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task UnknownResultAndReconnectionNeverReplayOrRetargetPackageChanges(bool automatic)
         => HeadlessAppCollection.DispatchAsync(async () =>
         {
             var directory = new Directory();
@@ -345,10 +347,29 @@ public sealed partial class RemoteHostsViewModelTests
             await market.UpdateAllAsync();
             var outstanding = market.Decision!;
             var applying = market.ConfirmAsync(outstanding);
-            await model.BackAsync();
-            Assert.Contains("may have been applied", model.Notice);
-            directory.Next = new Session(directory.First);
-            await model.ConnectAsync(Assert.Single(model.Profiles));
+            var readbacks = new List<Request>();
+            var replacement = directory.Next = new Session(directory.First);
+            replacement.Snapshot = session.Snapshot with { RuntimeInstanceId = Guid.NewGuid() };
+            replacement.Management = request =>
+            {
+                readbacks.Add(request);
+                return Task.FromResult(MarketPage(request, false));
+            };
+            if (automatic)
+            {
+                session.Change.SetException(new IOException());
+                await AsyncAssert.WaitForConditionAsync(() => session.Disposed && model.Connected);
+                Assert.True(model.ShowingPackages && model.Market!.Installed && model.Market.ReadOnly);
+                Assert.Equal(new Request(replacement.Snapshot.RuntimeInstanceId, "installed"), Assert.Single(readbacks));
+            }
+            else
+            {
+                await model.BackAsync();
+                Assert.Contains("may have been applied", model.Notice);
+                await model.ConnectAsync(Assert.Single(model.Profiles));
+                Assert.Empty(readbacks);
+            }
+            if (automatic) Assert.Contains("may have been applied", model.Notice);
             pending.SetResult(new(new(session.Snapshot.RuntimeInstanceId, "confirm", Ticket: outstanding.Ticket),
                 "done", "Updated", "", [], ManagePackages: true));
             await applying;

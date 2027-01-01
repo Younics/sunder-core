@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Headless;
+using Avalonia.VisualTree;
 using Sunder.App.Features.Shell.State;
 using Sunder.App.Models;
 using Sunder.App.Services;
@@ -37,6 +38,18 @@ public sealed partial class MainWindowViewModelShellViewTests
                 try
                 {
                     window.UpdateLayout();
+                    var clips = workspace.GetVisualDescendants().OfType<Border>()
+                        .Where(b => b.Classes.Contains("shell-panel-content-clip") && b.IsEffectivelyVisible).ToArray();
+                    Assert.Equal(5, clips.Length);
+                    foreach (var clip in clips)
+                    {
+                        var panel = clip.GetVisualAncestors().OfType<Border>().First(b =>
+                            b.Classes.Any(c => c is "workspace-shell-panel" or "side-shell-panel" or "bottom-shell-panel"));
+                        Assert.True(clip.ClipToBounds);
+                        var inset = panel.BorderThickness.Left + clip.Margin.Left;
+                        Assert.Equal(new Point(inset, inset), clip.TranslatePoint(default, panel));
+                        Assert.Equal(new CornerRadius(panel.CornerRadius.TopLeft - inset), clip.CornerRadius);
+                    }
                     before = ReadGeometry(workspace);
                     await first.ViewModel.FlushShellStateAsync();
                 }

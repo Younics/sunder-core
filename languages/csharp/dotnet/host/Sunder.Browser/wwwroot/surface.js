@@ -155,9 +155,12 @@ function clip({frame, cover:box, bounds}) {
     const right = x + box.width, bottom = y + box.height;
     const r = Math.min(18, box.width / 2, box.height / 2);
     const outer = `M0 0H${bounds.width}V${bounds.height}H0Z`;
-    const hole = `M${x+r} ${y}H${right-r}Q${right} ${y} ${right} ${y+r}V${bottom-r}` +
-        `Q${right} ${bottom} ${right-r} ${bottom}H${x+r}Q${x} ${bottom} ${x} ${bottom-r}` +
-        `V${y+r}Q${x} ${y} ${x+r} ${y}Z`;
+    // Match Avalonia's circular corners, including when a pane boundary
+    // passes through the corner of the dialog.
+    const arc = `A${r} ${r} 0 0 1`;
+    const hole = `M${x+r} ${y}H${right-r}${arc} ${right} ${y+r}V${bottom-r}` +
+        `${arc} ${right-r} ${bottom}H${x+r}${arc} ${x} ${bottom-r}` +
+        `V${y+r}${arc} ${x+r} ${y}Z`;
     frame.style.clipPath = `path(evenodd, "${outer}${hole}")`;
 }
 
@@ -220,11 +223,12 @@ function updateInput(surface) {
     const { frame, guard } = surface;
     const visible = surface.placed && surface.revealed && !surface.hidden && !surface.closed;
     const blocked = !visible || surface.blocked || document.hidden;
-    frame.style.visibility = visible ? "visible" : "hidden";
+    if (!surface.capturing) frame.style.visibility = visible ? "visible" : "hidden";
     frame.inert = !!blocked;
     frame.style.pointerEvents = blocked ? "none" : "";
     frame.classList.toggle("compact", !!surface.compact && !blocked);
     if (blocked) {
+        if (surface.closed || surface.blocked || document.hidden) surface.entered?.();
         if (document.activeElement === frame) frame.blur();
         frame.tabIndex = -1;
         if (guard || surface.interactive) {
@@ -362,6 +366,15 @@ function inputReply(surface, {input, id}) {
     clearGuard(surface);
     frame.removeAttribute("tabindex");
     surface.interactive = true;
+    surface.entered?.();
+}
+
+// Only an authenticated replacement waits for its input cover to clear.
+// The shell can discard the old image independently throughout this wait.
+export async function waitForInput(surface) {
+    if (surface.closed || surface.interactive || surface.blocked || document.hidden) return;
+    try { await new Promise(resolve => { surface.entered = resolve; }); }
+    finally { surface.entered = null; }
 }
 
 export function changeTheme(surface, light) {
@@ -435,6 +448,58 @@ export function reveal(surface) {
     updateInput(surface);
 }
 
+// A scoped transition can retain the compositor's image of an opaque frame
+// without reading its pixels, keeping the document alive or freezing the shell.
+// Browsers without both APIs use the pane title. Never transition the page.
+export function hold(surface) {
+    const {frame} = surface;
+    if (surface.closed || !surface.interactive || surface.blocked || frame.inert ||
+        !frame.isConnected || document.hidden) return null;
+    const scope = document.createElement("div");
+    if (!scope.startViewTransition || !scope.moveBefore) return null;
+    scope.className = "last-frame";
+    scope.inert = true;
+    const {left, top, width, height, borderRadius} = frame.style;
+    Object.assign(scope.style, {left, top, width, height, borderRadius});
+    // Leave the compact status row accessible below the previous viewport.
+    if (surface.compact) scope.style.clipPath = "inset(0 0 44px)";
+    const image = {scope, events:new AbortController()};
+    try {
+        frame.inert = true;
+        if (document.activeElement === frame) frame.blur();
+        frame.after(scope);
+        scope.moveBefore(frame, null);
+        Object.assign(frame.style, {left:"0", top:"0", pointerEvents:"none"});
+        const transition = image.transition = scope.startViewTransition(() => { frame.style.display = "none"; });
+        const drop = () => release(image);
+        const options = {signal:image.events.signal};
+        document.addEventListener("visibilitychange", drop, options);
+        window.addEventListener("resize", drop, options);
+        window.addEventListener("pagehide", drop, options);
+        // A suspended compositor must never delay retiring a caller or frame.
+        surface.capturing = new Promise(resolve => {
+            const timeout = setTimeout(() => { drop(); resolve(); }, 100);
+            transition.updateCallbackDone.catch(drop).then(() => { clearTimeout(timeout); resolve(); });
+        });
+        transition.ready.catch(drop);
+        transition.finished.then(drop, drop);
+        image.expiry = setTimeout(drop, 10000);
+        return image;
+    } catch {
+        release(image);
+        return null;
+    }
+}
+
+export function release(image) {
+    if (image.events.signal.aborted) return;
+    image.events.abort();
+    clearTimeout(image.expiry);
+    image.transition?.skipTransition();
+    image.transition = null;
+    image.scope.remove();
+}
+
 export async function close(surface) {
     if (surface.closed) return surface.closing;
     surface.closed = true;
@@ -448,14 +513,14 @@ export async function close(surface) {
     const {port, frame} = surface;
     // Hide and revoke immediately. Give cooperative views a bounded opportunity
     // to dispose managed resources before destroying the browsing context.
-    surface.closing = new Promise(resolve => {
+    surface.closing = Promise.resolve(surface.capturing).then(() => new Promise(resolve => {
         if (!surface.sent) return resolve();
         const timeout = setTimeout(resolve, 500);
         const finish = () => { clearTimeout(timeout); resolve(); };
         port.onmessage = ({data}) => { if (data === "closed") finish(); };
         port.onmessageerror = frame.onload = finish;
         port.postMessage("close");
-    }).finally(() => {
+    })).finally(() => {
         frame.onload = frame.onerror = null;
         port?.close();
         frame.remove();

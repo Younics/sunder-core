@@ -172,11 +172,11 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task ShowDevicesAsync()
     {
         if (_disposed || Busy || ShowStandard) return;
-        if (InstalledDesktop && Choosing) { await ThisDeviceAsync(); return; }
+        if (!ShowDeviceAction) return;
         if (DevicesOpen) { CloseDevices(); return; }
         // A slow local resume must never overtake a manual device choice.
         if (OpeningWorkspace) await LeaveAsync("");
-        if (_disposed || Busy || !Choosing && !Connected) return;
+        if (_disposed || Busy || !Choosing && !HasWorkspace) return;
         if (Compact) DrawerOpen = true;
         Popup = "devices";
         await _checkingDevices;

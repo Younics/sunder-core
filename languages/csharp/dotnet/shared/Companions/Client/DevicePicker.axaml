@@ -163,7 +163,7 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Classes="hint" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <StackPanel IsVisible="{Binding InstalledDesktop}" Spacing="6">
+            <StackPanel IsVisible="{Binding ShowDesktopActions}" Spacing="6">
               <Button Classes="pick amber" Content="Switch or add a device…" Command="{Binding ActionCommand}" CommandParameter="devices" />
               <Button Classes="pick" Content="Remote access…" Command="{Binding ActionCommand}" CommandParameter="access" />
               <Button Classes="pick" Content="Manage packages…" Command="{Binding ActionCommand}" CommandParameter="packages" />
@@ -185,6 +185,8 @@
           <StackPanel IsVisible="{Binding Details}" Margin="8,14,8,7" Spacing="10">
             <TextBlock Text="{Binding Detail.Availability}" FontWeight="SemiBold" />
             <TextBlock Classes="hint" Text="{Binding Detail.Access}" />
+            <Button Classes="pick amber" Content="Start Runtime" IsVisible="{Binding CanStartRuntime}"
+                    Command="{Binding ActionCommand}" CommandParameter="start" />
             <StackPanel Spacing="6" IsVisible="{Binding !Detail.Local}">
               <TextBlock Classes="hint" Text="Host fingerprint" />
               <SelectableTextBlock Text="{Binding Detail.Key}" TextWrapping="Wrap" FontSize="12" />

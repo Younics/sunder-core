@@ -19,6 +19,8 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         internal bool Local;
         internal bool Workspace;
         internal bool RequiresInternet;
+        internal int RecoveryAttempts;
+        internal long? RecoveredAt;
         internal Guid? Enrollment;
         // A forget notification can arrive after storage commits the pairing
         // but before either the posted approval prompt or admission runs.
@@ -79,7 +81,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CompactConnected), nameof(WideConnected), nameof(ShowHome), nameof(ShowStandard))] private bool _connected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoViews))] private IReadOnlyList<ViewRow> _views = [];
 
-    public bool Choosing => !SigningIn && !Pairing && !Connecting && !Connected && Forgetting is null;
+    public bool Choosing => !SigningIn && !Pairing && !Connecting && !Connected && _recovery is null && Forgetting is null;
     public bool Verifying => Connecting && Selected is not null;
     public bool Reviewing => Forgetting is not null;
     public bool CanCancel => SigningIn || !Busy && (Pairing || Connecting || Reviewing);
@@ -88,7 +90,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
     public string InvitationKey => Fingerprint(_invitation?.Host.Fingerprint);
     public string InvitationAddresses => _invitation?.Direct ?? "";
     public bool NoViews => Views.Count == 0;
-    public string Title => Connected ? Selected!.Name : Verifying ? "Waiting for approval" : Connecting ? "Connecting…"
+    public string Title => HasWorkspace ? Selected!.Name : Verifying ? "Waiting for approval" : Connecting ? "Connecting…"
         : Reviewing ? "Forget this Host?" : Pairing ? PairingHere ? "Pair on this device" : "Pair a device"
         : SigningIn ? "Sign in with Hub" : "Sunder";
 
@@ -340,26 +342,37 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             if (_selection != attempt) return;
             await RememberRouteAsync(attempt, connection.Host);
             if (_selection != attempt) return;
-            Selected = new(connection.Host, attempt.Local);
-            void Scroll(bool stacks)
-            {
-                if (_selection == attempt && ShowHome && (stacks ? OnStacks : OnPackages)) HomeScrollRequested?.Invoke();
-            }
-            PackagesMarket = new(connection, initial.RuntimeInstanceId, false, token, () => Scroll(false), layout);
-            StacksMarket = new(connection, initial.RuntimeInstanceId, true, token, () => Scroll(true));
-            Apply(attempt, initial);
-            ApplyPackages(attempt, packages, 0);
-            Connecting = false;
-            Connected = true;
-            Changed();
-            EnterLayout();
-            attempt.PageObservation = ObservePackagesAsync(attempt, connection);
-            _ = ObserveAsync(attempt, connection, token);
+            Activate(attempt, initial, packages, restoreLayout: false);
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_selection == attempt) await LeaveAsync(Reason(error));
+            await ConnectionLostAsync(attempt, error);
         }
+    }
+
+    private void Activate(Selection attempt, RuntimeShellNavigationSnapshot initial, RuntimeCompanionPackagePage packages,
+        bool restoreLayout)
+    {
+        var connection = attempt.Connection!;
+        var token = attempt.Stop.Token;
+        Selected = new(connection.Host, attempt.Local);
+        void Scroll(bool stacks)
+        {
+            if (_selection == attempt && ShowHome && (stacks ? OnStacks : OnPackages)) HomeScrollRequested?.Invoke();
+        }
+        var previousMarket = restoreLayout && (ShowingPackages || OnStacks) ? Market : null;
+        PackagesMarket = new(connection, initial.RuntimeInstanceId, false, token, () => Scroll(false), layout);
+        StacksMarket = new(connection, initial.RuntimeInstanceId, true, token, () => Scroll(true));
+        Apply(attempt, initial);
+        ApplyPackages(attempt, packages, 0);
+        Connecting = false;
+        Connected = true;
+        Changed();
+        if (restoreLayout) RefreshMenu(attempt);
+        else EnterLayout();
+        if (previousMarket is not null) Market?.RestoreBrowse(previousMarket);
+        attempt.PageObservation = ObservePackagesAsync(attempt, connection);
+        if (_selection == attempt) _ = ObserveAsync(attempt, connection, token);
     }
 
     private async Task ObserveAsync(Selection attempt, IRemoteSession connection, CancellationToken token)
@@ -374,7 +387,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_selection == attempt) await LeaveAsync(Reason(error));
+            await ConnectionLostAsync(attempt, error);
         }
     }
 
@@ -413,7 +426,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
-            if (_selection == attempt) await LeaveAsync(Reason(error));
+            await ConnectionLostAsync(attempt, error);
         }
         finally { if (_selection == attempt) Editing = false; }
     }
@@ -435,6 +448,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         }
         var previousPrimary = Views.FirstOrDefault(row => row.Primary);
         attempt.Current = snapshot;
+        if (_capturedLayout is not null && snapshot.Navigation != _capturedLayout) ClearLastFrames();
         if (attempt.Link is { } link && snapshot.LastMutationId != link.MutationId) link.Stop.Cancel();
         var nav = snapshot.Navigation;
         if (_opening is { View.ShowInHotbar: true } opening && !IsFocused(opening, nav))
@@ -527,7 +541,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             if (removals.Add(removed) && removals.Count > RememberedHost.Capacity)
                 return LeaveAsync("Saved Hosts changed in another tab. Reconnect to refresh the list.");
         }
-        var current = _selection?.Enrollment ?? Forgetting?.Host.Profile.DeviceId;
+        var current = _selection?.Enrollment ?? _recovery?.Host?.Profile.DeviceId ?? Forgetting?.Host.Profile.DeviceId;
         if (current != removed)
         {
             // The next Hub sign-in compares this inventory with private storage.
@@ -542,17 +556,21 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             : ForgottenPairing);
     }
 
+    private string? UnconfirmedChange() => PackagesMarket?.Applying == true
+        ? "A package change may have been applied. Check Installed when you reconnect."
+        : StacksMarket?.Applying == true
+            ? "A Stack change may have been applied. Check the Host library and packages when you reconnect."
+            : FieldPage?.Applying == true ? "A setting may have changed. Check it when you reconnect." : null;
+
     private async Task LeaveAsync(string message, CancellationTokenSource? completingScan = null)
     {
         if (_scan != completingScan) _scan?.Cancel();
         ClearSignIn();
         var previous = _selection;
-        if (PackagesMarket?.Applying == true)
-            message = "A package change may have been applied. Check Installed when you reconnect.";
-        if (StacksMarket?.Applying == true)
-            message = "A Stack change may have been applied. Check the Host library and packages when you reconnect.";
-        if (FieldPage?.Applying == true)
-            message = "A setting may have changed. Check it when you reconnect.";
+        var recovery = _recovery;
+        _recovery = null;
+        recovery?.Pending?.Cancel();
+        message = UnconfirmedChange() ?? message;
         StacksMarket?.ClearInputs();
         _selection = null;
         var cancelling = previous?.Stop.CancelAsync();
@@ -590,12 +608,12 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
             finally { previous.Stop.Dispose(); }
         }
         Busy = false;
-        if (!_disposed && previous?.Workspace != true) await RefreshAsync();
+        if (!_disposed && previous?.Workspace != true && recovery?.Workspace != true) await RefreshAsync();
     }
 
     private void Changed()
     {
-        if (!Choosing && !Connected)
+        if (!Choosing && !HasWorkspace)
         {
             CloseDevices();
             _scan?.Cancel();
@@ -603,8 +621,7 @@ internal sealed partial class RemoteHostsViewModel(ICompanionConnections compani
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Choosing));
         OnPropertyChanged(nameof(ShowStandard));
-        OnPropertyChanged(nameof(WorkspaceHint));
-        OnPropertyChanged(nameof(CanStartRuntime));
+        ConnectionChanged();
         OnPropertyChanged(nameof(Verifying));
         OnPropertyChanged(nameof(Reviewing));
         OnPropertyChanged(nameof(CanCancel));

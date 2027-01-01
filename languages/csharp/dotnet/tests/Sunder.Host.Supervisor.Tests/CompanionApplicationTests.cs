@@ -234,6 +234,7 @@ public sealed partial class CompanionAccessTests
             Assert.Equal(0, Volatile.Read(ref dispatched));
             await Assert.ThrowsAsync<InvalidDataException>(() => client.UpdateNavigationAsync(edit, Token));
             Assert.True(client.Lifetime.IsCancellationRequested);
+            Assert.True(client.Rejected);
         });
         Assert.Equal(1, dispatched);
     }
@@ -837,6 +838,21 @@ public sealed partial class CompanionAccessTests
         await Assert.ThrowsAsync<InvalidDataException>(() => server.WaitAsync(Token));
         Assert.Equal(0, worker.Handshakes);
         Assert.True(connection.Session.Lifetime.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task Application_MalformedResponseRetainsRejectionWhenPendingCallsAreCancelled()
+    {
+        await using var owner = Open();
+        var profile = await EnrollAsync(owner, _phone, "Phone");
+        using var wire = await CompanionTestLink.OpenAsync(Token);
+        await using var connection = await ResumeAsync(owner, _phone, profile, wire);
+        await using var client = new CompanionApplicationClient(connection.Client);
+        var waiting = client.ReadNavigationAsync(Token);
+        await connection.Session.ReadAsync(Token);
+        await connection.Session.WriteAsync(new byte[] { 0 }, Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.True(client.Lifetime.IsCancellationRequested && client.Rejected);
     }
 
     [Fact]

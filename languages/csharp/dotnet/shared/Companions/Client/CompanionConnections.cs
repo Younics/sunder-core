@@ -80,6 +80,7 @@ internal interface IRemoteSession : IAsyncDisposable
 {
     RememberedHost Host { get; }
     CancellationToken ConnectionClosed { get; }
+    bool Rejected { get; }
     bool CanPrepare { get; }
     int DownloadWindow => 1;
     bool? ZlibRanges { get; set; }
@@ -219,6 +220,7 @@ internal sealed class CompanionConnections(ICompanionProfiles profiles,
 
         public RememberedHost Host => host;
         public CancellationToken ConnectionClosed => client.Lifetime;
+        public bool Rejected => client.Rejected;
         public Task<RuntimeShellNavigationSnapshot> ReadAsync(CancellationToken token)
             => SendAsync(() => client.ReadNavigationAsync(token), token);
         public Task<RuntimeShellNavigationSnapshot> WaitAsync(RuntimeShellNavigationSnapshot after, CancellationToken token)

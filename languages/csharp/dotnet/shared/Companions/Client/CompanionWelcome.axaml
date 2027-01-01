@@ -23,13 +23,13 @@
         <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource Sunder.Brush.Focus}"
                    IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       </StackPanel>
-      <StackPanel x:Name="Browse" IsVisible="{Binding Connected}" Spacing="10"
+      <StackPanel x:Name="Browse" IsVisible="{Binding HasWorkspace}" IsEnabled="{Binding Connected}" Spacing="10"
                   HorizontalAlignment="Center" Orientation="Horizontal">
         <Button Classes="primary-action" Content="Browse Stacks" Command="{Binding BrowseCommand}" CommandParameter="stacks" />
         <Button Classes="secondary-action" Content="Browse Packages" Command="{Binding BrowseCommand}" CommandParameter="packages" />
       </StackPanel>
       <StackPanel Spacing="8">
-        <Panel IsVisible="{Binding Connected}">
+        <Panel IsVisible="{Binding HasWorkspace}" IsEnabled="{Binding Connected}">
           <TextBlock Classes="secondary" IsVisible="{Binding !InstalledDesktop}" Text="Already using Sunder on another computer?" />
           <StackPanel IsVisible="{Binding InstalledDesktop}" Spacing="8">
             <Button Classes="secondary-action" Content="Manage packages…" Command="{Binding OpenDesktopPanelCommand}" CommandParameter="packages" />
@@ -37,9 +37,9 @@
             <Button Classes="secondary-action" Content="Pair a device…" Command="{Binding OpenDesktopPanelCommand}" CommandParameter="access" />
           </StackPanel>
         </Panel>
-        <Button Classes="primary-action" IsVisible="{Binding CanStartRuntime}" IsEnabled="{Binding !Busy}"
+        <Button Classes="primary-action" IsVisible="{Binding ShowWelcomeStart}" IsEnabled="{Binding !Busy}"
                 Content="Start Runtime" Command="{Binding StartRuntimeHereCommand}" />
-        <Button Classes.primary-action="{Binding !Connected}" Classes.secondary-action="{Binding Connected}"
+        <Button Classes.primary-action="{Binding !Connected}" Classes.secondary-action="{Binding Connected}" IsVisible="{Binding ShowDeviceAction}"
                 Content="{Binding DeviceActionLabel}" IsEnabled="{Binding !Busy}" Command="{Binding ShowDevicesCommand}" />
       </StackPanel>
     </StackPanel>

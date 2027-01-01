@@ -174,14 +174,14 @@ internal sealed partial class RemoteHostsViewModel
     [ObservableProperty]
     private bool _appearanceRequested;
 
-    public bool WideSettings => OnSettings && WideConnected;
-    public bool ShowAppearance => OnSettings && ShowHome && FieldPage is null && (WideConnected || AppearanceRequested);
+    public bool WideSettings => OnSettings && HasWorkspace && !Compact;
+    public bool ShowAppearance => OnSettings && ShowHome && FieldPage is null && (WideSettings || AppearanceRequested);
     public bool ShowSettingsMenu => WideSettings || OnSettings && ShowHome && FieldPage is null && !AppearanceRequested;
     public bool ShowHomeContent => ShowHome && !ShowWelcome && (!OnSettings || ShowAppearance);
     public bool ShowPresentationHeader => !WideSettings && (ShowAppearance || FieldPage is not null
-        || ShowingPresentation && (WideConnected || PrivateView));
+        || ShowingPresentation && (!Compact || PrivateView));
     public string DetailTitle => ShowAppearance ? "Appearance" : FieldPage?.Row.PackageName ?? PresentationTitle;
-    public bool CanCloseHome => WideConnected || CompactConnected && !ShowWelcome;
+    public bool CanCloseHome => HasWorkspace && !ShowWelcome;
 
     [RelayCommand]
     private void OpenAppearance()

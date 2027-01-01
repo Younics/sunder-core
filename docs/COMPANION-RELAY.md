@@ -260,10 +260,11 @@ opening native controls. Installation, device changes, credentials and
 approval stay in those controls. Package frames have no access to these
 window requests.
 
-If the Runtime is stopped, choose **Start Runtime** in Welcome. The Supervisor
-checks the displayed deployment generation before accepting the start.
-**Reconnect** checks again without starting anything. Paired, hosted and
-package connections have no access to this start operation.
+If the Runtime is stopped at launch, choose **Start Runtime** in Welcome.
+If it stops while you're working, open **Devices → This device** and
+choose **Start Runtime**. The Supervisor checks the deployment generation
+before accepting the start. **Reconnect** checks again without starting anything.
+Paired, hosted and package connections have no access to this start operation.
 
 #### Hosted Browser
 
@@ -365,6 +366,37 @@ before loading other resources, forwards the response to the waiting window
 and skips application startup. Only the intended Hub exchange accepts a
 cross-origin POST. It sends no cookies, Clerk session token or referrer.
 
+## Connection recovery
+
+If a connection drops, the workspace stays on the current screen.
+**Reconnecting…** replaces the status beside the lower-left dot. If the
+Host is offline, the Runtime is stopped or three attempts fail, the same
+label becomes a clickable **Reconnect**. On a narrow screen the
+status row appears only while connecting or disconnected. A synchronized
+connection also retries when the network returns. A local connection or a
+direct LAN or VPN pairing can keep working without internet access.
+
+The window retries the same Host, key and route. An explicit disconnect,
+device switch, forgotten pairing or suspended session cancels pending
+retries. A retry never redeems a launch ticket or pairs a device.
+
+The shell keeps your pane layout, open section and local edits such as
+the profile name and Settings search. On supported browsers, installed
+Desktop can show a dimmed, noninteractive image of a visible local pane
+for up to ten seconds. Resizing or hiding the window clears the image.
+Paired sessions and private editors never show these images. Otherwise
+panes show their titles while the connection is down.
+
+The shell closes the previous package documents and checks the Host's
+current selection, installation and permissions before opening replacements.
+Unsaved changes inside a package may be lost. Check the result of an
+interrupted change before submitting it again.
+
+In the native app, **Reconnect** checks the selected address immediately.
+It leaves an address being edited in Devices untouched. The app continues
+to check availability in the background. Use the controls in **Devices**
+to start a stopped Host or Runtime.
+
 ## Compact navigation
 
 In a connected window up to 900 units wide, use the menu button or swipe
@@ -420,7 +452,7 @@ Browser also respects your device’s reduced
 motion setting. **Reset** restores the default theme and motion settings
 and keeps your profile, pins and pane sizes.
 
-These choices stay on this device for this pairing. Disconnecting restores
+These choices stay on this device for this pairing. Choosing **Disconnect** restores
 the default appearance. Reconnecting restores your choices, and forgetting
 the Host removes them. If storage is unavailable, changes last for the
 current session. Changing themes keeps open views running. Views built with

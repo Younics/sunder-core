@@ -45,6 +45,8 @@ public partial class MainWindowViewModel
 
     public bool CanManageRuntime => _runtimeStatus.CanManageRuntime;
 
+    public bool CanReconnect => _runtimeStatus.CanReconnect;
+
     public bool ShowRuntimeAddressEditor => _runtimeStatus.ShowRuntimeAddressEditor;
 
     public bool ShowApplyRuntimeButton => _runtimeStatus.ShowApplyRuntimeButton;
@@ -57,6 +59,9 @@ public partial class MainWindowViewModel
 
     internal Task ObserveConnectionAsync(bool policyUnavailable, CancellationToken token, long? provenGeneration = null)
         => _runtimeStatus.ObserveConnectionAsync(policyUnavailable, token, provenGeneration);
+
+    [RelayCommand]
+    private Task ReconnectAsync() => _disposed ? Task.CompletedTask : _runtimeStatus.ReconnectAsync(_tasks.Token);
 
     [RelayCommand]
     private Task StartHostAsync() => _runtimeStatus.StartHostAsync(_tasks.Token);

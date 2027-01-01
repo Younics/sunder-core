@@ -245,6 +245,7 @@ internal sealed partial class RemoteHostsViewModel
             if (surface is ICompanionWorkspaceSurface window) window.Cover(null, false, false);
             PresentationContent = surface.Content;
         }
+        if (_lastFrames.Count != 0) _ = ReleaseWhenReadyAsync(opening, surface, token);
     }
 
     private void Park(ICompanionSurface surface)
@@ -290,6 +291,13 @@ internal sealed partial class RemoteHostsViewModel
     private async Task InvalidateAsync(Document document, string reason)
     {
         if (_documents.GetValueOrDefault(document.Id) != document) return;
+        // A service reader can observe a dropped socket before either long
+        // poll. Keep the same presentation selection in both orderings.
+        if (_selection is { Connection.ConnectionClosed.IsCancellationRequested: true } attempt)
+        {
+            await ConnectionLostAsync(attempt, new EndOfStreamException());
+            return;
+        }
         var owner = document.Owner;
         var retiring = RetireDocumentAsync(document);
         if (owner is not null && IsLive(owner)) await FailViewAsync(owner, reason);
@@ -298,6 +306,7 @@ internal sealed partial class RemoteHostsViewModel
 
     private Task ReleaseSurfaceAsync(Opening opening, bool failed = false)
     {
+        if (opening.Selection == _selection) ReleaseLastFrame(opening);
         if (opening.Pane is { } pane) pane.Content = null;
         else PresentationContent = null;
         if (opening.Document is not { } document || document.Owner != opening) return Task.CompletedTask;

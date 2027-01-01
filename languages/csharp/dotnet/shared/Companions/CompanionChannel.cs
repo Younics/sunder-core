@@ -19,6 +19,7 @@ internal sealed class CompanionChannel : IDisposable
     private int _reading;
     private int _writing;
     private int _closed;
+    private volatile bool _rejected;
 
     private CompanionChannel(WebSocket socket, TlsProtocol tls)
     {
@@ -27,6 +28,15 @@ internal sealed class CompanionChannel : IDisposable
     }
 
     internal string PeerFingerprint => _handshake.Identity;
+    internal bool Rejected => _rejected;
+
+    // A fatal TLS alert (including a pin mismatch) is also an IOException.
+    // Never treat it as an ordinary loss of transport.
+    internal static bool IsRejection(Exception error) => error is InvalidDataException or TlsException
+        or WebSocketException { WebSocketErrorCode: WebSocketError.InvalidMessageType or WebSocketError.UnsupportedProtocol }
+        or HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }
+        or System.Security.Authentication.AuthenticationException
+        || error.InnerException is { } cause && IsRejection(cause);
 
     internal static Task<CompanionChannel> AcceptAsync(WebSocket socket, CompanionKey host, CancellationToken token)
         => new CompanionChannel(socket, new TlsServerProtocol()).OpenAsync(host, null, token);
@@ -109,8 +119,9 @@ internal sealed class CompanionChannel : IDisposable
             }
             finally { _protocol.Release(); }
         }
-        catch
+        catch (Exception error)
         {
+            if (IsRejection(error)) _rejected = true;
             Dispose();
             throw;
         }
@@ -131,8 +142,9 @@ internal sealed class CompanionChannel : IDisposable
             await FillAsync(frame, token).ConfigureAwait(false);
             return frame;
         }
-        catch
+        catch (Exception error)
         {
+            if (IsRejection(error)) _rejected = true;
             Dispose();
             throw;
         }
@@ -164,8 +176,12 @@ internal sealed class CompanionChannel : IDisposable
     private async Task<int> ReceiveAsync(CancellationToken token)
     {
         var result = await _socket.ReceiveAsync(_input.AsMemory(), token).ConfigureAwait(false);
+        if (result.MessageType == WebSocketMessageType.Close && _socket.CloseStatus is not
+            (WebSocketCloseStatus.ProtocolError or WebSocketCloseStatus.InvalidMessageType
+            or WebSocketCloseStatus.InvalidPayloadData or WebSocketCloseStatus.PolicyViolation or WebSocketCloseStatus.MessageTooBig))
+            throw new EndOfStreamException("The companion transport ended.");
         if (result.MessageType != WebSocketMessageType.Binary || result.Count == 0)
-            throw new EndOfStreamException("The companion transport ended or sent an invalid message.");
+            throw new InvalidDataException("Invalid companion transport message.");
         return result.Count;
     }
 

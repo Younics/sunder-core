@@ -173,8 +173,9 @@
   </Style>
 
   <Style Selector="Border.shell-panel-content-clip, Border.secondary-panel-content-clip">
+    <!-- Inset from the 18-DIP outer curve by the stroke and the margin. -->
     <Setter Property="Margin" Value="1" />
-    <Setter Property="CornerRadius" Value="{DynamicResource Sunder.Radius.Large}" />
+    <Setter Property="CornerRadius" Value="16" />
     <Setter Property="ClipToBounds" Value="True" />
   </Style>
 

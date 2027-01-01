@@ -94,6 +94,36 @@
       <Setter Property="MaxWidth" Value="980" />
       <Setter Property="MaxHeight" Value="800" />
     </Style>
+    <Style Selector="Border.modal > Border#ModalContent">
+      <Setter Property="CornerRadius" Value="17" />
+    </Style>
+    <Style Selector="Border#Modal">
+      <Setter Property="KeyboardNavigation.TabNavigation" Value="Cycle" />
+    </Style>
+    <Style Selector="Border#Modal.interrupted">
+      <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue" />
+    </Style>
+    <Style Selector="Grid#ConnectionBar">
+      <Setter Property="Grid.Row" Value="1" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Background" Value="{DynamicResource Sunder.Brush.Surface.Popover}" />
+    </Style>
+    <Style Selector="Grid#ConnectionBar > Ellipse">
+      <Setter Property="Margin" Value="18,0,0,0" />
+    </Style>
+    <Style Selector="Grid#ConnectionBar.phone">
+      <Setter Property="Grid.Row" Value="2" />
+      <Setter Property="Height" Value="44" />
+    </Style>
+    <Style Selector="Grid#ConnectionBar.phone > Ellipse">
+      <Setter Property="Margin" Value="12,0,0,0" />
+    </Style>
+    <Style Selector="Grid#ConnectionBar Button.compact">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0,0,8,0" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
     <Style Selector="ContentControl#SettingsMenu, Panel#Details">
       <Setter Property="Grid.ColumnSpan" Value="3" />
     </Style>
@@ -112,19 +142,20 @@
         <ControlTemplate><views:CompanionDrawer /></ControlTemplate>
       </ContentControl.Template>
     </ContentControl>
-    <Grid x:Name="Stage" RowDefinitions="Auto,*">
+    <Grid x:Name="Stage" RowDefinitions="Auto,*,Auto">
       <Border Grid.Row="0" Height="56" Background="{DynamicResource Sunder.Brush.Surface.Base}" IsVisible="{Binding CompactShell}"
               BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" Padding="6,0,0,0"
               PointerPressed="BarPressed">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-          <Button Classes="compact square" Command="{Binding ToggleDrawerCommand}" AutomationProperties.Name="Open menu" x:Name="MenuButton" IsEnabled="{Binding !Busy}">
+          <Button Classes="compact square" Command="{Binding ToggleDrawerCommand}" AutomationProperties.Name="Open menu" x:Name="MenuButton"
+                  IsEnabled="{Binding !Busy}" IsVisible="{Binding ShowDeviceAction}">
             <Path Classes="line" Width="19" Height="15" StrokeThickness="1.9" Data="M3 5.5h18M3 12h18M3 18.5h18" />
           </Button>
           <TextBlock Grid.Column="2" Text="Sunder" VerticalAlignment="Center" Margin="8,0" FontWeight="SemiBold" IsVisible="{Binding !HasPins}" />
           <Border Grid.Column="1" Width="1" Margin="6,0,9,0" Height="22" Background="{DynamicResource Sunder.Brush.Border.Strong}"
                   IsVisible="{Binding HasPins}" />
           <ScrollViewer Grid.Column="2" x:Name="PinStrip" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
-                        VerticalAlignment="Center" HorizontalAlignment="Left">
+                         VerticalAlignment="Center" HorizontalAlignment="Left" IsEnabled="{Binding Connected}">
             <ItemsControl ItemsSource="{Binding Pins}" Margin="0,0,8,0">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
@@ -220,8 +251,10 @@
       </ContentControl>
     <Border Background="#78000000" IsVisible="{Binding ModalOpen}" PointerPressed="DismissModal" />
     <Border x:Name="Modal" Classes.modal="{Binding ModalOpen}" Classes.settings="{Binding WideSettings}"
-            ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
-            IsVisible="{Binding ShowContent}">
+            Classes.interrupted="{Binding ShowConnectionStatus}" IsVisible="{Binding ShowContent}">
+      <!-- Clip inside the stroke. The header and sidebar have opaque fills
+           that would otherwise paint over the curved portions of the outline. -->
+      <Border x:Name="ModalContent" ClipToBounds="True">
       <Grid RowDefinitions="Auto,Auto,*">
         <Border IsVisible="{Binding ShowSettingsMenu}" Background="{DynamicResource Sunder.Brush.Surface.Base}"
                 BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Sunder.Brush.Border.Subtle}" Padding="16,4,8,4">
@@ -243,7 +276,7 @@
           <TextBlock Grid.Column="1" Classes="section-title" VerticalAlignment="Center" Text="{Binding DetailTitle}"
                      TextTrimming="CharacterEllipsis" />
         </Grid>
-        <Grid Grid.Row="2" Classes.split="{Binding WideSettings}">
+        <Grid Grid.Row="2" Classes.split="{Binding WideSettings}" IsEnabled="{Binding Connected}">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="0.35*" MinWidth="180" MaxWidth="360" />
             <ColumnDefinition Width="4" />
@@ -301,7 +334,18 @@
           </Panel>
         </Grid>
       </Grid>
+      </Border>
     </Border>
+      </Grid>
+      <!-- Above the modal shade in the existing desktop status row. On a
+           phone reserve a touch-sized row only while disconnected. -->
+      <Grid x:Name="ConnectionBar" Classes.phone="{Binding Compact}" IsVisible="{Binding ShowConnectionStatus}"
+            VerticalAlignment="Bottom" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
+        <Ellipse Width="8" Height="8" Fill="{DynamicResource Sunder.Brush.Focus}" />
+        <TextBlock Grid.Column="1" Text="{Binding ConnectionStatus}" IsVisible="{Binding !CanReconnect}" AutomationProperties.LiveSetting="Polite"
+                   Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <Button x:Name="Reconnect" Grid.Column="1" Classes="compact gold" Content="{Binding ConnectionStatus}" IsVisible="{Binding CanReconnect}"
+                Command="{Binding ReconnectCommand}" AutomationProperties.LiveSetting="Polite" />
       </Grid>
     </Grid>
     <Border x:Name="Shade" Background="#070808" IsVisible="False" />

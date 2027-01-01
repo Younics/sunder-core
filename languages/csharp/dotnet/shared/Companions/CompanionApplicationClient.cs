@@ -33,6 +33,7 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     private readonly Dictionary<uint, TaskCompletionSource<CompanionMessage>> _pending = [];
     private readonly Task _reader;
     private uint _last;
+    private volatile bool _invalidReply;
 
     internal CompanionApplicationClient(CompanionChannel channel)
     {
@@ -41,6 +42,9 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
     }
 
     internal CancellationToken Lifetime => _closed.Token;
+    // Cancellation wakes all outstanding observers. Preserve the reason even
+    // when an unrelated observer is the first to report the closure to the UI.
+    internal bool Rejected => _invalidReply || _channel.Rejected;
 
     internal Task<RuntimeShellNavigationSnapshot> ReadNavigationAsync(CancellationToken token)
         => CallAsync(ReadNavigation, [], CompanionJson.Strict.RuntimeShellNavigationSnapshot, ValidSnapshot, token);
@@ -228,6 +232,7 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
             }
             catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException)
             {
+                _invalidReply = true;
                 Close();
                 throw InvalidMessage();
             }
@@ -261,8 +266,9 @@ internal sealed class CompanionApplicationClient : IAsyncDisposable
                 }
             }
         }
+        catch (InvalidDataException) { _invalidReply = true; }
         catch (Exception error) when (error is OperationCanceledException or IOException or WebSocketException
-            or InvalidDataException or ObjectDisposedException) { }
+            or ObjectDisposedException) { }
         finally
         {
             Close();

@@ -339,10 +339,12 @@ public sealed partial class RemoteHostsViewModelTests
                 if (e.PropertyName == nameof(model.Busy) && !model.Busy && model.Choosing && admitted.Disposed)
                     closed.TrySetResult();
             };
-            admitted.Change.SetException(new IOException("sensitive host data"));
+            admitted.Change.SetException(new UnauthorizedAccessException("sensitive host data"));
             await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(model.Choosing);
             Assert.True(admitted.Disposed);
+            Assert.False(model.CanReconnect);
+            Assert.Single(store.Connections);
             Assert.DoesNotContain("sensitive", model.Notice);
             Assert.Empty(model.Views);
             Assert.Null(model.Selected);
@@ -505,6 +507,7 @@ public sealed partial class RemoteHostsViewModelTests
         internal List<RememberedHost> Saved { get; } = [];
         internal TaskCompletionSource<IRemoteSession> Admission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Session? Next;
+        internal Func<RememberedHost, CancellationToken, Task<IRemoteSession>>? Dial;
         internal int Enrollments;
         internal (string Host, string Device) Names;
         internal bool DenyStorage;
@@ -545,6 +548,7 @@ public sealed partial class RemoteHostsViewModelTests
         public Task<IRemoteSession> ConnectAsync(RememberedHost host, CancellationToken token)
         {
             Connections.Add(host);
+            if (Dial is not null) return Dial(host, token);
             return Task.FromResult<IRemoteSession>(Next?.Host == host ? Next! : throw new InvalidDataException());
         }
     }
@@ -553,6 +557,7 @@ public sealed partial class RemoteHostsViewModelTests
     {
         public RememberedHost Host => host;
         public CancellationToken ConnectionClosed { get; init; }
+        public bool Rejected { get; set; }
         internal bool IgnoreCancellation;
         internal bool Disposed;
         internal Func<Task>? OnDispose;

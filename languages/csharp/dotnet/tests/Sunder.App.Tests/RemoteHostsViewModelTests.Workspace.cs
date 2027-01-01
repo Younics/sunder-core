@@ -37,10 +37,10 @@ public sealed partial class RemoteHostsViewModelTests
         Assert.Equal(new CompanionPanePanel.Sizes(610, 493, 0, 0), wide);
     }
 
-    private static Session WorkspaceSession(Directory store)
+    private static Session WorkspaceSession(Directory store, RememberedHost? workspace = null)
     {
-        store.Saved.Add(store.First);
-        var session = store.Next = MenuSession(store.First);
+        if (workspace is null) store.Saved.Add(store.First);
+        var session = store.Next = MenuSession(workspace ?? store.First);
         static RuntimeShellView View(int i) => new($"pkg.{i}", $"pkg.{i}.main");
         session.Snapshot = session.Snapshot with
         {

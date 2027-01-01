@@ -273,6 +273,17 @@ public sealed class CompanionRelayTests
         await Assert.ThrowsAsync<InvalidDataException>(() => CompanionRelaySocket.OpenDirectAsync(null, default, Unavailable));
         Assert.Equal(["ws://192.168.1.7:5276/companion/v1/direct", "ws://100.100.1.7:5276/companion/v1/direct",
             "ws://[fd7a:115c:a1e0::1]:5276/companion/v1/direct"], tried);
+        tried.Clear();
+        Task<WebSocket> Rejected(Uri endpoint, CancellationToken token)
+        {
+            tried.Add(endpoint.AbsoluteUri);
+            throw new WebSocketException(WebSocketError.UnsupportedProtocol);
+        }
+        await Assert.ThrowsAsync<WebSocketException>(() => CompanionRelaySocket.OpenDirectAsync(addresses, default, Rejected));
+        Assert.Single(tried);
+        tried.Clear();
+        await Assert.ThrowsAsync<WebSocketException>(() => CompanionRelaySocket.ConnectAsync(host, default, Rejected));
+        Assert.Single(tried);
         var context = new DefaultHttpContext();
         context.Connection.LocalIpAddress = IPAddress.Parse("100.100.1.7");
         context.Connection.LocalPort = 5276;

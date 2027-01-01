@@ -34,9 +34,13 @@ internal sealed partial class DevicePickerViewModel(
         nameof(Scanning), nameof(Details), nameof(LocalDetails), nameof(CanRefresh), nameof(Confirming), nameof(Hub))]
     private string _page = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Title), nameof(LocalDetails), nameof(Details),
-        nameof(CanLabel), nameof(CanSwitch), nameof(CanForget))] private Device? _detail;
+        nameof(CanLabel), nameof(CanSwitch), nameof(CanForget), nameof(CanStartRuntime))] private Device? _detail;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanOpenBrowser))] private bool _remoteAccess;
     internal bool WorkspaceOpen { get; init; }
+    private string? _interruption;
+    private bool _canStart;
+    public bool CanStartRuntime => InstalledDesktop && _canStart && Detail is { Local: true, Selected: true };
+    public bool ShowDesktopActions => InstalledDesktop && _interruption is null;
     public bool CanOpenBrowser => RemoteAccess && !WorkspaceOpen;
     internal bool CanScan { get; init; }
     internal ICompanionLoopback? Loopback { get; init; }
@@ -72,7 +76,7 @@ internal sealed partial class DevicePickerViewModel(
     public bool CanRefresh => Listing || LocalDetails;
     public bool CanSwitch => Detail is { Selected: false };
     public bool CanForget => !NativeWorkspace && Detail?.Host is { Workspace: false };
-    public bool CanLabel => localName is null && Loopback is null && Detail?.Selected == true;
+    public bool CanLabel => !InstalledDesktop && localName is null && Loopback is null && Detail?.Selected == true;
     public string Title => Detail?.Name ?? Page switch
     {
         "add" => "Add device", "qr" => "Scan QR code", "confirm" => "Disconnect?", "hub" => "Sunder Hub", _ => "Devices",
@@ -82,6 +86,15 @@ internal sealed partial class DevicePickerViewModel(
     {
         _localStatus = status;
         if (Rows.FirstOrDefault(d => d.Local && d.Selected) is { } local) local.Availability = status;
+    }
+
+    internal void SetInterruption(string? status, bool canStart)
+    {
+        _interruption = status;
+        _canStart = canStart;
+        if (Rows.FirstOrDefault(d => d.Selected) is { } selected) selected.Availability = status ?? "Connected";
+        OnPropertyChanged(nameof(CanStartRuntime));
+        OnPropertyChanged(nameof(ShowDesktopActions));
     }
 
     internal Task StartAsync(Task prior, bool active = true)
@@ -149,7 +162,7 @@ internal sealed partial class DevicePickerViewModel(
             devices.Add(new(localName, null, NativeWorkspace, NativeWorkspace ? _localStatus : "Open local workspace", true));
         if (HasWorkspace && current?.Workspace != true)
             devices.Add(new("This device", null, false, "Open local workspace", true));
-        if (current is not null) devices.Add(new(current.Name, current, true, "Connected", _marked));
+        if (current is not null) devices.Add(new(current.Name, current, true, _interruption ?? "Connected", _marked));
         Rows = devices.ToArray();
         Notice = "";
         try
@@ -256,7 +269,8 @@ internal sealed partial class DevicePickerViewModel(
             case "browser" when LocalDetails && CanOpenBrowser:
             case "link" when Adding || Scanning:
             case "disconnect" when Confirming:
-            case "devices" or "access" or "packages" when InstalledDesktop && Listing && HasSession:
+            case "start" when CanStartRuntime:
+            case "devices" or "access" or "packages" when ShowDesktopActions && Listing && HasSession:
             case "access" when RemoteAccess:
             case "close":
                 await choose(this, action, Detail?.Host);

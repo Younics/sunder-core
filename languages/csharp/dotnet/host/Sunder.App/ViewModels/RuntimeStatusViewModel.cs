@@ -22,7 +22,9 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     private readonly Action<Uri> _persistPreferredRuntimeUrl;
     private readonly Func<Uri, CancellationToken, Task> _startRuntimeAsync;
     private readonly SemaphoreSlim _operationSemaphore = new(1, 1);
+    private const int AutomaticAttempts = 3;
     private int _failedObservations;
+    private bool _policyUnavailable;
     private RuntimeConnectionState.HostSession _observedSession;
     private long? _observedGeneration;
     private int _healthyObservations;
@@ -111,6 +113,9 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
     private bool _isRuntimeBusy;
 
     [ObservableProperty]
+    private bool _canReconnect;
+
+    [ObservableProperty]
     private IBrush? _runtimeStatusBrush = RuntimeUnavailableBrush;
 
     partial void OnIsRuntimeBusyChanged(bool value) => OnPropertyChanged(nameof(CanManageRuntime));
@@ -137,6 +142,33 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
 
     public Task RefreshRuntimeAsync(CancellationToken cancellationToken = default)
         => RefreshAddressAsync(persistPreference: false, cancellationToken);
+
+    // The status bar only retries the observed connection. In particular it
+    // must not apply an address draft or undo an intentional Runtime stop.
+    internal async Task ReconnectAsync(CancellationToken token)
+    {
+        if (!CanReconnect) return;
+        var requested = _observedSession;
+        await _operationSemaphore.WaitAsync(token);
+        try
+        {
+            if (!CanReconnect || requested != _runtimeConnectionState.CurrentSession) return;
+            _failedObservations = 0;
+            _observedGeneration = null;
+            SetBusyState("Reconnecting…");
+            await RefreshRuntimeStateAsync(token, passive: true, _policyUnavailable);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (requested == _runtimeConnectionState.CurrentSession)
+            {
+                _failedObservations = AutomaticAttempts;
+                ObserveFailure(passive: true);
+            }
+            throw;
+        }
+        finally { _operationSemaphore.Release(); }
+    }
 
     public Task ApplyRuntimeAddressAsync(CancellationToken cancellationToken = default)
         => RefreshAddressAsync(persistPreference: true, cancellationToken);
@@ -237,6 +269,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         {
             var session = _runtimeConnectionState.CurrentSession;
             ObserveSelection(session);
+            _policyUnavailable = policyUnavailable;
             // Supervision already checks the gateway and private Runtime every
             // second. Refresh display metadata every fifth two-second tick while
             // that proof is current. Loss, replacement and manual actions never wait.
@@ -293,8 +326,12 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
                 var stopped = host.DesiredState == HostRuntimeDesiredState.Stopped;
                 var detail = $"Runtime {host.State.ToString().ToLowerInvariant()}";
                 SetRuntimeState(false, false, "Sunder Server", RuntimeVersion, detail, host.FailureMessage ?? string.Empty);
-                if (stopped) _failedObservations = 0;
-                else ObserveFailure(policyUnavailable);
+                if (stopped)
+                {
+                    _failedObservations = 0;
+                    CanReconnect = true;
+                }
+                else ObserveFailure(passive);
                 return;
             }
             using var runtimeApiClient = _runtimeApiClientFactory.CreateClient<IRuntimeConnectionClient>();
@@ -309,14 +346,18 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
                 {
                     SetRuntimeState(
                         isRunning: true,
-                        isReady: systemStatus.IsReady,
+                        isReady: systemStatus.IsReady && !policyUnavailable,
                         name: systemStatus.Name,
                         version: systemStatus.Version,
                         statusText: systemStatus.IsReady ? "Runtime ready" : "Runtime running",
                         lastError: string.Empty);
                     if (!IsHostOnline) HostStatusText = "Standalone Runtime";
                     if (policyUnavailable) ObserveFailure(true);
-                    else _failedObservations = 0;
+                    else
+                    {
+                        _failedObservations = 0;
+                        CanReconnect = false;
+                    }
                     return;
                 }
             }
@@ -354,7 +395,16 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
                     ? isRuntimeHealthy ? "Runtime API error" : "Runtime unavailable"
                     : isRuntimeHealthy ? "Runtime running" : "Runtime unavailable",
                 lastError: statusException?.Message ?? string.Empty);
-            ObserveFailure(policyUnavailable);
+            ObserveFailure(passive);
+        }
+        catch (Exception error) when (passive && !cancellationToken.IsCancellationRequested
+            && AppPackageUiFaultPolicy.IsRecoverable(error))
+        {
+            // A discovery or client creation error must not terminate the
+            // observation loop or leave the manual action permanently busy.
+            if (session != _runtimeConnectionState.CurrentSession) return;
+            SetRuntimeState(false, false, "Sunder Server", RuntimeVersion, "Runtime unavailable", string.Empty);
+            ObserveFailure(passive: true);
         }
         finally
         {
@@ -363,11 +413,12 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         }
     }
 
-    private void ObserveFailure(bool policyUnavailable)
+    private void ObserveFailure(bool passive)
     {
-        _failedObservations = Math.Min(2, _failedObservations + 1);
-        if (!policyUnavailable && _failedObservations < 2) return;
-        SystemStatusText = "Runtime reconnecting...";
+        _failedObservations = Math.Min(AutomaticAttempts, _failedObservations + 1);
+        CanReconnect = _failedObservations == AutomaticAttempts;
+        if (!passive && _failedObservations < 2) return;
+        SystemStatusText = CanReconnect ? "Reconnect" : "Reconnecting…";
         RuntimeStatusBrush = RuntimeWarningBrush;
         IsRuntimeReady = false;
     }
@@ -406,6 +457,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
         var previous = _observedSession;
         _observedSession = session;
         _observedGeneration = null;
+        _policyUnavailable = CanReconnect = false;
         _failedObservations = 0;
         _healthyObservations = 0;
         if (RuntimeAddressText == previous.RuntimeUrl.AbsoluteUri)
@@ -419,6 +471,7 @@ public sealed partial class RuntimeStatusViewModel : ViewModelBase
 
     private void SetBusyState(string statusText)
     {
+        CanReconnect = false;
         IsRuntimeBusy = true;
         RuntimeLastError = string.Empty;
         RuntimeStatusText = statusText;

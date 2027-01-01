@@ -21,6 +21,8 @@
         <Panel IsVisible="{Binding Empty}">
           <views:CompanionWelcome DataContext="{Binding $parent[views:CompanionWorkspace].DataContext}" />
         </Panel>
+        <TextBlock Classes="secondary" Text="{Binding PausedTitle}" Margin="12"
+                   TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" VerticalAlignment="Center" />
         <StackPanel Margin="12" Spacing="10" VerticalAlignment="Center"
                     IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
           <TextBlock Text="{Binding Selected.Name}" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -38,6 +40,7 @@
     <Style Selector="Button.compact.tool">
       <Setter Property="Width" Value="32" />
       <Setter Property="Height" Value="32" />
+      <Setter Property="IsEnabled" Value="{Binding Connected}" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Path.line.tool">
@@ -87,9 +90,12 @@
       <Setter Property="Template">
         <ControlTemplate>
           <Border CornerRadius="18" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" Padding="1" ClipToBounds="True">
-            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                              VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+                  BorderThickness="1" Padding="1">
+            <!-- The content and the browser surface share the inset curve. -->
+            <Border CornerRadius="16" ClipToBounds="True">
+              <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+            </Border>
           </Border>
         </ControlTemplate>
       </Setter>
@@ -133,20 +139,20 @@
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
             <ContentControl x:Name="MacButtons" VerticalAlignment="Center" />
           </Grid>
-          <Border Classes="divider" IsVisible="{Binding Connected}" />
-          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="stacks" IsVisible="{Binding Connected}"
+          <Border Classes="divider" IsVisible="{Binding HasWorkspace}" />
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="stacks" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="Stacks" ToolTip.Tip="Stacks">
             <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Stacks}" />
           </Button>
-          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="packages" IsVisible="{Binding Connected}"
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="packages" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="Packages" ToolTip.Tip="Packages">
             <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Packages}" />
           </Button>
-          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="settings" IsVisible="{Binding Connected}"
+          <Button Classes="compact tool" Command="{Binding NavigateCommand}" CommandParameter="settings" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="Settings" ToolTip.Tip="Settings">
             <Path Classes="line tool" Data="{StaticResource Sunder.Icon.Settings}" />
           </Button>
-          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="views" IsVisible="{Binding Connected}"
+          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="views" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="More" ToolTip.Tip="View and package actions">
             <StackPanel Orientation="Horizontal" Spacing="3">
               <Ellipse Width="3" Height="3" Fill="{DynamicResource Sunder.Brush.Foreground.Secondary}" />
@@ -155,7 +161,7 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <Border Grid.Column="1" Classes="lane center" x:Name="CenterBar" Margin="0,4">
+        <Border Grid.Column="1" Classes="lane center" x:Name="CenterBar" Margin="0,4" IsEnabled="{Binding Connected}">
           <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
             <ItemsControl ItemsSource="{Binding Middle.Items}" ItemTemplate="{StaticResource ViewIcon}">
@@ -167,7 +173,8 @@
         </Border>
         <StackPanel Grid.Column="2" x:Name="Account" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
           <Button Classes="compact trigger" Classes.expanded="{Binding DevicesOpen}" Height="34" BorderThickness="1" Padding="9,0" IsEnabled="{Binding !Busy}"
-                  AutomationProperties.Name="Devices" ToolTip.Tip="Devices" Command="{Binding TogglePopupCommand}" CommandParameter="devices">
+                  AutomationProperties.Name="Devices" ToolTip.Tip="Devices" Command="{Binding TogglePopupCommand}" CommandParameter="devices"
+                  IsVisible="{Binding ShowDeviceAction}">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Grid Width="18" Height="18">
                 <Path Classes="line tool" Data="M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3ZM12 17V21M8 21H16" Width="16" />
@@ -182,7 +189,7 @@
               </Grid>
             </StackPanel>
           </Button>
-          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="activity" IsVisible="{Binding Connected}"
+          <Button Classes="compact tool" Command="{Binding TogglePopupCommand}" CommandParameter="activity" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="Notifications" ToolTip.Tip="Notifications">
             <Grid Width="18" Height="18">
               <Path Classes="line tool" Data="M3 17Q6 15 6 9A6 6 0 0 1 18 9Q18 15 21 17ZM10 20Q12 23 14 20" />
@@ -190,8 +197,8 @@
                        IsVisible="{Binding Catalog.Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </Grid>
           </Button>
-          <Border Classes="divider" Margin="4,0" IsVisible="{Binding Connected}" />
-          <Button Classes="compact tool" Width="36" Height="36" Command="{Binding NavigateCommand}" CommandParameter="profile" IsVisible="{Binding Connected}"
+          <Border Classes="divider" Margin="4,0" IsVisible="{Binding HasWorkspace}" />
+          <Button Classes="compact tool" Width="36" Height="36" Command="{Binding NavigateCommand}" CommandParameter="profile" IsVisible="{Binding HasWorkspace}"
                   AutomationProperties.Name="Profile" ToolTip.Tip="{Binding ProfileName}">
             <Border CornerRadius="11" Width="22" Height="22" ClipToBounds="True" Background="{DynamicResource Sunder.Brush.Focus}">
               <Grid>
@@ -205,7 +212,7 @@
         </StackPanel>
       </Grid>
       <Grid Grid.Row="1" ColumnDefinitions="58,*,58" Margin="0,4">
-        <Grid Margin="8,11,4,11" RowDefinitions="*,14,*">
+        <Grid Margin="8,11,4,11" RowDefinitions="*,14,*" IsEnabled="{Binding Connected}">
           <Border x:Name="LeftBar" Classes="lane">
             <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Top">
               <ItemsControl ItemsSource="{Binding Left.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />
@@ -229,7 +236,7 @@
           <Border Classes="split" Cursor="SizeNorthSouth" AutomationProperties.Name="Resize bottom panes" IsVisible="{Binding HasBottom}" />
           <Border Classes="split" AutomationProperties.Name="Adjust bottom split" IsVisible="{Binding SplitBottom}" />
         </views:CompanionPanePanel>
-        <Grid Grid.Column="2" Margin="4,11,8,11" RowDefinitions="*,14,*">
+        <Grid Grid.Column="2" Margin="4,11,8,11" RowDefinitions="*,14,*" IsEnabled="{Binding Connected}">
           <Border x:Name="RightBar" Classes="lane">
             <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Top">
               <ItemsControl ItemsSource="{Binding Right.Items}" ItemsPanel="{StaticResource VerticalLane}" ItemTemplate="{StaticResource ViewIcon}" />

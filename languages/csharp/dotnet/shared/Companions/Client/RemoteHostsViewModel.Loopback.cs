@@ -13,11 +13,9 @@ internal sealed partial class RemoteHostsViewModel
     // Only Browser supplies this transport. Desktop's existing local destination
     // starts the native workspace and never uses a companion enrollment.
     internal ICompanionLoopback? Loopback { get; init; }
-    internal Func<string?, CancellationToken, Task<IRemoteSession?>>? Workspace { get; init; }
+    internal Func<string?, RememberedHost?, CancellationToken, Task<IRemoteSession?>>? Workspace { get; init; }
     internal Func<long, CancellationToken, Task<IRemoteSession?>>? StartRuntime { get; init; }
     internal Func<DesktopPanel, CancellationToken, Task>? ShowDesktopPanel { get; init; }
-    private long? _stoppedAt;
-    public bool CanStartRuntime => InstalledDesktop && StartRuntime is not null && Choosing && _stoppedAt.HasValue;
     public bool InstalledDesktop { get; init; }
     internal Action? RequestWorkspace { get; init; }
     public bool SupportsLocalBrowser => Loopback is not null;
@@ -48,25 +46,15 @@ internal sealed partial class RemoteHostsViewModel
         }
     }
 
-    [RelayCommand]
-    internal Task StartRuntimeHereAsync() => CanStartRuntime
-        ? ConnectWorkspaceAsync(null, false, _stoppedAt) : Task.CompletedTask;
-
-    internal Task OpenWorkspaceAsync(string? launch, bool requested = false)
-        => ConnectWorkspaceAsync(launch, requested, null);
-
-    private async Task ConnectWorkspaceAsync(string? launch, bool requested, long? startAt)
+    internal async Task OpenWorkspaceAsync(string? launch, bool requested = false)
     {
         if (Workspace is null || _disposed || Busy || !Choosing) return;
-        _stoppedAt = null;
         var attempt = Begin(true, workspace: true);
         try
         {
             await DrainDeviceChecksAsync(attempt.Stop.Token);
             if (_selection != attempt) return;
-            var session = startAt is { } generation
-                ? await StartRuntime!(generation, attempt.Stop.Token)
-                : await Workspace(launch, attempt.Stop.Token);
+            var session = await Workspace(launch, null, attempt.Stop.Token);
             if (session is null)
             {
                 if (_selection == attempt)
@@ -87,7 +75,11 @@ internal sealed partial class RemoteHostsViewModel
         catch (Exception error) when (AppPackageUiFaultPolicy.IsRecoverable(error))
         {
             if (_selection != attempt) return;
-            if (InstalledDesktop && error is RemoteRuntimeOfflineException offline) _stoppedAt = offline.StoppedAt;
+            if (InstalledDesktop && Transient(error))
+            {
+                await ConnectionLostAsync(attempt, error);
+                return;
+            }
             await LeaveAsync(error is RemoteRuntimeOfflineException ? Reason(error) : WorkspaceHelp);
             if (requested && error is not RemoteRuntimeOfflineException) AskDesktop();
         }
@@ -125,7 +117,7 @@ internal sealed partial class RemoteHostsViewModel
     internal async Task ThisDeviceAsync()
     {
         if (Loopback is null && Workspace is null || _disposed || Busy || _scan is not null) return;
-        if (Connected && DevicesOpen) await LeaveAsync("");
+        if (HasWorkspace && DevicesOpen) await LeaveAsync("");
         else if (Choosing) CloseDevices();
         if (Workspace is not null)
         {
@@ -172,9 +164,16 @@ internal sealed partial class RemoteHostsViewModel
     {
         if (_disposed || _online == online) return;
         _online = online;
-        if (!online && _selection is { RequiresInternet: true })
+        if (_recovery is { RequiresInternet: true } target)
         {
-            if (!Busy) await LeaveAsync("Connection closed. Reconnect when the network is available.");
+            if (!online) target.Pending?.Cancel();
+            else if (target.Pending is null) await RetryAsync(target);
+            ConnectionChanged();
+        }
+        else if (!online && _selection is { RequiresInternet: true } current)
+        {
+            if (Connected) await ConnectionLostAsync(current, new IOException());
+            else if (!Busy) await LeaveAsync("Connection closed. Reconnect when the network is available.");
             return;
         }
         if (Picker is { } picker) _checkingDevices = picker.SetActive(_chooserActive);
