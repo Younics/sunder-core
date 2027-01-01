@@ -107,6 +107,21 @@ public sealed class LocalPackageInstallConsentViewModelTests
     }
 
     [Fact]
+    public void PortablePackageWithOnlyAForeignWorkerExplainsWhyInstallationIsBlocked()
+    {
+        var otherRid = SunderPackageFormat.SupportedRuntimeIdentifiers.First(rid => rid != AppPackageTargetEnvironment.CurrentRid);
+        var manifest = new SunderPackageManifest
+        {
+            ManifestVersion = 3,
+            Targets = [new SunderPackageTargetManifest { Role = "runtime", Kind = "worker", Rid = otherRid }],
+        };
+        var review = LocalPackageInstallConsentViewModel.Valid("sample.sunderpkg", new(manifest, [], []));
+        Assert.True(review.IsInvalid);
+        Assert.Contains(AppPackageTargetEnvironment.CurrentRid, review.ValidationMessage, StringComparison.Ordinal);
+        Assert.Null(review.CapabilityConsent);
+    }
+
+    [Fact]
     public void Invalid_DisablesInstallPresentationAndIncludesValidationErrors()
     {
         var viewModel = LocalPackageInstallConsentViewModel.Invalid(

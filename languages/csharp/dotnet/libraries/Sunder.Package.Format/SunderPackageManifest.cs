@@ -4,6 +4,10 @@ namespace Sunder.Package.Format;
 
 public sealed class SunderPackageManifest
 {
+    // Only the strict V3 reader attaches this declaration. Keep it out of
+    // generic serialization and the V1/V2 reader's accepted JSON properties.
+    internal SunderUiDeclaration? Ui { get; set; }
+
     [JsonPropertyName("archiveFormatVersion")]
     public int? ArchiveFormatVersion { get; init; }
 

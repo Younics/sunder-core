@@ -19,7 +19,8 @@ public sealed class PackagePlatformsViewModel
     public static PackagePlatformsViewModel Unavailable() => new();
     public static PackagePlatformsViewModel Loading() => new() { Summary = "Loading platform information…" };
 
-    internal static PackagePlatformsViewModel Create(IEnumerable<(string Role, string Rid)>? declaredTargets, string currentRid, string version)
+    internal static PackagePlatformsViewModel Create(IEnumerable<(string Role, string Rid)>? declaredTargets, string currentRid, string version,
+        bool portableUi = false)
     {
         if (declaredTargets is null) return Unavailable();
         var targets = declaredTargets.Distinct().ToArray();
@@ -32,6 +33,7 @@ public sealed class PackagePlatformsViewModel
                 .Select(rid => $"{PlatformName(rid)} ({rid})")))).ToList();
         if (targets.Contains((SunderPackageFormat.AppHostRole, SunderPackageFormat.BrowserRid)))
             roles.Add(new("Browser UI", $"Paired devices ({SunderPackageFormat.BrowserRid})"));
+        if (portableUi) roles.Add(new(PackageInformationViewModel.RoleText(SunderUiDeclaration.Role), "All supported devices"));
         var supported = groups.SelectMany(group => group.Select(target => target.Rid)).Distinct(StringComparer.Ordinal)
             .Where(rid => groups.All(group => group.Any(target => target.Rid == rid))).Order(StringComparer.Ordinal).ToArray();
         var supportsCurrent = groups.All(group => group.Any(target => target.Rid == currentRid));
@@ -39,16 +41,18 @@ public sealed class PackagePlatformsViewModel
         var deviceStatus = supportsCurrent ? "platform supported"
             : hasDeviceRole ? "partial platform support — see target details"
             : "unsupported platform";
+        var components = groups.Where(group => group.Any(target => target.Rid == currentRid)).Select(group => group.Key).ToList();
+        if (portableUi && supportsCurrent) components.Add(SunderUiDeclaration.Role);
         return new()
         {
             VersionText = $"For version {version}",
-            Summary = groups.Length == 0 ? "Platform-independent — shared contracts only."
+            Summary = groups.Length == 0 ? portableUi ? "All supported devices" : "Platform-independent — shared contracts only."
                 : supported.Length == 0 ? "No platform includes all declared roles."
                 : string.Join(" · ", supported.Select(PlatformName)),
             SupportsCurrentPlatform = supportsCurrent,
             DevicePlatform = PlatformName(currentRid),
             SupportLabel = supportsCurrent ? "Platform supported" : hasDeviceRole ? "Partial platform support" : "Unsupported platform",
-            DeviceComponents = Components(groups.Where(group => group.Any(target => target.Rid == currentRid)).Select(group => group.Key), groups.Length),
+            DeviceComponents = Components(components, groups.Length),
             DeviceSummary = $"This Sunder installation: {PlatformName(currentRid)} — {deviceStatus}",
             Roles = roles,
         };

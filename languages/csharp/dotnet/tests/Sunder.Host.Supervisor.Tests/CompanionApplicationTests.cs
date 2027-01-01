@@ -239,8 +239,10 @@ public sealed partial class CompanionAccessTests
         Assert.Equal(1, dispatched);
     }
 
-    [Fact]
-    public async Task Application_PackageWaitProjectsFreshPagesAndRejectsUnrelatedOrMalformedResults()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Application_PackageWaitProjectsFreshPagesAndRejectsUnrelatedOrMalformedResults(bool desktop)
     {
         var worker = new Worker();
         var page = worker.Packages;
@@ -248,6 +250,8 @@ public sealed partial class CompanionAccessTests
         worker.Handle = (request, _) =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(desktop, request.Headers.TryGetValues(CompanionPackageRules.DesktopHeader, out var scope));
+            if (desktop) Assert.Equal("1", Assert.Single(scope!));
             if (request.RequestUri!.AbsolutePath == "/api/v1/runtime-events/stream")
             {
                 Assert.Equal("?after=7", request.RequestUri.Query);
@@ -284,7 +288,7 @@ public sealed partial class CompanionAccessTests
                 client.ReadPackagesAsync(page.RuntimeInstanceId, 1, Token));
             Assert.Equal(CompanionMessage.Unavailable, invalid.Code);
             Assert.Equal(3, reads);
-        });
+        }, desktop: desktop);
     }
 
     [Fact]
@@ -687,10 +691,13 @@ public sealed partial class CompanionAccessTests
         var data = Enumerable.Range(0, RuntimeBrowserServiceFrame.MaxFragmentBytes).Select(i => (byte)(i % 251)).ToArray();
         var connections = new List<Guid>();
         var retired = new List<Guid>();
+        var desktop = false;
         worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true));
         worker.Handle = async (request, token) =>
         {
             Assert.Equal("/api/v1/packages/companion/browser/service", request.RequestUri!.PathAndQuery);
+            Assert.Equal(desktop, request.Headers.TryGetValues(CompanionPackageRules.DesktopHeader, out var scope));
+            if (desktop) Assert.Equal("1", Assert.Single(scope!));
             var envelope = await request.Content!.ReadFromJsonAsync<RuntimeBrowserServiceRequest>(token);
             Assert.NotNull(envelope);
             var (owner, frame) = envelope;
@@ -716,7 +723,9 @@ public sealed partial class CompanionAccessTests
             }
             return Json(new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default));
         };
-        for (var i = 0; i < 2; i++)
+        foreach (var local in new[] { false, true })
+        {
+            desktop = local;
             await WithApplicationAsync(worker, async (client, revoke) =>
             {
                 Assert.Equal("ack", (await client.ExchangeAsync(open, Token)).Kind);
@@ -725,7 +734,8 @@ public sealed partial class CompanionAccessTests
                 var result = await client.ExchangeAsync(new(surface, "take", 0, default), Token);
                 Assert.Equal(data, result.Data.ToArray());
                 await revoke();
-            });
+            }, desktop: desktop);
+        }
         Assert.Equal(2, connections.Distinct().Count());
         Assert.Equal(connections, retired);
 
@@ -873,7 +883,7 @@ public sealed partial class CompanionAccessTests
     }
 
     private async Task WithApplicationAsync(Worker worker, Func<CompanionApplicationClient, Func<Task>, Task> test,
-        bool manage = false, bool stacks = false, string? fields = null)
+        bool manage = false, bool stacks = false, string? fields = null, bool desktop = false)
     {
         await using var owner = Open();
         var key = Key();
@@ -882,7 +892,7 @@ public sealed partial class CompanionAccessTests
         if (fields is not null) Assert.True(await owner.SetWorkerSettingsAsync(profile.DeviceId, fields));
         using var wire = await CompanionTestLink.OpenAsync(Token);
         await using var connection = await ResumeAsync(owner, key, profile, wire);
-        var server = ServeAsync(connection.Session, worker);
+        var server = ServeAsync(connection.Session, worker, desktop);
         try
         {
             await using var client = new CompanionApplicationClient(connection.Client);
@@ -897,8 +907,8 @@ public sealed partial class CompanionAccessTests
         }
     }
 
-    private static async Task ServeAsync(CompanionSession session, Worker worker)
-        => await new CompanionApplicationServer(session, worker, _ => new Handler(worker))
+    private static async Task ServeAsync(CompanionSession session, Worker worker, bool desktop = false)
+        => await new CompanionApplicationServer(session, worker, _ => new Handler(worker), desktop)
             .RunAsync(await session.ReadAsync(session.Lifetime));
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

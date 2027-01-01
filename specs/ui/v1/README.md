@@ -6,8 +6,9 @@ Node package tool use the [same test inputs](conformance/inputs.json) and
 of Worker language, runtime identifier and UI framework. The [portable
 package inspector](portable-package.md) binds the inventory to a manifest
 and content index. [Build a portable package](authoring.md) with the
-source SDK. Live package admission still accepts only its existing manifest
-versions.
+source SDK. The matching source Host can [install a complete local
+archive](portable-package.md#local-installation-and-development) or run a
+verified development copy. Published Host 1.5.2 predates this format.
 
 ## Encoding and verification
 

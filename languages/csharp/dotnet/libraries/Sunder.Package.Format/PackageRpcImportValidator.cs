@@ -67,9 +67,14 @@ internal static class PackageRpcImportValidator
         {
             providers.TryAdd(Key(provider.Role, provider.ProviderId, provider.ContractId, provider.ContractVersion), provider);
         }
-        roles ??= (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest))
-            .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
-            .Select(static target => target!.Role!).ToHashSet(StringComparer.Ordinal);
+        if (roles is null)
+        {
+            var declared = (manifest.Targets ?? []).Take(SunderPackageFormat.TargetLimit(manifest))
+                .Where(static target => target is not null && SunderPackageTargetKey.TryCreate(target.Role, target.Rid, out _))
+                .Select(static target => target!.Role!).ToHashSet(StringComparer.Ordinal);
+            if (manifest.Ui is not null) declared.Add(SunderUiDeclaration.Role);
+            roles = declared;
+        }
 
         var artifacts = new Dictionary<string, SunderPackageArtifactImportManifest>(StringComparer.Ordinal);
         var artifactAuthorities = new Dictionary<string, Dictionary<string, AuthoritySnapshot>>(StringComparer.Ordinal);

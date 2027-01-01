@@ -3,8 +3,9 @@
 The source version of `Sunder.Package.Build` can generate [manifest V3](portable-package.md).
 Use a private test feed containing a fresh build of the SDK and pin that
 build in the project or `global.json`. Published SDK 1.5.0 predates these
-options. This step produces files for inspection. Current Hosts and
-Registries cannot install or run the result.
+options. Use the matching source CLI and Host for
+[local installation and development](portable-package.md#local-installation-and-development).
+Registry publication is a separate step and does not yet support V3.
 
 ## UI only
 

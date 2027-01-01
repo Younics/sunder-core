@@ -69,10 +69,12 @@ public sealed partial class SunderRpcImportedBuildTests
         Assert.Equal(completeLock, File.ReadAllBytes(LockPath)); Assert.Equal(0, handler.Requests);
     }
 
-    [Fact]
-    public async Task PackageApiCommands_LocalCandidateSelectsBuildsAndRestoresWithoutRegistry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PackageApiCommands_LocalCandidateSelectsBuildsAndRestoresWithoutRegistry(bool portable)
     {
-        var archive = await CreateLockedCandidateAsync();
+        var archive = await CreateLockedCandidateAsync(portable);
         File.Copy(Fixture("authoring/conformance/valid/minimal-contract-lock.json"), LockPath, overwrite: true);
         var ownedPath = Path.Combine(_root, SunderRpcAuthoringDocuments.OwnedContractsFileName);
         File.Delete(ownedPath);

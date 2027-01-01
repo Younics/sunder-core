@@ -13,7 +13,7 @@ internal sealed partial class SunderRpcContractRestore
         var extracted = Path.Combine(Path.GetTempPath(), "sunder-contract-candidate-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(path, extracted, token);
+            var validation = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(path, extracted, token);
             if (!validation.Success || validation.Manifest is not { } manifest)
                 throw Error("package-api.public-inventory-invalid", "Candidate must be a complete validated canonical package archive. " + string.Join(" ", validation.Errors));
             return SunderPackagePublicApiInspection.ReadValidated(extracted, manifest, includeDescriptors: true);

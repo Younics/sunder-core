@@ -50,7 +50,7 @@ public sealed class PackageArchivePicker(Window owner) : IPackageArchivePicker
         {
             var review = await InspectAsync(snapshotPath, Path.GetFileName(packagePath), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (review.Sha256 is null)
+            if (review.Sha256 is null || review.ViewModel.IsInvalid)
             {
                 await new LocalPackageInstallConsentWindow(review.ViewModel).ShowDialog<bool>(owner);
                 return null;
@@ -82,7 +82,7 @@ public sealed class PackageArchivePicker(Window owner) : IPackageArchivePicker
         try
         {
             var originalHash = await ComputeSha256Async(packagePath, cancellationToken);
-            var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(
+            var validation = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(
                 packagePath,
                 stagingPath,
                 cancellationToken);

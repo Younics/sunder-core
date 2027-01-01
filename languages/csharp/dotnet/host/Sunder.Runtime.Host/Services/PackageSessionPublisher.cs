@@ -807,7 +807,7 @@ internal sealed class PackageSessionPublisher(
                     _lifecyclePolicy.PackageWorkerCleanupTimeout).ConfigureAwait(false);
                 if (rpcReadiness is not null)
                 {
-                    previousSession.RequiredProviderPlan = rpcReadiness.Plan(previousSession);
+                    previousSession.RequiredProviderPlan = rpcReadiness.Plan(previousSession, restoringWorkers: true);
                     previousSession.BindStartupGeneration(publication.CandidateGeneration);
                     rpcCatalog?.PrepareStartingCandidate(previousSession, publication.CandidateGeneration);
                     previousSession.CandidateProviderReady = (id, ready) => rpcCatalog?.MarkCandidateProviderReady(previousSession, id, ready);
@@ -921,6 +921,8 @@ internal sealed class PackageSessionPublisher(
             var unavailable = session.LoadedPackageMap.Keys.Where(id => !session.AreRecoveryDependenciesAvailable(id))
                 .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderPackageFormat.RuntimeHostRole) ?? [])
                 .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderPackageFormat.AppHostRole) ?? [])
+                .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderUiDeclaration.Role) ?? [])
+                .Where(session.LoadedPackageMap.ContainsKey)
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (unavailable.Length == 0) return deferred;
             var faults = unavailable.Select(id =>

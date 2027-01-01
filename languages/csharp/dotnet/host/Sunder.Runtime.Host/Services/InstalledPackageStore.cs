@@ -310,6 +310,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
                         out var contentPath,
                         out _)
                     || !SunderPackageFormat.IsAllowedArchivePath(contentPath.ToString())
+                        && content.Path != SunderUiInventory.InventoryPath
+                        && content.Path != SunderUiInventory.ObjectRoot + content.Sha256
                     || SunderPackageFormat.IsContentIndexPath(contentPath.ToString())
                     || !inventoryPaths.Add(contentPath.ToString())
                     || !IsCanonicalHash(content.Sha256)
@@ -345,7 +347,22 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
         var records = await read.ListAsync(token);
         var packages = new List<InstalledPackageDescriptor>(records.Count);
         foreach (var record in records.OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase))
-            packages.Add(await read.ToDescriptorAsync(record, token));
+        {
+            try { packages.Add(await read.ToDescriptorAsync(record, token)); }
+            catch (Exception error) when (error is InvalidDataException or FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Management needs the validated catalog identity to offer
+                // reinstall or removal. Never project roles, images, bindings
+                // or service declarations from an invalid installation.
+                token.ThrowIfCancellationRequested();
+                packages.Add(new(record.PackageId, record.PackageId, record.Version, PackageHostRoles.None,
+                    null, null, record.IsEnabled,
+                    record.DependsOn.Select(edge => new PackageDependencyDescriptor(edge.PackageId, edge.VersionRange)).ToArray(),
+                    record.InstalledAtUtc, "Package files failed verification. Reinstall or remove this package.",
+                    Provenance: record.Provenance.ToDescriptor(),
+                    GrantedSensitiveCapabilities: PackageSensitiveCapabilityPolicy.GetEffectiveCapabilities(record).Order(StringComparer.Ordinal).ToArray()));
+            }
+        }
         return packages;
     }
 
@@ -404,7 +421,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
             package.DependencySuspension is { } suspended ? $"Disabled: requires a compatible, enabled {string.Join(", ", suspended.Blockers)}."
                 : !package.IsEnabled ? "Disabled" : null,
             (manifest.UsesContracts ?? [])
-                .Where(use => use is not null && (package.AcquiredTargets is null || package.AcquiredTargets.Any(target => target.Role == use.Role)))
+                .Where(use => use is not null && (package.AcquiredTargets is null || package.AcquiredTargets.Any(target => target.Role == use.Role)
+                    || use.Role == SunderUiDeclaration.Role && manifest.Ui is not null))
                 .Select(static use => new PackageRpcContractUseDescriptor(
                     use!.Role!,
                     use.ContractId!,

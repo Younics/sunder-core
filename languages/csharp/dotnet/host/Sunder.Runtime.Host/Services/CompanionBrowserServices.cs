@@ -8,6 +8,9 @@ namespace Sunder.Runtime.Host.Services;
 // Supervisor must be the peer on the same-user pipe or Unix domain socket.
 internal sealed class CompanionServicePeer(int pid)
 {
+    internal bool IsDesktop(HttpContext context)
+        => context.Request.Headers[CompanionPackageRules.DesktopHeader] is ["1"] && IsSupervisor(context);
+
     internal bool IsSupervisor(HttpContext context)
     {
         try
@@ -27,10 +30,11 @@ internal sealed class CompanionBrowserServices(
     // Prepared documents use the same individually authorized callers as
     // visible ones. Bound each connection independently of the Runtime limit.
     private const int MaxSurfacesPerConnection = CompanionBrowserRules.MaxSurfaces;
-    private readonly record struct Slot(Guid Connection, Guid Surface);
+    private readonly record struct Connection(Guid Id, bool Desktop);
+    private readonly record struct Slot(Connection Connection, Guid Surface);
     private readonly Dictionary<Slot, CompanionServiceSurface> _active = [];
     private readonly Dictionary<Slot, Opening> _opening = [];
-    private readonly Dictionary<Guid, TaskCompletionSource> _readers = [];
+    private readonly Dictionary<Connection, TaskCompletionSource> _readers = [];
     private bool _disposed;
 
     internal int OpeningCount { get { lock (_gate) return _opening.Count; } }
@@ -38,10 +42,11 @@ internal sealed class CompanionBrowserServices(
 
     private sealed class Opening;
 
-    internal async Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceRequest request, CancellationToken token)
+    internal async Task<RuntimeBrowserServiceFrame> ExchangeAsync(RuntimeBrowserServiceRequest request, CancellationToken token, bool desktop = false)
     {
-        var (connection, frame) = request;
-        if (connection == Guid.Empty || frame is null) throw Invalid();
+        var (id, frame) = request;
+        if (id == Guid.Empty || frame is null) throw Invalid();
+        var connection = new Connection(id, desktop);
         // Only the Supervisor emits retire, even if the companion vanished
         // without sending a close. It cannot address another connection.
         var retire = frame.Kind == "retire" && frame.SurfaceId == Guid.Empty && frame.Call == 0
@@ -90,7 +95,7 @@ internal sealed class CompanionBrowserServices(
             if (!_active.TryGetValue(slot, out surface!)) throw Unavailable();
         try
         {
-            await access.RequireAsync(surface.Key, token);
+            await access.RequireAsync(surface.Key, token, desktop);
             surface.Touch();
             if (frame.Kind is not ("take" or "observe"))
             {
@@ -101,7 +106,7 @@ internal sealed class CompanionBrowserServices(
             // Earlier clients use the original shared observation slot.
             var reply = frame.Kind == "observe" ? await surface.TakeAsync(token)
                 : await TakeAsync(connection, surface, token);
-            await access.RequireAsync(surface.Key, token);
+            await access.RequireAsync(surface.Key, token, desktop);
             surface.Lifetime.ThrowIfCancellationRequested();
             return reply;
         }
@@ -116,7 +121,7 @@ internal sealed class CompanionBrowserServices(
 
     // One service observation slot per connection. Yield an idle turn when
     // another pane becomes readable, without consuming that pane's reply.
-    private async Task<RuntimeBrowserServiceFrame> TakeAsync(Guid connection, CompanionServiceSurface surface,
+    private async Task<RuntimeBrowserServiceFrame> TakeAsync(Connection connection, CompanionServiceSurface surface,
         CancellationToken token)
     {
         var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -135,33 +140,52 @@ internal sealed class CompanionBrowserServices(
     {
         var presentation = frame.Presentation!;
         var key = presentation.Key;
-        await delivery.RequireViewAsync(presentation, frame.ViewId!, token);
+        var desktop = slot.Connection.Desktop;
+        await delivery.RequireViewAsync(presentation, frame.ViewId!, token, desktop);
         using var lease = sessions.AcquireLease();
         if (lease.Generation != key.SessionGeneration
             || !lease.Session.TryGetPackageSource(key.PackageId, out var source)
-            || source is not { Kind: PackageSourceKind.Installed, ContentIndex: { } index, Manifest: { } manifest }
-            || source.ContentIdentity != key.SourceContentIdentity || manifest.Version != key.Version
-            || !SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
-            || target?.RequiredHostCapabilities is not { } capabilities)
+            || source is not { ContentIndex: { } index, Manifest: { } manifest }
+            || !CompanionPackageCatalog.Visible(source, desktop)
+            || source.ContentIdentity != key.SourceContentIdentity || manifest.Version != key.Version)
             throw Unavailable();
 
-        var settings = CompanionPackageSettings.CanOpen(source, target, frame.ViewId!)
-            ? new CompanionPackageSettings(sessions, key, target.BrowserAccess!.Settings) : null;
-        var rpc = capabilities.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal);
+        SunderUiAccess? selection = null;
+        CompanionPackageSettings? settings = null;
+        IReadOnlyList<string>? browserMethods = null;
+        bool rpc;
+        if (manifest.Ui is { } ui)
+        {
+            // The caller names a view, never a set of methods, settings or resources.
+            var view = ui.Views.SingleOrDefault(view => view.ViewId == frame.ViewId) ?? throw Unavailable();
+            selection = view.Access;
+            rpc = !selection.RpcMethods.IsEmpty;
+            if (!selection.Settings.IsEmpty && !view.ShowInHotbar && view.ViewId == source.PackageId + ".settings"
+                && (source.HostRoles & PackageHostRoles.Runtime) != 0)
+                settings = new(sessions, key, selection.Settings, source.Kind);
+        }
+        else
+        {
+            if (!SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
+                || target?.RequiredHostCapabilities is not { } capabilities) throw Unavailable();
+            if (CompanionPackageSettings.CanOpen(source, target, frame.ViewId!))
+                settings = new(sessions, key, target.BrowserAccess!.Settings);
+            rpc = capabilities.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal);
+            browserMethods = target.BrowserAccess?.RpcMethods ?? [];
+        }
         if (!rpc && settings is null) throw Unavailable();
 
         // This caller never enters the native App session table. Its identity,
         // activation and contract uses come exclusively from the active source.
         RuntimeRpcAppCallerSession? caller = null;
         var contracts = rpc ? await RuntimeRpcPackageMetadata.LoadContractsAsync(source, token) : null;
-        await access.RequireAsync(key, token);
+        await access.RequireAsync(key, token, desktop);
         if (contracts is not null)
         {
             caller = new RuntimeRpcAppCallerSession(source, key.PackageId, key.Version,
                 RuntimeRpcPackageMetadata.GetManifestSha256(index),
-                (manifest.UsesContracts ?? []).Where(use => use?.Role == SunderPackageFormat.AppHostRole)
-                    .Select(use => use!).ToArray(), contracts, key.SessionGeneration, Guid.NewGuid(),
-                browserMethods: target.BrowserAccess?.RpcMethods ?? [])
+                (manifest.UsesContracts ?? []).OfType<SunderPackageContractUseManifest>().ToArray(),
+                contracts, key.SessionGeneration, Guid.NewGuid(), browserMethods, selection)
             {
                 SessionId = "companion_" + Guid.NewGuid().ToString("N"),
             };

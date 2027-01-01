@@ -9,6 +9,54 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed partial class DevPackageOwnerLeaseTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PortableOwnerReloadPublishesOnlyTheVerifiedShadowOfTheSelectedRevision(bool worker)
+    {
+        await using var fixture = CreateFixture();
+        const string id = "startup.counted.package", token = "portable-reload-owner-token-aaaaaaaaa";
+        var host = fixture.Host;
+        var folder = CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(fixture.Paths.RootPath, "portable"),
+            id, "1.0.0", typeof(PackageSessionOverlayTestPackageModule).Assembly.Location, roles: worker ? ["runtime"] : []);
+        PortableTestPackage.Complete(folder, true);
+        var initial = PackageSessionPreparer.ComputeContentIdentity(folder);
+        await host.LoadInstalledPackagesAsync();
+        var owner = await host.ReplaceDevPackageOwnerAsync("owner", Mutation(host.RuntimeInstanceId, token, "load", 1, folder, false));
+        var generation = host.SessionGeneration;
+        var old = Assert.Single(host.GetActiveRuntimePackageSources());
+        Assert.Equal(initial, old.ContentIdentity);
+        Assert.Equal(worker, host.ActiveSession.LoadedPackageMap.ContainsKey(id));
+        Assert.Empty(await host.GetActivePackageUiSnapshotsAsync());
+        Assert.Empty(CompanionPackageCatalog.Read(host.SessionOwner, 0).Packages);
+
+        var objects = Path.Combine(folder, SunderUiInventory.ObjectRoot);
+        var previous = Assert.Single(Directory.GetFiles(objects));
+        var request = new DevPackageOwnerReloadStageRequest(host.RuntimeInstanceId, token, owner.Revision, "reload", id, initial);
+        File.Delete(previous);
+        await Assert.ThrowsAsync<RuntimeConflictException>(() => host.StageOwnerReloadAsync("owner", request));
+        Assert.Equal(generation, host.SessionGeneration);
+        Assert.True(File.Exists(Path.Combine(old.EffectiveSnapshotFolder, SunderUiInventory.ObjectRoot, Path.GetFileName(previous))));
+        const string updated = "export function mount(){return {dispose(){}}} // second";
+        PortableTestPackage.Complete(folder, true, entry: updated);
+        var next = PackageSessionPreparer.ComputeContentIdentity(folder);
+        Assert.NotEqual(initial, next);
+        await Assert.ThrowsAsync<RuntimeConflictException>(() => host.StageOwnerReloadAsync("owner", request));
+        var prepared = await host.StageOwnerReloadAsync("owner", request with { SourceContentIdentity = next });
+        Assert.Equal(generation, host.SessionGeneration);
+        Assert.Empty(prepared.Stage.Retirements);
+        File.WriteAllText(Assert.Single(Directory.GetFiles(objects)), "unverified edit after staging");
+        var committed = await host.CommitOwnerReloadAsync("owner", new(host.RuntimeInstanceId, token, prepared.Stage.StageId!));
+        Assert.Equal(generation + 1, committed.Snapshot.SessionGeneration);
+        Assert.Equal(next, committed.SourceContentIdentity);
+        var active = Assert.Single(host.GetActiveRuntimePackageSources());
+        Assert.Equal(next, active.ContentIdentity);
+        Assert.Equal(PackageHostRoles.Ui | (worker ? PackageHostRoles.Runtime : PackageHostRoles.None), active.HostRoles);
+        Assert.Equal(updated, File.ReadAllText(Assert.Single(Directory.GetFiles(
+            Path.Combine(active.EffectiveSnapshotFolder, SunderUiInventory.ObjectRoot)))));
+        Assert.Empty(await fixture.Store.ListAsync());
+    }
+
     [Fact]
     public async Task OwnerReloadStagesAnExactRevisionWithoutReplacingTheOwnerAndReplaysOnlyItsReceipt()
     {

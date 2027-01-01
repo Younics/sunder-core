@@ -12,17 +12,17 @@ internal static class PackageSessionEndpoints
             "snapshot",
             (RuntimeSnapshotService snapshots) => Results.Ok(snapshots.GetSnapshot()));
 
-        group.MapGet("companion/{page:int}", (int page, HttpResponse response, RuntimeSnapshotService snapshots) =>
+        group.MapGet("companion/{page:int}", (int page, HttpContext context, CompanionServicePeer peer, RuntimeSnapshotService snapshots) =>
         {
-            response.Headers.CacheControl = "no-store";
-            return Results.Ok(snapshots.GetCompanionPackages(page));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(snapshots.GetCompanionPackages(page, peer.IsDesktop(context)));
         });
 
-        group.MapPost("companion/menu", async (RuntimeCompanionMenuRequest request, HttpResponse response,
+        group.MapPost("companion/menu", async (RuntimeCompanionMenuRequest request, HttpContext context, CompanionServicePeer peer,
             RuntimeSnapshotService snapshots, CancellationToken token) =>
         {
-            response.Headers.CacheControl = "no-store";
-            return Results.Ok(await snapshots.GetCompanionMenuAsync(request, token));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await snapshots.GetCompanionMenuAsync(request, token, peer.IsDesktop(context)));
         });
 
         group.MapPost("companion/manage", async (RuntimeCompanionManagementCall call, HttpContext context,
@@ -33,18 +33,18 @@ internal static class PackageSessionEndpoints
             return Results.Ok(await management.ExchangeAsync(call, token));
         });
 
-        group.MapPost("companion/browser/page", async (RuntimeBrowserPageRequest request, HttpResponse response,
+        group.MapPost("companion/browser/page", async (RuntimeBrowserPageRequest request, HttpContext context, CompanionServicePeer peer,
             CompanionBrowserDelivery delivery, CancellationToken token) =>
         {
-            response.Headers.CacheControl = "no-store";
-            return Results.Ok(await delivery.PageAsync(request, token));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await delivery.PageAsync(request, token, peer.IsDesktop(context)));
         });
 
-        group.MapPost("companion/browser/chunk", async (RuntimeBrowserChunkRequest request, HttpResponse response,
+        group.MapPost("companion/browser/chunk", async (RuntimeBrowserChunkRequest request, HttpContext context, CompanionServicePeer peer,
             CompanionBrowserDelivery delivery, CancellationToken token) =>
         {
-            response.Headers.CacheControl = "no-store";
-            return Results.Ok(await delivery.ChunkAsync(request, token));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await delivery.ChunkAsync(request, token, peer.IsDesktop(context)));
         });
 
         group.MapPost("companion/browser/service", async (RuntimeBrowserServiceRequest request, HttpContext context,
@@ -52,7 +52,7 @@ internal static class PackageSessionEndpoints
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!peer.IsSupervisor(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            return Results.Ok(await services.ExchangeAsync(request, token));
+            return Results.Ok(await services.ExchangeAsync(request, token, peer.IsDesktop(context)));
         });
 
         group.MapGet(

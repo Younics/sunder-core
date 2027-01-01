@@ -262,7 +262,7 @@ public sealed class RuntimeRpcRequiredProviderTests
         var consumer = Recoverable(CreatePackage("consumer.package", descriptor, null, true, PackageSourceKind.Dev));
         var first = Recoverable(CreatePackage("first.package", descriptor, new TestHandler(), false, providerId: "first.provider"));
         var second = Recoverable(CreatePackage("second.package", descriptor, new TestHandler(), false, providerId: "second.provider"));
-        var session = CreateSession(consumer, first, second);
+        var session = WithUiConsumer(CreateSession(consumer, first, second), workersStarted: true);
         session.RequiredProviderPlan = readiness.Plan(session);
         try
         {
@@ -272,6 +272,7 @@ public sealed class RuntimeRpcRequiredProviderTests
             Assert.True(owner.FaultPackageExecution("first.package", "test withdrawal", out var firstCleanup));
             await firstCleanup;
             Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("consumer.package")!.Readiness);
+            Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("panel.package")!.Readiness);
             Assert.False(queue.Reader.TryPeek(out _)); // Execution policy withdrawal stays final.
             if (transient)
             {
@@ -284,6 +285,7 @@ public sealed class RuntimeRpcRequiredProviderTests
                 await secondCleanup;
             }
             Assert.Equal(PackageReadinessState.Failed, owner.State.GetSessionPackage("consumer.package")!.Readiness);
+            Assert.Equal(PackageReadinessState.Degraded, owner.State.GetSessionPackage("panel.package")!.Readiness);
             Assert.Equal(RpcReadinessErrorCodes.RequiredProviderUnsatisfied, owner.State.GetSessionPackage("consumer.package")!.LastError);
             if (!transient)
             {
@@ -311,6 +313,8 @@ public sealed class RuntimeRpcRequiredProviderTests
                        && e.PackageIds.Contains("consumer.package")))
                 await Task.Delay(10, timeout.Token);
             Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("consumer.package")!.Readiness);
+            Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("panel.package")!.Readiness);
+            Assert.False(readiness.IsConsumerUnsatisfied(session, "panel.package", SunderUiDeclaration.Role));
             Assert.NotEqual(consumer.RuntimeActivationId, session.LoadedPackageMap["consumer.package"].RuntimeActivationId);
             Assert.NotEqual(second.RuntimeActivationId, session.LoadedPackageMap["second.package"].RuntimeActivationId);
             Assert.DoesNotContain("first.package", session.LoadedPackageMap.Keys);
@@ -329,7 +333,7 @@ public sealed class RuntimeRpcRequiredProviderTests
         var provider = CreatePackage("provider.package", Contract(), new TestHandler(), false);
         var consumer = CreatePackage("consumer.package", Contract(), null, true, PackageSourceKind.Dev);
         var healthy = CreatePackage("healthy.package", Contract(), null, false);
-        var previous = Unstarted(provider, consumer, healthy);
+        var previous = WithUiConsumer(Unstarted(provider, consumer, healthy), workersStarted: false);
         var blocked = new RejectedProviderCandidateWorker();
         try
         {
@@ -343,6 +347,13 @@ public sealed class RuntimeRpcRequiredProviderTests
             Assert.Same(previous, owner.State.ActiveSession);
             Assert.Equal(PackageReadinessState.Failed, owner.State.GetSessionPackage("consumer.package")!.Readiness);
             Assert.Equal(PackageReadinessState.Ready, owner.State.GetSessionPackage("healthy.package")!.Readiness);
+            // A UI-only consumer has no Worker to retire or queue for recovery.
+            // Its missing service blocks presentation while the session rolls back.
+            var view = owner.State.GetSessionPackage("panel.package")!;
+            Assert.True(view.IsEnabled);
+            Assert.Equal(PackageReadinessState.Degraded, view.Readiness);
+            Assert.True(readiness.IsConsumerUnsatisfied(previous, view.PackageId, SunderUiDeclaration.Role));
+            Assert.Throws<RuntimeRequiredProviderException>(() => readiness.Plan(previous));
             using var lease = owner.State.AcquireLease();
             Assert.Same(previous, lease.Session);
             var retry = new RuntimePackageRecoveryRequest(lease.Identity, previous, "consumer.package", consumer.RuntimeActivationId,
@@ -360,6 +371,25 @@ public sealed class RuntimeRpcRequiredProviderTests
                 prepared.GetSessionPackages().ToDictionary(package => package.PackageId), workersStarted: false,
                 readySources: prepared.GetActivePackageSources());
         }
+    }
+
+    private static ActivePackageSession WithUiConsumer(ActivePackageSession prepared, bool workersStarted)
+    {
+        const string id = "panel.package";
+        var descriptors = prepared.GetSessionPackages().ToDictionary(package => package.PackageId);
+        var caller = descriptors["consumer.package"];
+        var use = Assert.Single(caller.RpcContractUses) with { Role = SunderUiDeclaration.Role };
+        descriptors.Add(id, caller with { PackageId = id, HostRoles = PackageHostRoles.Ui, RpcContractUses = [use] });
+        var panel = new RuntimePackageSource(id, PackageSourceKind.Dev, CreateRoot(), HostRoles: PackageHostRoles.Ui,
+            Manifest: new()
+            {
+                Id = id, Version = caller.Version, ManifestVersion = 3,
+                ContractBundles = prepared.LoadedPackageMap[caller.PackageId].Source.Manifest!.ContractBundles,
+                UsesContracts = [new() { Role = use.Role, ContractId = use.ContractId, ContractVersion = use.ContractVersion,
+                    Required = true, AbiSha256 = use.AbiSha256, Actions = use.Actions }],
+            });
+        return new(null, prepared.LoadedPackageMap.ToDictionary(), descriptors, workersStarted,
+            readySources: [.. prepared.GetActivePackageSources(), panel]);
     }
 
     private sealed class RejectedProviderCandidateWorker : TestRuntimePackageWorker

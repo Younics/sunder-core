@@ -34,6 +34,9 @@ internal sealed partial class RuntimeRpcBroker
     {
         token.ThrowIfCancellationRequested();
         var operation = request.GetProperty("operation").GetString();
+        if (operation is "rpc.content.write" or "rpc.content.read"
+            && caller.BrowserResources is { } resources && !resources.Contains(operation))
+            throw PermissionDenied(caller.PackageId, operation);
         var arguments = request.GetProperty("arguments");
         var scopeId = request.GetProperty("scope").GetString();
         var scope = scopeId is null ? null : GetScope(caller, scopeId);
@@ -53,7 +56,8 @@ internal sealed partial class RuntimeRpcBroker
             case "rpc.profile" when scope is null && arguments.ValueKind == JsonValueKind.Null:
                 // Older generated clients cannot open or supply content.
                 return Encode(PresentationProfile(_policy, request.TryGetProperty("content", out var enabled)
-                    && enabled.ValueKind == JsonValueKind.True ? PresentationContentBytes : 0));
+                    && enabled.ValueKind == JsonValueKind.True && caller.BrowserResources is not { Count: 0 }
+                    ? PresentationContentBytes : 0));
             case "rpc.scope" when scope is null:
                 var options = Options();
                 if (options?.DeadlineUtc is null &&

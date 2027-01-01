@@ -74,14 +74,7 @@ internal static class PackageProjectionMaterializer
         File.Copy(sourceIndexPath, destinationIndexPath, overwrite: false);
         startupTrace?.AddFileIo(sourceIndexPath, read: true, copied: true);
 
-        var validation = startupTrace is null
-            ? await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
-                destinationRoot,
-                cancellationToken)
-            : await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
-                destinationRoot,
-                cancellationToken,
-                startupTrace);
+        var validation = await SunderPackageArchiveInspector.ValidateDevelopmentAsync(destinationRoot, cancellationToken, startupTrace);
         if (!validation.Success)
         {
             throw new InvalidDataException(

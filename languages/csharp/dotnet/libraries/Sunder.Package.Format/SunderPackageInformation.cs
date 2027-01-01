@@ -49,6 +49,10 @@ public sealed record SunderPackageInformation(
         var features = (manifest.Targets ?? []).OfType<SunderPackageTargetManifest>()
             .SelectMany(target => (target.RequiredHostCapabilities ?? []).OfType<string>()
                 .Select(capability => new SunderPackageFeature(target.Role!, target.Rid!, capability)))
+            // This identifies the client platform for display. It does not
+            // introduce a native target or expand Worker acquisition.
+            .Concat(manifest.Ui is { } ui ? ui.RequiredHostCapabilities.Select(capability =>
+                new SunderPackageFeature(SunderUiDeclaration.Role, SunderPackageFormat.BrowserRid, capability)) : [])
             .Distinct().OrderBy(value => value.Capability, StringComparer.Ordinal).ThenBy(value => value.Role, StringComparer.Ordinal)
             .ThenBy(value => value.Rid, StringComparer.Ordinal).ToArray();
         return new(features, dependencies, bindings, publicUses);

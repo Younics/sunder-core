@@ -16,8 +16,9 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         => (source.Manifest?.ContractBundles ?? []).Where(bundle => bundle?.Exposure == SunderPackageFormat.PackageContractExposure)
             .Select(bundle => bundle!.ContractId + "\0" + bundle.Version).Order(StringComparer.Ordinal).ToArray();
 
-    internal static IReadOnlyList<RuntimeRequiredProviderPredicate> AppPredicates(RuntimePackageSource source)
-        => (source.Manifest?.UsesContracts ?? []).OfType<SunderPackageContractUseManifest>().Where(use => use.Role == SunderPackageFormat.AppHostRole && use.Required == true
+    internal static IReadOnlyList<RuntimeRequiredProviderPredicate> AppPredicates(RuntimePackageSource source,
+        string role = SunderPackageFormat.AppHostRole)
+        => (source.Manifest?.UsesContracts ?? []).OfType<SunderPackageContractUseManifest>().Where(use => use.Role == role && use.Required == true
             && InstalledPackageProjection.IncludesRole(source, use.Role))
             .OrderBy(use => use.ContractId, StringComparer.Ordinal).ThenBy(use => use.ContractVersion, StringComparer.Ordinal)
             .Select(use => new RuntimeRequiredProviderPredicate(source.PackageId, use.Role!, new(use.ContractId!, use.ContractVersion!,
@@ -27,8 +28,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
     internal bool AppPredicatesSatisfied(ActivePackageSession session, string version, bool development, string? manifestHash,
         IReadOnlyList<RuntimeRequiredProviderPredicate> predicates, IReadOnlyList<string>? ownerOnlyContracts = null)
     {
-        var providers = session.LoadedPackageMap.Values.Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
-            .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration))).ToArray();
+        var providers = GetActiveProviders(session);
         return predicates.All(predicate => providers.Any(provider =>
         {
             var registration = provider.Registration;
@@ -37,7 +37,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             if (registration.Manifest?.Role != SunderPackageFormat.RuntimeHostRole || registration.ContractId != predicate.Contract.ContractId) return false;
             if (session.TryGetPackageSource(predicate.ConsumerPackageId, out var source) && source is not null)
             {
-                if (!MatchesSource(source, "app", predicate.Contract.ContractId, predicate.Contract.ContractVersion,
+                if (!MatchesSource(source, predicate.ConsumerRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion,
                     predicate.Contract.DescriptorSha256, predicate.Contract.AbiSha256, registration)) return false;
             }
             else if (registration.ContractVersion != predicate.Contract.ContractVersion || registration.DescriptorSha256 != predicate.Contract.DescriptorSha256
@@ -45,7 +45,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             if (IsOwnerProvider(predicate.ConsumerPackageId, provider)) return true;
             return registration.Manifest.Audience == SunderPackageFormat.PublicProviderAudience && (development
                 || manifestHash is not null && predicate.Actions.All(action => permissions.IsGranted(new(predicate.ConsumerPackageId, version, manifestHash,
-                    SunderPackageFormat.AppHostRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion, predicate.Contract.AbiSha256, action))));
+                    predicate.ConsumerRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion, predicate.Contract.AbiSha256, action))));
         }));
     }
 
@@ -82,16 +82,26 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration)))
             .ToArray();
 
-    internal RuntimeRequiredProviderPlan Plan(ActivePackageSession session, IReadOnlySet<RuntimeRpcPermissionKey>? installGrants = null)
+    internal RuntimeRequiredProviderPlan Plan(ActivePackageSession session, IReadOnlySet<RuntimeRpcPermissionKey>? installGrants = null,
+        bool restoringWorkers = false)
     {
-        var providers = session.LoadedPackageMap.Values.Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
-            .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration))).ToArray();
+        var providers = GetActiveProviders(session);
         var sources = session.GetActivePackageSources().Where(source => session.IsPackageEnabled(source.PackageId)).ToDictionary(source => source.PackageId, StringComparer.Ordinal);
         var requirements = new List<RequiredProviderPredicate>();
+        var dependencies = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var package in session.GetSessionPackages().Where(package => package.IsEnabled).OrderBy(package => package.PackageId, StringComparer.Ordinal))
         {
             if (!sources.TryGetValue(package.PackageId, out var source)) continue;
             session.TryGetLoadedPackage(package.PackageId, out var caller);
+            // A package without a Worker has no startup step during rollback.
+            // Keep it in the graph for its dependents. Evaluate checks its own
+            // dependencies and services; new candidates must satisfy every role.
+            if (restoringWorkers && (package.HostRoles & PackageHostRoles.Runtime) == 0)
+            {
+                dependencies.Add(package.PackageId, []);
+                continue;
+            }
+            dependencies.Add(package.PackageId, source.PackageDependencies.Select(value => value.PackageId).Order(StringComparer.Ordinal).ToArray());
             foreach (var use in package.RpcContractUses.Where(use => use.Required && IsRoleActive(package.HostRoles, use.Role))
                          .OrderBy(use => use.Role, StringComparer.Ordinal).ThenBy(use => use.ContractId, StringComparer.Ordinal).ThenBy(use => use.ContractVersion, StringComparer.Ordinal))
             {
@@ -102,8 +112,6 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
                 requirements.Add(new(new(package.PackageId, use.Role, new(use.ContractId, use.ContractVersion, hash ?? "", use.AbiSha256), use.Actions.Order(StringComparer.Ordinal).ToArray()), alternatives));
             }
         }
-        var dependencies = sources.ToDictionary(pair => pair.Key,
-            pair => (IReadOnlyList<string>)pair.Value.PackageDependencies.Select(value => value.PackageId).Order(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
         var plan = new RuntimeRequiredProviderPlan(dependencies, requirements);
         plan.Validate();
         return plan;
@@ -112,8 +120,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
     internal bool AreRecoveryProvidersAvailable(ActivePackageSession session, ActiveLoadedPackage failed)
     {
         var caller = session.GetSessionPackages().Single(package => package.PackageId == failed.Descriptor.PackageId);
-        var providers = session.LoadedPackageMap.Values.Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
-            .SelectMany(package => package.RpcProviders.Values.Select(registration => new ActiveProvider(package.Descriptor.PackageId, registration)))
+        var providers = GetActiveProviders(session)
             // The replacement advertises its own exact registrations before Start,
             // just as the normal required-provider scheduler permits self edges.
             .Concat(failed.RpcProviders.Values.Select(registration => new ActiveProvider(failed.Descriptor.PackageId, registration))).ToArray();
@@ -123,11 +130,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
 
     public IReadOnlyList<string> Evaluate(ActivePackageSession session)
     {
-        var providers = session.LoadedPackageMap.Values
-            .Where(package => session.IsPackageEnabled(package.Descriptor.PackageId))
-            .SelectMany(package => package.RpcProviders.Values.Select(registration =>
-                new ActiveProvider(package.Descriptor.PackageId, registration)))
-            .ToArray();
+        var providers = GetActiveProviders(session);
         var changedPackageIds = new List<string>();
         foreach (var package in session.GetSessionPackages())
         {
@@ -143,12 +146,8 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
                 .Where(use => use.Required && IsRoleActive(package.HostRoles, use.Role))
                 .ToArray();
             session.TryGetLoadedPackage(package.PackageId, out var callerActivation);
-            var ready = requiredUses.All(use => IsAvailable(
-                package,
-                source,
-                callerActivation,
-                use,
-                providers));
+            var ready = (callerActivation is not null || session.AreRecoveryDependenciesAvailable(package.PackageId))
+                && requiredUses.All(use => IsAvailable(package, source, callerActivation, use, providers));
             var readiness = ready ? PackageReadinessState.Ready : PackageReadinessState.Degraded;
             if (session.SetRpcReadiness(package.PackageId, readiness))
             {
@@ -268,6 +267,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         => role switch
         {
             SunderPackageFormat.AppHostRole => roles.HasFlag(PackageHostRoles.App),
+            SunderUiDeclaration.Role => roles.HasFlag(PackageHostRoles.Ui),
             SunderPackageFormat.RuntimeHostRole => roles.HasFlag(PackageHostRoles.Runtime),
             _ => false,
         };

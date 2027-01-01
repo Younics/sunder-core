@@ -432,7 +432,7 @@ internal sealed class RuntimeRpcPermissionStore : IDisposable
            && PackageId.TryParse(key.CallerPackageId, out _)
            && SemanticVersion.TryParse(key.CallerPackageVersion, out _)
            && IsHash(key.ManifestSha256)
-           && key.CallerRole is SunderPackageFormat.AppHostRole or SunderPackageFormat.RuntimeHostRole
+           && key.CallerRole is SunderPackageFormat.AppHostRole or SunderPackageFormat.RuntimeHostRole or SunderUiDeclaration.Role
            && PackageId.TryParse(key.ContractId, out _)
            && SemanticVersion.TryParse(key.ContractVersion, out _)
            && IsHash(key.AbiSha256)

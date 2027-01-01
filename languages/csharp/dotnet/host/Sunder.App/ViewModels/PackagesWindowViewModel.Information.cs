@@ -74,7 +74,8 @@ public sealed partial class PackagesWindowViewModel
             _informationFacts = PackageInformationViewModel.FromRuntime(details);
             LocalDetails = details;
             Platforms = PackagePlatformsViewModel.Create(details.DeclaredTargets?.Select(target => (target.Role, target.Rid)),
-                AppPackageTargetEnvironment.CurrentRid, details.Version);
+                AppPackageTargetEnvironment.CurrentRid, details.Version,
+                portableUi: details.Features.Any(feature => feature.Role == Sunder.Package.Format.SunderUiDeclaration.Role));
             _informationDependencyState = dependencyState;
             _informationSummary = string.IsNullOrWhiteSpace(details.Summary) ? item.Summary?.Trim() : details.Summary.Trim();
             SelectedPackageSummary = _informationSummary ?? string.Empty;

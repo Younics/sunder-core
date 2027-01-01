@@ -45,6 +45,25 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
         {
             if (registryProjectionTargets is not null && provenance.SourceKind != InstalledPackageSourceKind.Registry)
                 throw new InvalidDataException("Partial package input requires the private Registry projection handoff.");
+            var currentRid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+            if (provenance.SourceKind == InstalledPackageSourceKind.LocalArchive)
+            {
+                await using var input = File.OpenRead(packagePath);
+                if (await SunderPortableArchive.IsPortableAsync(input, cancellationToken))
+                {
+                    if (registryBrowser is not null)
+                        throw new InvalidDataException("A portable local package cannot select a Registry Browser projection.");
+                    input.Position = 0;
+                    if (provenance.SourceIdentity != Convert.ToHexStringLower(await SHA256.HashDataAsync(input, cancellationToken)))
+                        throw new InvalidDataException("The selected portable package archive changed.");
+                    input.Position = 0;
+                    var portable = await SunderPortableArchive.InspectAsync(input, token: cancellationToken, extract: (stagingPath, currentRid));
+                    var selected = SunderPackageTargetResolver.EnumerateTargets(portable.Package)
+                        .Where(key => key.Rid == currentRid).ToArray();
+                    PackageManifestAdmissionPolicy.EnsureSupported(portable.Package);
+                    return Complete(portable.Package, portable.Index, portable.ContentIdentity, selected, null);
+                }
+            }
             var sourceValidation = registryProjectionTargets is null
                 ? await SunderPackageArchiveInspector.ExtractAndValidateAsync(packagePath, sourceStagingPath, cancellationToken)
                 : await SunderPackageArchiveInspector.ExtractAndValidateProjectionSetAsync(packagePath, sourceStagingPath, registryProjectionTargets, cancellationToken);
@@ -65,7 +84,6 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                         sourceValidation.Errors));
             }
 
-            var currentRid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
             // Reject wholly foreign archives before projection can turn them into
             // shared-only acquisitions. A validated full archive may also declare
             // roles for other platforms; retain the existing current-RID scope.
@@ -117,43 +135,10 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
                     sourceValidation.ContentIndex, provenance.SourceIdentity, cancellationToken);
             }
             TryDeleteDirectory(sourceStagingPath);
-            var manifest = validation.Manifest!;
-            consentManifestSha256 ??= sourceManifestSha256;
-            if (!PackageSensitiveCapabilityPolicy.IsSha256(consentManifestSha256))
-            {
-                throw new InvalidDataException("Package consent manifest identity is not a lowercase SHA-256 hash.");
-            }
-            var activeManifestSha256 = PackageSensitiveCapabilityPolicy.GetManifestSha256(
-                validation.ContentIndex!);
-            var installedPath = Path.GetFullPath(paths.GetInstalledPackagePath(manifest.Id!, manifest.Version!));
-            var installedRecord = CreateInstalledPackageRecord(
-                manifest,
-                validation.ContentIndex!,
-                stagingPath,
-                installedPath,
-                isEnabled,
-                provenance) with
-            {
-                SourcePackageContentIdentity = provenance.SourceKind == InstalledPackageSourceKind.Registry
-                    ? provenance.SourceIdentity : sourceContentIdentity,
-                LocalBrowserArchiveSha256 = browserArchiveSha256,
-                RegistryBrowserSourceArchiveSha256 = registryBrowser?.Artifact.SourceArchiveSha256,
-                AcquiredTargets = (registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(manifest)
-                    .Where(key => key.Rid == currentRid).ToArray())
-                    .OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal)
-                    .Select(key => new InstalledPackageTargetRecord(key.Role, key.Rid)).ToArray(),
-            };
-            return new PackageArchiveMutationPreparationResult(
-                new PreparedPackageArchiveMutation(
-                    stagingPath,
-                    installedPath,
-                    manifest,
-                    installedRecord,
-                    consentManifestSha256,
-                    activeManifestSha256,
-                    PackageSensitiveCapabilityPolicy.GetRequiredCapabilities(manifest, InstalledPackageProjection.Keys(installedRecord)),
-                    browserStagingDirectory),
-                null);
+            return Complete(validation.Manifest!, validation.ContentIndex!,
+                provenance.SourceKind == InstalledPackageSourceKind.Registry ? provenance.SourceIdentity : sourceContentIdentity,
+                registryProjectionTargets ?? SunderPackageTargetResolver.EnumerateTargets(validation.Manifest!)
+                    .Where(key => key.Rid == currentRid).ToArray(), browserArchiveSha256);
         }
         catch (OperationCanceledException)
         {
@@ -168,6 +153,47 @@ internal sealed class SunderPackageArchiveInstaller(RuntimePackagePaths paths)
             TryDeleteDirectory(sourceStagingPath);
             TryDeleteDirectory(stagingPath);
             return PreparationFailure($"Failed to prepare package '{packagePath}': {ex.Message}");
+        }
+
+        PackageArchiveMutationPreparationResult Complete(SunderPackageManifest manifest, SunderPackageContentIndex index,
+            string? sourceIdentity, IReadOnlyList<SunderPackageTargetKey> targets, string? browserArchiveSha256)
+        {
+            var activeManifestSha256 = PackageSensitiveCapabilityPolicy.GetManifestSha256(index);
+            consentManifestSha256 ??= activeManifestSha256;
+            if (!PackageSensitiveCapabilityPolicy.IsSha256(consentManifestSha256))
+            {
+                throw new InvalidDataException("Package consent manifest identity is not a lowercase SHA-256 hash.");
+            }
+            if (manifest.ManifestVersion == SunderPortableManifest.Version && consentManifestSha256 != activeManifestSha256)
+                throw new InvalidDataException("The portable manifest differs from the consented release.");
+            var installedPath = Path.GetFullPath(paths.GetInstalledPackagePath(manifest.Id!, manifest.Version!));
+            var installedRecord = CreateInstalledPackageRecord(
+                manifest,
+                index,
+                stagingPath,
+                installedPath,
+                isEnabled,
+                provenance) with
+            {
+                SourcePackageContentIdentity = sourceIdentity,
+                LocalBrowserArchiveSha256 = browserArchiveSha256,
+                RegistryBrowserSourceArchiveSha256 = registryBrowser?.Artifact.SourceArchiveSha256,
+                AcquiredTargets = targets.OrderBy(key => key.Role, StringComparer.Ordinal).ThenBy(key => key.Rid, StringComparer.Ordinal)
+                    .Select(key => new InstalledPackageTargetRecord(key.Role, key.Rid)).ToArray(),
+            };
+            if (manifest.ManifestVersion == SunderPortableManifest.Version && installedRecord.ContentIdentity != sourceIdentity)
+                throw new InvalidDataException("The portable installation does not match the selected release.");
+            return new PackageArchiveMutationPreparationResult(
+                new PreparedPackageArchiveMutation(
+                    stagingPath,
+                    installedPath,
+                    manifest,
+                    installedRecord,
+                    consentManifestSha256,
+                    activeManifestSha256,
+                    PackageSensitiveCapabilityPolicy.GetRequiredCapabilities(manifest, InstalledPackageProjection.Keys(installedRecord)),
+                    browserStagingDirectory),
+                null);
         }
     }
 

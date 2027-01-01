@@ -572,6 +572,7 @@ type public enum Sunder.Runtime.Contracts.PackageHostRoles : System.Int32, Syste
   field public const Sunder.Runtime.Contracts.PackageHostRoles App = 1
   field public const Sunder.Runtime.Contracts.PackageHostRoles None = 0
   field public const Sunder.Runtime.Contracts.PackageHostRoles Runtime = 2
+  field public const Sunder.Runtime.Contracts.PackageHostRoles Ui = 4
   field public System.Int32 value__
 type public sealed class Sunder.Runtime.Contracts.PackageIconDescriptor : System.IEquatable<Sunder.Runtime.Contracts.PackageIconDescriptor>
   method public .ctor(System.String? Glyph, System.String? AssetPath)

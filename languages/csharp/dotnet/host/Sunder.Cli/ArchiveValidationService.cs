@@ -11,7 +11,7 @@ internal sealed class ArchiveValidationService
         => ValidateAsync(
             path,
             "package",
-            (source, staging) => SunderPackageArchiveInspector.ExtractAndValidateAsync(source, staging, token));
+            (source, staging) => SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(source, staging, token));
 
     public Task<SunderStackArchiveValidationResult> ValidateStackAsync(string path, CancellationToken token)
         => ValidateAsync(

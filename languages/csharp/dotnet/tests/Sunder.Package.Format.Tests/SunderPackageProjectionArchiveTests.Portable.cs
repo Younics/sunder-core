@@ -45,6 +45,54 @@ public sealed partial class SunderPackageProjectionArchiveTests
         }
     }
 
+    [Fact]
+    public async Task LocalInspectionAndApiExportBindTheWholePortableRelease()
+    {
+        var root = Directory.CreateTempSubdirectory("portable-inspection-");
+        try
+        {
+            var files = PortablePackage();
+            var path = Path.Combine(root.FullName, "candidate.sunderpkg");
+            using var full = PortableZip(files);
+            File.WriteAllBytes(path, full.ToArray());
+            var inspection = await SunderPackageArchiveInspector.InspectArchiveAsync(path);
+            Assert.True(inspection.Success, string.Join(" | ", inspection.Errors));
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(full.ToArray())), inspection.ArchiveSha256);
+            Assert.Equal(2, inspection.Manifest!.Targets!.Count);
+            Assert.NotNull(inspection.Manifest.Ui);
+            var development = Path.Combine(root.FullName, "sunder-dev");
+            ZipFile.ExtractToDirectory(path, development);
+            var local = await SunderPackageArchiveInspector.InspectDevelopmentAsync(development);
+            Assert.True(local.Success, string.Join(" | ", local.Errors));
+            Assert.Equal(inspection.SourceContentIdentity, local.SourceContentIdentity);
+            Assert.Null(local.ArchiveSha256);
+            Assert.False((await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(development)).Success);
+            var output = Path.Combine(root.FullName, "api");
+            var result = await SunderPackagePublicApiInspection.ExportArchiveAsync(path, output);
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            using var receipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, SunderPackagePublicApiInspection.ReceiptFileName)));
+            Assert.Equal(inspection.SourceContentIdentity, receipt.RootElement.GetProperty("inventory").GetProperty("packageContentIdentity").GetString());
+            Assert.Equal(inspection.ArchiveSha256, receipt.RootElement.GetProperty("archiveSha256").GetString());
+
+            foreach (var missing in new[] { "payload/runtime/linux-x64/start.cjs", SunderUiInventory.InventoryPath })
+            {
+                using var partial = PortableZip(files.Where(entry => entry.Key != missing));
+                File.WriteAllBytes(path, partial.ToArray());
+                var invalid = await SunderPackageArchiveInspector.InspectArchiveAsync(path);
+                Assert.False(invalid.Success);
+                Assert.Null(invalid.SourceContentIdentity);
+                Assert.Null(invalid.ArchiveSha256);
+                var member = Path.Combine(development, missing);
+                File.Delete(member);
+                var incomplete = await SunderPackageArchiveInspector.InspectDevelopmentAsync(development);
+                Assert.False(incomplete.Success);
+                Assert.Null(incomplete.SourceContentIdentity);
+                File.WriteAllBytes(member, files[missing]);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
     [Theory]
     [InlineData(true, null)]
     [InlineData(true, "linux-x64")]

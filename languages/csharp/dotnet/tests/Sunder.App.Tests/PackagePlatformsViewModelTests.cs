@@ -5,6 +5,21 @@ namespace Sunder.App.Tests;
 
 public sealed class PackagePlatformsViewModelTests
 {
+    [Fact]
+    public void PortableViewsArePlatformIndependentAndKeepWorkerRequirements()
+    {
+        var ui = PackagePlatformsViewModel.Create([], "linux-arm64", "1.0.0", portableUi: true);
+        Assert.True(ui.SupportsCurrentPlatform);
+        Assert.Equal("Desktop and Browser UI", ui.DeviceComponents);
+        Assert.Equal("All supported devices", ui.Summary);
+        var hybrid = PackagePlatformsViewModel.Create([("runtime", "linux-arm64")], "linux-arm64", "1.0.0", portableUi: true);
+        Assert.True(hybrid.SupportsCurrentPlatform);
+        Assert.Equal("Background worker + Desktop and Browser UI", hybrid.DeviceComponents);
+        var foreign = PackagePlatformsViewModel.Create([("runtime", "win-x64")], "linux-arm64", "1.0.0", portableUi: true);
+        Assert.False(foreign.SupportsCurrentPlatform);
+        Assert.Equal("No components for this device", foreign.DeviceComponents);
+    }
+
     [Theory]
     [InlineData("win-x64", "Windows x64")]
     [InlineData("win-arm64", "Windows ARM64")]

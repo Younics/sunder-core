@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
+using Sunder.Companions;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
@@ -363,7 +364,10 @@ public sealed partial class AppProcessPolicySessionsTests
     [Fact]
     public void TcpConnectionCannotClaimLocalProcessAuthority()
     {
-        Assert.Throws<PackagePolicyDeniedException>(() => AppPolicyPeerIdentity.Read(new DefaultHttpContext()));
+        var context = new DefaultHttpContext();
+        context.Request.Headers[CompanionPackageRules.DesktopHeader] = "1";
+        Assert.Throws<PackagePolicyDeniedException>(() => AppPolicyPeerIdentity.Read(context));
+        Assert.False(new CompanionServicePeer(Environment.ProcessId).IsDesktop(context));
     }
 
     [UnixFact]
@@ -436,6 +440,16 @@ public sealed partial class AppProcessPolicySessionsTests
             else context.Features.Set<IConnectionSocketFeature>(new SocketFeature(accepted!));
             var peer = AppPolicyPeerIdentity.Read(context);
             Assert.Equal(child.Id, peer.ProcessId);
+            var supervisor = new CompanionServicePeer(child.Id);
+            Assert.False(supervisor.IsDesktop(context));
+            context.Request.Headers[CompanionPackageRules.DesktopHeader] = "1";
+            Assert.True(supervisor.IsDesktop(context));
+            Assert.False(new CompanionServicePeer(Environment.ProcessId).IsDesktop(context));
+            context.Request.Headers["X-Sunder-Host-Forwarded"] = "1";
+            Assert.False(supervisor.IsDesktop(context));
+            context.Request.Headers.Remove("X-Sunder-Host-Forwarded");
+            context.Request.Headers[CompanionPackageRules.DesktopHeader] = new[] { "1", "1" };
+            Assert.False(supervisor.IsDesktop(context));
             var identity = new RuntimeAppProcessIdentity(child.Id, RuntimeProcessIdentity.Birth(child, peer.AuditToken), RuntimeProcessIdentity.ExecutableHash(child), "native-fixture", Guid.NewGuid(), Guid.NewGuid());
             using var process = new AppPolicyNativeProcess(identity, peer);
             Assert.Equal(AppPolicyProcessState.Alive, process.Probe());

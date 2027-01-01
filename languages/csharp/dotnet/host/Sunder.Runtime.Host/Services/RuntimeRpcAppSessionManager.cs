@@ -309,16 +309,20 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
         IReadOnlyDictionary<string, SunderRpcContractDescriptor> contracts,
         long sessionGeneration,
         Guid appGenerationId,
-        IReadOnlyList<string>? browserMethods = null)
+        IReadOnlyList<string>? browserMethods = null,
+        SunderUiAccess? ui = null)
     {
         _source = source;
         PackageId = packageId;
         PackageVersion = packageVersion;
         ManifestSha256 = manifestSha256;
-        BrowserMethods = browserMethods?.ToHashSet(StringComparer.Ordinal);
+        if (ui is not null && browserMethods is not null) throw new InvalidDataException("Ambiguous presentation grants.");
+        Role = ui is null ? SunderPackageFormat.AppHostRole : SunderUiDeclaration.Role;
+        BrowserMethods = ui is null ? browserMethods?.ToHashSet(StringComparer.Ordinal) : ui.RpcMethods.ToHashSet(StringComparer.Ordinal);
+        BrowserResources = ui?.Resources.ToHashSet(StringComparer.Ordinal);
         var selected = BrowserMethods?.Select(name => name.Split(':')[0]).ToHashSet(StringComparer.Ordinal);
         RpcContractUses = contractUses.Where(use =>
-            (selected is null || selected.Contains(use.ContractId!))
+            (selected is null || use.Role == Role && selected.Contains(use.ContractId!))
             && PackageCompatibilityAuthority.DevelopmentUseEnabled(source, use.Role!, use.ContractId!, use.ContractVersion!)).ToArray();
         RpcContracts = contracts;
         SessionGeneration = sessionGeneration;
@@ -331,6 +335,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     // Native App sessions may renew across unchanged generations. A Browser
     // session always has a method selection, even when it is empty.
     internal IReadOnlySet<string>? BrowserMethods { get; }
+    internal IReadOnlySet<string>? BrowserResources { get; }
     internal AppPolicyActivationAuthority? Authority { get; private set; }
     internal bool IsRetired { get { lock (_gate) return _retired; } }
 
@@ -344,7 +349,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
     public string PackageId { get; }
     public string PackageVersion { get; }
     public Guid? ActivationId => AppGenerationId;
-    public string Role => SunderPackageFormat.AppHostRole;
+    public string Role { get; }
     public string ManifestSha256 { get; }
     public PackageSourceKind? SourceKind => _source.Kind;
     public IReadOnlyDictionary<string, SunderRpcContractDescriptor> RpcContracts { get; }
@@ -357,7 +362,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
         => !_retirement.IsCancellationRequested && SessionGeneration == generation;
 
     internal void BindSession(ActivePackageSession session)
-        => _fingerprint = AppActivationFingerprint.Create(Guid.Empty, PackageId, session.GetActivePackageSources(), session.GetSessionPackages());
+        => _fingerprint = AppActivationFingerprint.Create(Guid.Empty, PackageId, session.GetActivePackageSources(), session.GetSessionPackages(), role: Role);
 
     internal bool MatchesSession(ActivePackageSession session)
         => !IsRetired && _fingerprint is not null
@@ -365,7 +370,7 @@ internal sealed class RuntimeRpcAppCallerSession : IRuntimeRpcCallerActivation
            && package.Version == PackageVersion
            && session.TryGetPackageSource(PackageId, out var source) && source is not null
            && source.Kind == _source.Kind && PackageUiSnapshotStore.PolicySubject(source) == PackageUiSnapshotStore.PolicySubject(_source)
-           && _fingerprint == AppActivationFingerprint.Create(Guid.Empty, PackageId, session.GetActivePackageSources(), session.GetSessionPackages());
+           && _fingerprint == AppActivationFingerprint.Create(Guid.Empty, PackageId, session.GetActivePackageSources(), session.GetSessionPackages(), role: Role);
 
     public bool IsCurrent(PackageSessionLease sessionLease)
     {

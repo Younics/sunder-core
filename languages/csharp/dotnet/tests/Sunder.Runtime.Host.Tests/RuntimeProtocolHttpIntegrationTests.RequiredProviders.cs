@@ -42,9 +42,11 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
     }
 
     [Theory]
-    [InlineData("session")]
-    [InlineData("store")]
-    public async Task RequiredProviderAdmissionReturnsConflictAndLeavesThePriorGenerationUnchanged(string operation)
+    [InlineData("session", "app")]
+    [InlineData("store", "app")]
+    [InlineData("session", "ui")]
+    [InlineData("store", "ui")]
+    public async Task RequiredProviderAdmissionReturnsConflictAndLeavesThePriorGenerationUnchanged(string operation, string role)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-required-provider-http");
         using var policy = new ActivePolicyTestContext();
@@ -56,14 +58,15 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
              "$defs":{"Request":{"type":"object","properties":{},"required":[],"additionalProperties":false}}}
             """u8.ToArray());
         CanonicalPackageTestBuilder.WriteExplodedPackage(source, "example.consumer", "1.0.0", typeof(RuntimeProtocolHttpIntegrationTests).Assembly.Location,
-            roles: ["app"], contractBundles: [new()
+            roles: role == "ui" ? [] : ["app"], contractBundles: [new()
             {
                 Source = "owned", AuthorityKind = "package", AuthorityId = "example.consumer", ContractId = descriptor.ContractId, Version = descriptor.Version,
                 DescriptorPath = "contracts/required.json", DescriptorSha256 = descriptor.Sha256, AbiSha256 = descriptor.AbiSha256, Exposure = "public",
-            }], usesContracts: [new() { Role = "app", ContractId = descriptor.ContractId, ContractVersion = descriptor.Version, AbiSha256 = descriptor.AbiSha256, Required = true, Actions = ["discover", "invoke"] }]);
+            }], usesContracts: [new() { Role = role, ContractId = descriptor.ContractId, ContractVersion = descriptor.Version, AbiSha256 = descriptor.AbiSha256, Required = true, Actions = ["discover", "invoke"] }]);
         Directory.CreateDirectory(Path.Combine(source, "payload", "shared", "contracts"));
         await File.WriteAllBytesAsync(Path.Combine(source, "payload", "shared", "contracts", "required.json"), descriptor.GetCanonicalUtf8());
-        CanonicalPackageTestBuilder.WriteContentIndex(source);
+        if (role == "ui") PortableTestPackage.Complete(source, true, "example.required:service:call");
+        else CanonicalPackageTestBuilder.WriteContentIndex(source);
         await policy.RefreshAsync(packages: [new("example.consumer", "1.0.0", PackageSessionPreparer.ComputeContentIdentity(source))]);
         await using var server = await RuntimeHttpServer.StartAsync(app => app.MapGroup("/api/v1").MapPackageSessionEndpoints().MapInstalledPackageEndpoints().MapContentTransferEndpoints(), services =>
         {
@@ -95,6 +98,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         }
         Assert.Equal(HttpStatusCode.Conflict, failure.StatusCode);
         Assert.Equal(RpcReadinessErrorCodes.RequiredProviderUnsatisfied, failure.ErrorCode);
+        Assert.Equal(role, failure.Details!.Value.GetProperty("predicates")[0].GetProperty("consumerRole").GetString());
         Assert.Equal(descriptor.Sha256, failure.Details!.Value.GetProperty("predicates")[0].GetProperty("contract").GetProperty("descriptorSha256").GetString());
         Assert.Equal(generation, owner.Generation);
         Assert.Empty(owner.State.GetActivePackages());

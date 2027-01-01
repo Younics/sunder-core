@@ -39,9 +39,9 @@ internal sealed class CompanionWorkerSettings(RuntimeSessionOwner sessions, Inst
         {
             stop.Token.ThrowIfCancellationRequested();
             if (package.Readiness != PackageReadinessState.Ready) continue;
-            if (request.Operation == "settings" && package.HasBrowserPresentation && SunderPackageTargetResolver.TryResolveTarget(
-                    source.Manifest!, BrowserPresentationSource.Target, out var browser)
-                && browser?.Views?.Any(v => v is { ShowInHotbar: false } && v.ViewId == package.PackageId + ".settings") == true)
+            if (request.Operation == "settings" && package.HasBrowserPresentation
+                && CompanionPackageCatalog.Views(source.Manifest!, false)
+                    .Any(item => !item.View.ShowInHotbar && item.View.ViewId == package.PackageId + ".settings"))
                 editors.Add(package.PackageId);
             if ((source.HostRoles & PackageHostRoles.Runtime) == 0
                 || sessions.State.GetLoadedPackage(lease, package.PackageId) is not { SettingsSchema: { } schema } active

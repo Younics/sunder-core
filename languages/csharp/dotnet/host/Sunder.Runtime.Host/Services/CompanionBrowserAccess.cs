@@ -21,12 +21,20 @@ internal sealed class CompanionBrowserAccess(
             SunderPackageFormat.RpcExtendedDeadlineV1Capability, SunderSdkCapabilities.SettingsV1,
         }, new HashSet<string>());
 
-    internal async Task<InstalledPackageRecord> RequireAsync(RuntimeBrowserPresentationKey key, CancellationToken token)
+    internal readonly record struct Admission(RuntimePackageSource Source, InstalledPackageRecord? Installed);
+
+    internal PackageSessionLease? PinShadow(Admission admission, long generation)
+        => CompanionPackageCatalog.PinShadow(sessions, admission.Source, generation);
+
+    internal async Task<Admission> RequireAsync(RuntimeBrowserPresentationKey key, CancellationToken token, bool desktop = false)
     {
         var record = await store.ReadForPresentationAsync(key.PackageId, token);
         if (record is not { IsEnabled: true, DependencySuspension: null, AcquiredTargets: not null }
             || record.PackageId != key.PackageId || record.Version != key.Version || record.ContentIdentity != key.SourceContentIdentity)
-            throw Stale();
+        {
+            if (!desktop) throw Stale();
+            record = null;
+        }
 
         // Capture before taking the session state lock. Never keep a session
         // lease across a transfer: a replacement must be free to drain it.
@@ -37,35 +45,67 @@ internal sealed class CompanionBrowserAccess(
         if (snapshot.BootstrapState != RuntimeBootstrapState.Ready
             || !snapshot.SessionPackages.Any(p => p.PackageId == key.PackageId && p.Version == key.Version
                 && p.SourceContentIdentity == key.SourceContentIdentity && Ready(p))) throw Unavailable();
+        Admission admission = default;
         if (!sessions.State.ExecuteIfCurrent(lease, () =>
             {
                 var session = lease.Session;
                 if (!session.TryGetSessionPackage(key.PackageId, out var active) || active is null || !Ready(active)
                     || active.PackageId != key.PackageId || active.Version != key.Version
                     || !session.TryGetPackageSource(key.PackageId, out var source)
-                    || source is not { Kind: PackageSourceKind.Installed, Manifest: { } manifest, ContentIndex: { } index }
+                    || source is not { Manifest: { } manifest, ContentIndex: { } index }
+                    || !CompanionPackageCatalog.Visible(source, desktop)
                     || source.PackageId != key.PackageId || source.ContentIdentity != key.SourceContentIdentity
-                    || manifest.Id != key.PackageId || manifest.Version != key.Version
-                    || source.AcquiredTargets is null || !source.AcquiredTargets.SequenceEqual(InstalledPackageProjection.Keys(record)!)
-                    || !InstalledPackageProjection.IncludesRole(source, SunderPackageFormat.AppHostRole)
-                    || RuntimeRpcPackageMetadata.GetManifestSha256(index) != PackageSensitiveCapabilityPolicy.GetManifestSha256(record))
+                    || manifest.Id != key.PackageId || manifest.Version != key.Version)
                     throw Unavailable();
-                if (manifest.ManifestVersion != SunderPackageFormat.BrowserManifestVersion
+                var development = source.Kind == PackageSourceKind.Dev;
+                var hash = RuntimeRpcPackageMetadata.GetManifestSha256(index);
+                if (development) RequireDevelopmentPolicy(source, manifest, hash);
+                else
+                {
+                    if (record is null || source.AcquiredTargets is null
+                        || !source.AcquiredTargets.SequenceEqual(InstalledPackageProjection.Keys(record)!)
+                        || hash != PackageSensitiveCapabilityPolicy.GetManifestSha256(record)) throw Stale();
+                    InstalledPackageProjection.ValidateReceipt(record, manifest);
+                    RequirePolicy(record, source, manifest);
+                }
+                var role = manifest.Ui is null ? SunderPackageFormat.AppHostRole : SunderUiDeclaration.Role;
+                if (!InstalledPackageProjection.IncludesRole(source, role)) throw Unavailable();
+                if (manifest.Ui is not null)
+                {
+                    if (manifest.ManifestVersion != SunderPortableManifest.Version
+                        || (active.HostRoles & PackageHostRoles.Ui) == 0) throw Unavailable();
+                }
+                else if (manifest.ManifestVersion != SunderPackageFormat.BrowserManifestVersion
                     || !SunderPackageTargetResolver.TryResolveTarget(manifest, BrowserPresentationSource.Target, out var target)
                     || target is not { EntryPoint: "index.html", Views.Count: > 0, RequiredHostCapabilities: { } capabilities }
                     || !capabilities.Contains(SunderPackageFormat.BrowserBridgeV1Capability, StringComparer.Ordinal)
                     || Browser.Validate(target).Count != 0)
                     throw new RuntimeNotFoundException("This package has no compatible Browser presentation.");
-                if (record.LocalBrowserArchiveSha256 is null) throw Unavailable();
-                RequirePolicy(record, source, manifest);
-                if (readiness.IsConsumerUnsatisfied(session, key.PackageId, SunderPackageFormat.AppHostRole)
-                    || !readiness.AppPredicatesSatisfied(session, key.Version, false, RuntimeRpcPackageMetadata.GetManifestSha256(index),
-                        RuntimeRpcReadinessEvaluator.AppPredicates(source), RuntimeRpcReadinessEvaluator.AppOwnerOnlyContracts(source)))
+                else if (record?.LocalBrowserArchiveSha256 is null) throw Unavailable();
+                var predicates = RuntimeRpcReadinessEvaluator.AppPredicates(source, role);
+                if (readiness.IsConsumerUnsatisfied(session, key.PackageId, role)
+                    || development && predicates.Any(predicate => !PackageCompatibilityAuthority.DevelopmentUseEnabled(
+                        source, role, predicate.Contract.ContractId, predicate.Contract.ContractVersion))
+                    || !readiness.AppPredicatesSatisfied(session, key.Version, development, hash,
+                        predicates, RuntimeRpcReadinessEvaluator.AppOwnerOnlyContracts(source)))
                     throw Unavailable();
+                admission = new(source, development ? null : record);
                 return true;
             })) throw Stale();
         token.ThrowIfCancellationRequested();
-        return record;
+        return admission;
+    }
+
+    private void RequireDevelopmentPolicy(RuntimePackageSource source, SunderPackageManifest manifest, string hash)
+    {
+        if (!PackageCompatibilityAuthority.NeedsEvidence(manifest)) return;
+        if (source.DevelopmentImports is not { } imports || imports.ManifestSha256 != hash) throw Unavailable();
+        if (imports.IsLocal) return;
+        if (imports.RegistryOrigin is not { } origin) throw Unavailable();
+        var platforms = DevelopmentImportAuthorityStore.Platforms(manifest);
+        if (platforms.Length == 0) return;
+        try { policies.RequirePlatformActivation(origin, platforms); }
+        catch (PackagePolicyDeniedException) { throw Unavailable(); }
     }
 
     internal void RequirePolicy(InstalledPackageRecord record, RuntimePackageSource source, SunderPackageManifest manifest)
@@ -100,7 +140,8 @@ internal sealed class CompanionBrowserAccess(
     }
 
     private static bool Ready(SessionPackageDescriptor package)
-        => package.IsEnabled && package.Readiness == PackageReadinessState.Ready && (package.HostRoles & PackageHostRoles.App) != 0;
+        => package.IsEnabled && package.Readiness == PackageReadinessState.Ready
+            && (package.HostRoles & (PackageHostRoles.App | PackageHostRoles.Ui)) != 0;
 
     internal static RuntimeStaleGenerationException Stale() => new("The installed package session changed.");
     private static RuntimeUnavailableException Unavailable() => new("The Browser presentation is unavailable.");
