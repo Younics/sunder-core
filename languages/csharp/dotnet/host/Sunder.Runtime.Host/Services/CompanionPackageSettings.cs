@@ -11,7 +11,7 @@ namespace Sunder.Runtime.Host.Services;
 // The surface selects the package once. A request supplies only a field key
 // and, for Set, a value. Secret fields remain behind the package's Worker.
 internal sealed class CompanionPackageSettings(PackageSessionState sessions, RuntimeBrowserPresentationKey key,
-    IReadOnlyList<string> settingsKeys)
+    IReadOnlyList<string> settingsKeys, PackageSourceKind sourceKind = PackageSourceKind.Installed)
 {
     private readonly HashSet<string> _allowed = settingsKeys.ToHashSet(StringComparer.Ordinal);
 
@@ -37,7 +37,7 @@ internal sealed class CompanionPackageSettings(PackageSessionState sessions, Run
         using var lease = sessions.AcquireLease();
         if (lease.Generation != key.SessionGeneration
             || sessions.GetLoadedPackage(lease, key.PackageId) is not { } package
-            || package.Source.Kind != PackageSourceKind.Installed || package.Source.ContentIdentity != key.SourceContentIdentity
+            || package.Source.Kind != sourceKind || package.Source.ContentIdentity != key.SourceContentIdentity
             || package.Descriptor.Version != key.Version || !sessions.ExecuteIfCurrent(lease, () => true))
             throw Unavailable();
         using var linked = lease.CreateLinkedCancellation(token);

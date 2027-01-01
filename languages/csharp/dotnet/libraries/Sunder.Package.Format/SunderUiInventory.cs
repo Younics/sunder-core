@@ -126,7 +126,8 @@ internal sealed class SunderUiInventory
         string expectedSha256,
         IEnumerable<SunderPackageContentIndexEntry> index,
         IEnumerable<(string Path, long Size, Func<Stream> Open)> entries,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        Action<string, ReadOnlyMemory<byte>>? verified = null)
     {
         var rows = ValidateIndex(expectedSha256, index, token);
         var sources = new Dictionary<string, Func<Stream>>(StringComparer.Ordinal);
@@ -142,15 +143,13 @@ internal sealed class SunderUiInventory
         var metadata = await ReadEntryAsync(InventoryPath);
         if (Digest(metadata) != expectedSha256)
             throw new InvalidDataException("Portable UI inventory digest mismatch.");
-        var inventory = Parse(metadata);
-        var objects = inventory.Files.GroupBy(file => file.Sha256, StringComparer.Ordinal).ToArray();
-        if (objects.Length + 1 != rows.Count || objects.Any(group =>
-                !rows.TryGetValue(ObjectRoot + group.Key, out var row) || row.Size != group.First().Size))
-            throw new InvalidDataException("Portable UI inventory and content index disagree.");
-        foreach (var group in objects)
+        var inventory = FromIndex(metadata, rows);
+        verified?.Invoke(InventoryPath, metadata);
+        foreach (var group in inventory.Files.GroupBy(file => file.Sha256, StringComparer.Ordinal))
         {
             var bytes = await ReadEntryAsync(ObjectRoot + group.Key);
             VerifyObject(group.Key, bytes, group);
+            verified?.Invoke(ObjectRoot + group.Key, bytes);
         }
         token.ThrowIfCancellationRequested();
         return inventory;
@@ -165,6 +164,18 @@ internal sealed class SunderUiInventory
                 throw new InvalidDataException("Portable UI entry length differs from the content index.");
             return bytes;
         }
+    }
+
+    // The Host may check a retained inventory before deciding which objects
+    // need transfer. Only a verified digest may be used for a later read.
+    internal static SunderUiInventory FromIndex(ReadOnlySpan<byte> metadata,
+        IReadOnlyDictionary<string, SunderPackageContentIndexEntry> rows)
+    {
+        var inventory = Parse(metadata);
+        if (inventory.Files.DistinctBy(file => file.Sha256).Count() + 1 != rows.Count || inventory.Files.Any(file =>
+                !rows.TryGetValue(ObjectRoot + file.Sha256, out var row) || row.Size != file.Size))
+            throw new InvalidDataException("Portable UI inventory and content index disagree.");
+        return inventory;
     }
 
     internal void VerifyObjects(IEnumerable<(string Sha256, ReadOnlyMemory<byte> Bytes)> objects,

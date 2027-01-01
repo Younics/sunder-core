@@ -5,6 +5,9 @@ namespace Sunder.Companions;
 
 internal static class CompanionPackageRules
 {
+    // Private Supervisor -> Runtime IPC only. Never accepted on a companion frame.
+    internal const string DesktopHeader = "X-Sunder-Desktop-Workspace";
+
     internal static bool Token(string? value, int max)
         => value is { Length: > 0 } && value.Length <= max
             && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '+');

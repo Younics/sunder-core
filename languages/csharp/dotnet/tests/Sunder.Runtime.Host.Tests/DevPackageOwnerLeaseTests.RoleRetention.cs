@@ -21,6 +21,59 @@ public sealed partial class DevPackageOwnerLeaseTests
     public DevPackageOwnerLeaseTests(ITestOutputHelper output) => _output = output;
 
     [Fact]
+    public async Task WatchPortableUiRetainsWorkerAndEndpointOnlyWhileTheDeclarationAndWorkerAreUnchanged()
+    {
+        var events = new RuntimeEventStreamService();
+        await using var fixture = CreateFixture(events: events);
+        var host = fixture.Host;
+        const string id = "startup.counted.package", token = "owner-token-portable-watch-retention";
+        var folder = CreateRolePackage(fixture.Paths.RootPath, id, portable: true);
+        var objects = Path.Combine(folder, SunderUiInventory.ObjectRoot);
+        await host.LoadInstalledPackagesAsync();
+        await host.ReplaceDevPackageOwnerAsync("portable", Mutation(host.RuntimeInstanceId, token, "load", 1, folder, true));
+        var first = host.ActiveSession.LoadedPackageMap[id];
+        var endpoint = Assert.Single(host.RpcCatalog.GetSnapshot().Providers).Endpoint;
+        await Edit("module", changePolicy: false);
+        var edited = host.ActiveSession.LoadedPackageMap[id];
+        Assert.Same(first.Worker, edited.Worker);
+        Assert.Equal(endpoint, Assert.Single(host.RpcCatalog.GetSnapshot().Providers).Endpoint);
+        Assert.Equal(first.RpcManifestSha256, edited.RpcManifestSha256);
+        Assert.NotEqual(first.RpcManifestSha256, RuntimeRpcPackageMetadata.GetManifestSha256(edited.Source.ContentIndex!));
+        Assert.NotEqual(first.Source.ContentIdentity, edited.Source.ContentIdentity);
+        Assert.Equal(edited.Source.ContentIdentity, Assert.Single(host.GetSessionPackages()).SourceContentIdentity);
+        Assert.Equal(first.Source.DevelopmentWorkerContentIdentity, edited.Source.DevelopmentWorkerContentIdentity);
+        Assert.Same(first.Source.SnapshotDirectory, edited.Source.WorkerSnapshotDirectory);
+        Assert.True(Directory.Exists(first.Source.EffectiveSnapshotFolder));
+        await AssertRoleRpcAsync(host);
+        await Edit("policy", changePolicy: true);
+        var changed = host.ActiveSession.LoadedPackageMap[id];
+        Assert.NotSame(first.Worker, changed.Worker);
+        Assert.True(first.Worker.GenerationCompletion.IsCompleted);
+        Assert.NotEqual(edited.Source.DevelopmentWorkerContentIdentity, changed.Source.DevelopmentWorkerContentIdentity);
+        Assert.NotEqual(endpoint, Assert.Single(host.RpcCatalog.GetSnapshot().Providers).Endpoint);
+        await AssertRoleRpcAsync(host);
+
+        async Task Edit(string name, bool changePolicy)
+        {
+            await using var subscription = events.Subscribe(events.GetSnapshot().SequenceId);
+            var journal = folder + ".sunder-output-transaction.json";
+            File.WriteAllText(journal, "publication in progress");
+            File.Delete(Assert.Single(Directory.GetFiles(objects)));
+            PortableTestPackage.Complete(folder, true, entry: "export function mount(){return {dispose(){}}} // " + name,
+                configure: ui => changePolicy ? ui with { Views = [ui.Views[0] with { ShowInHotbar = false }] } : ui);
+            File.Delete(journal);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await foreach (var item in subscription.Reader.ReadAllAsync(deadline.Token))
+            {
+                if (item.Kind != RuntimeEventKind.DevReloadCompleted) continue;
+                Assert.True(item.Success);
+                return;
+            }
+            Assert.Fail("The watcher did not publish a portable reload result.");
+        }
+    }
+
+    [Fact]
     public async Task WatchAppPayloadEditsRetainWorkerBirthAndRpcWhilePublishingNewAppSnapshotsAndRejectingInvalidBytes()
     {
         var events = new RuntimeEventStreamService();
@@ -374,7 +427,7 @@ public sealed partial class DevPackageOwnerLeaseTests
     private static string RuntimeAssetPath => $"payload/runtime/{PackageTargetSelection.GetCurrentRuntimeIdentifier()}/assets/worker.txt";
 
     private static string CreateRolePackage(string root, string packageId, IReadOnlyList<InstalledPackageDependencyRecord>? dependencies = null,
-        string? workerMode = null)
+        string? workerMode = null, bool portable = false)
     {
         var folder = Path.Combine(root, "roles", packageId);
         var contract = SunderRpcContractDescriptor.Parse(System.Text.Encoding.UTF8.GetBytes("""
@@ -388,7 +441,7 @@ public sealed partial class DevPackageOwnerLeaseTests
         Directory.CreateDirectory(Path.Combine(folder, "payload/shared/contracts"));
         File.WriteAllBytes(Path.Combine(folder, "payload/shared/contracts/example.rpc.json"), contract.GetCanonicalUtf8());
         CanonicalPackageTestBuilder.WriteExplodedPackage(folder, packageId, "1.0.0", typeof(PackageSessionOverlayTestPackageModule).Assembly.Location,
-            dependencies: dependencies, usesContracts: [new()
+            roles: portable ? ["runtime"] : ["app", "runtime"], dependencies: dependencies, usesContracts: [new()
             {
                 Role = "runtime", ContractId = contract.ContractId, ContractVersion = contract.Version,
                 AbiSha256 = contract.AbiSha256, Required = false, Actions = ["discover", "invoke"],
@@ -406,6 +459,11 @@ public sealed partial class DevPackageOwnerLeaseTests
             ContractVersion = contract.Version, DescriptorSha256 = contract.Sha256, AbiSha256 = contract.AbiSha256, Audience = "public",
         } });
         File.WriteAllText(manifestPath, manifest.ToJsonString());
+        if (portable)
+        {
+            PortableTestPackage.Complete(folder, true);
+            return folder;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, AppAssetPath))!);
         File.WriteAllText(Path.Combine(folder, AppAssetPath), "0");
         if (workerMode is not null) File.WriteAllText(Path.Combine(folder, "payload/shared/mode.txt"), workerMode);

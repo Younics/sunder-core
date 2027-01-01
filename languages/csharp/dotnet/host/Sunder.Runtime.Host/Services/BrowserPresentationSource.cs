@@ -13,6 +13,53 @@ internal sealed class BrowserPresentationSource(RuntimePackagePaths paths, Insta
     // Allow the three bounded metadata documents and ZIP overhead.
     internal const long MaxArchiveBytes = SunderPackageFormat.MaxBrowserPayloadBytes + 4L * 1024 * 1024;
 
+    internal async Task<SunderUiInventory> InventoryAsync(CompanionBrowserAccess.Admission package, SunderUiDeclaration ui,
+        CancellationToken token)
+    {
+        var files = package.Installed is { } installed
+            ? installed.ContentInventory.Select(row => new SunderPackageContentIndexEntry(row.Path, row.Sha256, row.Size))
+            : package.Source.ContentIndex!.Files!;
+        var rows = SunderUiInventory.ValidateIndex(ui.InventorySha256,
+            files.Where(row => row.Path!.StartsWith("ui/", StringComparison.Ordinal)), token);
+        var size = checked((int)rows[SunderUiInventory.InventoryPath].Size);
+        var bytes = await ReadVerifiedAsync(package, SunderUiInventory.InventoryPath, size, ui.InventorySha256, token);
+        return SunderUiInventory.FromIndex(bytes, rows);
+    }
+
+    internal Task<byte[]> ObjectAsync(CompanionBrowserAccess.Admission package, RuntimeBrowserFile file, CancellationToken token)
+    {
+        if (!PackageSensitiveCapabilityPolicy.IsSha256(file.Sha256) || file.Size <= 0 || file.Size > SunderPackageFormat.MaxBrowserFileBytes)
+            throw new InvalidDataException("Invalid portable UI object.");
+        return ReadVerifiedAsync(package, SunderUiInventory.ObjectRoot + file.Sha256, file.Size, file.Sha256, token);
+    }
+
+    // The selected logical name never becomes a path. Hold a shared catalog
+    // lease only during the file read; the caller checks admission again
+    // before sharing these immutable bytes with any client.
+    private async Task<byte[]> ReadVerifiedAsync(CompanionBrowserAccess.Admission package, string relative, int size,
+        string digest, CancellationToken token)
+    {
+        var root = package.Installed?.InstallPath ?? package.Source.SnapshotFolder ?? throw CompanionBrowserAccess.Stale();
+        var path = ArchiveRelativePath.Parse(relative).ToPlatformPath(root);
+        byte[] bytes;
+        using (package.Installed is null ? null : await store.OpenReadAsync(token))
+        {
+            // Development snapshots belong to the pinned session directory
+            // outside the installed catalog. Neither root comes from a client.
+            PackageStorePathGuard.EnsureSafe(path, package.Installed is null ? root : paths.RootPath);
+            PackageStoreFileSystem.EnsureRegularFile(path);
+            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (input.Length != size) throw new InvalidDataException("Portable UI object size changed.");
+            bytes = new byte[size];
+            await input.ReadExactlyAsync(bytes, token);
+            if (input.Length != size) throw new InvalidDataException("Portable UI object changed during transfer.");
+        }
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != digest)
+            throw new InvalidDataException("Portable UI object failed verification.");
+        return bytes;
+    }
+
     internal async Task<SunderBrowserProjection> OpenAsync(InstalledPackageRecord expected, CancellationToken token)
     {
         await RequireCurrentAsync(expected, token);

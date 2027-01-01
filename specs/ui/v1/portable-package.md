@@ -3,8 +3,9 @@
 The internal `SunderPortableArchive` reader validates a candidate release or
 an explicitly selected part of a previously verified release. It runs no
 package code. [Portable builds](authoring.md) use the same inspection for
-the development directory and the archive. Installation, Registry and
-activation continue to apply their V1/V2 rules.
+the development directory and the archive. The source Host and CLI
+recognize V3 for local use. Registry publication still requires its own
+admission checks.
 
 ## Manifest
 
@@ -93,3 +94,46 @@ The inspection result reports the selected Worker RIDs and, if acquired,
 the immutable view declarations and UI inventory. It conveys no launch
 authority. Distribution policy, installation, current grants and the
 lifetimes of callers remain Host responsibilities.
+
+## Local installation and development
+
+Use the CLI and Host built from the same source revision. To check a
+complete archive and optionally export its public API to a new directory:
+
+```sh
+sunder dev package validate ./example.sunderpkg
+sunder dev package validate ./example.sunderpkg --api-output ./example-api
+```
+
+For imports, [prepare the exact selected package archives and platform
+catalogs](../../../docs/package-development/DEVELOPMENT-IMPORTS.md) first.
+Choose either a local installation or a watched development session:
+
+```sh
+sunder package install --file ./example.sunderpkg
+```
+
+```sh
+sunder dev package run ./bin/Release/net11.0/sunder-dev --watch
+```
+
+Installation validates every Worker in the archive. If the package has
+Workers, it needs one for the Host's exact RID. The Host retains that
+Worker, the shared files, the UI when present and both original metadata
+files. A UI-only installation has an empty Worker selection. The trusted
+installation record fixes this scope. A missing file fails verification
+and requires repair or reinstallation.
+
+Desktop and paired clients can request installed views from the Host.
+The Host checks the session generation, active release, readiness and
+policy before serving a view. It verifies the inventory first and each
+requested object's size and digest before sending bytes. A view's service
+session uses the `ui` role and only its declared methods, settings and
+content operations. Required providers must be available; optional
+providers may disappear. A native App grant never authorizes a `ui` call.
+
+Watched development views are available only in the local Desktop
+workspace. The Host serves files from its verified snapshot. If an edit
+fails validation, the previous snapshot stays active. Changing only the
+UI inventory and objects can preserve the running Worker. Changes to
+view access, links, contracts or Worker inputs require fresh activation.

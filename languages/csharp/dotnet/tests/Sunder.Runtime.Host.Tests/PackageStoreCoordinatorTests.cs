@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
+using Sunder.Package.Projections;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
@@ -17,6 +18,73 @@ namespace Sunder.Runtime.Host.Tests;
 [Collection(RuntimeProcessIntegrationCollection.Name)]
 public sealed class PackageStoreCoordinatorTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task PortableWorkerRecoveryKeepsOriginalReleaseAndOnlyTheExactPlatform(bool ui, bool committed)
+    {
+        var fault = committed ? PackageStoreFaultPoint.CatalogReplaced : PackageStoreFaultPoint.CatalogReplacing;
+        var fixture = await CreateFixtureAsync(new OneShotFaultInjector(fault, simulatedCrash: true));
+        var current = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+        var other = current == "win-x64" ? "linux-x64" : "win-x64";
+        const string id = "test.portable";
+        var source = CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(fixture.Root, "source"),
+            id, "1.0.0", typeof(PackageSessionOverlayTestPackageModule).Assembly.Location,
+            roles: ["runtime"], runtimeIdentifiers: [current, other]);
+        PortableTestPackage.Complete(source, ui);
+        var identity = PackageSessionPreparer.ComputeContentIdentity(source);
+        var archive = Path.Combine(fixture.Root, "portable.sunderpkg");
+        await SunderArchive.WriteDeterministicAsync(source, archive);
+        var preparation = await fixture.Coordinator.PrepareStageAsync([
+            new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: archive, ExecutionRuntimeBindings: [CreateRuntimeBinding()]),
+        ]);
+        Assert.NotNull(preparation.Stage);
+        await Assert.ThrowsAsync<PackageStoreSimulatedCrashException>(() => fixture.Coordinator.CommitStageAsync(preparation.Stage.StageId));
+        File.Delete(archive);
+        await CreateCoordinator(fixture.Paths, fixture.Store).InitializeAsync();
+        var installed = await fixture.Store.ListAsync();
+        Assert.Empty(Directory.GetDirectories(fixture.Paths.StagingRootPath));
+        Assert.Empty(Directory.GetDirectories(fixture.Paths.TransactionRootPath));
+        if (!committed)
+        {
+            Assert.Empty(installed);
+            Assert.False(Directory.Exists(fixture.Paths.GetInstalledPackagePath(id, "1.0.0")));
+            return;
+        }
+        var record = Assert.Single(installed);
+        Assert.Equal(identity, record.SourcePackageContentIdentity);
+        Assert.Equal(identity, record.ContentIdentity);
+        Assert.Equal(new InstalledPackageTargetRecord("runtime", current), Assert.Single(record.AcquiredTargets!));
+        Assert.Equal(ui, Directory.Exists(Path.Combine(record.InstallPath, "ui")));
+        var foreign = Path.Combine("payload", "runtime", other);
+        Assert.False(Directory.Exists(Path.Combine(record.InstallPath, foreign)));
+        foreach (var name in new[] { SunderPackageFormat.ManifestPath, SunderPackageFormat.ContentIndexPath })
+            Assert.Equal(File.ReadAllBytes(Path.Combine(source, name)), File.ReadAllBytes(Path.Combine(record.InstallPath, name)));
+        var manifest = await fixture.Store.VerifyRetainedManifestAsync(record, default);
+        Assert.Equal(2, manifest.Targets!.Count);
+        Assert.Equal(ui, manifest.Ui is not null);
+        Assert.False((await SunderPackageArchiveInspector.ValidateDevelopmentAsync(record.InstallPath, default)).Success);
+        var errors = new List<string>();
+        var cacheRoot = Path.Combine(fixture.Root, "projection-cache");
+        RuntimeLocalState.EnsureInitialized(cacheRoot);
+        var preparer = new PackageSessionPreparer(current, projectionCache: new PackageProjectionCache(cacheRoot));
+        var package = await preparer.PrepareInstalledPackageAsync(0, record, record.InstallPath, Path.Combine(fixture.Root, "session"), errors, default);
+        Assert.True(package is not null, string.Join("; ", errors));
+        await using (package.PackageProjectionLease)
+        {
+            Assert.Equal(PackageHostRoles.Runtime | (ui ? PackageHostRoles.Ui : PackageHostRoles.None), package.HostRoles);
+            Assert.Equal(current, package.SelectedTargetKey!.Value.Rid);
+            Assert.True(File.Exists(package.EntryAssemblyPath));
+            Assert.False(Directory.Exists(Path.Combine(package.ShadowFolder, "ui")));
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.VerifyRetainedManifestAsync(
+            record with { AcquiredTargets = [] }, default));
+        Directory.CreateDirectory(Path.Combine(record.InstallPath, foreign));
+        File.WriteAllText(Path.Combine(record.InstallPath, foreign, "extra.txt"), "extra");
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.VerifyRetainedManifestAsync(record, default));
+    }
+
     [Fact]
     public async Task Batch_ValidatesOneFinalCatalogAndCommitsDependenciesAtomically()
     {

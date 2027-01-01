@@ -19,7 +19,7 @@ internal static class PackageTargetSelection
 
     public static PackageHostRoles GetHostRoles(SunderPackageManifest manifest, IReadOnlyList<SunderPackageTargetKey>? acquiredTargets = null)
     {
-        var roles = PackageHostRoles.None;
+        var roles = manifest.Ui is null ? PackageHostRoles.None : PackageHostRoles.Ui;
         foreach (var key in SunderPackageTargetResolver.EnumerateTargets(manifest))
         {
             if (!InstalledPackageProjection.Includes(acquiredTargets, key.Role, key.Rid)) continue;

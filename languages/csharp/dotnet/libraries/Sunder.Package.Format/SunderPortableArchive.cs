@@ -21,8 +21,25 @@ internal static class SunderPortableArchive
 {
     private sealed record Entry(long Length, Func<Stream> Open);
 
+    // This bounded discriminator only chooses a reader. That reader must
+    // still inspect the entire container, including duplicates and links.
+    internal static async Task<bool> IsPortableAsync(Stream input, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (input.Length is <= 0 or > MaxArchiveBytes) throw new InvalidDataException("Invalid package archive size.");
+        using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: Encoding.UTF8);
+        var options = SunderArchiveExtractionOptions.Default;
+        if (archive.Entries.Count > options.MaxEntries || archive.GetEntry(ManifestPath) is not { } entry
+            || entry.Length <= 0 || entry.Length > options.MaxMetadataJsonBytes) return false;
+        var bytes = new byte[(int)entry.Length];
+        await using var stream = entry.Open();
+        await stream.ReadExactlyAsync(bytes, token);
+        return SunderPortableManifest.IsPortable(bytes);
+    }
+
     internal static async Task<SunderPortableInspection> InspectAsync(Stream input,
-        SunderPortableProjection? projection = null, CancellationToken token = default)
+        SunderPortableProjection? projection = null, CancellationToken token = default,
+        (string Directory, string? Rid)? extract = null)
     {
         token.ThrowIfCancellationRequested();
         if (!input.CanSeek || input.Length is <= 0 or > MaxArchiveBytes)
@@ -35,12 +52,13 @@ internal static class SunderPortableArchive
             if (directory) throw new InvalidDataException("Portable package archives contain files only.");
             entries.Add(path.ToString(), new(entry.Length, entry.Open));
         }
-        return await InspectEntriesAsync(entries, projection, options);
+        return await InspectEntriesAsync(entries, projection, options, extract);
     }
 
-    // Build owns this tree under its output lock. Use the same entry validation
-    // as Pack, without compressing the entire package on each development edit.
-    internal static Task<SunderPortableInspection> InspectDirectoryAsync(string root, CancellationToken token = default)
+    // The local archive and trusted Registry acquisition both carry the two
+    // original metadata files. Never infer a partial acquisition from disk.
+    internal static Task<SunderPortableInspection> InspectDirectoryAsync(string root, CancellationToken token = default,
+        SunderPortableProjection? projection = null)
     {
         var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
         token.ThrowIfCancellationRequested();
@@ -54,11 +72,12 @@ internal static class SunderPortableArchive
                 return File.OpenRead(file);
             }));
         }
-        return InspectEntriesAsync(entries, null, options);
+        return InspectEntriesAsync(entries, projection, options);
     }
 
     private static async Task<SunderPortableInspection> InspectEntriesAsync(Dictionary<string, Entry> entries,
-        SunderPortableProjection? projection, SunderArchiveExtractionOptions options)
+        SunderPortableProjection? projection, SunderArchiveExtractionOptions options,
+        (string Directory, string? Rid)? extract = null)
     {
         var token = options.CancellationToken;
 
@@ -96,12 +115,28 @@ internal static class SunderPortableArchive
             errors, hasPortableUi: source.Ui is not null, index: rows);
         if (errors.Count != 0) throw new InvalidDataException(string.Join(" | ", errors));
 
+        if (extract is { } stage)
+        {
+            // A local inspection takes every file. An installation additionally
+            // selects the exact Worker to retain after inspecting the archive.
+            if (stage.Rid is null && projection is not null)
+                throw new InvalidDataException("A local inspection requires the complete release.");
+            if (stage.Rid is not null && (!IsRuntimeIdentifier(stage.Rid)
+                || targets.Count != 0 && !acquired.Any(key => key.Rid == stage.Rid)
+                || source.Ui is not null && !includeUi))
+                throw new InvalidDataException($"The portable acquisition does not include the UI and exact Worker for current RID '{stage.Rid}'.");
+            SunderPackageInspectionFiles.EnsureSafePath(stage.Directory);
+            if (Path.Exists(stage.Directory)) throw new IOException("Portable installation staging already exists.");
+            Stage(ManifestPath, manifestBytes);
+            Stage(ContentIndexPath, indexBytes);
+        }
+
         SunderUiInventory? inventory = null;
         if (includeUi)
         {
             inventory = await SunderUiInventory.ReadAsync(source.Ui!.InventorySha256,
                 rows.Values.Where(row => IsUi(row.Path!)), entries.Where(pair => IsUi(pair.Key))
-                    .Select(pair => (pair.Key, pair.Value.Length, pair.Value.Open)), token);
+                    .Select(pair => (pair.Key, pair.Value.Length, pair.Value.Open)), token, extract is null ? null : Stage);
         }
 
         // Existing descriptor, icon and .NET module validators operate on
@@ -115,7 +150,14 @@ internal static class SunderPortableArchive
             {
                 token.ThrowIfCancellationRequested();
                 if (name is ManifestPath or ContentIndexPath || IsUi(name)) continue;
-                var path = ArchiveRelativePath.Parse(name).ToPlatformPath(scratch.FullName);
+                // A full local archive must pass inspection for every RID.
+                // Retain only the selected union, in the same transaction as
+                // its UI files. Other Workers never enter installed storage.
+                var destination = scratch.FullName;
+                if (extract is { } selected && TryClassifyPayloadPath(name, out var layer, out _, out var rid, out _)
+                    && (selected.Rid is null || layer != SunderPackagePayloadLayer.Target || rid == selected.Rid))
+                    destination = selected.Directory;
+                var path = ArchiveRelativePath.Parse(name).ToPlatformPath(destination);
                 await VerifyAndStageAsync(entry, path, rows[name], buffer, token);
                 files.Add(name, path);
             }
@@ -131,6 +173,15 @@ internal static class SunderPortableArchive
                 Array.AsReadOnly(acquired.Select(key => key.Rid).Order(StringComparer.Ordinal).ToArray()));
         }
         finally { SunderArchiveFileSystem.TryDeleteDirectory(scratch.FullName); }
+
+        void Stage(string name, ReadOnlyMemory<byte> bytes)
+        {
+            token.ThrowIfCancellationRequested();
+            var file = ArchiveRelativePath.Parse(name).ToPlatformPath(extract!.Value.Directory);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            using var output = File.Open(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            output.Write(bytes.Span);
+        }
 
         async Task<byte[]> MetadataAsync(string name)
         {

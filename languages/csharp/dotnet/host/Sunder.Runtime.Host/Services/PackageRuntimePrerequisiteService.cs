@@ -44,7 +44,7 @@ internal sealed class PackageRuntimePrerequisiteService(
         if (string.IsNullOrWhiteSpace(folder) || folder.Length > 4096 || !Path.IsPathFullyQualified(folder))
             throw new RuntimeValidationException("Select an absolute built canonical development folder on the Host.");
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(folder, token);
+        var validation = await SunderPackageArchiveInspector.ValidateDevelopmentAsync(folder, token);
         if (!validation.Success || validation.Manifest is null || validation.ContentIndex is null)
             throw new RuntimePackageValidationException("Build the canonical development folder before loading: " + string.Join(" | ", validation.Errors));
         var manifest = validation.Manifest;
@@ -66,7 +66,7 @@ internal sealed class PackageRuntimePrerequisiteService(
         if ((manifest.Targets ?? []).Any(value => value?.Role == SunderPackageFormat.RuntimeHostRole)
             && !(manifest.Targets ?? []).Any(value => value?.Role == SunderPackageFormat.RuntimeHostRole && value.Rid == Rid))
             throw new RuntimePackageValidationException($"Build the canonical development package for the Host's exact RID '{Rid}' before loading.");
-        var contentIdentity = Hash(validation.ContentIndex);
+        var contentIdentity = validation.SourceContentIdentity ?? Hash(validation.ContentIndex);
         var requirements = new List<RuntimePackageRuntimePrerequisite>();
         foreach (var target in (manifest.Targets ?? []).OfType<SunderPackageTargetManifest>().Where(value => value.Rid == Rid))
         {

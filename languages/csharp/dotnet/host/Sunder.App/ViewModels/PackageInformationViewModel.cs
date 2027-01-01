@@ -56,8 +56,10 @@ public sealed class PackageInformationViewModel
         Func<string, string, PackageDependencyState>? resolveDependency = null, Action<string>? navigate = null,
         IEnumerable<string>? deviceRoles = null)
     {
-        var targets = facts.Features.Where(value => value.Rid == rid).ToArray();
+        var targets = facts.Features.Where(value => value.Rid == rid ||
+            value is { Role: SunderUiDeclaration.Role, Rid: SunderPackageFormat.BrowserRid }).ToArray();
         var roles = (deviceRoles ?? targets.Select(value => value.Role)).ToHashSet(StringComparer.Ordinal);
+        if (targets.Any(value => value.Role == SunderUiDeclaration.Role)) roles.Add(SunderUiDeclaration.Role);
         bool IncludesRole(string role) => roles.Contains(role);
         var features = DescribeFeatures(targets.Where(target => IncludesRole(target.Role)));
         return new(string.Empty)
@@ -109,7 +111,13 @@ public sealed class PackageInformationViewModel
             item.Providers.Select(provider => new SunderPackagePublicProvider(provider.Role, provider.ProviderId)).ToArray())).ToArray(),
         value.PublicUses.Select(item => new SunderPackagePublicUse(item.Role, item.ContractId, item.Version, item.Required, item.Actions)).ToArray());
 
-    internal static string RoleText(string role) => role == "app" ? "Desktop UI" : role == "runtime" ? "Background worker" : role;
+    internal static string RoleText(string role) => role switch
+    {
+        "app" => "Desktop UI",
+        "runtime" => "Background worker",
+        SunderUiDeclaration.Role => "Desktop and Browser UI",
+        _ => role,
+    };
 
     internal static IReadOnlyList<PackageFeatureItemViewModel> DescribeFeatures(IEnumerable<SunderPackageFeature> features)
         => features.GroupBy(value => PackageDeclarationLabels.Feature(value.Capability).Group, StringComparer.Ordinal)

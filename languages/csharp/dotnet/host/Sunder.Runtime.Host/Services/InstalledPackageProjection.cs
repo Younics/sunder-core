@@ -1,11 +1,11 @@
 using Sunder.Package.Format;
+using Sunder.Runtime.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
 
 internal static class InstalledPackageProjection
 {
-    // A Browser publication can appear in source metadata. It is never
-    // acquired into a native installation or a source of local permissions.
+    // Neither V2 Browser targets nor V3 UI declarations are native targets.
     private static bool IsNative(string? role, string? rid)
         => SunderPackageFormat.IsHostRole(role) && SunderPackageFormat.IsRuntimeIdentifier(rid);
 
@@ -23,7 +23,9 @@ internal static class InstalledPackageProjection
         => IsNative(role, rid) && (targets is null || targets.Contains(new SunderPackageTargetKey(role!, rid!)));
 
     internal static bool IncludesRole(RuntimePackageSource source, string role)
-        => source.AcquiredTargets is null || source.AcquiredTargets.Any(key => key.Role == role && IsNative(key.Role, key.Rid));
+        => role == SunderUiDeclaration.Role
+            ? source.Manifest?.Ui is not null && (source.HostRoles & PackageHostRoles.Ui) != 0
+            : source.AcquiredTargets is null || source.AcquiredTargets.Any(key => key.Role == role && IsNative(key.Role, key.Rid));
 
     internal static IEnumerable<SunderPackageTargetManifest> Targets(InstalledPackageRecord package, SunderPackageManifest manifest)
     {
@@ -32,10 +34,27 @@ internal static class InstalledPackageProjection
             .Where(target => Includes(acquired, target.Role, target.Rid));
     }
 
-    internal static Task<SunderPackageArchiveValidationResult> ValidateAsync(InstalledPackageRecord package, CancellationToken token = default)
-        => Keys(package) is { } keys
-            ? SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(package.InstallPath, keys, token)
-             : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package.InstallPath, token);
+    internal static async Task<SunderPackageArchiveValidationResult> ValidateAsync(InstalledPackageRecord package, CancellationToken token = default)
+    {
+        var result = Keys(package) is { } keys
+            ? await SunderPackageArchiveInspector.ValidateExtractedProjectionSetAsync(package.InstallPath, keys, token,
+                installedContentIdentity: package.ContentIdentity)
+            : await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(package.InstallPath, token);
+        if (result.Manifest is { } manifest) ValidateReceipt(package, manifest);
+        return result;
+    }
+
+    internal static void ValidateReceipt(InstalledPackageRecord package, SunderPackageManifest manifest)
+    {
+        if (manifest.ManifestVersion != SunderPortableManifest.Version) return;
+        if (package.SourcePackageContentIdentity != package.ContentIdentity
+            || package.LocalBrowserArchiveSha256 is not null || package.RegistryBrowserSourceArchiveSha256 is not null
+            || package.Provenance.SourceKind != InstalledPackageSourceKind.LocalArchive
+            || !PackageSensitiveCapabilityPolicy.IsSha256(package.Provenance.SourceIdentity)
+            || package.AcquiredTargets is null)
+            throw new InvalidDataException("Invalid portable release or installation evidence.");
+        ValidateScope(Keys(package), manifest);
+    }
 
     internal static async Task<SunderPackageManifest> VerifyRetainedManifestAsync(InstalledPackageRecord package, CancellationToken token)
     {
@@ -50,6 +69,10 @@ internal static class InstalledPackageProjection
     internal static void ValidateScope(IReadOnlyList<SunderPackageTargetKey>? keys, SunderPackageManifest manifest)
     {
         if (keys is null) return;
+        if (manifest.ManifestVersion == SunderPortableManifest.Version &&
+            (keys.Count != (manifest.Targets!.Count == 0 ? 0 : 1) ||
+             keys.Any(key => key.Role != SunderPackageFormat.RuntimeHostRole || key.Rid != PackageTargetSelection.GetCurrentRuntimeIdentifier())))
+            throw new InvalidDataException("The portable acquisition must include its exact current Worker.");
         if (keys.Count > SunderPackageFormat.MaxTargets || keys.Distinct().Count() != keys.Count
             || keys.Any(key => !IsNative(key.Role, key.Rid)
                 || !SunderPackageTargetResolver.TryResolveTarget(manifest, key, out _)))

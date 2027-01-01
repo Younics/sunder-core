@@ -24,7 +24,7 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
         var origin = request.RegistryOrigin is null ? null : RegistryActivePolicyClient.Origin(request.RegistryOrigin);
         var folder = Path.GetFullPath(request.Folder); var manifestPath = Path.Combine(folder, SunderPackageFormat.ManifestPath);
         PackageStorePathGuard.EnsureSafe(manifestPath, folder);
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(folder, token);
+        var validation = await SunderPackageArchiveInspector.ValidateDevelopmentAsync(folder, token);
         if (!validation.Success) throw DevelopmentImportAuthorityStore.Invalid("The development folder is not a complete canonical package: " + string.Join(" | ", validation.Errors));
         var manifest = validation.Manifest!; var hash = RuntimeRpcPackageMetadata.GetManifestSha256(validation.ContentIndex!);
         await VerifyManifest();
@@ -46,7 +46,7 @@ internal sealed class DevelopmentImportAuthorityPreparation(RegistryHttpClient h
                 var extracted = Path.Combine(Path.GetTempPath(), "sunder-development-import-" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    var inspected = await SunderPackageArchiveInspector.ExtractAndValidateAsync(path, extracted, token);
+                    var inspected = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(path, extracted, token);
                     if (!inspected.Success || inspected.Manifest is not { } candidateManifest)
                         throw DevelopmentImportAuthorityStore.Invalid("A local candidate is not a complete canonical package archive.");
                     var inventory = SunderPackagePublicApiInspection.ReadValidated(extracted, candidateManifest).Inventory;

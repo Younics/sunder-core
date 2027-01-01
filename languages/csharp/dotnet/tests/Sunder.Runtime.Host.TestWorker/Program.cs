@@ -205,7 +205,7 @@ else if (mode == "protocol-v1-mismatch")
 }
 var settingsSchema = mode switch
 {
-    "v2-package-data" => CreateSettingsSchema(invalid: false),
+    "v2-package-data" or "v2-settings-schema" => CreateSettingsSchema(invalid: false),
     "v2-invalid-settings-schema" => CreateSettingsSchema(invalid: true),
     _ => null,
 };
@@ -936,6 +936,13 @@ while (true)
             await WriteStatusAsync("publication-data-" + root.GetProperty("request").GetProperty("message").GetString() + ".json",
                 data.RootElement);
         }
+        if (mode == "v2-settings-schema" && root.GetProperty("request").GetProperty("message").GetString() == "hold")
+        {
+            await WriteStatusAsync($"held-{method}.json", new { id });
+            if (kind == "server-stream")
+                await WriteFrameAsync(output, new { type = "worker.event", id, value = new { accepted = true } });
+            continue;
+        }
         if (method == "wait")
         {
             await WriteStatusAsync("host-invoke-wait-entered.json", new { id, kind, method });
@@ -1246,6 +1253,11 @@ while (true)
     }
     if (type == "host.cancel")
     {
+        if (mode == "v2-settings-schema")
+        {
+            var cancelled = root.GetProperty("id").GetString();
+            await WriteStatusAsync($"cancelled-{cancelled}.json", new { id = cancelled });
+        }
         if (mode == "stream-queue-overflow")
         {
             await WriteStatusAsync("stream-queue-overflow-cancelled.json", new

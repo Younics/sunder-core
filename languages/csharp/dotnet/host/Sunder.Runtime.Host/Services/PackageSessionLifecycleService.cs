@@ -519,7 +519,7 @@ internal sealed partial class PackageSessionLifecycleService
         {
             return (null, "The dev package folder does not exist.");
         }
-        var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
+        var validation = await SunderPackageArchiveInspector.ValidateDevelopmentAsync(
             folder,
             cancellationToken);
         if (!validation.Success || validation.Manifest?.Id is null)

@@ -237,7 +237,7 @@ public sealed partial class SunderRpcImportedBuildTests
         Assert.Equal(before, File.ReadAllBytes(LockPath));
     }
 
-    private async Task<string> CreateLockedCandidateAsync()
+    private async Task<string> CreateLockedCandidateAsync(bool portable = false)
     {
         var source = Path.Combine(_root, "candidate-source");
         Directory.CreateDirectory(Path.Combine(source, "manifest"));
@@ -250,7 +250,15 @@ public sealed partial class SunderRpcImportedBuildTests
                 DescriptorPath = "contracts/api.json", DescriptorSha256 = _descriptor.Sha256, AbiSha256 = _descriptor.AbiSha256, Exposure = "public" }],
             UsesContracts = [], Provides = [], PackageArtifactImports = [], PackageApiImports = [], ProviderImports = [], PlatformImports = [],
         };
-        File.WriteAllBytes(Path.Combine(source, SunderPackageFormat.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions));
+        if (portable)
+        {
+            var ui = Directory.CreateDirectory(Path.Combine(_root, "candidate-ui"));
+            File.WriteAllText(Path.Combine(ui.FullName, "index.js"), "export function mount() {}");
+            PortablePackageWriter.Write(source, manifest, new(ui.FullName, "index.js",
+                [new(DependencyId + ".panel", "Panel", "/panel", "middle", true, new([], [], [], []))],
+                [], ["core.v1", "views.v1"]), default);
+        }
+        else File.WriteAllBytes(Path.Combine(source, SunderPackageFormat.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions));
         var projection = new SunderRpcModelProjectionDocument(1, manifest.Id!, manifest.Version!,
             [new(ContractId, _descriptor.Version, _descriptor.Sha256, _descriptor.AbiSha256, SunderRpcModelProjection.Empty)]);
         File.WriteAllBytes(Path.Combine(source, SunderPackageFormat.RpcModelProjectionPath), projection.ToCanonicalUtf8());

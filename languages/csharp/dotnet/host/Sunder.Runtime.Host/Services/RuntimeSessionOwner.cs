@@ -1142,13 +1142,13 @@ internal sealed class RuntimeSnapshotService(RuntimeSessionOwner sessions, Insta
 {
     public RuntimePackageSnapshot GetSnapshot() => sessions.GetSnapshot();
 
-    public RuntimeCompanionPackagePage GetCompanionPackages(int page)
-        => CompanionPackageCatalog.Read(sessions, page);
+    public RuntimeCompanionPackagePage GetCompanionPackages(int page, bool desktop = false)
+        => CompanionPackageCatalog.Read(sessions, page, desktop);
 
-    public async Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token)
+    public async Task<RuntimeCompanionMenuPage> GetCompanionMenuAsync(RuntimeCompanionMenuRequest request, CancellationToken token, bool desktop = false)
     {
         using var read = request.IconSha256 is not null ? await store.OpenReadAsync(token) : null;
-        return await CompanionPackageCatalog.ReadMenuAsync(sessions, request, token);
+        return await CompanionPackageCatalog.ReadMenuAsync(sessions, request, token, desktop);
     }
 
     public RuntimeStartupDiagnostic? GetStartupFailure() => sessions.GetStartupFailure();

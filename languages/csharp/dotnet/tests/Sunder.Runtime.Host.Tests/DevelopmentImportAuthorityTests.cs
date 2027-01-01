@@ -129,12 +129,13 @@ public sealed class DevelopmentImportAuthorityTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LocalCandidatesPrepareAndLoadWithoutRegistryOrPublication(bool platform)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LocalCandidatesPrepareAndLoadWithoutRegistryOrPublication(bool platform, bool portable)
     {
         using var fixture = new Fixture(optional: true, platform: platform) { Offline = true };
-        var request = await fixture.LocalInputs();
+        var request = await fixture.LocalInputs(portable);
         var before = File.ReadAllBytes(fixture.ManifestPath);
         var result = await fixture.Preparation.PrepareAsync(request, default);
         var evidence = await fixture.Store.ResolveAsync(fixture.Source(), default);
@@ -529,7 +530,7 @@ public sealed class DevelopmentImportAuthorityTests
             Store = new(Policy.Paths); Preparation = new(new(new Factory(_http), new(), Policy.Time), Store, _synchronizer, Policy.Cache, Policy.Time);
         }
         internal Task<RuntimeDevPackageImportsPrepared> Prepare() => Preparation.PrepareAsync(new(Folder, ActivePolicyTestContext.Origin), default);
-        internal async Task<RuntimePrepareDevPackageImportsRequest> LocalInputs()
+        internal async Task<RuntimePrepareDevPackageImportsRequest> LocalInputs(bool portable = false)
         {
             var owner = Temp.GetPath("local-authority");
             var bundles = new List<SunderPackageContractBundleManifest?> { Bundle(imported: false) };
@@ -561,8 +562,10 @@ public sealed class DevelopmentImportAuthorityTests
                 File.WriteAllBytes(Path.Combine(owner, "payload/shared/contracts/stack.json"), descriptor.GetCanonicalUtf8());
                 catalogPath = Temp.GetPath("local-core-catalog.json"); File.WriteAllBytes(catalogPath, _envelope!);
             }
-            File.WriteAllText(manifestPath, manifest.ToJsonString()); CanonicalPackageTestBuilder.WriteContentIndex(owner);
-            var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(owner);
+            File.WriteAllText(manifestPath, manifest.ToJsonString());
+            if (portable) PortableTestPackage.Complete(owner, true);
+            else CanonicalPackageTestBuilder.WriteContentIndex(owner);
+            var validation = await SunderPackageArchiveInspector.InspectDevelopmentAsync(owner);
             Assert.True(validation.Success, string.Join(" | ", validation.Errors));
             var inventory = SunderPackagePublicApiInspection.ReadValidated(owner, validation.Manifest!).Inventory;
             var content = inventory.Payload.GetProperty("packageContentIdentity").GetString()!;

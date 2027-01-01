@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace Sunder.Package.Format;
 
-// Keep this reader separate until the Host, Registry and build tools all
-// understand portable views. The V1/V2 reader continues to reject "ui".
+// The V1/V2 reader continues to reject "ui". A V3 declaration must always
+// pass this reader, including when restoring an installed metadata receipt.
 internal sealed record SunderPortableManifest(SunderPackageManifest Package, SunderUiDeclaration? Ui)
 {
     internal const int Version = 3;
@@ -18,6 +18,17 @@ internal sealed record SunderPortableManifest(SunderPackageManifest Package, Sun
         RespectNullableAnnotations = true,
         AllowDuplicateProperties = false,
     });
+
+    internal static bool IsPortable(ReadOnlySpan<byte> bytes)
+    {
+        var reader = new Utf8JsonReader(bytes);
+        while (reader.Read())
+            if (reader.TokenType == JsonTokenType.PropertyName && reader.CurrentDepth == 1
+                && reader.ValueTextEquals("manifestVersion"))
+                return reader.Read() && reader.TokenType == JsonTokenType.Number
+                    && reader.TryGetInt32(out var value) && value == Version;
+        return false;
+    }
 
     internal static SunderPortableManifest Parse(ReadOnlyMemory<byte> bytes)
     {
@@ -68,6 +79,7 @@ internal sealed record SunderPortableManifest(SunderPackageManifest Package, Sun
         PackageDependencyValidator.Validate(package.DependsOn, errors);
         ui?.Validate(package, errors);
         if (errors.Count != 0) throw new InvalidDataException(string.Join(" | ", errors));
+        package.Ui = ui;
         return new(package, ui);
     }
 

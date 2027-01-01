@@ -67,7 +67,10 @@ public sealed class LocalPackageInstallConsentViewModel
         var manifest = validation.Manifest!;
         var deviceTargets = (manifest.Targets ?? []).OfType<SunderPackageTargetManifest>()
             .Where(target => target.Rid == AppPackageTargetEnvironment.CurrentRid).ToArray();
-        var deviceRoles = deviceTargets.Select(target => target.Role!).ToArray();
+        if (manifest.ManifestVersion == SunderPortableManifest.Version && manifest.Targets is { Count: > 0 } && deviceTargets.Length == 0)
+            return Invalid(fileName, [$"This package requires a Worker for {AppPackageTargetEnvironment.CurrentRid}."]);
+        var deviceRoles = deviceTargets.Select(target => target.Role!).ToList();
+        if (manifest.Ui is not null) deviceRoles.Add(SunderUiDeclaration.Role);
         var manifestHash = validation.ContentIndex!.Files!.Single(entry => entry?.Path == SunderPackageFormat.ManifestPath).Sha256;
         var validationMessage = validation.Warnings.Count == 0
             ? "Archive structure and content hashes passed validation."

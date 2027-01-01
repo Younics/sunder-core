@@ -64,7 +64,7 @@ internal sealed class DesktopConnection(RuntimeWorkerCoordinator? worker, Deskto
             if (!ready) return;
         }
         var first = await session.ReadAsync(session.Lifetime);
-        await new CompanionApplicationServer(session, worker!).RunAsync(first);
+        await new CompanionApplicationServer(session, worker!, desktop: true).RunAsync(first);
     }
 
     private static long? Stopped(RuntimeWorkerCoordinator worker) => worker.GetStatus() is

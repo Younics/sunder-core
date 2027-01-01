@@ -89,7 +89,7 @@ internal static class SunderPackagePublicApiInspection
             var copy = Path.Combine(temporary, "candidate.sunderpkg");
             var archiveHash = await HashArchiveAsync(archivePath, copy, token);
             var extracted = Path.Combine(temporary, "extracted");
-            var validation = await SunderPackageArchiveInspector.ExtractAndValidateAsync(copy, extracted, token);
+            var validation = await SunderPackageArchiveInspector.ExtractAndInspectLocalAsync(copy, extracted, token);
             if (!validation.Success || validation.Manifest is not { } manifest) return validation;
             var snapshot = ReadValidated(extracted, manifest, includeDescriptors: true);
             EnsureSafePath(stage); Directory.CreateDirectory(stage); stageCreated = true;

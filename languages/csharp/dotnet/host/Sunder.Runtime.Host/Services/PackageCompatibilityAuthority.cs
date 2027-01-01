@@ -38,9 +38,12 @@ internal static class PackageCompatibilityAuthority
         var receipt = package.ContentInventory.SingleOrDefault(value => value.Path == SunderPackageFormat.ManifestPath);
         Require(stream.ReadByte() == -1 && receipt is not null && receipt.Size == bytes.Length
             && receipt.Sha256 == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), "Installed compatibility manifest differs from retained content.");
-        var manifest = StrictJsonSerializer.Deserialize<SunderPackageManifest>(bytes, new JsonSerializerOptions()) ?? throw Required(package.PackageId);
+        var manifest = PackageManifestAdmissionPolicy.ReadInstalled(bytes, new JsonSerializerOptions());
+        InstalledPackageProjection.ValidateReceipt(package, manifest);
         Require(manifest.Id == package.PackageId && manifest.Version == package.Version, "Installed compatibility manifest identity differs.");
-        return PackagePolicyAdmission.WithProvenance(new(package.PackageId, PackageSourceKind.Installed, package.InstallPath, ContentIdentity: package.ContentIdentity, Manifest: manifest,
+        return PackagePolicyAdmission.WithProvenance(new(package.PackageId, PackageSourceKind.Installed, package.InstallPath,
+            HostRoles: PackageTargetSelection.GetHostRoles(manifest, InstalledPackageProjection.Keys(package)),
+            ContentIdentity: package.ContentIdentity, Manifest: manifest,
             ContentIndex: new(1, package.ContentInventory.Select(value => new SunderPackageContentIndexEntry(value.Path, value.Sha256, value.Size)).ToArray())), package);
     }
 

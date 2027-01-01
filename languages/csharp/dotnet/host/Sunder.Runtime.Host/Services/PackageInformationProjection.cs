@@ -10,7 +10,9 @@ internal static class PackageInformationProjection
         if (source.Manifest is null || source.ContentIdentity is null) return null;
         var facts = SunderPackageInformation.FromManifest(source.Manifest);
         return new(source.PackageId, source.Manifest.Version!, source.ContentIdentity, source.Kind,
-            facts.Features.Where(feature => InstalledPackageProjection.Includes(source.AcquiredTargets, feature.Role, feature.Rid))
+            facts.Features.Where(feature => feature.Role == SunderUiDeclaration.Role
+                    ? InstalledPackageProjection.IncludesRole(source, feature.Role)
+                    : InstalledPackageProjection.Includes(source.AcquiredTargets, feature.Role, feature.Rid))
                 .Select(value => new PackageFeatureDescriptor(value.Role, value.Rid, value.Capability)).ToArray(),
             facts.Dependencies.Select(value => new PackageRelationshipDescriptor(value.PackageId, value.VersionRange, value.Presence,
                 value.Bindings.Select(binding => new PackageIntegrationDescriptor(binding.Role, binding.ContractId, binding.Version, binding.Kind)).ToArray())).ToArray(),

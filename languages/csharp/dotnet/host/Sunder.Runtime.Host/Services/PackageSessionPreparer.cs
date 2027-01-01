@@ -109,6 +109,8 @@ internal sealed class PackageSessionPreparer
                 validation.Manifest.Id,
                 Stopwatch.GetElapsedTime(canonicalShadowStarted).TotalMilliseconds);
             var contentIdentity = ComputeContentIdentity(canonicalShadow, startupTrace);
+            if (validation.PortableIdentity is { } expected && contentIdentity != expected)
+                throw new InvalidDataException("The portable development release changed during preparation.");
             DevelopmentImportAuthority? imports = null;
             if (PackageCompatibilityAuthority.NeedsEvidence(validation.Manifest))
                 imports = _developmentImports is null ? throw DevelopmentImportAuthorityStore.Required()
@@ -141,7 +143,7 @@ internal sealed class PackageSessionPreparer
                 prepared = prepared with { Source = prepared.Source with
                 {
                     DevelopmentImports = imports,
-                    DevelopmentWorkerContentIdentity = DevelopmentWorkerContentIdentity.Create(validation.ContentIndex),
+                    DevelopmentWorkerContentIdentity = DevelopmentWorkerContentIdentity.Create(validation.ContentIndex, validation.Manifest),
                 } };
                 _logger.LogInformation(
                     "Prepared {PackageSourceKind} package {PackageId} in {ElapsedMilliseconds} ms",
@@ -702,14 +704,7 @@ internal sealed class PackageSessionPreparer
         CancellationToken cancellationToken,
         PackageSessionStartupTracePackage? startupTrace)
     {
-        var validation = startupTrace is null
-            ? await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
-                sourceRoot,
-                cancellationToken)
-            : await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(
-                sourceRoot,
-                cancellationToken,
-                startupTrace);
+        var validation = await SunderPackageArchiveInspector.ValidateDevelopmentAsync(sourceRoot, cancellationToken, startupTrace);
         if (!validation.Success || validation.Manifest is null || validation.ContentIndex is null)
         {
             foreach (var error in validation.Errors)
@@ -727,7 +722,7 @@ internal sealed class PackageSessionPreparer
             errors.Add($"{label} '{sourceRoot}' is invalid: {exception.Message}");
             return null;
         }
-        return new ValidatedPackage(validation.Manifest, validation.ContentIndex);
+        return new ValidatedPackage(validation.Manifest, validation.ContentIndex, validation.SourceContentIdentity);
     }
 
     private async Task<ValidatedPackage?> ValidateInstalledSourceAsync(
@@ -771,7 +766,11 @@ internal sealed class PackageSessionPreparer
                 errors.Add($"Installed package '{package.PackageId}' content identity or inventory does not match its strict package content.");
                 return null;
             }
-            try { InstalledPackageProjection.ValidateScope(InstalledPackageProjection.Keys(package), validation.Manifest); }
+            try
+            {
+                InstalledPackageProjection.ValidateReceipt(package, validation.Manifest);
+                InstalledPackageProjection.ValidateScope(InstalledPackageProjection.Keys(package), validation.Manifest);
+            }
             catch (InvalidDataException exception) { errors.Add(exception.Message); return null; }
             outcome = "Succeeded";
             return new ValidatedPackage(validation.Manifest, validation.ContentIndex);
@@ -825,10 +824,7 @@ internal sealed class PackageSessionPreparer
             startupTrace?.AddIo(
                 bytesRead: manifestBytes.LongLength + contentIndexBytes.LongLength,
                 bytesHashed: manifestBytes.LongLength + contentIndexBytes.LongLength);
-            var manifest = StrictJsonSerializer.Deserialize<SunderPackageManifest>(
-                               manifestBytes,
-                               InstalledMetadataJsonOptions)
-                           ?? throw new InvalidDataException("Installed package manifest is empty.");
+            var manifest = PackageManifestAdmissionPolicy.ReadInstalled(manifestBytes, InstalledMetadataJsonOptions);
             PackageManifestAdmissionPolicy.EnsureSupported(manifest);
             var contentIndex = JsonSerializer.Deserialize<SunderPackageContentIndex>(
                                    contentIndexBytes,
@@ -911,7 +907,8 @@ internal sealed class PackageSessionPreparer
             selectedTargetKey,
             selectedTarget,
             (manifest.UsesContracts ?? []).Where(use => use is not null
-                && (acquiredTargets is null || acquiredTargets.Any(key => key.Role == use.Role))).ToArray())
+                && (acquiredTargets is null || acquiredTargets.Any(key => key.Role == use.Role)
+                    || use.Role == SunderUiDeclaration.Role && manifest.Ui is not null)).ToArray())
         {
             RequiredPackageIds = (manifest.DependsOn ?? [])
                 .Where(dependency => dependency?.Presence == "required")
@@ -980,6 +977,7 @@ internal sealed class PackageSessionPreparer
                 var validation = await ValidateSourceAsync(root, "Retained development package", [], token, null).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (validation is null || validation.Manifest.Id != source.PackageId
+                    || validation.PortableIdentity is { } release && release != source.ContentIdentity
                     || JsonSerializer.Serialize(validation.Manifest) != JsonSerializer.Serialize(source.Manifest)
                     || JsonSerializer.Serialize(validation.ContentIndex) != JsonSerializer.Serialize(source.ContentIndex)) return false;
                 PackageStorePathGuard.EnsureSafe(Path.Combine(root, SunderPackageFormat.ManifestPath), root);
@@ -1129,7 +1127,8 @@ internal sealed class PackageSessionPreparer
 
     private sealed record ValidatedPackage(
         SunderPackageManifest Manifest,
-        SunderPackageContentIndex ContentIndex);
+        SunderPackageContentIndex ContentIndex,
+        string? PortableIdentity = null);
 
     private sealed record TrustedInstalledMetadata(
         SunderPackageManifest Manifest,

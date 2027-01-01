@@ -12,7 +12,7 @@ namespace Sunder.Host.Supervisor;
 // One reader owns the call table. Cancellation is a separate message so a
 // pending observation need not hold up an edit or another device's revocation.
 internal sealed class CompanionApplicationServer(CompanionSession session, IRuntimeWorkerConnectionSource workers,
-    Func<RuntimeIpcEndpoint, HttpMessageHandler>? createHandler = null)
+    Func<RuntimeIpcEndpoint, HttpMessageHandler>? createHandler = null, bool desktop = false)
 {
     private readonly SemaphoreSlim _writer = new(1);
     // The first application frame fixes the worker generation. Only the
@@ -102,7 +102,8 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             using var client = new RuntimeManagementClient(() => worker.ConnectionInfo,
-                (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(worker.Endpoint));
+                new DispatchGuard(() => worker.ConnectionInfo,
+                    (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(worker.Endpoint), desktop));
             if (management)
                 await client.ManageCompanionAsync(new(_connectionId, false, null),
                     deadline.Token, () => worker.ConnectionInfo).ConfigureAwait(false);
@@ -196,7 +197,7 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
             session.EnsureActive();
             if (_epoch is null) return new(Unavailable, request.Id, []);
             _transport ??= new RuntimeClientTransport(RequireWorker,
-                new DispatchGuard(RequireWorker, (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(CurrentWorker().Endpoint)),
+                new DispatchGuard(RequireWorker, (createHandler ?? RuntimeIpcHttpMessageHandlerFactory.Create)(CurrentWorker().Endpoint), desktop),
                 new RuntimeClientPolicyOptions
                 {
                     MaxJsonRequestBytes = MaxBytes, MaxJsonResponseBytes = MaxBytes, MaxErrorResponseBytes = MaxBytes,
@@ -365,12 +366,13 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
 
     private sealed class WorkerChangedException : Exception;
 
-    private sealed class DispatchGuard(Func<RuntimeConnectionInfo> check, HttpMessageHandler inner) : DelegatingHandler(inner)
+    private sealed class DispatchGuard(Func<RuntimeConnectionInfo> check, HttpMessageHandler inner, bool desktop) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             check();
+            if (desktop) request.Headers.Add(CompanionPackageRules.DesktopHeader, "1");
             return base.SendAsync(request, token);
         }
     }

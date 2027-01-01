@@ -25,12 +25,20 @@ internal static class AppActivationFingerprint
             if (!byId.TryGetValue(id, out var source)) return null;
             var continuation = WorkerContentIdentity(source)
                 ?? (developmentAppContinuation && id == packageId ? DevelopmentAppContentIdentity(source) : null);
+            var imports = source.DevelopmentImports;
+            // Both receipts have already been checked against their own full
+            // manifests. Compare the authorities independently of the changing
+            // UI inventory digest for Worker continuation only.
+            if (developmentWorkerContinuation && continuation is not null && source.Manifest?.Ui is not null
+                && imports is not null && source.ContentIndex is { } index
+                && imports.ManifestSha256 == RuntimeRpcPackageMetadata.GetManifestSha256(index))
+                imports = imports with { ManifestSha256 = continuation };
             return new
             {
                 PackageId = id, source.Kind, source.SourceFolder, source.HostRoles, source.Dependencies, source.SelectedTargetKey, source.SelectedTarget,
                 ContentIdentity = continuation ?? source.ContentIdentity, source.RegistryPolicyOrigin,
                 source.RegistryPolicyContentIdentity,
-                source.Compatibility, source.DevelopmentImports,
+                source.Compatibility, DevelopmentImports = imports,
                 source.DevelopmentOmittedPackages, source.AcquiredTargets, source.Manifest,
                 ContentIndex = continuation is null ? source.ContentIndex : null,
                 // Imported contract/source bytes are compatibility dependencies,

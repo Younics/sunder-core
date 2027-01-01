@@ -354,15 +354,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         ZipFile.CreateFromDirectory(source, archive);
         var subject = new RegistryPackageVersionIdentity(id, version, PackageSessionPreparer.ComputeContentIdentity(source));
 
-        await using var server = await RuntimeHttpServer.StartAsync(
-            app => app.MapGroup("/api/v1").MapPackageSessionEndpoints().MapInstalledPackageEndpoints().MapContentTransferEndpoints(),
-            services =>
-            {
-                services.AddRuntimeHostServices(policy.Paths, new RuntimeBearerTokenValidator(RuntimeHttpServer.Token));
-                services.AddSingleton(policy.Cache);
-                services.AddSingleton(policy.Client);
-                services.AddSingleton<IPolicyContinuousClock>(policy.Clock);
-            });
+        await using var server = await PresentationServer(policy);
         var owner = server.Services.GetRequiredService<RuntimeSessionOwner>();
         using var client = new RuntimeManagementClient(() => new(server.BaseUri, RuntimeHttpServer.Token), new HttpClientHandler());
         using var http = new HttpClient { BaseAddress = server.BaseUri };
@@ -553,6 +545,18 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         finally { await owner.State.ClearActiveSessionAsync(); }
     }
 
+    private static Task<RuntimeHttpServer> PresentationServer(ActivePolicyTestContext policy, bool testWorker = false)
+        => RuntimeHttpServer.StartAsync(
+            app => app.MapGroup("/api/v1").MapPackageSessionEndpoints().MapInstalledPackageEndpoints().MapContentTransferEndpoints(),
+            services =>
+            {
+                services.AddRuntimeHostServices(policy.Paths, new RuntimeBearerTokenValidator(RuntimeHttpServer.Token));
+                if (testWorker) services.UseTestExecutionRuntimeLaunchResolver();
+                services.AddSingleton(policy.Cache);
+                services.AddSingleton(policy.Client);
+                services.AddSingleton<IPolicyContinuousClock>(policy.Clock);
+            });
+
     private static async Task CheckOpeningRetirementAsync(CompanionBrowserServices services,
         MutablePolicyClock clock, RuntimeBrowserServiceRequest open)
     {
@@ -660,6 +664,18 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         var waiting = Send(take);
         await Eventually.ObserveAsync(_ => ValueTask.FromResult(services.ReaderCount),
             count => count == 1, TimeSpan.FromSeconds(5), cancellationToken: token);
+        // Even a collision of both Supervisor-assigned IDs cannot wake,
+        // read or retire a different connection scope.
+        await services.ExchangeAsync(open, token, desktop: true);
+        var localRead = services.ExchangeAsync(open with { Frame = take }, token, desktop: true);
+        await Eventually.ObserveAsync(_ => ValueTask.FromResult(services.ReaderCount),
+            count => count == 2, TimeSpan.FromSeconds(5), cancellationToken: token);
+        await services.ExchangeAsync(open with { Frame = begin }, token, desktop: true);
+        Assert.Equal("value", (await localRead).Kind);
+        await services.ExchangeAsync(open with { Frame = new(Guid.Empty, "retire", 0, default) }, token, desktop: true);
+        await Assert.ThrowsAsync<RuntimeUnavailableException>(() =>
+            services.ExchangeAsync(open with { Frame = take }, token, desktop: true));
+        Assert.False(waiting.IsCompleted);
         await Send(second);
         Assert.Equal("idle", (await waiting).Kind);
         waiting = Send(take);
