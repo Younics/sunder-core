@@ -8,6 +8,15 @@
              Condition="'$(SunderPackageBuildTaskSourceIsImmutable)' == 'true'" />
 
   <Target Name="_ValidateSunderNativeEvaluation">
+    <Error Condition="('$(SunderPackagePortable)' != '' and '$(SunderPackagePortable)' != 'false' and '$(SunderPackagePortable)' != 'true') or
+                      ('$(SunderPackageUiOnly)' != '' and '$(SunderPackageUiOnly)' != 'false' and '$(SunderPackageUiOnly)' != 'true')"
+           Text="package-authoring.portable-invalid: SunderPackagePortable and SunderPackageUiOnly must be true or false." />
+    <Error Condition="'$(SunderPackagePortable)' != 'true' and ('$(SunderPackageUiOnly)' == 'true' or '$(SunderUiRoot)' != '' or '$(SunderUiEntry)' != '' or '@(SunderUiView)' != '' or '@(SunderUiLink)' != '' or '@(SunderUiCapability)' != '')"
+           Text="package-authoring.portable-invalid: Portable UI inputs require SunderPackagePortable=true." />
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and ('$(SunderPackageBrowser)' == 'true' or '$(SunderPackageBrowserCompile)' == 'true'
+               or '@(SunderBrowserRpcMethod)' != '' or '@(SunderBrowserSetting)' != '' or '@(SunderBrowserStackProvider)' != '' or '@(SunderBrowserViewLink)' != ''
+               or ('$(SunderPackageUsePrebuiltLeaves)' == 'true' and '$(SunderPackageUiOnly)' == 'true'))"
+           Text="package-authoring.portable-invalid: Portable packages cannot select Browser App inputs. Only Workers have prebuilt RID inputs." />
     <Error Condition="'$(SunderBrowserApp)' != '' and '$(SunderBrowserApp)' != 'false'"
            Text="package-authoring.browser-invalid: SunderBrowserApp is assigned by the Browser producer." />
   </Target>
@@ -56,6 +65,7 @@
                             Condition="'$(_SunderPackageBuildSdkDirectory)' != ''" />
     </ItemGroup>
     <ManageSunderPackageRoleInputsTask Action="Capture" ProjectDirectory="$(MSBuildProjectDirectory)" ProjectFile="$(MSBuildProjectFullPath)" ProjectAssetsFile="$(ProjectAssetsFile)"
+                                      Portable="$(SunderPackagePortable)" UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                       SourceRoot="$(SunderPackageRoleInputSourceRoot)" SdkDirectory="$(MSBuildToolsPath)" ProjectIdentity="$(MSBuildProjectName)" PackageVersion="$(Version)"
                                       Configuration="$(Configuration)" TargetFramework="$(TargetFramework)" RuntimeIdentifier="$(RuntimeIdentifier)" AssemblyName="$(AssemblyName)" AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                       OwnedContractsPath="$(SunderOwnedContractsPath)" ContractLockPath="$(SunderContractLockPath)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
@@ -117,6 +127,8 @@
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPrebuiltValidatedInput" />
     </MSBuild>
     <ManageSunderPackageRoleInputsTask Action="Pack" ProjectDirectory="$(MSBuildProjectDirectory)" PackageVersion="$(Version)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
+                                      Portable="$(SunderPackagePortable)" UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
+                                      AssetsDirectory="$(SunderPackageAssetsDirectory)"
                                       ValidatedInputs="@(_SunderPrebuiltValidatedInput)" SelectionFile="$(SunderPackagePrebuiltRoleInputsFile)"
                                       PackageOutputPath="$(SunderPackageOutputPath)" ExpectedRuntimeIdentifiers="$(_SunderPrebuiltRids)" />
   </Target>

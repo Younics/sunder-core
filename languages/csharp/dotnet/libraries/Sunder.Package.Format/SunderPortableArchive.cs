@@ -10,11 +10,17 @@ namespace Sunder.Package.Format;
 // bytes in a ZIP can never turn full inspection into projection inspection.
 internal sealed record SunderPortableProjection(string ContentIdentity, bool IncludeUi, string? WorkerRid);
 
-internal sealed record SunderPortableInspection(string Id, string Version, string ContentIdentity,
-    SunderUiDeclaration? Ui, SunderUiInventory? Inventory, IReadOnlyList<string> WorkerRids);
+internal sealed record SunderPortableInspection(SunderPackageManifest Package, SunderPackageContentIndex Index,
+    string ContentIdentity, SunderUiDeclaration? Ui, SunderUiInventory? Inventory, IReadOnlyList<string> WorkerRids)
+{
+    internal string Id => Package.Id!;
+    internal string Version => Package.Version!;
+}
 
 internal static class SunderPortableArchive
 {
+    private sealed record Entry(long Length, Func<Stream> Open);
+
     internal static async Task<SunderPortableInspection> InspectAsync(Stream input,
         SunderPortableProjection? projection = null, CancellationToken token = default)
     {
@@ -23,12 +29,38 @@ internal static class SunderPortableArchive
             throw new InvalidDataException("A bounded, seekable portable package is required.");
         var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
         using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: Encoding.UTF8);
-        var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
         foreach (var (entry, path, directory) in SunderArchiveExtractor.CheckedEntries(archive, options))
         {
             if (directory) throw new InvalidDataException("Portable package archives contain files only.");
-            entries.Add(path.ToString(), entry);
+            entries.Add(path.ToString(), new(entry.Length, entry.Open));
         }
+        return await InspectEntriesAsync(entries, projection, options);
+    }
+
+    // Build owns this tree under its output lock. Use the same entry validation
+    // as Pack, without compressing the entire package on each development edit.
+    internal static Task<SunderPortableInspection> InspectDirectoryAsync(string root, CancellationToken token = default)
+    {
+        var options = SunderArchiveExtractionOptions.Default with { CancellationToken = token };
+        token.ThrowIfCancellationRequested();
+        SunderPackageInspectionFiles.EnsureSafePath(root);
+        var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        foreach (var (path, file) in SunderArchiveFileSystem.EnumerateFiles(root, options.MaxEntries, token))
+        {
+            entries.Add(path.ToString(), new(new FileInfo(file).Length, () =>
+            {
+                SunderPackageInspectionFiles.EnsureSafePath(file);
+                return File.OpenRead(file);
+            }));
+        }
+        return InspectEntriesAsync(entries, null, options);
+    }
+
+    private static async Task<SunderPortableInspection> InspectEntriesAsync(Dictionary<string, Entry> entries,
+        SunderPortableProjection? projection, SunderArchiveExtractionOptions options)
+    {
+        var token = options.CancellationToken;
 
         var manifestBytes = await MetadataAsync(ManifestPath);
         var indexBytes = await MetadataAsync(ContentIndexPath);
@@ -69,7 +101,7 @@ internal static class SunderPortableArchive
         {
             inventory = await SunderUiInventory.ReadAsync(source.Ui!.InventorySha256,
                 rows.Values.Where(row => IsUi(row.Path!)), entries.Where(pair => IsUi(pair.Key))
-                    .Select(pair => (pair.Key, pair.Value.Length, (Func<Stream>)pair.Value.Open)), token);
+                    .Select(pair => (pair.Key, pair.Value.Length, pair.Value.Open)), token);
         }
 
         // Existing descriptor, icon and .NET module validators operate on
@@ -95,7 +127,7 @@ internal static class SunderPortableArchive
             PackageDotNetWorkerValidator.Validate(manifest, files, errors, acquired);
             token.ThrowIfCancellationRequested();
             if (errors.Count != 0) throw new InvalidDataException(string.Join(" | ", errors));
-            return new(manifest.Id!, manifest.Version!, identity, includeUi ? source.Ui : null, inventory,
+            return new(manifest, index!, identity, includeUi ? source.Ui : null, inventory,
                 Array.AsReadOnly(acquired.Select(key => key.Rid).Order(StringComparer.Ordinal).ToArray()));
         }
         finally { SunderArchiveFileSystem.TryDeleteDirectory(scratch.FullName); }
@@ -114,7 +146,7 @@ internal static class SunderPortableArchive
     }
 
     private static Dictionary<string, SunderPackageContentIndexEntry> ValidateIndex(SunderPackageContentIndex? index,
-        IReadOnlyDictionary<string, ZipArchiveEntry> entries, int manifestSize, string manifestDigest,
+        IReadOnlyDictionary<string, Entry> entries, int manifestSize, string manifestDigest,
         SunderPortableManifest source, bool includeUi, IReadOnlySet<SunderPackageTargetKey> acquired,
         SunderArchiveExtractionOptions options)
     {
@@ -168,7 +200,7 @@ internal static class SunderPortableArchive
 
     private static bool IsUi(string name) => name.StartsWith("ui/", StringComparison.Ordinal);
 
-    private static async Task VerifyAndStageAsync(ZipArchiveEntry entry, string path,
+    private static async Task VerifyAndStageAsync(Entry entry, string path,
         SunderPackageContentIndexEntry row, byte[] buffer, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -178,7 +178,7 @@ internal static class GeneratedOutputPathSafety
         return fullPath;
     }
 
-    private static bool PathsEqual(string left, string right)
+    internal static bool PathsEqual(string left, string right)
         => string.Equals(left, right, PathComparison);
 
     public static bool IsDescendantOf(string path, string parent)

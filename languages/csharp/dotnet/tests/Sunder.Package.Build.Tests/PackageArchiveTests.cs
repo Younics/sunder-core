@@ -11,7 +11,7 @@ using static Sunder.Package.Build.Tests.PackageOutputLockFixture;
 namespace Sunder.Package.Build.Tests;
 
 [Collection("Package build artifacts")]
-public sealed class PackageArchiveTests
+public sealed partial class PackageArchiveTests
 {
     [Theory]
     [InlineData("runtime")]

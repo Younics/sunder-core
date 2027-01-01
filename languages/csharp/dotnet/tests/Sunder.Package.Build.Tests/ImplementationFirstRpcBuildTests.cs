@@ -466,7 +466,10 @@ public sealed partial class ImplementationFirstRpcBuildTests
                 .. properties,
             ]);
 
-    internal static async Task<ProcessResult> RunDotnetAsync(string workingDirectory, IReadOnlyList<string> arguments)
+    internal static Task<ProcessResult> RunDotnetAsync(string workingDirectory, IReadOnlyList<string> arguments)
+        => RunDotnetAsync(workingDirectory, arguments, packages: null);
+
+    internal static async Task<ProcessResult> RunDotnetAsync(string workingDirectory, IReadOnlyList<string> arguments, string? packages)
     {
         BuildFixtureSdk.EnsureRepositorySelection(workingDirectory, FindRepositoryRoot());
         var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -482,6 +485,9 @@ public sealed partial class ImplementationFirstRpcBuildTests
         // The external telemetry collector outlives MSBuild and holds fixture
         // working directories/DLLs on Windows. It is not part of compilation.
         startInfo.Environment["AVALONIA_TELEMETRY_OPTOUT"] = "1";
+        // The MSBuild SDK resolver runs before restore and honors an inherited
+        // NUGET_PACKAGES ahead of --packages and the fixture's NuGet.Config.
+        if (packages is not null) startInfo.Environment["NUGET_PACKAGES"] = packages;
         foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
 
         await using var process = CapturedProcess.Start(startInfo);

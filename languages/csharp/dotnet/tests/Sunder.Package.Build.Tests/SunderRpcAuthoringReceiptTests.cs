@@ -806,8 +806,8 @@ public sealed partial class SunderRpcAuthoringReceiptTests : IDisposable
         foreach (var member in new[] { "packageApiImports", "providerImports" })
             manifest[member] = receipt[member]!.DeepClone();
         var errors = new List<string>();
-        typeof(SunderPackageManifest).Assembly.GetType("Sunder.Package.Format.PackageContractValidator", throwOnError: true)!
-            .GetMethod("Validate")!.Invoke(null, [manifest.Deserialize<SunderPackageManifest>()!, new Dictionary<string, string>(), errors, false]);
+        PackageContractValidator.Validate(manifest.Deserialize<SunderPackageManifest>()!,
+            new Dictionary<string, string>(), errors, validateDescriptorPayload: false);
         Assert.Empty(errors);
 
         AssertRejected(() => SunderRpcAuthoringDocuments.ParseAuthoringReceiptProjection(

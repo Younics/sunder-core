@@ -31,6 +31,19 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
     public ITaskItem[] TargetLeaves { get; set; } = [];
     public ITaskItem[] BrowserRolePlans { get; set; } = [];
     public ITaskItem[] BrowserAppLeaves { get; set; } = [];
+    public bool Portable { get; set; }
+    public bool UiOnly { get; set; }
+    public bool GeneratePackageRoles { get; set; }
+    public string PackageId { get; set; } = "";
+    public string PackageName { get; set; } = "";
+    public string PackageSummary { get; set; } = "";
+    public string PackageIcon { get; set; } = "";
+    public string AssetsDirectory { get; set; } = "";
+    public string UiRoot { get; set; } = "";
+    public string UiEntry { get; set; } = "";
+    public ITaskItem[] UiViews { get; set; } = [];
+    public ITaskItem[] UiLinks { get; set; } = [];
+    public ITaskItem[] UiCapabilities { get; set; } = [];
 
     [Required]
     public string OutputPath { get; set; } = string.Empty;
@@ -54,6 +67,9 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
     [Output]
     public string NormalizedOutputPath { get; private set; } = string.Empty;
 
+    [Output]
+    public string PortableContentIdentity { get; private set; } = string.Empty;
+
     internal bool InputsAlreadyLeased { get; set; }
     internal bool EmitDevelopmentImports { get; set; } = true;
     internal CancellationToken CancellationToken { get; set; }
@@ -68,7 +84,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
         try
         {
             CancellationToken.ThrowIfCancellationRequested();
-            if (TargetLeaves.Length == 0)
+            if (TargetLeaves.Length == 0 && !UiOnly)
             {
                 Log.LogError("AggregateSunderPackageTask requires at least one SunderPackageTargetLeaf.");
                 return false;
@@ -86,6 +102,23 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 return false;
             }
 
+            var ui = PortablePackageWriter.Ui.FromProject(ProjectDirectory, UiRoot, UiEntry, UiViews, UiLinks, UiCapabilities);
+            if (!Portable && (UiOnly || ui is not null))
+                throw new InvalidDataException("Portable UI authoring requires SunderPackagePortable=true.");
+            if (Portable && (BrowserRolePlans.Length != 0 || BrowserAppLeaves.Length != 0))
+                throw new InvalidDataException("Portable authoring cannot mix in Browser App inputs.");
+            if (UiOnly && (TargetLeaves.Length != 0 || ui is null))
+                throw new InvalidDataException("A UI-only package requires a portable UI and no Worker leaves.");
+            // RID-specific references and compiler symbols may differ. The
+            // reviewed source tree must remain identical across compilations.
+            if (Portable && !UiOnly && (GeneratePackageRoles || InputsAlreadyLeased))
+            {
+                var sources = TargetLeaves[0].GetMetadata("WorkerSourcesSha256");
+                if (!PackageContentSignatureValidator.IsLowercaseSha256(sources)
+                    || TargetLeaves.Any(item => item.GetMetadata("WorkerSourcesSha256") != sources))
+                    throw new InvalidDataException("The selected Workers were qualified against different source trees.");
+            }
+            if (Portable) GeneratedOutputPathSafety.EnsureSafeAncestors(output, true, "portable output");
             var markerPath = output + MarkerFileSuffix;
             var separateBrowserApp = BrowserRolePlans.Length == 1 && BrowserRolePlans[0].GetMetadata("SeparateCompilation") == "true";
             if (BrowserAppLeaves.Length != (separateBrowserApp ? 1 : 0) || InputsAlreadyLeased && BrowserRolePlans.Length != 0)
@@ -103,6 +136,9 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 })
                 .ToArray();
             var leafRoots = leafInputs.Select(static input => input.LeafRoot).ToArray();
+            if (Portable)
+                PortablePackageWriter.RequireSeparateInputs(ProjectDirectory, UiRoot, AssetsDirectory,
+                    [TargetDirectory, .. leafRoots.Select(path => Path.GetDirectoryName(path)!)]);
             var discoveryKeys = leafInputs
                 .Select(input => GeneratedOutputLock.TargetLeafDiscoveryKey(input.DiscoveryRoot, input.LeafRoot))
                 .Append(GeneratedOutputLock.TargetLeafDiscoveryKey(OutputDiscoveryRoot, output));
@@ -147,7 +183,9 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 return false;
             }
 
-            var packageManifest = VerifyMetadataAgreement(leaves);
+            var packageManifest = UiOnly
+                ? PortablePackageWriter.UiOnly(PackageId, PackageName, PackageSummary, ExpectedPackageVersion, PackageIcon)
+                : VerifyMetadataAgreement(leaves);
             if (packageManifest is null || Log.HasLoggedErrors)
             {
                 return false;
@@ -197,12 +235,13 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 }
                 targets = [.. targets, PublishBrowser(BrowserRolePlans[0], browserBuild, packageManifest, targets, portable)];
             }
-            WriteAggregate(
+            var aggregate = WriteAggregate(
                 temporaryPath,
                 packageManifest,
                 targets,
                 roleContracts.Uses,
-                roleContracts.Providers);
+                roleContracts.Providers,
+                ui);
 
             // Role sidecars are allowed to be different subsets. Merge their
             // validated public entries, never hoist a leaf sidecar as a role file.
@@ -211,29 +250,42 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             Directory.CreateDirectory(Path.GetDirectoryName(projectionPath)!);
             File.WriteAllBytes(projectionPath, modelProjection.ToCanonicalUtf8());
 
-            PackageContentIndexer.Write(temporaryPath);
-            var validation = SunderPackageArchiveInspector
-                .ValidateExtractedPackageAsync(temporaryPath, CancellationToken)
-                .GetAwaiter()
-                .GetResult();
-            foreach (var warning in validation.Warnings)
+            SunderUiInventory? inventory = null;
+            var icons = Portable ? new SunderRpcInputSnapshot() : null;
+            if (Portable)
             {
-                Log.LogWarning(warning);
+                if (UiOnly)
+                    PortablePackageWriter.Icons(ProjectDirectory, AssetsDirectory, aggregate, ui, icons!, staging: temporaryPath);
+                inventory = PortablePackageWriter.Write(temporaryPath, aggregate, ui, CancellationToken);
+                PackageContentIndexer.Write(temporaryPath, inventory);
+                var inspected = SunderPortableArchive.InspectDirectoryAsync(temporaryPath, CancellationToken).GetAwaiter().GetResult();
+                if (!UiOnly)
+                    PortablePackageWriter.Icons(ProjectDirectory, AssetsDirectory, aggregate, ui, icons!, index: inspected.Index);
+                if (GeneratePackageRoles || InputsAlreadyLeased)
+                {
+                    var binding = PortablePackageWriter.Binding(inspected.Ui);
+                    if (TargetLeaves.Any(leaf => leaf.GetMetadata("PortableBinding") != binding))
+                        throw new InvalidDataException("The selected Workers were qualified with different portable UI files or declarations.");
+                }
+                PortableContentIdentity = inspected.ContentIdentity;
             }
-            foreach (var error in validation.Errors)
+            else
             {
-                Log.LogError(error);
-            }
-            if (!validation.Success)
-            {
-                return false;
+                PackageContentIndexer.Write(temporaryPath);
+                var validation = SunderPackageArchiveInspector.ValidateExtractedPackageAsync(temporaryPath, CancellationToken)
+                    .GetAwaiter().GetResult();
+                foreach (var warning in validation.Warnings) Log.LogWarning(warning);
+                foreach (var error in validation.Errors) Log.LogError(error);
+                if (!validation.Success) return false;
             }
 
             File.WriteAllText(temporaryMarkerPath, "Sunder.Package.Build aggregate generated output v1\n");
-            File.WriteAllBytes(temporaryImportsPath, EmitDevelopmentImports
+            File.WriteAllBytes(temporaryImportsPath, EmitDevelopmentImports && !UiOnly
                 ? DevelopmentImportHandoff.Create(Path.Combine(temporaryPath, SunderPackageFormat.ManifestPath),
-                    ContractLockPath, ContractCacheRoot, AllowDevelopmentRegistryOrigin, ProjectDirectory)
+                    ContractLockPath, ContractCacheRoot, AllowDevelopmentRegistryOrigin, ProjectDirectory, Portable)
                 : "null\n"u8.ToArray());
+            ui?.Verify(inventory, CancellationToken);
+            icons?.Verify();
             CancellationToken.ThrowIfCancellationRequested();
             GeneratedOutputTransaction.Commit(
                 new GeneratedOutputTransaction.StagedOutput(output, temporaryPath),
@@ -271,10 +323,10 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 Log.LogError($"Sunder package target leaf '{item.ItemSpec}' does not exist.");
                 continue;
             }
-            var validation = SunderPackageArchiveInspector
-                .ValidateExtractedPackageAsync(root, CancellationToken)
-                .GetAwaiter()
-                .GetResult();
+            var qualified = Portable && (GeneratePackageRoles || InputsAlreadyLeased);
+            var validation = (qualified
+                ? SunderPackageArchiveInspector.InspectDevelopmentAsync(root, CancellationToken)
+                : SunderPackageArchiveInspector.ValidateExtractedPackageAsync(root, CancellationToken)).GetAwaiter().GetResult();
             if (!validation.Success)
             {
                 foreach (var error in validation.Errors)
@@ -285,6 +337,8 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             }
 
             var manifest = validation.Manifest!;
+            if (qualified && validation.SourceContentIdentity != item.GetMetadata("WorkerContentIdentity"))
+                throw new InvalidDataException("A portable Worker leaf changed after qualification. Rebuild before packing.");
             if (!string.Equals(manifest.Version, ExpectedPackageVersion, StringComparison.Ordinal))
             {
                 Log.LogError(
@@ -567,12 +621,13 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             .Select(static provider => provider.ProviderId!)
             .ToHashSet(StringComparer.Ordinal);
 
-    private void WriteAggregate(
+    private SunderPackageManifest WriteAggregate(
         string outputPath,
         SunderPackageManifest sourceManifest,
         IReadOnlyList<TargetLeaf> targets,
         IReadOnlyList<SunderPackageContractUseManifest?> uses,
-        IReadOnlyList<SunderPackageProviderManifest?> providers)
+        IReadOnlyList<SunderPackageProviderManifest?> providers,
+        PortablePackageWriter.Ui? ui)
     {
         var orderedTargets = targets
             .OrderBy(static target => target.Key.Role == SunderPackageFormat.AppHostRole ? 0 : 1)
@@ -619,7 +674,10 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                 }
                 continue;
             }
-            if (occurrences.Length == nativeTargets.Length && HaveIdenticalFile(occurrences, logicalPath))
+            // A UI projection needs shared metadata and icons. Common Worker
+            // dependencies belong in runtime/shared, even with just one RID.
+            if ((!Portable || logicalPath == sourceManifest.Icon || ui?.Views.Any(view => view.Icon == logicalPath) == true)
+                && occurrences.Length == nativeTargets.Length && HaveIdenticalFile(occurrences, logicalPath))
             {
                 Copy(occurrences[0].Files[logicalPath], SunderPackageFormat.SharedPayloadRoot + logicalPath, outputPath, destinations);
                 continue;
@@ -655,9 +713,13 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             orderedTargets.Select(static target => target.Manifest).ToArray(),
             uses,
             providers);
-        var manifestPath = ArchiveRelativePath.Parse(SunderPackageFormat.ManifestPath).ToPlatformPath(outputPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
-        PackageManifestSerializer.Write(manifestPath, manifest, JsonOptions);
+        if (!Portable)
+        {
+            var manifestPath = ArchiveRelativePath.Parse(SunderPackageFormat.ManifestPath).ToPlatformPath(outputPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+            PackageManifestSerializer.Write(manifestPath, manifest, JsonOptions);
+        }
+        return manifest;
     }
 
     private static bool HaveIdenticalFile(IReadOnlyList<TargetLeaf> targets, string logicalPath)
@@ -788,7 +850,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             throw new InvalidDataException("Aggregate input bytes changed while copying their validated content identity.");
     }
 
-    private static SunderPackageManifest CloneManifest(
+    internal static SunderPackageManifest CloneManifest(
         SunderPackageManifest source,
         IReadOnlyList<SunderPackageTargetManifest?> targets,
         IReadOnlyList<SunderPackageContractUseManifest?> uses,

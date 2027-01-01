@@ -2,26 +2,36 @@ namespace Sunder.Package.Format;
 
 internal static class SunderArchiveFileSystem
 {
-    public static IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> EnumerateFiles(string rootPath)
+    public static IReadOnlyList<(ArchiveRelativePath Path, string FullPath)> EnumerateFiles(
+        string rootPath, int maximumFiles = int.MaxValue, CancellationToken token = default)
     {
         var root = Path.GetFullPath(rootPath);
         EnsureNotLink(root);
         var files = new List<(ArchiveRelativePath Path, string FullPath)>();
         var pending = new Stack<string>();
+        var directories = 0;
         pending.Push(root);
         while (pending.Count > 0)
         {
             var directory = pending.Pop();
             foreach (var entryPath in Directory.EnumerateFileSystemEntries(directory))
             {
+                token.ThrowIfCancellationRequested();
                 EnsureNotLink(entryPath);
                 var attributes = File.GetAttributes(entryPath);
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
+                    if (maximumFiles != int.MaxValue)
+                    {
+                        if (++directories > maximumFiles * (long)SunderArchiveExtractionOptions.Default.MaxPathDepth)
+                            throw new InvalidDataException("Too many directories in package input.");
+                        ArchiveRelativePath.Parse(Path.GetRelativePath(root, entryPath).Replace(Path.DirectorySeparatorChar, '/'));
+                    }
                     pending.Push(entryPath);
                     continue;
                 }
 
+                if (files.Count == maximumFiles) throw new InvalidDataException("Too many files in package input.");
                 var relative = Path.GetRelativePath(root, entryPath).Replace(Path.DirectorySeparatorChar, '/');
                 files.Add((ArchiveRelativePath.Parse(relative), entryPath));
             }

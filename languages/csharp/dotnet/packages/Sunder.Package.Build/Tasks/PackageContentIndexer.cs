@@ -14,8 +14,12 @@ internal static class PackageContentIndexer
         WriteIndented = true,
     };
 
-    public static void Write(string stagingPath)
+    public static void Write(string stagingPath) => Write(stagingPath, null);
+
+    internal static void Write(string stagingPath, SunderUiInventory? inventory)
     {
+        var objects = inventory?.Files.Select(file => SunderUiInventory.ObjectRoot + file.Sha256)
+            .Append(SunderUiInventory.InventoryPath).ToHashSet(StringComparer.Ordinal);
         var files = SunderArchive.EnumerateFiles(stagingPath)
             .Where(file => !SunderPackageFormat.IsContentIndexPath(file.Path.ToString()))
             .Select(file => CreateEntry(file.Path, file.FullPath))
@@ -23,11 +27,12 @@ internal static class PackageContentIndexer
             .ToArray();
         foreach (var entry in files)
         {
-            if (!SunderPackageFormat.IsAllowedArchivePath(entry.Path!))
+            if (!SunderPackageFormat.IsAllowedArchivePath(entry.Path!) && objects?.Remove(entry.Path!) != true)
             {
                 throw new InvalidDataException($"Package staging contains file outside canonical archive roots: '{entry.Path}'.");
             }
         }
+        if (objects is { Count: > 0 }) throw new InvalidDataException("Staged portable UI files are incomplete.");
 
         var outputPath = ArchiveRelativePath.Parse(SunderPackageFormat.ContentIndexPath).ToPlatformPath(stagingPath);
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);

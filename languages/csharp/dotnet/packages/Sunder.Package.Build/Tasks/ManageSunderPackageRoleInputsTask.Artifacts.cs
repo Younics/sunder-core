@@ -44,6 +44,8 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             var evidence = new SunderPrebuiltEvidence(1, native.Frame, native.Plan, "sunder-dev", files, browserApp);
             _ = ValidateEvidence(evidence, input, leaf, requireFrozen: false);
             var bytes = Write(evidence); var hash = Hash(bytes);
+            var result = new TaskItem(output); result.SetMetadata("Sha256", hash); result.SetMetadata("RuntimeIdentifier", native.Frame.RuntimeIdentifier);
+            BindPortableLeaf(result, evidence);
             var stage = output + ".stage-" + Guid.NewGuid().ToString("N"); var digestStage = digest + ".stage-" + Guid.NewGuid().ToString("N");
             try
             {
@@ -60,7 +62,6 @@ public sealed partial class ManageSunderPackageRoleInputsTask
                 }
             }
             finally { if (System.IO.File.Exists(stage)) System.IO.File.Delete(stage); if (System.IO.File.Exists(digestStage)) System.IO.File.Delete(digestStage); }
-            var result = new TaskItem(output); result.SetMetadata("Sha256", hash); result.SetMetadata("RuntimeIdentifier", native.Frame.RuntimeIdentifier);
             Log.LogMessage(MessageImportance.High, "Qualified role inputs: {0} sha256={1}", output, hash);
             return result;
         }
@@ -166,6 +167,19 @@ public sealed partial class ManageSunderPackageRoleInputsTask
             + string.Join(" | ", expected.Take(16)) + "; actual: " + string.Join(" | ", actual.Take(16)));
     }
 
+    private static void BindPortableLeaf(ITaskItem result, SunderPrebuiltEvidence evidence)
+    {
+        if (!evidence.Inputs.Properties.TryGetValue("PortableBinding", out var binding)) return;
+        if (evidence.RolePlan.HasApp || evidence.BrowserApp is not null)
+            throw Invalid("A portable package cannot select a native or Browser App.");
+        if (binding != "headless") RequireHash(binding);
+        byte[] Digest(string path) => Convert.FromHexString(evidence.Files.Single(file => file.Path == path).Sha256);
+        result.SetMetadata("PortableBinding", binding);
+        result.SetMetadata("WorkerSourcesSha256", Hash(Write(evidence.Inputs.Sources)));
+        result.SetMetadata("WorkerContentIdentity", SunderPackageInspectionFiles.ContentIdentity(
+            Digest(SunderPackageFormat.ManifestPath), Digest(SunderPackageFormat.ContentIndexPath)));
+    }
+
     private ITaskItem Validate()
     {
         var input = CaptureWithBrowser(); var frame = Frame(input);
@@ -198,17 +212,30 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         if (!selection.Inputs.Select(input => input.RuntimeIdentifier).Order(StringComparer.Ordinal).SequenceEqual(ExpectedRuntimeIdentifiers.Order(StringComparer.Ordinal)))
             throw Invalid("Prebuilt selection contains missing or extra RIDs.");
         var leafPaths = ValidatedInputs.Select(input => Path.Combine(Path.GetDirectoryName(Full(input.ItemSpec))!, "sunder-dev")).ToArray();
+        if (Portable)
+        {
+            var destination = Full(PackageOutputPath);
+            PortablePackageWriter.RequireSeparateWorkers(destination, selectionPath, leafPaths);
+            PortablePackageWriter.RequireSeparateInputs(ProjectDirectory, UiRoot, AssetsDirectory, Path.GetDirectoryName(destination)!);
+        }
         var keys = leafPaths.Select(leaf => GeneratedOutputLock.TargetLeafDiscoveryKey(Path.GetDirectoryName(leaf)!, leaf));
         var authoredPaths = ValidatedInputs.SelectMany(input => new[] { Child(input.GetMetadata("SourceRoot"), Frame(input).OwnedBaseline), Child(input.GetMetadata("SourceRoot"), Frame(input).ContractLock) });
         using var leases = GeneratedOutputLock.Acquire(keys,
             leafPaths.Concat(ValidatedInputs.Select(input => input.ItemSpec)).Concat(authoredPaths).Append(selectionPath),
             cancellationToken: _cancellation.Token, waitingForOutput: WaitingForInputLease);
+        var leaves = leafPaths.Select(path =>
+        {
+            var item = new TaskItem(path);
+            item.SetMetadata("DiscoveryRoot", Path.GetDirectoryName(path)!);
+            return (ITaskItem)item;
+        }).ToArray();
         var manifests = VerifyAll();
         var stage = Path.Combine(Path.GetTempPath(), "sunder-prebuilt-pack-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(stage);
         try
         {
-            var leaves = leafPaths.Select(path => { var item = new TaskItem(path); item.SetMetadata("DiscoveryRoot", Path.GetDirectoryName(path)!); return (ITaskItem)item; }).ToArray();
             var aggregate = new AggregateSunderPackageTask { BuildEngine = BuildEngine, TargetLeaves = leaves,
+                Portable = Portable, UiRoot = UiRoot, UiEntry = UiEntry, UiViews = UiViews, UiLinks = UiLinks,
+                UiCapabilities = UiCapabilities, AssetsDirectory = AssetsDirectory,
                 OutputPath = Path.Combine(stage, "sunder-dev"), OutputDiscoveryRoot = stage, TargetDirectory = stage,
                 // Archive fan-in uses qualified native evidence, never the source
                 // compiler's cache or a development-loading handoff.
@@ -216,6 +243,9 @@ public sealed partial class ManageSunderPackageRoleInputsTask
                 EmitDevelopmentImports = false, CancellationToken = _cancellation.Token };
             if (!aggregate.Execute()) throw Invalid("Prebuilt composition failed; the prior archive was retained.");
             var pack = new PackSunderPackageTask { BuildEngine = BuildEngine, DevPackagePath = aggregate.NormalizedOutputPath,
+                Portable = Portable, UiRoot = UiRoot, UiEntry = UiEntry, UiViews = UiViews, UiLinks = UiLinks,
+                UiCapabilities = UiCapabilities, AssetsDirectory = AssetsDirectory, PackageVersion = PackageVersion,
+                PortableContentIdentity = aggregate.PortableContentIdentity,
                 DevPackageDiscoveryRoot = stage, PackageOutputPath = PackageOutputPath, ProjectDirectory = ProjectDirectory,
                 QualifiedPrebuiltValidation = manifest =>
                 {
@@ -230,16 +260,20 @@ public sealed partial class ManageSunderPackageRoleInputsTask
         {
             _cancellation.Token.ThrowIfCancellationRequested();
             if (!SunderRpcDescriptorFileReader.ReadStableBytes(selectionPath, 32768, "prebuilt selection").AsSpan().SequenceEqual(selectionBytes)) throw Invalid("Prebuilt selection changed while waiting/packing.");
-            var output = new List<SunderPackageManifest>();
-            foreach (var input in ValidatedInputs)
+            var output = new SunderPackageManifest[ValidatedInputs.Length];
+            for (var i = 0; i < ValidatedInputs.Length; i++)
             {
+                var input = ValidatedInputs[i];
                 if (input.GetMetadata("SelectionSha256") != Hash(selectionBytes) || Full(input.GetMetadata("SelectionFile")) != selectionPath) throw Invalid("Mixed selection frames.");
                 var selected = selection.Inputs.Single(value => value.RuntimeIdentifier == input.GetMetadata("RuntimeIdentifier"));
                 if (Full(input.ItemSpec) != Full(Child(Path.GetDirectoryName(selectionPath)!, selected.Path)) || input.GetMetadata("EvidenceSha256") != selected.Sha256) throw Invalid("A validated artifact locator changed.");
                 var evidence = ReadEvidence(input.ItemSpec, selected.Sha256);
-                output.Add(ValidateEvidence(evidence, input, Path.Combine(Path.GetDirectoryName(input.ItemSpec)!, "sunder-dev"), requireFrozen: true));
+                output[i] = ValidateEvidence(evidence, input, leafPaths[i], requireFrozen: true);
+                if (Portable != evidence.Inputs.Properties.ContainsKey("PortableBinding"))
+                    throw Invalid("The selected role inputs use a different package format.");
+                if (Portable) BindPortableLeaf(leaves[i], evidence);
             }
-            return output.ToArray();
+            return output;
         }
     }
 

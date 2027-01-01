@@ -1111,6 +1111,13 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         };
     }
 
+    internal static void CaptureProjectInputs(string projectDirectory, string projectFile, ITaskItem[] imports, SunderRpcInputSnapshot inputs)
+    {
+        foreach (var path in imports.Select(item => ResolveTaskItemPath(item, projectDirectory))
+                     .Concat(string.IsNullOrWhiteSpace(projectFile) ? [] : new[] { Path.GetFullPath(projectFile, projectDirectory) }).Distinct(PathComparer))
+            inputs.Read(path, 16_777_216, "evaluated RPC project/import input");
+    }
+
     internal IReadOnlyList<SunderRpcCSharpSourceFile>? ReadSourceFiles(string projectDirectory, SunderRpcInputSnapshot? inputSnapshot = null)
     {
         IEnumerable<string> EvaluatedPaths() => SourceFiles
@@ -1121,9 +1128,7 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         if (paths.Length > SunderCSharpSourceBudget.MaximumFiles)
             throw new InvalidDataException($"rpc-authoring.source-limit-exceeded: Source capture exceeds {SunderCSharpSourceBudget.MaximumFiles} C# files, including generated imports.");
         inputSnapshot?.CaptureSourceMembership(projectDirectory, EvaluatedPaths, [IntermediateOutputPath, ProjectExtensionsPath]);
-        foreach (var path in ProjectImports.Select(item => ResolveTaskItemPath(item, projectDirectory))
-                     .Concat(string.IsNullOrWhiteSpace(ProjectFile) ? [] : new[] { Path.GetFullPath(ProjectFile, projectDirectory) }).Distinct(PathComparer))
-            inputSnapshot?.Read(path, 16_777_216, "evaluated RPC project/import input");
+        if (inputSnapshot is not null) CaptureProjectInputs(projectDirectory, ProjectFile, ProjectImports, inputSnapshot);
         var result = new List<SunderRpcCSharpSourceFile>(paths.Length);
         var remaining = SunderCSharpSourceBudget.MaximumRawBytes;
         foreach (var path in paths)

@@ -32,6 +32,8 @@
     </GenerateSunderRpcBindingsTask>
     <Error Condition="'@(_SunderPackageRolePlan)' == ''" Text="package-authoring.source-required: The authored package requires a current role plan and reviewed contract baseline." />
     <PropertyGroup><_SunderRoleHasApp>@(_SunderPackageRolePlan->'%(HasApp)')</_SunderRoleHasApp></PropertyGroup>
+    <Error Condition="'$(SunderPackagePortable)' == 'true' and '$(_SunderRoleHasApp)' == 'true'"
+           Text="package-authoring.portable-invalid: Supply a portable UI bundle instead of a native App role." />
   </Target>
 
   <Target Name="_CompileSunderPackageRoles" DependsOnTargets="_PlanSunderPackageRoles">
@@ -99,6 +101,9 @@
     </ManageSunderPackageRoleInputsTask>
     <ItemGroup>
       <_SunderPackageRidResult Include="$(SunderDevOutputPath)" DiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                               InputFingerprint="%(_SunderPackageRolePlan.InputFingerprint)"
+                               WorkerSourcesSha256="@(_SunderExportedRoleInputs->'%(WorkerSourcesSha256)')"
+                               PortableBinding="@(_SunderExportedRoleInputs->'%(PortableBinding)')" WorkerContentIdentity="@(_SunderExportedRoleInputs->'%(WorkerContentIdentity)')"
                                RuntimeIdentifier="$(_SunderRoleRid)" TargetFramework="$(TargetFramework)" HasApp="$(_SunderRoleHasApp)"
                                 AssemblyName="$(AssemblyName).App" RolePlanPath="$(_SunderRolePlanPath)" RolePlanSha256="$(_SunderRolePlanSha256)" SnapshotRoot="$(_SunderRoleSnapshotRoot)"
                                 AppCompilationRoot="%(_SunderPackageRolePlan.AppCompilationRoot)"
@@ -206,7 +211,10 @@
       <_SunderPackNullable Condition="'$(Nullable)' == 'enable' or '$(Nullable)' == 'annotations'">true</_SunderPackNullable>
     </PropertyGroup>
     <PackSunderPackageTask DevPackagePath="$(SunderPackageAuthoringPackInput)" DevPackageDiscoveryRoot="$(SunderPackageAuthoringOutputRoot)"
-                            ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
+                           PackageId="$(SunderPackageId)" PackageVersion="$(Version)" AssetsDirectory="$(SunderPackageAssetsDirectory)" WorkerInputFingerprint="$(_SunderWorkerInputFingerprint)"
+                           Portable="$(SunderPackagePortable)" PortableContentIdentity="$(_SunderPortableContentIdentity)" UiCapabilities="@(SunderUiCapability)"
+                           UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)"
+                           ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
                            PackageOutputPath="$(SunderPackageAuthoringPackOutput)" ProjectDirectory="$(MSBuildProjectDirectory)" GeneratePackageRoles="true"
                            SourceFiles="@(Compile)" ReferencePaths="@(ReferencePath)" ResourceItems="@(_SunderResourceInputs)"
                            GeneratorAnalyzers="@(Analyzer)" GeneratorProperties="@(_SunderGeneratorProperty)" RootNamespace="$(RootNamespace)"

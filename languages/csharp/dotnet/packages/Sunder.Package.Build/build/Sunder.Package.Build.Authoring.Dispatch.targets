@@ -1,8 +1,12 @@
 <Project>
   <Import Project="$(MSBuildThisFileDirectory)Sunder.Toolchains.props" Condition="'$(SunderSupportedTargetFrameworks)' == ''" />
-  <Target Name="Build" DependsOnTargets="_BuildSunderSelectedRid" Returns="@(_SunderBuiltRid)" />
-  <Target Name="Compile" DependsOnTargets="_BuildSunderSelectedRid" />
-  <Target Name="CoreCompile" DependsOnTargets="_BuildSunderSelectedRid" />
+  <PropertyGroup>
+    <_SunderSelectedBuildTarget>_BuildSunderSelectedRid</_SunderSelectedBuildTarget>
+    <_SunderSelectedBuildTarget Condition="'$(SunderPackageUiOnly)' == 'true'">_BuildSunderUiOnly</_SunderSelectedBuildTarget>
+  </PropertyGroup>
+  <Target Name="Build" DependsOnTargets="$(_SunderSelectedBuildTarget)" Returns="@(_SunderBuiltRid)" />
+  <Target Name="Compile" DependsOnTargets="$(_SunderSelectedBuildTarget)" />
+  <Target Name="CoreCompile" DependsOnTargets="$(_SunderSelectedBuildTarget)" />
 
   <Target Name="ComputeRunArguments" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch">
     <Error Condition="'$(_SunderDispatchRid)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="package-authoring.run-rid-invalid: Development launch requires the current native host RID." />
@@ -39,6 +43,9 @@
       <_SunderUnknownBuildRid Include="$(_SunderDispatchRid)" Exclude="@(_SunderDeclaredRid)" />
     </ItemGroup>
     <Error Condition="'@(_SunderUnsupportedDeclaredRid)' != ''" Text="package-authoring.rid-invalid: Select supported RuntimeIdentifiers." />
+    <ManageSunderPackageRoleInputsTask Action="ValidatePaths" Condition="'$(SunderPackagePortable)' == 'true'"
+                                      ProjectDirectory="$(MSBuildProjectDirectory)" AssetsDirectory="$(SunderPackageAssetsDirectory)" UiRoot="$(SunderUiRoot)"
+                                      OutputRoots="$(_SunderDispatchOutput);$(_SunderDispatchIntermediate)" />
   </Target>
 
   <Target Name="_ValidateSunderPackageBuildFramework">
@@ -46,6 +53,29 @@
       <_SunderUnsupportedFramework Include="$(TargetFramework)" Exclude="$(SunderSupportedTargetFrameworks)" />
     </ItemGroup>
     <Error Condition="'$(TargetFramework)' == '' or '@(_SunderUnsupportedFramework)' != ''" Text="package-authoring.framework-unsupported: Select a supported Worker target framework: $(SunderSupportedTargetFrameworks)." />
+  </Target>
+
+  <!-- A UI-only library is a project for declaring identity, views and files.
+       It has no role plan, Worker output, RID selection or native App assembly. -->
+  <Target Name="_BuildSunderUiOnly" DependsOnTargets="_InitializeSunderPackageDispatch">
+    <AggregateSunderPackageTask TargetLeaves="" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" ExpectedPackageVersion="$(Version)"
+                                Portable="$(SunderPackagePortable)" UiOnly="true" PackageId="$(SunderPackageId)" PackageName="$(SunderPackageName)" PackageSummary="$(SunderPackageSummary)"
+                                AssetsDirectory="$(SunderPackageAssetsDirectory)" PackageIcon="$(SunderPackageIcon)"
+                                UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)">
+      <Output TaskParameter="PortableContentIdentity" PropertyName="_SunderPortableContentIdentity" />
+    </AggregateSunderPackageTask>
+  </Target>
+  <Target Name="_PackSunderUiOnly" DependsOnTargets="_BuildSunderUiOnly">
+    <PropertyGroup>
+      <SunderPackageOutputPath Condition="'$(SunderPackageOutputPath)' == ''">$(_SunderDispatchOutput)$(AssemblyName).$(Version).sunderpkg</SunderPackageOutputPath>
+    </PropertyGroup>
+    <PackSunderPackageTask DevPackagePath="$(SunderDevOutputPath)" DevPackageDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                           PackageOutputPath="$(SunderPackageOutputPath)" ProjectDirectory="$(MSBuildProjectDirectory)"
+                           Portable="$(SunderPackagePortable)" UiOnly="true" PackageId="$(SunderPackageId)" PackageName="$(SunderPackageName)" PackageSummary="$(SunderPackageSummary)" PackageVersion="$(Version)"
+                           ProjectFile="$(MSBuildProjectFullPath)" ProjectImports="$(MSBuildAllProjects)"
+                           AssetsDirectory="$(SunderPackageAssetsDirectory)" PackageIcon="$(SunderPackageIcon)" PortableContentIdentity="$(_SunderPortableContentIdentity)"
+                           UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)" />
   </Target>
 
   <Target Name="_BuildSunderSelectedRid" DependsOnTargets="_ValidateSunderPackageBuildFramework;_InitializeSunderPackageDispatch">
@@ -72,6 +102,8 @@
       <Output TaskParameter="TargetOutputs" ItemName="_SunderBuiltRid" />
     </MSBuild>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderBuiltRid)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                GeneratePackageRoles="true" AssetsDirectory="$(SunderPackageAssetsDirectory)"
+                                Portable="$(SunderPackagePortable)" UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
                                 ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" ExpectedPackageVersion="$(Version)" />
     <ManageSunderPackageOperationLockTask Action="Release" ProjectDirectory="$(MSBuildProjectDirectory)" LeaseId="$(_SunderPackageDispatchLease)">
@@ -82,6 +114,7 @@
 
   <PropertyGroup>
     <_SunderSelectedPackTarget>_PackSunderPackageFromSource</_SunderSelectedPackTarget>
+    <_SunderSelectedPackTarget Condition="'$(SunderPackageUiOnly)' == 'true'">_PackSunderUiOnly</_SunderSelectedPackTarget>
     <_SunderSelectedPackTarget Condition="'$(SunderPackageUsePrebuiltLeaves)' == 'true'">_PackSunderPackagePrebuilt</_SunderSelectedPackTarget>
   </PropertyGroup>
   <Target Name="PackSunderPackage" DependsOnTargets="$(_SunderSelectedPackTarget)" />
@@ -114,10 +147,20 @@
       <Output TaskParameter="TargetOutputs" ItemName="_SunderPackedRid" />
     </MSBuild>
     <AggregateSunderPackageTask TargetLeaves="@(_SunderPackedRid)" OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                GeneratePackageRoles="true" AssetsDirectory="$(SunderPackageAssetsDirectory)"
+                                Portable="$(SunderPackagePortable)" UiRoot="$(SunderUiRoot)" UiEntry="$(SunderUiEntry)" UiViews="@(SunderUiView)" UiLinks="@(SunderUiLink)" UiCapabilities="@(SunderUiCapability)"
                                 ContractLockPath="$(SunderContractLockPath)" ContractCacheRoot="$(SunderContractCacheRoot)" AllowDevelopmentRegistryOrigin="$(SunderAllowDevelopmentRegistryOrigin)"
-                                ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" ExpectedPackageVersion="$(Version)" />
+                                ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" ExpectedPackageVersion="$(Version)">
+      <Output TaskParameter="PortableContentIdentity" PropertyName="_SunderPortableContentIdentity" />
+    </AggregateSunderPackageTask>
+    <ItemGroup Condition="'$(SunderPackagePortable)' == 'true'">
+      <_SunderCheckWorker Include="@(_SunderPackedRid)" Condition="'%(_SunderPackedRid.RuntimeIdentifier)' == '$(_SunderPackCheckRid)'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_SunderCheckedFingerprint>@(_SunderCheckWorker->'%(InputFingerprint)')</_SunderCheckedFingerprint>
+    </PropertyGroup>
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_PackSunderPackageAggregateForRid" BuildInParallel="false" StopOnFirstFailure="true"
-             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderPackCheckRid);SunderPackageRidBuild=true;SunderPackageAuthoringOutputRoot=$(_SunderDispatchOutput);SunderPackageAuthoringIntermediateRoot=$(_SunderDispatchIntermediate);SunderPackageAuthoringPackInput=$(SunderDevOutputPath);SunderPackageAuthoringPackOutput=$(SunderPackageOutputPath);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-analysis/$(_SunderPackCheckRid)/;OutputPath=$(_SunderDispatchOutput);AppendRuntimeIdentifierToOutputPath=false"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderPackCheckRid);SunderPackageRidBuild=true;SunderPackageAuthoringOutputRoot=$(_SunderDispatchOutput);SunderPackageAuthoringIntermediateRoot=$(_SunderDispatchIntermediate);SunderPackageAuthoringPackInput=$(SunderDevOutputPath);SunderPackageAuthoringPackOutput=$(SunderPackageOutputPath);_SunderPortableContentIdentity=$(_SunderPortableContentIdentity);_SunderWorkerInputFingerprint=$(_SunderCheckedFingerprint);IntermediateOutputPath=$(_SunderDispatchIntermediate)sunder-analysis/$(_SunderPackCheckRid)/;OutputPath=$(_SunderDispatchOutput);AppendRuntimeIdentifierToOutputPath=false"
              RemoveProperties="OutDir;SunderPackageCompilationRole;SunderPackageInnerBuild" />
     <ManageSunderPackageOperationLockTask Action="Release" ProjectDirectory="$(MSBuildProjectDirectory)" LeaseId="$(_SunderPackageDispatchLease)">
       <Output TaskParameter="LeaseId" PropertyName="_SunderPackageDispatchLease" />
@@ -150,9 +193,14 @@
   </Target>
 
   <Target Name="_CleanSunderPackageRoles" BeforeTargets="CoreClean" DependsOnTargets="_InitializeSunderPackageDispatch">
+    <!-- A UI-only restore has no RID-specific assets or role projects. -->
+    <CleanSunderPackageOutputTask Condition="'$(SunderPackageUiOnly)' == 'true'"
+                                  OutputPath="$(SunderDevOutputPath)" OutputDiscoveryRoot="$(SunderDevOutputDiscoveryRoot)"
+                                  ProjectDirectory="$(MSBuildProjectDirectory)" TargetDirectory="$(_SunderDispatchOutput)" />
     <!-- Share Clean results with later reference consumers during solution
          Rebuild, just as Build shares its canonical request configuration. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_CleanSunderPackageRolesUnderLease" BuildInParallel="false" StopOnFirstFailure="true"
+             Condition="'$(SunderPackageUiOnly)' != 'true'"
              Properties="Configuration=$(Configuration);Platform=$(Platform);TargetFramework=$(TargetFramework);RuntimeIdentifier=$(_SunderDispatchRid)"
              RemoveProperties="SunderPackageReferenceRole" />
   </Target>

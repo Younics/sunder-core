@@ -17,7 +17,7 @@ internal static class DevelopmentImportHandoff
     };
 
     internal static byte[] Create(string manifestPath, string? contractLockPath, string cacheRoot, bool allowDevelopmentRegistryOrigin,
-        string? projectDirectory = null)
+        string? projectDirectory = null, bool portable = false)
     {
         if (!string.IsNullOrWhiteSpace(projectDirectory))
         {
@@ -36,8 +36,9 @@ internal static class DevelopmentImportHandoff
         _ = SunderRpcContractCache.Resolve(selection, cacheRoot);
         var catalogs = SunderRpcPlatformCatalogCache.Resolve(selection, cacheRoot);
         var manifestBytes = SunderRpcDescriptorFileReader.ReadStableBytes(manifestPath, 4 * 1024 * 1024, "development manifest");
-        var manifest = StrictJsonSerializer.Deserialize<SunderPackageManifest>(manifestBytes, new JsonSerializerOptions())
-            ?? throw new InvalidDataException("Development manifest is empty.");
+        var manifest = portable ? SunderPortableManifest.Parse(manifestBytes).Package
+            : StrictJsonSerializer.Deserialize<SunderPackageManifest>(manifestBytes, new JsonSerializerOptions())
+                ?? throw new InvalidDataException("Development manifest is empty.");
         var artifacts = (manifest.PackageArtifactImports ?? []).OfType<SunderPackageArtifactImportManifest>()
             .OrderBy(artifact => artifact.PackageId, StringComparer.Ordinal).ToArray();
         var inventories = artifacts.Select(import =>
