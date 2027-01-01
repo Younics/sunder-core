@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Sunder.Sdk.Packaging;
@@ -27,7 +28,7 @@ internal static partial class SunderRpcDescriptorParser
 
         try
         {
-            _ = StrictUtf8.GetString(descriptorUtf8);
+            _ = StrictUtf8.GetCharCount(descriptorUtf8);
         }
         catch (DecoderFallbackException exception)
         {
@@ -37,10 +38,12 @@ internal static partial class SunderRpcDescriptorParser
                 "descriptor-json");
         }
 
-        JsonDocument document;
+        // Keep one owned snapshot for schema validation and later projection.
+        // JsonElement.Parse copies the caller's span and needs no disposal.
+        JsonElement element;
         try
         {
-            document = JsonDocument.Parse(descriptorUtf8.ToArray(), new JsonDocumentOptions
+            element = JsonElement.Parse(descriptorUtf8, new JsonDocumentOptions
             {
                 AllowTrailingCommas = false,
                 CommentHandling = JsonCommentHandling.Disallow,
@@ -52,9 +55,10 @@ internal static partial class SunderRpcDescriptorParser
             throw Error($"The RPC descriptor is invalid JSON: {exception.Message}", exception, "descriptor-json");
         }
 
-        using (document)
+        return Validate(element);
+
+        static SunderRpcContractDescriptor Validate(JsonElement root)
         {
-            var root = document.RootElement;
             RequireKind(root, JsonValueKind.Object, "$", "an object");
 
             var descriptorVersion = Required(root, "descriptorVersion", "$", JsonValueKind.Number);
@@ -68,7 +72,7 @@ internal static partial class SunderRpcDescriptorParser
 
             try
             {
-                ValidateTokenStream(descriptorUtf8);
+                ValidateTokenStream(JsonMarshal.GetRawUtf8Value(root));
             }
             catch (SunderRpcDescriptorException)
             {
@@ -143,7 +147,7 @@ internal static partial class SunderRpcDescriptorParser
                 {
                     throw Error($"$.$defs contains invalid schema name '{definition.Name}'.");
                 }
-                definitions.Add(definition.Name, definition.Value.Clone());
+                definitions.Add(definition.Name, definition.Value);
             }
 
             SunderRpcSchemaProfile.ValidateDefinitions(definitions);
@@ -155,17 +159,13 @@ internal static partial class SunderRpcDescriptorParser
                 servicesElement,
                 definitions,
                 errorDeclarations.Keys.ToHashSet(StringComparer.Ordinal));
-            var projection = SunderRpcDescriptorProjector.Project(root, definitions);
             return new SunderRpcContractDescriptor(
                 contractId,
                 version,
                 errorDeclarations.Values,
                 services,
                 definitions,
-                projection.CanonicalUtf8,
-                projection.Sha256,
-                projection.CanonicalAbiProjectionUtf8,
-                projection.AbiSha256);
+                root);
         }
     }
 }

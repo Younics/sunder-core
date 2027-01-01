@@ -16,13 +16,13 @@ public sealed class SunderRpcContractDescriptorTests
     [Fact]
     public void Parse_ValidatesSchemasAndCanonicalizesDeterministically()
     {
-        var first = SunderRpcContractDescriptor.Parse(Descriptor());
+        var input = Descriptor();
+        var first = SunderRpcContractDescriptor.Parse(input);
+        Array.Clear(input);
         var second = SunderRpcContractDescriptor.Parse(Descriptor(reordered: true));
 
         Assert.Equal("example.messages", first.ContractId);
         Assert.Equal("1.2.3", first.Version);
-        Assert.Equal(first.Sha256, second.Sha256);
-        Assert.Equal(first.GetCanonicalUtf8(), second.GetCanonicalUtf8());
         Assert.Equal("send", Assert.Single(Assert.Single(first.Services).Methods).MethodId);
 
         using var valid = JsonDocument.Parse("""{"message":"hello"}""");
@@ -30,6 +30,18 @@ public sealed class SunderRpcContractDescriptorTests
         Assert.True(first.IsValid("#/$defs/Request", valid.RootElement, out var validError), validError);
         Assert.False(first.IsValid("#/$defs/Request", missing.RootElement, out var missingError));
         Assert.Contains("required", missingError, StringComparison.Ordinal);
+        Assert.False(first.IsProjectionCreated);
+
+        // Generated clients can validate values indefinitely. If several callers
+        // then request identity, all must see the original, immutable snapshot.
+        Parallel.Invoke(
+            () => Assert.Equal(second.Sha256, first.Sha256),
+            () => Assert.Equal(second.AbiSha256, first.AbiSha256),
+            () => Array.Clear(first.GetCanonicalUtf8()),
+            () => Array.Clear(first.GetCanonicalAbiProjectionUtf8()));
+        Assert.True(first.IsProjectionCreated);
+        Assert.Equal(second.GetCanonicalUtf8(), first.GetCanonicalUtf8());
+        Assert.Equal(second.GetCanonicalAbiProjectionUtf8(), first.GetCanonicalAbiProjectionUtf8());
     }
 
     [Fact]
@@ -83,9 +95,20 @@ public sealed class SunderRpcContractDescriptorTests
     [InlineData("\uFEFF{")]
     [InlineData("{\"descriptorVersion\":1,\"DescriptorVersion\":1}")]
     [InlineData("{\"descriptorVersion\":1,\"descriptorVersion\":1}")]
+    [InlineData(""" {"descriptorVersion":1,"$defs":{"key":1,"\u004bey":2}} """)]
     public void Parse_RejectsNonStrictJson(string json)
-        => Assert.Throws<SunderRpcDescriptorException>(() =>
-            SunderRpcContractDescriptor.Parse(Encoding.UTF8.GetBytes(json)));
+        => Assert.Equal("descriptor-json", Assert.Throws<SunderRpcDescriptorException>(() =>
+            SunderRpcContractDescriptor.Parse(Encoding.UTF8.GetBytes(json))).ErrorCode);
+
+    [Fact]
+    public void Parse_RejectsInvalidUtf8BeforeReadingTheSchemas()
+    {
+        var input = Descriptor();
+        input[input.AsSpan().IndexOf("example.messages"u8)] = 0xff;
+        var error = Assert.Throws<SunderRpcDescriptorException>(() => SunderRpcContractDescriptor.Parse(input));
+        Assert.Equal("descriptor-json", error.ErrorCode);
+        Assert.IsType<DecoderFallbackException>(error.InnerException);
+    }
 
     [Fact]
     public void Parse_RejectsOpenUnboundedAndUnsupportedSchemas()
