@@ -55,6 +55,49 @@ public sealed partial class RemoteHostsViewModelTests
     }
 
     [Fact]
+    public async Task PortableEntryAndNavigationComeOnlyFromTheCurrentHostDeclaration()
+    {
+        var session = new Session(new Directory().First);
+        var key = new RuntimeBrowserPresentationKey(session.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
+        var module = Entry with { Name = "views/a.mjs" };
+        var extra = Entry with { Name = "views/b.js" };
+        var navigation = "studio:studio.home:viewer:viewer.main:"u8.ToArray();
+        var links = new RuntimeBrowserFile(RuntimeBrowserUi.LinksName, navigation.Length,
+            Convert.ToHexStringLower(SHA256.HashData(navigation)));
+        var ui = new RuntimeBrowserUi(RuntimeBrowserUi.ProtocolV1, module.Name);
+        var page = new RuntimeBrowserPage(key, new('d', 64), 0, 1, 3, [Home], [links, module, extra]) { Ui = ui };
+        session.Metadata = _ => page;
+        session.Range = r => r.FileSha256 == links.Sha256 ? new(r, navigation.Length, navigation) : Range(r);
+        var cache = new CompanionPresentation();
+        var inventory = await cache.DiscoverAsync(session, key, default);
+        var files = await cache.DownloadAsync(session, inventory, _ => { }, default);
+        var bundle = CompanionPresentation.Module(inventory, files);
+        Assert.Equal(module.Name, bundle.Entry);
+        Assert.Same(files, bundle.Files);
+        Assert.Empty(await cache.LinksAsync(session, inventory, files, default));
+        foreach (var other in new RuntimeBrowserUi?[]
+        {
+            null, ui with { Protocol = "sunder.ui.v2" }, ui with { Entry = "views/a.MJS" },
+            ui with { Entry = "../a.mjs" }, ui with { Entry = "views/b.js" }, ui with { Links = links },
+            ui with { Links = links with { Size = RuntimeBrowserUi.MaxLinksBytes + 1 } },
+        })
+        {
+            page = page with { Ui = other };
+            await Assert.ThrowsAsync<InvalidDataException>(() => CompanionPresentation.RevalidateAsync(session, inventory, default));
+        }
+        page = page with { Ui = ui with { Entry = "views/missing.js" } };
+        await Assert.ThrowsAsync<InvalidDataException>(() => CompanionPresentation.InspectAsync(session, key, default));
+        page = page with { Ui = ui with { Links = links } };
+        await Assert.ThrowsAsync<InvalidDataException>(() => cache.DiscoverAsync(session, key, default));
+        var authorized = await CompanionPresentation.InspectAsync(session, key, default);
+        var declared = await cache.LinksAsync(session, authorized, files, default);
+        Assert.Equal("viewer.main", Assert.Single(declared).ToView);
+        Assert.NotNull(CompanionViewRequest.Parse("""{"viewId":"viewer.main","parameters":{}}""", "studio", Home.ViewId, declared));
+        Assert.Null(CompanionViewRequest.Parse("""{"viewId":"viewer.main","parameters":{"":null}}""", "studio", Home.ViewId, declared));
+        Assert.Null(CompanionViewRequest.Parse("""{"viewId":"viewer.main","parameters":{"id":"1"}}""", "studio", Home.ViewId, declared));
+    }
+
+    [Fact]
     public async Task DownloadsResumeOnlyForTheSameEnrollmentAndRepairCachedBytesWithoutReplayingNewFailures()
     {
         var host = new Directory().First;
@@ -320,9 +363,10 @@ public sealed partial class RemoteHostsViewModelTests
         public Task<string> NextAsync(CancellationToken token) => Input.ReadAsync(token).AsTask();
         public Task ReplyAsync(int call, string kind, string body, CancellationToken token)
             => Output.Writer.WriteAsync((call, kind, body), token).AsTask();
-        public Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
+        public Task ShowAsync(RuntimeBrowserView view, string entry, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
         {
             Assert.Null(View);
+            Assert.NotEmpty(files[entry]);
             View = view;
             Files = files;
             return Startup?.Task ?? Task.CompletedTask;

@@ -46,10 +46,10 @@ globalThis.companion = Object.freeze({
         }
         return true;
     },
-    open(view, theme) {
+    open(view, entry, theme) {
         if (status !== 0 || pending) return false;
         status = 1;
-        show(surface, view, theme).then(() => status = 2, () => status = -1);
+        show(surface, view, entry, theme).then(() => status = 2, () => status = -1);
         return true;
     },
     get status() { return surface.closed ? -1 : status; },

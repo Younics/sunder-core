@@ -82,6 +82,10 @@ internal static class CompanionBrowserRules
             || start >= Math.Max(page.TotalFiles, page.TotalViews)
             || page.Views.Count != Math.Clamp(page.TotalViews - start, 0, RuntimeBrowserPage.PageSize)
             || page.Files.Count != Math.Clamp(page.TotalFiles - start, 0, limit)) return false;
+        if (page.Ui is { } ui && (start != 0 || ui.Protocol != RuntimeBrowserUi.ProtocolV1 || !AssetName(ui.Entry)
+            || !ui.Entry.EndsWith(".js", StringComparison.Ordinal) && !ui.Entry.EndsWith(".mjs", StringComparison.Ordinal)
+            || ui.Links is { } links && (links.Name != RuntimeBrowserUi.LinksName
+                || links.Size is <= 0 or > RuntimeBrowserUi.MaxLinksBytes || !Hash(links.Sha256)))) return false;
         string? previous = null;
         foreach (var view in page.Views)
         {

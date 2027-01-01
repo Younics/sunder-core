@@ -1,0 +1,147 @@
+// Package entry for the generated Avalonia application. Only this module
+// knows about the framework files, the .NET loader and managed exports.
+export async function mount({viewId, theme, asset, release, services, navigation, draft, signal}) {
+    const calls = new Map(), links = new Map(), modules = new Map();
+    const base = "https://assets.invalid/";
+    const storage = "_content/Avalonia.Browser/storage.js";
+    let app, closing;
+    function dispose() {
+        return closing ??= (async () => {
+            try { await app?.Close(); }
+            finally {
+                for (const url of modules.values()) URL.revokeObjectURL(url);
+                modules.clear();
+                calls.clear();
+                links.clear();
+            }
+        })();
+    }
+
+    function moduleUrl(name, blob) {
+        signal.throwIfAborted();
+        if (!modules.has(name)) {
+            modules.set(name, URL.createObjectURL(blob ?? asset(name)));
+            release(name);
+        }
+        return modules.get(name);
+    }
+
+    // A blob has no useful relative base. Resolve generated import.meta
+    // references against an inert origin. The picker is the only module
+    // Avalonia imports outside the .NET resource hook.
+    async function loader(name, picker) {
+        const url = JSON.stringify(base + name);
+        const resolve = picker ? `,resolve:n=>{const u=new URL(n,${url}).href;return u===${JSON.stringify(base + storage)}?${JSON.stringify(picker)}:u}` : "";
+        const source = (await asset(name).text()).replaceAll("import.meta.url", url)
+            .replaceAll(/=\s*import\.meta;/g, `={url:${url}${resolve}};`);
+        return moduleUrl(name, new Blob([source], {type:"text/javascript"}));
+    }
+
+    function finishPicker({target, type}) {
+        if (!(target instanceof HTMLInputElement) || target.type !== "file" ||
+            target.parentNode !== document.body || target.webkitdirectory) return;
+        target.remove();
+        // The file dialog adapter awaits change. A dismissal emits only cancel.
+        if (type === "cancel" && !target.files.length) target.dispatchEvent(new Event("change"));
+    }
+
+    try {
+        let picker;
+        try { picker = moduleUrl(storage); }
+        catch { signal.throwIfAborted(); } // Packages without a picker can still open.
+        if (picker) {
+            document.addEventListener("change", finishPicker, {capture:true, signal});
+            document.addEventListener("cancel", finishPicker, {capture:true, signal});
+        }
+        const [main, avalonia] = await Promise.all([
+            loader("_framework/dotnet.js"), loader("_content/Avalonia.Browser/avalonia.js", picker)
+        ]);
+        globalThis.sunderPresentationAvalonia = () => avalonia;
+        const {dotnet} = await import(main);
+        signal.throwIfAborted();
+        const loaded = new Set();
+        const runtime = await dotnet.withApplicationArguments(viewId, theme)
+            .withConfig({loadAllSatelliteResources:true})
+            .withResourceLoader((kind, name, defaultUri, integrity, behavior) => {
+                let key = "_framework/" + name;
+                if (behavior === "resource") {
+                    // Satellite names can repeat across cultures.
+                    const url = new URL(defaultUri);
+                    const [, root, culture, file, ...extra] = url.pathname.split("/");
+                    if (url.origin !== "https://assets.invalid" || root !== "_framework" ||
+                        !culture || !/^[A-Za-z0-9-]+$/.test(culture) || file !== name ||
+                        extra.length || url.search || url.hash) throw new Error();
+                    key = "_framework/" + culture + "/" + file;
+                }
+                if (name.endsWith(".js")) return moduleUrl(key);
+                loaded.add(key);
+                return Promise.resolve(new Response(asset(key)));
+            }).create();
+        signal.throwIfAborted();
+        for (const key of loaded) release(key);
+        loaded.clear();
+        const config = runtime.getConfig();
+        if (Array.isArray(config.resources?.icu))
+            for (const item of config.resources.icu) release("_framework/" + item.name);
+        const exports = await runtime.getAssemblyExports(config.mainAssemblyName);
+        signal.throwIfAborted();
+        app = exports.Sunder.Presentation.PresentationApp;
+        if (app.DeferPresentation) app.DeferPresentation();
+        else {
+            // Older generated applications request WebGL first. Limit them
+            // to software rendering so they cannot evict other live panes.
+            const {WebRenderTargetRegistry, SoftwareRenderTarget} = await import(avalonia);
+            if (typeof WebRenderTargetRegistry?.createRenderTarget === "function" &&
+                typeof SoftwareRenderTarget === "function")
+                WebRenderTargetRegistry.createRenderTarget = canvas => new SoftwareRenderTarget(canvas);
+        }
+
+        async function receive(id, pending) {
+            const {kind, body} = await pending;
+            if (kind !== "item") calls.delete(id);
+            return kind + ":" + body;
+        }
+        const ready = Promise.withResolvers();
+        signal.throwIfAborted();
+        signal.addEventListener("abort", () => ready.reject(signal.reason), {once:true});
+        if (draft) globalThis.sunderPresentationDraft = draft;
+        Object.assign(globalThis, {
+            sunderPresentationHasServices: () => !signal.aborted,
+            sunderPresentationRequest(id, body) {
+                const call = services.open(body);
+                calls.set(id, call);
+                return receive(id, call.first);
+            },
+            sunderPresentationAdvance: id => receive(id, calls.get(id).advance()),
+            sunderPresentationSupply: (id, body) => receive(id, calls.get(id).supply(body)),
+            sunderPresentationCancel(id) {
+                calls.get(id)?.cancel();
+                calls.delete(id);
+            },
+            async sunderPresentationOpen(id, body) {
+                const stop = new AbortController();
+                links.set(id, stop);
+                try { return await navigation.open(JSON.parse(body), stop.signal); }
+                finally { links.delete(id); }
+            },
+            sunderPresentationCancelOpen: id => links.get(id)?.abort(),
+            sunderPresentationStatus: value => value === "ready" ? ready.resolve() : ready.reject(new Error()),
+        });
+        await Promise.race([ready.promise, runtime.runMain().then(() => ready.promise)]);
+        signal.throwIfAborted();
+        let link = 0;
+        return {
+            dispose,
+            theme: value => app.SetLightTheme?.(value === "light"),
+            present: () => app.Present?.(),
+            async prepareLink(parameters, stop) {
+                const id = ++link;
+                stop.addEventListener("abort", () => app.AbortLink?.(id), {once:true});
+                if (await app.PrepareLink?.(id, JSON.stringify(parameters))) return () => app.PresentLink(id);
+            },
+        };
+    } catch (error) {
+        await dispose();
+        throw error;
+    }
+}

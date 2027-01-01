@@ -83,6 +83,7 @@ try {
     assert.equal(files.get("/package/sunder-view-links.v1.txt").toString(),
         "example.presentation:example.presentation.home:example.presentation:example.presentation.other:sessionId");
     assert(files.has("/package/_content/Avalonia.Browser/storage.js"));
+    files.set("/package/sunder-bridge-v2.mjs", readFileSync(join(tasks, "Browser", "avalonia.mjs.in")));
     const paths = [...files.keys()].filter(path => path.startsWith("/package/"));
     files.set("/paths.json", JSON.stringify(paths));
     const shell = new URL("../../../languages/csharp/dotnet/host/Sunder.Browser/wwwroot/", import.meta.url);
@@ -90,8 +91,10 @@ try {
     const frame = readFileSync(new URL("presentation.html", shell), "utf8");
     // Simulate the user's two decisions in the disposable frame. Keep the
     // packaged modules, the real loader, the opaque origin and the CSP intact.
-    const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8");
-    files.set("/presentation.html", frame.replace("</body>", () => `<script>${picker}</script></body>`));
+    const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const pickerHash = createHash("sha256").update(picker).digest("base64");
+    files.set("/presentation.html", frame.replace("script-src ", `script-src 'sha256-${pickerHash}' `)
+        .replace("</body>", () => `<script type="module">${picker}</script></body>`));
     await runBrowserCheck(chrome, files, 120000);
     console.log("Browser presentation: source/prebuilt equality, isolation, startup, links, picker, draft handoff, rejection and shutdown passed.");
 } finally {

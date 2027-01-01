@@ -11,7 +11,7 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
     ICompanionWorkspaceSurface, ICompanionViewportSurface
 {
     // The verified asset cache already scopes byte arrays to an enrollment.
-    // Reuse a Blob only for the very same array and framework path, without
+    // Reuse a Blob only for the very same array and asset path, without
     // extending the lifetime of those bytes or trusting an earlier hash.
     private sealed record Attachment(string Name, JSObject Blob);
     private static readonly ConditionalWeakTable<byte[], Attachment> Blobs = new();
@@ -66,7 +66,7 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
         SetCover(_surface, box.X, box.Y, box.Width, box.Height, dim, dragging || overlay.HasValue, hidden);
     }
 
-    public async Task ShowAsync(RuntimeBrowserView view, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
+    public async Task ShowAsync(RuntimeBrowserView view, string entry, IReadOnlyDictionary<string, byte[]> files, CancellationToken token)
     {
         Content.LayoutUpdated += Arrange;
         Arrange(null, EventArgs.Empty);
@@ -82,7 +82,7 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
                 RememberBlob(bytes, name, blob);
             }
         }
-        await Show(_surface, view.ViewId, _light ? "light" : "dark", installedDesktop && view.ShowInHotbar).WaitAsync(token);
+        await Show(_surface, view.ViewId, entry, _light ? "light" : "dark", installedDesktop && view.ShowInHotbar).WaitAsync(token);
     }
 
     private void Arrange(object? sender, EventArgs args)
@@ -205,7 +205,7 @@ internal sealed partial class BrowserCompanionSurface(bool installedDesktop = fa
     [JSImport("cover", "surface")]
     private static partial void SetCover(JSObject surface, double x, double y, double width, double height, bool dim, bool blocked, bool hidden);
     [JSImport("show", "surface")]
-    private static partial Task Show(JSObject surface, string view, string theme, bool drafts);
+    private static partial Task Show(JSObject surface, string view, string entry, string theme, bool drafts);
     [JSImport("changeTheme", "surface")]
     private static partial void ChangeTheme(JSObject surface, bool light);
     [JSImport("reveal", "surface")]

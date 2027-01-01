@@ -38,6 +38,6 @@ internal sealed record CompanionViewRequest(string? SettingsPackage, BrowserView
             if (pair.Value.ValueKind != JsonValueKind.String || pair.Value.GetString() is not { Length: <= 512 } value
                 || value.Any(char.IsControl)) return null;
         }
-        return names.Count > 0 && link.Allows(names) ? new(null, link, parameters.GetRawText()) : null;
+        return (names.Count > 0 || link.Keys.Length == 0) && link.Allows(names) ? new(null, link, parameters.GetRawText()) : null;
     }
 }

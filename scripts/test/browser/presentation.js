@@ -5,6 +5,7 @@ const profile = JSON.stringify({
     maximumContentReferenceBytes: 0,
 });
 let step = "start";
+const entry = "sunder-bridge-v2.mjs";
 
 // Exercise the shell's real transfer list. Sending rows without it would
 // silently clone the small files and miss a non-transferable Blob entry.
@@ -24,7 +25,7 @@ async function exerciseTransfer(rows) {
         try {
             for (const [path, bytes] of rows) {
                 const file = shell.add(discarded, path, bytes);
-                const binary = bytes.length >= 65536 && /^_framework\/.*\.(wasm|dat)$/.test(path);
+                const binary = bytes.length >= 65536 && /\.(wasm|dat)$/.test(path);
                 if (binary) {
                     if (!(file instanceof Blob) || file.size !== bytes.length) throw new Error();
                     blobs.set(path, file);
@@ -41,7 +42,7 @@ async function exerciseTransfer(rows) {
         const small = rows.find(([name]) => name === "_framework/dotnet.js")[1];
         if (!small.length || !surface.rows.some(([, file]) => file instanceof Blob)) throw new Error();
         await Promise.all([
-            shell.show(surface, "example.presentation.home", "dark", true),
+            shell.show(surface, "example.presentation.home", entry, "dark", true),
             shell.wait(surface).then(message => {
                 const [, call, body] = /^(\d+):submit:(.+)$/.exec(message);
                 if (JSON.parse(body).operation !== "rpc.profile") throw new Error();
@@ -150,7 +151,8 @@ async function exercise(view, theme, width, expected, rows) {
             return new Promise(resolve => { port1.onmessage = e => resolve(rows ? e.data : e.data.status); });
         }
         let next = receive();
-        frame.contentWindow.postMessage({ protocol: "browser-bridge.v1", viewId: `example.presentation.${view}`, theme, rows },
+        frame.contentWindow.postMessage({ protocol: rows ? "sunder.ui.v1" : "browser-bridge.v1",
+            viewId: `example.presentation.${view}`, theme, rows, entry },
             "*", [port2]);
         if (expected === "bootstrap rejection") {
             if (await next !== "unavailable") throw new Error();

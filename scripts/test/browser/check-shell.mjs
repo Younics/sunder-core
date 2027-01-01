@@ -1,6 +1,7 @@
 // Check the disposable CI publish before running the script fixtures. The
 // public build uses a reserved origin and never receives deployment settings.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,6 +15,10 @@ for (const name of ["index.html", "launch.js", "profiles.js", "scanner.js", "sur
     assert.deepEqual(bytes, readFileSync(new URL(name, source)), name);
 }
 assert.equal(readFileSync(join(output, "companion-origin.txt"), "utf8").trim(), "https://companion.invalid");
+const frame = readFileSync(join(output, "presentation.html"), "utf8").replaceAll("\r\n", "\n");
+const bootstrap = frame.match(/<script type="module">([^]*?)<\/script>/u)[1];
+const digest = createHash("sha256").update(bootstrap).digest("base64");
+assert(frame.includes(`script-src 'sha256-${digest}' 'wasm-unsafe-eval' blob:;`), "Refresh the frame bootstrap hash.");
 const framework = join(output, "_framework");
 const files = readdirSync(framework);
 assert.ok(readFileSync(join(framework, "dotnet.js")).length > 0);
