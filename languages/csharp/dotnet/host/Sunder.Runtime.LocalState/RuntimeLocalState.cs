@@ -29,8 +29,11 @@ public static class RuntimeLocalState
             return Path.GetFullPath(configuredRoot);
         }
 
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(localApplicationData))
+        // Comparing an explicit connection file with the default must work
+        // before first use, without creating the user's XDG data directory.
+        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            OperatingSystem.IsLinux() ? Environment.SpecialFolderOption.DoNotVerify : Environment.SpecialFolderOption.None);
+        if (!Path.IsPathFullyQualified(localApplicationData))
         {
             throw new InvalidOperationException("The current user's local application data directory is unavailable.");
         }

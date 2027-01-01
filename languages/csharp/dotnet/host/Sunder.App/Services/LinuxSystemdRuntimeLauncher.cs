@@ -1181,7 +1181,7 @@ internal sealed class UnixDetachedRuntimeLauncher : RuntimePersistentLauncherBas
 
     private static string GetDefaultMarkerPath()
     {
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var localApplicationData = AppLocalState.ProfileDirectory(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(localApplicationData))
         {
             throw new InvalidOperationException("The current user's local application data directory is unavailable.");
