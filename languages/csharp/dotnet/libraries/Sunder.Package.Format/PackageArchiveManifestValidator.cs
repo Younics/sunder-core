@@ -11,6 +11,8 @@ public static class SunderPackageManifestValidator
         var expected = browser ? SunderPackageFormat.BrowserManifestVersion : SunderPackageFormat.CurrentManifestVersion;
         if (manifest.ManifestVersion != expected)
             errors.Add($"{prefix} manifest must declare manifestVersion {expected}.");
+        if (targets.Any(t => t?.Kind == SunderPackageFormat.NativeWorkerTargetKind))
+            errors.Add($"{prefix} native Workers require manifestVersion 3.");
         if (browser && !targets.Any(t => t?.Role == SunderPackageFormat.AppHostRole
                                          && SunderPackageFormat.IsRuntimeIdentifier(t.Rid)))
             errors.Add($"{prefix} Browser presentation requires a native App target.");

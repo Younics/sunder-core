@@ -213,6 +213,13 @@ internal static class SunderPortableArchive
             }
             PackageContractValidator.Validate(manifest, files, errors, validateDescriptorPayload: includeShared, ui: source.Ui);
             PackageDotNetWorkerValidator.Validate(manifest, files, errors, acquired);
+            foreach (var target in manifest.Targets!)
+            {
+                if (target is not { Kind: NativeWorkerTargetKind, Rid: { } rid }
+                    || !acquired.Contains(new(RuntimeHostRole, rid))) continue;
+                token.ThrowIfCancellationRequested();
+                NativeWorkerProfile.ValidateExecutable(files[NativeWorkerProfile.PayloadPath(rid)], rid);
+            }
             token.ThrowIfCancellationRequested();
             if (errors.Count != 0) throw new InvalidDataException(string.Join(" | ", errors));
             return new(manifest, index!, identity, includeUi ? source.Ui : null, inventory,

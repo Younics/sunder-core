@@ -8,7 +8,7 @@ public static class SunderPackageFormat
 
     public const int CurrentArchiveFormatVersion = 1;
     public const int CurrentManifestVersion = 1;
-    // Native-only authoring stays on V1. Only packages with a Browser presentation use V2.
+    // Legacy native App packages use V1, or V2 with a Browser presentation.
     public const int BrowserManifestVersion = 2;
     public const string BrowserRid = "browser-wasm";
     public const string BrowserTargetKind = "browser";
@@ -23,6 +23,8 @@ public static class SunderPackageFormat
     public const string AvaloniaTargetKind = "avalonia";
     public const string WebTargetKind = "web";
     public const string WorkerTargetKind = "worker";
+    public const string NativeWorkerTargetKind = "native-worker";
+    public const string NativeWorkerV1Capability = "native-worker.v1";
     public const string ExecutionRuntimeV1Capability = "execution-runtime.v1";
     internal const string WorkerFrameworkSelectionV1Capability = "worker-framework-selection.v1";
     internal const string RpcV1Capability = "rpc.v1";
@@ -101,7 +103,7 @@ public static class SunderPackageFormat
         => role switch
         {
             AppHostRole => kind is AvaloniaTargetKind or WebTargetKind or BrowserTargetKind,
-            RuntimeHostRole => kind is WorkerTargetKind,
+            RuntimeHostRole => kind is WorkerTargetKind or NativeWorkerTargetKind,
             _ => false,
         };
 
