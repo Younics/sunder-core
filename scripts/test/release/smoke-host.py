@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -20,14 +21,21 @@ binary = args.directory.resolve() / ("Sunder.Host.Supervisor.exe" if os.name == 
 with tempfile.TemporaryDirectory(prefix="sunder-host-smoke-") as directory:
     root = Path(directory).resolve()
     token = secrets.token_hex(32)
-    environment = dict(os.environ, SUNDER_HOST_STATE_ROOT=str(root / "host"), SUNDER_RUNTIME_STATE_ROOT=str(root / "runtime"),
-                       SUNDER_RUNTIME_BEARER_TOKEN=token, SUNDER_RUNTIME_CONNECTION_FILE=str(root / "host/connection/host.json"))
-    environment.pop("SUNDER_HOST_RUNTIME_PATH", None)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("SUNDER_")}
+    environment["SUNDER_RUNTIME_BEARER_TOKEN"] = token
+    if sys.platform == "linux":
+        # Use the product defaults in an empty profile. The XDG data directory
+        # must not need to exist before the first launch.
+        environment.update(HOME=str(root), XDG_DATA_HOME=str(root / "data"))
+        connection = root / "data/Sunder/host/v1/connection/host.json"
+    else:
+        connection = root / "host/connection/host.json"
+        environment.update(SUNDER_HOST_STATE_ROOT=str(root / "host"), SUNDER_RUNTIME_STATE_ROOT=str(root / "runtime"),
+                           SUNDER_RUNTIME_CONNECTION_FILE=str(connection))
     with (root / "host.log").open("wb") as log:
         process = subprocess.Popen([str(binary), "--urls", "http://127.0.0.1:0"], cwd=binary.parent,
                                    env=environment, stdout=log, stderr=subprocess.STDOUT)
         try:
-            connection = root / "host/connection/host.json"
             deadline = time.monotonic() + 90
             url = None
             def request(path, body=None, authenticated=True):
@@ -46,6 +54,8 @@ with tempfile.TemporaryDirectory(prefix="sunder-host-smoke-") as directory:
                     pass
                 time.sleep(0.2)
             else: raise RuntimeError("Nested packaged Runtime did not become ready")
+            if sys.platform == "linux" and not (root / "data/Sunder/runtime/v2/schema.json").is_file():
+                raise RuntimeError("Packaged Runtime did not use the isolated XDG data directory")
             try:
                 request("/api/host/v1/status", authenticated=False)
             except HTTPError as error:

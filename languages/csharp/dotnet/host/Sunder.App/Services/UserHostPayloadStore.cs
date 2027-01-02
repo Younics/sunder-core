@@ -273,7 +273,7 @@ internal sealed class UserHostPayloadStore
             return Path.Combine(scope.Root, "payloads");
         }
 
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var localApplicationData = AppLocalState.ProfileDirectory(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(localApplicationData))
         {
             throw new InvalidOperationException("The current user's local application data directory is unavailable.");
