@@ -180,7 +180,7 @@ try {
     const shell = new URL("../../../languages/csharp/dotnet/host/Sunder.Browser/wwwroot/", import.meta.url);
     files.set("/surface.js", readFileSync(new URL("surface.js", shell)));
     const frame = readFileSync(new URL("presentation.html", shell), "utf8");
-    // Simulate the user's two decisions in the disposable frame. Keep the
+    // Simulate file and folder selection and dismissal in the disposable frame. Keep the
     // packaged modules, the real loader, the opaque origin and the CSP intact.
     const picker = readFileSync(new URL("fixture/picker.js.in", import.meta.url), "utf8").replaceAll("\r\n", "\n");
     const pickerHash = createHash("sha256").update(picker).digest("base64");

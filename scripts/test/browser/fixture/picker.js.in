@@ -1,6 +1,7 @@
-let port, attempts = 0;
+let port, holdPicker, attempts = 0;
 addEventListener("message", event => {
     [port] = event.ports;
+    holdPicker = event.data.holdPicker;
     if (event.data.localDesktop && event.data.viewId === "example.presentation.settings") {
         // Install before .NET binds the function reference on its first call.
         Object.defineProperty(globalThis, "sunderPresentationRequest", {configurable:true, set(request) {
@@ -26,13 +27,29 @@ document.addEventListener("click", event => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
     event.preventDefault();
-    if (++attempts === 1) {
+    const kind = input.webkitdirectory ? "folder" : "file";
+    if (holdPicker === kind) {
+        const observer = new MutationObserver(() => {
+            if (input.isConnected) return;
+            observer.disconnect();
+            port.postMessage(`${kind} removed`);
+        });
+        observer.observe(document.body, { childList: true });
+        port.postMessage(`${kind} pending`);
+        return;
+    }
+    attempts++;
+    if (attempts === 1 || attempts === 3) {
         input.dispatchEvent(new Event("cancel"));
+    } else if (attempts === 4) {
+        input.dispatchEvent(new Event("change"));
     } else {
         const transfer = new DataTransfer();
-        transfer.items.add(new File(["From the browser"], "selection.txt", { type: "text/plain" }));
+        const file = new File(["From the browser"], "selection.txt", { type: "text/plain" });
+        if (input.webkitdirectory) Object.defineProperty(file, "webkitRelativePath", {value:"chosen/nested/selection.txt"});
+        transfer.items.add(file);
         input.files = transfer.files;
         input.dispatchEvent(new Event("change"));
     }
-    port.postMessage(document.querySelector("input[type=file]") ? "leaked input" : "input removed");
+    port.postMessage(document.querySelector("input[type=file]") ? "leaked input" : `${kind} removed`);
 }, true);

@@ -136,7 +136,7 @@ async function exerciseTransfer(rows) {
     }
 }
 
-async function exercise(view, theme, width, expected, rows, localDesktop = false) {
+async function exercise(view, theme, width, expected, rows, localDesktop = false, holdPicker) {
     step = `${view} ${expected}`;
     const frame = document.createElement("iframe");
     frame.sandbox = "allow-scripts";
@@ -154,7 +154,7 @@ async function exercise(view, theme, width, expected, rows, localDesktop = false
         }
         let next = receive();
         frame.contentWindow.postMessage({ protocol: rows ? "sunder.ui.v1" : "browser-bridge.v1",
-            viewId: `example.presentation.${view}`, theme, rows, entry, localDesktop },
+            viewId: `example.presentation.${view}`, theme, rows, entry, localDesktop, holdPicker },
             "*", [port2]);
         if (expected === "bootstrap rejection") {
             if (await next !== "unavailable") throw new Error();
@@ -247,9 +247,18 @@ async function exercise(view, theme, width, expected, rows, localDesktop = false
                 }
             }
             if (view === "picker" && expected === "ready") {
-                for (const decision of ["cancel", "select"]) {
+                for (const decision of ["file cancel", "file select", "folder cancel", "folder empty", "folder select"]) {
                     step = `picker ${decision} cleanup`;
-                    if (await next !== "input removed") throw new Error();
+                    const kind = decision.split(" ")[0];
+                    if (kind === holdPicker) {
+                        step = `close during ${kind} selection`;
+                        if (await next !== `${kind} pending`) throw new Error();
+                        next = receive();
+                        port1.postMessage("close");
+                        if (await next !== `${kind} removed` || await receive() !== "closed") throw new Error();
+                        return;
+                    }
+                    if (await next !== `${kind} removed`) throw new Error();
                     next = receive();
                 }
                 step = "picker read";
@@ -296,6 +305,10 @@ try {
     await exercise("other", "dark", 360, "reject profile", rows);
     await exercise("other", "dark", 360, "ready", rows);
     await exercise("picker", "dark", 360, "ready", rows);
+    if (portable) {
+        for (const kind of ["file", "folder"])
+            await exercise("picker", "dark", 360, "ready", rows, false, kind);
+    }
     // Missing runtime bytes must fail inside the sandbox before any service call.
     const incomplete = rows.filter(([path]) => !/^_framework\/dotnet\.native(?:\.[\w-]+)?\.wasm$/.test(path));
     if (incomplete.length !== rows.length - 1) throw new Error();

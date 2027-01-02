@@ -37,21 +37,66 @@ export async function mount({viewId, theme, localDesktop, asset, release, servic
         return moduleUrl(name, new Blob([source], {type:"text/javascript"}));
     }
 
-    function finishPicker({target, type}) {
+    // Keep storage lazy. Avalonia's directory polyfill requires a first file
+    // to derive the root name. Resolve a dismissal as no folder, without
+    // passing an empty file list to that code or requesting native handles.
+    let dismissed;
+    function pickerModule() {
+        const url = JSON.stringify(moduleUrl(storage));
+        globalThis.sunderPresentationPickFolder = async open => {
+            if (dismissed || signal.aborted) return null;
+            dismissed = Promise.withResolvers();
+            try { return await Promise.race([dismissed.promise, open()]); }
+            finally { dismissed = null; }
+        };
+        const wrapper = new Blob([`
+            export * from ${url};
+            import { StorageProvider as Provider } from ${url};
+            export class StorageProvider extends Provider {
+                static selectFolderDialog(...args) {
+                    return globalThis.sunderPresentationPickFolder(() => super.selectFolderDialog(...args));
+                }
+            }`], {type:"text/javascript"});
+        const picker = URL.createObjectURL(wrapper);
+        modules.set("picker", picker);
+        return picker;
+    }
+
+    function finishPicker(event) {
+        const {target, type} = event;
         if (!(target instanceof HTMLInputElement) || target.type !== "file" ||
-            target.parentNode !== document.body || target.webkitdirectory) return;
+            target.parentNode !== document.body) return;
         target.remove();
+        if (target.webkitdirectory) {
+            if (type === "cancel" || !target.files.length) {
+                event.stopImmediatePropagation();
+                dismissed?.resolve(null);
+            }
+            return;
+        }
         // The file dialog adapter awaits change. A dismissal emits only cancel.
         if (type === "cancel" && !target.files.length) target.dispatchEvent(new Event("change"));
     }
 
     try {
         let picker;
-        try { picker = moduleUrl(storage); }
+        try { picker = pickerModule(); }
         catch { signal.throwIfAborted(); } // Packages without a picker can still open.
         if (picker) {
             document.addEventListener("change", finishPicker, {capture:true, signal});
             document.addEventListener("cancel", finishPicker, {capture:true, signal});
+            // A navigation can be awaiting the polyfill when the frame
+            // retires. Unblock it before Close joins the navigation task.
+            signal.addEventListener("abort", () => {
+                for (const input of document.querySelectorAll("body > input[type=file]")) {
+                    input.remove();
+                    if (!input.webkitdirectory) {
+                        input.value = "";
+                        input.dispatchEvent(new Event("change"));
+                    }
+                }
+                dismissed?.resolve(null);
+            }, {once:true});
         }
         const [main, avalonia] = await Promise.all([
             loader("_framework/dotnet.js"), loader("_content/Avalonia.Browser/avalonia.js", picker)
