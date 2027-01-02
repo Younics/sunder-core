@@ -20,6 +20,8 @@ public sealed record InstalledPackageDescriptor(
     public string? PolicyErrorCode { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? DependencyBlockReason { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourcePackageContentIdentity { get; init; }
 
     private IReadOnlyList<PackageRpcContractUseDescriptor> _rpcContractUses =
         RuntimeContractCollections.Freeze(RpcContractUses ?? []);

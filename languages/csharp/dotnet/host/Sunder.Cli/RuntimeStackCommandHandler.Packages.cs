@@ -7,6 +7,11 @@ internal sealed partial class RuntimeStackCommandHandler
 {
     private async Task<(int ExitCode, object? Preflight)> PreparePackageRequirementsAsync(SunderStackManifest manifest, ImportStackCommand command, CancellationToken token)
     {
+        if (command.NativeWorkerApprovals is { Count: > 0 } && (manifest.Packages is not { Count: > 0 } || options.RegistryApiUrl is null))
+        {
+            output.Error("Native approval requires a Stack package installation plan.", "runtime.registry.consent_required");
+            return (CliExitCodes.Conflict, null);
+        }
         if ((manifest.Packages?.Count ?? 0) == 0) return (CliExitCodes.Success, null);
         if (options.RegistryApiUrl is null)
         {
@@ -25,18 +30,20 @@ internal sealed partial class RuntimeStackCommandHandler
         var preflight = CliPackageChangePreflight.Create(plan);
         var data = CliJsonData.RegistryPackageExecution(preflight, command.DryRun, result: null);
         output.Data(data);
-        var exit = CliRenderers.RegistryPackagePreflight(output, preflight, command.ApproveSensitiveCapabilities, null);
+        var approved = CliPackageChangePreflight.Approved(preflight.RequiredCapabilityConsents, command.ApproveSensitiveCapabilities, command.NativeWorkerApprovals);
+        var exit = CliRenderers.RegistryPackagePreflight(output, preflight, approved, null);
         if (exit != CliExitCodes.Success) return (exit, data);
-        if (command.DryRun || plan.Items.Count == 0) return (CliExitCodes.Success, data);
-        if (preflight.RequiredCapabilityConsents.Count > 0 && !command.ApproveSensitiveCapabilities)
+        if (command.DryRun) return (CliExitCodes.Success, data);
+        if (!approved)
         {
-            output.Error("Review package capabilities and rerun with '--yes --approve-sensitive-capabilities'.", "runtime.registry.consent_required");
+            output.Error("Review the Stack package content and required Worker approvals before using '--yes'.", "runtime.registry.consent_required");
             return (CliExitCodes.Conflict, data);
         }
+        if (plan.Items.Count == 0) return (CliExitCodes.Success, data);
         var applied = await packages.ApplyRegistryPackagePlanAsync(request with
         {
             ExpectedResolutionFingerprint = plan.ResolutionFingerprint,
-            CapabilityConsents = command.ApproveSensitiveCapabilities ? preflight.RequiredCapabilityConsents : [],
+            CapabilityConsents = preflight.RequiredCapabilityConsents,
         }, token).ConfigureAwait(false);
         output.Data(CliJsonData.RegistryPackageExecution(preflight, command.DryRun, applied));
         return (CliRenderers.RegistryPackageChange(output, applied, includePlan: false, writeData: false),

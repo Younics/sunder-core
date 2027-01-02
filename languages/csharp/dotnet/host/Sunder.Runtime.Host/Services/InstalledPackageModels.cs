@@ -86,7 +86,9 @@ internal sealed record InstalledPackageExecutionRuntimeBindingRecord(
 internal sealed record InstalledPackageCapabilityGrant(
     [property: JsonPropertyName("capability")] string Capability,
     [property: JsonPropertyName("packageVersion")] string PackageVersion,
-    [property: JsonPropertyName("manifestSha256")] string ManifestSha256);
+    [property: JsonPropertyName("manifestSha256")] string ManifestSha256,
+    [property: JsonPropertyName("sourcePackageContentIdentity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SourcePackageContentIdentity = null);
 
 internal sealed record InstalledPackageProvenanceRecord(
     [property: JsonPropertyName("sourceKind")] InstalledPackageSourceKind SourceKind,

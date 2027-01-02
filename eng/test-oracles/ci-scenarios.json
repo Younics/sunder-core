@@ -7,6 +7,10 @@
     ],
     "environment": { "SUNDER_REQUIRE_DOTNET_TEMPLATE_HOST_SMOKE": "1", "SUNDER_REQUIRE_NODE_TEMPLATE_HOST_SMOKE": "1" }
   },
+  "native-template-host": {
+    "selectors": [{ "externalEnvironment": "SUNDER_REQUIRE_NATIVE_TEMPLATE_HOST_SMOKE" }],
+    "environment": { "SUNDER_REQUIRE_NATIVE_TEMPLATE_HOST_SMOKE": "1" }
+  },
   "interop": {
     "component": "dotnet", "profile": "portable", "consumers": ["host", "npm"],
     "selectors": [

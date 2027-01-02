@@ -13,7 +13,8 @@ internal sealed record PackageSessionDevOverlay(
     string Folder,
     bool Watch,
     PackageSessionOverlayOwner Owner,
-    string? OwnerId = null)
+    string? OwnerId = null,
+    string? ApprovedNativeContentIdentity = null)
 {
     public string OwnerKey => Owner == PackageSessionOverlayOwner.AppInvocation
         ? $"app:{OwnerId ?? throw new InvalidOperationException("An App invocation overlay requires an owner id.")}"

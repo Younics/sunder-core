@@ -805,6 +805,13 @@ test("runtime model retains theories, dynamic Node declarations, platform owners
     === "Sunder.Runtime.Host.Tests.LivePlatformRegistryRuntimeTests.RealCatalogPolicyAdmitsOfflineStackAndRevocationSurvivesRestart");
   assert.ok(live.externalPrerequisites.some((item) => item.name === "SUNDER_LIVE_PLATFORM_INPUT" && item.pathKind === "file"));
   assert.ok(live.externalPrerequisites.some((item) => item.name === "SUNDER_LIVE_PLATFORM_PHASE" && item.kind === "environment"));
+  const native = selectScenario("native-template-host", declarations);
+  assert.equal(native.environment.SUNDER_REQUIRE_NATIVE_TEMPLATE_HOST_SMOKE, "1");
+  assert.equal(native.tests.length, 1);
+  assert.equal(native.tests[0].primaryLane, "release-artifact");
+  const inputs = native.tests[0].externalPrerequisites;
+  assert.ok(inputs.some(item => item.name === "SUNDER_NATIVE_TEMPLATE_ARCHIVE" && item.pathKind === "file"));
+  assert.ok(inputs.some(item => item.name === "SUNDER_NATIVE_TEMPLATE_ARCHIVE_SHA256" && item.kind === "environment"));
   const official = declarations.filter((item) => item.source.endsWith("/CurrentRidExecutionRuntimeHostIntegrationTests.cs"));
   assert.ok(official.length > 0);
   assert.ok(official.every((item) => item.primaryLane === "official-runtime"));

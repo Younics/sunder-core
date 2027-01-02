@@ -26,11 +26,12 @@ internal sealed partial class PackageSessionLifecycleService
             var conflict = sources.DevOverlays.FirstOrDefault(existing =>
                 !string.Equals(existing.OwnerId, ownerId, StringComparison.Ordinal)
                 && string.Equals(existing.PackageId, replacement.PackageId, StringComparison.OrdinalIgnoreCase)
-                && !PathsEqual(existing.Folder, replacement.Folder));
+                && (!PathsEqual(existing.Folder, replacement.Folder)
+                    || existing.ApprovedNativeContentIdentity != replacement.ApprovedNativeContentIdentity));
             if (conflict is not null)
             {
                 throw new RuntimeConflictException(
-                    $"Dev package '{replacement.PackageId}' is already owned from folder '{conflict.Folder}' and cannot also use '{replacement.Folder}'.");
+                    $"Dev package '{replacement.PackageId}' is already owned from folder '{conflict.Folder}' and cannot also use '{replacement.Folder}' with a different folder or approval.");
             }
         }
 
@@ -96,6 +97,9 @@ internal sealed partial class PackageSessionLifecycleService
             {
                 throw new RuntimeValidationException("A dev package owner folder cannot be empty.");
             }
+            if (requested.ApprovedNativeContentIdentity is { } approval
+                && (requested.Watch || !PackageSensitiveCapabilityPolicy.IsSha256(approval)))
+                throw new RuntimeValidationException("A native development Worker requires one exact output SHA-256 without automatic reload.");
 
             var fullPath = Path.GetFullPath(requested.Folder);
             var identity = await ReadDevPackageIdentityAsync(fullPath, cancellationToken);
@@ -108,6 +112,8 @@ internal sealed partial class PackageSessionLifecycleService
 
             if (overlays.TryGetValue(packageId, out var existing))
             {
+                if (existing.ApprovedNativeContentIdentity != requested.ApprovedNativeContentIdentity)
+                    throw new RuntimeConflictException($"Dev package '{packageId}' cannot have conflicting native approvals.");
                 if (!PathsEqual(existing.Folder, fullPath))
                 {
                     throw new RuntimeConflictException(
@@ -123,7 +129,8 @@ internal sealed partial class PackageSessionLifecycleService
                 fullPath,
                 requested.Watch,
                 PackageSessionOverlayOwner.AppInvocation,
-                ownerId);
+                ownerId,
+                requested.ApprovedNativeContentIdentity);
         }
 
         return overlays.Values
@@ -155,6 +162,7 @@ internal sealed partial class PackageSessionLifecycleService
         var rightById = right.ToDictionary(static overlay => overlay.PackageId, StringComparer.OrdinalIgnoreCase);
         return left.All(overlay =>
             rightById.TryGetValue(overlay.PackageId, out var candidate)
+            && overlay.ApprovedNativeContentIdentity == candidate.ApprovedNativeContentIdentity
             && PathsEqual(overlay.Folder, candidate.Folder));
     }
 

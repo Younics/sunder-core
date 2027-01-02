@@ -18,7 +18,12 @@ public sealed record RuntimePrepareDevPackageImportsRequest(string Folder, strin
 /// <summary>Identifies retained development import evidence; this is not a publication or installation receipt.</summary>
 public sealed record RuntimeDevPackageImportsPrepared(string PackageId, string Version, string ManifestSha256, int PackageArtifacts, int PlatformCatalogs);
 
-public sealed record DevPackageOwnerFolder(string Folder, bool Watch);
+public sealed record DevPackageOwnerFolder(string Folder, bool Watch)
+{
+    /// <summary>Explicit permission for one complete, verified development output. Never applies to rebuilt bytes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApprovedNativeContentIdentity { get; init; }
+}
 
 public sealed record DevPackageOwnerMutationRequest(
     Guid RuntimeInstanceId,

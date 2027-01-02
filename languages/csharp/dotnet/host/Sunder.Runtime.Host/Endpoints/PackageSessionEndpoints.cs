@@ -30,7 +30,7 @@ internal static class PackageSessionEndpoints
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!peer.IsSupervisor(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            return Results.Ok(await management.ExchangeAsync(call, token));
+            return Results.Ok(await management.ExchangeAsync(call, token, peer.IsDesktop(context)));
         });
 
         group.MapPost("companion/browser/page", async (RuntimeBrowserPageRequest request, HttpContext context, CompanionServicePeer peer,

@@ -89,7 +89,8 @@ internal sealed class PackageInstallationApproval(RuntimePackageRuntimePrerequis
                         artifact.ManifestSha256, artifact.ProjectionContentIdentity, artifact.ProjectionFormatVersion }).ToArray(),
             }).ToArray(),
             Consents = plan.RequiredCapabilityConsents.OrderBy(item => item.PackageId, StringComparer.Ordinal)
-                .Select(item => new { item.PackageId, item.PackageVersion, item.ManifestSha256, Capabilities = item.Capabilities.Order(StringComparer.Ordinal).ToArray() }).ToArray(),
+                .Select(item => new { item.PackageId, item.PackageVersion, item.ManifestSha256, item.SourcePackageContentIdentity,
+                    Capabilities = item.Capabilities.Order(StringComparer.Ordinal).ToArray() }).ToArray(),
         });
 
     private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));

@@ -26,6 +26,15 @@ internal sealed record RegistryArtifactFixture(
         var validation = await SunderPackageArchiveInspector.ValidateExtractedPackageAsync(sourceRoot);
         Assert.True(validation.Success, string.Join(Environment.NewLine, validation.Errors));
         var sourceArchiveSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{packageId}:{version}:{name}")));
+        return await FromSourceAsync(artifactRoot, sourceRoot, validation, name, origin, sourceArchiveSha256, currentVersion);
+    }
+
+    internal static async Task<RegistryArtifactFixture> FromSourceAsync(string artifactRoot, string sourceRoot,
+        SunderPackageArchiveValidationResult validation, string name, string origin, string sourceArchiveSha256,
+        string? currentVersion = null)
+    {
+        var packageId = validation.Manifest!.Id!;
+        var version = validation.Manifest.Version!;
         var packageContentIdentity = PackageSessionPreparer.ComputeContentIdentity(sourceRoot);
         var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
         var manifestRoles = (validation.Manifest!.Targets ?? []).Where(target => target?.Role is not null)

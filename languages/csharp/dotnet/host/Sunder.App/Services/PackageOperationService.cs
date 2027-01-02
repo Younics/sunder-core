@@ -238,23 +238,6 @@ internal sealed partial class PackageOperationService : IPackageOperationExecuto
             }, cancellationToken);
     }
 
-    public Task<BackgroundTaskSnapshot?> EnqueueLocalInstallAsync(
-        string packagePath,
-        string expectedSha256,
-        bool deleteAfterUse)
-        => EnqueueLocalInstallAsync(
-            packagePath,
-            expectedSha256,
-            deleteAfterUse,
-            capabilityConsent: null);
-
-    public Task<BackgroundTaskSnapshot?> EnqueueLocalInstallAsync(
-        string packagePath,
-        string expectedSha256,
-        bool deleteAfterUse,
-        PackageCapabilityConsent? capabilityConsent)
-        => EnqueueLocalInstallAsync(new PackageArchiveSelection(packagePath, expectedSha256, deleteAfterUse, capabilityConsent));
-
     public Task<BackgroundTaskSnapshot?> EnqueueMarketplaceUpdateAsync(
         string packageId,
         string displayName,

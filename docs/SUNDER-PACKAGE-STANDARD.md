@@ -172,6 +172,15 @@ An exact target key may appear only once. Payload layers without a matching decl
 
 Every `worker` target must require `execution-runtime.v1`, `rpc.v1` and `worker-protocol.v2`. Its entry point is a module loaded by the exact bound execution runtime in an independently supervised process. A C# worker entry point is the official managed `.dll` directly under `lib/`; a Node worker entry point is a `.cjs` module. Package apphosts, directly executable module entry points, legacy protocol capabilities, and generic `dotnet` or `process` capabilities are rejected. [Manifest V3 Worker targets](../specs/ui/v1/portable-package.md#worker-targets) define a separate `native-worker` kind for standalone executables.
 
+Standalone Workers run with the Host user's access. They require [local approval
+of the verified release](SUNDER-CLI.md#approving-standalone-workers), including
+for development. Paired clients cannot approve installation or re-enable a
+native Worker. The Host selects its exact RID, verifies the executable in a
+read-only projection, and launches it directly with no arguments, a restricted
+environment and dedicated Worker V2 pipes. A durable lease protects that
+projection until the contained process tree has stopped. Supervision is not a
+sandbox. Package service permissions remain independently enforced.
+
 .NET 11 package builds add `worker-framework-selection.v1` to each Worker.
 This requires a Host that checks the Worker target framework during package
 selection, including for packages without an App target.

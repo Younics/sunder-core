@@ -313,6 +313,40 @@ public sealed class PackageProjectionCacheTests
     }
 
     [Fact]
+    public async Task StandaloneReservationPreservesTheProjectionUntilTheExactProcessTreeIsAccountedFor()
+    {
+        using var fixture = ProjectionFixture.Create(gracePeriod: TimeSpan.Zero);
+        var leases = Path.Combine(fixture.StateRoot, "execution-runtimes", "leases");
+        var cache = fixture.CreateCache(new TestProcessIdentityProvider(PackageProjectionProcessProbe.BirthMismatch), leases);
+        var owner = fixture.CreateOwner("runtime-generation") with { OwnerKind = "runtime-host" };
+        await using var acquisition = await cache.GetOrBuildAndLeaseAsync(fixture.CreateRequest(PackageProjectionRole.Runtime), owner);
+        var id = Guid.NewGuid().ToString("N");
+        var path = Path.Combine(Directory.CreateDirectory(leases).FullName, id + ".json");
+        await WriteProcessTreeLeaseAsync(path, id, hasContainment: true, native: acquisition);
+        await acquisition.BindToProcessTreeLeaseAsync(id);
+        var original = await File.ReadAllTextAsync(path);
+        foreach (var (field, different) in new[]
+        {
+            ("nativeProjectionKey", new string('b', 64)),
+            ("packageId", "test.other"),
+            ("hostInstanceId", Guid.NewGuid().ToString()),
+            ("generationId", "unrelated"),
+            ("runtimeRootPath", fixture.SourceRoot),
+        })
+        {
+            var document = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+            document[field] = different;
+            await File.WriteAllTextAsync(path, document.ToJsonString());
+            var result = await cache.CollectGarbageAsync(new HashSet<string>());
+            Assert.Equal(1, result.ActiveLeaseCount);
+            Assert.True(Directory.Exists(acquisition.RootPath));
+        }
+        await File.WriteAllTextAsync(path, original);
+        Assert.Equal(1, await cache.RecoverLeasesAsync());
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
     public async Task MalformedDurableProcessTreeEvidenceFailsClosed()
     {
         using var fixture = ProjectionFixture.Create();
@@ -486,7 +520,8 @@ public sealed class PackageProjectionCacheTests
     private static Task WriteProcessTreeLeaseAsync(
         string path,
         string leaseId,
-        bool hasContainment)
+        bool hasContainment,
+        PackageProjectionAcquisition? native = null)
     {
         var reservedAtUtc = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
         var containmentProcessId = 2_000_000_000;
@@ -501,11 +536,12 @@ public sealed class PackageProjectionCacheTests
         {
             schemaVersion = 2,
             leaseId,
-            hostInstanceId = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            hostInstanceId = native?.Owner.HostInstanceId ?? Guid.Parse("11111111-1111-1111-1111-111111111111"),
             packageId = "test.package",
-            generationId = "test-generation",
+            generationId = native?.Owner.GenerationId ?? "test-generation",
             activationId = Guid.Parse("22222222-2222-2222-2222-222222222222"),
-            contentIdentity = new string('a', 64),
+            contentIdentity = native?.Reference.SourceContentIdentity ?? new string('a', 64),
+            nativeProjectionKey = native?.Reference.CacheKey,
             reservedAtUtc,
             processStartRequestedAtUtc = hasContainment ? reservedAtUtc.AddSeconds(1) : (DateTimeOffset?)null,
             containmentGeneration = hasContainment
@@ -521,8 +557,8 @@ public sealed class PackageProjectionCacheTests
             processId = hasContainment ? processId : (int?)null,
             processBirthIdentity = hasContainment ? "worker-birth" : null,
             processStartedAtUtc = hasContainment ? reservedAtUtc.AddSeconds(4) : (DateTimeOffset?)null,
-            executablePath = hasContainment ? Path.GetFullPath(path) : null,
-            runtimeRootPath = hasContainment ? Path.GetDirectoryName(Path.GetFullPath(path)) : null,
+            executablePath = hasContainment ? native is null ? Path.GetFullPath(path) : Path.Combine(native.RootPath, "entry.bin") : null,
+            runtimeRootPath = hasContainment ? native?.RootPath ?? Path.GetDirectoryName(Path.GetFullPath(path)) : null,
             attachedAtUtc = hasContainment ? reservedAtUtc.AddSeconds(5) : (DateTimeOffset?)null,
         };
         return File.WriteAllTextAsync(

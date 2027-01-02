@@ -57,6 +57,24 @@ public sealed partial class DevPackageOwnerSessionTests
     }
 
     [Fact]
+    public async Task Acquire_ChangingOnlyTheNativeApprovalRequiresAnotherMutation()
+    {
+        var client = new OwnerClient(Guid.NewGuid()) { FailMutationOnCall = 1 };
+        await using var session = CreateSession(client);
+        var first = new DevPackageOwnerFolder("same", false) { ApprovedNativeContentIdentity = new('a', 64) };
+        var next = first with { ApprovedNativeContentIdentity = new('b', 64) };
+        await Assert.ThrowsAsync<HttpRequestException>(() => session.AcquireAsync([first]));
+        var second = await session.AcquireAsync([next]);
+        var third = await session.AcquireAsync(["same"], watch: false);
+        Assert.Equal(2, second.Revision);
+        Assert.Equal(3, third.Revision);
+        Assert.Equal(client.Mutations[0].MutationId, client.Mutations[1].MutationId);
+        Assert.NotEqual(second.MutationId, third.MutationId);
+        Assert.Equal([first.ApprovedNativeContentIdentity, first.ApprovedNativeContentIdentity, next.ApprovedNativeContentIdentity, null],
+            client.Mutations.Select(mutation => Assert.Single(mutation.Folders).ApprovedNativeContentIdentity));
+    }
+
+    [Fact]
     public async Task Acquire_SameFolderRevalidatesHostOwnershipAndReacquiresReapedLease()
     {
         var client = new OwnerClient(Guid.NewGuid()) { RejectFirstHeartbeat = true };

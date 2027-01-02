@@ -24,15 +24,16 @@ internal sealed class DevPackageCommandHandler(
     }
 
     public Task<int> ExecuteAsync(RunDevPackageCommand command, CancellationToken token)
-        => ExecuteAsync(command.Folder, command.Watch, hold: true, token);
+        => ExecuteAsync(command.Folder, command.Watch, hold: true, command.ApprovedNativeContentIdentity, token);
 
     public Task<int> ExecuteAsync(SmokeDevPackageCommand command, CancellationToken token)
-        => ExecuteAsync(command.Folder, watch: false, hold: false, token);
+        => ExecuteAsync(command.Folder, watch: false, hold: false, command.ApprovedNativeContentIdentity, token);
 
     private async Task<int> ExecuteAsync(
         string folder,
         bool watch,
         bool hold,
+        string? nativeApproval,
         CancellationToken token)
     {
         var fullPath = Path.GetFullPath(folder);
@@ -45,7 +46,10 @@ internal sealed class DevPackageCommandHandler(
         var session = runtime.CreateDevPackageOwnerSession(ReportSessionFault);
         try
         {
-            var lease = await session.AcquireAsync([fullPath], watch, token).ConfigureAwait(false);
+            var lease = nativeApproval is null
+                ? await session.AcquireAsync([fullPath], watch, token).ConfigureAwait(false)
+                : await session.AcquireAsync([new DevPackageOwnerFolder(fullPath, watch)
+                    { ApprovedNativeContentIdentity = nativeApproval }], token).ConfigureAwait(false);
             WriteResult(lease, fullPath, watch, hold);
             if (!hold)
             {

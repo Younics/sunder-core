@@ -11,6 +11,10 @@ public interface IDevPackageOwnerSession : IAsyncDisposable
         bool watch,
         CancellationToken cancellationToken = default);
 
+    Task<DevPackageOwnerLeaseResponse> AcquireAsync(
+        IReadOnlyList<DevPackageOwnerFolder> folders, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This owner session does not support individual development package approvals.");
+
     Task ReleaseAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Observes only the original acknowledged lease. Never acquires, retargets or resolves a mutation.</summary>
@@ -161,17 +165,25 @@ public sealed partial class DevPackageOwnerSession : IDevPackageOwnerSession
 
     internal string OwnerToken { get; private set; }
 
-    public async Task<DevPackageOwnerLeaseResponse> AcquireAsync(
+    public Task<DevPackageOwnerLeaseResponse> AcquireAsync(
         IReadOnlyList<string> folders,
         bool watch,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(folders);
+        return AcquireAsync(folders.Select(folder => new DevPackageOwnerFolder(folder, watch)).ToArray(), cancellationToken);
+    }
+
+    public async Task<DevPackageOwnerLeaseResponse> AcquireAsync(
+        IReadOnlyList<DevPackageOwnerFolder> folders, CancellationToken cancellationToken = default)
+    {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(folders);
         var desiredFolders = folders
-            .Select(folder => new DevPackageOwnerFolder(
-                Path.GetFullPath(folder ?? throw new ArgumentException("A development package folder cannot be null.", nameof(folders))),
-                watch))
+            .Select(folder => folder with
+            {
+                Folder = Path.GetFullPath(folder.Folder ?? throw new ArgumentException("A development package folder cannot be null.", nameof(folders))),
+            })
             .OrderBy(static folder => folder.Folder, PathComparer)
             .ThenBy(static folder => folder.Watch)
             .ToArray();
@@ -747,6 +759,7 @@ public sealed partial class DevPackageOwnerSession : IDevPackageOwnerSession
         => left is not null
            && left.Count == right.Count
            && left.Zip(right).All(pair => pair.First.Watch == pair.Second.Watch
+                                          && pair.First.ApprovedNativeContentIdentity == pair.Second.ApprovedNativeContentIdentity
                                           && PathComparer.Equals(pair.First.Folder, pair.Second.Folder));
 
     private static bool LeaseMatches(

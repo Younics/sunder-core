@@ -168,6 +168,45 @@ internal sealed partial class CliCommandParser
         return option;
     }
 
+    private static Option<string[]> AddNativeApproval(Command command, Option<bool>? dryRun = null)
+    {
+        var option = new Option<string[]>("--approve-native-worker")
+        {
+            Description = dryRun is null
+                ? "Allow native execution of this exact development output without automatic reload."
+                : "Allow native execution of this exact package content. Repeat for each reviewed Worker.",
+            HelpName = "content-sha256",
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = false,
+        };
+        command.Options.Add(option);
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(option) is not { Length: > 0 } values) return;
+            if ((dryRun is null ? values.Length != 1 : result.GetValue(dryRun)) || values.Length > 128
+                || values.Distinct(StringComparer.Ordinal).Count() != values.Length
+                || values.Any(value => value.Length != 64 || !value.All(char.IsAsciiHexDigitLower)))
+                result.AddError("Use '--approve-native-worker' only when applying changes, once per reviewed lowercase package content SHA-256.");
+        });
+        return option;
+    }
+
+    private static Option<string[]> StackSelections(string name, string description)
+    {
+        var option = new Option<string[]>(name)
+        {
+            Description = description,
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = false,
+        };
+        option.Validators.Add(result =>
+        {
+            if (result.Tokens.Count > 128 || result.Tokens.Any(token => string.IsNullOrWhiteSpace(token.Value) || token.Value.Length > 4096))
+                result.AddError($"Option '{name}' accepts at most 128 nonempty selections of at most 4096 characters.");
+        });
+        return option;
+    }
+
     private static Option<bool> Flag(string name, string description, bool recursive = false)
     {
         var option = new Option<bool>(name)

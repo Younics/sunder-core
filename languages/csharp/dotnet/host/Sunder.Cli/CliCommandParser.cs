@@ -175,6 +175,7 @@ internal sealed partial class CliCommandParser
             "Explicitly approve exact sensitive worker capabilities shown by Runtime preflight.");
         var yes = Flag("--yes", "Apply the exact Runtime-generated Registry install preflight.");
         var dryRun = Flag("--dry-run", "Show Registry package/runtime bytes and conflicts without applying changes.");
+        var native = AddNativeApproval(install, dryRun);
         install.Arguments.Add(packageId);
         install.Options.Add(file);
         install.Options.Add(version);
@@ -211,7 +212,8 @@ internal sealed partial class CliCommandParser
                     path,
                     result.GetValue(allowDowngrade),
                     result.GetValue(reinstall),
-                    result.GetValue(approveSensitiveCapabilities));
+                    result.GetValue(approveSensitiveCapabilities),
+                    result.GetValue(native));
             var exactVersion = result.GetValue(version);
             return new InstallRegistryPackageCommand(
                 result.GetRequiredValue(packageId),
@@ -220,7 +222,8 @@ internal sealed partial class CliCommandParser
                 result.GetValue(allowDowngrade),
                 result.GetValue(reinstall),
                 result.GetValue(approveSensitiveCapabilities),
-                result.GetValue(dryRun));
+                result.GetValue(dryRun),
+                result.GetValue(native));
         });
     }
 
@@ -353,9 +356,9 @@ internal sealed partial class CliCommandParser
     {
         var dev = Group(Root, "dev", "Validate local artifacts and use development-only services.");
         var package = Group(dev, "package", "Work with local package artifacts.");
-        var validate = Leaf(package, "validate", "Validate and inspect a local .sunderpkg archive.");
-        var packageFile = RequiredTextArgument("file", "Local .sunderpkg archive.");
-        var apiOutput = ValueOption("--api-output", "Export validated public API inspection data to a new directory (offline).", "directory");
+        var validate = Leaf(package, "validate", "Validate and inspect a local .sunderpkg archive or development folder.");
+        var packageFile = RequiredTextArgument("file", "Local .sunderpkg archive or sunder-dev folder.");
+        var apiOutput = ValueOption("--api-output", "Export the archive's validated public API inspection data to a new directory (offline).", "directory");
         validate.Arguments.Add(packageFile);
         validate.Options.Add(apiOutput);
         Bind(validate, "dev package validate", result => new ValidatePackageCommand(result.GetRequiredValue(packageFile), result.GetValue(apiOutput)));

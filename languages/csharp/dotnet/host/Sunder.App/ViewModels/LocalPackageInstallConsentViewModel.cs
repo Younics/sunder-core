@@ -1,4 +1,5 @@
 using Sunder.Package.Format;
+using Sunder.Presentation;
 using Sunder.Sdk.Compatibility;
 using Sunder.Runtime.Contracts;
 using Sunder.App.Services;
@@ -34,7 +35,9 @@ public sealed class LocalPackageInstallConsentViewModel
     public string Summary { get; }
     public string TargetText { get; }
     internal PackageCapabilityConsent? CapabilityConsent { get; }
-    public bool HasDockerEnvironmentAccess => CapabilityConsent is not null;
+    public bool HasDockerEnvironmentAccess => CapabilityConsent?.Capabilities.Contains(SunderSdkCapabilities.DockerEnvironmentV1, StringComparer.Ordinal) == true;
+    public bool HasNativeWorker => CapabilityConsent?.Capabilities.Contains(SunderPackageFormat.NativeWorkerV1Capability, StringComparer.Ordinal) == true;
+    public string? NativeWorkerContentIdentity => CapabilityConsent?.SourcePackageContentIdentity;
     public string? SensitiveCapabilityManifestSha256 => CapabilityConsent?.ManifestSha256;
     public string ValidationMessage { get; }
     public bool IsValid { get; }
@@ -75,18 +78,13 @@ public sealed class LocalPackageInstallConsentViewModel
         var validationMessage = validation.Warnings.Count == 0
             ? "Archive structure and content hashes passed validation."
             : string.Join(Environment.NewLine, validation.Warnings);
-        var hasDockerEnvironmentAccess = deviceTargets.Any(target =>
-            target is { Role: SunderPackageFormat.RuntimeHostRole, Kind: SunderPackageFormat.WorkerTargetKind }
-            && target.RequiredHostCapabilities?.Contains(
-                SunderSdkCapabilities.DockerEnvironmentV1,
-                StringComparer.Ordinal) == true);
         return new LocalPackageInstallConsentViewModel(
             fileName,
             manifest.Name!,
             $"{manifest.Id}  {manifest.Version}",
             manifest.Summary?.Trim() ?? string.Empty,
             PackagePlatformsViewModel.Components(deviceRoles, manifest.Targets?.Count ?? 0),
-            hasDockerEnvironmentAccess ? new(manifest.Id!, manifest.Version!, manifestHash!, [SunderSdkCapabilities.DockerEnvironmentV1]) : null,
+            LocalPackageConsent.ForArchive(validation, AppPackageTargetEnvironment.CurrentRid),
             validationMessage,
             isValid: true)
         {

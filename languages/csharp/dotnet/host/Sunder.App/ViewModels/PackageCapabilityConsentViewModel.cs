@@ -46,8 +46,8 @@ public sealed class PackageCapabilityConsentViewModel
         SensitiveAccess = preflight.Plan.Items.Where(item => item.ActionKind != RegistryPackageActionKinds.Keep).SelectMany(item =>
             PackageInformationViewModel.DescribeFeatures(item.Targets.Where(target => item.Artifacts.Any(file => file.Kind == target.Role && file.Rid == target.Rid))
                 .SelectMany(target => target.RequiredHostCapabilities.Select(capability => new SunderPackageFeature(target.Role, target.Rid, capability))))
-            .Where(feature => feature.IsSensitive && !(feature.Identifiers == SunderSdkCapabilities.DockerEnvironmentV1
-                && preflight.Plan.RequiredCapabilityConsents.Any(consent => consent.PackageId == item.PackageId)))
+            .Where(feature => feature.IsSensitive && !preflight.Plan.RequiredCapabilityConsents.Any(consent =>
+                consent.PackageId == item.PackageId && consent.Capabilities.Contains(feature.Identifiers, StringComparer.Ordinal)))
             .Select(feature => $"{item.PackageId} · {feature.Title}\n{feature.Description}")).ToArray();
         ExecutionRuntimes = preflight.ExecutionRuntimes
             .Select(static runtime => new ExecutionRuntimeDownloadItemViewModel(
@@ -65,7 +65,13 @@ public sealed class PackageCapabilityConsentViewModel
                 requirement.PackageId,
                 requirement.PackageVersion,
                 requirement.ManifestSha256,
-                string.Join(", ", requirement.Capabilities)))
+                string.Join(Environment.NewLine, requirement.Capabilities.Select(capability => capability switch
+                {
+                    SunderSdkCapabilities.DockerEnvironmentV1 => "Allow the Worker to receive allowlisted Docker CLI connection variables.",
+                    SunderPackageFormat.NativeWorkerV1Capability => "Run this native executable with your Host account’s access, without a sandbox. Approval applies to this package content:",
+                    _ => capability,
+                })),
+                requirement.SourcePackageContentIdentity))
             .ToArray();
     }
 
@@ -142,4 +148,5 @@ public sealed record PackageCapabilityConsentItemViewModel(
     string PackageId,
     string PackageVersion,
     string ManifestSha256,
-    string CapabilitiesText);
+    string CapabilitiesText,
+    string? SourcePackageContentIdentity);

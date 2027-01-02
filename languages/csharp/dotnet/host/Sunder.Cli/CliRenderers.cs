@@ -292,10 +292,16 @@ internal static class CliRenderers
             output.Line($"  {consent.PackageId} {consent.PackageVersion}");
             output.Line($"    manifest {consent.ManifestSha256}");
             output.Line($"    capabilities {string.Join(", ", consent.Capabilities)}");
+            if (consent.SourcePackageContentIdentity is { } identity)
+            {
+                output.Line("    This native executable runs with your Host account’s access, without a sandbox.");
+                output.Line($"    Package content: {identity}");
+                if (!approved) output.Line($"    --approve-native-worker {identity}");
+            }
         }
-        if (!approved)
+        if (!approved && consents.Any(c => c.Capabilities.Any(name => name != SunderPackageFormat.NativeWorkerV1Capability)))
         {
-            output.Info("Rerun the command with '--approve-sensitive-capabilities' after reviewing these exact fences.");
+            output.Info("Use '--approve-sensitive-capabilities' for other sensitive permissions after review.");
         }
     }
 
@@ -316,6 +322,11 @@ internal static class CliRenderers
         foreach (var warning in result.Warnings) output.Warning(warning);
         foreach (var error in result.Errors) output.Error(error, "cli.package.invalid");
         if (result.Success) output.Success($"Package is valid: {result.Manifest!.Id} {result.Manifest.Version}");
+        if (result.Success && result.Manifest!.Targets?.Any(t => t?.Kind == SunderPackageFormat.NativeWorkerTargetKind) == true)
+        {
+            output.Warning("This native executable runs with your Host account’s access, without a sandbox.");
+            output.Line($"Package content: {result.SourceContentIdentity}");
+        }
         return result.Success ? CliExitCodes.Success : CliExitCodes.Failure;
     }
 

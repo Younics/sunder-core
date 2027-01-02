@@ -104,10 +104,11 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task PortableAcquisitionRetainsExactReleaseAndReopensWithoutDistributionAuthority(bool ui, bool worker)
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task PortableAcquisitionRetainsExactReleaseAndReopensWithoutDistributionAuthority(bool ui, bool worker, bool native)
     {
         var root = CreateTempDirectory();
         try
@@ -115,9 +116,11 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
             var other = AlternateRid();
             var artifacts = Path.Combine(root, "artifacts");
-            var source = CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(artifacts, "source"),
-                PackageId, Version, typeof(RegistryPackageArtifactDownloaderTests).Assembly.Location,
-                roles: worker ? ["runtime"] : [], runtimeIdentifiers: [rid, other]);
+            var source = native
+                ? PortableTestPackage.Standalone(Path.Combine(artifacts, "source"), PackageId, Version, rid, other)
+                : CanonicalPackageTestBuilder.WriteExplodedPackage(Path.Combine(artifacts, "source"),
+                    PackageId, Version, typeof(RegistryPackageArtifactDownloaderTests).Assembly.Location,
+                    roles: worker ? ["runtime"] : [], runtimeIdentifiers: [rid, other]);
             if (!worker) Directory.Delete(Path.Combine(source, "payload/shared/lib"), recursive: true);
             PortableTestPackage.Complete(source, ui);
             var validation = await SunderPackageArchiveInspector.InspectDevelopmentAsync(source);
@@ -169,10 +172,22 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
             Assert.Null(upload.Browser);
             var install = new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: UploadPath(upload),
                 Provenance: provenance, ConsentManifestSha256: layers[0].ManifestSha256,
-                ExecutionRuntimeBindings: worker ? [InstalledPackageExecutionRuntimeBindingTests.Binding(rid)] : [])
+                ExecutionRuntimeBindings: worker && !native ? [InstalledPackageExecutionRuntimeBindingTests.Binding(rid)] : [])
             {
                 RegistryProjectionTargets = worker ? [new("runtime", rid)] : [],
             };
+            if (native)
+            {
+                var required = PackageSensitiveCapabilityPolicy.GetRequiredConsents(RuntimeRegistryContractMapper.ToRuntime([plan]),
+                    new Dictionary<string, InstalledPackageRecord>());
+                var grant = Assert.Single(required);
+                Assert.Equal(identity, grant.SourcePackageContentIdentity);
+                Assert.Equal(SunderPackageFormat.NativeWorkerV1Capability, Assert.Single(grant.Capabilities));
+                Assert.False((await coordinator.ExecuteAsync([install])).Success);
+                Assert.NotNull(PackageSensitiveCapabilityPolicy.ValidateProvidedConsents(required,
+                    [grant with { SourcePackageContentIdentity = new('c', 64) }]));
+                install = install with { CapabilityConsent = grant };
+            }
             if (worker)
             {
                 // A projected Worker archive must never pass as a complete local release.
@@ -254,7 +269,10 @@ public sealed partial class RegistryPackageArtifactDownloaderTests
                 var repair = install with
                 {
                     Kind = PackageStoreMutationKind.Upgrade, PackageId = PackageId, Reinstall = true, ArchiveFilePath = UploadPath(upload),
+                    CapabilityConsent = null, // The exact approved release is already installed.
                 };
+                Assert.Empty(PackageSensitiveCapabilityPolicy.GetRequiredConsents(RuntimeRegistryContractMapper.ToRuntime(resolved.Items),
+                    new Dictionary<string, InstalledPackageRecord> { [PackageId] = retained }));
                 Assert.False((await coordinator.ExecuteAsync([repair])).Success);
                 Assert.True(PackageStorePolicy.CatalogsEqual([retained], await store.ListAsync()));
                 await policy.RefreshAsync([subject]);

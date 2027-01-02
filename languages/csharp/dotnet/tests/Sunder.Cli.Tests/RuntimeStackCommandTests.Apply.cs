@@ -182,19 +182,24 @@ public sealed partial class RuntimeStackCommandTests
         finally { File.Delete(path); }
     }
 
-    [Fact]
-    public async Task Stack_import_installs_packages_with_exact_preflight_before_setup_preview()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stack_import_installs_packages_with_exact_preflight_before_setup_preview(bool native)
     {
         var path = await CreatePackageOnlyStackAsync();
         var events = new List<string>();
+        var identity = new string('a', 64);
+        PackageCapabilityConsent[] grants = native ? [new("demo", "1.0.0", new('b', 64), ["native-worker.v1"], identity)] : [];
         var runtime = new FakeRuntimeClient
         {
             ResolveRegistry = (_, _) => Task.FromResult(new RuntimeRegistryResolveInstallPlanResponse(true,
-                [new("demo", null, "1.0.0", "identity", RegistryPackageActionKinds.PackageInstall, null, [], [], [])], [], [], [], [], ResolutionFingerprint: new string('f', 64))),
+                [new("demo", null, "1.0.0", identity, RegistryPackageActionKinds.PackageInstall, null, [], [], [])], [], [], [], [], grants, ResolutionFingerprint: new string('f', 64))),
             ApplyRegistryPlan = (request, _) =>
             {
                 events.Add("packages");
                 Assert.Equal(new string('f', 64), request.ExpectedResolutionFingerprint);
+                Assert.Equal(grants, request.CapabilityConsents);
                 return Task.FromResult(new RuntimeRegistryPackageChangeResult(true, RuntimeRegistryErrorCode.None, "Installed", true, false, [], [], ["demo"], []));
             },
             StackUpload = (_, _) => Task.FromResult(new ContentUploadDescriptor("upload", new string('a', 64), 1, "demo.sunderstack", "application/vnd.sunder.stack")),
@@ -206,7 +211,15 @@ public sealed partial class RuntimeStackCommandTests
         };
         try
         {
-            var result = await CliTestHost.RunAsync(["stack", "import", "--file", path, "--yes", "--no-actions", "--json"], runtime);
+            string[] args = ["stack", "import", "--file", path, "--yes", "--no-actions", "--json"];
+            if (native)
+            {
+                var blocked = await CliTestHost.RunAsync([.. args, "--approve-sensitive-capabilities"], runtime);
+                Assert.Equal(CliExitCodes.Conflict, blocked.ExitCode);
+                Assert.Empty(events);
+                args = [.. args, "--approve-native-worker", identity];
+            }
+            var result = await CliTestHost.RunAsync(args, runtime);
             Assert.Equal(CliExitCodes.Success, result.ExitCode);
             Assert.Equal(["packages", "preview"], events);
             Assert.Contains("packagePreflight", result.Output, StringComparison.Ordinal);

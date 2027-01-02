@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
+using Sunder.Package.Projections;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.LocalState;
@@ -738,6 +739,42 @@ public sealed class ExecutionRuntimeStoreTests
 
         Assert.Equal(0, controller.TerminateCalls);
         Assert.False(File.Exists(leasePath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Initialize_OnlyReapsStandaloneProcessesWithTheReservedProjection(bool conflictingProjection)
+    {
+        using var controller = new FakeContainmentController { ProbeResult = ExecutionRuntimeContainmentProbe.Active };
+        using var fixture = await StoreFixture.CreateAsync(containmentController: controller);
+        var key = new string('b', 64);
+        var root = PackageProjectionCache.GetRuntimeProjectionRoot(fixture.Layout.RuntimeStateRootPath, key);
+        var image = Path.Combine(root, NativeWorkerProfile.EntryPoint(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
+        Directory.CreateDirectory(Path.GetDirectoryName(image)!);
+        await File.WriteAllBytesAsync(image, []);
+        var lease = await fixture.Store.ReserveProcessLeaseAsync(
+            new("package.a", Guid.NewGuid().ToString("N"), Guid.NewGuid(), key), new('a', 64), root, image, default);
+        var path = fixture.Layout.GetLeasePath(lease.LeaseId);
+        var reservation = await ReadLeaseAsync(path);
+        var attached = CreateAttachedContainment(reservation, root, image, 100);
+        if (conflictingProjection) attached = attached with { NativeProjectionKey = new('c', 64) };
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(attached, ExecutionRuntimeStore.JsonOptions));
+
+        var recovery = fixture.CreateStore(containmentController: controller);
+        if (conflictingProjection)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => recovery.RecoverProcessLeasesAsync(default));
+            Assert.True(File.Exists(fixture.Layout.LeaseRecoveryFailurePath));
+            Assert.Equal(0, controller.TerminateCalls);
+        }
+        else
+        {
+            await recovery.RecoverProcessLeasesAsync(default);
+            Assert.Equal(1, controller.TerminateCalls);
+            Assert.False(File.Exists(path));
+        }
+        Assert.True(File.Exists(image));
     }
 
     [Theory]

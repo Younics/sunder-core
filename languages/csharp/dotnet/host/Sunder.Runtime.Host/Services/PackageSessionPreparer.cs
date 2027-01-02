@@ -55,7 +55,8 @@ internal sealed class PackageSessionPreparer
         string sessionFolder,
         ICollection<string> errors,
         CancellationToken cancellationToken,
-        PackageSessionStartupTracePackage? startupTrace = null)
+        PackageSessionStartupTracePackage? startupTrace = null,
+        string? approvedNativeContentIdentity = null)
     {
         var preparationStarted = Stopwatch.GetTimestamp();
         if (!Directory.Exists(folder))
@@ -111,6 +112,11 @@ internal sealed class PackageSessionPreparer
             var contentIdentity = ComputeContentIdentity(canonicalShadow, startupTrace);
             if (validation.PortableIdentity is { } expected && contentIdentity != expected)
                 throw new InvalidDataException("The portable development release changed during preparation.");
+            var native = validation.Manifest.Targets?.Any(t => t?.Kind == SunderPackageFormat.NativeWorkerTargetKind) == true;
+            if (approvedNativeContentIdentity is not null && (!native || approvedNativeContentIdentity != contentIdentity))
+                throw new InvalidDataException("Native Worker approval does not match this development package. Review the current output.");
+            if (native && approvedNativeContentIdentity is null)
+                throw new InvalidDataException($"Native execution runs with your Host account’s access, without a sandbox. Review the output and supply --approve-native-worker {contentIdentity}.");
             DevelopmentImportAuthority? imports = null;
             if (PackageCompatibilityAuthority.NeedsEvidence(validation.Manifest))
                 imports = _developmentImports is null ? throw DevelopmentImportAuthorityStore.Required()
@@ -125,7 +131,7 @@ internal sealed class PackageSessionPreparer
                 validation.Manifest,
                 validation.ContentIndex,
                 contentIdentity,
-                approvedSensitiveCapabilities: [],
+                approvedSensitiveCapabilities: native ? [SunderPackageFormat.NativeWorkerV1Capability] : [],
                 installedRuntimeBindings: null,
                 errors,
                 cancellationToken,
@@ -143,7 +149,9 @@ internal sealed class PackageSessionPreparer
                 prepared = prepared with { Source = prepared.Source with
                 {
                     DevelopmentImports = imports,
-                    DevelopmentWorkerContentIdentity = DevelopmentWorkerContentIdentity.Create(validation.ContentIndex, validation.Manifest),
+                    // Standalone execution is approved for the full release. Never
+                    // issue partial-content evidence for either role's continuation.
+                    DevelopmentWorkerContentIdentity = native ? null : DevelopmentWorkerContentIdentity.Create(validation.ContentIndex, validation.Manifest),
                 } };
                 _logger.LogInformation(
                     "Prepared {PackageSourceKind} package {PackageId} in {ElapsedMilliseconds} ms",
@@ -225,7 +233,7 @@ internal sealed class PackageSessionPreparer
                 validation.Manifest,
                 validation.ContentIndex,
                 package.ContentIdentity,
-                package.CapabilityGrants.Select(static grant => grant.Capability).ToArray(),
+                PackageSensitiveCapabilityPolicy.GetEffectiveCapabilities(package).Order(StringComparer.Ordinal).ToArray(),
                 package.ExecutionRuntimeBindings,
                 errors,
                 cancellationToken,
@@ -369,13 +377,11 @@ internal sealed class PackageSessionPreparer
                 }
                 var exactRuntimeTarget = runtimeTarget
                     ?? throw new InvalidDataException($"Package target resolver returned no metadata for '{runtimeTargetKey}'.");
-                if (!string.Equals(
-                        exactRuntimeTarget.Kind,
-                        SunderPackageFormat.WorkerTargetKind,
-                        StringComparison.Ordinal))
+                var native = exactRuntimeTarget.Kind == SunderPackageFormat.NativeWorkerTargetKind;
+                if (!native && exactRuntimeTarget.Kind != SunderPackageFormat.WorkerTargetKind)
                 {
                     errors.Add(
-                        $"Package '{manifest.Id}' exact Runtime target '{runtimeTargetKey}' has unsupported target kind '{exactRuntimeTarget.Kind}'. The Runtime Host requires '{SunderPackageFormat.WorkerTargetKind}'.");
+                        $"Package '{manifest.Id}' exact Runtime target '{runtimeTargetKey}' has unsupported target kind '{exactRuntimeTarget.Kind}'.");
                     return null;
                 }
 
@@ -386,7 +392,16 @@ internal sealed class PackageSessionPreparer
                     return null;
                 }
 
-                if (sourceKind == PackageSourceKind.Installed)
+                if (native)
+                {
+                    if (manifest.ManifestVersion != SunderPortableManifest.Version || installedRuntimeBindings is { Count: > 0 }
+                        || !approvedSensitiveCapabilities.Contains(SunderPackageFormat.NativeWorkerV1Capability, StringComparer.Ordinal))
+                    {
+                        errors.Add($"Package '{manifest.Id}' requires native Worker approval for this exact release without an execution-runtime binding.");
+                        return null;
+                    }
+                }
+                else if (sourceKind == PackageSourceKind.Installed)
                 {
                     if ((installedRuntimeBindings is null || installedRuntimeBindings.Count == 0)
                         && _ephemeralRuntimeBindingResolver is ITestOnlyInstalledExecutionRuntimeBindingResolver testResolver)
@@ -425,10 +440,13 @@ internal sealed class PackageSessionPreparer
                     return null;
                 }
 
+                // Standalone executables, including development builds, always run
+                // from an immutable projection leased to the contained process tree.
+                var useCache = native || sourceKind == PackageSourceKind.Installed;
                 var projectionStarted = Stopwatch.GetTimestamp();
                 try
                 {
-                    if (sourceKind == PackageSourceKind.Installed)
+                    if (useCache)
                     {
                         startupTrace?.BeginProjectionCache(runtimeTargetKey);
                         var request = PackageProjectionRequestFactory.Create(
@@ -489,7 +507,7 @@ internal sealed class PackageSessionPreparer
                 }
                 catch (OperationCanceledException)
                 {
-                    if (sourceKind == PackageSourceKind.Installed)
+                    if (useCache)
                     {
                         startupTrace?.CompleteProjectionCache("miss", "canceled");
                     }
@@ -497,7 +515,7 @@ internal sealed class PackageSessionPreparer
                 }
                 catch (Exception exception)
                 {
-                    if (sourceKind == PackageSourceKind.Installed)
+                    if (useCache)
                     {
                         startupTrace?.CompleteProjectionCache("miss", "failed");
                     }
@@ -555,7 +573,8 @@ internal sealed class PackageSessionPreparer
                 Directory.CreateDirectory(projectionFolder);
             }
 
-            if (sourceKind == PackageSourceKind.Dev && selectedTargetKey is { } devTargetKey)
+            if (sourceKind == PackageSourceKind.Dev && selectedTargetKey is { } devTargetKey
+                && selectedTarget?.Kind == SunderPackageFormat.WorkerTargetKind)
             {
                 ephemeralBinding = await _ephemeralRuntimeBindingResolver!.ResolveEphemeralBindingAsync(
                         devTargetKey,

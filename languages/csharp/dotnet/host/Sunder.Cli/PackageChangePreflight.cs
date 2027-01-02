@@ -1,3 +1,4 @@
+using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 
@@ -13,6 +14,22 @@ internal sealed record CliExecutionRuntimeDownload(
 
 internal sealed class CliPackageChangePreflight
 {
+    internal static bool Approved(IReadOnlyList<PackageCapabilityConsent> required, bool sensitive, IReadOnlyList<string>? native)
+    {
+        // A blanket flag cannot approve a different executable on a second resolution.
+        var remaining = (native ?? []).ToHashSet(StringComparer.Ordinal);
+        foreach (var consent in required)
+        foreach (var capability in consent.Capabilities)
+        {
+            if (capability == SunderPackageFormat.NativeWorkerV1Capability)
+            {
+                if (consent.SourcePackageContentIdentity is not { Length: 64 } hash || !remaining.Remove(hash)) return false;
+            }
+            else if (!sensitive) return false;
+        }
+        return remaining.Count == 0;
+    }
+
     private CliPackageChangePreflight(
         bool success,
         IReadOnlyList<RuntimeRegistryPackageInstallPlanItem> items,
@@ -32,7 +49,7 @@ internal sealed class CliPackageChangePreflight
         Errors = errors.Distinct(StringComparer.Ordinal).ToArray();
         Conflicts = conflicts;
         RequiredCapabilityConsents = requiredCapabilityConsents
-            .DistinctBy(static consent => (consent.PackageId, consent.PackageVersion, consent.ManifestSha256))
+            .DistinctBy(static consent => (consent.PackageId, consent.PackageVersion, consent.ManifestSha256, consent.SourcePackageContentIdentity))
             .ToArray();
         PlanExpectations = planExpectations;
         SkippedPackageIds = skippedPackageIds.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

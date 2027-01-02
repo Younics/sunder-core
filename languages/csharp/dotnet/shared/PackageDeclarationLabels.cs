@@ -11,6 +11,7 @@ internal static class PackageDeclarationLabels
         ["role-local-workspace.v1"] = new("workspace", "Package workspace", "Uses a persistent workspace owned by this package component."),
         ["secrets.v1"] = new("secrets", "Package secrets", "Uses this package’s secret storage, not other packages’ secrets.", true),
         ["docker-environment.v1"] = new("docker", "Docker connection environment", "Requests allowlisted Docker CLI connection variables for its worker. Worker propagation requires explicit approval.", true),
+        ["native-worker.v1"] = new("native", "Native Worker", "Runs an executable with your Host account’s access. Process supervision provides no sandbox. Changed package content requires new approval.", true),
         ["notifications.v1"] = new("notifications", "Notifications", "Sends notifications through Sunder."),
         ["settings.v1"] = new("settings", "Package settings", "Reads or manages its package settings."),
         ["settings.schema.v1"] = new("settings", "Package settings", "Declares settings for Sunder to display."),

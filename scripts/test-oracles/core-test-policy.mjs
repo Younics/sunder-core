@@ -437,6 +437,8 @@ function externalInputPrerequisite(name) {
     SUNDER_NODE_MODULE_LEAF_PATH: "directory",
     SUNDER_NODE_MODULE_WORKSPACE_PATH: "directory",
     SUNDER_NODE_TEMPLATE_DEV_PATH: "directory",
+    SUNDER_NATIVE_TEMPLATE_ARCHIVE: "file",
+    SUNDER_NATIVE_TEMPLATE_ARCHIVE_SHA256: "environment",
     SUNDER_DOTNET_WORKER_ARCHIVE_PATH: "file",
     SUNDER_DOTNET_TEMPLATE_DEV_PATH: "directory",
     SUNDER_LIVE_PLATFORM_INPUT: "file",

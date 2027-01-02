@@ -101,7 +101,8 @@ public sealed class CurrentRidDotNetRuntimeHostIntegrationTests : IAsyncLifetime
             await host.InitializeAsync();
             initialized = true;
             var install = await host.InstallPackageFromRuntimePathAsync(archivePath);
-            Assert.True(install.Success, string.Join(Environment.NewLine, install.Errors));
+            Assert.True(install.Success,
+                string.Join(Environment.NewLine, install.Errors) + Environment.NewLine + CurrentRidRuntimeHostTestSupport.FormatLogs(logs));
             var installed = Assert.Single(await installedStore.ListAsync());
             var firstBinding = Assert.Single(installed.ExecutionRuntimeBindings);
             CurrentRidRuntimeHostTestSupport.AssertBindingMatches(firstBinding, firstReceipt);
@@ -393,9 +394,11 @@ internal static class CurrentRidRuntimeHostTestSupport
 
     public static string CreateRoot(string runtime)
     {
+        // The installed Worker uses the entire content-addressed projection
+        // as its current directory. Leave space for the key on Windows.
         var root = Path.Combine(
             Path.GetTempPath(),
-            "sunder-current-rid-host-integration",
+            "su-rid",
             runtime,
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

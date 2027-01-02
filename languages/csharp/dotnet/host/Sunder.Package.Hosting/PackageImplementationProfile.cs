@@ -22,6 +22,8 @@ public sealed record PackageImplementationProfile(
             errors.Add($"SDK '{target.SdkVersion}' is not in the supported SDK majors [{string.Join(", ", SdkMajors.Order())}].");
         if (TargetFrameworks.Count > 0 && (target.TargetFramework is null || !TargetFrameworks.Contains(target.TargetFramework)))
             errors.Add($"Target framework '{target.TargetFramework}' is not implemented by this profile.");
+        if (Kind == SunderPackageFormat.NativeWorkerTargetKind)
+            errors.AddRange(SunderPackageManifestValidator.ValidateTargetMetadata(target));
         if (Kind == SunderPackageFormat.AvaloniaTargetKind
             && !SupportsAvalonia(target.AvaloniaVersion, AvaloniaVersion))
             errors.Add($"Avalonia '{target.AvaloniaVersion}' is not supported by App framework '{AvaloniaVersion}'.");

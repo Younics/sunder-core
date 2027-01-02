@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using Sunder.Runtime.Contracts;
 
 namespace Sunder.Runtime.Host.Services;
 
@@ -88,7 +89,8 @@ internal sealed class PackageSessionReconciler(
                 "Preparing merged package session with {InstalledPackageCount} installed package(s) and {DevPackageCount} dev overlay(s)",
                 installedPackages.Count,
                 devOverlays.Count);
-            var devFolders = devOverlays.Select(overlay => overlay.Folder).ToArray();
+            var devFolders = devOverlays.Select(overlay => new DevPackageOwnerFolder(overlay.Folder, overlay.Watch)
+                { ApprovedNativeContentIdentity = overlay.ApprovedNativeContentIdentity }).ToArray();
             PackageSessionLoadResult result;
             if (installedPackages.Count == 0 && devFolders.Length == 0)
             {

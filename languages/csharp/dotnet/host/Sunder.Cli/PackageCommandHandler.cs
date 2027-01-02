@@ -1,6 +1,6 @@
-using Sunder.Package.Format;
+using System.Runtime.InteropServices;
+using Sunder.Presentation;
 using Sunder.Runtime.Contracts;
-using Sunder.Sdk.Compatibility;
 
 namespace Sunder.Cli;
 
@@ -93,7 +93,7 @@ internal sealed class PackageCommandHandler(
             plan = InvalidPreviewFingerprint(plan);
         }
         var preflight = CliPackageChangePreflight.Create(plan);
-        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities) is { } exit)
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities, command.NativeWorkerApprovals) is { } exit)
             return exit;
 
         progress.Report("Runtime is resolving and applying the package transaction...");
@@ -105,7 +105,7 @@ internal sealed class PackageCommandHandler(
                 command.Tag,
                 AllowDowngrade: command.AllowDowngrade,
                 Reinstall: command.Reinstall,
-                CapabilityConsents: command.ApproveSensitiveCapabilities
+                CapabilityConsents: preflight.RequiredCapabilityConsents.Count != 0
                     ? preflight.RequiredCapabilityConsents
                     : null,
                 ExpectedResolutionFingerprint: plan.ResolutionFingerprint),
@@ -123,14 +123,17 @@ internal sealed class PackageCommandHandler(
             package.PackageId,
             validation.Manifest.Id,
             StringComparison.OrdinalIgnoreCase));
-        var consent = CreateCapabilityConsent(validation, current);
-        if (consent is not null)
+        var consent = LocalPackageConsent.Additional(LocalPackageConsent.ForArchive(validation, RuntimeInformation.RuntimeIdentifier), current);
+        if (consent is not null || command.NativeWorkerApprovals is { Count: > 0 })
         {
-            CliRenderers.CapabilityConsents(output, [consent], command.ApproveSensitiveCapabilities);
-            if (!command.ApproveSensitiveCapabilities)
+            PackageCapabilityConsent[] required = consent is null ? [] : [consent];
+            var approved = CliPackageChangePreflight.Approved(required, command.ApproveSensitiveCapabilities, command.NativeWorkerApprovals);
+            CliRenderers.CapabilityConsents(output, required, approved);
+            if (!approved)
             {
+                output.Data(new { requiredCapabilityConsents = required });
                 output.Error(
-                    "Sensitive worker capability consent is required. Review the exact package fence above, then rerun with '--approve-sensitive-capabilities'.",
+                    "Worker permissions are missing or stale. Review the package content and required approvals.",
                     "runtime.registry.consent_required");
                 return CliExitCodes.Conflict;
             }
@@ -163,7 +166,7 @@ internal sealed class PackageCommandHandler(
             ? "The Runtime did not return exact Registry package plan fingerprints. Refresh the preview and retry."
             : null);
 
-        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities, skipEmptyUpdate: true) is { } exit)
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities, command.NativeWorkerApprovals, skipEmptyUpdate: true) is { } exit)
             return exit;
 
         progress.Report("Runtime is resolving and applying one atomic update transaction...");
@@ -172,7 +175,7 @@ internal sealed class PackageCommandHandler(
                 command.RegistryOrigin,
                 command.PackageId,
                 command.IncludePrerelease,
-                CapabilityConsents: command.ApproveSensitiveCapabilities
+                CapabilityConsents: preflight.RequiredCapabilityConsents.Count != 0
                     ? preflight.RequiredCapabilityConsents
                     : null,
                 ExpectedPlans: expectedPlans),
@@ -199,7 +202,7 @@ internal sealed class PackageCommandHandler(
                 "The Runtime did not return one valid Registry source-adoption fingerprint for the selected source. Refresh the preview and retry.";
         }
         var preflight = CliPackageChangePreflight.FromPreview(preview, previewError);
-        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities) is { } exit)
+        if (ReviewPackageChange(preflight, command.DryRun, command.ApproveSensitiveCapabilities, command.NativeWorkerApprovals) is { } exit)
             return exit;
 
         progress.Report($"Runtime is adopting the Registry source for '{command.PackageId}'...");
@@ -208,7 +211,7 @@ internal sealed class PackageCommandHandler(
             {
                 Confirm = true,
                 DryRun = false,
-                CapabilityConsents = command.ApproveSensitiveCapabilities
+                CapabilityConsents = preflight.RequiredCapabilityConsents.Count != 0
                     ? preflight.RequiredCapabilityConsents
                     : null,
                 ExpectedResolutionFingerprint = expectedResolutionFingerprint,
@@ -218,17 +221,19 @@ internal sealed class PackageCommandHandler(
     }
 
     // Only a successful, approved apply continues to the command-specific Host call.
-    private int? ReviewPackageChange(CliPackageChangePreflight preflight, bool dryRun, bool approved, bool skipEmptyUpdate = false)
+    private int? ReviewPackageChange(CliPackageChangePreflight preflight, bool dryRun, bool sensitive,
+        IReadOnlyList<string>? native, bool skipEmptyUpdate = false)
     {
+        var approved = CliPackageChangePreflight.Approved(preflight.RequiredCapabilityConsents, sensitive, native);
         var exitCode = CliRenderers.RegistryPackagePreflight(output, preflight, approved,
             dryRun ? "No changes were applied. Rerun with '--yes' after reviewing this preflight." : null);
         output.Data(CliJsonData.RegistryPackageExecution(preflight, dryRun, result: null));
-        if (exitCode != CliExitCodes.Success || dryRun || (skipEmptyUpdate && preflight.Items.Count == 0))
+        if (exitCode != CliExitCodes.Success || dryRun)
             return exitCode;
-        if (approved || preflight.RequiredCapabilityConsents.Count == 0) return null;
+        if (approved) return skipEmptyUpdate && preflight.Items.Count == 0 ? exitCode : null;
 
         output.Error(
-            "Sensitive worker capability consent is required. Review the exact fences above, then rerun with '--yes --approve-sensitive-capabilities'.",
+            "Worker permissions are missing or stale. Review the package content and required approvals before using '--yes'.",
             "runtime.registry.consent_required");
         return CliExitCodes.Conflict;
     }
@@ -298,35 +303,6 @@ internal sealed class PackageCommandHandler(
                UriComponents.SchemeAndServer | UriComponents.Path,
                UriFormat.SafeUnescaped,
                StringComparison.Ordinal) == 0;
-
-    private static PackageCapabilityConsent? CreateCapabilityConsent(
-        SunderPackageArchiveValidationResult validation,
-        InstalledPackageDescriptor? current)
-    {
-        var manifest = validation.Manifest!;
-        var capabilities = (manifest.Targets ?? [])
-            .Where(static target => target is not null
-                                    && string.Equals(target.Role, SunderPackageFormat.RuntimeHostRole, StringComparison.Ordinal)
-                                    && string.Equals(target.Kind, SunderPackageFormat.WorkerTargetKind, StringComparison.Ordinal))
-            .SelectMany(static target => target!.RequiredHostCapabilities ?? [])
-            .Where(static capability => string.Equals(capability, SunderSdkCapabilities.DockerEnvironmentV1, StringComparison.Ordinal))
-            .Select(static capability => capability!)
-            .Distinct(StringComparer.Ordinal)
-            .Where(capability => current?.GrantedSensitiveCapabilities.Contains(
-                capability,
-                StringComparer.Ordinal) != true)
-            .Order(StringComparer.Ordinal)
-            .ToArray();
-        if (capabilities.Length == 0)
-        {
-            return null;
-        }
-        var manifestSha256 = validation.ContentIndex!.Files!.Single(entry => string.Equals(
-            entry?.Path,
-            SunderPackageFormat.ManifestPath,
-            StringComparison.Ordinal)).Sha256!;
-        return new PackageCapabilityConsent(manifest.Id!, manifest.Version!, manifestSha256, capabilities);
-    }
 
     private static RuntimeRegistryResolveInstallPlanResponse InvalidPreviewFingerprint(
         RuntimeRegistryResolveInstallPlanResponse plan)

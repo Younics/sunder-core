@@ -358,6 +358,7 @@ internal sealed partial class DevPackageOwnerLeaseService
             .OrderBy(static folder => folder.Folder, StringComparer.Ordinal)
             .Zip(right.OrderBy(static folder => folder.Folder, StringComparer.Ordinal))
             .All(pair => pair.First.Watch == pair.Second.Watch
+                         && pair.First.ApprovedNativeContentIdentity == pair.Second.ApprovedNativeContentIdentity
                          && string.Equals(
                              Path.GetFullPath(pair.First.Folder),
                              Path.GetFullPath(pair.Second.Folder),
