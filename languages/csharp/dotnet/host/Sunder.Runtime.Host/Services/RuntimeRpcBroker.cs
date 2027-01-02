@@ -412,7 +412,7 @@ internal sealed partial class RuntimeRpcBroker
             var snapshot = GetSnapshot(caller, provider =>
                 string.Equals(provider.Snapshot.ContractId, contractId, StringComparison.Ordinal)
                 && CanUseContract(caller, provider, SunderRpcProtocol.DiscoverAction, out _)
-                && (permissionGranted || IsOwnerProvider(caller, provider)));
+                && (permissionGranted || HasImplicitOwnerAccess(caller, provider)));
             if (!permissionGranted && snapshot.Providers.Count == 0)
             {
                 throw PermissionDenied(contractId, SunderRpcProtocol.DiscoverAction);
@@ -517,7 +517,7 @@ internal sealed partial class RuntimeRpcBroker
                 {
                     var ownerProvider = GetSnapshot(caller, provider =>
                         string.Equals(provider.Snapshot.ContractId, use.ContractId, StringComparison.Ordinal)
-                        && IsOwnerProvider(caller, provider)
+                        && HasImplicitOwnerAccess(caller, provider)
                         && CanUseContract(caller, provider, SunderRpcProtocol.DiscoverAction, out _));
                     if (ownerProvider.Providers.Count > 0)
                     {
@@ -576,7 +576,7 @@ internal sealed partial class RuntimeRpcBroker
                     || provider is null
                     || !permittedContracts.Contains(item.Provider.ContractId)
                     || (ownerOnlyContracts.Contains(item.Provider.ContractId)
-                        && !IsOwnerProvider(caller, provider))
+                        && !HasImplicitOwnerAccess(caller, provider))
                     || !CanUseContract(caller, provider, SunderRpcProtocol.DiscoverAction, out _))
                 {
                     continue;
@@ -1176,7 +1176,8 @@ internal sealed partial class RuntimeRpcBroker
                     linked.Token,
                     acquiredProvider.Owner,
                     _timeProvider,
-                    (caller as RuntimeRpcAppCallerSession)?.Authority);
+                    (caller as RuntimeRpcAppCallerSession)?.Authority,
+                    permission?.RevocationToken ?? default);
             }
             IDisposable? sessionLifetime = sessionLease;
             var generationRetirement = sessionLease.GenerationRetirementToken;
@@ -1242,12 +1243,15 @@ internal sealed partial class RuntimeRpcBroker
                         "Host-mediated RPC content transfer is unavailable.");
         RuntimeRpcInvocationAuthority.ValidateOptions(options);
         RuntimeRpcProviderActivation provider;
+        RuntimeRpcPermissionLease? permission;
         using (var admission = AcquireSessionLease(scope.Caller))
         {
             EnsureCurrent(scope.Caller, admission);
             EnsureScope(scope, scope.Caller, admission);
-            provider = GetContentTarget(scope, endpoint, admission);
+            (provider, permission) = GetContentTarget(scope, endpoint, admission);
         }
+        using var grant = permission;
+        var revoked = grant?.RevocationToken ?? default;
         using var callerLease = AcquireCallerLease(scope.Caller);
         if (!provider.TryAcquireCallee(_policy.MaxConcurrentObservationsPerCallee, out var providerLease, observation: true)
             || providerLease is null)
@@ -1257,7 +1261,8 @@ internal sealed partial class RuntimeRpcBroker
             cancellationToken,
             scope.RevocationToken,
             callerLease.RetirementToken,
-            providerLease.RetirementToken);
+            providerLease.RetirementToken,
+            revoked);
         var now = _timeProvider.GetUtcNow();
         var expiresAt = RuntimeRpcInvocationAuthority.Min(
             options.ExpiresAtUtc ?? now + _transportPolicy.ContentTransferLifetime,
@@ -1280,7 +1285,12 @@ internal sealed partial class RuntimeRpcBroker
                 options.Repeatability,
                 options.MaximumUses,
                 linked.Token,
-                scope.ContentAuthority).ConfigureAwait(false);
+                scope.ContentAuthority,
+                revoked).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (revoked.IsCancellationRequested && !scope.IsRevoked)
+        {
+            throw PermissionDenied(provider.Snapshot.ContractId, "invoke or subscribe");
         }
         catch (OperationCanceledException) when (scope.IsRevoked)
         {
@@ -1358,7 +1368,8 @@ internal sealed partial class RuntimeRpcBroker
         IDisposable? streamLifetime = null;
         var readCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             scope.RevocationToken,
-            provider.Owner.RetirementToken);
+            provider.Owner.RetirementToken,
+            lease.GrantRevocation);
         try
         {
             var authority = (scope.Caller as RuntimeRpcAppCallerSession)?.Authority;
@@ -1385,7 +1396,7 @@ internal sealed partial class RuntimeRpcBroker
         }
     }
 
-    private RuntimeRpcProviderActivation GetContentTarget(
+    private (RuntimeRpcProviderActivation, RuntimeRpcPermissionLease?) GetContentTarget(
         RuntimeRpcCallerScopeState scope,
         SunderRpcEndpointReference endpoint,
         PackageSessionLease sessionLease)
@@ -1412,13 +1423,15 @@ internal sealed partial class RuntimeRpcBroker
 
         foreach (var action in new[] { SunderRpcProtocol.InvokeAction, SunderRpcProtocol.SubscribeAction })
         {
-            if (!CanUseContract(scope.Caller, provider, action, out _)) continue;
-            if (!scope.RequirePermission) return provider;
-            if (TryAcquirePermission(scope.Caller, provider, action, out var permission))
+            if (!CanUseContract(scope.Caller, provider, action, out var contract)) continue;
+            if (scope.Caller is RuntimeRpcAppCallerSession { BrowserMethods: { } allowed })
             {
-                permission!.Dispose();
-                return provider;
+                var kind = action == SunderRpcProtocol.InvokeAction ? SunderRpcMethodKind.Unary : SunderRpcMethodKind.ServerStream;
+                if (!contract!.Services.Any(service => service.Methods.Any(method => method.Kind == kind
+                        && allowed.Contains($"{contract.ContractId}:{service.ServiceId}:{method.MethodId}")))) continue;
             }
+            if (!scope.RequirePermission) return (provider, null);
+            if (TryAcquirePermission(scope.Caller, provider, action, out var permission)) return (provider, permission);
         }
         throw PermissionDenied(provider.Snapshot.ContractId, "invoke or subscribe");
     }
@@ -1624,7 +1637,7 @@ internal sealed partial class RuntimeRpcBroker
         string action,
         out RuntimeRpcPermissionLease? lease)
     {
-        if (IsOwnerProvider(caller, provider))
+        if (HasImplicitOwnerAccess(caller, provider))
         {
             lease = new RuntimeRpcPermissionLease(caller.RetirementToken);
             return true;
@@ -1674,13 +1687,11 @@ internal sealed partial class RuntimeRpcBroker
             action,
             out descriptor);
 
-    private static bool IsOwnerProvider(
+    private static bool HasImplicitOwnerAccess(
         IRuntimeRpcCallerActivation caller,
         RuntimeRpcProviderActivation provider)
-        => RuntimeRpcCallAcquisitionPolicy.IsOwnerProvider(
-            caller,
-            provider.Snapshot,
-            provider.Registration);
+        => RuntimeRpcCallAcquisitionPolicy.HasImplicitOwnerAccess(
+            caller.Role, caller.PackageId, provider.Snapshot.PackageId, provider.Registration.Manifest?.Audience);
 
     private static Sunder.Package.Format.SunderPackageContractUseManifest? FindUse(
         IRuntimeRpcCallerActivation caller,

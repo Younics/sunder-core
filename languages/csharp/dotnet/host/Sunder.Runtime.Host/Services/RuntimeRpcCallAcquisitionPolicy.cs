@@ -202,7 +202,7 @@ internal static class RuntimeRpcCallAcquisitionPolicy
                 provider.ContractId,
                 action);
         }
-        else if (IsOwnerProvider(caller, provider, registration)
+        else if (HasImplicitOwnerAccess(caller.Role, caller.PackageId, provider.PackageId, registration.Manifest?.Audience)
                  || caller.SourceKind == PackageSourceKind.Dev)
         {
             permission = new RuntimeRpcCallPermissionRequirement(
@@ -324,12 +324,12 @@ internal static class RuntimeRpcCallAcquisitionPolicy
             && string.Equals(use.ContractId, contractId, StringComparison.Ordinal)
             && (use.Actions ?? []).Contains(action, StringComparer.Ordinal));
 
-    public static bool IsOwnerProvider(
-        IRuntimeRpcCallerActivation caller,
-        SunderRpcProviderSnapshot provider,
-        RuntimeRpcProviderRegistration registration)
-        => registration.Manifest?.Audience == SunderPackageFormat.OwnerProviderAudience
-           && string.Equals(caller.PackageId, provider.PackageId, StringComparison.Ordinal);
+    // Installed portable views always use revocable action grants, including
+    // calls to their own Worker. Keep implicit access within native roles.
+    internal static bool HasImplicitOwnerAccess(string role, string callerId, string providerId, string? audience)
+        => role is SunderPackageFormat.AppHostRole or SunderPackageFormat.RuntimeHostRole
+           && audience == SunderPackageFormat.OwnerProviderAudience
+           && string.Equals(callerId, providerId, StringComparison.Ordinal);
 
     private static bool TryResolveCallerContract(
         IRuntimeRpcCallerActivation caller,
@@ -407,7 +407,7 @@ internal static class RuntimeRpcCallAcquisitionPolicy
             && bundle.Version == version && bundle.Exposure == SunderPackageFormat.PublicContractExposure) == true;
     }
 
-    private static bool AudienceAllows(
+    internal static bool AudienceAllows(
         string callerPackageId,
         string providerPackageId,
         string? audience)

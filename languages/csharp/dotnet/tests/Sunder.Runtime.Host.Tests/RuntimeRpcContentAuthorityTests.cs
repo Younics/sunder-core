@@ -353,7 +353,42 @@ public sealed class RuntimeRpcContentAuthorityTests
     }
 
     [Fact]
-    public async Task CallScope_ProviderRetirementCancelsOpenContentAndRejectsReopen()
+    public async Task CallScope_RevokingUploadGrantStopsAnOpenProviderReadUnderAnotherAction()
+    {
+        await using var fixture = new RpcFixture();
+        SunderRpcContentReference? upload = null;
+        var readCancelled = false;
+        var activation = await fixture.PublishAsync(new TestHandler
+        {
+            UnaryWithContext = async (context, _, cancellationToken) =>
+            {
+                await using var input = await context.OpenContentAsync(upload!, cancellationToken);
+                Assert.Equal(1, await input.ReadAsync(new byte[1], cancellationToken));
+                await fixture.RevokeAsync(SunderRpcProtocol.SubscribeAction);
+                await fixture.GrantAsync(SunderRpcProtocol.SubscribeAction);
+                try { await input.ReadExactlyAsync(new byte[1], cancellationToken); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { readCancelled = true; }
+                return JsonSerializer.SerializeToElement(new { accepted = true });
+            },
+        });
+        await fixture.GrantAsync(SunderRpcProtocol.DiscoverAction);
+        await fixture.GrantAsync(SunderRpcProtocol.SubscribeAction);
+        var client = fixture.CreateClient(activation.Caller);
+        var endpoint = Assert.Single((await client.DiscoverAsync("example.rpc")).Providers).Endpoint;
+        await using var scope = await client.CreateCallScopeAsync();
+        using var source = new MemoryStream([1, 2]);
+        upload = await scope.RegisterContentAsync(endpoint, source, new("application/octet-stream", "input.bin", 2));
+        await fixture.GrantAsync(SunderRpcProtocol.InvokeAction);
+        var result = await scope.InvokeAsync(endpoint, "messages", "send",
+            JsonSerializer.SerializeToElement(new { message = "content" }));
+        Assert.True(result.GetProperty("accepted").GetBoolean());
+        Assert.True(readCancelled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CallScope_GrantRevocationOrProviderRetirementCancelsOpenContentAndRejectsReopen(bool revokeGrant)
     {
         await using var fixture = new RpcFixture();
         SunderRpcContentReference? responseContent = null;
@@ -386,10 +421,13 @@ public sealed class RuntimeRpcContentAuthorityTests
             JsonSerializer.SerializeToElement(new { message = "content" }));
         await using var open = await scope.OpenContentAsync(responseContent!);
 
-        Assert.True(fixture.Catalog.DeactivatePackage(
-            activation.Provider.PackageId,
-            activation.Provider.ActivationId,
-            faulted: false));
+        if (revokeGrant)
+            await fixture.RevokeAsync(SunderRpcProtocol.InvokeAction);
+        else
+            Assert.True(fixture.Catalog.DeactivatePackage(
+                activation.Provider.PackageId,
+                activation.Provider.ActivationId,
+                faulted: false));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
             _ = await open.ReadAsync(new byte[1]));
