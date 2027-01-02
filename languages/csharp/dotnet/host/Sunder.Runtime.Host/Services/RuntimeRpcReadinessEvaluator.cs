@@ -49,11 +49,11 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         }));
     }
 
-    internal IReadOnlyList<string> UnsatisfiedConsumers(ActivePackageSession session, string role)
+    internal IReadOnlyList<string> UnsatisfiedConsumers(ActivePackageSession session, string role, bool forWorkerStartup = false)
     {
         if (session.RequiredProviderPlan is null) return [];
         var providers = GetActiveProviders(session);
-        return session.GetSessionPackages().Where(package => IsUnsatisfied(session, package, role, providers))
+        return session.GetSessionPackages().Where(package => IsUnsatisfied(session, package, role, providers, forWorkerStartup))
             .Select(package => package.PackageId).Order(StringComparer.Ordinal).ToArray();
     }
 
@@ -64,7 +64,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
            && IsUnsatisfied(session, package, role);
 
     private bool IsUnsatisfied(ActivePackageSession session, SessionPackageDescriptor package, string role,
-        IReadOnlyList<ActiveProvider>? providers = null)
+        IReadOnlyList<ActiveProvider>? providers = null, bool forWorkerStartup = false)
     {
         if (!package.IsEnabled || package.Readiness is not (PackageReadinessState.Ready or PackageReadinessState.Degraded)
             || !session.TryGetPackageSource(package.PackageId, out var source) || source is null) return false;
@@ -72,7 +72,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         {
             if (!use.Required || use.Role != role) continue;
             session.TryGetLoadedPackage(package.PackageId, out var loaded);
-            if (!IsAvailable(package, source, loaded, use, providers ??= GetActiveProviders(session))) return true;
+            if (!IsAvailable(package, source, loaded, use, providers ??= GetActiveProviders(session), forWorkerStartup: forWorkerStartup)) return true;
         }
         return false;
     }
@@ -107,7 +107,8 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             {
                 var bundle = source.Manifest?.ContractBundles?.SingleOrDefault(value => value?.ContractId == use.ContractId && value.Version == use.ContractVersion);
                 var hash = bundle?.DescriptorSha256 ?? caller?.RpcContracts.Values.SingleOrDefault(value => value.ContractId == use.ContractId && value.Version == use.ContractVersion)?.Sha256;
-                var alternatives = providers.Where(provider => hash is not null && IsAvailable(package, source, caller, use, [provider], installGrants))
+                var alternatives = providers.Where(provider => hash is not null
+                        && IsAvailable(package, source, caller, use, [provider], installGrants, forWorkerStartup: true))
                     .Select(provider => provider.PackageId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 requirements.Add(new(new(package.PackageId, use.Role, new(use.ContractId, use.ContractVersion, hash ?? "", use.AbiSha256), use.Actions.Order(StringComparer.Ordinal).ToArray()), alternatives));
             }
@@ -125,7 +126,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             // just as the normal required-provider scheduler permits self edges.
             .Concat(failed.RpcProviders.Values.Select(registration => new ActiveProvider(failed.Descriptor.PackageId, registration))).ToArray();
         return caller.RpcContractUses.Where(use => use.Required && IsRoleActive(caller.HostRoles, use.Role))
-            .All(use => IsAvailable(caller, failed.Source, failed, use, providers));
+            .All(use => IsAvailable(caller, failed.Source, failed, use, providers, forWorkerStartup: true));
     }
 
     public IReadOnlyList<string> Evaluate(ActivePackageSession session)
@@ -163,7 +164,8 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         ActiveLoadedPackage? callerActivation,
         PackageRpcContractUseDescriptor use,
         IReadOnlyList<ActiveProvider> providers,
-        IReadOnlySet<RuntimeRpcPermissionKey>? installGrants = null)
+        IReadOnlySet<RuntimeRpcPermissionKey>? installGrants = null,
+        bool forWorkerStartup = false)
     {
         var compatibleProviders = providers
             .Where(provider => IsCompatible(caller.PackageId, use, provider)
@@ -193,7 +195,14 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         {
             var key = new RuntimeRpcPermissionKey(caller.PackageId, caller.Version, manifestSha256, use.Role,
                 use.ContractId, use.ContractVersion, use.AbiSha256, action);
-            return installGrants?.Contains(key) ?? permissions.IsGranted(key);
+            if (installGrants?.Contains(key) == true) return true;
+            var state = permissions.GetState(key);
+            // A persisted denial disables the installed view. The Worker can
+            // still start with an exact compatible provider. Evaluate and live
+            // admission continue to require every grant, including owner calls.
+            if (forWorkerStartup && use.Role == SunderUiDeclaration.Role && source.Kind == PackageSourceKind.Installed
+                && state == RuntimeRpcPermissionState.Denied) return true;
+            return installGrants is null && state == RuntimeRpcPermissionState.Granted;
         });
     }
 
