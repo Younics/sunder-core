@@ -6,3 +6,6 @@ compatibility/** -text
 
 # Shell entry points must also run from Windows checkouts.
 *.sh text eol=lf
+
+# These two source files are compared with the checked Linux publish on every RID.
+languages/csharp/dotnet/host/Sunder.Browser/Desktop/* text eol=lf
