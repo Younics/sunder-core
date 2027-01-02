@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\shared\PackageRuntimeGuidance.cs" Link="Presentation\PackageRuntimeGuidance.cs" />
+    <Compile Include="..\..\shared\LocalPackageConsent.cs" Link="Presentation\LocalPackageConsent.cs" />
     <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

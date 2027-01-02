@@ -1,3 +1,4 @@
+using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Packaging;
@@ -115,6 +116,8 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         dependents.Remove(current.PackageId);
         var description = $"{current.PackageId} {current.Version}\n" + (enable
             ? "The Host can run this package with its existing permissions." : "The Host will stop this package and close its views.");
+        var native = enable && PackageSensitiveCapabilityPolicy.GetEffectiveCapabilities(current).Contains(SunderPackageFormat.NativeWorkerV1Capability);
+        if (native) description += $"\n{NativeWarning}\nPackage content: {current.SourcePackageContentIdentity}";
         if (enable)
             foreach (var grant in current.CapabilityGrants) description += $"\nPermission: {grant.Capability}";
         if (dependents.Count != 0) description += "\nAffected dependents: " + string.Join(", ", dependents.Order(StringComparer.Ordinal));
@@ -122,7 +125,7 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         {
             var applied = await lifecycle.SetEnabledAsync(current.PackageId, enable, token, fingerprint);
             return Outcome(applied.Success, applied.RequiresAppRestart, applied.RuntimeSessionApplied);
-        });
+        }) { RequiresDesktop = native };
     }
 
     private CompanionDecision Remove(InstalledPackageRecord current, IReadOnlyList<InstalledPackageRecord> catalog)
@@ -233,6 +236,8 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         => (preview.Success || preview.ErrorCode == RuntimeRegistryErrorCode.RuntimePrerequisitesRequired)
            && preview.Conflicts.Count == 0 && preview.PlanExpectations.All(p => IsHash(p.ExpectedResolutionFingerprint));
 
+    private const string NativeWarning = "This executable runs with your Host account’s access. Process supervision provides no sandbox.";
+
     private CompanionDecision Review(string title, IReadOnlyList<RuntimeRegistryPackagePlanExpectation> selections,
         IReadOnlyList<RuntimeRegistryPackageInstallPlanItem> packages, IReadOnlyList<PackageCapabilityConsent> grants,
         RuntimeRegistryQueueReview? evidence, RuntimePackageRuntimePrerequisitePlan? plan,
@@ -241,6 +246,7 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         if (plan is not { Success: true } || !IsHash(plan.SourceFingerprint) || plan.Rid != Rid || evidence is null)
             return Changed();
         var lines = new List<string> { "Packages can run code on the Host." };
+        var native = grants.Any(g => g.Capabilities.Contains(SunderPackageFormat.NativeWorkerV1Capability, StringComparer.Ordinal));
         foreach (var address in selections.Select(s => s.RegistryOrigin).Distinct(StringComparer.Ordinal))
             lines.Add($"Registry: {RegistryOrigin.Normalize(address).AbsoluteUri}");
         foreach (var p in packages)
@@ -254,6 +260,12 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
             };
             var change = p.CurrentVersion is null || p.CurrentVersion == p.Version ? "" : p.CurrentVersion + " → ";
             lines.Add($"{action} {p.PackageId} {change}{p.Version}");
+            if (p.ActionKind is RegistryPackageActionKinds.PackageInstall or RegistryPackageActionKinds.PackageUpdate
+                && p.Targets.Any(t => t.Kind == SunderPackageFormat.NativeWorkerTargetKind))
+            {
+                native = true;
+                lines.Add($"Native Worker · {plan.Rid}\n{NativeWarning}\nPackage content: {p.PackageContentIdentity}");
+            }
             if (p.DeprecatedMessage is not null) lines.Add("Warning: this release is deprecated.");
         }
         var bytes = packages.Where(p => p.ActionKind != RegistryPackageActionKinds.Keep).SelectMany(p => p.Artifacts).Sum(a => a.Size);
@@ -289,7 +301,7 @@ internal sealed class CompanionPackageChanges(InstalledPackageStore installed, I
         {
             selections, evidence, grants, plan.SourceFingerprint, plan.Rid,
             RuntimeSelections = plan.Requirements.Select(r => r.Installation?.Resolution?.ResolutionFingerprint),
-        }));
+        })) { RequiresDesktop = native };
     }
 
     private static CompanionDecision Changed() => Error("The selection changed. Refresh packages and review the current plan.");

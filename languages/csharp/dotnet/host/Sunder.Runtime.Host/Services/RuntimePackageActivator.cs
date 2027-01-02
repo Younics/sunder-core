@@ -40,13 +40,10 @@ internal sealed class RuntimePackageActivator(
                 throw new InvalidOperationException(
                     $"Package '{package.PackageId}' does not have a selected exact Runtime target.");
             }
-            if (!string.Equals(
-                    target.Kind,
-                    SunderPackageFormat.WorkerTargetKind,
-                    StringComparison.Ordinal))
+            if (target.Kind is not (SunderPackageFormat.WorkerTargetKind or SunderPackageFormat.NativeWorkerTargetKind))
             {
                 throw new InvalidOperationException(
-                    $"Package '{package.PackageId}' Runtime target '{targetKey}' kind '{target.Kind}' is unsupported; expected '{SunderPackageFormat.WorkerTargetKind}'.");
+                    $"Package '{package.PackageId}' Runtime target '{targetKey}' kind '{target.Kind}' is unsupported.");
             }
             if (rpcBroker is null)
             {

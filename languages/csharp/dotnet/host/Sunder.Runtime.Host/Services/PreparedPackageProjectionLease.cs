@@ -26,6 +26,8 @@ internal sealed class PreparedPackageProjectionLease : IAsyncDisposable
         _warmValidationPaths = warmValidationPaths;
     }
 
+    internal PackageProjectionReference? CurrentReference => Volatile.Read(ref _acquisition)?.Reference;
+
     public PackageProjectionAcquisition? Take()
         => Interlocked.Exchange(ref _acquisition, null);
 

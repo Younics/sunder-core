@@ -107,6 +107,8 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 Assert.True(review.State == "review", review.Description);
                 var confirmation = new Request(instance, "confirm", Ticket: review.Ticket);
                 await Assert.ThrowsAsync<RuntimeValidationException>(() => Send(confirmation, connection: Guid.NewGuid()));
+                await Assert.ThrowsAsync<RuntimeValidationException>(() =>
+                    management.ExchangeAsync(new(channel, true, confirmation), timeout.Token, desktop: true));
                 var applied = await Send(confirmation);
                 Assert.True(applied.State == "done", applied.Description);
                 await Assert.ThrowsAsync<RuntimeValidationException>(() => Send(confirmation));

@@ -39,6 +39,14 @@ public sealed class PackageProjectionCache
     public static string ComputeCacheKey(PackageProjectionRequest request)
         => Canonicalize(request).CacheKey;
 
+    // Process lease recovery must derive the trusted root without accepting a
+    // path from a persisted document or requiring the projection to be live.
+    public static string GetRuntimeProjectionRoot(string runtimeStateRootPath, string cacheKey)
+    {
+        PackageProjectionLayout.ValidateCacheKey(cacheKey, nameof(cacheKey));
+        return new PackageProjectionLayout(runtimeStateRootPath).GetProjectionRootPath(PackageProjectionRole.Runtime, cacheKey);
+    }
+
     public async Task<PackageProjectionAcquisition> GetOrBuildAndLeaseAsync(
         PackageProjectionRequest request,
         PackageProjectionOwner owner,
@@ -534,7 +542,8 @@ public sealed class PackageProjectionCache
             this,
             receipt.ConsumerRole,
             receipt.CacheKey,
-            leaseId);
+            leaseId,
+            owner);
     }
 
     internal async Task AttachLeaseToProcessTreeAsync(
@@ -923,7 +932,7 @@ public sealed class PackageProjectionCache
         {
             var durableTree = ExecutionRuntimeProcessTreeLease.Probe(
                 _layout.GetProcessTreeLeasePath(lease.ProcessTreeLeaseId),
-                lease.ProcessTreeLeaseId,
+                lease,
                 (processId, birthIdentity) => _processes.Probe(processId, birthIdentity));
             if (durableTree is ExecutionRuntimeProcessTreeLeaseProbe.Active
                 or ExecutionRuntimeProcessTreeLeaseProbe.IdentityMismatch

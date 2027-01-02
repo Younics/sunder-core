@@ -19,6 +19,84 @@ namespace Sunder.Runtime.Host.Tests;
 public sealed class PackageStoreCoordinatorTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeWorkerReinstallRequiresNewConsentForChangedBytesUnderTheSameManifest(bool changeCurrentRid)
+    {
+        var fixture = await CreateFixtureAsync();
+        const string id = "test.standalone", version = "1.0.0";
+        var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+        var other = rid == "win-x64" ? "linux-x64" : "win-x64";
+        var source = PortableTestPackage.Standalone(Path.Combine(fixture.Root, "source"), id, version, rid, other);
+        var original = Path.Combine(fixture.Root, "one.sunderpkg");
+        await SunderArchive.WriteDeterministicAsync(source, original);
+        var manifest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(source, SunderPackageFormat.ManifestPath))));
+        var consent = new PackageCapabilityConsent(id, version, manifest, [SunderPackageFormat.NativeWorkerV1Capability],
+            PackageSessionPreparer.ComputeContentIdentity(source));
+        var install = new PackageStoreMutation(PackageStoreMutationKind.Install, ArchiveFilePath: original);
+        foreach (var missing in new PackageCapabilityConsent?[] { null, consent with { SourcePackageContentIdentity = null } })
+        {
+            var refused = await fixture.Coordinator.ExecuteAsync([install with { CapabilityConsent = missing }]);
+            Assert.False(refused.Success);
+            Assert.Contains("explicit sensitive capability consent", Assert.Single(refused.Errors));
+            Assert.Empty(await fixture.Store.ListAsync());
+        }
+        var result = await fixture.Coordinator.ExecuteAsync([install with { CapabilityConsent = consent }]);
+        Assert.True(result.Success, string.Join("; ", result.Errors));
+        var replace = new PackageStoreMutation(PackageStoreMutationKind.Upgrade, id, original, Reinstall: true);
+        var repeated = await fixture.Coordinator.ExecuteAsync([replace]);
+        Assert.True(repeated.Success, string.Join("; ", repeated.Errors));
+        var record = Assert.Single(await fixture.Store.ListAsync());
+        Assert.Equal(consent.SourcePackageContentIdentity, Assert.Single(record.CapabilityGrants).SourcePackageContentIdentity);
+        Assert.Empty(record.ExecutionRuntimeBindings);
+        var image = Path.Combine(source, NativeWorkerProfile.PayloadPath(changeCurrentRid ? rid : other));
+        var bytes = File.ReadAllBytes(image);
+        bytes[^1]++;
+        File.WriteAllBytes(image, bytes);
+        CanonicalPackageTestBuilder.WriteContentIndex(source);
+        var changed = Path.Combine(fixture.Root, "two.sunderpkg");
+        await SunderArchive.WriteDeterministicAsync(source, changed);
+        var updated = consent with { SourcePackageContentIdentity = PackageSessionPreparer.ComputeContentIdentity(source) };
+        Assert.NotEqual(consent.SourcePackageContentIdentity, updated.SourcePackageContentIdentity);
+        replace = replace with { ArchiveFilePath = changed };
+        foreach (var stale in new PackageCapabilityConsent?[] { null, consent })
+        {
+            var refused = await fixture.Coordinator.ExecuteAsync([replace with { CapabilityConsent = stale }]);
+            Assert.False(refused.Success);
+            Assert.Contains("explicit sensitive capability consent", Assert.Single(refused.Errors));
+            Assert.Equal(record.ContentIdentity, Assert.Single(await fixture.Store.ListAsync()).ContentIdentity);
+        }
+        var crashing = CreateCoordinator(fixture.Paths, fixture.Store,
+            new OneShotFaultInjector(PackageStoreFaultPoint.CatalogReplaced, simulatedCrash: true));
+        await crashing.InitializeAsync();
+        var preparation = await crashing.PrepareStageAsync([replace with { CapabilityConsent = updated }]);
+        Assert.NotNull(preparation.Stage);
+        await Assert.ThrowsAsync<PackageStoreSimulatedCrashException>(() => crashing.CommitStageAsync(preparation.Stage.StageId));
+        await CreateCoordinator(fixture.Paths, fixture.Store).InitializeAsync();
+        var recovered = Assert.Single(await fixture.Store.ListAsync());
+        Assert.Equal(updated.SourcePackageContentIdentity, recovered.ContentIdentity);
+        Assert.Equal(manifest, PackageSensitiveCapabilityPolicy.GetManifestSha256(recovered));
+        Assert.Equal(recovered.ContentIdentity, Assert.Single(recovered.CapabilityGrants).SourcePackageContentIdentity);
+        var invalid = recovered with { CapabilityGrants = record.CapabilityGrants };
+        Assert.Empty(PackageSensitiveCapabilityPolicy.GetEffectiveCapabilities(invalid));
+        Assert.Throws<InvalidDataException>(() => fixture.Store.ValidateCatalog([invalid]));
+        var state = Path.Combine(fixture.Root, "state");
+        RuntimeLocalState.EnsureInitialized(state);
+        var preparer = new PackageSessionPreparer(projectionCache: new PackageProjectionCache(state));
+        var errors = new List<string>();
+        var session = Path.Combine(fixture.Root, "session");
+        Assert.Null(await preparer.PrepareInstalledPackageAsync(0, invalid, invalid.InstallPath, session, errors, default));
+        Assert.Contains("native Worker approval", Assert.Single(errors));
+        errors.Clear();
+        var prepared = await preparer.PrepareInstalledPackageAsync(0, recovered, recovered.InstallPath, session, errors, default);
+        Assert.True(prepared is not null, string.Join("; ", errors));
+        await using var projection = prepared.PackageProjectionLease;
+        Assert.Null(prepared.ExecutionRuntimeBinding);
+        Assert.Equal(recovered.ContentIdentity, projection!.CurrentReference!.SourceContentIdentity);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(source, NativeWorkerProfile.PayloadPath(rid))), File.ReadAllBytes(prepared.EntryAssemblyPath!));
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]

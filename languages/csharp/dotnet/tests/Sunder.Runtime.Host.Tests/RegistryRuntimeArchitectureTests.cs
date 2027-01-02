@@ -1051,8 +1051,9 @@ public sealed partial class RegistryRuntimeArchitectureTests
                 var body = request.Content!.ReadFromJsonAsync<RegistryResolvePackageChangesRequest>()
                     .GetAwaiter()
                     .GetResult()!;
-                Assert.Equal(4, body.Compatibility.Profiles.Count);
-                var profile = Assert.Single(body.Compatibility.Profiles, value => value.Role == "runtime");
+                Assert.Equal(5, body.Compatibility.Profiles.Count);
+                var profile = Assert.Single(body.Compatibility.Profiles, value => value.Role == "runtime" && value.Kind == "worker");
+                Assert.Equal([3], Assert.Single(body.Compatibility.Profiles, value => value.Kind == "native-worker").ManifestVersions);
                 Assert.Equal([1, 2, 3], profile.ManifestVersions);
                 Assert.Equal("worker", profile.Kind);
                 Assert.Equal(["net11.0", "node24"], profile.TargetFrameworks);

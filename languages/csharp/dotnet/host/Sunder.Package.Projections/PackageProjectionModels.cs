@@ -202,6 +202,9 @@ public sealed class PackageProjectionAcquisition : IDisposable, IAsyncDisposable
 
     public PackageProjectionReference Reference { get; }
 
+    public PackageProjectionOwner Owner => (Volatile.Read(ref _lease)
+        ?? throw new ObjectDisposedException(nameof(PackageProjectionAcquisition))).Owner;
+
     public PackageProjectionReceipt Receipt { get; }
 
     public PackageProjectionCacheOutcome Outcome { get; }
@@ -251,8 +254,11 @@ internal sealed class PackageProjectionLease(
     PackageProjectionCache cache,
     PackageProjectionRole role,
     string cacheKey,
-    string leaseId) : IDisposable, IAsyncDisposable
+    string leaseId,
+    PackageProjectionOwner owner) : IDisposable, IAsyncDisposable
 {
+    internal PackageProjectionOwner Owner { get; } = owner;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _released;
 

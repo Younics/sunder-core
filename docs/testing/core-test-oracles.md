@@ -106,6 +106,14 @@ node scripts/test-oracles/summarize-core-test-results.mjs artifacts/test-results
 Scenario reports default to their own directory. `--list` changes no reports or
 environment, and required-scenario evidence rejects missing or skipped execution.
 
+Run `native-template-host` once per standalone starter on each target platform.
+Set `SUNDER_NATIVE_TEMPLATE_ARCHIVE` to a trusted generated `.sunderpkg` and
+`SUNDER_NATIVE_TEMPLATE_ARCHIVE_SHA256` to the lowercase SHA-256 from the producer.
+Use a separate results directory for each run. The scenario verifies the archive
+before execution, then exercises installation, re-enablement, recovery, RPC,
+development ownership and retirement. It executes native code with the test
+account's privileges. Use an isolated runner with no production credentials.
+
 ### Local iteration
 
 Use the smallest meaningful check first. A passing focused test does not replace the

@@ -1,6 +1,8 @@
 using Sunder.App.Services;
 using Sunder.App.ViewModels;
 using Sunder.Package.Format;
+using Sunder.Presentation;
+using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Compatibility;
 using Xunit;
 
@@ -94,6 +96,38 @@ public sealed class LocalPackageInstallConsentViewModelTests
         Assert.Equal("1.4.0+local", access.Version);
         Assert.Equal("Find services · Call services", access.Actions);
         Assert.True(Assert.Single(viewModel.Information.Features).IsSensitive);
+    }
+
+    [Fact]
+    public void NativeReviewRequiresTheVerifiedReleaseAndOnlyInheritsAnIdenticalGrant()
+    {
+        const string native = SunderPackageFormat.NativeWorkerV1Capability;
+        const string docker = SunderSdkCapabilities.DockerEnvironmentV1;
+        var content = new string('c', 64);
+        var archive = new SunderPackageArchiveValidationResult(new()
+        {
+            ManifestVersion = 3, Id = "sample.package", Name = "Sample", Version = "1.2.3", UsesContracts = [],
+            Targets = [new() { Role = "runtime", Kind = "native-worker", Rid = AppPackageTargetEnvironment.CurrentRid,
+                RequiredHostCapabilities = [native, docker] }],
+        }, [], []) { ContentIndex = SampleArchive().ContentIndex };
+        Assert.Throws<InvalidDataException>(() => LocalPackageInstallConsentViewModel.Valid("sample.sunderpkg", archive));
+        var review = LocalPackageInstallConsentViewModel.Valid("sample.sunderpkg", archive with { SourceContentIdentity = content });
+        Assert.True(review.HasNativeWorker);
+        Assert.True(review.HasDockerEnvironmentAccess);
+        Assert.Equal(content, review.NativeWorkerContentIdentity);
+        Assert.Equal(new string('b', 64), review.SensitiveCapabilityManifestSha256);
+        var installed = new InstalledPackageDescriptor("sample.package", "Sample", "1.2.3", PackageHostRoles.Runtime,
+            null, null, true, [], default, null, GrantedSensitiveCapabilities: [native, docker]);
+        foreach (var previous in new string?[] { null, new('d', 64), content })
+        {
+            var additional = LocalPackageConsent.Additional(review.CapabilityConsent, installed with { SourcePackageContentIdentity = previous });
+            if (previous == content) Assert.Null(additional);
+            else
+            {
+                Assert.Equal([native], additional!.Capabilities);
+                Assert.Equal(content, additional.SourcePackageContentIdentity);
+            }
+        }
     }
 
     [Fact]

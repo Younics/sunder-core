@@ -243,6 +243,7 @@ internal static class CliJsonData
             packageId = consent.PackageId,
             packageVersion = consent.PackageVersion,
             manifestSha256 = consent.ManifestSha256,
+            sourcePackageContentIdentity = consent.SourcePackageContentIdentity,
             capabilities = consent.Capabilities,
         }).ToArray(),
     };
@@ -303,6 +304,7 @@ internal static class CliJsonData
                 packageId = consent.PackageId,
                 packageVersion = consent.PackageVersion,
                 manifestSha256 = consent.ManifestSha256,
+                sourcePackageContentIdentity = consent.SourcePackageContentIdentity,
                 capabilities = consent.Capabilities,
             }).ToArray(),
             skippedPackageIds = preflight.SkippedPackageIds,
@@ -327,6 +329,7 @@ internal static class CliJsonData
     public static object PackageValidation(SunderPackageArchiveValidationResult result) => new
     {
         valid = result.Success,
+        sourcePackageContentIdentity = result.SourceContentIdentity,
         package = result.Manifest is null ? null : new
         {
             id = result.Manifest.Id,

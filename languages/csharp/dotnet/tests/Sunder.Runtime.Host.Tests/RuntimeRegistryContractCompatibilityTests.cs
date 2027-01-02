@@ -167,8 +167,19 @@ public sealed class RuntimeRegistryContractCompatibilityTests
     public void RegistryCompatibilityProfile_TracksCurrentManifestWorkerAndSdkSupport()
     {
         var compatibility = RuntimeRegistryContractMapper.CompatibilityProfile;
-        Assert.Equal(4, compatibility.Profiles.Count);
-        var profile = Assert.Single(compatibility.Profiles, value => value.Role == "runtime");
+        Assert.Equal(5, compatibility.Profiles.Count);
+        var profile = Assert.Single(compatibility.Profiles, value => value.Role == "runtime" && value.Kind == "worker");
+        var native = Assert.Single(compatibility.Profiles, value => value.Role == "runtime" && value.Kind == "native-worker");
+        Assert.Equal([3], native.ManifestVersions);
+        Assert.Equal([1], native.SdkMajors);
+        Assert.Empty(native.TargetFrameworks);
+        Assert.Null(native.AvaloniaVersion);
+        Assert.Contains("native-worker.v1", native.HostCapabilities);
+        Assert.Contains("worker-protocol.v2", native.HostCapabilities);
+        Assert.Contains("rpc.v1", native.HostCapabilities);
+        Assert.DoesNotContain("execution-runtime.v1", native.HostCapabilities);
+        Assert.DoesNotContain("worker-framework-selection.v1", native.HostCapabilities);
+        Assert.DoesNotContain("native-worker.v1", profile.HostCapabilities);
         var ui = Assert.Single(compatibility.Profiles, value => value.Role == "ui");
         Assert.Equal("sunder.ui.v1", ui.Kind);
         Assert.Empty(ui.SdkMajors);

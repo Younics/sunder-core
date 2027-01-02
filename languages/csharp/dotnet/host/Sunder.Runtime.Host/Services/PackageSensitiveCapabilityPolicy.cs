@@ -9,6 +9,7 @@ internal static class PackageSensitiveCapabilityPolicy
     private static readonly HashSet<string> SensitiveCapabilities = new(StringComparer.Ordinal)
     {
         SunderSdkCapabilities.DockerEnvironmentV1,
+        SunderPackageFormat.NativeWorkerV1Capability,
     };
 
     public static IReadOnlyList<string> GetRequiredCapabilities(SunderPackageManifest manifest, IReadOnlyList<SunderPackageTargetKey>? acquiredTargets = null)
@@ -16,7 +17,7 @@ internal static class PackageSensitiveCapabilityPolicy
             .Where(target => target is not null
                                      && InstalledPackageProjection.Includes(acquiredTargets, target.Role, target.Rid)
                                     && string.Equals(target.Role, SunderPackageFormat.RuntimeHostRole, StringComparison.Ordinal)
-                                    && string.Equals(target.Kind, SunderPackageFormat.WorkerTargetKind, StringComparison.Ordinal))
+                                    && target.Kind is SunderPackageFormat.WorkerTargetKind or SunderPackageFormat.NativeWorkerTargetKind)
             .SelectMany(static target => target!.RequiredHostCapabilities ?? [])
             .Where(static capability => capability is not null && SensitiveCapabilities.Contains(capability))
             .Select(static capability => capability!)
@@ -28,7 +29,7 @@ internal static class PackageSensitiveCapabilityPolicy
         IReadOnlyList<RuntimeRegistryPackageTarget> targets)
         => targets
             .Where(static target => string.Equals(target.Role, SunderPackageFormat.RuntimeHostRole, StringComparison.Ordinal)
-                                    && string.Equals(target.Kind, SunderPackageFormat.WorkerTargetKind, StringComparison.Ordinal))
+                                    && target.Kind is SunderPackageFormat.WorkerTargetKind or SunderPackageFormat.NativeWorkerTargetKind)
             .SelectMany(static target => target.RequiredHostCapabilities)
             .Where(SensitiveCapabilities.Contains)
             .Distinct(StringComparer.Ordinal)
@@ -54,10 +55,8 @@ internal static class PackageSensitiveCapabilityPolicy
         PackageCapabilityConsent? consent,
         out IReadOnlyList<InstalledPackageCapabilityGrant> grants)
     {
-        var inherited = GetEffectiveCapabilities(current);
-        var requiredConsent = candidate.SensitiveCapabilities
-            .Where(capability => !inherited.Contains(capability))
-            .ToArray();
+        var source = candidate.InstalledRecord.SourcePackageContentIdentity;
+        var requiredConsent = AdditionalCapabilities(candidate.SensitiveCapabilities, current, source);
         if (requiredConsent.Length > 0)
         {
             if (!Matches(
@@ -65,6 +64,7 @@ internal static class PackageSensitiveCapabilityPolicy
                     candidate.InstalledRecord.PackageId,
                     candidate.InstalledRecord.Version,
                     candidate.ConsentManifestSha256,
+                    ConsentIdentity(requiredConsent, source),
                     requiredConsent))
             {
                 grants = [];
@@ -85,7 +85,8 @@ internal static class PackageSensitiveCapabilityPolicy
             .Select(capability => new InstalledPackageCapabilityGrant(
                 capability,
                 candidate.InstalledRecord.Version,
-                candidate.ActiveManifestSha256))
+                candidate.ActiveManifestSha256,
+                capability == SunderPackageFormat.NativeWorkerV1Capability ? source : null))
             .ToArray();
         return null;
     }
@@ -104,8 +105,7 @@ internal static class PackageSensitiveCapabilityPolicy
                 continue;
             }
             installed.TryGetValue(item.PackageId, out var current);
-            var inherited = GetEffectiveCapabilities(current);
-            var required = sensitive.Where(capability => !inherited.Contains(capability)).ToArray();
+            var required = AdditionalCapabilities(sensitive, current, item.PackageContentIdentity);
             if (required.Length == 0)
             {
                 continue;
@@ -124,7 +124,8 @@ internal static class PackageSensitiveCapabilityPolicy
                 item.Version ?? throw new InvalidDataException(
                     $"Registry action '{item.ActionKind}' for package '{item.PackageId}' does not identify package content."),
                 hashes[0],
-                required));
+                required,
+                ConsentIdentity(required, item.PackageContentIdentity)));
         }
         return requirements
             .OrderBy(static requirement => requirement.PackageId, StringComparer.Ordinal)
@@ -150,6 +151,7 @@ internal static class PackageSensitiveCapabilityPolicy
                 requirement.PackageId,
                 requirement.PackageVersion,
                 requirement.ManifestSha256,
+                requirement.SourcePackageContentIdentity,
                 requirement.Capabilities));
             if (index < 0)
             {
@@ -167,17 +169,39 @@ internal static class PackageSensitiveCapabilityPolicy
 
     public static bool IsSensitive(string capability) => SensitiveCapabilities.Contains(capability);
 
+    // The same manifest can describe different executables. Only an identical
+    // verified release can reuse approval to execute native code.
+    private static string[] AdditionalCapabilities(IReadOnlyList<string> requested, InstalledPackageRecord? current, string? source)
+    {
+        var inherited = GetEffectiveCapabilities(current);
+        if (current?.SourcePackageContentIdentity != source)
+            inherited.Remove(SunderPackageFormat.NativeWorkerV1Capability);
+        return requested.Where(capability => !inherited.Contains(capability)).ToArray();
+    }
+
+    private static string? ConsentIdentity(IReadOnlyList<string> required, string? source)
+    {
+        if (!required.Contains(SunderPackageFormat.NativeWorkerV1Capability, StringComparer.Ordinal)) return null;
+        if (!IsSha256(source)) throw new InvalidDataException("Native Worker approval requires the complete package content identity.");
+        return source;
+    }
+
+    internal static bool IsEffective(InstalledPackageCapabilityGrant grant, InstalledPackageRecord package, string manifestSha256)
+        => grant.PackageVersion == package.Version && grant.ManifestSha256 == manifestSha256 && IsSensitive(grant.Capability)
+           && (grant.Capability == SunderPackageFormat.NativeWorkerV1Capability
+                ? IsSha256(grant.SourcePackageContentIdentity) && grant.SourcePackageContentIdentity == package.SourcePackageContentIdentity
+                    && package.SourcePackageContentIdentity == package.ContentIdentity
+                : grant.SourcePackageContentIdentity is null);
+
     internal static HashSet<string> GetEffectiveCapabilities(InstalledPackageRecord? package)
     {
-        if (package is null)
+        if (package is null || package.CapabilityGrants.Count == 0)
         {
             return new HashSet<string>(StringComparer.Ordinal);
         }
         var manifestSha256 = GetManifestSha256(package);
         return package.CapabilityGrants
-            .Where(grant => string.Equals(grant.PackageVersion, package.Version, StringComparison.Ordinal)
-                            && string.Equals(grant.ManifestSha256, manifestSha256, StringComparison.Ordinal)
-                            && SensitiveCapabilities.Contains(grant.Capability))
+            .Where(grant => grant is not null && IsEffective(grant, package, manifestSha256))
             .Select(static grant => grant.Capability)
             .ToHashSet(StringComparer.Ordinal);
     }
@@ -187,11 +211,15 @@ internal static class PackageSensitiveCapabilityPolicy
         string packageId,
         string packageVersion,
         string manifestSha256,
+        string? sourcePackageContentIdentity,
         IReadOnlyList<string> capabilities)
         => consent is not null
            && string.Equals(consent.PackageId, packageId, StringComparison.Ordinal)
            && string.Equals(consent.PackageVersion, packageVersion, StringComparison.Ordinal)
            && string.Equals(consent.ManifestSha256, manifestSha256, StringComparison.Ordinal)
+           && consent.SourcePackageContentIdentity == sourcePackageContentIdentity
+           && (!capabilities.Contains(SunderPackageFormat.NativeWorkerV1Capability, StringComparer.Ordinal)
+               || IsSha256(sourcePackageContentIdentity))
            && consent.Capabilities.Count == capabilities.Count
            && consent.Capabilities.Distinct(StringComparer.Ordinal).Count() == consent.Capabilities.Count
            && consent.Capabilities.All(capability => capabilities.Contains(capability, StringComparer.Ordinal));

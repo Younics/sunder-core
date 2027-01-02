@@ -138,10 +138,7 @@
         </ItemsControl>
 
         <StackPanel Spacing="8" IsVisible="{Binding HasCapabilityConsents}">
-          <TextBlock Classes="section-title" Text="Allow Docker connection settings?" TextWrapping="Wrap" />
-          <TextBlock Classes="muted"
-                     Text="Approval allows the workers below to receive the allowlisted Docker CLI connection variables. It applies to these exact package manifests."
-                     TextWrapping="Wrap" />
+          <TextBlock Classes="section-title" Text="Allow these Worker permissions?" TextWrapping="Wrap" />
           <ItemsControl ItemsSource="{Binding Items}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:PackageCapabilityConsentItemViewModel">
@@ -152,6 +149,8 @@
                       <TextBlock Grid.Column="1" Classes="caption" Text="{Binding PackageVersion}" />
                     </Grid>
                     <TextBlock Classes="caption" Text="{Binding CapabilitiesText}" TextWrapping="Wrap" />
+                    <SelectableTextBlock Classes="code-value" Text="{Binding SourcePackageContentIdentity}" TextWrapping="Wrap"
+                                         IsVisible="{Binding SourcePackageContentIdentity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   </StackPanel>
                 </Border>
               </DataTemplate>

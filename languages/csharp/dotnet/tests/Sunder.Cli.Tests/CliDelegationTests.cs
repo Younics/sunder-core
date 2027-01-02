@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Sunder.Cli;
+using Sunder.Core.TestSupport;
 using Sunder.Package.Format;
 using Sunder.Registry.Contracts;
 using Sunder.Runtime.Contracts;
@@ -99,6 +100,57 @@ public sealed class CliDelegationTests
         Assert.Equal(ResolutionFingerprint, captured?.ExpectedResolutionFingerprint);
         Assert.Contains("Approved sensitive capability fences", result.Output, StringComparison.Ordinal);
         Assert.Contains(consent.ManifestSha256, result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Native_install_requires_each_reviewed_release_digest_and_separate_Docker_consent()
+    {
+        var first = new string('a', 64);
+        var second = new string('b', 64);
+        var stale = new string('c', 64);
+        PackageCapabilityConsent[] consents =
+        [
+            new("demo", "1.2.3", new('d', 64), ["native-worker.v1", "docker-environment.v1"], first),
+            new("dependency", "2.0.0", new('e', 64), ["native-worker.v1"], second),
+        ];
+        var applied = new List<RuntimeRegistryPackageRequest>();
+        var runtime = new FakeRuntimeClient
+        {
+            ResolveRegistry = (_, _) => Task.FromResult(new RuntimeRegistryResolveInstallPlanResponse(
+                true, [], [], [], [], [], consents, ResolutionFingerprint: ResolutionFingerprint)),
+            InstallRegistry = (request, _) =>
+            {
+                applied.Add(request);
+                return Task.FromResult(Success("Installed."));
+            },
+        };
+        const string approve = "--approve-native-worker", sensitive = "--approve-sensitive-capabilities";
+        string[] command = ["package", "install", "demo", "--yes"];
+        string[][] invalid =
+        [
+            [.. command, approve, first, approve, first], [.. command, approve, first.ToUpperInvariant()],
+            [.. command, approve, "abc"], ["package", "install", "demo", "--dry-run", approve, first],
+        ];
+        foreach (var args in invalid) Assert.Null(new CliCommandParser().Parse(args).Invocation);
+        string[][] insufficient =
+        [
+            [sensitive], [sensitive, approve, first], [sensitive, approve, first, approve, stale],
+            [sensitive, approve, first, approve, second, approve, stale], [approve, first, approve, second],
+        ];
+        foreach (var args in insufficient)
+        {
+            var rejected = await CliTestHost.RunAsync([.. command, .. args], runtime);
+            Assert.Equal(CliExitCodes.Conflict, rejected.ExitCode);
+            Assert.Contains("without a sandbox", rejected.Output);
+            Assert.Contains($"{approve} {first}", rejected.Output);
+            Assert.Contains($"{approve} {second}", rejected.Output);
+            Assert.Empty(applied);
+        }
+        var result = await CliTestHost.RunAsync([.. command, sensitive, approve, second, approve, first, "--json"], runtime);
+        Assert.Equal(CliExitCodes.Success, result.ExitCode);
+        Assert.Equal(consents, Assert.Single(applied).CapabilityConsents);
+        Assert.Contains(first, result.Output);
+        Assert.Contains(second, result.Output);
     }
 
     [Fact]
@@ -223,6 +275,54 @@ public sealed class CliDelegationTests
         {
             Directory.Delete(package.RootPath, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Validated_development_identity_approves_only_the_matching_local_native_archive()
+    {
+        var package = CreateSensitivePackageArchive(native: true);
+        try
+        {
+            var source = Path.Combine(package.RootPath, "source");
+            var index = HashFile(Path.Combine(source, SunderPackageFormat.ContentIndexPath));
+            var expected = Convert.ToHexStringLower(SHA256.HashData(Convert.FromHexString(package.ManifestSha256 + index)));
+            var result = await CliTestHost.RunAsync(["dev", "package", "validate", source, "--json"]);
+            Assert.True(result.ExitCode == CliExitCodes.Success, result.Output + result.Error);
+            using var json = JsonDocument.Parse(result.Output);
+            Assert.Equal(expected, json.RootElement.GetProperty("data").GetProperty("sourcePackageContentIdentity").GetString());
+            var export = Path.Combine(package.RootPath, "api");
+            result = await CliTestHost.RunAsync(["dev", "package", "validate", source, "--api-output", export]);
+            Assert.NotEqual(CliExitCodes.Success, result.ExitCode);
+            Assert.False(Directory.Exists(export));
+            File.Delete(Assert.Single(Directory.GetFiles(Path.Combine(source, "payload", "runtime"), "*", SearchOption.AllDirectories)));
+            result = await CliTestHost.RunAsync(["dev", "package", "validate", source]);
+            Assert.NotEqual(CliExitCodes.Success, result.ExitCode);
+            Assert.DoesNotContain(expected, result.Output + result.Error);
+            result = await CliTestHost.RunAsync(["dev", "package", "validate", package.ArchivePath]);
+            Assert.Equal(CliExitCodes.Success, result.ExitCode);
+            Assert.Contains($"Package content: {expected}", result.Output);
+            Assert.Contains("without a sandbox", result.Output + result.Error);
+            PackageCapabilityConsent? captured = null;
+            var runtime = new FakeRuntimeClient
+            {
+                Installed = _ => Task.FromResult<IReadOnlyList<InstalledPackageDescriptor>>([]),
+                ApplyLocalWithConsent = (_, _, _, _, consent, _) =>
+                {
+                    captured = consent;
+                    return Task.FromResult(PackageSuccess("Installed."));
+                },
+            };
+            string[] install = ["package", "install", "--file", package.ArchivePath];
+            result = await CliTestHost.RunAsync([.. install, "--approve-native-worker", package.ManifestSha256], runtime);
+            Assert.Equal(CliExitCodes.Conflict, result.ExitCode);
+            Assert.Null(captured);
+            result = await CliTestHost.RunAsync([.. install, "--approve-native-worker", expected], runtime);
+            Assert.True(result.ExitCode == CliExitCodes.Success, result.Output + result.Error);
+            Assert.Equal(expected, captured?.SourcePackageContentIdentity);
+            Assert.Equal(package.ManifestSha256, captured?.ManifestSha256);
+            Assert.Equal(SunderPackageFormat.NativeWorkerV1Capability, Assert.Single(captured!.Capabilities));
+        }
+        finally { Directory.Delete(package.RootPath, recursive: true); }
     }
 
     [Fact]
@@ -661,7 +761,7 @@ public sealed class CliDelegationTests
             StatusMessage: null,
             GrantedSensitiveCapabilities: capabilities);
 
-    private static SensitivePackageArchive CreateSensitivePackageArchive()
+    private static SensitivePackageArchive CreateSensitivePackageArchive(bool native = false)
     {
         var root = Path.Combine(
             Path.GetTempPath(),
@@ -671,33 +771,19 @@ public sealed class CliDelegationTests
         var manifestDirectory = Path.Combine(source, "manifest");
         var rid = RuntimeInformation.RuntimeIdentifier;
         const string executableName = "worker.dll";
-        var payloadDirectory = Path.Combine(source, "payload", "runtime", rid, "lib");
+        var standaloneEntry = OperatingSystem.IsWindows() ? "bin/worker.exe" : "bin/worker";
         Directory.CreateDirectory(manifestDirectory);
-        Directory.CreateDirectory(payloadDirectory);
-        File.WriteAllBytes(Path.Combine(payloadDirectory, executableName), [0x53, 0x55, 0x4e, 0x44, 0x45, 0x52]);
-        File.WriteAllText(
-            Path.Combine(payloadDirectory, "worker.runtimeconfig.json"),
-            JsonSerializer.Serialize(new
-            {
-                runtimeOptions = new
-                {
-                    tfm = "net11.0",
-                    framework = new { name = "Microsoft.NETCore.App", version = "11.0.0" },
-                },
-            }));
-        var runtimeTarget = $".NETCoreApp,Version=v11.0/{rid}";
-        File.WriteAllText(
-            Path.Combine(payloadDirectory, "worker.deps.json"),
-            JsonSerializer.Serialize(new
-            {
-                runtimeTarget = new { name = runtimeTarget },
-                targets = new Dictionary<string, object> { [runtimeTarget] = new { } },
-                libraries = new { },
-            }));
+        if (native)
+        {
+            var path = Path.Combine(source, "payload", "runtime", rid, standaloneEntry);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, NativeWorkerImage.Inert(rid));
+        }
+        else WriteModule(source, rid, executableName);
         var manifest = new SunderPackageManifest
         {
             ArchiveFormatVersion = SunderPackageFormat.CurrentArchiveFormatVersion,
-            ManifestVersion = SunderPackageFormat.CurrentManifestVersion,
+            ManifestVersion = native ? 3 : SunderPackageFormat.CurrentManifestVersion,
             Id = "demo.sensitive",
             Name = "Sensitive Demo",
             Version = "2.0.0",
@@ -711,7 +797,12 @@ public sealed class CliDelegationTests
             PlatformImports = [],
             Targets =
             [
-                new SunderPackageTargetManifest
+                native ? new SunderPackageTargetManifest
+                {
+                    Role = "runtime", Rid = rid, Kind = SunderPackageFormat.NativeWorkerTargetKind,
+                    EntryPoint = standaloneEntry, SdkVersion = "1.0.0",
+                    RequiredHostCapabilities = ["core.v1", "native-worker.v1", "rpc.v1", "worker-protocol.v2"],
+                } : new SunderPackageTargetManifest
                 {
                     Role = SunderPackageFormat.RuntimeHostRole,
                     Rid = rid,
@@ -736,10 +827,42 @@ public sealed class CliDelegationTests
                 },
             ],
         };
-        var manifestPath = Path.Combine(
-            source,
-            SunderPackageFormat.ManifestPath.Replace('/', Path.DirectorySeparatorChar));
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest));
+        var manifestPath = Path.Combine(source, SunderPackageFormat.ManifestPath);
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions
+        {
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        }));
+        return PackSensitiveArchive(root, source, manifest, manifestPath);
+    }
+
+    private static void WriteModule(string source, string rid, string executableName)
+    {
+        var payloadDirectory = Path.Combine(source, "payload", "runtime", rid, "lib");
+        Directory.CreateDirectory(payloadDirectory);
+        File.WriteAllBytes(Path.Combine(payloadDirectory, executableName), [0x53, 0x55, 0x4e, 0x44, 0x45, 0x52]);
+        File.WriteAllText(
+            Path.Combine(payloadDirectory, "worker.runtimeconfig.json"),
+            JsonSerializer.Serialize(new
+            {
+                runtimeOptions = new
+                {
+                    tfm = "net11.0",
+                    framework = new { name = "Microsoft.NETCore.App", version = "11.0.0" },
+                },
+            }));
+        var runtimeTarget = $".NETCoreApp,Version=v11.0/{rid}";
+        File.WriteAllText(
+            Path.Combine(payloadDirectory, "worker.deps.json"),
+            JsonSerializer.Serialize(new
+            {
+                runtimeTarget = new { name = runtimeTarget },
+                targets = new Dictionary<string, object> { [runtimeTarget] = new { } },
+                libraries = new { },
+            }));
+    }
+
+    private static SensitivePackageArchive PackSensitiveArchive(string root, string source, SunderPackageManifest manifest, string manifestPath)
+    {
         // This capability-consent fixture declares no RPC contracts or source models.
         var projectionPath = Path.Combine(source, SunderPackageFormat.SharedPayloadRoot, "contracts", "rpc-model-projection.v1.json");
         Directory.CreateDirectory(Path.GetDirectoryName(projectionPath)!);

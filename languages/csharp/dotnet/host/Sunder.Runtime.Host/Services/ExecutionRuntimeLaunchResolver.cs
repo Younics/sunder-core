@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Sunder.Package.Format;
+using Sunder.Package.Projections;
 using Sunder.Runtime.Contracts;
 using Sunder.Sdk.Packaging;
 
@@ -252,6 +253,8 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
                         ?? throw Invalid(package, "does not select an exact Runtime target");
         var target = package.SelectedTarget
                      ?? throw Invalid(package, "does not carry its selected Runtime target");
+        if (target.Kind == SunderPackageFormat.NativeWorkerTargetKind)
+            return await ResolveNativeAsync(package, targetKey, target, activationId, phase, cancellationToken).ConfigureAwait(false);
         var requirement = target.ExecutionRuntime
                           ?? throw Invalid(package, "does not declare an execution-runtime requirement");
         var binding = package.ExecutionRuntimeBinding
@@ -325,6 +328,44 @@ internal sealed class ExecutionRuntimeLaunchResolver : IExecutionRuntimeLaunchRe
                 receipt.Identity,
                 activationWarning: null,
                 phase.CorrelationId);
+        }
+        catch
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<ResolvedExecutionRuntimeLaunch> ResolveNativeAsync(
+        PreparedRuntimePackage package, SunderPackageTargetKey key, SunderPackageTargetManifest target,
+        Guid activationId, ExecutionRuntimePhaseTelemetry.PhaseScope phase, CancellationToken token)
+    {
+        var source = package.Source;
+        if (source.Manifest is not { ManifestVersion: SunderPortableManifest.Version } manifest
+            || manifest.Id != package.PackageId || source.PackageId != package.PackageId || manifest.Version != package.Version
+            || source.ContentIdentity is not { } content || source.ContentIndex is null
+            || key.Role != SunderPackageFormat.RuntimeHostRole || key.Rid != PackageTargetSelection.GetCurrentRuntimeIdentifier()
+            || !SunderPackageTargetResolver.TryResolveTarget(manifest, key, out var declared) || declared != target
+            || target.ExecutionRuntime is not null || package.ExecutionRuntimeBinding is not null
+            || SunderSdkCompatibilityProfile.Validate(package.PackageId, key, target).Count != 0
+            || !PackageSensitiveCapabilityPolicy.IsGranted(package, SunderPackageFormat.NativeWorkerV1Capability)
+            || package.PackageProjectionLease?.CurrentReference is not { ConsumerRole: PackageProjectionRole.Runtime } projection
+            || projection.SourceContentIdentity != content)
+            throw Invalid(package, "requires a verified, approved standalone Worker for the current Host");
+
+        var request = PackageProjectionRequestFactory.CreateRuntime(new(source, key, target));
+        if (PackageProjectionCache.ComputeCacheKey(request) != projection.CacheKey)
+            throw Invalid(package, "has a different native Worker projection from the approved release");
+        var root = PackageProjectionCache.GetRuntimeProjectionRoot(_store.Layout.RuntimeStateRootPath, projection.CacheKey);
+        if (!PathsEqual(package.ShadowFolder, root))
+            throw Invalid(package, "does not use its immutable Runtime projection");
+        PackageStorePathGuard.EnsureSafe(root, _store.Layout.RuntimeStateRootPath);
+        var entry = await ValidateProjectedPackageAsync(package, key, target, token).ConfigureAwait(false);
+        var lease = await _store.ReserveProcessLeaseAsync(
+            new(package.PackageId, package.SessionId, activationId, projection.CacheKey), content, root, entry, token).ConfigureAwait(false);
+        try
+        {
+            return new(root, entry, [], lease, correlationId: phase.CorrelationId);
         }
         catch
         {

@@ -194,8 +194,8 @@ internal sealed class PackageProjectionLayout
         }
     }
 
-    public static bool IsCanonicalSha256(string value)
-        => value.Length == 64
+    public static bool IsCanonicalSha256(string? value)
+        => value is { Length: 64 }
            && value.All(static character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public static string GetRoleName(PackageProjectionRole role)

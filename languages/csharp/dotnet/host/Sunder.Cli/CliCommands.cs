@@ -42,14 +42,17 @@ internal sealed record InstallRegistryPackageCommand(
     bool AllowDowngrade,
     bool Reinstall,
     bool ApproveSensitiveCapabilities = false,
-    bool DryRun = false) : CliCommand;
-internal sealed record InstallLocalPackageCommand(string File, bool AllowDowngrade, bool Reinstall, bool ApproveSensitiveCapabilities = false) : CliCommand;
+    bool DryRun = false,
+    IReadOnlyList<string>? NativeWorkerApprovals = null) : CliCommand;
+internal sealed record InstallLocalPackageCommand(string File, bool AllowDowngrade, bool Reinstall, bool ApproveSensitiveCapabilities = false,
+    IReadOnlyList<string>? NativeWorkerApprovals = null) : CliCommand;
 internal sealed record UpdatePackagesCommand(
     string? PackageId,
     bool IncludePrerelease,
     string? RegistryOrigin,
     bool ApproveSensitiveCapabilities = false,
-    bool DryRun = false) : CliCommand;
+    bool DryRun = false,
+    IReadOnlyList<string>? NativeWorkerApprovals = null) : CliCommand;
 internal sealed record AdoptPackageSourceCommand(
     string PackageId,
     string RegistryOrigin,
@@ -58,7 +61,8 @@ internal sealed record AdoptPackageSourceCommand(
     bool IncludePrerelease,
     bool AllowDowngrade,
     bool DryRun,
-    bool ApproveSensitiveCapabilities = false) : CliCommand;
+    bool ApproveSensitiveCapabilities = false,
+    IReadOnlyList<string>? NativeWorkerApprovals = null) : CliCommand;
 internal sealed record SetPackageEnabledCommand(string PackageId, bool Enabled) : CliCommand;
 internal sealed record UninstallPackageCommand(string PackageId, bool AllowCascade, bool DryRun) : CliCommand;
 internal sealed record ShowPackageConfigSchemaCommand(string PackageId) : CliCommand;
@@ -77,10 +81,10 @@ internal sealed record PackageAuthStatusCommand(string PackageId) : CliCommand;
 internal sealed record PackageAuthLoginCommand(string PackageId) : CliCommand;
 internal sealed record PackageAuthLogoutCommand(string PackageId) : CliCommand;
 internal sealed record ValidatePackageCommand(string File, string? ApiOutput = null) : CliCommand;
-internal sealed record RunDevPackageCommand(string Folder, bool Watch) : CliCommand;
+internal sealed record RunDevPackageCommand(string Folder, bool Watch, string? ApprovedNativeContentIdentity = null) : CliCommand;
 internal sealed record PrepareDevPackageImportsCommand(string Folder, string? RegistryOrigin,
     IReadOnlyList<string>? CandidateArchives = null, string? PlatformCatalogPath = null) : CliCommand;
-internal sealed record SmokeDevPackageCommand(string Folder) : CliCommand;
+internal sealed record SmokeDevPackageCommand(string Folder, string? ApprovedNativeContentIdentity = null) : CliCommand;
 internal sealed record PublishPackageCommand(
     string File,
     bool? SetLatest,
@@ -102,7 +106,8 @@ internal sealed record ImportStackCommand(
     bool NoActions = false,
     IReadOnlyList<string>? InputEnvironmentSources = null,
     bool InputsFromStdin = false,
-    bool ApproveSensitiveCapabilities = false) : CliCommand;
+    bool ApproveSensitiveCapabilities = false,
+    IReadOnlyList<string>? NativeWorkerApprovals = null) : CliCommand;
 internal sealed record ExportStackCommand(
     string StackId,
     string? Name,

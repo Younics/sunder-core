@@ -77,12 +77,12 @@ public sealed partial class RegistryRuntimeArchitectureTests
             var instance = lifecycle.Stamp.RuntimeInstanceId;
             var channel = Guid.NewGuid();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            async Task<Result> Send(string operation, Result? from = null, bool packages = false)
+            async Task<Result> Send(string operation, Result? from = null, bool packages = false, bool desktop = false)
             {
                 var request = new Request(instance, operation, from is null ? id : null, Ticket: from?.Ticket);
                 while (true)
                 {
-                    var result = await management.ExchangeAsync(new(channel, packages, request) { ManageStacks = true }, timeout.Token);
+                    var result = await management.ExchangeAsync(new(channel, packages, request) { ManageStacks = true }, timeout.Token, desktop);
                     if (result.State != "working") return result;
                     request = new(instance, "stack-status", Ticket: result.Ticket);
                 }
@@ -110,8 +110,26 @@ public sealed partial class RegistryRuntimeArchitectureTests
             Assert.Equal(digest, saved.Sha256);
             Assert.Empty(await lifecycle.GetInstalledAsync());
             await Assert.ThrowsAsync<RuntimeValidationException>(() => Send("stack-packages"));
+            // Both paired management grants still leave standalone execution to the local Desktop.
+            var source = PortableTestPackage.Standalone(Path.Combine(fixture.Root, "standalone"), package, "1.1.0",
+                PackageTargetSelection.GetCurrentRuntimeIdentifier());
+            var validation = await SunderPackageArchiveInspector.InspectDevelopmentAsync(source);
+            Assert.True(validation.Success, string.Join("; ", validation.Errors));
+            var native = await RegistryArtifactFixture.FromSourceAsync(fixture.Root, source, validation, "native", address, new('c', 64));
+            var original = registry.Plan;
+            registry.Plan = original with { Items = [native.PlanItem], ResolutionFingerprint = new('b', 64) };
+            var denied = await Send("stack-packages", packages: true);
+            Assert.Equal("error", denied.State);
+            Assert.Contains("Desktop", denied.Description);
+            Assert.Null(denied.Ticket);
+            var localReview = await Send("stack-packages", packages: true, desktop: true);
+            Assert.Equal("review", localReview.State);
+            Assert.Contains(validation.SourceContentIdentity!, localReview.Description);
+            await Assert.ThrowsAsync<RuntimeValidationException>(() => Send("stack-confirm", localReview, packages: true));
+            Assert.Equal("done", (await Send("stack-discard", localReview, packages: true, desktop: true)).State);
+            registry.Plan = original;
             var install = await Send("stack-packages", packages: true);
-            Assert.Equal("review", install.State);
+            Assert.True(install.State == "review", install.Description);
             Assert.Contains(SunderSdkCapabilities.DockerEnvironmentV1, install.Description);
             Assert.Contains("Download and retain", install.Description);
             await Assert.ThrowsAsync<RuntimeValidationException>(() => Send("stack-confirm", install));

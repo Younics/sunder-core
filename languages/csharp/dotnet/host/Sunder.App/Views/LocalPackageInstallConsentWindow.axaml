@@ -52,6 +52,10 @@
           <StackPanel Spacing="5">
             <TextBlock Classes="section-title" Text="Package trust" />
             <TextBlock Text="Package code runs with your user account’s access. Only install code from a source you trust." TextWrapping="Wrap" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasNativeWorker}">
+              <TextBlock Text="Allow this native executable to run on the Host? It runs without a sandbox. Approval applies to this package content:" TextWrapping="Wrap" />
+              <SelectableTextBlock Classes="code-value" Text="{Binding NativeWorkerContentIdentity}" TextWrapping="Wrap" />
+            </StackPanel>
             <TextBlock Text="Approval allows the worker to receive your allowlisted Docker CLI connection variables."
                        IsVisible="{Binding HasDockerEnvironmentAccess}" TextWrapping="Wrap" />
             <TextBlock Classes="caption" Text="{Binding ValidationMessage}" TextWrapping="Wrap" />

@@ -67,14 +67,22 @@ internal sealed partial class CliCommandParser
         var watch = Flag("--watch", "Watch the folder and reload the package after stable changes.");
         run.Arguments.Add(runFolder);
         run.Options.Add(watch);
+        var runNative = AddNativeApproval(run);
+        run.Validators.Add(result =>
+        {
+            if (result.GetValue(watch) && result.GetValue(runNative) is { Length: > 0 })
+                result.AddError("Native development approval applies to one exact build. Omit '--watch' and review each new output.");
+        });
         Bind(run, "dev package run", result => new RunDevPackageCommand(
             result.GetRequiredValue(runFolder),
-            result.GetValue(watch)));
+            result.GetValue(watch), result.GetValue(runNative)?.SingleOrDefault()));
 
         var smoke = Leaf(package, "smoke", "Load and release a development package through the managed Runtime.");
         var smokeFolder = RequiredTextArgument("folder", "Canonical exploded development package folder.");
         smoke.Arguments.Add(smokeFolder);
-        Bind(smoke, "dev package smoke", result => new SmokeDevPackageCommand(result.GetRequiredValue(smokeFolder)));
+        var smokeNative = AddNativeApproval(smoke);
+        Bind(smoke, "dev package smoke", result => new SmokeDevPackageCommand(result.GetRequiredValue(smokeFolder),
+            result.GetValue(smokeNative)?.SingleOrDefault()));
     }
 
     private void BuildExecutionRuntimeCommands(Command runtime)
@@ -238,6 +246,7 @@ internal sealed partial class CliCommandParser
             "Explicitly approve exact capability escalations shown by Runtime preflight.");
         var yes = Flag("--yes", "Apply the exact Runtime-generated update preflight.");
         var dryRun = Flag("--dry-run", "Show package/runtime bytes and conflicts without applying changes.");
+        var native = AddNativeApproval(update, dryRun);
         update.Arguments.Add(packageId);
         update.Options.Add(all);
         update.Options.Add(prerelease);
@@ -260,7 +269,8 @@ internal sealed partial class CliCommandParser
             result.GetValue(prerelease),
             result.GetValue(registryOrigin),
             result.GetValue(approveSensitiveCapabilities),
-            result.GetValue(dryRun)));
+            result.GetValue(dryRun),
+            result.GetValue(native)));
     }
 
     private void BuildPackageSourceCommands(Command package)
@@ -275,6 +285,7 @@ internal sealed partial class CliCommandParser
         var allowDowngrade = Flag("--allow-downgrade", "Allow the adopted policy to select an older version.");
         var yes = Flag("--yes", "Confirm replacement and source adoption.");
         var dryRun = Flag("--dry-run", "Resolve and show the adoption plan without changing installed state.");
+        var native = AddNativeApproval(adopt, dryRun);
         var approveSensitiveCapabilities = Flag(
             "--approve-sensitive-capabilities",
             "Explicitly approve exact capability escalations shown by Runtime preflight.");
@@ -309,7 +320,8 @@ internal sealed partial class CliCommandParser
             result.GetValue(prerelease),
             result.GetValue(allowDowngrade),
             result.GetValue(dryRun),
-            result.GetValue(approveSensitiveCapabilities)));
+            result.GetValue(approveSensitiveCapabilities),
+            result.GetValue(native)));
     }
 
     private void BuildPackageConfigCommands(Command package)
@@ -392,6 +404,7 @@ internal sealed partial class CliCommandParser
         var inputs = StackSelections("--input-env", "Read an input from scoped-input-id=ENVIRONMENT_VARIABLE; never supply raw values here.");
         var stdin = Flag("--inputs-stdin", "Read a bounded JSON object of scoped input ids and values from redirected stdin.");
         var consent = Flag("--approve-sensitive-capabilities", "Approve the exact sensitive package capabilities shown in preflight.");
+        var native = AddNativeApproval(import, dryRun);
         import.Options.Add(file);
         import.Options.Add(dryRun);
         import.Options.Add(yes); import.Options.Add(fragments); import.Options.Add(actions);
@@ -410,7 +423,7 @@ internal sealed partial class CliCommandParser
         });
         Bind(import, "stack import", result => new ImportStackCommand(result.GetRequiredValue(file)!, result.GetValue(dryRun),
             result.GetValue(fragments), result.GetValue(actions), result.GetValue(noFragments), result.GetValue(noActions),
-            result.GetValue(inputs), result.GetValue(stdin), result.GetValue(consent)));
+            result.GetValue(inputs), result.GetValue(stdin), result.GetValue(consent), result.GetValue(native)));
     }
 
     private void AddStackExportCommand(Command stack)
@@ -439,22 +452,6 @@ internal sealed partial class CliCommandParser
             result.GetValue(output),
             result.GetValue(all),
             result.GetValue(force), result.GetValue(items), result.GetValue(dryRun)));
-    }
-
-    private static Option<string[]> StackSelections(string name, string description)
-    {
-        var option = new Option<string[]>(name)
-        {
-            Description = description,
-            Arity = ArgumentArity.OneOrMore,
-            AllowMultipleArgumentsPerToken = false,
-        };
-        option.Validators.Add(result =>
-        {
-            if (result.Tokens.Count > 128 || result.Tokens.Any(token => string.IsNullOrWhiteSpace(token.Value) || token.Value.Length > 4096))
-                result.AddError($"Option '{name}' accepts at most 128 nonempty selections of at most 4096 characters.");
-        });
-        return option;
     }
 
     private void AddPackageIdLeaf(

@@ -22,7 +22,7 @@ public sealed class PackageSessionRolePruningTests
             roles: [SunderPackageFormat.AppHostRole]);
         var loader = new PackageSessionLoadService(NullLogger.Instance, new RuntimePackagePaths(root));
 
-        var result = await loader.LoadInstalledWithDevOverlaysAsync([], [packageFolder]);
+        var result = await loader.LoadInstalledWithDevOverlaysAsync([], [new(packageFolder, false)]);
 
         Assert.Empty(result.Errors);
         var session = Assert.IsType<ActivePackageSession>(result.Session);

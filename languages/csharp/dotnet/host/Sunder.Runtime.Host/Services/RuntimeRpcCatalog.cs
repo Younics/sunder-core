@@ -1059,6 +1059,8 @@ internal sealed class RuntimeRpcPackageActivation : IRuntimeRpcCallerActivation
            && (package.ActivationSessionGeneration ?? ActivationGeneration) == ActivationGeneration
            && package.RpcManifestSha256 == Package.RpcManifestSha256
            && package.Source.Kind == Package.Source.Kind
+           && (Package.Source.SelectedTarget?.Kind != SunderPackageFormat.NativeWorkerTargetKind
+               || package.Source.ContentIdentity == Package.Source.ContentIdentity)
            && package.ApprovedSensitiveCapabilities.Order(StringComparer.Ordinal).SequenceEqual(Package.ApprovedSensitiveCapabilities.Order(StringComparer.Ordinal))
            && ReferenceEquals(package.Worker, Package.Worker);
 

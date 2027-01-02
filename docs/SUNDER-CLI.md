@@ -199,6 +199,33 @@ sunder package install --file .\MyPackage.1.0.0.sunderpkg --allow-downgrade --re
 
 Local archives are validated and streamed into Runtime-owned temporary storage; Runtime DTOs never carry the CLI's local path.
 
+### Approving standalone Workers
+
+A `native-worker` executable runs with the Host account's access. Process
+supervision provides **no sandbox**. Check the source, publisher and package
+contents before approving execution. For a Registry change, read the
+`--dry-run` plan. For a local file, use `sunder dev package validate` first.
+The displayed **Package content** SHA-256 identifies the complete release,
+including the files for other platforms. JSON output uses
+`sourcePackageContentIdentity`. The archive and manifest hashes serve different purposes.
+
+```powershell
+sunder package install example.copper --dry-run
+sunder package install example.copper --yes --approve-native-worker <reviewed-content-sha256>
+sunder package install --file .\example.copper.1.0.0.sunderpkg --approve-native-worker <reviewed-content-sha256>
+```
+
+For install, update, source adoption and Stack import, repeat
+`--approve-native-worker` once per requested release. Use the exact lowercase
+digests from the review. Missing, stale, duplicate or extra approvals stop the
+change. An identical reinstall retains the existing permission. Any change to
+the release requires a new review, even under the same package version.
+`--yes` and `--approve-sensitive-capabilities` cannot grant native execution.
+Additional sensitive permissions, such as Docker environment access, still
+require their own approval. RPC grants are independent.
+
+### Updating packages
+
 Update one managed package or all eligible managed packages:
 
 ```powershell
@@ -313,7 +340,8 @@ through a fresh preview, not injected after a plan is approved.
 
 When a Registry is configured, package requirements go through normal package/runtime
 preflight, exact resolution fingerprints, and sensitive-capability consent. Use
-`--approve-sensitive-capabilities` only after reviewing that preflight. Without a Registry,
+`--approve-sensitive-capabilities` only after reviewing that preflight. Standalone
+Workers also require [exact release approval](#approving-standalone-workers). Without a Registry,
 Runtime requires compatible active local packages and installs nothing. `--no-actions`
 can install packages and reveal the fresh setup preview without applying setup; this is
 useful when contributors are not available for the initial dry run. `--no-fragments`
@@ -343,6 +371,7 @@ Inspect package and Stack archives locally without Runtime or Registry configura
 
 ```powershell
 sunder dev package validate .\MyPackage.1.0.0.sunderpkg
+sunder dev package validate .\dist\sunder-dev --json
 sunder dev stack inspect .\MyStack.sunderstack
 ```
 
@@ -454,6 +483,18 @@ sunder dev package prepare-imports ./dist/sunder-dev --candidate ./owner.sunderp
 sunder dev package smoke ./dist/sunder-dev
 sunder dev package run ./dist/sunder-dev --watch
 ```
+
+For a [standalone Worker](#approving-standalone-workers), inspect the development
+output and supply its reviewed content digest. Use one explicit launch per build:
+
+```powershell
+sunder dev package validate ./dist/sunder-dev
+sunder dev package smoke ./dist/sunder-dev --approve-native-worker <reviewed-content-sha256>
+sunder dev package run ./dist/sunder-dev --approve-native-worker <reviewed-content-sha256>
+```
+
+`--watch` is unavailable with native approval. Rebuilding the output cannot
+replace a running executable or transfer permission to changed bytes.
 
 `prepare-imports` requires the Runtime feature `dev-package-imports.v1`. Supply repeated
 `--candidate` paths for local package imports and `--platform-catalog` for local Core

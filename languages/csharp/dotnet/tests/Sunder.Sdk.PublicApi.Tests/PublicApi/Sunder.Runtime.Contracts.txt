@@ -56,6 +56,7 @@ type public sealed class Sunder.Runtime.Contracts.ContentUploadDescriptor : Syst
 type public sealed class Sunder.Runtime.Contracts.DevPackageOwnerFolder : System.IEquatable<Sunder.Runtime.Contracts.DevPackageOwnerFolder>
   method public .ctor(System.String Folder, System.Boolean Watch)
   property System.Boolean Watch { public get; public init; }
+  property System.String? ApprovedNativeContentIdentity { public get; public init; }
   property System.String Folder { public get; public init; }
   method public Sunder.Runtime.Contracts.DevPackageOwnerFolder <Clone>$()
   method public System.Void Deconstruct(out System.String Folder, out System.Boolean Watch)
@@ -330,6 +331,7 @@ type public sealed class Sunder.Runtime.Contracts.InstalledPackageDescriptor : S
   property System.String Name { public get; public init; }
   property System.String PackageId { public get; public init; }
   property System.String? PolicyErrorCode { public get; public init; }
+  property System.String? SourcePackageContentIdentity { public get; public init; }
   property System.String? StatusMessage { public get; public init; }
   property System.String? Summary { public get; public init; }
   property System.String Version { public get; public init; }
@@ -472,13 +474,14 @@ type public enum Sunder.Runtime.Contracts.PackageCallbackSessionState : System.I
   field public const Sunder.Runtime.Contracts.PackageCallbackSessionState Pending = 0
   field public System.Int32 value__
 type public sealed class Sunder.Runtime.Contracts.PackageCapabilityConsent : System.IEquatable<Sunder.Runtime.Contracts.PackageCapabilityConsent>
-  method public .ctor(System.String PackageId, System.String PackageVersion, System.String ManifestSha256, System.Collections.Generic.IReadOnlyList<System.String> Capabilities)
+  method public .ctor(System.String PackageId, System.String PackageVersion, System.String ManifestSha256, System.Collections.Generic.IReadOnlyList<System.String> Capabilities, System.String? SourcePackageContentIdentity = null)
   property System.Collections.Generic.IReadOnlyList<System.String> Capabilities { public get; }
   property System.String ManifestSha256 { public get; public init; }
   property System.String PackageId { public get; public init; }
   property System.String PackageVersion { public get; public init; }
+  property System.String? SourcePackageContentIdentity { public get; public init; }
   method public Sunder.Runtime.Contracts.PackageCapabilityConsent <Clone>$()
-  method public System.Void Deconstruct(out System.String PackageId, out System.String PackageVersion, out System.String ManifestSha256, out System.Collections.Generic.IReadOnlyList<System.String> Capabilities)
+  method public System.Void Deconstruct(out System.String PackageId, out System.String PackageVersion, out System.String ManifestSha256, out System.Collections.Generic.IReadOnlyList<System.String> Capabilities, out System.String? SourcePackageContentIdentity)
   method public final virtual System.Boolean Equals(Sunder.Runtime.Contracts.PackageCapabilityConsent? other)
   method public override System.Boolean Equals(System.Object? obj)
   method public override System.Int32 GetHashCode()

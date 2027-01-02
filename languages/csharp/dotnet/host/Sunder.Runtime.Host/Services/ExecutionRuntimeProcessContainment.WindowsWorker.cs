@@ -169,7 +169,14 @@ internal sealed partial class SystemExecutionRuntimeProcessContainmentController
                     if (!CreateProcessW(start.FileName, command, 0, 0, true,
                             Suspended | UnicodeEnvironment | ExtendedStartupInfo | NoWindow,
                             environment, start.WorkingDirectory, ref info, out var child))
-                        throw new Win32Exception(Marshal.GetLastPInvokeError());
+                    {
+                        var error = Marshal.GetLastPInvokeError();
+                        // CreateProcessW still limits lpCurrentDirectory on long-path-aware Hosts.
+                        if (error == 267 /* ERROR_DIRECTORY */ && start.WorkingDirectory.Length >= 259
+                            && Directory.Exists(start.WorkingDirectory))
+                            throw new Win32Exception(error, "Windows rejected the long Worker working directory. Use a shorter Runtime state path.");
+                        throw new Win32Exception(error);
+                    }
                     return child;
                 }
                 finally { DeleteProcThreadAttributeList(buffer); }

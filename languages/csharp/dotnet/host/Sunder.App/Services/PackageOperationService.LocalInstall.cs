@@ -30,12 +30,7 @@ internal sealed partial class PackageOperationService
             var mutation = existing is null
                 ? new PackageStoreMutationRequest(PackageStoreMutationKind.Install, UploadId: upload.UploadId)
                 : new PackageStoreMutationRequest(PackageStoreMutationKind.Upgrade, existing.PackageId, upload.UploadId, Reinstall: true);
-            var consent = selection.CapabilityConsent;
-            if (consent is not null && existing?.GrantedSensitiveCapabilities.Count > 0)
-            {
-                var added = consent.Capabilities.Except(existing.GrantedSensitiveCapabilities, StringComparer.Ordinal).ToArray();
-                consent = added.Length == 0 ? null : new(consent.PackageId, consent.PackageVersion, consent.ManifestSha256, added);
-            }
+            var consent = Sunder.Presentation.LocalPackageConsent.Additional(review.CapabilityConsent, existing);
             mutation = mutation with { UploadRetention = retained.Handle };
             var request = new PackageStoreStageRequest([mutation]);
             var source = new RuntimePackageRuntimePrerequisiteRequest(Local: request);

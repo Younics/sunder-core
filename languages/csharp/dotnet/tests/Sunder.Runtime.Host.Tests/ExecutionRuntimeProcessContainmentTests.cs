@@ -293,6 +293,18 @@ public sealed class ExecutionRuntimeProcessContainmentTests
 
         Assert.NotEqual(0, failure.NativeErrorCode);
         Assert.False(File.Exists(report));
+        if (OperatingSystem.IsWindows())
+        {
+            var longPath = scope.GetPath(new string('a', 150), new string('b', 120));
+            Directory.CreateDirectory(longPath);
+            startInfo.WorkingDirectory = longPath;
+            startInfo.Environment["SUNDER_WORKER_PROTOCOL"] = ExecutionRuntimeProcessGuardian.WorkerProtocol;
+            var rejected = await Assert.ThrowsAsync<Win32Exception>(() => controller.StartAsync(
+                Guid.NewGuid().ToString("N"), Guid.NewGuid(), startInfo, report, CancellationToken.None));
+            Assert.Equal(267, rejected.NativeErrorCode);
+            Assert.Contains("shorter Runtime state path", rejected.Message);
+            Assert.DoesNotContain(longPath, rejected.Message);
+        }
     }
 
     [Fact]

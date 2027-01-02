@@ -34,10 +34,11 @@ internal static class ExecutionRuntimeProcessTreeLease
 
     public static ExecutionRuntimeProcessTreeLeaseProbe Probe(
         string path,
-        string expectedLeaseId,
+        PackageProjectionLeaseV1 projection,
         Func<int, string, PackageProjectionProcessProbe> probeProcess)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var expectedLeaseId = projection.ProcessTreeLeaseId;
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedLeaseId);
         ArgumentNullException.ThrowIfNull(probeProcess);
 
@@ -84,6 +85,14 @@ internal static class ExecutionRuntimeProcessTreeLease
         }
 
         Validate(lease, expectedLeaseId, path);
+        if (lease.NativeProjectionKey is { } key
+            && (!PackageProjectionLayout.IsCanonicalSha256(key) || key != projection.CacheKey
+                || projection.ConsumerRole != PackageProjectionRole.Runtime || projection.PackageId != lease.PackageId
+                || projection.OwnerKind != "runtime-host" || projection.HostInstanceId != lease.HostInstanceId
+                || projection.GenerationId != lease.GenerationId && projection.GenerationId != lease.ActivationId.ToString("N")
+                || lease.IsAttached && !string.Equals(projection.ProjectionRootPath, lease.RuntimeRootPath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+            return ExecutionRuntimeProcessTreeLeaseProbe.IdentityMismatch;
         if (!lease.HasContainment)
         {
             return ExecutionRuntimeProcessTreeLeaseProbe.NoContainment;
@@ -264,8 +273,7 @@ internal static class ExecutionRuntimeProcessTreeLease
             || string.IsNullOrWhiteSpace(lease.PackageId)
             || string.IsNullOrWhiteSpace(lease.GenerationId)
             || lease.ActivationId == Guid.Empty
-            || lease.ContentIdentity.Length != 64
-            || lease.ContentIdentity.Any(static value => !char.IsAsciiHexDigit(value))
+            || !PackageProjectionLayout.IsCanonicalSha256(lease.ContentIdentity)
             || lease.ReservedAtUtc == default
             || lease.ProcessStartRequestedAtUtc is { } startRequestedAtUtc
                 && startRequestedAtUtc < lease.ReservedAtUtc
@@ -361,7 +369,8 @@ internal static class ExecutionRuntimeProcessTreeLease
         DateTimeOffset? ProcessStartedAtUtc = null,
         string? ExecutablePath = null,
         string? RuntimeRootPath = null,
-        DateTimeOffset? AttachedAtUtc = null)
+        DateTimeOffset? AttachedAtUtc = null,
+        string? NativeProjectionKey = null)
     {
         public bool HasContainment => ContainmentProcessId is not null;
         public bool IsAttached => ProcessId is not null;

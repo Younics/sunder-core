@@ -115,7 +115,8 @@ internal sealed class PackageRuntimePrerequisiteService(
                 var keys = item.Artifacts.Where(value => value.Rid is not null)
                     .Select(value => new SunderPackageTargetKey(value.Kind, value.Rid!)).ToArray();
                 var capabilities = item.Targets.Where(target => keys.Contains(new(target.Role, target.Rid))
-                        && target.Role == SunderPackageFormat.RuntimeHostRole && target.Kind == SunderPackageFormat.WorkerTargetKind)
+                        && target.Role == SunderPackageFormat.RuntimeHostRole
+                        && target.Kind is SunderPackageFormat.WorkerTargetKind or SunderPackageFormat.NativeWorkerTargetKind)
                     .SelectMany(target => target.RequiredHostCapabilities).Where(PackageSensitiveCapabilityPolicy.IsSensitive)
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 acquisition = new(context.Origin.AbsoluteUri, ProjectionFingerprint(item), item.Artifacts.FirstOrDefault()?.ManifestSha256,

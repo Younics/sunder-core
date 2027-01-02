@@ -16,7 +16,8 @@ internal sealed partial class ExecutionRuntimeStore
             if (File.Exists(path)) receipts.Add(await ReadReceiptAsync(path, token));
         }
         var content = receipts.Select(value => value.ContentIdentity).ToHashSet(StringComparer.Ordinal);
-        var leases = (await _leases.ReadLeasesUnderFenceAsync(token)).Where(value => content.Contains(value.ContentIdentity)).ToArray();
+        var leases = (await _leases.ReadLeasesUnderFenceAsync(token))
+            .Where(value => value.NativeProjectionKey is null && content.Contains(value.ContentIdentity)).ToArray();
         var retentions = _retentions.SnapshotUnderFence().Where(value => identities.Contains(value.Identity)
             || value.ContentIdentity is not null && content.Contains(value.ContentIdentity)).ToArray();
         var pending = (await ReadPendingTransactionReceiptsAsync(token)).Count(value => content.Contains(value.ContentIdentity));

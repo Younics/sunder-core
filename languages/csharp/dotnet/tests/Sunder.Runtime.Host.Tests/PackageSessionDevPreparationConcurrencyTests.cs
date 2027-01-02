@@ -21,7 +21,7 @@ public sealed class PackageSessionDevPreparationConcurrencyTests
         var resolver = new ControlledPreparationResolver(folders.Length);
         var loader = CreateLoader(temporary, resolver, concurrency);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var load = loader.LoadInstalledWithDevOverlaysAsync([], folders, cancellationToken: cancellation.Token);
+        var load = loader.LoadInstalledWithDevOverlaysAsync([], Inputs(folders), cancellationToken: cancellation.Token);
         string? sessionFolder = null;
         try
         {
@@ -62,7 +62,7 @@ public sealed class PackageSessionDevPreparationConcurrencyTests
         var resolver = new ControlledPreparationResolver(folders.Length);
         var loader = CreateLoader(temporary, resolver, folders.Length);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var load = loader.LoadInstalledWithDevOverlaysAsync([], folders, cancellationToken: cancellation.Token);
+        var load = loader.LoadInstalledWithDevOverlaysAsync([], Inputs(folders), cancellationToken: cancellation.Token);
         try
         {
             await WaitForPreparationAsync(Task.WhenAll(Enumerable.Range(0, folders.Length).Select(resolver.WaitUntilEnteredAsync)), load);
@@ -108,7 +108,7 @@ public sealed class PackageSessionDevPreparationConcurrencyTests
         var resolver = new ControlledPreparationResolver(folders.Length);
         var loader = CreateLoader(temporary, resolver, folders.Length);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var load = loader.LoadInstalledWithDevOverlaysAsync([], folders, cancellationToken: cancellation.Token);
+        var load = loader.LoadInstalledWithDevOverlaysAsync([], Inputs(folders), cancellationToken: cancellation.Token);
         try
         {
             await WaitForPreparationAsync(Task.WhenAll(Enumerable.Range(0, folders.Length).Select(resolver.WaitUntilEnteredAsync)), load);
@@ -144,7 +144,7 @@ public sealed class PackageSessionDevPreparationConcurrencyTests
         var resolver = new ControlledPreparationResolver(folders.Length);
         var loader = CreateLoader(temporary, resolver, folders.Length);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var load = loader.LoadInstalledWithDevOverlaysAsync([], folders, cancellationToken: cancellation.Token);
+        var load = loader.LoadInstalledWithDevOverlaysAsync([], Inputs(folders), cancellationToken: cancellation.Token);
         try
         {
             await WaitForPreparationAsync(Task.WhenAll(Enumerable.Range(0, folders.Length).Select(resolver.WaitUntilEnteredAsync)), load);
@@ -184,6 +184,9 @@ public sealed class PackageSessionDevPreparationConcurrencyTests
             new RuntimePackagePaths(temporary.GetPath("state")),
             ephemeralExecutionRuntimeBindingResolver: resolver,
             concurrency: new PackageSessionConcurrencyOptions { MaximumPreparationConcurrency = concurrency });
+
+    private static Sunder.Runtime.Contracts.DevPackageOwnerFolder[] Inputs(string[] folders)
+        => folders.Select(path => new Sunder.Runtime.Contracts.DevPackageOwnerFolder(path, false)).ToArray();
 
     private static string[] CreatePackages(TemporaryDirectoryScope temporary, bool duplicateIdentity = false)
     {

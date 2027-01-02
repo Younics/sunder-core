@@ -453,6 +453,7 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
                 .ToArray(),
             ProjectExecutionRuntimeBindings(package, manifest))
         {
+            SourcePackageContentIdentity = package.SourcePackageContentIdentity,
             DependencyBlockReason = package.DependencySuspension is not { } block ? null :
                 $"Requires a compatible, enabled {string.Join(", ", block.Blockers)}. Update the dependent or restore a compatible dependency.",
         };
@@ -565,10 +566,8 @@ internal sealed class InstalledPackageStore(RuntimePackagePaths paths) : IDispos
         foreach (var grant in grants)
         {
             if (grant is null
-                || !PackageSensitiveCapabilityPolicy.IsSensitive(grant.Capability)
                 || !capabilities.Add(grant.Capability)
-                || !string.Equals(grant.PackageVersion, package.Version, StringComparison.Ordinal)
-                || !string.Equals(grant.ManifestSha256, manifestSha256, StringComparison.Ordinal))
+                || !PackageSensitiveCapabilityPolicy.IsEffective(grant, package, manifestSha256))
             {
                 throw new InvalidDataException(
                     $"Installed package '{package.PackageId}' contains an invalid sensitive capability grant.");

@@ -61,7 +61,6 @@ public sealed class PackageArchivePicker(Window owner) : IPackageArchivePicker
                 snapshotPath,
                 review.Sha256,
                 DeleteAfterUse: true,
-                review.ViewModel.CapabilityConsent,
                 review.ViewModel);
         }
         finally

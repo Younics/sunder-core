@@ -14,7 +14,7 @@ public sealed class RuntimePackageManifestValidatorTests
     [Fact]
     public void MultipleSupportedProfiles_AcceptEachMajorWithoutMixingTheirCapabilities()
     {
-        var current = Assert.Single(SunderSdkCompatibilityProfile.SupportedProfiles, profile => profile.Role == "runtime");
+        var current = Assert.Single(SunderSdkCompatibilityProfile.SupportedProfiles, profile => profile.Kind == "worker");
         var next = current with
         {
             SdkMajors = new HashSet<int> { 2 },
@@ -40,7 +40,7 @@ public sealed class RuntimePackageManifestValidatorTests
     [Fact]
     public void ConsumerRequirementsCapability_RejectsOnAnOlderProfileBeforeActivation()
     {
-        var current = Assert.Single(SunderSdkCompatibilityProfile.SupportedProfiles, profile => profile.Role == "runtime");
+        var current = Assert.Single(SunderSdkCompatibilityProfile.SupportedProfiles, profile => profile.Kind == "worker");
         var older = current with
         {
             HostCapabilities = current.HostCapabilities.Where(value => value != SunderSdkCapabilities.RpcConsumerRequirementsV1).ToHashSet(StringComparer.Ordinal),
@@ -48,6 +48,28 @@ public sealed class RuntimePackageManifestValidatorTests
         var target = CreateTarget(capabilities: ["worker-protocol.v2", SunderSdkCapabilities.RpcConsumerRequirementsV1]);
         Assert.Empty(SunderSdkCompatibilityProfile.Validate("consumer.package", RuntimeTargetKey, target, [current]));
         Assert.NotEmpty(SunderSdkCompatibilityProfile.Validate("consumer.package", RuntimeTargetKey, target, [older]));
+    }
+
+    [Fact]
+    public void StandaloneWorkerRequiresItsOwnCompleteProfile()
+    {
+        string[] required = ["core.v1", "native-worker.v1", "rpc.v1", "worker-protocol.v2"];
+        static SunderPackageTargetManifest Native(string[] capabilities, string? framework = null) => new()
+        {
+            Role = "runtime", Kind = "native-worker", Rid = "win-x64", EntryPoint = "bin/worker.exe",
+            TargetFramework = framework, SdkVersion = "1.0.0", RequiredHostCapabilities = capabilities,
+        };
+        var profiles = SunderSdkCompatibilityProfile.SupportedProfiles;
+        var native = Assert.Single(profiles, profile => profile.Kind == "native-worker");
+        var module = Assert.Single(profiles, profile => profile.Kind == "worker");
+        Assert.Empty(SunderSdkCompatibilityProfile.Validate("test.package", RuntimeTargetKey, Native(required)));
+        Assert.NotEmpty(module.Validate(Native(required)));
+        Assert.NotEmpty(native.Validate(CreateTarget()));
+        foreach (var missing in required)
+            Assert.NotEmpty(native.Validate(Native(required.Where(cap => cap != missing).ToArray())));
+        Assert.NotEmpty(native.Validate(Native(required, "net11.0")));
+        Assert.NotEmpty(native.Validate(Native([.. required, "execution-runtime.v1"])));
+        Assert.NotEmpty(native.Validate(Native([.. required, "worker-framework-selection.v1"])));
     }
 
     [Theory]

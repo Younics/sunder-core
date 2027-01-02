@@ -950,10 +950,15 @@ internal sealed partial class ProcessRuntimeWorker : IRuntimePackageWorker
         PreparedRuntimePackage package,
         ResolvedExecutionRuntimeLaunch launch)
     {
+        var native = package.SelectedTarget?.Kind == SunderPackageFormat.NativeWorkerTargetKind;
         if (!Directory.Exists(launch.RuntimeRootPath)
             || !File.Exists(launch.LauncherPath)
             || package.EntryAssemblyPath is null
-            || PathsEqual(launch.LauncherPath, package.EntryAssemblyPath)
+            || PathsEqual(launch.LauncherPath, package.EntryAssemblyPath) != native
+            || native && (launch.Identity is not null || launch.ArgumentTokens.Count != 0
+                || package.ExecutionRuntimeBinding is not null || !PathsEqual(launch.RuntimeRootPath, package.ShadowFolder)
+                || package.PackageProjectionLease?.CurrentReference is null
+                || !PackageSensitiveCapabilityPolicy.IsGranted(package, SunderPackageFormat.NativeWorkerV1Capability))
             || launch.ArgumentTokens.Any(argument => string.Equals(
                 argument,
                 OfficialRuntimeSourcePolicy.EntryPointToken,

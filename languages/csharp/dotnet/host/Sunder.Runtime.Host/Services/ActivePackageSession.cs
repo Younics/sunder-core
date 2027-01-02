@@ -660,7 +660,7 @@ internal sealed partial class ActivePackageSession
     {
         if (_committedSessionGeneration is { } sessionGeneration
             && _loadedPackageMap.TryGetValue(packageId, out var package)
-            && package.ExecutionRuntimeBinding is not null)
+            && (package.ExecutionRuntimeBinding is not null || package.Source.SelectedTarget?.Kind == SunderPackageFormat.NativeWorkerTargetKind))
         {
             generation = new RuntimePackageGeneration(package.RuntimeActivationId, package.ActivationSessionGeneration ?? sessionGeneration);
             return true;

@@ -81,7 +81,9 @@ internal static class PackageProjectionRequestFactory
                     physicalPath,
                     logicalPath,
                     entry.Sha256!,
-                    entry.Size)))
+                    entry.Size,
+                    IsExecutable: role == PackageProjectionRole.Runtime
+                        && target.Kind == SunderPackageFormat.NativeWorkerTargetKind && logicalPath == target.EntryPoint)))
             {
                 throw new InvalidDataException(
                     $"Package target '{targetKey}' projection collides at '{logicalPath}'.");

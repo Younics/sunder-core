@@ -240,6 +240,8 @@ type public static class Sunder.Package.Format.SunderPackageFormat
   field public const System.Int32 MaxWebViewDisplayNameLength = 128
   field public const System.Int32 MaxWebViewRouteLength = 200
   field public const System.Int32 MaxWebViewsPerTarget = 32
+  field public const System.String NativeWorkerTargetKind = "native-worker"
+  field public const System.String NativeWorkerV1Capability = "native-worker.v1"
   field public const System.String NodeExecutionRuntimeId = "sunder.runtime.node"
   field public const System.String NodeWorkerModuleAbi = "sunder.node-worker-module.v1"
   field public const System.String OwnerProviderAudience = "owner"

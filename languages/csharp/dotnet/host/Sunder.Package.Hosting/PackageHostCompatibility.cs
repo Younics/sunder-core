@@ -37,6 +37,11 @@ public static class PackageHostCompatibility
     private static readonly FrozenSet<string> WorkerCapabilities = SharedCapabilities
         .Concat(SunderManagedRoleCapabilities.WorkerOnly).ToFrozenSet(StringComparer.Ordinal);
 
+    private static readonly FrozenSet<string> NativeWorkerCapabilities = WorkerCapabilities
+        .Where(id => id is not (SunderPackageFormat.ExecutionRuntimeV1Capability
+            or SunderPackageFormat.WorkerFrameworkSelectionV1Capability or SunderSdkCapabilities.ManagedRpcClientV1))
+        .Append(SunderPackageFormat.NativeWorkerV1Capability).ToFrozenSet(StringComparer.Ordinal);
+
     public static IReadOnlyDictionary<string, bool> WorkerV2CapabilityClassification { get; } =
         new ReadOnlyDictionary<string, bool>(WorkerCapabilities.Concat(SunderManagedRoleCapabilities.AppOnly)
             .ToDictionary(static id => id, WorkerCapabilities.Contains, StringComparer.Ordinal));
@@ -50,6 +55,8 @@ public static class PackageHostCompatibility
             SunderToolchainPolicy.DotNetRuntimeMajors.Select(major => $"net{major}.0")
                 .Concat(SunderToolchainPolicy.NodeRuntimeMajors.Select(major => $"node{major}"))
                 .ToFrozenSet(StringComparer.Ordinal)),
+        new("runtime", SunderPackageFormat.NativeWorkerTargetKind, new[] { 1 }.ToFrozenSet(),
+            NativeWorkerCapabilities, Array.Empty<string>().ToFrozenSet(StringComparer.Ordinal)),
         new("app", "avalonia", new[] { 1 }.ToFrozenSet(),
             SharedCapabilities.Concat(SunderManagedRoleCapabilities.AppOnly).Append("app-bridge.v1").ToFrozenSet(StringComparer.Ordinal),
             new[] { Metadata("AppTargetFramework") }.ToFrozenSet(StringComparer.Ordinal), Metadata("AppAvaloniaVersion")),
@@ -61,9 +68,13 @@ public static class PackageHostCompatibility
 
     public static RegistryClientCompatibilityProfile CreateRegistryProfile(string rid)
         => new(SupportedProfiles.Select(profile => new RegistrySupportedPackageProfile(
-            profile.Role, profile.Kind, profile.Role == SunderPackageFormat.RuntimeHostRole
-                ? [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion, SunderPortableManifest.Version]
-                : [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion],
+            profile.Role, profile.Kind, profile.Kind switch
+            {
+                SunderPackageFormat.NativeWorkerTargetKind => [SunderPortableManifest.Version],
+                SunderPackageFormat.WorkerTargetKind =>
+                    [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion, SunderPortableManifest.Version],
+                _ => [SunderPackageFormat.CurrentManifestVersion, SunderPackageFormat.BrowserManifestVersion],
+            },
             profile.SdkMajors.Order().ToArray(),
             profile.HostCapabilities.Order(StringComparer.Ordinal).ToArray(), profile.TargetFrameworks.Order(StringComparer.Ordinal).ToArray(),
             profile.AvaloniaVersion))

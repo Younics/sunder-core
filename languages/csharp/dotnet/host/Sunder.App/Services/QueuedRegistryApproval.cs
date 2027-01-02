@@ -65,7 +65,8 @@ internal static class QueuedRegistryApproval
         foreach (var consent in current.Plan.RequiredCapabilityConsents)
         {
             oldConsents.TryGetValue(consent.PackageId, out var old);
-            if (old is null || old.ManifestSha256 != consent.ManifestSha256 || consent.Capabilities.Except(old.Capabilities, StringComparer.Ordinal).Any())
+            if (old is null || old.PackageVersion != consent.PackageVersion || old.ManifestSha256 != consent.ManifestSha256
+                || old.SourcePackageContentIdentity != consent.SourcePackageContentIdentity || consent.Capabilities.Except(old.Capabilities, StringComparer.Ordinal).Any())
                 changes.Add($"{consent.PackageId} {consent.PackageVersion} requires permission: {string.Join(", ", consent.Capabilities)}.");
         }
         var oldRuntimes = approved.Runtimes.Requirements.ToDictionary(item => (item.Package.PackageId, item.Package.Role, item.Package.Rid));

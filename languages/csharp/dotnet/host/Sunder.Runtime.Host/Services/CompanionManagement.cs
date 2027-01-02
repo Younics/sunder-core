@@ -14,6 +14,7 @@ internal sealed record CompanionDecision(string Title, string Description,
     internal RuntimeCompanionStackForm? Form { get; init; }
     internal Func<IReadOnlyList<string>, CancellationToken, Task<CompanionDecision>>? Next { get; init; }
     internal Action? Release { get; init; }
+    internal bool RequiresDesktop { get; init; }
 }
 
 // A long download must not occupy the companion's last short-request slot.
@@ -27,7 +28,7 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
     private readonly Dictionary<Guid, Job> _jobs = [];
     private bool _disposed;
 
-    private sealed class Job(bool applying, bool stack, bool packages, CancellationToken stopping)
+    private sealed class Job(bool applying, bool stack, bool packages, bool desktop, CancellationToken stopping)
     {
         internal readonly Guid Observation = Guid.NewGuid();
         internal readonly Guid Confirmation = Guid.NewGuid();
@@ -35,13 +36,14 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
         internal readonly bool Applying = applying;
         internal readonly bool Stack = stack;
         internal readonly bool RequiresPackages = packages;
+        internal readonly bool Desktop = desktop;
         internal required Task<CompanionDecision> Work;
         internal DateTimeOffset? Expires;
         internal Action? Release;
         internal void Cleanup() => Interlocked.Exchange(ref Release, null)?.Invoke();
     }
 
-    internal async Task<Result> ExchangeAsync(RuntimeCompanionManagementCall call, CancellationToken token)
+    internal async Task<Result> ExchangeAsync(RuntimeCompanionManagementCall call, CancellationToken token, bool desktop = false)
     {
         var (channel, manage, request) = call;
         if (channel == Guid.Empty) throw Invalid();
@@ -79,11 +81,11 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
                 || page.Items.Any(item => item.Version is not null && !SemanticVersion.TryParse(item.Version, out _))) throw Invalid();
             return page;
         }
-        var result = await ManageAsync(channel, request, manage, token);
+        var result = await ManageAsync(channel, request, manage, desktop, token);
         return result with { ManagePackages = manage, ManageStacks = call.ManageStacks };
     }
 
-    private async Task<Result> ManageAsync(Guid channel, Request request, bool manage, CancellationToken token)
+    private async Task<Result> ManageAsync(Guid channel, Request request, bool manage, bool desktop, CancellationToken token)
     {
         var stack = CompanionManagementRules.Stack(request.Operation);
         var operation = stack ? request.Operation["stack-".Length..] : request.Operation;
@@ -100,7 +102,7 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
                 pair.Value.Stop.Dispose();
             }
             var prior = _jobs.GetValueOrDefault(channel);
-            if (request.Ticket is not null && (prior is null || prior.Stack != stack || prior.RequiresPackages && !manage
+            if (request.Ticket is not null && (prior is null || prior.Desktop != desktop || prior.Stack != stack || prior.RequiresPackages && !manage
                 || prior.Stop.IsCancellationRequested)) throw Invalid();
             if (prior is not null && operation == "status" && request.Ticket == prior.Observation)
                 current = prior;
@@ -131,7 +133,7 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
                 prior?.Stop.Dispose();
                 if (request.Ticket is null) prior?.Cleanup();
                 current = new(operation == "confirm", stack, request.Operation == "stack-packages"
-                    || request.Ticket is not null && prior!.RequiresPackages, lifetime?.ApplicationStopping ?? default) { Work = null! };
+                    || request.Ticket is not null && prior!.RequiresPackages, desktop, lifetime?.ApplicationStopping ?? default) { Work = null! };
                 current.Stop.CancelAfter(TimeSpan.FromMinutes(15));
                 _jobs[channel] = current;
                 current.Work = RunAsync(start, current, prior);
@@ -166,6 +168,11 @@ internal sealed class CompanionManagement(RuntimeSessionOwner sessions, Companio
             job.Release = decision.Release;
             job.Stop.Token.Register(job.Cleanup);
             job.Stop.Token.ThrowIfCancellationRequested();
+            if (decision.RequiresDesktop && !job.Desktop)
+            {
+                job.Cleanup();
+                return new("Local approval required", "Review native Worker execution on the Host’s Desktop.", Failed: true);
+            }
             // A partial list of removals, permissions or runtime downloads
             // cannot constitute a review. Fail before issuing a ticket.
             if (decision.Description.Length > 20000 || decision.Form is not null && !CompanionManagementRules.ValidForm(decision.Form)

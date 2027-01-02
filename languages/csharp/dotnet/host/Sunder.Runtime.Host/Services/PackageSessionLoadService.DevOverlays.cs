@@ -9,7 +9,7 @@ internal sealed partial class PackageSessionLoadService
 {
     public async Task<PackageSessionLoadResult> LoadInstalledWithDevOverlaysAsync(
         IReadOnlyList<InstalledPackageRecord> packages,
-        IReadOnlyList<string> devFolders,
+        IReadOnlyList<DevPackageOwnerFolder> devFolders,
         PackageStorePreparedStage? stage = null,
         CancellationToken cancellationToken = default,
         PackageSessionStartupTraceAttempt? startupTrace = null)
@@ -47,7 +47,7 @@ internal sealed partial class PackageSessionLoadService
                             devFolder,
                             sessionFolder,
                             token,
-                            startupTrace?.GetDevPackage(devFolder))
+                            startupTrace?.GetDevPackage(devFolder.Folder))
                         .ConfigureAwait(false);
                 }).ConfigureAwait(false);
         }
@@ -129,7 +129,7 @@ internal sealed partial class PackageSessionLoadService
 
     private async ValueTask<DevPreparationResult> PrepareDevCandidateAsync(
         int index,
-        string devFolder,
+        DevPackageOwnerFolder devFolder,
         string sessionFolder,
         CancellationToken cancellationToken,
         PackageSessionStartupTracePackage? packageTrace)
@@ -140,11 +140,12 @@ internal sealed partial class PackageSessionLoadService
         {
             var preparedPackage = await _preparer.PrepareDevPackageAsync(
                     index,
-                    devFolder,
+                    devFolder.Folder,
                     sessionFolder,
                     errors,
                     cancellationToken,
-                    packageTrace)
+                    packageTrace,
+                    devFolder.ApprovedNativeContentIdentity)
                 .ConfigureAwait(false);
             if (preparedPackage is not null)
             {

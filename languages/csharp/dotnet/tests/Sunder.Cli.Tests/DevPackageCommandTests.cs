@@ -190,6 +190,37 @@ public sealed class DevPackageCommandTests
     }
 
     [Fact]
+    public async Task DevelopmentNativeApprovalIsBoundToOneBuildAndNeverWatched()
+    {
+        var folder = CreateFolder();
+        var digest = new string('a', 64);
+        var inputs = new List<DevPackageOwnerFolder>();
+        var runtime = new FakeRuntimeClient
+        {
+            DevPackageOwnerSession = _ => new FakeOwnerSession
+            {
+                AcquireReviewed = (folders, _) =>
+                {
+                    inputs.Add(Assert.Single(folders));
+                    return Task.FromResult(Lease(false));
+                },
+            },
+        };
+        try
+        {
+            const string approve = "--approve-native-worker";
+            var parser = new CliCommandParser();
+            Assert.Null(parser.Parse(["dev", "package", "run", folder, approve, digest, "--watch"]).Invocation);
+            Assert.Null(parser.Parse(["dev", "package", "smoke", folder, approve, digest, approve, new('b', 64)]).Invocation);
+            var result = await CliTestHost.RunAsync(["dev", "package", "smoke", folder, approve, digest], runtime);
+            Assert.Equal(CliExitCodes.Success, result.ExitCode);
+            Assert.Equal(new DevPackageOwnerFolder(Path.GetFullPath(folder), false) { ApprovedNativeContentIdentity = digest },
+                Assert.Single(inputs));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
     public async Task Run_IsUnboundedAndCancellationDisposesOwnerSession()
     {
         var folder = CreateFolder();
@@ -323,6 +354,8 @@ public sealed class DevPackageCommandTests
     {
         public Func<IReadOnlyList<string>, bool, CancellationToken, Task<DevPackageOwnerLeaseResponse>> Acquire { get; init; }
             = (_, _, _) => throw new NotSupportedException();
+        public Func<IReadOnlyList<DevPackageOwnerFolder>, CancellationToken, Task<DevPackageOwnerLeaseResponse>> AcquireReviewed { get; init; }
+            = (_, _) => throw new NotSupportedException();
         public Func<CancellationToken, Task> Release { get; init; } = _ => Task.CompletedTask;
         public Func<ValueTask> Dispose { get; init; } = () => ValueTask.CompletedTask;
 
@@ -331,6 +364,9 @@ public sealed class DevPackageCommandTests
             bool watch,
             CancellationToken cancellationToken = default)
             => Acquire(folders, watch, cancellationToken);
+
+        public Task<DevPackageOwnerLeaseResponse> AcquireAsync(IReadOnlyList<DevPackageOwnerFolder> folders,
+            CancellationToken cancellationToken = default) => AcquireReviewed(folders, cancellationToken);
 
         public Task ReleaseAsync(CancellationToken cancellationToken = default) => Release(cancellationToken);
 

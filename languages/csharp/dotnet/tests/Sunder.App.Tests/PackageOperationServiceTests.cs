@@ -107,8 +107,13 @@ public sealed partial class PackageOperationServiceTests
             {
                 ContentIndex = new(1, [new(Sunder.Package.Format.SunderPackageFormat.ManifestPath, new('a', 64), 42)]),
             });
-        var capabilityConsent = new PackageCapabilityConsent("agent", "1.0.0", new('a', 64), [dockerEnvironment]);
-        var preparing = service.EnqueueLocalInstallAsync(new PackageArchiveSelection("agent.sunderpkg", "test-hash", false, capabilityConsent, review));
+        var capabilityConsent = Assert.IsType<PackageCapabilityConsent>(review.CapabilityConsent);
+        Assert.Equal("agent", capabilityConsent.PackageId);
+        Assert.Equal("1.0.0", capabilityConsent.PackageVersion);
+        Assert.Equal(new string('a', 64), capabilityConsent.ManifestSha256);
+        Assert.Equal([dockerEnvironment], capabilityConsent.Capabilities);
+        Assert.Null(capabilityConsent.SourcePackageContentIdentity);
+        var preparing = service.EnqueueLocalInstallAsync(new PackageArchiveSelection("agent.sunderpkg", "test-hash", false, review));
         await shown.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var retained = Assert.Single(client.UploadRetention.Retains);
         Assert.Equal("test-hash", retained.ExpectedContentHash);
@@ -136,7 +141,7 @@ public sealed partial class PackageOperationServiceTests
             var stage = Assert.Single(client.StagedRequests);
             Assert.Equal(PackageStoreMutationKind.Upgrade, stage.Mutations[0].Kind);
             Assert.True(stage.Mutations[0].Reinstall);
-            Assert.Equal(capabilityAlreadyGranted ? null : capabilityConsent, stage.Mutations[0].CapabilityConsent);
+            Assert.Same(capabilityAlreadyGranted ? null : capabilityConsent, stage.Mutations[0].CapabilityConsent);
             Assert.Equal(TestSupport.RuntimeManagementTestClient.Hash, stage.RuntimePrerequisiteExpectation!.SourceFingerprint);
             Assert.Equal(sources[0].Local!.Mutations[0].UploadId, sources[1].Local!.Mutations[0].UploadId);
             Assert.Equal(sources[1].Local!.Mutations[0].UploadId, stage.Mutations[0].UploadId);

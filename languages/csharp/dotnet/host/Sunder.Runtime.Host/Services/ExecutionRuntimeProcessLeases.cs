@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Sunder.Package.Format;
 using Sunder.Package.Projections;
 using Sunder.Runtime.LocalState;
 using Sunder.Sdk.Packaging;
@@ -12,7 +15,8 @@ namespace Sunder.Runtime.Host.Services;
 internal sealed record ExecutionRuntimeLeaseOwner(
     string PackageId,
     string GenerationId,
-    Guid ActivationId);
+    Guid ActivationId,
+    string? NativeProjectionKey = null);
 
 internal sealed record ExecutionRuntimeProcessLeaseV1(
     int SchemaVersion,
@@ -40,6 +44,11 @@ internal sealed record ExecutionRuntimeProcessLeaseV1(
     DateTimeOffset? AttachedAtUtc = null)
 {
     public const int CurrentSchemaVersion = 2;
+
+    // For a standalone Worker ContentIdentity is the complete approved release.
+    // Its executable lives in the leased projection, outside the runtime store.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NativeProjectionKey { get; init; }
 
     public bool HasContainment => ContainmentProcessId is not null;
     public bool IsAttached => ProcessId is not null;
@@ -196,10 +205,11 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         {
             ValidateOwner(owner);
             ExecutionRuntimeStoreLayout.ValidateSha256(contentIdentity, nameof(contentIdentity));
-            var expectedRoot = _layout.GetContentRootPath(contentIdentity);
+            var expectedRoot = ExpectedRoot(contentIdentity, owner.NativeProjectionKey);
             var root = Path.GetFullPath(runtimeRootPath);
             var executable = Path.GetFullPath(executablePath);
-            if (!PathsEqual(root, expectedRoot))
+            if (!PathsEqual(root, expectedRoot) || owner.NativeProjectionKey is not null
+                && (identity is not null || !PathsEqual(executable, NativeEntry(expectedRoot))))
             {
                 throw new InvalidDataException("The execution-runtime lease root does not match its content identity.");
             }
@@ -209,7 +219,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             {
                 throw new InvalidDataException("The execution-runtime root or launcher disappeared before lease reservation.");
             }
-            PackageStorePathGuard.EnsureSafe(root, _layout.ContentRootPath);
+            PackageStorePathGuard.EnsureSafe(root, owner.NativeProjectionKey is null ? _layout.ContentRootPath : _layout.RuntimeStateRootPath);
             PackageStorePathGuard.EnsureSafe(executable, root);
 
             var leaseId = Guid.NewGuid().ToString("N");
@@ -221,7 +231,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
                 owner.GenerationId,
                 owner.ActivationId,
                 contentIdentity,
-                _timeProvider.GetUtcNow());
+                _timeProvider.GetUtcNow()) { NativeProjectionKey = owner.NativeProjectionKey };
             var path = _layout.GetLeasePath(leaseId);
             Validate(document, path);
             if (File.Exists(path))
@@ -332,7 +342,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             cancellationToken.ThrowIfCancellationRequested();
             var lease = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
             Validate(lease, path);
-            identities.Add(lease.ContentIdentity);
+            if (lease.NativeProjectionKey is null) identities.Add(lease.ContentIdentity);
         }
         return identities;
     }
@@ -356,7 +366,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         {
             var lease = Read(path);
             Validate(lease, path);
-            if (string.Equals(lease.ContentIdentity, contentIdentity, StringComparison.Ordinal))
+            if (lease.NativeProjectionKey is null && string.Equals(lease.ContentIdentity, contentIdentity, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -398,6 +408,54 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         }
     }
 
+    private string ExpectedRoot(string contentIdentity, string? nativeProjectionKey)
+        => nativeProjectionKey is null ? _layout.GetContentRootPath(contentIdentity)
+            : PackageProjectionCache.GetRuntimeProjectionRoot(_layout.RuntimeStateRootPath, nativeProjectionKey);
+
+    private static string NativeEntry(string root)
+        => Path.Combine(root, NativeWorkerProfile.EntryPoint(PackageTargetSelection.GetCurrentRuntimeIdentifier()));
+
+    private async Task<FileStream> OpenNativeImageAsync(ExecutionRuntimeProcessLeaseV1 reservation,
+        PackageProjectionAcquisition? projection, ProcessStartInfo launch, CancellationToken token)
+    {
+        if (projection is null || projection.Reference.ConsumerRole != PackageProjectionRole.Runtime
+            || projection.Reference.CacheKey != reservation.NativeProjectionKey
+            || projection.Reference.SourceContentIdentity != reservation.ContentIdentity
+            || projection.Receipt.PackageId != reservation.PackageId
+            || projection.Owner.OwnerKind != "runtime-host" || projection.Owner.HostInstanceId != reservation.HostInstanceId
+            || projection.Owner.PackageId != reservation.PackageId
+            || projection.Owner.GenerationId != reservation.GenerationId && projection.Owner.GenerationId != reservation.ActivationId.ToString("N")
+            || !PathsEqual(projection.RootPath, launch.WorkingDirectory)
+            || !PathsEqual(NativeEntry(projection.RootPath), launch.FileName)
+            || launch.ArgumentList.Count != 0
+            || !launch.Environment.TryGetValue("SUNDER_WORKER_PROTOCOL", out var protocol) || protocol != SunderWorkerProtocol.Name)
+            throw new InvalidDataException("A standalone Worker requires its exact leased Runtime projection, Worker V2 pipes and no launcher arguments.");
+
+        var rid = PackageTargetSelection.GetCurrentRuntimeIdentifier();
+        var entry = projection.Receipt.Inventory.Single(item => item.Path == NativeWorkerProfile.EntryPoint(rid));
+        PackageStorePathGuard.EnsureSafe(launch.FileName, _layout.RuntimeStateRootPath);
+        if (!entry.IsExecutable || entry.Size is < 64 or > NativeWorkerProfile.MaximumImageBytes
+            || (OperatingSystem.IsWindows()
+                ? (File.GetAttributes(launch.FileName) & FileAttributes.ReadOnly) == 0
+                : File.GetUnixFileMode(launch.FileName) !=
+                    (UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.OtherRead)))
+            throw new InvalidDataException("Invalid standalone Worker executable metadata or permissions.");
+        var file = new FileStream(launch.FileName, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
+        try
+        {
+            if (file.Length != entry.Size || Convert.ToHexStringLower(await SHA256.HashDataAsync(file, token)) != entry.Sha256)
+                throw new InvalidDataException("Native Worker bytes changed after projection verification.");
+            file.Position = 0;
+            NativeWorkerProfile.ValidateExecutable(file, rid);
+            return file;
+        }
+        catch
+        {
+            await file.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private async Task<IExecutionRuntimeContainedProcess> LaunchContainedAsync(
         ExecutionRuntimeProcessLeaseV1 reservation,
         string runtimeRootPath,
@@ -418,6 +476,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         launch.Environment.Clear();
         foreach (var variable in startInfo.Environment) launch.Environment[variable.Key] = variable.Value;
         if (launch.UseShellExecute
+            || !string.IsNullOrEmpty(startInfo.Arguments)
             || !Path.IsPathFullyQualified(launch.FileName)
             || !Path.IsPathFullyQualified(launch.WorkingDirectory)
             || !PathsEqual(launch.FileName, executablePath))
@@ -440,6 +499,10 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         IExecutionRuntimePendingContainedProcess? pending = null;
         try
         {
+            // Activation can be delayed after resolution. Recheck the leased image
+            // at launch and keep it open through containment and process attachment.
+            await using var image = reservation.NativeProjectionKey is null ? null
+                : await OpenNativeImageAsync(reservation, packageProjection, launch, cancellationToken).ConfigureAwait(false);
             pending = await _containment.StartAsync(
                     reservation.LeaseId,
                     generation,
@@ -788,6 +851,8 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
         }
         ValidateOwner(new ExecutionRuntimeLeaseOwner(lease.PackageId, lease.GenerationId, lease.ActivationId));
         ExecutionRuntimeStoreLayout.ValidateSha256(lease.ContentIdentity, nameof(lease.ContentIdentity));
+        if (lease.NativeProjectionKey is not null)
+            ExecutionRuntimeStoreLayout.ValidateSha256(lease.NativeProjectionKey, nameof(lease.NativeProjectionKey));
 
         var containmentCount = new object?[]
         {
@@ -886,8 +951,9 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
             throw new InvalidDataException($"Execution-runtime lease '{path}' has invalid process metadata.");
         }
         ExecutionRuntimeProcessBirthIdentity.Validate(lease.ProcessBirthIdentity!);
-        var expectedRoot = _layout.GetContentRootPath(lease.ContentIdentity);
-        if (!PathsEqual(expectedRoot, lease.RuntimeRootPath!))
+        var expectedRoot = ExpectedRoot(lease.ContentIdentity, lease.NativeProjectionKey);
+        if (!PathsEqual(expectedRoot, lease.RuntimeRootPath!)
+            || lease.NativeProjectionKey is not null && !PathsEqual(NativeEntry(expectedRoot), lease.ExecutablePath!))
         {
             throw new InvalidDataException($"Execution-runtime lease '{path}' names the wrong immutable root.");
         }
@@ -1077,6 +1143,7 @@ internal sealed partial class ExecutionRuntimeLeaseRegistry
            && string.Equals(left.PackageId, right.PackageId, StringComparison.Ordinal)
            && string.Equals(left.GenerationId, right.GenerationId, StringComparison.Ordinal)
            && left.ActivationId == right.ActivationId
+           && left.NativeProjectionKey == right.NativeProjectionKey
            && string.Equals(left.ContentIdentity, right.ContentIdentity, StringComparison.Ordinal)
            && left.ReservedAtUtc == right.ReservedAtUtc;
 

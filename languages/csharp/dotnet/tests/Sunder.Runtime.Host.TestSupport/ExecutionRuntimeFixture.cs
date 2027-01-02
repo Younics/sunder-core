@@ -71,7 +71,8 @@ internal static partial class ExecutionRuntimeFixture
             IPackageStoreFaultInjector? packageFault = null, TimeProvider? timeProvider = null,
             Action<IServiceCollection>? configure = null)
         {
-            var root = Path.Combine(Path.GetTempPath(), "SunderExecutionRuntimeManagementTests", Guid.NewGuid().ToString("N"));
+            // Worker current directories include the full projection key and must fit CreateProcessW.
+            var root = Path.Combine(Path.GetTempPath(), "sunder-mgmt", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             try
             {

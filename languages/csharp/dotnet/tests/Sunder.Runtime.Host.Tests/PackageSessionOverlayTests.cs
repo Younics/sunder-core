@@ -34,7 +34,7 @@ public sealed class PackageSessionOverlayTests
 
         try
         {
-            var result = await loadService.LoadInstalledWithDevOverlaysAsync([installedPackage], [devFolder]);
+            var result = await loadService.LoadInstalledWithDevOverlaysAsync([installedPackage], [new(devFolder, false)]);
 
             Assert.Empty(result.Errors);
             Assert.NotNull(result.Session);
@@ -86,7 +86,7 @@ public sealed class PackageSessionOverlayTests
         {
             var result = await loadService.LoadInstalledWithDevOverlaysAsync(
                 [dependent, installedCore],
-                [devCoreFolder]);
+                [new(devCoreFolder, false)]);
 
             Assert.Contains(result.Errors, error =>
                 error.Contains("dependent.package", StringComparison.Ordinal)
@@ -158,7 +158,7 @@ public sealed class PackageSessionOverlayTests
 
         try
         {
-            var result = await loadService.LoadInstalledWithDevOverlaysAsync([], [folder]);
+            var result = await loadService.LoadInstalledWithDevOverlaysAsync([], [new(folder, false)]);
 
             Assert.Contains(result.Errors, error =>
                 error.Contains("kind 'dotnet'", StringComparison.Ordinal)
@@ -204,7 +204,7 @@ public sealed class PackageSessionOverlayTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 loadService.LoadInstalledWithDevOverlaysAsync(
                     [],
-                    [first, second],
+                    [new(first, false), new(second, false)],
                     cancellationToken: cancellation.Token));
 
             Assert.Equal(1, bindingResolver.CreatedRetentions);
