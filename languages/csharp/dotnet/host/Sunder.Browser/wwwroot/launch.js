@@ -60,6 +60,7 @@ export async function start(origin, takeInvitation, desktop = false) {
             // Keep the edge outside the Avalonia input root. Its parent takes
             // pointer capture from descendants, including non-canvas controls.
             surface.installDrawerEdge((dx, released) => shell.DragDrawer(dx, released));
+            surface.onDismissTip(() => shell.DismissTip());
             const motion = matchMedia("(prefers-reduced-motion: reduce)");
             const applyMotion = () => shell.ReduceMotion(motion.matches);
             applyMotion();

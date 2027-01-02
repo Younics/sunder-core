@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-ddiuPvTewQ22Bvm1tGR+wfCH4YwW7Vb38JvC9cgvFvY=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-iE0Oju0/FGo7bvjj3+5K3mLN/FLPChG+sMpzsxPtIzY=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; worker-src 'none'; connect-src 'none'">
   <title>Package view</title>
   <style>
     html,body,#out{height:100%;margin:0;overflow:hidden}
@@ -30,6 +30,14 @@
       const root = document.getElementById("out");
       const body = document.body;
       const now = performance.now.bind(performance);
+      let tip;
+      function dismissTip(e) {
+          if (!tip || !e.isTrusted || body.inert) return;
+          send({tip});
+          tip = undefined;
+      }
+      addEventListener("pointermove", dismissTip, {capture:true, signal});
+      addEventListener("pointerdown", dismissTip, {capture:true, signal});
       let view, capture, restore, presented = false;
       let pendingLink, requested, until = 0;
       document.documentElement.classList.toggle("light", theme === "light");
@@ -224,6 +232,7 @@
       const starting = launch().catch(unavailable);
       port.onmessage = async ({data}) => {
           if (signal.aborted) return;
+          if (data?.tip) { tip = data.tip; return; }
           if (data?.input) return input(data);
           if (typeof data?.draft === "string") {
               if (!view || presented || !restore || !data.draft.length || data.draft.length > 16384) return;

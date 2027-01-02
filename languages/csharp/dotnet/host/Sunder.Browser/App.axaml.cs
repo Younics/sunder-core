@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Browser;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Markup.Xaml;
 using Sunder.App.Themes;
 using Sunder.App.ViewModels;
@@ -117,6 +118,86 @@ public sealed partial class BrowserApp : Application
     {
         AvaloniaXamlLoader.Load(this);
         new SunderThemeResources(this).Apply(SunderThemeDefinition.GraphiteDark);
+        // Moving straight into an opaque frame can leave Avalonia hovering
+        // the same button. Watch from the first move, including the show delay.
+        InputElement.PointerMovedEvent.AddClassHandler<Button>((button, e) =>
+        {
+            if (e.Pointer.Type == PointerType.Touch || e.Pointer.Captured is not null ||
+                !button.IsEffectivelyEnabled || ToolTip.GetTip(button) is null || !ToolTip.GetServiceEnabled(button)) return;
+            var returning = _tipOwner == button;
+            if (returning && !_overPackage) return;
+            BeginHover(button);
+            // The native service only starts a new timer when the owner changes.
+            if (returning) ToolTip.SetIsOpen(button, true);
+        });
+        InputElement.PointerExitedEvent.AddClassHandler<Button>((button, _) => EndHover(button));
+        InputElement.PointerPressedEvent.AddClassHandler<Button>((button, _) => EndHover(button), handledEventsToo: true);
+        Control.UnloadedEvent.AddClassHandler<Button>((button, _) => EndHover(button));
+        ToolTip.ToolTipOpeningEvent.AddClassHandler<Button>((button, e) =>
+        {
+            if (_overPackage && _tipOwner == button) e.Cancel = true;
+            // Navigation can recreate the toolbar under a stationary pointer.
+            // That button has an opening event without a preceding move.
+            else if (_tipOwner != button && !e.Cancel) BeginHover(button);
+        });
+        Control.LoadedEvent.AddClassHandler<ToolTip>((tip, _) =>
+        {
+            _tip = tip;
+            tip.LayoutUpdated += PositionTip;
+            PositionTip(tip, EventArgs.Empty);
+        });
+        Control.UnloadedEvent.AddClassHandler<ToolTip>((tip, _) =>
+        {
+            tip.LayoutUpdated -= PositionTip;
+            if (_tip != tip) return;
+            _tip = null;
+            _tipBounds = default;
+            ToolTipBounds(0, 0, 0, 0);
+        });
+    }
+
+    private ToolTip? _tip;
+    private Rect _tipBounds;
+    private static Button? _tipOwner;
+    private static bool _overPackage;
+
+    [JSImport("watchTip", "surface")]
+    private static partial void WatchTip(bool active);
+
+    private static void BeginHover(Button button)
+    {
+        _tipOwner = button;
+        _overPackage = false;
+        WatchTip(true);
+    }
+
+    private static void EndHover(Button button)
+    {
+        if (_tipOwner != button) return;
+        _tipOwner = null;
+        _overPackage = false;
+        WatchTip(false);
+    }
+
+    [JSExport]
+    internal static void DismissTip()
+    {
+        if (_tipOwner is not { } owner) return;
+        _overPackage = true;
+        ToolTip.SetIsOpen(owner, false);
+    }
+
+    [JSImport("toolTipBounds", "surface")]
+    private static partial void ToolTipBounds(double x, double y, double width, double height);
+
+    private void PositionTip(object? sender, EventArgs args)
+    {
+        if (sender is not ToolTip tip || tip != _tip || TopLevel.GetTopLevel(tip) is not { } root ||
+            tip.TranslatePoint(default, root) is not { } origin) return;
+        var bounds = new Rect(origin, tip.Bounds.Size);
+        if (_tipBounds == bounds) return;
+        _tipBounds = bounds;
+        ToolTipBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height);
     }
 
     public override void OnFrameworkInitializationCompleted()
