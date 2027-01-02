@@ -46,6 +46,15 @@ def require_runner(rid):
     c.require(c.platform_identity()["actualRid"] == rid and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
               "Use the native hosted runner for " + rid)
     c.local_checkout(source()["source"])
+    if os.name == "nt":
+        # Git Bash puts its own usr/bin/link.exe first on every new step.
+        # Keep the linker next to the selected native cl.exe ahead of it,
+        # including in Cargo build scripts and the isolated consumer PATH.
+        compiler = Path(shutil.which("cl.exe") or "")
+        directory = compiler.parent
+        c.require(compiler.is_file() and (directory / "link.exe").is_file()
+                  and directory.name.lower() == rid.split("-")[1], "Missing native MSVC compiler and linker")
+        os.environ["PATH"] = str(directory) + os.pathsep + os.environ["PATH"]
 
 
 def install(rid):
