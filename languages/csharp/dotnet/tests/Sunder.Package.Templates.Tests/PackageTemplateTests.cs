@@ -252,6 +252,8 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             var nameInput = Assert.Single(view.Descendants(), element => element.Name.LocalName == "TextBox");
             Assert.Equal("Sunder App", nameInput.Attribute("PlaceholderText")?.Value);
             Assert.Null(nameInput.Attribute("MaxLength")); // UTF-16 limits would reject 256 supplementary scalars.
+            Assert.Equal("True", nameInput.Attribute("AcceptsReturn")?.Value); // Otherwise a leading U+0085 discards the entire paste.
+            Assert.Equal("1", nameInput.Attribute("MaxLines")?.Value);
             Assert.Null(nameInput.Attribute("Watermark"));
             var sampleService = await File.ReadAllTextAsync(Path.Combine(output, "src/services/GreetingsService.cs"));
             Assert.Contains("const string packageName = \"Package & \\\"Quoted\\\" <Name> \\\\ Path\"", sampleService, StringComparison.Ordinal);

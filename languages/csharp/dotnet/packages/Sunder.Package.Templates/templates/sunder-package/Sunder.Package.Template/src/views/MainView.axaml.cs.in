@@ -17,6 +17,14 @@ public partial class MainView : UserControl, IDisposable
     public MainView()
     {
         InitializeComponent();
+        // A single-line TextBox discards everything after a line break, including
+        // U+0085. Keep the whole paste or IME commit and display it on one line.
+        NameInput.TextChanging += (_, _) =>
+        {
+            var singleLine = NameInput.Text?.ReplaceLineEndings(" ");
+            if (singleLine != NameInput.Text) NameInput.Text = singleLine;
+        };
+        NameInput.AddHandler(KeyDownEvent, NameOnKeyDown, RoutingStrategies.Tunnel);
     }
 
     private async void OnLoaded(object? sender, RoutedEventArgs e)
@@ -29,10 +37,11 @@ public partial class MainView : UserControl, IDisposable
 
     private async void NameOnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || _enterDown ||
-            NameInput.GetVisualDescendants().OfType<TextPresenter>().Any(p => !string.IsNullOrEmpty(p.PreeditText))) return;
-        _enterDown = true;
+        if (e.Key != Key.Enter) return;
         e.Handled = true;
+        if (_enterDown) return;
+        _enterDown = true;
+        if (NameInput.GetVisualDescendants().OfType<TextPresenter>().Any(p => !string.IsNullOrEmpty(p.PreeditText))) return;
         await GreetAsync();
     }
 
