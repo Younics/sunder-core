@@ -8,7 +8,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 $install = & $vswhere -latest -products '*' -property installationPath
 if ($LASTEXITCODE -ne 0 -or !$install) { throw 'Missing Visual Studio C/C++ toolchain.' }
 $dev = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
-$vars = & $env:ComSpec /d /s /c "`"`"$dev`" -no_logo -arch=$architecture -host_arch=$architecture && set`""
+$vars = & $env:ComSpec /d /c "call `"$dev`" -no_logo -arch=$architecture -host_arch=$architecture && set"
 if ($LASTEXITCODE -ne 0) { throw 'Could not select the native C and C++ compilers.' }
 foreach ($line in $vars) {
     $name, $value = $line -split '=', 2

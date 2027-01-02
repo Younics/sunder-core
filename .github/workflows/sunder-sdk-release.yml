@@ -578,15 +578,20 @@ jobs:
         run: ./scripts/ci/native-compilers.ps1
       - name: Select LLVM for freestanding WebAssembly
         if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         run: |
           llvm="$(brew --prefix llvm@20)/bin"
-          test -x "$llvm/clang" && test -x "$llvm/clang++"
+          lld="$(brew --prefix lld@20)/bin"
+          test -x "$llvm/clang"
+          test -x "$llvm/clang++"
+          if ! test -x "$lld/wasm-ld"; then brew install --force-bottle lld@20; fi
+          "$lld/wasm-ld" --version
           echo "SUNDER_WASM_CC=$llvm/clang" >> "$GITHUB_ENV"
           echo "SUNDER_WASM_CXX=$llvm/clang++" >> "$GITHUB_ENV"
-          if ! command -v wasm-ld; then
-            if ! test -x "$(brew --prefix lld)/bin/wasm-ld"; then brew install lld; fi
-            echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-          fi
+          echo "$lld" >> "$GITHUB_PATH"
       - name: Prepare Linux C and C++ compilers
         if: runner.os == 'Linux'
         run: |
