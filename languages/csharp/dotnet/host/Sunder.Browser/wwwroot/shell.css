@@ -24,6 +24,11 @@ html, body {
 }
 #sunder:has(iframe.compact) ~ .drawer-edge { pointer-events: auto; }
 canvas { display: block; }
+.show-tip :is(#sunder > iframe, #sunder > .last-frame, .input-guard) {
+    mask: linear-gradient(black, black) exclude,
+          linear-gradient(black, black) calc(var(--tip-x) - var(--pane-x)) calc(var(--tip-y) - var(--pane-y))
+          / var(--tip-size) no-repeat;
+}
 .last-frame {
     position: absolute;
     overflow: clip;

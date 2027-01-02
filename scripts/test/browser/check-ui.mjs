@@ -7,6 +7,7 @@ const shell = new URL("../../../languages/csharp/dotnet/host/Sunder.Browser/wwwr
 await runBrowserCheck(chrome, new Map([
     ["/checks.js", readFileSync(new URL("ui.js", import.meta.url))],
     ["/surface.js", readFileSync(new URL("surface.js", shell))],
+    ["/shell.css", readFileSync(new URL("shell.css", shell))],
     ["/presentation.html", readFileSync(new URL("presentation.html", shell))],
 ]));
 console.log("Portable UI: module isolation, mixed panes, assets, calls, links, input, suspension and retirement passed.");

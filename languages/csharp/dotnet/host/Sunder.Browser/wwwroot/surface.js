@@ -127,11 +127,51 @@ export function add(surface, name, bytes) {
     return binary ? file : null;
 }
 
+// A direct move into an opaque frame need not deliver a pointer exit to
+// the shell. Request one dismissal per hover, never pointer coordinates.
+const interactive = new Set();
+let tipId = 0, watching = false, dismissTip;
+export function onDismissTip(callback) { dismissTip = callback; }
+
+function watchFrame(surface) {
+    surface.tip = ++tipId;
+    surface.port.postMessage({tip:surface.tip});
+}
+
+export function watchTip(active) {
+    watching = active;
+    if (active) for (const surface of interactive) watchFrame(surface);
+}
+
+function dismiss() {
+    if (!watching) return;
+    watching = false;
+    dismissTip?.();
+}
+
+// The shell paints its own tooltip on the canvas below the package layers.
+// Only its bounds leave Avalonia. A mask keeps hit testing and modal clips intact.
+export function toolTipBounds(x, y, width, height) {
+    const root = document.documentElement;
+    if (width > 0 && height > 0) {
+        root.style.setProperty("--tip-x", `${x}px`);
+        root.style.setProperty("--tip-y", `${y}px`);
+        root.style.setProperty("--tip-size", `${width}px ${height}px`);
+    }
+    root.classList.toggle("show-tip", width > 0 && height > 0);
+}
+
+function layerOrigin(element, {x, y}) {
+    element.style.setProperty("--pane-x", `${x}px`);
+    element.style.setProperty("--pane-y", `${y}px`);
+}
+
 export function place(surface, x, y, width, height, parked = false) {
     if (surface.closed) return;
     const {frame} = surface;
     Object.assign(frame.style, { left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px` });
     surface.bounds = {x, y, width, height};
+    layerOrigin(frame, surface.bounds);
     surface.placed = !parked && width > 0 && height > 0;
     if (surface.cover) clip(surface);
     updateInput(surface);
@@ -234,6 +274,7 @@ function updateInput(surface) {
         if (document.activeElement === frame) frame.blur();
         frame.tabIndex = -1;
         if (guard || surface.interactive) {
+            interactive.delete(surface);
             surface.interactive = false;
             clearGuard(surface);
             if (!surface.closed) surface.port.postMessage({input:"park", id:++surface.placement});
@@ -243,6 +284,7 @@ function updateInput(surface) {
     if (surface.interactive) return;
     const box = frame.getBoundingClientRect();
     const active = guard ?? installGuard(surface);
+    layerOrigin(active.element, surface.bounds);
     Object.assign(active.element.style, { left:`${box.left}px`, top:`${box.top}px`,
         width:`${box.width}px`, height:`${box.height}px`, borderRadius:frame.style.borderRadius });
     const width = frame.clientWidth, height = frame.clientHeight;
@@ -253,6 +295,8 @@ function updateInput(surface) {
 
 function installGuard(surface) {
     const element = document.createElement("div");
+    element.className = "input-guard";
+    element.onpointerenter = dismiss;
     element.tabIndex = -1;
     element.setAttribute("role", "status");
     element.setAttribute("aria-label", "Opening view");
@@ -368,6 +412,8 @@ function inputReply(surface, {input, id}) {
     clearGuard(surface);
     frame.removeAttribute("tabindex");
     surface.interactive = true;
+    interactive.add(surface);
+    if (watching) watchFrame(surface);
     surface.entered?.();
 }
 
@@ -410,7 +456,9 @@ export async function show(surface, viewId, entry, theme, drafts = false, localD
                 changeTheme(surface, surface.theme === "light");
                 resolve();
             } else if (drafts && data === "draft:enabled" && !surface.ready && !surface.drafts) surface.drafts = true;
-            else if (data?.input) inputReply(surface, data);
+            else if (data?.tip) {
+                if (surface.interactive && !frame.inert && !document.hidden && data.tip === surface.tip) dismiss();
+            } else if (data?.input) inputReply(surface, data);
             else if (!(data?.view ? viewMessage(surface, data) : enqueue(surface, data))) close(surface);
         };
         frame.onerror = fail;
@@ -498,6 +546,7 @@ export function hold(surface) {
     const scope = document.createElement("div");
     if (!scope.startViewTransition || !scope.moveBefore) return null;
     scope.className = "last-frame";
+    layerOrigin(scope, surface.bounds);
     scope.inert = true;
     const {left, top, width, height, borderRadius} = frame.style;
     Object.assign(scope.style, {left, top, width, height, borderRadius});

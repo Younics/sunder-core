@@ -127,6 +127,12 @@ async function until(test) {
 }
 
 try {
+    step = "shell styles";
+    const sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = "/shell.css";
+    document.head.append(sheet);
+    await until(() => sheet.sheet);
     step = "service credit";
     const a = create();
     const started = shell.show(a, "example.main", entry, "dark", true);
@@ -157,15 +163,43 @@ try {
     shell.changeTheme(a, true);
     shell.reveal(a);
     shell.reveal(b);
+    step = "tooltip overlapping adjacent panes during input admission";
+    let dismissals = 0;
+    shell.onDismissTip(() => ++dismissals);
+    shell.watchTip(true);
+    shell.toolTipBounds(270, 20, 100, 30);
+    check(getComputedStyle(a.guard.element).maskPosition.endsWith("270px 20px"));
+    check(getComputedStyle(b.guard.element).maskPosition.endsWith("-40px 20px"));
+    check(document.elementFromPoint(330, 25) === b.guard.element);
     step = "main input";
     await until(() => a.interactive);
     step = "neighbor input";
     await until(() => b.interactive);
     step = "neighbor resume";
     await until(() => events.includes("example.neighbor:neighbor"));
+    step = "tooltip leaves the live frame interactive";
+    check(getComputedStyle(b.frame).maskComposite.startsWith("exclude"));
+    check(getComputedStyle(b.frame).maskPosition.endsWith("-40px 20px"));
+    check(document.elementFromPoint(330, 25) === b.frame);
+    step = "only the current hover can be dismissed once";
+    const previous = a.tip;
+    const notify = (surface, tip) => surface.port.onmessage({data:{tip}});
+    shell.watchTip(true);
+    notify(a, previous);
+    notify(a, b.tip);
+    check(!dismissals);
+    notify(a, a.tip);
+    notify(b, b.tip);
+    check(dismissals === 1);
+    shell.toolTipBounds(0, 0, 0, 0);
+    check(getComputedStyle(b.frame).maskImage === "none" && a.interactive && b.interactive);
     step = "suspension and navigation";
+    shell.watchTip(true);
+    const suspended = a.tip;
     shell.cover(a, 0, 0, 0, 0, false, false, true);
     check(!a.interactive && b.interactive && !shell.holdDraft(a));
+    notify(a, suspended);
+    check(dismissals === 1);
     check(shell.viewCommand(a, 1, "prepare", '{"name":"first"}'));
     check(await shell.wait(a) === "view:1:yes:prepare");
     check(shell.viewCommand(a, 1, "abort", ""));
@@ -173,6 +207,11 @@ try {
     check(await shell.wait(a) === "view:2:yes:prepare");
     shell.cover(a, 0, 0, 0, 0, false, false, false);
     await until(() => a.interactive);
+    notify(a, suspended);
+    check(a.tip !== suspended && dismissals === 1);
+    shell.watchTip(false);
+    notify(a, a.tip);
+    check(dismissals === 1);
     check(shell.viewCommand(a, 2, "present", ""));
     check(await shell.wait(a) === "view:2:yes:present");
     const handoff = shell.holdDraft(a);
