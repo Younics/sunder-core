@@ -13,6 +13,67 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed class PackageCallbackSessionCoordinatorTests
 {
+    [Theory]
+    [InlineData("http://127.0.0.1:18800/authorize?code=a%20b", true)]
+    [InlineData("http://localhost:3333/login", true)]
+    [InlineData("http://[::1]:3123/", true)]
+    [InlineData("http://127.1/login", false)]
+    [InlineData("http://0x7f000001/login", false)]
+    [InlineData("https://@login.example.test/", false)]
+    [InlineData("https://login.example.test/#", false)]
+    [InlineData("https://login.example.test/session?redirect_uri=http%3A%2F%2Flocalhost%3A1234", true)]
+    [InlineData("http://login.example.test/", false)]
+    [InlineData("https://user:pass@login.example.test/", false)]
+    [InlineData("http://127.0.0.1.example.test/authorize", false)]
+    [InlineData("https://login.example.test/#credential", false)]
+    [InlineData("https://login.example.test\\@example.test/", false)]
+    [InlineData("https://login.example.test/\n", false)]
+    [InlineData("file:///private", false)]
+    [InlineData("javascript:alert(1)", false)]
+    public void DesktopSignIn_RequiresAWebOriginWithoutCredentialsOrFragment(string destination, bool allowed)
+        => Assert.Equal(allowed, CompanionPackageCallbacks.ValidLaunchUri(destination));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DesktopSignIn_RetiringADocumentStopsItsStartOrCompletion(bool completing)
+    {
+        var handler = new TestCallbackHandler(blockStart: !completing, blockCompletion: completing);
+        var (state, callbacks) = await CreateCoordinatorAsync(handler);
+        await using var server = CreateServer();
+        using var lease = state.AcquireLease();
+        using var lifetime = new CancellationTokenSource();
+        var presentation = lifetime.Token;
+        using var registration = presentation.Register(() => callbacks.RetirePresentation(presentation));
+        var start = callbacks.StartAsync(lease, "test.package", handler.CallbackHandlerId, null, server, presentation: presentation);
+        if (completing)
+        {
+            var ticket = (await start)!.CallbackSessionId;
+            var callbackId = handler.CallbackUri!.Segments[^1];
+            Assert.NotEqual(ticket, callbackId);
+            Assert.False(await callbacks.CompleteAsync(lease, callbackId, new Dictionary<string, string?>()));
+            Assert.NotNull(callbacks.GetStatus(lease, "test.package", ticket, claimLaunch: true, presentation));
+            var completion = callbacks.CompleteAsync(lease, callbackId, new Dictionary<string, string?> { ["code"] = "late" });
+            await handler.CompletionEntered.WaitAsync(TimeSpan.FromSeconds(5));
+            await lifetime.CancelAsync();
+            Assert.False(await completion.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Null(handler.CompletedCode);
+            Assert.Null(callbacks.GetStatus(lease, "test.package", ticket, presentation: presentation));
+        }
+        else
+        {
+            await handler.StartEntered.WaitAsync(TimeSpan.FromSeconds(5));
+            await lifetime.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start.WaitAsync(TimeSpan.FromSeconds(5)));
+            await handler.CancellationEntered.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, handler.CancellationCount);
+        }
+        Assert.Equal(0, server.RegisteredHandlerCount);
+        await callbacks.ShutdownAsync();
+        lease.Dispose();
+        await state.ClearActiveSessionAsync();
+    }
+
     [Fact]
     public async Task BrowserCallback_BindsEachSessionToItsIssuedHostPathAndFallbackPort()
     {

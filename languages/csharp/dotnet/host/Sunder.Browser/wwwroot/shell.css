@@ -55,7 +55,7 @@ canvas { display: block; }
     text-align: center;
 }
 #status p { max-width: 32ch; padding: 0 22px; line-height: 1.5; }
-.scanner {
+.shell-dialog {
     box-sizing: border-box;
     width: min(404px, 92vw);
     max-height: 90dvh;
@@ -66,9 +66,10 @@ canvas { display: block; }
     padding: 20px;
     overscroll-behavior: contain;
 }
-.scanner::backdrop { background: rgb(0 0 0 / 62%); }
-.scanner h2 { margin: 0; font-size: 19px; }
-.scanner p { color: #cccbd0; font-size: 14px; line-height: 1.45; margin: 12px 0; }
+.shell-dialog::backdrop { background: rgb(0 0 0 / 62%); }
+.shell-dialog h2 { margin: 0; font-size: 19px; }
+.shell-dialog p { color: #cccbd0; font-size: 14px; line-height: 1.45; margin: 12px 0; overflow-wrap: anywhere; }
+.sign-in bdi { color: #f9b354; font-weight: 600; }
 .scanner video:not([hidden]) {
     display: block;
     width: min(100%, 46dvh);
@@ -78,8 +79,8 @@ canvas { display: block; }
     border-radius: 12px;
     margin: auto;
 }
-.scanner footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
-.scanner button {
+.shell-dialog footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.shell-dialog button {
     min-height: 44px;
     border-radius: 9px;
     border: 1px solid #48484c;
@@ -89,17 +90,17 @@ canvas { display: block; }
     padding: 0 12px;
     cursor: pointer;
 }
-.scanner button:last-child { color: #f9b354; }
-.scanner button:is(:hover, :focus-visible) { background: #39393e; }
-.scanner button:focus-visible { outline: 2px solid #f9b354; outline-offset: 2px; }
+.shell-dialog button:last-child { color: #f9b354; }
+.shell-dialog button:is(:hover, :focus-visible) { background: #39393e; }
+.shell-dialog button:focus-visible { outline: 2px solid #f9b354; outline-offset: 2px; }
 html.light, html.light body {
     background: #ededec;
     color: #242625;
     color-scheme: light;
 }
-.light .scanner { background: white; color: #242625; border-color: #cfd1cf; }
-.light .scanner p { color: #4b504d; }
-.light .scanner button { background: #f8f8f7; border-color: #a5a8a5; }
-.light .scanner button:last-child { color: #986013; }
-.light .scanner button:is(:hover, :focus-visible) { background: #e3e4e3; }
-.light .scanner button:focus-visible { outline-color: #986013; }
+.light .shell-dialog { background: white; color: #242625; border-color: #cfd1cf; }
+.light .shell-dialog p { color: #4b504d; }
+.light .shell-dialog button { background: #f8f8f7; border-color: #a5a8a5; }
+.light .shell-dialog button:last-child, .light .sign-in bdi { color: #986013; }
+.light .shell-dialog button:is(:hover, :focus-visible) { background: #e3e4e3; }
+.light .shell-dialog button:focus-visible { outline-color: #986013; }

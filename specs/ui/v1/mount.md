@@ -108,6 +108,33 @@ The parent queue holds up to 64 messages and 1,048,576 body characters.
 The Host applies its own limits, profile, per-view access and current
 grants. A cached file or another view's permission conveys no authority.
 
+## Desktop sign-in
+
+Declare the Worker's handler ID in the hidden Settings view's
+[`access.desktop.callbackHandlers`](portable-package.md). Start from a user
+action in that view. In JavaScript or TypeScript, import `runUiCallback` from
+`@younics/sunder-sdk/ui` and call `await runUiCallback(view, "auth", null, signal)`.
+The result is `completed`, `failed`, `cancelled` or `expired`. An interrupted
+request, rejected launch or blocked popup rejects the promise. In Avalonia,
+use `IPackageContext.Callbacks`. Check `IsAvailable`, call `StartAsync`, pass
+its pending `LaunchUri` unchanged to `OpenLaunchUriAsync`, then await completion.
+Cancel a pending session if the operation is abandoned.
+
+The Host permits one active sign-in per Settings document. A start takes a
+declared handler ID and an optional dictionary of up to 16 strings (64 code
+units per key, 2,048 per value and 8,192 total). The returned session ID
+and `sunder-callback:` URI are opaque tickets bound to this document. Never
+open, save or replay them. A paired view cannot use this service.
+
+The trusted Desktop shell shows the package ID and destination origin for
+confirmation. It accepts HTTPS and loopback HTTP on `localhost`, `127.0.0.1`
+or `[::1]`, without credentials or fragments. Leaving the view before
+confirmation dismisses the prompt. After approval, opening the site and
+completing authentication are separate steps. The Worker handles the
+loopback redirect. The document receives status with an empty message;
+the provider URL, redirect state and callback query stay outside the view.
+Retiring the document cancels any unfinished sign-in.
+
 ## Links and editor recovery
 
 Call `await navigation.open({viewId, parameters}, signal)` during a primary

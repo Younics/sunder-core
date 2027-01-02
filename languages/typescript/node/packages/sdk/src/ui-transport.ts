@@ -63,7 +63,7 @@ function options(call?: RpcCallOptions) {
 }
 // Web JSON omits trailing fractional zeroes. Reuse the SDK calendar check
 // before converting to the millisecond precision of a JavaScript deadline.
-function deadlineUtc(value: string): Date {
+export function deadlineUtc(value: string): Date {
   const parts = typeof value === "string" && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?(?:Z|\+00:00)$/u.exec(value);
   return new Date(parts ? parseUtcTimestamp(`${parts[1]}.${(parts[2] ?? "").padEnd(7, "0")}Z`) : NaN);
 }

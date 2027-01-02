@@ -98,6 +98,10 @@ presentation allows reuse of independently verified Worker leaves.
   Desktop. The Host enforces this on its authenticated connection. Use
   `view.localDesktop` only to decide which controls to show. A Desktop method
   cannot also be shared through another view.
+- In hidden Settings, `access.desktop.callbackHandlers` lists the Worker
+  handlers allowed to start [Desktop sign-in](../../specs/ui/v1/mount.md#desktop-sign-in).
+  Declare `callbacks.v1` on the Worker. The tool adds it to the UI. Call
+  `runUiCallback(view, handlerId, parameters, signal)` from a user action.
 - Optional `links` declare `fromPackage`, `fromView`, `toPackage`, `toView`
   and allowed `parameters`. Both endpoints must identify public views, and
   at least one must belong to this package. The tool derives ordinary UI

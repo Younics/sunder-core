@@ -194,6 +194,12 @@ public sealed partial class SunderPackageProjectionArchiveTests
     [InlineData("desktop-settings", "hidden settings view")]
     [InlineData("desktop-shared-setting", "Desktop access list")]
     [InlineData("desktop-method", "selected RPC methods")]
+    [InlineData("callback-shared", "metadata")]
+    [InlineData("callback-visible", "hidden settings view")]
+    [InlineData("callback-ui", "callbacks.v1")]
+    [InlineData("callback-worker", "every Worker")]
+    [InlineData("callback-duplicate", "callback handler list")]
+    [InlineData("callback-wildcard", "callback handler list")]
     [InlineData("cross-major", "ABI")]
     [InlineData("mixed-workers", "must agree")]
     [InlineData("malformed-selector", "consumer requirements")]
@@ -244,6 +250,21 @@ public sealed partial class SunderPackageProjectionArchiveTests
                 case "desktop-settings": access["desktop"] = Desktop(setting: "endpoint"); break;
                 case "desktop-shared-setting": ui["views"]![1]!["access"]!["desktop"] = Desktop(setting: "theme"); break;
                 case "desktop-method": access["desktop"] = Desktop("example.contract:service:missing"); break;
+                case "callback-shared": access["callbackHandlers"] = new JsonArray("auth"); break;
+                case "callback-visible" or "callback-ui" or "callback-worker" or "callback-duplicate" or "callback-wildcard":
+                    var desktop = Desktop();
+                    desktop["callbackHandlers"] = change switch
+                    {
+                        "callback-duplicate" => new JsonArray("AUTH", "auth"),
+                        "callback-wildcard" => new JsonArray("*"),
+                        _ => new JsonArray("auth"),
+                    };
+                    ui["views"]![change == "callback-visible" ? 0 : 1]!["access"]!["desktop"] = desktop;
+                    if (change != "callback-ui") ui["requiredHostCapabilities"]!.AsArray().Insert(0, "callbacks.v1");
+                    foreach (var t in doc["targets"]!.AsArray())
+                        if (change != "callback-worker" || t != target)
+                            t!["requiredHostCapabilities"]!.AsArray().Insert(0, "callbacks.v1");
+                    break;
                 case "cross-major":
                     foreach (var item in doc["targets"]!.AsArray())
                         item!["executionRuntime"]!["versionRange"] = ">=24.0.0 >=25.0.0 <26.0.0";

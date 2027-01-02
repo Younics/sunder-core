@@ -43,7 +43,9 @@ internal sealed class PackageCallbackSessionCoordinator
         string callbackHandlerId,
         IReadOnlyDictionary<string, string>? parameters,
         PackageCallbackServer callbackServer,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CancellationToken presentation = default,
+        int presentationCall = 0)
     {
         ThrowIfStopping();
         ValidateHandlerId(callbackHandlerId);
@@ -58,7 +60,9 @@ internal sealed class PackageCallbackSessionCoordinator
             packageId.ToUpperInvariant(),
             loadedPackage!.RuntimeActivationId,
             callbackHandlerId.ToUpperInvariant(),
-            BuildParametersKey(parameterSnapshot));
+            BuildParametersKey(parameterSnapshot),
+            presentation,
+            presentationCall);
         var reservation = _sessions.BeginStart(
             key,
             _policy.MaxPackageCallbackSessions,
@@ -92,11 +96,13 @@ internal sealed class PackageCallbackSessionCoordinator
                 return null;
             }
             ValidateStartResult(packageId, session.SessionId, result);
+            if (presentation.CanBeCanceled && !CompanionPackageCallbacks.ValidLaunchUri(result.LaunchUrl))
+                throw new RuntimeValidationException("Invalid Desktop sign-in destination.");
 
             var status = new PackageCallbackSessionResponse(
                 packageId,
                 callbackHandlerId,
-                session.SessionId,
+                session.CallerSessionId,
                 ProtocolCallbackState.Pending,
                 BoundMessage(result.Message),
                 result.LaunchUrl,
@@ -201,17 +207,21 @@ internal sealed class PackageCallbackSessionCoordinator
     public PackageCallbackSessionResponse? GetStatus(
         PackageSessionLease lease,
         string packageId,
-        string callbackSessionId)
+        string callbackSessionId,
+        bool claimLaunch = false,
+        CancellationToken presentation = default)
     {
         SweepExpired(_timeProvider.GetUtcNow());
         var package = _sessionState.GetLoadedPackage(lease, packageId);
-        return package is null ? null : _sessions.GetStatus(packageId, callbackSessionId, package.RuntimeActivationId);
+        return package is null ? null : _sessions.GetStatus(packageId, callbackSessionId, package.RuntimeActivationId,
+            claimLaunch, presentation);
     }
 
     public bool Cancel(
         PackageSessionLease lease,
         string packageId,
-        string callbackSessionId)
+        string callbackSessionId,
+        CancellationToken presentation = default)
     {
         var now = _timeProvider.GetUtcNow();
         SweepExpired(now);
@@ -223,7 +233,8 @@ internal sealed class PackageCallbackSessionCoordinator
                 packageId,
                 callbackSessionId,
                 package.RuntimeActivationId,
-                now + _policy.TerminalSessionRetention);
+                now + _policy.TerminalSessionRetention,
+                presentation);
             if (cancellation is null)
             {
                 return false;
@@ -353,6 +364,11 @@ internal sealed class PackageCallbackSessionCoordinator
         {
             ScheduleCancellations(_sessions.RemovePackage(packageId));
         }
+    }
+
+    internal void RetirePresentation(CancellationToken presentation, int? startCall = null)
+    {
+        lock (_transitionSync) ScheduleCancellations(_sessions.RemovePresentation(presentation, startCall));
     }
 
     internal void SweepExpired(DateTimeOffset now)

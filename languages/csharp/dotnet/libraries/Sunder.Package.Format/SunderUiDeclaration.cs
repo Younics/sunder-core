@@ -48,12 +48,22 @@ internal sealed record SunderUiDeclaration(
             commonMethods.UnionWith(access.RpcMethods);
             if (access.Desktop is { } desktop)
             {
-                if (desktop.RpcMethods.IsEmpty && desktop.Settings.IsEmpty
+                if (desktop.RpcMethods.IsEmpty && desktop.Settings.IsEmpty && desktop.CallbackHandlers is null
                     || !ValidList(desktop.RpcMethods, MaximumMethods - access.RpcMethods.Length, ValidMethod)
                     || !ValidList(desktop.Settings, MaximumSettings - access.Settings.Length, PackageStorageValidation.IsValidKey)
                     || desktop.Settings.Intersect(access.Settings, StringComparer.Ordinal).Any())
                     throw new InvalidDataException($"Invalid local Desktop access list for '{view.ViewId}'.");
                 desktopMethods.UnionWith(desktop.RpcMethods);
+                if (desktop.CallbackHandlers is { } handlers)
+                {
+                    if (handlers.IsEmpty || !ValidList(handlers, 16, ValidHandler)
+                        || handlers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != handlers.Length)
+                        throw new InvalidDataException("Invalid Desktop callback handler list.");
+                    if (!Requires(SunderSdkCapabilities.CallbacksV1) || view.ShowInHotbar || view.ViewId != manifest.Id + ".settings"
+                        || manifest.Targets is not { Count: > 0 } workers
+                        || workers.Any(t => t?.RequiredHostCapabilities?.Contains(SunderSdkCapabilities.CallbacksV1, StringComparer.Ordinal) != true))
+                        errors.Add("Desktop callbacks require the hidden settings view and callbacks.v1 on the UI and every Worker.");
+                }
             }
             if (access.HasRpc && !Requires(SunderSdkCapabilities.RpcV1)
                 || access.Resources.Length > 0 && !access.HasRpc)
@@ -83,6 +93,8 @@ internal sealed record SunderUiDeclaration(
                 : !ids.Contains(id));
         static bool Parameter(string name) => name.Length is > 0 and <= 64 && char.IsAsciiLetter(name[0])
             && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+        static bool ValidHandler(string name) => name.Length is > 0 and <= 128
+            && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
     }
 
     internal void ValidateContracts(SunderPackageManifest manifest,
@@ -105,7 +117,7 @@ internal sealed record SunderUiDeclaration(
         SunderSdkCapabilities.CoreV1, SunderSdkCapabilities.ViewsV1, SunderSdkCapabilities.SettingsV1,
         SunderSdkCapabilities.RpcV1, SunderSdkCapabilities.RpcConsumerRequirementsV1,
         SunderSdkCapabilities.RpcCallOwnershipV1, SunderSdkCapabilities.RpcExtendedDeadlineV1,
-        SunderSdkCapabilities.PackageApiSelectionV1,
+        SunderSdkCapabilities.PackageApiSelectionV1, SunderSdkCapabilities.CallbacksV1,
     ];
 
     internal static bool ValidCapabilities(IReadOnlyList<string> values)
@@ -131,7 +143,8 @@ internal sealed record SunderUiAccess(ImmutableArray<string> RpcMethods, Immutab
             : this with { Desktop = null };
 }
 
-internal sealed record SunderUiDesktopAccess(ImmutableArray<string> RpcMethods, ImmutableArray<string> Settings);
+internal sealed record SunderUiDesktopAccess(ImmutableArray<string> RpcMethods, ImmutableArray<string> Settings,
+    ImmutableArray<string>? CallbackHandlers = null);
 
 internal sealed record SunderUiLink(string FromPackage, string FromView, string ToPackage, string ToView,
     ImmutableArray<string> Parameters);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApiToken } from "../src/api";
-import { createUiContext, RpcError, uiSettings, type UiCall, type UiReply, type UiServices } from "../src/ui";
+import { createUiContext, RpcError, runUiCallback, uiSettings, type UiCall, type UiReply, type UiServices } from "../src/ui";
 import { createUiTransport } from "../src/ui-transport";
 import type { RpcContentReference } from "../src/types";
 import { provider, until } from "./service-binding-fixture";
@@ -62,6 +62,42 @@ test("UI settings have no caller or scope authority, distinguish defaults and re
   stop.abort();
   await assert.rejects(settings.get("label"), { name: "AbortError" });
   assert.equal(messages.length, 4);
+});
+
+test("Desktop callbacks use an opaque ticket, reject substituted destinations and cancel an interrupted flow", async () => {
+  const callbackSessionId = "ab".repeat(16);
+  const launchUri = "sunder-callback:" + callbackSessionId;
+  const session = { packageId: "example.login", callbackHandlerId: "test", state: 0, callbackSessionId, launchUri,
+    expiresAtUtc: "2099-01-01T00:00:00+00:00" };
+  const stop = new AbortController();
+  let mode = "complete";
+  const { view, messages } = fixture(request => {
+    switch (request.operation) {
+      case "callbacks.start": return value(mode === "substitute" ? { ...session, launchUri: "https://example.test/" } : session);
+      case "callbacks.launch": return value(true);
+      case "callbacks.status":
+        if (mode === "cancel") stop.abort();
+        return value({ ...session, state: 1, launchUri: null });
+      case "callbacks.cancel": return value(true);
+      default: assert.fail();
+    }
+  });
+  const settings = { ...view, localDesktop: true, viewId: "example.login.settings" };
+  await assert.rejects(runUiCallback({ ...settings, localDesktop: false }, "test"), /Desktop/);
+  await assert.rejects(runUiCallback({ ...settings, viewId: "example.login.main" }, "test"), /Desktop/);
+  assert.equal(await runUiCallback(settings, "test", { account: "example" }), "completed");
+  assert.deepEqual(messages.splice(0), [
+    { operation: "callbacks.start", scope: null, arguments: { callbackHandlerId: "test", parameters: { account: "example" } } },
+    { operation: "callbacks.launch", scope: null, arguments: { launchUri } },
+    { operation: "callbacks.status", scope: null, arguments: { callbackSessionId } },
+  ]);
+  mode = "substitute";
+  await assert.rejects(runUiCallback(settings, "test"), invalid);
+  assert.deepEqual(messages.splice(0).map(m => m.operation), ["callbacks.start", "callbacks.cancel"]);
+  mode = "cancel";
+  await assert.rejects(runUiCallback(settings, "test", null, stop.signal), { name: "AbortError" });
+  assert.deepEqual(messages.map(m => m.operation), ["callbacks.start", "callbacks.launch", "callbacks.status", "callbacks.cancel"]);
+  assert.deepEqual(messages.at(-1)?.arguments, { callbackSessionId });
 });
 
 test("UI scopes keep Host deadlines, cancel without waiting for a late ID, and close that ID once", async () => {

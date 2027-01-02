@@ -23,10 +23,11 @@
     <EmbeddedResource Include="worker.txt" SunderPackageAssetRole="worker" />
   </ItemGroup>
   <ItemGroup Condition="'$(SunderPackagePortable)' == 'true'">
+    <SunderSdkCapability Include="callbacks.v1" />
     <SunderUiView Include="example.presentation.home;example.presentation.picker" />
     <SunderUiView Include="example.presentation.other" RpcMethods="example.presentation.greeting:greeting:read" />
     <SunderUiView Include="example.presentation.settings" Settings="theme" DesktopSettings="endpoint"
-                  DesktopRpcMethods="example.presentation.greeting:greeting:other" />
+                  DesktopRpcMethods="example.presentation.greeting:greeting:other" DesktopCallbackHandlers="example.sign-in" />
     <SunderUiLink Include="example.presentation.home" FromPackage="example.presentation"
                   ToPackage="example.presentation" ToView="example.presentation.other" Parameters="sessionId" />
   </ItemGroup>

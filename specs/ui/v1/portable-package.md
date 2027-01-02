@@ -55,13 +55,19 @@ Every view has its own lists:
 - `stackProviders`: local Runtime providers of `sunder.stack.contributor`.
 - `resources`: `rpc.content.read` or `rpc.content.write` for a view with
   selected methods. The Host still checks the caller and each operation.
-- Optional `desktop`: additional `rpcMethods` and `settings` arrays. Include
-  both arrays and at least one entry across them. For example,
+- Optional `desktop`: additional `rpcMethods` and `settings` arrays and
+  optional `callbackHandlers`. Include both required arrays and at least
+  one entry across the Desktop lists. For example,
   `"desktop":{"rpcMethods":[],"settings":["connection.endpoint"]}`.
   The same capability, contract, view and ordering rules apply. Limits
   count ordinary and Desktop entries together. A Desktop method cannot
   appear in any paired view's method list in the package. A setting cannot
   appear in both lists.
+- `desktop.callbackHandlers`: 1–16 handler IDs, each 1–128 ASCII letters,
+  digits, periods, underscores or hyphens. Sort in ordinal order and reject
+  case-insensitive duplicates. Only the hidden `<packageId>.settings` view
+  can request handlers. The UI and every Worker must require `callbacks.v1`.
+  A [sign-in](mount.md#desktop-sign-in) uses a handler on this package's Worker.
 
 The Host adds the `desktop` entries only when the authenticated Supervisor
 opens a service surface for the local Desktop workspace. Connection

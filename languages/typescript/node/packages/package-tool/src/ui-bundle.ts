@@ -75,6 +75,11 @@ function declare(project: LoadedProject, ui: UiConfig, inventorySha256: string) 
     for (const name of [...access.rpcMethods ?? [], ...access.desktop?.rpcMethods ?? []]) select(name, false);
     for (const name of access.extensionMethods ?? []) select(name, true);
     if (access.settings?.length || access.desktop?.settings?.length) capabilities.add("settings.v1");
+    if (access.desktop?.callbackHandlers?.length) {
+      if (!project.config.workerCapabilities.includes("callbacks.v1"))
+        throw new Error("Desktop callbacks require callbacks.v1 on the Worker.");
+      capabilities.add("callbacks.v1");
+    }
     for (const id of access.stackProviders ?? [])
       if (!project.config.providers.some(p => p.role === "runtime" && p.providerId === id && p.contractId === "sunder.stack.contributor"))
         throw new Error(`Unresolved Stack provider '${id}'.`);

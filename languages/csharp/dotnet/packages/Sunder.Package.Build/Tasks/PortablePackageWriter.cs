@@ -73,6 +73,7 @@ internal static class PortablePackageWriter
             var access = views.ToImmutableSortedDictionary(item => item.ItemSpec, Access, StringComparer.Ordinal);
             var required = new SortedSet<string>(StringComparer.Ordinal) { SunderSdkCapabilities.CoreV1, SunderSdkCapabilities.ViewsV1 };
             if (access.Values.Any(item => item.HasSettings)) required.Add(SunderSdkCapabilities.SettingsV1);
+            if (access.Values.Any(item => item.Desktop?.CallbackHandlers is not null)) required.Add(SunderSdkCapabilities.CallbacksV1);
             if (access.Values.Any(item => item.HasRpc)) required.Add(SunderSdkCapabilities.RpcV1);
             foreach (var item in capabilities)
                 if (!required.Contains(SunderSdkCapabilities.RpcV1)
@@ -126,9 +127,10 @@ internal static class PortablePackageWriter
         {
             var methods = List(item, "DesktopRpcMethods");
             var settings = List(item, "DesktopSettings");
+            var handlers = List(item, "DesktopCallbackHandlers");
             return new([.. List(item, "RpcMethods").Concat(List(item, "ExtensionMethods")).Order(StringComparer.Ordinal)],
                 List(item, "Settings"), List(item, "StackProviders"), List(item, "Resources"),
-                methods.IsEmpty && settings.IsEmpty ? null : new(methods, settings));
+                methods.IsEmpty && settings.IsEmpty && handlers.IsEmpty ? null : new(methods, settings, handlers.IsEmpty ? null : handlers));
         }
 
         private static SunderUiView View(ITaskItem item, SunderUiAccess access)

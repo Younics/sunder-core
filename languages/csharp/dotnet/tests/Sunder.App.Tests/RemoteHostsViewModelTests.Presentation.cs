@@ -196,11 +196,13 @@ public sealed partial class RemoteHostsViewModelTests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var token = deadline.Token;
-            var session = new Session(new Directory().First);
-            var key = new RuntimeBrowserPresentationKey(session.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
-            var page = Page(new(key, null, 0));
-            foreach (var interleaved in new[] { true, false })
+            var paired = new Directory().First;
+            var local = paired with { Profile = paired.Profile with { DeviceId = Guid.Empty } };
+            foreach (var scenario in new[] { "interleaved", "encoding", "paired", "public", "partial", "desktop" })
             {
+                var session = new Session(scenario == "paired" ? paired : local);
+                var key = new RuntimeBrowserPresentationKey(session.Snapshot.RuntimeInstanceId, 1, "studio", "1.0.0", new('a', 64));
+                var page = Page(new(key, null, 0));
                 var input = Channel.CreateUnbounded<string>();
                 var surface = new Surface { Input = input.Reader };
                 var responses = Channel.CreateUnbounded<RuntimeBrowserServiceFrame>();
@@ -211,19 +213,27 @@ public sealed partial class RemoteHostsViewModelTests
                     if (frame.Kind == "close") closes++;
                     if (frame is { Kind: "submit", Call: 2 })
                     {
-                        var part = new byte[RuntimeBrowserServiceFrame.MaxFragmentBytes];
-                        await responses.Writer.WriteAsync(new(frame.SurfaceId, "part", 1, part), ct);
-                        await responses.Writer.WriteAsync(interleaved
-                            ? new(frame.SurfaceId, "value", 2, "true"u8.ToArray())
-                            : new(frame.SurfaceId, "item", 1, new byte[] { 0xff }), ct);
+                        if (scenario is "interleaved" or "encoding" or "partial")
+                            await responses.Writer.WriteAsync(new(frame.SurfaceId, "part", 1, new byte[RuntimeBrowserServiceFrame.MaxFragmentBytes]), ct);
+                        await responses.Writer.WriteAsync(scenario switch
+                        {
+                            "interleaved" => new(frame.SurfaceId, "value", 2, "true"u8.ToArray()),
+                            "encoding" => new(frame.SurfaceId, "item", 1, new byte[] { 0xff }),
+                            _ => new(frame.SurfaceId, "launch", 1, "{}"u8.ToArray()),
+                        }, ct);
                     }
                     return new(frame.SurfaceId, "ack", frame.Call, default);
                 };
                 await input.Writer.WriteAsync("1:submit:{}", token);
                 await input.Writer.WriteAsync("2:submit:{}", token);
-                var service = new CompanionServiceClient(session, surface).RunAsync(page, Settings, token);
-                if (interleaved) await Assert.ThrowsAsync<InvalidDataException>(() => service);
-                else await Assert.ThrowsAsync<DecoderFallbackException>(() => service);
+                var service = new CompanionServiceClient(session, surface).RunAsync(page, scenario == "public" ? Home : Settings, token);
+                if (scenario == "desktop")
+                {
+                    Assert.Equal((1, "launch", "{}"), await surface.Output.Reader.ReadAsync(token));
+                    await input.Writer.WriteAsync("1:submit:replay", token);
+                }
+                if (scenario == "encoding") await Assert.ThrowsAsync<DecoderFallbackException>(() => service);
+                else await Assert.ThrowsAsync<InvalidDataException>(() => service);
                 Assert.Equal(1, closes);
                 Assert.False(surface.Output.Reader.TryRead(out _));
             }

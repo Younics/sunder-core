@@ -8,7 +8,7 @@ export async function scan(readFrame) {
     if (close || document.hidden || window !== top || !isSecureContext) return "cancel";
     const dialog = document.createElement("dialog");
     if (!dialog.showModal) throw new Error("Camera dialog unavailable.");
-    dialog.className = "scanner";
+    dialog.className = "shell-dialog scanner";
     dialog.setAttribute("aria-labelledby", "scanner-title");
     dialog.innerHTML = `
         <h2 id="scanner-title">Scan QR code</h2>

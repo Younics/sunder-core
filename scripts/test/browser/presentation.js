@@ -205,6 +205,33 @@ async function exercise(view, theme, width, expected, rows, localDesktop = false
                 port1.postMessage("present");
             }
             if (view === "settings" && localDesktop) {
+                // Exercise the generated managed adapter against the document
+                // protocol. The provider URL never crosses this boundary.
+                const callbackSessionId = "0123456789abcdef0123456789abcdef";
+                const launchUri = "sunder-callback:" + callbackSessionId;
+                const session = {packageId:"example.presentation", callbackHandlerId:"example.sign-in",
+                    callbackSessionId, state:0, message:"", launchUri, expiresAtUtc:"2099-01-01T00:00:00Z"};
+                const declined = "123456789abcdef0123456789abcdef0";
+                const ticket = "sunder-callback:" + declined;
+                for (const [action, args, value] of [
+                    ["start", {callbackHandlerId:session.callbackHandlerId, parameters:null},
+                        {...session, callbackSessionId:declined, launchUri:ticket}],
+                    ["launch", {launchUri:ticket}, undefined],
+                    ["cancel", {callbackSessionId:declined}, false],
+                    ["start", {callbackHandlerId:session.callbackHandlerId, parameters:null}, session],
+                    ["launch", {launchUri}, true],
+                    ["status", {callbackSessionId}, session],
+                    ["status", {callbackSessionId}, {...session, state:1, launchUri:null}],
+                ]) {
+                    step = `callback ${action}`;
+                    const message = await next;
+                    const request = JSON.parse(message.body);
+                    if (message.action !== "submit" || request.scope !== null || request.operation !== "callbacks." + action ||
+                        JSON.stringify(request.arguments) !== JSON.stringify(args)) throw new Error();
+                    next = receive();
+                    port1.postMessage(value === undefined ? {call:message.call, kind:"failed", body:""}
+                        : {call:message.call, kind:"value", body:JSON.stringify(value)});
+                }
                 // One scope ends normally, the other belongs to the retiring
                 // view. The latter must not call JS after service shutdown.
                 for (const id of ["active", "transient", null]) {
