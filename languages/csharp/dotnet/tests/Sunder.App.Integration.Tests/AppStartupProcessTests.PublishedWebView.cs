@@ -22,6 +22,15 @@ public sealed partial class AppStartupProcessTests
         {
             var starter = await PreparePublishedStarterAsync(temporary);
             await RunNormalStartupAsync(temporary, installed: false, starter);
+        }, TemporaryDirectoryScopeOptions.Default with
+        {
+            DeleteDirectory = static (root, token) =>
+            {
+                // The installed Node runtime seals its ACLs, including permission to clear ReadOnly.
+                var paths = new RuntimePackagePaths(Path.Combine(root, "runtime"));
+                ExecutionRuntimeRootFileSystem.DeleteOwnedTree(paths.ExecutionRuntimeStoreRootPath);
+                return TemporaryDirectoryScopeOptions.Default.DeleteDirectory(root, token);
+            },
         });
 
     private sealed record PublishedStarter(string Image, string Package);
