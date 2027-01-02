@@ -1,15 +1,13 @@
-// @ts-check
 import { Self } from "#sunder/api";
-import { createUiContext } from "@younics/sunder-sdk/ui";
+import { createUiContext, type UiMount } from "@younics/sunder-sdk/ui";
 import { greetingPanel } from "./screen.mjs";
 
-/** @type {import("@younics/sunder-sdk/ui").UiMount} */
-export const mount = async view => {
+export const mount: UiMount = async view => {
   const styles = await view.asset("view.css").text();
   view.release("view.css");
   const owner = createUiContext(Self, view);
   const api = owner.api(Self);
-  const panel = greetingPanel(view, styles, message => api.messages.send(message));
+  const panel = greetingPanel(view, styles, name => api.greetings.greet({ name }, { signal: view.signal }));
   return {
     theme: panel.theme,
     async dispose() {

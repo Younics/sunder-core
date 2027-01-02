@@ -160,13 +160,13 @@ def check_greeting_starter(package, manifest):
         raise ValueError("Unexpected starter provider or permissions")
 
 
-def check_portable_starter(archive, language, *, retained_sample=False):
+def check_portable_starter(archive, language, *, contract="greetings"):
     # CLI validation checks integrity. A valid headless or overprivileged
     # package would still be the wrong result for these template options.
     with ZipFile(archive) as package:
         manifest = json.loads(package.read("manifest/sunder-package.json"))
         inventory = json.loads(package.read("ui/objects.json"))
-        if language == "avalonia" and not retained_sample:
+        if contract == "greetings":
             check_greeting_starter(package, manifest)
         if language != "avalonia":
             css, = [f for f in inventory["files"] if f["path"] == "view.css"]
@@ -177,9 +177,10 @@ def check_portable_starter(archive, language, *, retained_sample=False):
         raise ValueError("Expected one portable UI and six Worker targets")
     view, = manifest["ui"]["views"]
     avalonia = language == "avalonia"
-    method = (".sample:sample:greet" if retained_sample else ".greetings:greetings:greet") if avalonia else ".messages:messages:send"
-    if (view["viewId"] != manifest["id"] + (".default" if retained_sample else ".main") or view.get("icon") != "assets/icon.png"
-            or (avalonia and view["route"] != "/" + view["viewId"])
+    method = {"greetings": ".greetings:greetings:greet", "sample": ".sample:sample:greet",
+              "messages": ".messages:messages:send"}[contract]
+    if (view["viewId"] != manifest["id"] + (".default" if contract == "sample" else ".main") or view.get("icon") != "assets/icon.png"
+            or view["route"] != ("/" if contract == "messages" else "/" + view["viewId"])
             or manifest["ui"]["links"]
             or view["access"] != dict(rpcMethods=[manifest["id"] + method], settings=[], resources=[], stackProviders=[])):
         raise ValueError("Unexpected portable starter access")
@@ -203,11 +204,13 @@ def templates(work, feed=None, package_output=None):
         return path
     variants = json.loads((ROOT / "eng/test-oracles/template-smoke.json").read_text())
     dotnet = one_record(records, "Sunder.Package.Templates")
-    retained_sample = dotnet.get("retainedSampleStarter", False)
-    if retained_sample and not dotnet.get("retainedLegacyStarter"):
+    dotnet_contract = dotnet.get("retainedContract", "greetings")
+    if dotnet_contract == "sample" and not dotnet.get("retainedLegacyStarter"):
         # 1.6.0 still generates a native App unless --portable is explicit.
         variants["dotnet"].append({"name": "portable", "options": ["--withAvalonia", "--portable"]})
-    legacy_node = one_record(records, "@younics/create-sunder-package").get("retainedLegacyStarter")
+    node = one_record(records, "@younics/create-sunder-package")
+    node_contract = node.get("retainedContract", "greetings")
+    legacy_node = node.get("retainedLegacyStarter")
     if legacy_node:
         variants["node"] = [v for v in variants["node"] if v["preset"] != "ui-node"]
     catalogs = json.loads((ROOT / "eng/platform-contracts/sunder-contracts.owned.json").read_text())
@@ -248,10 +251,10 @@ def templates(work, feed=None, package_output=None):
         output = Path(property_value(path, "TargetDir", env=env, cwd=sample))
         package = one(output.glob("*.sunderpkg"))
         run("dotnet", cli, "dev", "package", "validate", package)
-        if "--portable" in variant["options"] or (not retained_sample and "--withAvalonia" in variant["options"] and "--noDefaultView" not in variant["options"]):
-            check_portable_starter(package, "avalonia", retained_sample=retained_sample)
+        if "--portable" in variant["options"] or (dotnet_contract == "greetings" and "--withAvalonia" in variant["options"] and "--noDefaultView" not in variant["options"]):
+            check_portable_starter(package, "avalonia", contract=dotnet_contract)
         if name == "headless": host_inputs["SUNDER_DOTNET_TEMPLATE_DEV_PATH"] = str(output / "sunder-dev")
-    host_inputs["SUNDER_DOTNET_TEMPLATE_CONTRACT"] = "sample" if retained_sample else "greetings"
+    host_inputs["SUNDER_DOTNET_TEMPLATE_CONTRACT"] = dotnet_contract
     bootstrap = work / "node-template-bootstrap"
     run("npm", "install", "--prefix", bootstrap, "--no-audit", "--no-fund", archive("@younics/sunder-sdk"), archive("@younics/create-sunder-package"))
     creator = bootstrap / "node_modules/@younics/create-sunder-package/dist/cli.js"
@@ -263,15 +266,17 @@ def templates(work, feed=None, package_output=None):
         run("npm", "install", "--prefix", sample, "--no-audit", "--no-fund", archive("@younics/sunder-sdk"), archive("@younics/sunder-package-tool"))
         for command in ("contracts:check", "typecheck", "test", "sunder:dev:once", "build", "package"):
             run("npm", "--prefix", sample, "run", command)
-        if preset == "ui-node":
+        if preset == "ui-node" or (preset == "react-node" and node_contract == "greetings"):
             package = one((sample / "dist").glob("*.sunderpkg"))
             run("dotnet", cli, "dev", "package", "validate", package)
-            check_portable_starter(package, language)
-        if preset == "react-node" and not legacy_node:
+            check_portable_starter(package, language or "ts", contract=node_contract)
+        elif preset == "react-node" and not legacy_node:
+            # The retained 1.5.0 React generator still produces a native App.
             with ZipFile(one((sample / "dist").glob("*.sunderpkg"))) as package:
                 css, = [path for path in package.namelist() if path.startswith("payload/app/shared/") and path.endswith(".css")]
                 check_starter_styles(package, css)
         if preset == "node": host_inputs["SUNDER_NODE_TEMPLATE_DEV_PATH"] = str(sample / "dist/sunder-dev")
+    host_inputs["SUNDER_NODE_TEMPLATE_CONTRACT"] = node_contract
     return publish_environment(host_inputs)
 
 

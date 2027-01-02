@@ -1,11 +1,12 @@
 // @ts-check
-import { id, name } from "../sunder.package.json";
+import { id, name } from "../../sunder.package.json";
+import { greetingName } from "./name.mjs";
 import "./styles.css";
 
 /**
  * @param {import("@younics/sunder-sdk/ui").UiContext} view
  * @param {string} styles
- * @param {(message: string) => Promise<string>} greet
+ * @param {(name: string) => Promise<string>} greet
  * @param {{ heading: string, placeholder: string, action: (busy: boolean) => string }} labels
  */
 export function greetingPanel(view, styles, greet, labels = {
@@ -32,7 +33,7 @@ export function greetingPanel(view, styles, greet, labels = {
         <div class="editor">
           <label for="name">Your name</label>
           <div class="controls">
-            <input id="name" maxlength="256" enterkeyhint="send" autocomplete="off">
+            <input id="name" enterkeyhint="send" autocomplete="off">
             <button type="button">
               <span></span>
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -66,24 +67,31 @@ export function greetingPanel(view, styles, greet, labels = {
   const reply = find("output");
   const status = find(".status");
   input.placeholder = labels.placeholder;
+  let removed = false;
 
   async function send() {
-    if (button.disabled || view.signal.aborted) return;
+    if (button.disabled || removed || view.signal.aborted) return;
+    const recipient = greetingName(input.value);
+    if (recipient === null) {
+      status.className = "status status--error";
+      reply.textContent = "Enter a name of up to 256 characters.";
+      return;
+    }
     button.disabled = true;
     action.textContent = labels.action(true);
     status.className = "status";
     reply.textContent = "Waiting for the Worker…";
     try {
-      const message = await greet(input.value.trim() || labels.placeholder);
-      if (view.signal.aborted) return;
+      const message = await greet(recipient);
+      if (removed || view.signal.aborted) return;
       status.className = "status status--ready";
       reply.textContent = message;
     } catch {
-      if (view.signal.aborted) return;
+      if (removed || view.signal.aborted) return;
       status.className = "status status--error";
       reply.textContent = "Couldn’t reach the Worker. Check package permissions and try again.";
     } finally {
-      if (!view.signal.aborted) {
+      if (!removed && !view.signal.aborted) {
         button.disabled = false;
         action.textContent = labels.action(false);
       }
@@ -101,5 +109,5 @@ export function greetingPanel(view, styles, greet, labels = {
   theme(view.theme);
   view.root.replaceChildren(panel);
   void send();
-  return { theme, remove: () => panel.remove() };
+  return { theme, remove() { removed = true; panel.remove(); } };
 }

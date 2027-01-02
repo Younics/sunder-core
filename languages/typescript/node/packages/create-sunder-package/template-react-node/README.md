@@ -1,11 +1,12 @@
 # SUNDER_PACKAGE_NAME
 
-A React desktop view backed by a Node service. Package ID: `SUNDER_PACKAGE_ID`.
+One React view for Desktop and Browser. The Node service runs on the Host.
+Package ID: `SUNDER_PACKAGE_ID`.
 
 ## Get started
 
-Use Node 24.18.1 or newer within Node 24, the npm version in `package.json`, and
-Sunder with its CLI on PATH.
+Use the Node version in `.node-version`, the npm version in `package.json` and a
+Sunder CLI and Host with portable UI support.
 
 ```sh
 npm install
@@ -16,21 +17,21 @@ sunder dev package run dist/sunder-dev --watch
 ```
 
 Open this package's view in Sunder. After connecting to the worker, it displays
-a greeting from the `messages.send` service. Type your name and press Enter
+a greeting from `greetings.greet`. Type your name and press Enter
 or choose **Say hello** to request a new greeting.
 
 ## Customize your first feature
 
-1. Edit the heading in the `app/src/App` component.
-2. Edit the greeting returned by `send` in the configured `src/services` module.
-3. Update the expected greeting in `test/package.test.cjs`.
+1. Edit the heading in the `App` component in `src/views/`.
+2. Edit the greeting returned by `greet` in `__SUNDER_SERVICE_SOURCE__`.
+3. Update the expected greeting in `tests/package.test.cjs`.
 4. Run `npm test`, rebuild, and open the view again.
 
 The build bundles Inter for offline use. Keep the font license in
-`app/src/styles.css` when distributing the font.
+`src/views/styles.css` when distributing the font.
 
-The App uses `useApi(Self)` to call generated services. Its root creates a browser
-context and supplies `ApiProvider`; keep that setup when adding components. Make
+The component uses `useApi(Self)` to call generated services. The `main` module
+creates a UI context and supplies `ApiProvider`. Make
 calls in effects or event handlers and handle loading, errors, and cancellation.
 
 Sunder generates typed APIs and Worker bootstrap. Browser code imports
@@ -48,9 +49,9 @@ JavaScript projects use `.js`/`.jsx` with checked JSDoc.
 | `npm run smoke` | Check startup using the Sunder Host. |
 | `npm run package` | Build the universal `.sunderpkg` archive. |
 
-For live development, keep Sunder's output watcher running and launch
-`npm run sunder:dev` in a second terminal. The web UI runs inside Sunder, which
-supplies its service bridge.
+For live development run `npm run sunder:dev` in a second terminal. While editing
+the view, run `npm run bundle -- --watch` in another terminal. Keep `bundle/`
+dedicated to public browser assets: every file there goes into the package.
 
 ## Package and install
 
@@ -66,13 +67,13 @@ sunder package install --file <archive.sunderpkg>
 ## Configuration and source control
 
 - Edit services, components, styles, and package configuration as ordinary source.
-- Keep the private starter service for your own App/backend interaction.
-- Select external package APIs explicitly before using their generated tokens.
+- To call another method, add its exact identifier to `ui.views[0].access.rpcMethods`
+  in `sunder.package.json` and regenerate. A generated method alone grants no access.
 - Omitted `workerCapabilities` grants no optional capabilities. List the ones you use, for example `"workerCapabilities": ["logging.v1"]`.
-- Commit the npm lockfile and `sunder-contracts.lock.json`; keep `.sunder/` and `dist/` untracked.
+- Commit the npm lockfile and `sunder-contracts.lock.json`; keep `.sunder/`, `bundle/` and `dist/` untracked.
 
-Public service APIs have an explicit accept/check/freeze workflow. The App and
-worker declare their consumer use independently. Use the tool reference when
+Public service APIs have an explicit accept/check/freeze workflow. The view and
+Worker declare their consumer use independently. Use the tool reference when
 adding cross-package calls or public extension contracts.
 
 ## Learn more

@@ -19,9 +19,11 @@ Create a package with the npm initializer:
 npm create @younics/sunder-package@latest MyPackage -- --package-id my.company.package --package-name "My Package"
 ```
 
-The default `node` preset creates `src/services.ts`, ordinary package scripts, a
-contract lock and the `#sunder/api` import mapping. Add `--preset react-node` for a
-React App, or `--language js` for independently authored checked JavaScript/JSDoc.
+The default `node` preset creates `src/services/greetings.ts`, package scripts,
+the contract lock and the `#sunder/api` import mapping. Add `--preset ui-node` or
+`--preset react-node` for a portable view in `src/views/`. Use `--language js`
+for checked JavaScript/JSDoc. Override the Worker language with
+`--service-language ts` or `--service-language js`.
 After entering the generated directory:
 
 ```sh
@@ -41,8 +43,9 @@ generation are independent observations; none proves all the others.
 
 ## Define a service
 
-The scaffold configures one `services.module` in `sunder.package.json`. Export
-ordinary `defineService` definitions from that module:
+The scaffold configures one `services.module` in `sunder.package.json`. Its
+private `greetings.greet` accepts `{ name: string }`. Here is a different
+service with a scalar argument and an explicit Worker consumer:
 
 ```ts
 import { defineService, type ServiceContext } from "@younics/sunder-sdk";
@@ -110,7 +113,12 @@ SemVer, including metadata. They need no independent Accept/Freeze or owned base
 Public services use `exposure: "public"` and retain reviewed contract history. See
 [the tool workflow](NODE-TOOL-REFERENCE.md).
 
-An ordinary **owned concrete** `defineService` also declares its owning App's
+Portable views name the exact methods they use in `ui.views[].access.rpcMethods`.
+For example, `my.company.package.greetings:greetings:greet` requests `discover`
+and `invoke` on the owner's service. The Host checks the installed grant for each
+view, even when the Worker belongs to the same package.
+
+For native App targets, an ordinary **owned concrete** `defineService` also declares its owning App's
 intent: private defaults are required with all applicable actions; public defaults
 are optional (`required: false`) with all applicable actions. Making that service
 public therefore keeps its own UI callable without adding `appUse`. Explicit
@@ -133,7 +141,7 @@ sunder-package api add younics.ai.agent --version '>=2.0.0 <3.0.0' \
 ```
 
 Review the version, origin and actions. Repeat without `--preview` to save the
-selection. In `src/services.js`, keep the `WorkerContext` supplied to `configure`
+selection. In `src/services/greetings.js`, keep the `WorkerContext` supplied to `configure`
 for the lifetime of this Worker. It provides `api(token)`. Each method gets a
 separate `ServiceContext` for its caller, deadline and cancellation signal.
 Pass that signal to the operations that belong to the call.
@@ -185,10 +193,16 @@ are bound to the package's current binding generation, not a global transport.
 Tokens grant no authority. In particular, providing a service does not grant Runtime
 broker use: declare `runtimeUse` explicitly when needed.
 
-Framework-neutral browser owners use `createBrowserContext(Self)` from
-`@younics/sunder-sdk/browser` and call `context.api(Self)`. Dispose the context when its root
-is removed. It waits for the immutable document's `sunder:ready` event and respects
-the existing bridge lifetime signal; it does not poll or introduce a new protocol.
+Portable views receive a `UiContext` in their module's `mount` export. Use
+`createUiContext(Self, view)` from `@younics/sunder-sdk/ui`, call
+`context.api(Self).greetings.greet({ name }, { signal: view.signal })`, and
+await `context.disposeAsync()` when the view is disposed. `uiSettings(view)`
+and `runUiCallback` also operate through this view's service connection. The Host
+checks the declaration and caller identity before granting access.
+
+Web documents in native App targets use `createBrowserContext(Self)` from
+`@younics/sunder-sdk/browser`. It waits for that document's `sunder:ready`
+event and respects the bridge lifetime signal.
 
 React roots provide that context through `ApiProvider` from `@younics/sunder-sdk/react`.
 Components use `useApi(Self)`. Each hook's effect owns only that component's calls;
@@ -205,7 +219,7 @@ deliberate low-level integrations.
 
 ## Entry points and generation ownership
 
-- Node service authors use `@younics/sunder-sdk`; browser authors use `@younics/sunder-sdk/browser`.
+- Node services use `@younics/sunder-sdk`; portable views use `@younics/sunder-sdk/ui`.
 - Optional React integration uses `@younics/sunder-sdk/react`.
 - Normal service calls and model imports come from the generated `#sunder/api`.
 - `@younics/sunder-sdk/generated` is the supported, browser-safe **generated-runtime ABI**.

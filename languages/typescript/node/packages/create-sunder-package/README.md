@@ -16,12 +16,15 @@ panel inside the Sunder workspace.
 | --- | --- | --- |
 | `node` (default) | Headless services and integrations | Node worker, sample service, tests |
 | `ui-node` | Desktop and Browser | Node worker, generated client, portable view, esbuild, tests |
-| `react-node` | Desktop panels backed by Node | Node worker, React, Vite, a connected App view, tests |
+| `react-node` | Desktop and Browser with React | Node Worker, generated client, React view, esbuild, tests |
 
 All presets support TypeScript (`--language ts`, the default) and checked
 JavaScript (`--language js`). JavaScript projects use `.js`/`.jsx` with JSDoc.
 For a Rust, C or C++ view, choose `ui-node` and `--language rust`, `c` or `cpp`.
-These compile the panel to WebAssembly and use the same JavaScript Worker.
+These compile the panel to WebAssembly and use a JavaScript Worker by default.
+Select the Worker language independently with `--service-language ts` or `js`.
+For example, `--preset ui-node --language js --service-language ts` pairs a
+JavaScript view with a TypeScript service.
 
 ## Prerequisites
 
@@ -41,7 +44,7 @@ npm run sunder:dev:once
 
 The `ui-node` preset bundles `view.mjs` and `view.css` with an offline Inter font. It uses
 `@younics/sunder-sdk/ui` and the generated `#sunder/api` client. Its only
-service permission is `example.panel.messages:messages:send`. Use a Host
+service permission is `example.panel.greetings:greetings:greet`. Use a Host
 and CLI with V3 support. Follow the generated README for running and packaging.
 
 ### Rust, C and C++ panels
@@ -77,11 +80,14 @@ the initializer. Use an empty destination directory.
 
 ```text
 hello-sunder/
-  src/services.ts
-  app/src/App.tsx
-  app/src/main.tsx
-  app/src/styles.css
-  test/package.test.cjs
+  src/services/greetings.ts
+  src/views/App.tsx
+  src/views/main.tsx
+  src/views/name.mjs
+  src/views/styles.css
+  assets/icon.png
+  tests/package.test.cjs
+  tests/name.test.cjs
   package.json
   sunder.package.json
   sunder-contracts.lock.json
@@ -89,8 +95,8 @@ hello-sunder/
 
 ### 2. Understand the connection
 
-`src/services.ts` exports a `messages` service with `send` and streaming `watch`
-methods. `app/src/App.tsx` calls it through the generated API:
+`src/services/greetings.ts` exports the private `greetings` service.
+`src/views/App.tsx` calls its idempotent `greet` method through the generated API:
 
 ```tsx
 import { useApi } from "@younics/sunder-sdk/react";
@@ -99,10 +105,11 @@ import { Self } from "#sunder/api";
 // Inside your component:
 const api = useApi(Self);
 // Inside an effect or event handler:
-const reply = await api.messages.send("Sunder App");
+const reply = await api.greetings.greet({ name: "Sunder App" });
 ```
 
-The generated `main.tsx` supplies `ApiProvider`. The starter component includes
+`src/views/main.tsx` exports `mount(view)`. It creates a context for that view
+and supplies `ApiProvider`. The starter component includes
 loading, success, error, and cancellation handling. Keep calls in effects or
 event handlers so rendering stays side-effect free.
 
@@ -114,7 +121,7 @@ npm run sunder:dev:once
 ```
 
 Tests generate APIs, check worker/browser types, and verify the starter service's
-greeting, stream, and cancellation behavior. The development build creates
+greeting, input limits and cancellation behavior. The development build creates
 `dist/sunder-dev`.
 
 ### 4. Load it in Sunder
@@ -128,10 +135,11 @@ Open **Hello Sunder** in the workspace. Its view displays
 **Hello from Hello Sunder: Sunder App** after the worker responds. Enter a
 name and choose **Say hello** to call it again.
 
-In a second terminal, run `npm run sunder:dev`. Change the heading in
-`app/src/App.tsx` or add a service method in `src/services.ts`. The producer
-rebuilds the package and Sunder loads completed updates. If you change the starter
-greeting behavior, update its expected result in `test/package.test.cjs` too.
+In a second terminal, run `npm run sunder:dev`. Change the service in
+`src/services/greetings.ts` and update its expected result in `tests/package.test.cjs`.
+To edit `src/views/App.tsx`, also run `npm run bundle -- --watch`. The producer
+rebuilds the package and Sunder loads completed updates. The view may only call
+methods listed under `ui.views[0].access.rpcMethods` in `sunder.package.json`.
 
 ### 5. Package it
 
@@ -148,8 +156,9 @@ sunder dev package validate <archive.sunderpkg>
 sunder package install --file <archive.sunderpkg>
 ```
 
-The archive contains your worker and App output for the declared platforms.
-Sunder provides the execution runtime.
+The archive contains one view shared by Desktop and Browser, plus the Worker
+for the declared platforms. Sunder provides the execution runtime. Install
+the archive on your Host to open the view in a paired Browser.
 
 ## Other starting points
 
@@ -171,13 +180,15 @@ npm create @younics/sunder-package@latest my-panel -- --preset react-node --lang
 | --- | --- |
 | Positional name | Destination folder. |
 | `--output <directory>` | Explicit destination; takes precedence over the positional name. |
-| `--preset node\|ui-node\|react-node` | Headless service, portable view or React App. |
+| `--preset node\|ui-node\|react-node` | Headless service, portable view or portable React view. |
 | `--language ts\|js\|rust\|c\|cpp` | TypeScript or checked JavaScript; Rust, C and C++ are available for `ui-node` views. |
+| `--service-language ts\|js` | Override the Node Worker language independently of the view. |
 | `--package-id <id>` | Stable lowercase dotted package identity, such as `example.panel`. |
 | `--package-name <name>` | User-facing display name. |
 
 If omitted, the package ID and display name are derived from the destination.
-Choose an explicit ID for a package you plan to distribute.
+Choose an explicit ID for a package you plan to distribute. Use up to 109 characters
+so `<id>.greetings.provider` fits the full 128-character ID limit.
 
 ## Your daily commands
 
@@ -191,7 +202,7 @@ Choose an explicit ID for a package you plan to distribute.
 | `npm run package` | Build the universal distribution archive. |
 
 Commit your source, configuration, lockfile, and `sunder-contracts.lock.json`.
-Generated `.sunder/` and `dist/` content stays untracked. The extension's version
+Generated `.sunder/`, `bundle/` and `dist/` content stays untracked. The extension's version
 lives in `sunder.package.json`; it is independent of the initializer's npm version.
 
 ## Troubleshooting and next steps

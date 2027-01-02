@@ -17,7 +17,7 @@
     "contracts:check": "sunder-package contracts check",
     "contracts:freeze": "sunder-package contracts freeze",
     "typecheck": "sunder-package generate && tsc --noEmit",
-    "test": "npm run typecheck && node --test test/*.test.cjs",
+    "test": "npm run typecheck && node --test tests/*.test.cjs",
     "sunder:dev": "sunder-package dev --watch",
     "sunder:dev:once": "sunder-package dev",
     "build": "sunder-package build",

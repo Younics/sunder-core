@@ -126,17 +126,25 @@ class CiMetadataTests(unittest.TestCase):
                 path.mkdir(parents=True, exist_ok=True)
             variants = {"dotnet": [{"name": "headless", "options": [], "platformContract": "sample.contract"},
                                    {"name": "avalonia", "options": ["--withAvalonia"]}],
-                        "node": [{"preset": "ui-node", "language": "cpp"}]}
+                        "node": [{"preset": "node"}, {"preset": "ui-node", "language": "cpp"}, {"preset": "react-node"}]}
             (root / "eng/test-oracles/template-smoke.json").write_text(json.dumps(variants))
             (root / "eng/platform-contracts/sunder-contracts.owned.json").write_text(json.dumps({
                 "contracts": {"sample.contract": {"current": {"catalogRelease": {"releaseVersion": "1.1.0"}}}}}))
-            names = ["Sunder.Package.Templates", "@younics/sunder-sdk", "@younics/create-sunder-package"]
+            names = ["Sunder.Package.Templates", "@younics/sunder-sdk", "@younics/create-sunder-package", "@younics/sunder-package-tool"]
             for index in range(len(names)):
                 (feed / str(index)).write_bytes(b"retained candidate")
             evaluations = []
 
             def run(*args, **kwargs):
-                self.assertNotIn("ui-node", args)
+                if args[0] == "node" and "--preset" in args:
+                    preset = args[args.index("--preset") + 1]
+                    if legacy:
+                        self.assertNotEqual("ui-node", preset)
+                    sample = Path(args[args.index("--output") + 1])
+                    (sample / "dist").mkdir(parents=True)
+                    with ZipFile(sample / "dist/smoke.sunderpkg", "w") as archive:
+                        if retained and preset == "react-node":
+                            archive.writestr("payload/app/shared/style.css", b"Copyright 2020 The Inter Project Authors\nSIL OPEN FONT LICENSE Version 1.1")
                 if "export" in args:
                     Path(args[args.index("--output") + 1]).write_text("catalog")
                 if args[:3] == ("dotnet", "new", "sunder-package"):
@@ -168,9 +176,11 @@ class CiMetadataTests(unittest.TestCase):
                 work.mkdir()
                 evaluations.clear()
                 retained = version != "candidate"
+                legacy = version == "1.5.0"
                 (feed / "test-feed.json").write_text(json.dumps({"packages": [
-                    {"name": name, "archive": str(index), "retainedLegacyStarter": index == 2 or (index == 0 and version == "1.5.0"),
-                     "retainedSampleStarter": index == 0 and retained} for index, name in enumerate(names)]}))
+                    {"name": name, "archive": str(index), "retainedLegacyStarter": index in (0, 2) and legacy,
+                     **({"retainedContract": "sample" if index == 0 else "messages"} if index in (0, 2) and retained else {})}
+                    for index, name in enumerate(names)]}))
                 with self.subTest(version=version), patch.object(core_ci, "ROOT", root), \
                         patch.object(core_ci, "target", side_effect=lambda name: root / (name + ".dll")), \
                         patch.object(core_ci, "check_portable_starter") as check, \
@@ -179,11 +189,17 @@ class CiMetadataTests(unittest.TestCase):
                     self.assertEqual(13 if portable == "portable" else 9, len(evaluations))
                     self.assertEqual(str(work / "dotnet-template-headless/sunder-dev"), result["SUNDER_DOTNET_TEMPLATE_DEV_PATH"])
                     self.assertEqual("sample" if retained else "greetings", result["SUNDER_DOTNET_TEMPLATE_CONTRACT"])
+                    self.assertEqual(str(work / "node-template-node/dist/sunder-dev"), result["SUNDER_NODE_TEMPLATE_DEV_PATH"])
+                    self.assertEqual("messages" if retained else "greetings", result["SUNDER_NODE_TEMPLATE_CONTRACT"])
+                    actual = [(call.args[0].relative_to(work).as_posix(), call.args[1], call.kwargs["contract"]) for call in check.call_args_list]
+                    expected = []
                     if portable:
-                        check.assert_called_once_with(work / ("dotnet-template-" + portable) / "smoke.headless.1.0.0.sunderpkg",
-                                                      "avalonia", retained_sample=retained)
-                    else:
-                        check.assert_not_called()
+                        expected.append((f"dotnet-template-{portable}/smoke.headless.1.0.0.sunderpkg", "avalonia", "sample" if retained else "greetings"))
+                    if not legacy:
+                        expected.append(("node-template-ui-node-cpp/dist/smoke.sunderpkg", "cpp", "messages" if retained else "greetings"))
+                    if not retained:
+                        expected.append(("node-template-react-node/dist/smoke.sunderpkg", "ts", "greetings"))
+                    self.assertEqual(expected, actual)
 
     def test_batched_python_results_keep_failures_subtests_and_skips_per_method(self):
         with tempfile.TemporaryDirectory() as temporary:

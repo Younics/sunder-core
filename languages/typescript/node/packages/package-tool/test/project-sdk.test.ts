@@ -21,6 +21,7 @@ async function sdkFixture(root: string, version: string): Promise<string> {
   }
   const metadata = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   metadata.version = version;
+  if (version === "1.3.4") delete metadata.exports["./ui"];
   metadata.main = "runtime/index.js"; metadata.types = "types/index.d.ts";
   for (const entry of Object.values(metadata.exports) as Record<string, string>[]) {
     for (const [condition, path] of Object.entries(entry)) entry[condition] = path.replace("./dist/", condition === "types" ? "./types/" : "./runtime/");
@@ -56,7 +57,10 @@ test("nested projects compile and bundle their installed SDK, including separate
     await projectFixture(parent); await projectFixture(nested);
     await selectSdk(parent, first);
     assert.equal(projectSdkCompatibility(nested).sdkVersion, "1.3.4");
+    assert.equal(projectSdkCompatibility(nested).modules["@younics/sunder-sdk/ui"], undefined);
     await selectSdk(nested, second);
+    assert.equal(projectSdkCompatibility(nested).declarations["@younics/sunder-sdk/ui"], join(second, "types/ui.d.ts"));
+    assert.equal(projectSdkCompatibility(nested).modules["@younics/sunder-sdk/ui"], join(second, "runtime/ui.js"));
     for (const [project, version] of [[parent, "1.3.4"], [nested, "1.8.9"]] as const) {
       await buildDevPackage({ projectPath: project, watch: false });
       assert.equal(await manifestVersion(project), version);

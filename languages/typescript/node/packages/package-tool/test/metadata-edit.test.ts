@@ -9,16 +9,17 @@ import { generateRpcBindings, rpcBindingsOutputRoot } from "../src/rpc-bindings"
 import { contractsCommand } from "../src/rpc-contracts";
 import { emptyLock, installFixtureSdk } from "./service-fixtures";
 
-const template = resolve(__dirname, "../../../create-sunder-package/template-react-node");
+const templates = resolve(__dirname, "../../../create-sunder-package");
+const modulePath = "src/services/greetings.ts";
+const paths = ["sunder.package.json", modulePath];
 async function project(): Promise<string> {
   const root = await mkdtemp(resolve(tmpdir(), "sunder-metadata-edit-"));
   await installFixtureSdk(root);
-  for (const path of ["sunder.package.json", "src/services.ts", "app/src/App.tsx", "app/index.html"]) {
-    const text = (await readFile(resolve(template, path), "utf8"))
+  for (const path of paths) {
+    const text = (await readFile(resolve(templates, path === modulePath ? "template" : "template-ui-node", path), "utf8"))
       .replaceAll("sunderpackageidscaffoldtoken", "example.old")
-      .replaceAll("__SUNDER_PACKAGE_ID_JSON__", "example.old")
-      .replaceAll("__SUNDER_PACKAGE_NAME_JSON__", "Old display")
-      .replaceAll("__SUNDER_PACKAGE_NAME_HTML__", "Old display");
+      .replaceAll("__SUNDER_SERVICE_SOURCE__", modulePath)
+      .replaceAll("__SUNDER_PACKAGE_NAME_JSON__", "Old display");
     await mkdir(dirname(resolve(root, path)), { recursive: true }); await writeFile(resolve(root, path), text);
   }
   await writeFile(resolve(root, "sunder-contracts.lock.json"), emptyLock);
@@ -26,11 +27,10 @@ async function project(): Promise<string> {
   return root;
 }
 async function request(root: string): Promise<PrivateMetadataEdit> {
-  const paths = ["sunder.package.json", "src/services.ts", "app/src/App.tsx", "app/index.html"];
   const edits = await Promise.all(paths.map(async path => {
     const before = await readFile(resolve(root, path));
     let after = before.toString().replaceAll("Old display", "New display");
-    if (path === "sunder.package.json" || path === "app/src/App.tsx") after = after.replaceAll("example.old", "example.new");
+    if (path === "sunder.package.json") after = after.replaceAll("example.old", "example.new");
     return { path, beforeBase64: before.toString("base64"), afterBase64: Buffer.from(after).toString("base64") };
   }));
   return { schemaVersion: 1, expectedPackageId: "example.old", edits,
@@ -47,7 +47,7 @@ async function files(root: string): Promise<Map<string, Buffer>> {
   }; await walk(root, ""); return result;
 }
 
-test("already-generated private React starter edits metadata, invalidates old receipts, and regenerates under the new owner", async () => {
+test("private starter metadata invalidates old receipts and regenerates under the new owner", async () => {
   const root = await project();
   try {
     await generateRpcBindings(root);
@@ -57,15 +57,14 @@ test("already-generated private React starter edits metadata, invalidates old re
     await editPrivateProjectMetadata(root, await request(root));
     assert.deepEqual(await readdir(rpcBindingsOutputRoot(root)), ["owned-baseline.sha256"]);
     assert.equal(JSON.parse((await readFile(resolve(root, "sunder.package.json"))).toString()).id, "example.new");
-    assert.match(await readFile(resolve(root, "app/src/App.tsx"), "utf8"), /const packageId = "example.new"/u);
-    assert.match(await readFile(resolve(root, "src/services.ts"), "utf8"), /const packageName = "New display"/u);
+    assert.match(await readFile(resolve(root, modulePath), "utf8"), /const packageName = "New display"/u);
     assert.deepEqual(await readFile(resolve(root, "sunder-contracts.lock.json")), lock);
     assert.match(await readFile(resolve(root, "package.json"), "utf8"), /npm-name-stays/u);
     await generateRpcBindings(root);
     const fresh = JSON.parse(await readFile(resolve(rpcBindingsOutputRoot(root), "authoring-receipt.v1.json"), "utf8"));
     assert.equal(fresh.packageId, "example.new");
-    assert.equal(fresh.contracts[0].contractId, "example.new.messages");
-    assert.equal(fresh.providers[0].providerId, "example.new.messages.provider");
+    assert.equal(fresh.contracts[0].contractId, "example.new.greetings");
+    assert.equal(fresh.providers[0].providerId, "example.new.greetings.provider");
     assert.equal((await files(root)).has(".sunder-builder-metadata.transaction.json"), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -74,22 +73,23 @@ test("private portable starter edits must move the view and its exact service gr
   const root = await project();
   try {
     const path = resolve(root, "sunder.package.json");
-    const source = await readFile(resolve(template, "../template-ui-node/sunder.package.json"), "utf8");
-    await writeFile(path, source.replaceAll("sunderpackageidscaffoldtoken", "example.old")
-      .replaceAll("__SUNDER_PACKAGE_NAME_JSON__", "Old display"));
     const input = await request(root);
-    const edits = input.edits.filter(edit => !edit.path.startsWith("app/"));
-    const change = edits.find(edit => edit.path === "sunder.package.json")!;
-    const stale = Buffer.from(change.afterBase64, "base64").toString().replace("example.new.messages", "example.old.messages");
+    const change = input.edits.find(edit => edit.path === "sunder.package.json")!;
+    const config = Buffer.from(change.afterBase64, "base64").toString();
     const before = await files(root);
-    await assert.rejects(editPrivateProjectMetadata(root, { ...input, edits: [{ ...change, afterBase64: Buffer.from(stale).toString("base64") }] }),
-      /Only config id\/name/u);
+    for (const stale of [config.replace("example.new.greetings", "example.old.greetings"),
+      config.replace("/example.new.main", "/example.old.main"), config.replaceAll("example.new", "a".repeat(110))]) {
+      await assert.rejects(editPrivateProjectMetadata(root, { ...input, edits: [{ ...change, afterBase64: Buffer.from(stale).toString("base64") }] }),
+        /Only config id\/name|Invalid package or derived metadata/u);
+    }
+    await assert.rejects(editPrivateProjectMetadata(root, { ...input, edits: [change] }), /Unrecognized source edits/u);
     assert.deepEqual(await files(root), before);
-    await editPrivateProjectMetadata(root, { ...input, edits });
+    await editPrivateProjectMetadata(root, input);
     const view = JSON.parse(await readFile(path, "utf8")).ui.views[0];
     assert.equal(view.viewId, "example.new.main");
     assert.equal(view.displayName, "New display");
-    assert.deepEqual(view.access, { rpcMethods: ["example.new.messages:messages:send"] });
+    assert.equal(view.route, "/example.new.main");
+    assert.deepEqual(view.access, { rpcMethods: ["example.new.greetings:greetings:greet"] });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -109,12 +109,12 @@ test("unknown generated files, stale source snapshots, and unsupported source ed
     assert.deepEqual(await files(root), before);
     await rm(orphan, { recursive: true });
     const stale = await request(root);
-    await writeFile(resolve(root, "app/src/App.tsx"), "// concurrent user edit\n");
+    await writeFile(resolve(root, modulePath), (await readFile(resolve(root, modulePath), "utf8")) + "// concurrent user edit\n");
     before = await files(root);
     await assert.rejects(editPrivateProjectMetadata(root, stale), /metadata.conflict/u);
     assert.deepEqual(await files(root), before);
     const current = await request(root);
-    const edit = current.edits.find(item => item.path === "src/services.ts")!;
+    const edit = current.edits.find(item => item.path === modulePath)!;
     const unsupported = { ...current, edits: current.edits.map(item => item === edit ? { ...item, afterBase64: Buffer.from(Buffer.from(item.afterBase64, "base64").toString() + '\nthrow new Error("custom edit");').toString("base64") } : item) };
     await assert.rejects(editPrivateProjectMetadata(root, unsupported), /Unrecognized source edits/u);
     assert.deepEqual(await files(root), before);
@@ -135,7 +135,7 @@ test("an interrupted metadata journal blocks generation rather than building mix
 test("missing baseline never reinterprets prior public receipts as private identity permission", async () => {
   const root = await project();
   try {
-    const service = resolve(root, "src/services.ts");
+    const service = resolve(root, modulePath);
     const privateSource = await readFile(service, "utf8");
     await writeFile(service, privateSource.replace("methods:", 'exposure: "public", methods:'));
     await contractsCommand("accept", root, {});

@@ -278,8 +278,10 @@ def feed(plan, candidate, directory):
     packages = []
     # These published generators predate the portable presets. Never infer a
     # missing feature from candidate contents or skip a candidate consumer.
-    last_legacy = {"Sunder.Package.Templates": "1.5.0", "@younics/create-sunder-package": "1.4.0"}
-    last_sample = {"Sunder.Package.Templates": "1.6.0"}
+    # Last version without portable UI, last version with the previous
+    # contract, and the original contract name.
+    retained_starters = {"Sunder.Package.Templates": ("1.5.0", "1.6.0", "sample"),
+                         "@younics/create-sunder-package": ("1.4.0", "1.5.0", "messages")}
     for row in plan["packages"]:
         test_row = dict(row)
         if not row["selected"]:
@@ -288,12 +290,13 @@ def feed(plan, candidate, directory):
             c.require(test_row["version"], "Missing published dependency: " + row["name"])
             test_row["archive"] = metadata.archive_name(row["kind"], row["name"], test_row["version"])
         record = {key: test_row[key] for key in ("kind", "name", "version", "archive")}
-        if not row["selected"] and row["name"] in last_legacy:
-            if metadata.version_key(record["version"], row["kind"] == "nuget") <= metadata.version_key(last_legacy[row["name"]]):
+        if not row["selected"] and row["name"] in retained_starters:
+            version = metadata.version_key(record["version"], row["kind"] == "nuget")
+            legacy, previous, contract = retained_starters[row["name"]]
+            if version <= metadata.version_key(legacy):
                 record["retainedLegacyStarter"] = True
-        if not row["selected"] and row["name"] in last_sample:
-            if metadata.version_key(record["version"], row["kind"] == "nuget") <= metadata.version_key(last_sample[row["name"]]):
-                record["retainedSampleStarter"] = True
+            if version <= metadata.version_key(previous):
+                record["retainedContract"] = contract
         packages.append(record)
         if row["selected"]:
             shutil.copyfile(candidate / row["archive"], directory / row["archive"])

@@ -36,8 +36,10 @@ export function projectSdkCompatibility(projectRoot: string): PackageToolCompati
     throw new Error(`Project SDK '${sdk.version}' is outside this package tool's supported @younics/sunder-sdk range '${sdkVersionRange}'.`);
   }
   const modules: Record<string, string> = {}; const declarations: Record<string, string> = {};
-  for (const name of ["", "/browser", "/core", "/generated", "/react"]) {
+  for (const name of ["", "/browser", "/ui", "/core", "/generated", "/react"]) {
     const entry = sdk.exports?.[name === "" ? "." : "." + name];
+    // Earlier compatible Worker SDKs predate the portable view entry point.
+    if (name === "/ui" && !entry && isVersionInRange(sdk.version, ">=1.1.0 <1.5.0")) continue;
     if (entry === undefined || typeof entry.require !== "string" || typeof entry.types !== "string")
       throw new Error(`Project SDK '${sdk.version}' does not expose the supported ${name || "."} authoring entry point.`);
     for (const [target, output] of [[entry.require, modules], [entry.types, declarations]] as const) {

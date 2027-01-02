@@ -3,7 +3,7 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { basename, dirname, resolve } from "node:path";
 import { isPackageId, PACKAGE_ID_MAXIMUM_LENGTH } from "@younics/sunder-sdk";
 
-const PROVIDER_ID_SUFFIX = ".messages.provider";
+const PROVIDER_ID_SUFFIX = ".greetings.provider";
 const VIEW_ID_SUFFIX = ".main";
 const MAXIMUM_SCAFFOLD_PACKAGE_ID_LENGTH = PACKAGE_ID_MAXIMUM_LENGTH - PROVIDER_ID_SUFFIX.length;
 const LANGUAGES = { ts: "TypeScript", js: "JavaScript", rust: "Rust/Wasm", c: "C/Wasm", cpp: "C++/Wasm" } as const;
@@ -11,19 +11,16 @@ type Language = keyof typeof LANGUAGES;
 
 const PRESETS: ReadonlyMap<string, ScaffoldPreset> = new Map([
   ["node", {
-    templateDirectory: "template",
     defaultOutput: "sunder-node-package",
     label: "Node process",
   }],
   ["ui-node", {
-    templateDirectory: "template-ui-node",
     defaultOutput: "sunder-ui-node-package",
     label: "portable view + Node process",
   }],
   ["react-node", {
-    templateDirectory: "template-react-node",
     defaultOutput: "sunder-react-node-package",
-    label: "React App + Node process",
+    label: "portable React view + Node process",
   }],
 ]);
 
@@ -33,7 +30,8 @@ async function main(): Promise<void> {
   if (preset === undefined) throw new Error(`Unknown scaffold preset '${options.preset}'. Available presets: ${[...PRESETS.keys()].join(", ")}.`);
   const wasm = options.language !== "ts" && options.language !== "js";
   if (wasm && options.preset !== "ui-node") throw new Error("Rust, C and C++ views require --preset ui-node.");
-  const script = options.language === "ts" ? "ts" : "js";
+  const react = options.preset === "react-node";
+  const service = options.serviceLanguage ?? (wasm ? "js" : options.language);
   const output = resolve(options.output ?? options.name ?? preset.defaultOutput);
   const packageId = options.packageId ?? derivePackageId(basename(output));
   const packageName = options.packageName ?? title(packageId);
@@ -54,25 +52,24 @@ async function main(): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const templateRoot = resolve(__dirname, "..", preset.templateDirectory);
+  const templates = resolve(__dirname, "..");
   const replacements = new Map([
-    ["__SUNDER_PACKAGE_ID_JSON__", escapeJsonString(packageId)],
-    ["__SUNDER_PROVIDER_ID_JSON__", escapeJsonString(providerId)],
-    ["__SUNDER_VIEW_ID_JSON__", escapeJsonString(viewId)],
     ["__SUNDER_PACKAGE_NAME_JSON__", escapeJsonString(packageName)],
     ["__SUNDER_NPM_PACKAGE_NAME_JSON__", escapeJsonString(packageId.replaceAll(".", "-"))],
-    ["__SUNDER_PACKAGE_NAME_HTML__", escapeHtml(packageName)],
     ["sunderpackageidscaffoldtoken", packageId],
-    ["SUNDER_PACKAGE_ID", escapeMarkdown(packageId)],
+    ["SUNDER_PACKAGE_ID", packageId],
     ["SUNDER_PACKAGE_NAME", escapeMarkdown(packageName)],
+    ["__SUNDER_SERVICE_SOURCE__", `src/services/greetings.${service}`],
   ]);
-  if (options.preset === "ui-node") {
-    // Keep service source, tests, lock, toolchain and API mapping identical to
-    // the headless starter. Only the presentation and its build step differ.
-    await copyTemplate(resolve(__dirname, "../template"), output, replacements, script);
-    await copyFile(resolve(__dirname, "../template-react-node/app/src/styles.css"), resolve(output, "src/styles.css"));
-    await mkdir(resolve(output, "assets"));
-    await copyFile(resolve(__dirname, "../template-react-node/app/public/assets/icon.png"), resolve(output, "assets/icon.png"));
+  // Every preset starts from the same Worker, tests and toolchain. A view
+  // can use a different language without changing the service declaration.
+  await copyTemplate(resolve(templates, "template"), output, replacements, service);
+  if (options.preset !== "node") {
+    const ui = resolve(templates, "template-ui-node");
+    await copyTemplate(ui, output, replacements, service);
+    const script = wasm ? "js" : options.language;
+    await copyTemplate(react ? resolve(templates, "template-react-node") : resolve(ui, "dom"), output, replacements, script);
+    if (wasm) await copyTemplate(resolve(ui, "wasm"), output, replacements, options.language);
     const path = resolve(output, "package.json");
     const project = JSON.parse(await readFile(path, "utf8"));
     // The creator, SDK and package tool are released independently. These
@@ -81,7 +78,13 @@ async function main(): Promise<void> {
     project.devDependencies["@younics/sunder-package-tool"] = "^1.5.0";
     project.devDependencies["@fontsource-variable/inter"] = "6.0.3";
     project.devDependencies.esbuild = "0.28.2";
-    project.scripts.bundle = `sunder-package generate && esbuild src/view.${script} --bundle --platform=browser --target=es2023 --format=esm --loader:.woff2=dataurl --legal-comments=inline --minify --outfile=bundle/view.mjs`;
+    if (react) {
+      Object.assign(project.dependencies, { react: "^19.3.1", "react-dom": "^19.3.1" });
+      Object.assign(project.devDependencies, { "@types/react": "^19.3.4", "@types/react-dom": "^19.3.0" });
+    }
+    project.scripts.typecheck += " && tsc -p tsconfig.browser.json --noEmit";
+    const entry = `src/views/main.${script}${react ? "x" : ""}`;
+    project.scripts.bundle = `sunder-package generate && esbuild ${entry} --bundle --platform=browser --target=es2023 --format=esm --jsx=automatic --loader:.woff2=dataurl --legal-comments=inline --minify --outfile=bundle/view.mjs`;
     if (wasm) {
       project.scripts.wasm = `node build-wasm.mjs ${options.language}`;
       project.scripts.test = `npm run wasm && ${project.scripts.test}`;
@@ -91,21 +94,19 @@ async function main(): Promise<void> {
       project.scripts[task] = `npm run bundle && ${project.scripts[task]}`;
     await writeFile(path, JSON.stringify(project, null, 2) + "\n");
   }
-  await copyTemplate(templateRoot, output, replacements, script);
-  if (wasm) await copyTemplate(resolve(templateRoot, "wasm"), output, replacements, options.language);
-  process.stdout.write(`Created Sunder ${preset.label} ${LANGUAGES[options.language]} package at ${output}\n\nNext steps:\n  npm install\n  npm test\n  npm run sunder:dev\n  npm run build\n  npm run smoke\n  npm run package\n\nPrivate services follow your package version and need no Accept/Freeze. Review and commit sunder-contracts.lock.json. Public services require explicit contracts accept/freeze.\n`);
+  process.stdout.write(`Created Sunder ${preset.label} at ${output}\nWorker: ${LANGUAGES[service]}\n${options.preset === "node" ? "" : `View: ${LANGUAGES[options.language]}\n`}\nNext steps:\n  npm install\n  npm test\n  npm run sunder:dev:once\n  npm run package\n\nSee README.md for running the project. Review and commit package-lock.json and sunder-contracts.lock.json.\n`);
 }
 
 async function copyTemplate(source: string, destination: string, replacements: ReadonlyMap<string, string>, language: Language): Promise<void> {
   await mkdir(destination, { recursive: true });
   for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (entry.name === ".sunder" || entry.name === "wasm") continue;
+    if (entry.name === ".sunder" || entry.name === "wasm" || entry.name === "dom") continue;
     if (entry.name.endsWith(".rs") && language !== "rust") continue;
     if (entry.name.endsWith(".c") && language !== "c") continue;
     if (entry.name.endsWith(".cpp") && language !== "cpp") continue;
     if (language === "ts" && /\.(?:js|jsx)$/u.test(entry.name)) continue;
     const sharedJsx = language === "js" && entry.name === "App.tsx";
-    if (language === "js" && /\.(?:ts|tsx)$/u.test(entry.name) && !entry.name.endsWith(".d.ts") && entry.name !== "vite.config.ts" && !sharedJsx) continue;
+    if (language === "js" && /\.(?:ts|tsx)$/u.test(entry.name) && !entry.name.endsWith(".d.ts") && !sharedJsx) continue;
     const sourcePath = resolve(source, entry.name);
     const targetName = entry.name === "gitignore" ? ".gitignore" : sharedJsx ? "App.jsx" : entry.name;
     const targetPath = resolve(destination, targetName);
@@ -114,13 +115,11 @@ async function copyTemplate(source: string, destination: string, replacements: R
     } else if (entry.isFile() && entry.name.endsWith(".png")) {
       await copyFile(sourcePath, targetPath);
     } else if (entry.isFile()) {
-      let content = (await readFile(sourcePath, "utf8")).replace(/__SUNDER_[A-Z0-9_]+__|SUNDER_PACKAGE_(?:ID|NAME)|sunderpackageidscaffoldtoken/gu, (token) => {
+      const content = (await readFile(sourcePath, "utf8")).replace(/__SUNDER_[A-Z0-9_]+__|SUNDER_PACKAGE_(?:ID|NAME)|sunderpackageidscaffoldtoken/gu, (token) => {
         const replacement = replacements.get(token);
         if (replacement === undefined) throw new Error(`Template contains unknown scaffold token '${token}'.`);
         return replacement;
       });
-      if (language === "js" && entry.name === "sunder.package.json") content = content.replace("src/services.ts", "src/services.js");
-      if (language === "js" && entry.name === "index.html") content = content.replace("/src/main.tsx", "/src/main.jsx");
       await mkdir(dirname(targetPath), { recursive: true });
       await writeFile(targetPath, content, "utf8");
     }
@@ -134,6 +133,7 @@ function parse(argumentsList: readonly string[]): Options {
   let packageName: string | undefined;
   let preset = "node";
   let language: Language = "ts";
+  let serviceLanguage: "js" | "ts" | undefined;
   for (let index = 0; index < argumentsList.length; index++) {
     const argument = argumentsList[index];
     if (argument === "--yes" || argument === "-y") continue;
@@ -142,6 +142,11 @@ function parse(argumentsList: readonly string[]): Options {
       const configured = value(argumentsList, ++index, argument);
       if (!Object.hasOwn(LANGUAGES, configured)) throw new Error("--language must be ts, js, rust, c or cpp.");
       language = configured as Language;
+    }
+    else if (argument === "--service-language") {
+      const configured = value(argumentsList, ++index, argument);
+      if (configured !== "ts" && configured !== "js") throw new Error("--service-language must be ts or js for a Node Worker.");
+      serviceLanguage = configured;
     }
     else if (argument === "--package-id") packageId = value(argumentsList, ++index, argument);
     else if (argument === "--package-name") packageName = value(argumentsList, ++index, argument);
@@ -153,7 +158,7 @@ function parse(argumentsList: readonly string[]): Options {
     else if (name === undefined) name = argument;
     else throw new Error(`Unexpected argument '${argument}'.`);
   }
-  return { name, output, packageId, packageName, preset, language };
+  return { name, output, packageId, packageName, preset, language, serviceLanguage };
 }
 
 function value(argumentsList: readonly string[], index: number, option: string): string {
@@ -179,16 +184,6 @@ function escapeJsonString(value: string): string {
   return JSON.stringify(value).slice(1, -1);
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/gu, (character) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    "\"": "&quot;",
-    "'": "&#39;",
-  })[character]!);
-}
-
 interface Options {
   readonly name?: string;
   readonly output?: string;
@@ -196,10 +191,10 @@ interface Options {
   readonly packageName?: string;
   readonly preset: string;
   readonly language: Language;
+  readonly serviceLanguage?: "js" | "ts";
 }
 
 interface ScaffoldPreset {
-  readonly templateDirectory: string;
   readonly defaultOutput: string;
   readonly label: string;
 }

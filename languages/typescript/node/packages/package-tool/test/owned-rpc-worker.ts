@@ -6,15 +6,15 @@ import { resolve } from "node:path";
 import { FrameDecoder, encodeFrame, formatUtcTimestamp, type JsonValue } from "@younics/sunder-sdk";
 import { currentRid } from "../src/model";
 
-export async function exerciseOwnedWorker(root: string, dev = false, contractVersion = "1.0.0", scaffold?: { readonly packageName: string; readonly app: boolean }, runtimeModule?: string,
+export async function exerciseOwnedWorker(root: string, dev = false, contractVersion = "1.0.0", scaffold?: { readonly packageName: string; readonly ui: boolean }, runtimeModule?: string,
   consumer?: (invokeUnary: (method: string, request: JsonValue) => Promise<JsonValue>) => Promise<void>): Promise<void> {
   const target = resolve(root, "dist", ...(dev ? ["sunder-dev"] : ["targets", currentRid()]));
   const manifest = JSON.parse(await readFile(resolve(target, "manifest/sunder-package.json"), "utf8"));
   const providers = manifest.provides.map(({ role: _role, audience: _audience, ...identity }: Record<string, JsonValue>) => identity);
   assert.equal(manifest.contractBundles[0].version, contractVersion);
   assert.equal(manifest.version, scaffold ? "1.0.0" : "7.6.5");
-  if (!dev || !scaffold?.app) assert.deepEqual(manifest.usesContracts, []);
-  else assert.equal(manifest.usesContracts[0].role, "app");
+  if (!dev || !scaffold?.ui) assert.deepEqual(manifest.usesContracts, []);
+  else assert.equal(manifest.usesContracts[0].role, "ui");
   const descriptor = await readFile(resolve(target, "payload/shared", manifest.contractBundles[0].descriptorPath));
   assert.equal(createHash("sha256").update(descriptor).digest("hex"), providers[0].descriptorSha256);
   const identity = { packageId: manifest.id, packageVersion: manifest.version, activationId: "a".repeat(32), sessionId: "b".repeat(32) };
@@ -47,7 +47,7 @@ export async function exerciseOwnedWorker(root: string, dev = false, contractVer
   const send = (message: JsonValue): void => { child.stdin.write(encodeFrame(message)); };
   const profile = { version: 1, rpcValueBytes: 1_048_576, valueDepth: 16, valueNodes: 16_384, objectMembers: 256, inlineDecodedBytes: 16_384, contentReferenceBytes: 1_048_576 };
   const invoke = (id: string, methodId: string, request: JsonValue, kind = "unary"): void => send({ type: "host.invoke", id, kind, providerId: providers[0].providerId,
-    serviceId: scaffold ? "messages" : "echo", methodId, request, context: { callerPackageId: manifest.id, callerPackageVersion: manifest.version, deadlineUtc: formatUtcTimestamp(new Date(Date.now() + 30_000)), callDepth: 1,
+    serviceId: scaffold ? "greetings" : "echo", methodId, request, context: { callerPackageId: manifest.id, callerPackageVersion: manifest.version, deadlineUtc: formatUtcTimestamp(new Date(Date.now() + 30_000)), callDepth: 1,
       provider: { ...identity, sessionId: undefined, ...providers[0], activationEpoch: 1, sessionGeneration: 1, endpointReference: "rpc1_owned", catalogRevision: 1, state: "active", faultCode: null } } } as JsonValue);
   try {
     send({ type: "host.hello", protocol: "sunder.worker.v2", protocolVersion: 2, challenge: "owned", ...identity, providers,
@@ -60,14 +60,14 @@ export async function exerciseOwnedWorker(root: string, dev = false, contractVer
     send({ type: "host.prepare-storage-migrations", activationId: identity.activationId, sessionGeneration: 1 }); assert.equal((await next()).type, "worker.storage-migrations-prepared");
     send({ type: "host.activate", sessionGeneration: 1, workspaceRootPath: workspace }); assert.equal((await next()).type, "worker.activated");
     if (scaffold) {
-      invoke("send", "send", { message: "packed scaffold" });
-      assert.deepEqual(await next(), { type: "worker.result", id: "send", value: `Hello from ${scaffold.packageName}: packed scaffold` });
-      invoke("stream", "watch", { message: "packed scaffold" }, "server-stream");
-      assert.deepEqual(await next(), { type: "worker.event", id: "stream", value: "Watching packed scaffold" });
-      assert.deepEqual(await next(), { type: "worker.complete", id: "stream" });
-      const invalidRequests: JsonValue[] = [{ message: 42 }, { message: "" }, { message: "valid", extra: true }, {}];
+      for (const [index, name] of ["Sunder App", "Ada", 'A & B: "C"', "Český  日本語", "🌻  Noor", "a\0b", "🌻".repeat(256)].entries()) {
+        const id = `greet-${index}`;
+        invoke(id, "greet", { name });
+        assert.deepEqual(await next(), { type: "worker.result", id, value: `Hello from ${scaffold.packageName}: ${name}` });
+      }
+      const invalidRequests: JsonValue[] = [{ name: 42 }, { name: "" }, { name: "valid", extra: true }, {}, { name: "🌻".repeat(257) }];
       for (const [index, request] of invalidRequests.entries()) {
-        invoke(`invalid-${index}`, "send", request);
+        invoke(`invalid-${index}`, "greet", request);
         let rejected = await next();
         if (rejected.type === "worker.provider-fault-diagnostic") {
           send({ type: "host.result", id: rejected.id!, value: null });

@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "sunderpackageidscaffoldtoken",
   "name": "__SUNDER_PACKAGE_NAME_JSON__",
-  "summary": "A runtime-backed TypeScript Worker V2 package for Sunder.",
+  "summary": "Send a name to your Worker for a greeting.",
   "version": "1.0.0",
-  "services": { "module": "src/services.ts" }
+  "services": { "module": "__SUNDER_SERVICE_SOURCE__" }
 }

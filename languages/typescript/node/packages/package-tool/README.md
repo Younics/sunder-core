@@ -34,9 +34,9 @@ cd hello-worker
 npm install
 ```
 
-The default preset contains a headless service in `src/services.ts`, its behavior
-test, and `sunder.package.json`. Add `--preset react-node` when creating the
-project to include a React App.
+The default preset contains a headless service in `src/services/greetings.ts`,
+its behavior test, and `sunder.package.json`. Add `--preset ui-node` or
+`--preset react-node` for a portable view in `src/views/`.
 
 ### 2. Generate and check the API
 
@@ -132,13 +132,13 @@ The initializer creates a `sunder.package.json` with this basic shape:
   "id": "example.worker",
   "name": "Hello Worker",
   "version": "1.0.0",
-  "services": { "module": "src/services.ts" }
+  "services": { "module": "src/services/greetings.ts" }
 }
 ```
 
-Use `src/services.js` for checked JavaScript. Add optional worker capabilities
-when using Host-provided state, settings, files, secrets, or logging. The React
-preset adds the web-App configuration for you.
+Use `src/services/greetings.js` for checked JavaScript. Add optional Worker capabilities
+when using Host-provided state, settings, files, secrets, or logging. The view
+presets configure the portable `ui` declaration for you.
 
 Commit source, configuration, and `sunder-contracts.lock.json`. Generated files
 under `.sunder/` and `dist/` are outputs. Run generation before invoking standalone
@@ -160,16 +160,16 @@ For example, the `example.worker` service above can display a greeting:
     "views": [{
       "viewId": "example.worker.main",
       "displayName": "Greeting",
-      "route": "/",
+        "route": "/example.worker.main",
       "defaultPlacement": "middle",
       "showInHotbar": true,
-      "access": { "rpcMethods": ["example.worker.messages:messages:send"] }
+      "access": { "rpcMethods": ["example.worker.greetings:greetings:greet"] }
     }]
   }
 }
 ```
 
-In `src/view.js`, use the generated API and the browser SDK:
+In `src/views/main.js`, use the generated API and the portable UI SDK:
 
 ```js
 import { Self } from "#sunder/api";
@@ -183,9 +183,11 @@ export const mount = view => {
   button.textContent = "Say hello";
   button.onclick = async () => {
     button.disabled = true;
-    try { button.textContent = await owner.api(Self).messages.send("Sunder"); }
-    catch { button.textContent = "Try again"; }
-    finally { button.disabled = false; }
+    try {
+      const reply = await owner.api(Self).greetings.greet({ name: "Sunder App" }, { signal: view.signal });
+      if (!view.signal.aborted) button.textContent = reply;
+    } catch { if (!view.signal.aborted) button.textContent = "Try again"; }
+    finally { if (!view.signal.aborted) button.disabled = false; }
   };
   view.root.replaceChildren(button);
   return { async dispose() { button.remove(); await owner.disposeAsync(); } };
@@ -197,7 +199,7 @@ run `dev` or `package`. For example, with `esbuild` installed:
 
 ```sh
 npx sunder-package generate
-npx esbuild src/view.js --bundle --platform=browser --format=esm --minify --outfile=bundle/view.mjs
+npx esbuild src/views/main.js --bundle --platform=browser --format=esm --minify --outfile=bundle/view.mjs
 npx sunder-package dev
 ```
 
