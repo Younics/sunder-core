@@ -57,6 +57,13 @@ Only protected-main release runs can reserve tags or publish. GitHub evaluates
 path filters against at most 300 files. Keep version bumps in a small diff for
 large migrations and verify that the expected run started before promotion.
 
+For [native SDK qualification](../scripts/test/native/README.md), select
+`mode: validate` and `scope: native-sdk`. The `sdk` and `all` scopes include
+the same checks. This builds `sunder-sdk` once and tests the crate, CMake SDK
+and standalone `sunder-native` tool on all six native runners. The retained
+downloads are validation outputs. Registering these three projects in the
+public inventory does not select them for publication.
+
 The portable App job publishes the Browser shell once. It stages the files
 selected by `DesktopShell.targets` with the Desktop bootstrap and identifies
 the artifact by run attempt and a digest over ordered file names and SHA-256
@@ -72,7 +79,7 @@ Routine source, package-version and toolchain changes do not require workflow ed
 | Owner | Configuration |
 | --- | --- |
 | Project files and public package inventory | Package identities, independent versions and dependency constraints |
-| `eng/toolchains.json`, `global.json` | Development .NET/Node/npm versions; the setup action reads these inputs |
+| `eng/toolchains.json`, `global.json` | Development .NET/Node/npm versions and native SDK distribution compiler; the Rust crate declares its minimum supported compiler |
 | `eng/ci/platforms.json` | Native RIDs, runner labels, signing runner exceptions and packaging-smoke platforms |
 | `Directory.Packages.props`, `eng/release/tooling.json` | Velopack version and Windows signing client version and checksum |
 | `eng/test-oracles/ci-scenarios.json`, `template-smoke.json` | Required test scenarios and generated-template variants |

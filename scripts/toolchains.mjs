@@ -5,7 +5,7 @@ import path from "node:path";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const policy = JSON.parse(await readFile(path.join(root, "eng/toolchains.json"), "utf8"));
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-for (const key of ["dotnetSdk", "dotnetRuntime", "node", "npm"])
+for (const key of ["dotnetSdk", "dotnetRuntime", "rust", "node", "npm"])
   if (!stable.test(policy[key])) throw new Error(`Invalid exact ${key} version.`);
 if (Number(policy.dotnetRuntime.split(".")[0]) !== policy.dotnetRuntimeMajor)
   throw new Error("The Host runtime and SDK must use the current .NET major.");

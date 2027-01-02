@@ -77,11 +77,14 @@ def install(archive, sha, dest):
     with zipfile.ZipFile(archive) as z:
         expected = {"lib/cmake/Sunder/SunderConfig.cmake", "lib/cmake/Sunder/SunderConfigVersion.cmake",
                     "LICENSE", "README.md", "include/sunder.h", "include/sunder.hpp", "include/sunder_ui.h",
-                    "include/sunder_ui.hpp"}
+                     "include/sunder_ui.hpp", "THIRD-PARTY-NOTICES.txt", "rust-library-notices.txt"}
         libraries = {"lib/libsunder_c.a", "lib/sunder_c.lib"}
         if (len(z.namelist()) != len(expected) + 1 or not expected.issubset(z.namelist())
                 or not libraries.intersection(z.namelist()) or sum(i.file_size for i in z.infolist()) > 128 << 20):
             raise ValueError("Unexpected CMake package contents")
+        if (b"crossbeam-channel " not in z.read("THIRD-PARTY-NOTICES.txt")
+                or b"Rust" not in z.read("rust-library-notices.txt")):
+            raise ValueError("Incomplete native dependency notices")
         for item in z.infolist():
             path = dest / item.filename
             path.parent.mkdir(parents=True, exist_ok=True)

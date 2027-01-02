@@ -8,7 +8,6 @@ their own results/selectors; owning execution evidence remains separate.
 import argparse
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import signal
@@ -186,21 +185,11 @@ def bindings(plan, source_root, bundle, packages_root):
                 entryPointSha256=plan["entryPointSha256"], commandSha256=c.digest(c.canonical(plan["command"])))
 
 
-def platform_identity():
-    operating_system = {"Linux": "Linux", "Windows": "Windows", "Darwin": "macOS"}.get(platform.system())
-    architecture = {"amd64": "X64", "x86_64": "X64", "aarch64": "ARM64", "arm64": "ARM64"}.get(platform.machine().lower())
-    c.require(operating_system and architecture, "Unsupported actual collector OS/architecture")
-    c.require(os.environ.get("RUNNER_OS") == operating_system and os.environ.get("RUNNER_ARCH") == architecture,
-              "Actual collector OS/architecture differs from the native runner (including emulation)")
-    prefix = {"Linux": "linux", "Windows": "win", "macOS": "osx"}[operating_system]
-    return dict(operatingSystem=operating_system, architecture=architecture, actualRid=prefix + "-" + architecture.lower())
-
-
 def lane_context(lane, version):
     invocation = c.sdk_context()
     c.require(invocation["workflowRef"] == "refs/tags/sdk/v" + version
               and os.environ.get("GITHUB_JOB") == JOB, "Collector must run in the owning integrated SDK job")
-    actual = platform_identity()
+    actual = c.platform_identity()
     c.require(lane in LANES and actual["actualRid"] == ("linux-x64" if lane == "portable" else lane), "Selected lane differs from actual OS/RID")
     return dict(repository=c.REPOSITORY, sdkVersion=version, artifactSourceCommit=invocation["workflowSha"], **invocation, job=JOB, lane=lane, **actual)
 

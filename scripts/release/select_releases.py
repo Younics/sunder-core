@@ -24,9 +24,13 @@ def requirements(package_rows, native_components, *, recover=False, scopes=None,
     policy = json.loads((Path(root) / "eng/test-oracles/core-test-policy.json").read_text())
     owners, scenarios = set(), set()
     candidates = [] if recover else [row for row in package_rows if row["selected"]]
+    native_sdk = False
     if scopes is not None:
         for scope in scopes:
-            owners.update(policy["scopes"][scope])
+            if scope in ("all", "sdk", "native-sdk"):
+                native_sdk = True
+            if scope != "native-sdk":
+                owners.update(policy["scopes"][scope])
         if {"dotnet", "host", "npm"} <= owners:
             scenarios.add("interop")
     for kind in {row["kind"] for row in candidates} | set(native_components):
@@ -40,10 +44,10 @@ def requirements(package_rows, native_components, *, recover=False, scopes=None,
     # The Host portable/native jobs already own both client test projects.
     if "host" in owners:
         scenarios.discard("cli-clients")
-    if owners or scenarios or tooling:
+    if owners or scenarios or tooling or native_sdk:
         owners.add("ci")
     return dict(schemaVersion=1, components=[metadata.COMPONENTS[owner][0] for owner in policy["scopes"]["all"] if owner in owners],
-                scenarios=sorted(scenarios), candidatePackages=bool(candidates))
+                scenarios=sorted(scenarios), candidatePackages=bool(candidates), nativeSdk=native_sdk)
 
 
 def changed_versions(current, previous):
@@ -65,7 +69,10 @@ def validation_scope(rows, changed):
     for path in changed:
         if path.startswith(("docs/", ".github/")) or path.endswith(".md"):
             continue
-        if path.startswith(("languages/typescript/node/", dotnet + "packages/")):
+        if path.startswith(("languages/rust/", "languages/cpp/", dotnet + "tools/Sunder.Native.Package/",
+                            "languages/typescript/node/native/", "scripts/test/native/")):
+            scopes.add("native-sdk")
+        elif path.startswith(("languages/typescript/node/", dotnet + "packages/")):
             kind = "npm" if path.startswith("languages/typescript/") else "nuget"
             # Test a coordinated local set: a changed SDK can feed an unchanged
             # build task or template. These flags never enter a publication plan.
@@ -138,6 +145,7 @@ def outputs(validation, sdk_plan, recover, native_rows, publish):
     consumers = [{"scenario": name, "job_name": {"interop": "Test .NET ↔ Node", "generated-templates": "Test package consumers",
                    "cli-clients": "Test CLI clients"}[name]} for name in validation["scenarios"]]
     return dict(publish=publish, work=bool(owners), components=matrix["components"], platform=matrix["platform"],
+                native_sdk=validation["nativeSdk"], sdk_matrix=metadata.platforms() if validation["nativeSdk"] else {"include": []},
                 consumers=matrix["consumers"], platform_tests=matrix["platform_tests"], consumer_tests=matrix["consumer_tests"],
                 scenarios={"include": consumers}, scenario_tests=bool(consumers), candidate_packages=validation["candidatePackages"],
                 selected_count=len(sdk.selected(sdk_plan)) if publish else 0,
@@ -215,6 +223,8 @@ def select(mode, scope):
         lines.append(f"| {row['component'].title()} | {row['version']} | {report.escape(row['reason'])} |")
     lines += ["", "Required components: " + (", ".join(validation["components"]) or "none"),
               "Required consumer scenarios: " + (", ".join(validation["scenarios"]) or "none")]
+    if result["native_sdk"]:
+        lines.append("Native SDKs: test the Rust crate, relocated C/C++ SDK and standalone tool on every platform.")
     if not result["work"] and not result["selected_count"] and not result["native_count"]:
         lines += ["", "No new versions or selected checks. Finished after selection."]
     report.append(lines)
@@ -229,6 +239,8 @@ def summary():
         outputs = jobs[selector]["outputs"]
         if outputs.get("work") == "true":
             required.update(("preflight", "validation"))
+        if outputs.get("native_sdk") == "true":
+            required.update(("sdk-inputs", "sdk-platform"))
         if int(outputs.get("selected_count", "0")) > 0:
             required.update(("stage", "finalize"))
             required.update("publish-" + kind for kind in ("npm", "nuget") if int(outputs.get(kind + "_count", "0")) > 0)
@@ -252,7 +264,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("select", "summary"))
     parser.add_argument("--mode", choices=("release", "validate"), default="release")
-    parser.add_argument("--scope", choices=("all", "sdk", "npm", "dotnet", "app", "host", "cli", "repository"), default="all")
+    parser.add_argument("--scope", choices=("all", "sdk", "native-sdk", "npm", "dotnet", "app", "host", "cli", "repository"), default="all")
     args = parser.parse_args()
     if args.action == "summary":
         summary()

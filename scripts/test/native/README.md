@@ -6,6 +6,23 @@ links it into the CMake SDK. Use Rust 1.88 or later, the
 native C17 and C++20 compilers, and Python 3.11 or later. Run these commands
 from the repository root.
 
+For hosted qualification, dispatch **Release** with `mode=validate` and
+`scope=native-sdk`. This read-only scope tests the minimum Rust version on Linux,
+checks the pinned compiler's public Rust declarations and the C and C++ headers
+against [the reviewed inventory](../../../eng/test-oracles/native-sdk.api.txt),
+and packages one crate and view adapter. The six platform jobs consume the
+same inputs. Each builds its own CMake distribution and package tool, generates
+nine projects and runs three separate Host tests. The collector checks the
+platform, archive digest and installed content identity in every test report
+before retaining the 13 downloads. Validation never publishes them.
+
+To review an intentional API change, run `cargo doc --workspace --all-features
+--frozen --no-deps` from `languages/rust` using the compiler pinned in
+`eng/toolchains.json`. From the repository root, compare the output of
+`python -B scripts/ci/native_api.py languages/rust/target/doc/sunder` with the
+inventory. Review compatibility and adjust the version before accepting a new
+baseline. A header hash covers inline implementation changes as well as declarations.
+
 ```sh
 cargo fetch --locked --manifest-path languages/rust/Cargo.toml
 cargo test --workspace --frozen --all-features --manifest-path languages/rust/Cargo.toml
@@ -37,6 +54,9 @@ then uses an exact locked registry dependency with a private source replacement.
 The CMake check relocates the ZIP, rejects foreign versions and architectures,
 links all C exports from both languages, then exercises the installed consumers
 against the same process peer. CMake consumers require no Rust compiler.
+The ZIP includes notices from the compiler distribution and Cargo dependencies.
+For a split toolchain installation, use `--rust-docs` to identify the matching
+compiler's `share/doc/rust` directory.
 
 ```sh
 python -B scripts/test/native/crate_consumer.py --archive "$CRATE" --sha256 "$CRATE_SHA256"

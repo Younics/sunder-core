@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 from urllib.parse import quote
@@ -32,6 +33,16 @@ def number(value):
     require(type(value) in (str, int) and re.fullmatch(r"[1-9][0-9]*", str(value))
             and int(value) <= 9007199254740991, "Invalid positive numeric coordinate")
     return str(value)
+
+
+def platform_identity():
+    operating_system = {"Linux": "Linux", "Windows": "Windows", "Darwin": "macOS"}.get(platform.system())
+    architecture = {"amd64": "X64", "x86_64": "X64", "aarch64": "ARM64", "arm64": "ARM64"}.get(platform.machine().lower())
+    require(operating_system and architecture, "Unsupported actual collector OS/architecture")
+    require(os.environ.get("RUNNER_OS") == operating_system and os.environ.get("RUNNER_ARCH") == architecture,
+            "Actual collector OS/architecture differs from the native runner (including emulation)")
+    prefix = {"Linux": "linux", "Windows": "win", "macOS": "osx"}[operating_system]
+    return dict(operatingSystem=operating_system, architecture=architecture, actualRid=prefix + "-" + architecture.lower())
 
 
 def tag(value, stream):

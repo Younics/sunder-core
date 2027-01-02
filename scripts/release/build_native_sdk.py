@@ -11,6 +11,8 @@ import tempfile
 import tomllib
 import zipfile
 
+import native_notices
+
 
 ROOT = Path(__file__).resolve().parents[2]
 RUST = ROOT / "languages/rust"
@@ -56,7 +58,7 @@ def system_libraries(messages, abi):
     return ";".join(links)
 
 
-def pack(directory, archive, library):
+def pack(directory, archive, library, notices):
     expected = {"lib/cmake/Sunder/SunderConfig.cmake", "lib/cmake/Sunder/SunderConfigVersion.cmake",
                 "README.md", "LICENSE", "lib/" + library.name}
     expected.update("include/" + name for name in ("sunder.h", "sunder.hpp", "sunder_ui.h", "sunder_ui.hpp"))
@@ -70,11 +72,12 @@ def pack(directory, archive, library):
         if source.read_bytes() != files[name].read_bytes():
             raise ValueError("CMake changed the SDK input: " + name)
     with zipfile.ZipFile(archive, "x") as z:
-        for name in sorted(files):
+        for name in sorted(files.keys() | notices.keys()):
             info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            z.writestr(info, files[name].read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            data = files[name].read_bytes() if name in files else notices[name]
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
 def source_paths(work, env):
@@ -92,7 +95,7 @@ def source_paths(work, env):
     return sorted(paths.items(), key=lambda pair: len(pair[0].parts))
 
 
-def build(output, rid):
+def build(output, rid, rust_docs=None):
     compiler = subprocess.check_output(["rustc", "-vV"], text=True)
     target = re.search(r"^host: (\S+)$", compiler, re.MULTILINE)[1]
     if target not in TARGETS or TARGETS[target][0] != rid:
@@ -130,7 +133,7 @@ def build(output, rid):
                         "-DSUNDER_SYSTEM_LIBRARIES=" + links], env=env, check=True, timeout=60)
         subprocess.run(["cmake", "--install", str(work / "config"), "--prefix", str(work / "install")],
                        env=env, check=True, timeout=60)
-        pack(work / "install", archive, library)
+        pack(work / "install", archive, library, native_notices.rust(RUST, env, rust_docs))
     print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())
 
 
@@ -138,5 +141,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", required=True, choices=sorted({rid for rid, abi in TARGETS.values()}))
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--rust-docs", type=Path, help="The matching share/doc/rust from a split compiler installation")
     args = parser.parse_args()
-    build(args.output.resolve(), args.rid)
+    build(args.output.resolve(), args.rid, args.rust_docs)
