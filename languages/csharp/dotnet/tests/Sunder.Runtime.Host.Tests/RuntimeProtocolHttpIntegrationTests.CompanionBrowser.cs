@@ -557,13 +557,16 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         finally { await owner.State.ClearActiveSessionAsync(); }
     }
 
-    private static Task<RuntimeHttpServer> PresentationServer(ActivePolicyTestContext policy, bool testWorker = false)
+    private static Task<RuntimeHttpServer> PresentationServer(ActivePolicyTestContext policy, bool testWorker = false,
+        int? callbackPort = null)
         => RuntimeHttpServer.StartAsync(
             app => app.MapGroup("/api/v1").MapPackageSessionEndpoints().MapInstalledPackageEndpoints().MapContentTransferEndpoints(),
             services =>
             {
                 services.AddRuntimeHostServices(policy.Paths, new RuntimeBearerTokenValidator(RuntimeHttpServer.Token));
                 if (testWorker) services.UseTestExecutionRuntimeLaunchResolver();
+                if (callbackPort is { } port)
+                    services.AddSingleton(new RuntimeAuthPolicyOptions { PackageCallbackPort = port, PackageCallbackFallbackPort = port });
                 services.AddSingleton(policy.Cache);
                 services.AddSingleton(policy.Client);
                 services.AddSingleton<IPolicyContinuousClock>(policy.Clock);

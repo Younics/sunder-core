@@ -21,6 +21,7 @@ internal sealed class CompanionServiceSurface
 
     private readonly RuntimeRpcAppCallerSession? _caller;
     private readonly CompanionPackageSettings? _settings;
+    private readonly CompanionPackageCallbacks? _callbacks;
     private readonly RuntimeRpcBroker _broker;
     private readonly CancellationTokenSource _stop;
     private readonly Channel<RuntimeBrowserServiceFrame> _output = Channel.CreateBounded<RuntimeBrowserServiceFrame>(8);
@@ -36,16 +37,19 @@ internal sealed class CompanionServiceSurface
     internal CancellationToken Lifetime { get; }
 
     internal CompanionServiceSurface(Guid id, RuntimeBrowserPresentationKey key, RuntimeRpcAppCallerSession? caller,
-        RuntimeRpcBroker broker, CancellationToken generation, CompanionPackageSettings? settings = null)
+        RuntimeRpcBroker broker, CancellationToken generation, CompanionPackageSettings? settings = null,
+        CompanionPackageCallbacks? callbacks = null)
     {
         if (caller is { BrowserMethods: null }) throw Invalid();
         Id = id;
         Key = key;
         _caller = caller;
         _settings = settings;
+        _callbacks = callbacks;
         _broker = broker;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(generation);
         Lifetime = _stop.Token;
+        if (callbacks is not null) Lifetime.Register(() => callbacks.Retire(Lifetime));
     }
 
     internal void Arm(Action expired)
@@ -77,17 +81,28 @@ internal sealed class CompanionServiceSurface
     internal void Accept(RuntimeBrowserServiceFrame frame)
     {
         var number = frame.Call;
+        if (frame.Kind == "cancel")
+        {
+            lock (_calls)
+            {
+                if (number > _last || Volatile.Read(ref _retired) != 0) throw Invalid();
+                if (_calls.TryGetValue(number, out var pending)) _ = RuntimeCancellation.Signal(pending.Stop);
+            }
+            // A start reply may have left the queue before cancellation. The
+            // document and start call still identify exactly that pending flow.
+            _callbacks?.Retire(Lifetime, number);
+            return;
+        }
         Call call;
         byte[] bytes;
         lock (_calls)
         {
             if (Volatile.Read(ref _retired) != 0) throw Unavailable();
-            if (frame.Kind is "advance" or "supply" or "cancel")
+            if (frame.Kind is "advance" or "supply")
             {
                 if (number > _last) throw Invalid();
                 if (!_calls.TryGetValue(number, out var pending)) return;
-                if (frame.Kind == "cancel") _ = RuntimeCancellation.Signal(pending.Stop);
-                else if ((frame.Kind == "supply") != (pending.RequestedBytes > 0)
+                if ((frame.Kind == "supply") != (pending.RequestedBytes > 0)
                     || frame.Data.Length > pending.RequestedBytes || pending.Advance?.TrySetResult(frame.Data) != true)
                     throw Invalid();
                 return;
@@ -156,14 +171,18 @@ internal sealed class CompanionServiceSurface
             try
             {
                 var message = JsonElement.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
-                var result = message.GetProperty("operation").GetString() switch
+                var operation = message.GetProperty("operation").GetString();
+                var result = operation switch
                 {
+                    "callbacks.start" or "callbacks.status" or "callbacks.cancel" or "callbacks.launch" when _callbacks is not null
+                        => await _callbacks.DispatchAsync(number, message, Lifetime, token),
                     "settings.get" or "settings.stored" or "settings.set" or "settings.delete" when _settings is not null
                         => await _settings.DispatchAsync(message, token),
                     _ when _caller is not null => await _broker.DispatchPresentationAsync(_caller, message, Emit, RequestInput, token),
                     _ => throw Invalid(),
                 };
-                if (result is { } value) await SendAsync(number, "value", JsonSerializer.SerializeToUtf8Bytes(value), token);
+                if (result is { } value) await SendAsync(number, operation == "callbacks.launch" ? "launch" : "value",
+                    JsonSerializer.SerializeToUtf8Bytes(value), token);
                 else await SendAsync(number, "end", default, token);
             }
             catch (SunderRpcException error) when (!token.IsCancellationRequested)
@@ -193,7 +212,7 @@ internal sealed class CompanionServiceSurface
 
     private async Task SendAsync(int number, string kind, ReadOnlyMemory<byte> bytes, CancellationToken token)
     {
-        if (bytes.Length > MaxMessageBytes) throw Invalid();
+        if (bytes.Length > MaxMessageBytes || kind == "launch" && bytes.Length > MaxFragmentBytes) throw Invalid();
         await _write.WaitAsync(token);
         try
         {

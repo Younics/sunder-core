@@ -247,7 +247,8 @@ internal sealed class CompanionApplicationServer(CompanionSession session, IRunt
                 if (service.Kind != "preload") _usedServices = true;
                 var result = await client.ExchangeBrowserServiceAsync(new(_connectionId, service), token, RequireWorker)
                     .ConfigureAwait(false);
-                if (!CompanionBrowserRules.Matches(service, result)) return new(Unavailable, request.Id, []);
+                if (!CompanionBrowserRules.Matches(service, result) || result.Kind == "launch" && !desktop)
+                    return new(Unavailable, request.Id, []);
                 body = JsonSerializer.SerializeToUtf8Bytes(result, CompanionJson.Strict.RuntimeBrowserServiceFrame);
             }
             else if (menu is not null)

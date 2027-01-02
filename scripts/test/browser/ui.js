@@ -126,6 +126,123 @@ async function until(test) {
     check(test());
 }
 
+// Only this fixture accepts test commands from the parent. The real document
+// service port carries responses, so a leaked destination fails the check.
+function settings({services, signal, viewId}) {
+    let active;
+    window.addEventListener("message", async ({source, data}) => {
+        if (source !== parent) return;
+        if (data === "stop") return active.cancel();
+        const request = services.open(JSON.stringify(data));
+        if (data.operation === "callbacks.launch") active = request;
+        if (data.arguments?.parameters?.cancelImmediately) request.cancel();
+        const reply = await request.first;
+        parent.postMessage({viewId, value:[data.operation, reply.kind, reply.body].join(":")}, "*");
+    }, {signal});
+    return {dispose() {}};
+}
+
+async function checkSignIn() {
+    const source = "export " + settings.toString().replace("function settings(", "function mount(");
+    const callbackSessionId = "0123456789abcdef0123456789abcdef";
+    const launchUri = "sunder-callback:" + callbackSessionId;
+    const ticket = JSON.stringify({packageId:"example", state:0, callbackSessionId, launchUri});
+    const uri = "https://login.example.test/account?state=private";
+    const destination = (site = uri, expires = Date.now() + 30000) => JSON.stringify({uri:site, expires});
+    const dialog = () => document.querySelector("dialog[open]");
+    const open = async desktop => {
+        const s = create(0, source);
+        await shell.show(s, "example.settings", entry, "dark", false, desktop);
+        shell.reveal(s);
+        await until(() => s.interactive);
+        return s;
+    };
+    async function submit(s, name, args, denied = false) {
+        const request = {operation:"callbacks." + name, scope:null, arguments:args};
+        const id = s.last + 1;
+        s.frame.contentWindow.postMessage(request, "*");
+        check(await shell.wait(s) === `${id}:submit:${denied ? "{}" : JSON.stringify(request)}`);
+        return id;
+    }
+    step = "paired launch refusal";
+    const paired = await open(false);
+    shell.reply(paired, await submit(paired, "launch", {launchUri}), "launch", destination());
+    await until(() => events.includes("example.settings:callbacks.launch:failed:"));
+    check(!dialog());
+    await shell.close(paired);
+    step = "unsolicited sign-in";
+    const s = await open(true);
+    const args = {callbackHandlerId:"test", parameters:null};
+    shell.reply(s, await submit(s, "start", args, true), "failed", "");
+    shell.reply(s, await submit(s, "launch", {launchUri}, true), "launch", destination());
+    check(!dialog());
+    // Simulate transient activation at admission only. A programmatic click
+    // still cannot approve a launch, even with this hint.
+    Object.defineProperty(navigator, "userActivation", {configurable:true, value:{isActive:true}});
+    async function begin() {
+        s.frame.focus();
+        const start = await submit(s, "start", args);
+        shell.reply(s, start, "value", ticket);
+        return {start, launch:await submit(s, "launch", {launchUri})};
+    }
+    try {
+        step = "start cancelled with its ticket in transit";
+        s.frame.focus();
+        const abandoned = await submit(s, "start", {...args, parameters:{cancelImmediately:"yes"}});
+        shell.reply(s, abandoned, "value", ticket);
+        check(await shell.wait(s) === `${abandoned}:cancel:` && !s.signIn && !s.calls.size);
+        step = "unsafe or expired destination";
+        for (const body of [destination("http://insecure.example.test"), destination("file:///private"),
+            destination("https://user@login.example.test"), destination(uri + "#fragment"),
+            destination("http://127.1"), destination(uri, Date.now() - 1), "{}"]) {
+            const {start, launch} = await begin();
+            shell.reply(s, launch, "launch", body);
+            check(!dialog() && shell.next(s) === `${start}:cancel:`);
+        }
+        step = "parked before launch reply";
+        const pending = await begin();
+        shell.drawer(s, true, 1, true);
+        shell.drawer(s, true, 0, false);
+        await until(() => s.interactive);
+        s.frame.focus();
+        shell.reply(s, pending.launch, "launch", destination());
+        check(!dialog() && shell.next(s) === `${pending.start}:cancel:`);
+        for (const action of ["cancel", "stop", "blur", "hidden", "synthetic", "close"]) {
+            step = "sign-in confirmation: " + action;
+            const {start, launch} = await begin();
+            shell.reply(s, launch, "launch", destination());
+            const modal = dialog();
+            check(modal && modal.querySelector("bdi").textContent === "https://login.example.test" &&
+                modal.querySelector("strong").textContent === "example" && !modal.outerHTML.includes("private") &&
+                modal.querySelector("button") === document.activeElement);
+            if (action === "close") {
+                await shell.close(s);
+                check(!dialog());
+                break;
+            }
+            if (action === "cancel") {
+                const cancel = await submit(s, "cancel", {callbackSessionId});
+                shell.reply(s, cancel, "value", "true");
+            } else {
+                if (action === "stop") s.frame.contentWindow.postMessage("stop", "*");
+                if (action === "blur") window.dispatchEvent(new Event("blur"));
+                if (action === "hidden") {
+                    shell.cover(s, 0, 0, 0, 0, false, false, true);
+                    shell.cover(s, 0, 0, 0, 0, false, false, false);
+                    await until(() => s.interactive);
+                }
+                if (action === "synthetic") modal.querySelector("button:last-child").click();
+                await until(() => !dialog());
+                check(shell.next(s) === `${start}:cancel:`);
+                if (action === "stop") check(shell.next(s) === `${launch}:cancel:`);
+            }
+            shell.reply(s, launch, "launch", destination());
+            check(!dialog() && !s.calls.size && !shell.next(s));
+        }
+        check(!events.some(value => value.includes("private") || value.includes("callbacks.launch:value")));
+    } finally { delete navigator.userActivation; }
+}
+
 try {
     step = "shell styles";
     const sheet = document.createElement("link");
@@ -253,6 +370,7 @@ try {
     await until(() => b.closed && !b.frame.isConnected);
     step = "single retirement";
     check(events.filter(item => item === "example.main:disposed").length === 1);
+    await checkSignIn();
     step = "pass";
 } finally {
     await Promise.all(all.map(shell.close));

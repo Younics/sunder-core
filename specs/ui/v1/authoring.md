@@ -131,6 +131,7 @@ Use semicolon-separated lists for the following metadata:
 | `Resources` | `rpc.content.read;rpc.content.write` | Requires an RPC method on this view. |
 | `Settings` | `theme;font` | Only on a hidden `example.notes.settings` view. |
 | `DesktopSettings` | `connection.endpoint` | Additional keys in that Settings view for the local Desktop workspace only. |
+| `DesktopCallbackHandlers` | `auth;example.oauth` | Allow these Worker callback handlers in local Desktop Settings. See [sign-in](mount.md#desktop-sign-in). |
 | `StackProviders` | `example.notes.stack` | Must resolve to a local Runtime stack contributor. |
 
 Keep sensitive operations, such as changing the destination of requests
@@ -139,7 +140,7 @@ Use [the local Desktop hint](mount.md) to show their controls. The Host
 checks each service surface using the connection that opened it. A paired
 client on the same computer still receives only the ordinary access lists.
 
-The build derives `core.v1`, `views.v1`, `settings.v1` and `rpc.v1` as
+The build derives `core.v1`, `views.v1`, `settings.v1`, `callbacks.v1` and `rpc.v1` as
 needed. Declare additional required RPC capabilities with
 `<SunderUiCapability Include="rpc.call-ownership.v1" />` or
 `<SunderUiCapability Include="rpc.extended-deadline.v1" />`. Each method

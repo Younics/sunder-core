@@ -69,7 +69,11 @@ public sealed partial class PackageArchiveTests
         var editor = build.UiViews[1];
         editor.RemoveMetadata("Settings");
         editor.SetMetadata("DesktopSettings", "endpoint");
-        if (worker) editor.SetMetadata("DesktopRpcMethods", method);
+        if (worker)
+        {
+            editor.SetMetadata("DesktopRpcMethods", method);
+            editor.SetMetadata("DesktopCallbackHandlers", "signin;auth");
+        }
         Assert.True(build.Execute(), Errors(build));
         pack.PortableContentIdentity = build.PortableContentIdentity;
         Assert.True(pack.Execute(), Errors(pack));
@@ -83,11 +87,18 @@ public sealed partial class PackageArchiveTests
         if (worker)
         {
             Assert.Contains("rpc.v1", release.Ui.RequiredHostCapabilities);
+            Assert.Contains("callbacks.v1", release.Ui.RequiredHostCapabilities);
+            Assert.Equal<string>(["auth", "signin"], access.Desktop!.CallbackHandlers!.Value);
+            Assert.Null(access.ForConnection(desktop: false).Desktop);
             Assert.Equal(method, Assert.Single(access.ForConnection(desktop: true).RpcMethods));
             Assert.True(Assert.Single(release.Package.UsesContracts!, item => item!.Role == "ui")!.Required);
         }
-        editor.RemoveMetadata("DesktopSettings");
-        editor.SetMetadata("Settings", "endpoint");
+        if (worker) editor.SetMetadata("DesktopCallbackHandlers", "other");
+        else
+        {
+            editor.RemoveMetadata("DesktopSettings");
+            editor.SetMetadata("Settings", "endpoint");
+        }
         Assert.False(pack.Execute());
         Assert.Contains("differs from the project", Errors(pack), StringComparison.Ordinal);
     }

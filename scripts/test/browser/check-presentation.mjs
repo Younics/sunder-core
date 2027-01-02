@@ -126,7 +126,9 @@ try {
             [["ui", "example.presentation.greeting", ["discover", "invoke"]]]);
         assert.deepEqual(browser.views.map(view => view.access.settings), [[], [], [], ["theme"]]);
         assert.deepEqual(browser.views.map(view => view.access.desktop), [undefined, undefined, undefined,
-            {rpcMethods:["example.presentation.greeting:greeting:other"], settings:["endpoint"]}]);
+            {rpcMethods:["example.presentation.greeting:greeting:other"], settings:["endpoint"], callbackHandlers:["example.sign-in"]}]);
+        assert(browser.requiredHostCapabilities.includes("callbacks.v1") &&
+            manifest.targets.every(target => target.requiredHostCapabilities.includes("callbacks.v1")));
         assert.deepEqual(browser.links, [{fromPackage:"example.presentation", fromView:"example.presentation.home",
             toPackage:"example.presentation", toView:"example.presentation.other", parameters:["sessionId"]}]);
     } else assert.equal(browser.kind, "browser");

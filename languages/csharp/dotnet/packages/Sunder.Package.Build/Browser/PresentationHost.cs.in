@@ -9,7 +9,7 @@ namespace Sunder.Presentation;
 // This adapter lives inside the untrusted presentation. It has no Host credentials,
 // native service channel or ambient storage authority.
 internal sealed partial class PresentationHost(JsonElement profile, string? scope = null, JsonElement deadline = default,
-    PresentationTasks? tasks = null)
+    PresentationTasks? tasks = null, bool callbacks = false)
     : IAppPackageHostV1, IAppContributionSinkV1
 {
     private static int _last;
@@ -24,14 +24,15 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     internal static async Task<PresentationHost> ConnectAsync(string viewId, PresentationTasks tasks, CancellationToken token)
     {
         var none = JsonElement.Parse("null");
-        var host = new PresentationHost(none, tasks: tasks);
+        var desktop = Environment.GetEnvironmentVariable("SUNDER_UI_LOCAL_DESKTOP") == "1";
+        var canSignIn = desktop && Identity.DesktopCallbacks && viewId == Identity.SettingsViewId;
+        var host = new PresentationHost(none, tasks: tasks, callbacks: canSignIn);
         var rpc = Identity.RpcViews.Contains(viewId, StringComparer.Ordinal)
-            || Identity.DesktopRpcViews.Contains(viewId, StringComparer.Ordinal)
-            && Environment.GetEnvironmentVariable("SUNDER_UI_LOCAL_DESKTOP") == "1";
+            || desktop && Identity.DesktopRpcViews.Contains(viewId, StringComparer.Ordinal);
         if (!rpc || !HasServices()) return host;
         var limits = await host.CallAsync("rpc.profile", none, token);
         if (limits.ValueKind != JsonValueKind.Object) throw Unavailable();
-        return new PresentationHost(limits, tasks: tasks);
+        return new PresentationHost(limits, tasks: tasks, callbacks: canSignIn);
     }
 
     public void RegisterView(AppViewRegistrationV1 registration, Func<Control> factory)
@@ -41,7 +42,8 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     public JsonElement Get(string operation, JsonElement arguments) => operation switch
     {
         "views.owned-lifetime.v1" => JsonElement.Parse("true"),
-        "logging.enabled" or "callbacks.available" => JsonElement.Parse("false"),
+        "logging.enabled" => JsonElement.Parse("false"),
+        "callbacks.available" => JsonSerializer.SerializeToElement(callbacks && !_disposed && HasServices()),
         "logging.write" => JsonElement.Parse("null"),
         "background.list" => Tasks.List(arguments.GetProperty("groupKey").GetString()),
         "background.cancel" => JsonSerializer.SerializeToElement(Tasks.Cancel(arguments.GetProperty("taskId").GetGuid())),
@@ -62,11 +64,36 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
         {
             "settings.get" or "settings.stored" or "settings.set" or "settings.delete"
                 when scope is null && HasServices() => CallAsync(operation, arguments, token),
+            "callbacks.start" or "callbacks.status" or "callbacks.cancel" or "callbacks.launch"
+                when callbacks && HasServices() => CallAsync(operation, arguments, token),
+            "callbacks.wait" when callbacks && HasServices() => WaitForCallbackAsync(arguments, token),
             "shell.open" or "navigation.package-settings" when scope is null => OpenViewAsync(arguments, token),
             "rpc.discover" or "rpc.provider" or "rpc.invoke" => CallAsync(operation, arguments, token),
             "rpc.report" => ValueTask.FromResult(JsonElement.Parse("false")),
             _ => throw Unavailable(),
         };
+
+    private async ValueTask<JsonElement> WaitForCallbackAsync(JsonElement arguments, CancellationToken token)
+    {
+        var timeout = arguments.GetProperty("timeout").Deserialize<TimeSpan>();
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        var request = JsonSerializer.SerializeToElement(new { callbackSessionId = arguments.GetProperty("callbackSessionId") });
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            while (true)
+            {
+                var status = await CallAsync("callbacks.status", request, deadline.Token);
+                if (status.GetProperty("state").GetInt32() != 0) return status;
+                await Task.Delay(500, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("The callback did not finish in time.");
+        }
+    }
 
     private static async ValueTask<JsonElement> OpenViewAsync(JsonElement arguments, CancellationToken token)
     {
@@ -154,7 +181,17 @@ internal sealed partial class PresentationHost(JsonElement profile, string? scop
     private async ValueTask<JsonElement> CallAsync(string operation, JsonElement arguments, CancellationToken token)
     {
         var (number, response) = Begin(operation, arguments, token);
-        try { return Read(await response.WaitAsync(token), "value:"); }
+        try
+        {
+            var reply = await response.WaitAsync(token);
+            // OpenLaunchUriAsync has no return value. Only a positive shell
+            // acknowledgement means the site opened. Dismissal is recoverable.
+            if (operation == "callbacks.launch" && reply != "value:true")
+                throw new InvalidOperationException("Sign-in was cancelled or the browser could not open the site.");
+            if (reply == "failed:" && operation.StartsWith("callbacks.", StringComparison.Ordinal))
+                throw new InvalidOperationException("The sign-in session is unavailable. Try again.");
+            return Read(reply, "value:");
+        }
         finally { Cancel(number); }
     }
 

@@ -375,6 +375,8 @@ test("one portable UI serves unchanged Worker leaves with exact per-view access 
   try {
     const configPath = resolve(root, "sunder.package.json");
     const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.workerCapabilities = ["callbacks.v1"];
+    await writeFile(configPath, JSON.stringify(config));
     const worker = await prepareProject(root);
     const module = resolve(root, "worker.cjs");
     await bundleProduction(worker, currentRid(), module);
@@ -394,7 +396,8 @@ test("one portable UI serves unchanged Worker leaves with exact per-view access 
       { viewId: config.id + ".main", displayName: "Example", route: "/", defaultPlacement: "middle", showInHotbar: true,
         icon: "assets/example.png", access: { rpcMethods: ["example.rpc:messages:send"] } },
       { viewId: config.id + ".settings", displayName: "Settings", route: "/settings", defaultPlacement: "rightTop", showInHotbar: false,
-        access: { settings: ["display"], desktop: { rpcMethods: ["example.rpc:messages:watch"], settings: ["endpoint"] } } },
+        access: { settings: ["display"], desktop: { rpcMethods: ["example.rpc:messages:watch"], settings: ["endpoint"],
+          callbackHandlers: ["auth", "signin"] } } },
     ] };
     await writeFile(configPath, JSON.stringify({ ...config, ui }));
     await buildDevPackage({ projectPath: root, watch: false });
@@ -406,7 +409,7 @@ test("one portable UI serves unchanged Worker leaves with exact per-view access 
     const manifest = JSON.parse(get("manifest/sunder-package.json").toString());
     assert.equal(manifest.manifestVersion, 3);
     assert.deepEqual(dev.ui, manifest.ui);
-    assert.deepEqual(manifest.ui.requiredHostCapabilities, ["core.v1", "rpc.v1", "settings.v1", "views.v1"]);
+    assert.deepEqual(manifest.ui.requiredHostCapabilities, ["callbacks.v1", "core.v1", "rpc.v1", "settings.v1", "views.v1"]);
     assert.deepEqual(manifest.ui.views[0].access, { rpcMethods: ["example.rpc:messages:send"], resources: [], stackProviders: [], settings: [] });
     assert.deepEqual(manifest.ui.views[1].access.desktop, ui.views[1]!.access.desktop);
     assert.deepEqual(manifest.usesContracts, [{ role: "ui", contractId: "example.rpc", required: true,
@@ -477,6 +480,12 @@ test("portable UI configuration rejects overlapping outputs, permissions and und
     const access = (access: unknown) => ({ ...config, ui: { ...ui, views: [{ ...view, access }] } });
     await reject(access({ settings: ["key"] }), /hidden settings/);
     await reject(access({ desktop: {} }), /Empty/);
+    await reject(access({ desktop: { callbackHandlers: ["auth"] } }), /hidden settings/);
+    const callbacks = (callbackHandlers: string[]) => ({ ...config, ui: { ...ui, views: [{ ...view,
+      viewId: config.id + ".settings", showInHotbar: false, access: { desktop: { callbackHandlers } } }] } });
+    await reject(callbacks(["auth"]), /callbacks.v1/);
+    await reject(callbacks(["auth", "AUTH"]), /callback handler 'auth' is declared more than once/);
+    await reject(callbacks(["*"]), /callbackHandlers/);
     await reject(access({ resources: ["rpc.content.read"] }), /selected RPC/);
     await reject(access({ rpcMethods: ["example.rpc:messages:missing"] }), /owned Worker/);
     await reject(access({ extensionMethods: ["example.rpc:messages:send"] }), /owned Worker/);

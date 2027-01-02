@@ -692,6 +692,7 @@ public sealed partial class CompanionAccessTests
         var connections = new List<Guid>();
         var retired = new List<Guid>();
         var desktop = false;
+        var launch = false;
         worker.Negotiate = _ => Task.FromResult(worker.Handshake(services: true));
         worker.Handle = async (request, token) =>
         {
@@ -719,13 +720,14 @@ public sealed partial class CompanionAccessTests
                 Assert.Equal(connections[^1], owner);
                 if (frame.Kind is "submit" or "supply") Assert.Equal(data, frame.Data.ToArray());
                 if (frame.Kind == "take")
-                    return Json(new RuntimeBrowserServiceFrame(surface, "value", 1, data));
+                    return Json(new RuntimeBrowserServiceFrame(surface, launch ? "launch" : "value", 1, data));
             }
             return Json(new RuntimeBrowserServiceFrame(frame.SurfaceId, "ack", frame.Call, default));
         };
         foreach (var local in new[] { false, true })
         {
             desktop = local;
+            launch = false;
             await WithApplicationAsync(worker, async (client, revoke) =>
             {
                 Assert.Equal("ack", (await client.ExchangeAsync(open, Token)).Kind);
@@ -733,6 +735,10 @@ public sealed partial class CompanionAccessTests
                 await client.ExchangeAsync(new(surface, "supply", 1, data), Token);
                 var result = await client.ExchangeAsync(new(surface, "take", 0, default), Token);
                 Assert.Equal(data, result.Data.ToArray());
+                launch = true;
+                Task<RuntimeBrowserServiceFrame> TakeLaunch() => client.ExchangeAsync(new(surface, "take", 0, default), Token);
+                if (desktop) Assert.Equal("launch", (await TakeLaunch()).Kind);
+                else Assert.Equal(CompanionMessage.Unavailable, (await Assert.ThrowsAsync<CompanionRequestException>(TakeLaunch)).Code);
                 await revoke();
             }, desktop: desktop);
         }

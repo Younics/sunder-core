@@ -23,8 +23,8 @@ internal sealed class CompanionServicePeer(int pid)
 }
 
 internal sealed class CompanionBrowserServices(
-    CompanionBrowserDelivery delivery, CompanionBrowserAccess access, PackageSessionState sessions,
-    RuntimeRpcBroker broker, RuntimeRpcPolicyOptions limits) : IDisposable
+    CompanionBrowserDelivery delivery, CompanionBrowserAccess access, RuntimeSessionOwner owner,
+    RuntimeRpcBroker broker, RuntimeRpcPolicyOptions limits, PackageCallbackServer callbackServer) : IDisposable
 {
     private readonly object _gate = new();
     // Prepared documents use the same individually authorized callers as
@@ -141,6 +141,7 @@ internal sealed class CompanionBrowserServices(
         var presentation = frame.Presentation!;
         var key = presentation.Key;
         var desktop = slot.Connection.Desktop;
+        var sessions = owner.State;
         await delivery.RequireViewAsync(presentation, frame.ViewId!, token, desktop);
         using var lease = sessions.AcquireLease();
         if (lease.Generation != key.SessionGeneration
@@ -152,6 +153,7 @@ internal sealed class CompanionBrowserServices(
 
         SunderUiAccess? selection = null;
         CompanionPackageSettings? settings = null;
+        CompanionPackageCallbacks? callbacks = null;
         IReadOnlyList<string>? browserMethods = null;
         bool rpc;
         if (manifest.Ui is { } ui)
@@ -160,9 +162,13 @@ internal sealed class CompanionBrowserServices(
             var view = ui.Views.SingleOrDefault(view => view.ViewId == frame.ViewId) ?? throw Unavailable();
             selection = view.Access.ForConnection(desktop);
             rpc = !selection.RpcMethods.IsEmpty;
-            if (!selection.Settings.IsEmpty && !view.ShowInHotbar && view.ViewId == source.PackageId + ".settings"
+            if (!view.ShowInHotbar && view.ViewId == source.PackageId + ".settings"
                 && (source.HostRoles & PackageHostRoles.Runtime) != 0)
-                settings = new(sessions, key, selection.Settings, source.Kind);
+            {
+                if (!selection.Settings.IsEmpty) settings = new(sessions, key, selection.Settings, source.Kind);
+                if (desktop && view.Access.Desktop?.CallbackHandlers is { Length: > 0 } handlers)
+                    callbacks = new(owner, callbackServer, key, source.Kind, handlers);
+            }
         }
         else
         {
@@ -173,7 +179,7 @@ internal sealed class CompanionBrowserServices(
             rpc = capabilities.Contains(SunderPackageFormat.RpcV1Capability, StringComparer.Ordinal);
             browserMethods = target.BrowserAccess?.RpcMethods ?? [];
         }
-        if (!rpc && settings is null) throw Unavailable();
+        if (!rpc && settings is null && callbacks is null) throw Unavailable();
 
         // This caller never enters the native App session table. Its identity,
         // activation and contract uses come exclusively from the active source.
@@ -191,7 +197,7 @@ internal sealed class CompanionBrowserServices(
             };
             caller.BindSession(lease.Session);
         }
-        var surface = new CompanionServiceSurface(frame.SurfaceId, key, caller, broker, lease.GenerationRetirementToken, settings);
+        var surface = new CompanionServiceSurface(frame.SurfaceId, key, caller, broker, lease.GenerationRetirementToken, settings, callbacks);
         try
         {
             if (!sessions.ExecuteIfCurrent(lease, () =>

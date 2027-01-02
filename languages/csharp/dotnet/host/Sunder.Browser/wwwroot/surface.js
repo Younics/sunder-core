@@ -16,21 +16,44 @@ export function create() {
 // The untrusted child supplies only the operation body and local call number.
 // The managed companion attaches the selected inventory, view and surface.
 function enqueue(surface, message) {
-    const { call, action, body } = message ?? {};
+    const { call, action } = message ?? {};
+    let body = message?.body;
     if (!Number.isInteger(call) || call < 1 || call > 2147483647 || typeof body !== "string" ||
         surface.queue.length >= 64 || surface.queued + body.length > 1048576) return false;
     if (action === "submit") {
         if (surface.calls.size >= 32 || call !== surface.last + 1 || body.length === 0) return false;
         surface.last = call;
-        surface.calls.set(call, "waiting");
+        let state = "waiting";
+        if (surface.settingsPackage) {
+            let request;
+            try { request = JSON.parse(body); }
+            catch { return false; }
+            // An empty request preserves the call sequence and fails at the
+            // Host without dispatching an unsolicited or stale Worker operation.
+            if (request?.operation === "callbacks.start") {
+                if (!startSignIn(surface, call)) body = "{}";
+            } else if (request?.operation === "callbacks.launch") {
+                state = "launch";
+                const flow = surface.signIn;
+                if (flow?.ticket && !flow.launch && request.arguments?.launchUri === flow.ticket &&
+                    document.activeElement === surface.frame && document.hasFocus()) flow.launch = call;
+                else body = "{}";
+            } else if (request?.operation === "callbacks.cancel" && surface.signIn?.ticket &&
+                surface.signIn.ticket === "sunder-callback:" + request.arguments?.callbackSessionId) {
+                surface.signIn.finish(false, false);
+            }
+        }
+        surface.calls.set(call, state);
     } else if (surface.calls.get(call) === "item" &&
         ((action === "advance" && !body) || (action === "supply" && body.length <= 27308))) {
         // One base64-encoded 20 KiB fragment at most. Empty supply means EOF.
         surface.calls.set(call, "waiting");
     } else if (action === "cancel" && call <= surface.last && !body) {
-        // A terminal reply may already be in transit to the frame.
-        if (!surface.calls.has(call)) return true;
-        surface.calls.delete(call);
+        // A start reply in transit still owns a pending sign-in, even after
+        // this shell removed its call from the ordinary service table.
+        const flow = surface.signIn;
+        if (!surface.calls.delete(call) && flow?.start !== call) return true;
+        if (flow?.start === call || flow?.launch === call) flow.finish(false, flow.start !== call);
     } else return false;
     return push(surface, `${call}:${action}:${body}`, body.length);
 }
@@ -45,12 +68,15 @@ function push(surface, entry, size = entry.length) {
     return true;
 }
 
+function userRequest(surface) {
+    return surface.interactive && !surface.blocked && !surface.frame.inert && !document.hidden &&
+        document.activeElement === surface.frame && navigator.userActivation?.isActive;
+}
+
 function viewMessage(surface, {view, id, body, phase}) {
     if (view === "open") {
         if (surface.pending || typeof body !== "string" || body.length > 8192) return false;
-        const {frame} = surface;
-        if (!surface.interactive || surface.blocked || frame.inert || document.hidden ||
-            document.activeElement !== frame || !navigator.userActivation?.isActive) {
+        if (!userRequest(surface)) {
             surface.port.postMessage({view:"denied"});
             return true;
         }
@@ -109,10 +135,116 @@ export async function wait(surface) {
 
 export function reply(surface, call, kind, body) {
     if (surface.closed) throw new Error();
-    if (surface.calls.get(call) !== "waiting") return;
+    const state = surface.calls.get(call);
+    const flow = surface.signIn;
+    if (flow?.launch === call) {
+        if (state !== "launch") return;
+        if (kind !== "launch") return flow.finish(false);
+        surface.calls.set(call, "confirming");
+        confirmLaunch(surface, flow, body);
+        return;
+    }
+    if (state !== "waiting" && state !== "launch") return;
+    if (flow?.start === call) {
+        if (kind !== "value") return flow.finish(false, false);
+        let result;
+        try { result = JSON.parse(body); } catch { return flow.finish(false); }
+        if (!/^[a-f0-9]{32}$/.test(result?.callbackSessionId) ||
+            result.launchUri !== "sunder-callback:" + result.callbackSessionId ||
+            result.state !== 0 || result.packageId !== surface.settingsPackage) return flow.finish(false);
+        flow.ticket = result.launchUri;
+    }
+    if (kind === "launch" || state === "launch") {
+        kind = "failed";
+        body = "";
+    }
     if (kind === "item") surface.calls.set(call, "item");
     else surface.calls.delete(call);
     surface.port.postMessage({call, kind, body});
+}
+
+// Remember the initiating gesture through asynchronous Worker startup. Parking
+// or cancelling the view invalidates even a reply already in transit.
+function startSignIn(surface, start) {
+    if (!userRequest(surface) || !document.hasFocus() || window !== top || surface.signIn ||
+        document.querySelector("dialog[open]")) return false;
+    const events = new AbortController();
+    const flow = surface.signIn = {start, finish};
+    function finish(opened, cancelStart = !opened) {
+        if (surface.signIn !== flow) return;
+        surface.signIn = null;
+        events.abort();
+        clearTimeout(flow.timer);
+        flow.dialog?.close();
+        flow.dialog?.remove();
+        if (surface.closed) return;
+        if (cancelStart && !push(surface, `${start}:cancel:`, 0)) return close(surface);
+        const call = flow.launch ?? start;
+        if (surface.calls.delete(call))
+            surface.port.postMessage({call, kind:opened ? "value" : "failed", body:opened ? "true" : ""});
+    }
+    const cancel = () => finish(false);
+    const options = {signal:events.signal};
+    window.addEventListener("pagehide", cancel, options);
+    window.addEventListener("blur", () => { if (!flow.opening) cancel(); }, options);
+    surface.frame.addEventListener("blur", () => { if (!flow.dialog) cancel(); }, options);
+    flow.timer = setTimeout(cancel, 120000);
+    return true;
+}
+
+// Only a Host launch reply can reach this dialog. Never send its destination
+// to the document, put it in the DOM, or block the service loop awaiting input.
+function confirmLaunch(surface, flow, body) {
+    const cancel = () => flow.finish(false);
+    const active = () => surface.signIn === flow && surface.interactive && !surface.blocked && !surface.closed &&
+        !surface.frame.inert && surface.frame.isConnected && !document.hidden && document.hasFocus();
+    const dialog = document.createElement("dialog");
+    if (!active() || document.activeElement !== surface.frame ||
+        !dialog.showModal || document.querySelector("dialog[open]")) return cancel();
+    try {
+        const {uri, expires} = JSON.parse(body);
+        if (typeof uri !== "string" || uri.length > 4096 || /[\s\\#\x00-\x1f\x7f]/.test(uri) ||
+            !/^https?:\/\/[^/?@]+(?:[/?]|$)/i.test(uri) ||
+            !Number.isSafeInteger(expires) || expires <= Date.now()) return cancel();
+        const url = new URL(uri);
+        if (url.username || url.password || url.protocol !== "https:" &&
+            !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?]|$)/i.test(uri)) return cancel();
+        dialog.className = "shell-dialog sign-in";
+        dialog.setAttribute("aria-labelledby", "sign-in-title");
+        dialog.innerHTML = `<h2 id="sign-in-title">Continue sign-in?</h2>
+            <p><strong></strong> wants to open this site in your browser:</p><p><bdi></bdi></p>
+            <footer><button type="button" autofocus>Cancel</button><button type="button">Open site</button></footer>`;
+        dialog.querySelector("strong").textContent = surface.settingsPackage;
+        dialog.querySelector("bdi").textContent = url.origin;
+        const [back, open] = dialog.querySelectorAll("button");
+        back.onclick = cancel;
+        dialog.oncancel = dialog.onclose = cancel;
+        open.onclick = event => {
+            if (!event.isTrusted || !navigator.userActivation?.isActive || !dialog.open || !active() ||
+                Date.now() >= expires || flow.opening) return cancel();
+            flow.opening = true;
+            let site;
+            try {
+                // noopener on window.open returns null even on success. Open
+                // an empty tab, detach it before navigation and inherit the
+                // shell's no-referrer policy. A blocked tab must fail promptly.
+                site = window.open("about:blank", "_blank");
+                if (!site || site.closed) return cancel();
+                site.opener = null;
+                if (site.opener !== null) throw new Error();
+                site.location.replace(url.href);
+                flow.finish(true);
+            } catch {
+                site?.close();
+                cancel();
+            }
+        };
+        flow.dialog = dialog;
+        clearTimeout(flow.timer);
+        flow.timer = setTimeout(cancel, Math.min(60000, expires - Date.now()));
+        document.body.append(dialog);
+        dialog.showModal();
+    } catch { cancel(); }
 }
 
 export function add(surface, name, bytes) {
@@ -270,6 +402,7 @@ function updateInput(surface) {
     frame.style.pointerEvents = blocked ? "none" : "";
     frame.classList.toggle("compact", !!surface.compact && !blocked);
     if (blocked) {
+        surface.signIn?.finish(false);
         if (surface.closed || surface.blocked || document.hidden) surface.entered?.();
         if (document.activeElement === frame) frame.blur();
         frame.tabIndex = -1;
@@ -437,6 +570,7 @@ export function changeTheme(surface, light) {
 export async function show(surface, viewId, entry, theme, drafts = false, localDesktop = false) {
     if (surface.closed || surface.port) throw new Error();
     surface.theme = theme;
+    if (localDesktop && viewId.endsWith(".settings")) surface.settingsPackage = viewId.slice(0, -9);
     const {frame, rows} = surface;
     if (typeof entry !== "string" || !/\.m?js$/.test(entry) || !rows.some(([name]) => name === entry)
         || new Set(rows.map(([name]) => name)).size !== rows.length) throw new Error("Invalid presentation entry.");
@@ -543,6 +677,7 @@ export function hold(surface) {
     const {frame} = surface;
     if (surface.closed || !surface.interactive || surface.blocked || frame.inert ||
         !frame.isConnected || document.hidden) return null;
+    surface.signIn?.finish(false);
     const scope = document.createElement("div");
     if (!scope.startViewTransition || !scope.moveBefore) return null;
     scope.className = "last-frame";

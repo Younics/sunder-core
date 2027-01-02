@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Platform;
 using Sunder.Sdk.Abstractions;
+using Sunder.Sdk.Callbacks;
 using Sunder.Sdk.Packaging;
 using Sunder.Sdk.Rpc;
 using Sunder.Sdk.Services;
@@ -68,16 +69,37 @@ public sealed class Picker : UserControl, IPackageViewNavigationTarget
 public sealed class Settings : UserControl, IPackageViewNavigationTarget
 {
     private readonly ISunderRpcClient _rpc;
+    private readonly IPackageCallbackClient _callbacks;
 
-    public Settings(ISunderRpcClient rpc)
+    public Settings(ISunderRpcClient rpc, IPackageContext context)
     {
         _rpc = rpc;
+        _callbacks = context.Callbacks;
+        if (_callbacks.IsAvailable && rpc.ResourceProfile is null) throw new InvalidDataException();
         Content = new TextBlock { Text = "Settings panel" };
     }
 
     public async ValueTask OnNavigatedToAsync(PackageViewNavigationContext context, CancellationToken token)
     {
         if (_rpc.ResourceProfile is null) return;
+        if (_callbacks.IsAvailable)
+        {
+            // A declined launch is an ordinary operation failure. The same
+            // Settings view must be able to start a new sign-in afterwards.
+            var declined = await _callbacks.StartAsync("example.sign-in", cancellationToken: token);
+            try
+            {
+                await _callbacks.OpenLaunchUriAsync(declined.LaunchUri!, token);
+                throw new InvalidDataException("A declined launch was accepted.");
+            }
+            catch (InvalidOperationException) { }
+            await _callbacks.CancelAsync(declined.CallbackSessionId, token);
+            var pending = await _callbacks.StartAsync("example.sign-in", cancellationToken: token);
+            if (pending.IsTerminal || pending.LaunchUri?.Scheme != "sunder-callback") throw new InvalidDataException();
+            await _callbacks.OpenLaunchUriAsync(pending.LaunchUri, token);
+            var result = await _callbacks.WaitForCompletionAsync(pending.CallbackSessionId, TimeSpan.FromSeconds(5), token);
+            if (result.State != PackageCallbackSessionState.Completed) throw new InvalidDataException();
+        }
         await using var active = await _rpc.CreateCallScopeAsync(cancellationToken: token);
         var transient = await _rpc.CreateCallScopeAsync(cancellationToken: token);
         await transient.DisposeAsync();

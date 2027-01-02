@@ -57,7 +57,7 @@ internal static class CompanionBrowserRules
             "idle" => result.Call == 0 && result.Data.IsEmpty,
             "end" or "failed" => result.Call > 0 && result.Data.IsEmpty,
             "part" => result.Call > 0 && result.Data.Length == RuntimeBrowserServiceFrame.MaxFragmentBytes,
-            "value" or "item" or "error" => result.Call > 0 && result.Data.Length is > 0 and <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
+            "value" or "item" or "error" or "launch" => result.Call > 0 && result.Data.Length is > 0 and <= RuntimeBrowserServiceFrame.MaxFragmentBytes,
             _ => false,
         };
     }

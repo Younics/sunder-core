@@ -22,7 +22,7 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
         {
             await session.ExchangeAsync(new(_id, "open", 0, default,
                 new(inventory.Key, inventory.ProjectionIdentity, 0), view.ViewId), token);
-            var receive = ReceiveAsync(stop.Token);
+            var receive = ReceiveAsync(!view.ShowInHotbar && view.ViewId == inventory.Key.PackageId + ".settings", stop.Token);
             var send = SendAsync(first, stop.Token);
             await Task.WhenAny(receive, send);
             stop.Cancel();
@@ -81,7 +81,7 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
         }
     }
 
-    private async Task ReceiveAsync(CancellationToken token)
+    private async Task ReceiveAsync(bool settings, CancellationToken token)
     {
         var take = new RuntimeBrowserServiceFrame(_id, "take", 0, default);
         using var buffer = new MemoryStream();
@@ -91,6 +91,7 @@ internal sealed class CompanionServiceClient(IRemoteSession session, ICompanionS
             var reply = await session.ExchangeAsync(take, token);
             token.ThrowIfCancellationRequested();
             if (!CompanionBrowserRules.Matches(take, reply)) throw new InvalidDataException();
+            if (reply.Kind == "launch" && (!settings || !session.Host.Workspace || partial != 0)) throw new InvalidDataException();
             if (reply.Kind == "idle") continue;
             if (partial != 0 && (partial != reply.Call || reply.Data.IsEmpty)
                 || buffer.Length + reply.Data.Length > MaxMessageBytes)

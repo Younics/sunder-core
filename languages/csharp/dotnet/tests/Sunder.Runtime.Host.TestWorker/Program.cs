@@ -247,7 +247,8 @@ var advertisedContributions = new Dictionary<string, object?>
 {
     ["settingsSchema"] = settingsSchema,
     ["storageMigrations"] = storageMigrations,
-    ["callbackHandlers"] = mode is "v2-callback-mismatch" or "v2-retained-recovery" ? new[] { "fixture.callback" } : Array.Empty<string>(),
+    ["callbackHandlers"] = mode is "v2-callback-mismatch" or "v2-retained-recovery" or "v2-desktop-callback"
+        ? new[] { "fixture.callback" } : Array.Empty<string>(),
     ["authHandler"] = false,
     ["rpcProviders"] = hello.RootElement.GetProperty("providers"),
     ["candidateLifecycle"] = false,
@@ -365,7 +366,7 @@ while (true)
         });
         continue;
     }
-    if (type == "host.callback-start" && mode is "v2-callback-mismatch" or "v2-retained-recovery")
+    if (type == "host.callback-start" && mode is "v2-callback-mismatch" or "v2-retained-recovery" or "v2-desktop-callback")
     {
         var value = root.GetProperty("value");
         await WriteFrameAsync(output, new
@@ -379,13 +380,27 @@ while (true)
                 packageId = mode == "v2-callback-mismatch" ? "wrong.package" : packageId,
                 callbackSessionId = value.GetProperty("callbackSessionId").GetString(),
                 flow = "browser",
-                launchUrl = "https://example.invalid/callback",
+                launchUrl = mode == "v2-desktop-callback"
+                    ? $"https://example.invalid/authorize?state={value.GetProperty("callbackSessionId").GetString()}"
+                    : "https://example.invalid/callback",
                 message = mode == "v2-callback-mismatch" ? "mismatched" : "started",
             },
         });
         continue;
     }
-    if (type == "host.callback-complete" && mode == "v2-retained-recovery")
+    if (type == "host.callback-cancel" && mode == "v2-desktop-callback")
+    {
+        await WriteFrameAsync(output, new
+        {
+            type = "worker.callback-cancelled",
+            id = root.GetProperty("id").GetString(),
+            activationId = root.GetProperty("activationId").GetString(),
+            sessionGeneration = root.GetProperty("sessionGeneration").GetInt64(),
+            value = (object?)null,
+        });
+        continue;
+    }
+    if (type == "host.callback-complete" && mode is "v2-retained-recovery" or "v2-desktop-callback")
     {
         await WriteFrameAsync(output, new
         {

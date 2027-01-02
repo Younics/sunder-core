@@ -1,5 +1,6 @@
 import { apiTokenOwner, bindApiContext, createApiContext, type ApiContext, type ApiToken } from "./api";
 import { createUiTransport, request } from "./ui-transport";
+export { runUiCallback, type UiCallbackResult } from "./ui-callback";
 export type { ApiContext, ApiToken, ServiceStream } from "./api";
 export type { RpcCallOptions } from "./core";
 export { SunderContent } from "./content";

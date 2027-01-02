@@ -105,7 +105,8 @@ export interface UiViewConfig extends AppViewConfig {
     readonly settings?: readonly string[];
     readonly stackProviders?: readonly string[];
     readonly resources?: readonly ("rpc.content.read" | "rpc.content.write")[];
-    readonly desktop?: { readonly rpcMethods?: readonly string[]; readonly settings?: readonly string[] };
+    readonly desktop?: { readonly rpcMethods?: readonly string[]; readonly settings?: readonly string[];
+      readonly callbackHandlers?: readonly string[] };
   };
 }
 
@@ -552,12 +553,19 @@ function validateUi(value: unknown, packageId: string): UiConfig {
     let desktop;
     if (access.desktop !== undefined) {
       const extra = record(access.desktop, "access.desktop");
-      only(extra, "rpcMethods", "settings");
+      only(extra, "rpcMethods", "settings", "callbackHandlers");
+      const callbackHandlers = list(extra.callbackHandlers, "desktop.callbackHandlers", 16, v => /^[a-zA-Z0-9._-]{1,128}$/u.test(v));
+      if (extra.callbackHandlers !== undefined) {
+        if (!callbackHandlers.length || view.showInHotbar || view.viewId !== `${packageId}.settings`)
+          throw new Error("Desktop callbacks require handlers on the hidden settings view.");
+        requireUnique(callbackHandlers.map(id => id.toLowerCase()), "Desktop callback handler");
+      }
       desktop = {
         rpcMethods: list(extra.rpcMethods, "desktop.rpcMethods", 512 - rpcMethods.length - extensionMethods.length, method),
         settings: list(extra.settings, "desktop.settings", 256 - settings.length, setting),
+        ...(callbackHandlers.length ? { callbackHandlers } : {}),
       };
-      if (!desktop.rpcMethods.length && !desktop.settings.length) throw new Error("Empty UI desktop access.");
+      if (!desktop.rpcMethods.length && !desktop.settings.length && !callbackHandlers.length) throw new Error("Empty UI desktop access.");
       requireUnique([...settings, ...desktop.settings], "UI setting");
       for (const name of desktop.rpcMethods) local.add(name);
     }

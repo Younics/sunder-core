@@ -22,6 +22,9 @@ internal sealed class PackageCallbackSessionStore
             {
                 throw new RuntimeUnavailableException("Package callback sessions are shutting down.");
             }
+            key.Presentation.ThrowIfCancellationRequested();
+            if (key.Presentation.CanBeCanceled && _starts.Keys.Any(k => k.Presentation == key.Presentation))
+                throw new RuntimeConflictException("Finish or cancel the current sign-in first.");
             if (_starts.TryGetValue(key, out var existing))
             {
                 return new(existing, IsOwner: false);
@@ -42,7 +45,7 @@ internal sealed class PackageCallbackSessionStore
     {
         lock (_syncRoot)
         {
-            if (_stopping
+            if (_stopping || session.StartKey.Presentation.IsCancellationRequested
                 || !_sessions.TryGetValue(session.SessionId, out var current)
                 || !ReferenceEquals(current, session)
                 || session.State != PackageCallbackLifecycleState.Starting)
@@ -74,15 +77,32 @@ internal sealed class PackageCallbackSessionStore
         }
     }
 
-    public PackageCallbackSessionResponse? GetStatus(string packageId, string sessionId, Guid activationId)
+    // The local callback path/state and the presentation's ticket are separate.
+    // A re-opened document has a new lifetime, even when it reuses a surface ID.
+    private ActivePackageCallbackSession? FindCallerLocked(string packageId, string sessionId, Guid activationId,
+        CancellationToken presentation)
+    {
+        var session = presentation.CanBeCanceled
+            ? _sessions.Values.FirstOrDefault(s => s.StartKey.Presentation == presentation && s.CallerSessionId == sessionId)
+            : _sessions.GetValueOrDefault(sessionId);
+        return session is not null && session.StartKey.Presentation == presentation && !presentation.IsCancellationRequested
+            && session.ActivationId == activationId && string.Equals(session.PackageId, packageId, StringComparison.OrdinalIgnoreCase)
+            ? session : null;
+    }
+
+    public PackageCallbackSessionResponse? GetStatus(string packageId, string sessionId, Guid activationId,
+        bool claimLaunch, CancellationToken presentation)
     {
         lock (_syncRoot)
         {
-            return _sessions.TryGetValue(sessionId, out var session)
-                   && session.ActivationId == activationId
-                   && string.Equals(session.PackageId, packageId, StringComparison.OrdinalIgnoreCase)
-                ? session.Status
-                : null;
+            var session = FindCallerLocked(packageId, sessionId, activationId, presentation);
+            if (claimLaunch)
+            {
+                if (!presentation.CanBeCanceled || session is not { State: PackageCallbackLifecycleState.Pending, LaunchClaimed: false })
+                    return null;
+                session.LaunchClaimed = true;
+            }
+            return session?.Status;
         }
     }
 
@@ -90,16 +110,13 @@ internal sealed class PackageCallbackSessionStore
         string packageId,
         string sessionId,
         Guid activationId,
-        DateTimeOffset removeAtUtc)
+        DateTimeOffset removeAtUtc,
+        CancellationToken presentation)
     {
         lock (_syncRoot)
         {
-            if (!_sessions.TryGetValue(sessionId, out var session)
-                || session.ActivationId != activationId
-                || !string.Equals(session.PackageId, packageId, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
+            var session = FindCallerLocked(packageId, sessionId, activationId, presentation);
+            if (session is null) return null;
 
             if (session.State == PackageCallbackLifecycleState.Completing)
             {
@@ -119,7 +136,7 @@ internal sealed class PackageCallbackSessionStore
                 return null;
             }
 
-            session.CallbackServer.UnregisterHandler(sessionId);
+            session.CallbackServer.UnregisterHandler(session.SessionId);
             session.State = PackageCallbackLifecycleState.Cancelled;
             session.ExpiresAtUtc = removeAtUtc;
             session.Status = session.Status! with
@@ -146,6 +163,8 @@ internal sealed class PackageCallbackSessionStore
         {
             if (!_sessions.TryGetValue(sessionId, out var session)
                 || session.ActivationId != activationId
+                || session.StartKey.Presentation.IsCancellationRequested
+                || session.StartKey.Presentation.CanBeCanceled && !session.LaunchClaimed
                 || session.State != PackageCallbackLifecycleState.Pending)
             {
                 return null;
@@ -241,6 +260,11 @@ internal sealed class PackageCallbackSessionStore
             PackageCallbackCancellationReason.PackageUnloaded,
             beginShutdown: false);
 
+    internal IReadOnlyList<PackageCallbackCancellationWork> RemovePresentation(CancellationToken presentation, int? startCall)
+        => CancelWhere(session => presentation.CanBeCanceled && session.StartKey.Presentation == presentation
+                && (startCall is null || session.StartKey.PresentationCall == startCall),
+            PackageCallbackCancellationReason.CallerRequested, beginShutdown: false);
+
     public IReadOnlyList<PackageCallbackCancellationWork> Clear()
         => CancelWhere(
             static _ => true,
@@ -285,6 +309,11 @@ internal sealed class PackageCallbackSessionStore
             {
                 if (session.State == PackageCallbackLifecycleState.Completing)
                 {
+                    if (reason == PackageCallbackCancellationReason.CallerRequested && !session.CompletionCancellationRequested)
+                    {
+                        session.CompletionCancellationRequested = true;
+                        cancellations.Add(new(session, reason, CancelCompletion: true));
+                    }
                     continue;
                 }
                 if (session.State is PackageCallbackLifecycleState.Starting or PackageCallbackLifecycleState.Pending)
@@ -333,7 +362,9 @@ internal readonly record struct PackageCallbackStartKey(
     string PackageId,
     Guid ActivationId,
     string CallbackHandlerId,
-    string ParametersKey);
+    string ParametersKey,
+    CancellationToken Presentation,
+    int PresentationCall);
 
 internal readonly record struct PackageCallbackStartReservation(
     ActivePackageCallbackSession Session,
@@ -363,6 +394,8 @@ internal sealed class ActivePackageCallbackSession(
     public Guid ActivationId { get; } = activationId;
     public PackageCallbackStartKey StartKey { get; } = startKey;
     public string SessionId { get; } = sessionId;
+    public string CallerSessionId { get; } = startKey.Presentation.CanBeCanceled ? Guid.NewGuid().ToString("N") : sessionId;
+    public bool LaunchClaimed { get; set; }
     public IPackageCallbackHandler Handler { get; } = handler;
     public PackageCallbackServer CallbackServer { get; } = callbackServer;
     public DateTimeOffset ExpiresAtUtc { get; set; } = expiresAtUtc;
