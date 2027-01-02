@@ -722,7 +722,8 @@ jobs:
           file=artifacts/native-sdk/sunder-native
           test "$(shasum -a 256 "$file" | cut -d ' ' -f 1)" = "$SDK_UNSIGNED_SHA256"
           codesign --force --options runtime --timestamp --keychain "$APPLE_KEYCHAIN_PATH" \
-            --sign "$APPLE_SIGN_APP_IDENTITY" --entitlements scripts/release/macos/supervisor.entitlements.plist "$file"
+            --sign "$APPLE_SIGN_APP_IDENTITY" --identifier com.younics.sunder.native \
+            --entitlements scripts/release/macos/native-tool.entitlements.plist "$file"
           codesign --verify --strict "$file"
           codesign --display --verbose=4 "$file" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           echo "signed=$(shasum -a 256 "$file" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"

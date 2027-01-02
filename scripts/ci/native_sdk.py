@@ -3,8 +3,10 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -178,6 +180,21 @@ def executable(rid):
     return "sunder-native.exe" if rid.startswith("win-") else "sunder-native"
 
 
+def verify_macos(binary, *, distribution):
+    """The standalone .NET tool needs JIT, but loads no third-party native libraries."""
+    requirement = ["-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"] if distribution else []
+    ci.run("codesign", "--verify", "--strict", *requirement, binary)
+    details = subprocess.check_output(["codesign", "--display", "--verbose=4", binary], stderr=subprocess.STDOUT, text=True)
+    flags = re.search(r"\bflags=0x[0-9a-f]+\(([^)]+)\)", details)
+    c.require("Identifier=com.younics.sunder.native" in details.splitlines()
+              and flags and "runtime" in flags[1].split(",")
+              and (not distribution or re.search(r"^Timestamp=.+$", details, re.MULTILINE)),
+              "Missing standalone tool identifier, hardened runtime or secure timestamp")
+    entitlements = subprocess.check_output(["codesign", "--display", "--entitlements", "-", binary])
+    c.require(plistlib.loads(entitlements) == {"com.apple.security.cs.allow-jit": True},
+              "Unexpected standalone tool entitlements")
+
+
 def build(rid, checksum):
     require_runner(rid)
     files = inputs(checksum)
@@ -201,6 +218,12 @@ def build(rid, checksum):
     ci.run("dotnet", "publish", project, "-r", rid, "--no-restore", "-o", OUT / "publish", *props,
            "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true", "-warnaserror")
     path = OUT / "publish" / executable(rid)
+    if rid.startswith("osx-"):
+        # Exercise the actual hardened runtime on both Macs even for validation
+        # without release credentials. Only the protected job can sign for distribution.
+        ci.run("codesign", "--force", "--options", "runtime", "--sign", "-", "--identifier", "com.younics.sunder.native",
+               "--entitlements", ROOT / "scripts/release/macos/native-tool.entitlements.plist", path)
+        verify_macos(path, distribution=False)
     c.require(ci.run(path, "--version", capture=True) == tool["version"], "Evaluated generator version differs")
     shutil.copyfile(path, BUILT / path.name)
     for notice, data in native_notices.dotnet(project, rid).items():
@@ -320,11 +343,10 @@ def consumers(rid, checksum):
     binary = unpack_tool(archive, rid, archive_sha, OUT / "installed")
     tool_sha = digest(binary)
     c.require((tool_sha != built[binary.name]) == requires_signature(rid), "Unexpected executable signing state")
-    if requires_signature(rid):
-        if rid.startswith("win-"):
-            ci.run("pwsh", "-NoProfile", "-File", ROOT / "scripts/release/sign-native-tool.ps1", "-Verify", binary)
-        else:
-            ci.run("codesign", "--verify", "--strict", "-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", binary)
+    if rid.startswith("osx-"):
+        verify_macos(binary, distribution=requires_signature(rid))
+    elif requires_signature(rid):
+        ci.run("pwsh", "-NoProfile", "-File", ROOT / "scripts/release/sign-native-tool.ps1", "-Verify", binary)
     c.require(ci.run(binary, "--version", capture=True) == tool["version"], "Wrong extracted generator version")
     if "crate-source.json" in files:
         # Its original dependency lock can predate the current workspace.

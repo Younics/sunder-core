@@ -224,8 +224,11 @@ manifest and locked dependencies aligned with the selected crate.
 4. Dispatch `mode: release`, `scope: native-sdk` from protected `main` for that
    first publication. It selects all three streams. The signing environment
    signs and timestamps Windows executables and signs and notarizes the exact
-   macOS ZIPs. Separate native runners test the resulting distributions without
-   signing credentials. Windows ARM64 signing uses the x64 signing client;
+   macOS ZIPs. Both Mac producers exercise the hardened runtime with an ad hoc
+   signature and only the .NET JIT entitlement. Distribution requires a
+   timestamped Developer ID Application signature from the configured team.
+   Separate native runners test the resulting distributions without signing
+   credentials. Windows ARM64 signing uses the x64 signing client;
    qualification runs on ARM64. Both Windows jobs require the approved
    publisher's DER-encoded certificate subject SHA-256 in `eng/release/tooling.json`.
    Review that identity against previously verified public installers before

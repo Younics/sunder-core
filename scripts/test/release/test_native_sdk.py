@@ -2,6 +2,7 @@
 import copy
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -76,6 +77,23 @@ class NativeSdkTests(unittest.TestCase):
         for digest, message in ((expected, "changed"), (sdk.digest(archive), "inventory")):
             with self.assertRaisesRegex(ValueError, message):
                 sdk.unpack_tool(archive, "osx-arm64", digest, self.root / "rejected")
+
+    def test_mac_tool_requires_hardened_jit_only_and_a_timestamp_for_distribution(self):
+        entitlements = (sdk.ROOT / "scripts/release/macos/native-tool.entitlements.plist").read_bytes()
+        identifier = "Identifier=com.younics.sunder.native\n"
+        ad_hoc = identifier + "CodeDirectory v=20500 flags=0x10002(adhoc,runtime)\n"
+        signed = identifier + "CodeDirectory v=20500 flags=0x10000(runtime)\nTimestamp=Jan 1, 2027\n"
+        extra = plistlib.dumps({**plistlib.loads(entitlements), "com.apple.security.cs.disable-library-validation": True})
+        with patch.object(sdk.ci, "run") as verify, patch.object(sdk.subprocess, "check_output") as inspect:
+            inspect.side_effect = [ad_hoc, entitlements, signed, entitlements]
+            sdk.verify_macos("tool", distribution=False)
+            sdk.verify_macos("tool", distribution=True)
+            self.assertIn("anchor apple generic", verify.call_args.args[-2])
+            for details, permissions in ((ad_hoc, entitlements), (signed.replace("(runtime)", "(none)"), entitlements),
+                                         (signed.replace(identifier, ""), entitlements), (signed, extra)):
+                inspect.side_effect = [details, permissions]
+                with self.assertRaises(ValueError):
+                    sdk.verify_macos("tool", distribution=True)
 
     def test_shared_adapter_and_crate_must_come_from_original_producer(self):
         for name in ("view.css", "view.mjs", self.crate["archives"]["any"]):

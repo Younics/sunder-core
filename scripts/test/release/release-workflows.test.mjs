@@ -120,6 +120,8 @@ test("native tools cross a protected signing job and return to unprivileged nati
   assert.ok(signing.indexOf("native_sdk.py sign-output") < signing.indexOf("notarytool submit"));
   assert.ok(signing.indexOf("notarytool submit") < signing.indexOf("actions/upload-artifact"));
   assert.match(signing, /jq -e '\.status == "Accepted"'/u);
+  assert.match(signing, /codesign --force --options runtime --timestamp[\s\S]+--identifier com\.younics\.sunder\.native[\s\S]+--entitlements scripts\/release\/macos\/native-tool\.entitlements\.plist/u);
+  assert.ok(signing.includes('grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"'));
   assert.match(signing, /sign-native-tool.ps1 artifacts\/native-sdk\/sunder-native.exe/u);
   assert.equal(signing.match(/steps\.verified\.outputs\.unsigned/gu)?.length, 2);
   assert.ok(signing.includes("SDK_SIGNED_EXECUTABLE_SHA256: ${{ steps.win.outputs.signed || steps.mac.outputs.signed }}"));
