@@ -48,8 +48,11 @@ Every Manifest V1 Runtime target requires `worker-protocol.v2` and selects exact
 Installed package catalogs accept only current schema 5 records with complete provenance, capability grants, content identity, and inventory. Older catalogs and package layouts are rejected without migration or rewrite. `Unknown` remains valid explicit provenance for current unmanaged packages, and those packages can adopt a Registry source through the normal source-adoption operation.
 
 SDK-backed targets contain distinct versioned capability ids. SDK-baseline tokens
-are removed. Every Runtime target additionally requires `rpc.v1`,
-`execution-runtime.v1` and `worker-protocol.v2`. Missing, malformed, mismatched or
+are removed. Every Runtime target additionally requires `rpc.v1` and
+`worker-protocol.v2`. Module Workers require `execution-runtime.v1`;
+[standalone Workers](../specs/ui/v1/portable-package.md#worker-targets)
+require `core.v1` and `native-worker.v1` on a separate V3 profile.
+Missing, malformed, mismatched or
 unsupported metadata is rejected before target code runs.
 
 Developer packages own their release versions and dependency ranges. Current Node

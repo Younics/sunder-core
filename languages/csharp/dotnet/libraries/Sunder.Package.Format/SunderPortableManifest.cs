@@ -66,15 +66,22 @@ internal sealed record SunderPortableManifest(SunderPackageManifest Package, Sun
         if (package?.Targets is not { } targets || targets.Count > SunderPackageFormat.SupportedRuntimeIdentifiers.Count
             || targets.Count == 0 && ui is null)
             throw new InvalidDataException("A portable package requires targets and at least one Worker or UI.");
+        var errors = new List<string>();
         foreach (var target in targets)
         {
-            if (target is not { Role: SunderPackageFormat.RuntimeHostRole, Kind: SunderPackageFormat.WorkerTargetKind,
-                    Views: null, BrowserAccess: null, AvaloniaVersion: null, ExecutionRuntime: { } runtime }
-                || !SunderPackageFormat.IsRuntimeIdentifier(target.Rid) || !Supported(target.TargetFramework, runtime))
+            if (target is not { Role: SunderPackageFormat.RuntimeHostRole,
+                    Views: null, BrowserAccess: null, AvaloniaVersion: null }
+                || !SunderPackageFormat.IsRuntimeIdentifier(target.Rid))
+                throw new InvalidDataException("Expected an exact-platform Worker.");
+            if (target.Kind == SunderPackageFormat.NativeWorkerTargetKind)
+                errors.AddRange(SunderPackageManifestValidator.ValidateTargetMetadata(target));
+            else if (target.Kind != SunderPackageFormat.WorkerTargetKind || target.ExecutionRuntime is not { } runtime
+                     || !Supported(target.TargetFramework, runtime))
                 throw new InvalidDataException("Expected a supported exact-platform Worker and matching execution runtime ABI.");
         }
 
-        var errors = new List<string>();
+        if (targets.Any(target => target!.Kind == SunderPackageFormat.NativeWorkerTargetKind))
+            PackageTargetValidator.ValidateWorkerAgreement(targets.Select(target => target!).ToArray(), errors);
         SunderPackageManifestValidator.ValidateIdentity(package, "portable", errors);
         PackageDependencyValidator.Validate(package.DependsOn, errors);
         ui?.Validate(package, errors);

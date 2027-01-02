@@ -86,12 +86,52 @@ letters, digits, hyphens or underscores. Casing alone cannot distinguish
 parameters. Cross-package navigation still requires both parties' approval
 and authorization by the active Host.
 
-Workers retain their existing module and protocol requirements. Select the
-supported .NET profile or Node major independently of the UI. All Worker
-targets agree on the runtime requirement, module ABI, framework, SDK version
-and entry point. The entry must resolve to a nonempty file in the exact
-target's payload union. The shared model projection and contract descriptors
-remain mandatory as in the existing archive format.
+## Worker targets
+
+Select one Worker kind and SDK version for the package, independently of
+the UI. Both kinds use `sunder.worker.v2`, `rpc.v1`, the shared model
+projection and the existing contract descriptor and permission rules.
+
+- `worker`: the supported .NET profile or Node major. All targets agree
+  on the runtime requirement, module ABI, framework and entry point. The
+  module must resolve to a nonempty file in the exact target's payload union.
+- `native-worker`: a standalone executable for each declared RID. This
+  kind requires manifest V3 and its own Host profile. Omit `targetFramework`,
+  `executionRuntime`, `views`, `browserAccess` and `avaloniaVersion`. Do
+  not request `execution-runtime.v1` or `worker-framework-selection.v1`.
+
+For example:
+
+```json
+{
+  "role": "runtime",
+  "rid": "linux-x64",
+  "kind": "native-worker",
+  "entryPoint": "bin/worker",
+  "sdkVersion": "1.0.0",
+  "requiredHostCapabilities": [
+    "core.v1", "native-worker.v1", "rpc.v1", "worker-protocol.v2"
+  ]
+}
+```
+
+The four listed capabilities are mandatory. The logical entry point is
+`bin/worker.exe` on Windows and `bin/worker` on Linux and macOS. Its only
+source is `payload/runtime/<rid>/<entryPoint>`. Each RID has exactly this
+one file (64 MiB maximum). Only `assets/` and `contracts/` are allowed
+under `payload/shared/`; there is no `payload/runtime/shared/` layer.
+
+Inspection reads bounded PE32+, ELF64 or thin Mach-O load metadata and
+checks the exact CPU, executable entry and supported system libraries.
+Bundle application code in the executable. Search paths and package-supplied
+loader dependencies are unsupported. Inspection never loads the image or
+certifies that it will work on the target OS. Run the exact artifact on
+each supported platform before publication.
+
+Native code runs with the Host user's operating-system privileges.
+Supervision controls process lifetime and provides no security sandbox.
+Installation requires explicit local approval for the selected release.
+RPC access remains subject to its own grants.
 
 ## Full and partial inspections
 

@@ -53,7 +53,7 @@ internal static class PackageTargetValidator
             ValidateKind(target, errors, "Package");
             ValidateExecutionRuntime(target, errors, "Package");
             if (target.Role == SunderPackageFormat.RuntimeHostRole
-                && target.Kind == SunderPackageFormat.WorkerTargetKind)
+                && target.Kind is SunderPackageFormat.WorkerTargetKind or SunderPackageFormat.NativeWorkerTargetKind)
             {
                 workerTargets.Add(target);
             }
@@ -85,6 +85,11 @@ internal static class PackageTargetValidator
                     {
                         errors.Add($"Package target '{key}' entry point '{target.EntryPoint}' is empty.");
                     }
+                    else if (target.Kind == SunderPackageFormat.NativeWorkerTargetKind && index is not null
+                             && index[physicalEntryPoint.ToString()].Size is < 64 or > NativeWorkerProfile.MaximumImageBytes)
+                    {
+                        errors.Add($"Package target '{key}' native Worker must be between 64 bytes and 64 MiB.");
+                    }
                 }
                 PackageWebViewValidator.ValidateResolvedIcons(target, plan, errors, "Package");
             }
@@ -95,6 +100,8 @@ internal static class PackageTargetValidator
         }
 
         ValidateWorkerAgreement(workerTargets, errors);
+        if (workerTargets.Any(t => t.Kind == SunderPackageFormat.NativeWorkerTargetKind))
+            NativeWorkerProfile.ValidatePaths(paths, errors);
         if (acquiredTargets is not null)
         {
             if (acquiredTargets.Any(key => !targetKeys.Contains(key)))
@@ -187,6 +194,10 @@ internal static class PackageTargetValidator
         {
             errors.Add($"{prefix} target '{DisplayKey(target)}' must declare sdkVersion as strict SemVer 2.0.");
         }
+        if (target.Kind == SunderPackageFormat.NativeWorkerTargetKind &&
+            (!SunderPackageFormat.IsRuntimeIdentifier(target.Rid) || target.EntryPoint != NativeWorkerProfile.EntryPoint(target.Rid!)
+             || target.TargetFramework is not null || target.Views is not null))
+            errors.Add($"{prefix} native Worker '{DisplayKey(target)}' requires the exact platform entryPoint and no targetFramework or views.");
         if (target.Kind == SunderPackageFormat.AvaloniaTargetKind)
         {
             if (!IsDotNetTargetFramework(target.TargetFramework))
@@ -261,12 +272,23 @@ internal static class PackageTargetValidator
         else if (seen.Contains(SunderPackageFormat.BrowserBridgeV1Capability))
             errors.Add($"{prefix} target '{DisplayKey(target)}' cannot require the Browser bridge.");
 
+        if (target.Kind != SunderPackageFormat.NativeWorkerTargetKind && seen.Contains(SunderPackageFormat.NativeWorkerV1Capability))
+            errors.Add($"{prefix} only a native Worker may require '{SunderPackageFormat.NativeWorkerV1Capability}'.");
+
         if (!string.Equals(target.Role, SunderPackageFormat.RuntimeHostRole, StringComparison.Ordinal))
         {
             return;
         }
 
-        RequireRuntimeCapability(target, seen, SunderPackageFormat.ExecutionRuntimeV1Capability, errors, prefix);
+        if (target.Kind == SunderPackageFormat.NativeWorkerTargetKind)
+        {
+            RequireRuntimeCapability(target, seen, "core.v1", errors, prefix);
+            RequireRuntimeCapability(target, seen, SunderPackageFormat.NativeWorkerV1Capability, errors, prefix);
+            if (seen.Contains(SunderPackageFormat.ExecutionRuntimeV1Capability)
+                || seen.Contains(SunderPackageFormat.WorkerFrameworkSelectionV1Capability))
+                errors.Add($"{prefix} native Worker '{DisplayKey(target)}' cannot require an execution runtime or framework selection.");
+        }
+        else RequireRuntimeCapability(target, seen, SunderPackageFormat.ExecutionRuntimeV1Capability, errors, prefix);
         RequireRuntimeCapability(target, seen, SunderPackageFormat.RpcV1Capability, errors, prefix);
         RequireRuntimeCapability(target, seen, SunderPackageFormat.WorkerProtocolV2Capability, errors, prefix);
         foreach (var capability in seen.Where(static capability =>
@@ -353,14 +375,16 @@ internal static class PackageTargetValidator
         var first = workerTargets[0];
         foreach (var target in workerTargets.Skip(1))
         {
-            if (!string.Equals(target.ExecutionRuntime?.Id, first.ExecutionRuntime?.Id, StringComparison.Ordinal)
+            if (target.Kind != first.Kind
+                || !string.Equals(target.ExecutionRuntime?.Id, first.ExecutionRuntime?.Id, StringComparison.Ordinal)
                 || !string.Equals(target.ExecutionRuntime?.VersionRange, first.ExecutionRuntime?.VersionRange, StringComparison.Ordinal)
                 || !string.Equals(target.ExecutionRuntime?.ModuleAbi, first.ExecutionRuntime?.ModuleAbi, StringComparison.Ordinal)
                 || !string.Equals(target.TargetFramework, first.TargetFramework, StringComparison.Ordinal)
                 || !string.Equals(target.SdkVersion, first.SdkVersion, StringComparison.Ordinal)
-                || !string.Equals(target.EntryPoint, first.EntryPoint, StringComparison.Ordinal))
+                || target.Kind != SunderPackageFormat.NativeWorkerTargetKind &&
+                   !string.Equals(target.EntryPoint, first.EntryPoint, StringComparison.Ordinal))
             {
-                errors.Add("Package Worker targets must agree on executionRuntime, targetFramework, sdkVersion, and entryPoint.");
+                errors.Add("Package Worker targets must agree on kind, executionRuntime, targetFramework, sdkVersion, and entryPoint.");
                 return;
             }
         }
