@@ -157,7 +157,11 @@ class PackageReleaseTests(unittest.TestCase):
                     for member, text in template_files.items():
                         package.writestr(member, text)
                 if name == build and version == "4.1.0":
-                    package.writestr("Sdk/Sdk.props", "<Project><PropertyGroup><_SunderDefaultWorkerVersion>3.3.0</_SunderDefaultWorkerVersion></PropertyGroup></Project>")
+                    package.writestr("Sdk/Sdk.props", """<Project><PropertyGroup>
+                        <_SunderDefaultWorkerVersion>3.3.0</_SunderDefaultWorkerVersion>
+                        <_SunderDefaultAvaloniaVersion>1.8.0</_SunderDefaultAvaloniaVersion>
+                        <_SunderDefaultStacksVersion>1.9.0</_SunderDefaultStacksVersion>
+                    </PropertyGroup></Project>""")
 
         def download(row, directory):
             write_package(directory / row["archive"], row["name"], row["version"])
@@ -174,7 +178,8 @@ class PackageReleaseTests(unittest.TestCase):
             with patch.object(sdk, "package_history", return_value={"present": True}), \
                  patch.object(sdk, "download_dependency", side_effect=download) as fetched:
                 sdk.feed(plan, candidate, feed)
-            self.assertEqual({(template, "6.0.0"), (build, "4.1.0"), (worker, "3.4.0"), (worker, "3.3.0")},
+            self.assertEqual({(template, "6.0.0"), (build, "4.1.0"), (worker, "3.4.0"), (worker, "3.3.0"),
+                              ("Sunder.Sdk.Avalonia", "1.8.0"), ("Sunder.Sdk.Stacks", "1.9.0")},
                              {(call.args[0]["name"], call.args[0]["version"]) for call in fetched.call_args_list})
             self.assertEqual(original, plan)
             self.assertEqual(candidate_bytes, {name: (feed / name).read_bytes() for name in candidate_bytes})
@@ -184,21 +189,23 @@ class PackageReleaseTests(unittest.TestCase):
             records = sdk.c.decode((feed / "test-feed.json").read_bytes())["packages"]
             self.assertEqual([(row["name"], row["version"]) for row in primary],
                              [(row["name"], row["version"]) for row in records])
-            self.assertFalse(any("retainedLegacyStarter" in row for row in records))
+            self.assertFalse(any("retainedLegacyStarter" in row or "retainedSampleStarter" in row for row in records))
 
             creator = "@younics/create-sunder-package"
-            for selected in (True, False):
-                with self.subTest(candidate=selected):
+            for selected, template_version in ((True, "1.5.0"), (False, "1.5.0"), (True, "1.6.0"), (False, "1.6.0")):
+                with self.subTest(candidate=selected, template=template_version):
                     rows = [dict(kind=kind, name=name, version=version, archive=metadata.archive_name(kind, name, version), selected=selected)
-                            for kind, name, version in (("nuget", template, "1.5.0"), ("npm", creator, "1.4.0"))]
+                            for kind, name, version in (("nuget", template, template_version), ("npm", creator, "1.4.0"))]
                     for row in rows:
                         write_package(candidate / row["archive"], row["name"], row["version"])
-                    output = root / str(selected)
+                    output = root / f"{selected}-{template_version}"
                     with patch.object(sdk, "package_history", return_value={"present": True}), \
                          patch.object(sdk, "download_dependency", side_effect=download):
                         sdk.feed(dict(packages=rows), candidate, output)
                     for row in sdk.c.decode((output / "test-feed.json").read_bytes())["packages"]:
-                        self.assertEqual(not selected, row.get("retainedLegacyStarter", False))
+                        old_preset = row["name"] == creator or template_version == "1.5.0"
+                        self.assertEqual(not selected and old_preset, row.get("retainedLegacyStarter", False))
+                        self.assertEqual(not selected and row["name"] == template, row.get("retainedSampleStarter", False))
 
     def test_protected_main_source_is_automatic_not_an_approval_variable(self):
         plan = sdk.select(self.packages, SOURCE, [], lambda _: None)

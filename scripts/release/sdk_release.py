@@ -279,6 +279,7 @@ def feed(plan, candidate, directory):
     # These published generators predate the portable presets. Never infer a
     # missing feature from candidate contents or skip a candidate consumer.
     last_legacy = {"Sunder.Package.Templates": "1.5.0", "@younics/create-sunder-package": "1.4.0"}
+    last_sample = {"Sunder.Package.Templates": "1.6.0"}
     for row in plan["packages"]:
         test_row = dict(row)
         if not row["selected"]:
@@ -290,6 +291,9 @@ def feed(plan, candidate, directory):
         if not row["selected"] and row["name"] in last_legacy:
             if metadata.version_key(record["version"], row["kind"] == "nuget") <= metadata.version_key(last_legacy[row["name"]]):
                 record["retainedLegacyStarter"] = True
+        if not row["selected"] and row["name"] in last_sample:
+            if metadata.version_key(record["version"], row["kind"] == "nuget") <= metadata.version_key(last_sample[row["name"]]):
+                record["retainedSampleStarter"] = True
         packages.append(record)
         if row["selected"]:
             shutil.copyfile(candidate / row["archive"], directory / row["archive"])
@@ -313,14 +317,16 @@ def feed(plan, candidate, directory):
             nuspec = nuget_xml(archive, names[0])
             pins = packaged_template_pins(archive, known) if row["name"] == "Sunder.Package.Templates" else []
             if row["name"] == "Sunder.Package.Build" and "Sdk/Sdk.props" in archive.namelist():
-                # A retained template can resolve an older project SDK whose
-                # implicit Worker differs from this release's candidate.
-                defaults = nuget_xml(archive, "Sdk/Sdk.props").findall(".//_SunderDefaultWorkerVersion")
-                if defaults:
-                    c.require(len(defaults) == 1 and defaults[0].text, "Ambiguous Worker pin in packaged Build SDK")
-                    version = defaults[0].text
-                    metadata.version_key(version, True)
-                    pins.append(("Sunder.Sdk.Worker", version))
+                # The project SDK supplies the role dependencies on first
+                # restore. Preserve its pins even for a retained generator.
+                props = nuget_xml(archive, "Sdk/Sdk.props")
+                for role in ("Worker", "Avalonia", "Stacks"):
+                    defaults = props.findall(f".//_SunderDefault{role}Version")
+                    if defaults:
+                        c.require(len(defaults) == 1 and defaults[0].text, f"Ambiguous {role} pin in packaged Build SDK")
+                        version = defaults[0].text
+                        metadata.version_key(version, True)
+                        pins.append(("Sunder.Sdk." + role, version))
             for dependency in nuspec.iter():
                 name, constraint = dependency.get("id", ""), dependency.get("version", "")
                 if dependency.tag.rsplit("}", 1)[-1] != "dependency" or name.casefold() not in known: continue

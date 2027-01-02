@@ -10,6 +10,8 @@
          Avalonia dependencies where the reference DLL has the same name. -->
     <CopyLocalLockFileAssemblies Condition="'$(CopyLocalLockFileAssemblies)' == ''">true</CopyLocalLockFileAssemblies>
     <_SunderDefaultWorkerVersion>1.6.0</_SunderDefaultWorkerVersion>
+    <_SunderDefaultAvaloniaVersion>1.5.0</_SunderDefaultAvaloniaVersion>
+    <_SunderDefaultStacksVersion>1.5.0</_SunderDefaultStacksVersion>
     <_SunderPackageBuildSdkDirectory>$(MSBuildThisFileDirectory)</_SunderPackageBuildSdkDirectory>
     <!-- Offline inspection tools may explicitly reference the matching validator.
          Ordinary packages acquire no additional assembly or runtime dependency. -->

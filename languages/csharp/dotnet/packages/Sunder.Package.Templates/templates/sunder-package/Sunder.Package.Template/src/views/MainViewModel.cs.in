@@ -3,10 +3,10 @@ using Sunder.Sdk.Abstractions;
 
 namespace Sunder.Package.Template.Views;
 
-public sealed class DefaultPackageViewModel(IPackageContext packageContext, ISampleService sample)
+public sealed class MainViewModel(IPackageContext packageContext, IGreetingsService greetings)
 {
     public string PackageId { get; } = packageContext.PackageId.ToUpperInvariant();
 
     public Task<string> GreetAsync(string name, CancellationToken cancellationToken)
-        => sample.GreetAsync(name, cancellationToken);
+        => greetings.GreetAsync(new(name), cancellationToken);
 }

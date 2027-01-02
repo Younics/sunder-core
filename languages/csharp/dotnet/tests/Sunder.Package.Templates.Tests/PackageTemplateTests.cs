@@ -60,7 +60,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.True(File.Exists(packagePath), $"Template package was not created: {packagePath}");
             var payload = Path.Combine(Path.GetDirectoryName(packageProject)!, "templates", "sunder-package", "Sunder.Package.Template");
             Assert.True(File.Exists(Path.Combine(payload, "Sunder.Package.Template.csproj.in")));
-            Assert.True(File.Exists(Path.Combine(payload, "Views", "DefaultPackageView.axaml.in")));
+            Assert.True(File.Exists(Path.Combine(payload, "src/views/MainView.axaml.in")));
             Assert.Empty(Directory.GetFiles(payload, "*.csproj", SearchOption.AllDirectories));
             Assert.Empty(Directory.GetFiles(payload, "*.cs", SearchOption.AllDirectories));
             Assert.Empty(Directory.GetFiles(payload, "*.axaml", SearchOption.AllDirectories));
@@ -68,7 +68,8 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             {
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName.EndsWith(".in", StringComparison.Ordinal));
                 Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/Sunder.Package.Template.csproj", StringComparison.Ordinal));
-                Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/Views/DefaultPackageView.axaml", StringComparison.Ordinal));
+                Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/src/views/MainView.axaml", StringComparison.Ordinal));
+                Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/assets/icon.png", StringComparison.Ordinal));
                 var configuration = Assert.Single(
                     archive.Entries,
                     entry => entry.FullName == "content/sunder-package/.template.config/template.json");
@@ -82,15 +83,15 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 Assert.False(dependencyRange.TryGetProperty("defaultValue", out _));
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName.Contains(".Protocol/", StringComparison.Ordinal)
                     || entry.FullName.EndsWith(".rpc.json", StringComparison.Ordinal));
-                var service = Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/SampleService.cs", StringComparison.Ordinal));
+                var service = Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/src/services/GreetingsService.cs", StringComparison.Ordinal));
                 using var serviceReader = new StreamReader(service.Open());
                 var serviceSource = await serviceReader.ReadToEndAsync();
                 Assert.Contains("[SunderService]", serviceSource, StringComparison.Ordinal);
                 Assert.Contains("using Sunder.Sdk.Services;", serviceSource, StringComparison.Ordinal);
                 Assert.DoesNotContain("Sunder.Sdk.Rpc", serviceSource, StringComparison.Ordinal);
                 Assert.Contains("Task<string> GreetAsync", serviceSource, StringComparison.Ordinal);
-                Assert.Contains("IAsyncEnumerable<string>", serviceSource, StringComparison.Ordinal);
-                Assert.DoesNotContain("SampleRequest", serviceSource, StringComparison.Ordinal);
+                Assert.Contains("record GreetRequest(", serviceSource, StringComparison.Ordinal);
+                Assert.DoesNotContain("IAsyncEnumerable", serviceSource, StringComparison.Ordinal);
                 Assert.Single(archive.Entries, entry => entry.FullName.EndsWith("/sunder-contracts.lock.json", StringComparison.Ordinal));
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName.EndsWith("/sunder-contracts.owned.json", StringComparison.Ordinal));
             }
@@ -138,7 +139,6 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "--packageName",
                 packageName,
                 "--withAvalonia",
-                "--portable",
                 "--withStacks",
                 "--withPackageDependency",
                 "--dependencyPackageId",
@@ -151,22 +151,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 .Where(path => Path.GetExtension(path) is ".csproj" or ".props" or ".axaml")
                 .Select(XDocument.Load)
                 .ToArray();
-            var sunderReferences = xmlFiles
-                .SelectMany(static document => document.Descendants("PackageReference"))
-                .Where(reference => reference.Attribute("Include")?.Value.StartsWith("Sunder.", StringComparison.Ordinal) == true)
-                .ToArray();
-            var authoredDependencies = TemplateDependencies(payload);
-            Assert.Equal(authoredDependencies.Keys.Order(StringComparer.Ordinal),
-                sunderReferences.Select(reference => reference.Attribute("Include")!.Value).Order(StringComparer.Ordinal));
-            Assert.All(sunderReferences, reference =>
-            {
-                var version = reference.Attribute("Version")!.Value;
-                Assert.Equal(authoredDependencies[reference.Attribute("Include")!.Value], version);
-                // Maker can select an unpublished package from a developer feed
-                // only when the generated project requests that exact version.
-                Assert.True(version is ['[', .., ']'] && SemanticVersion.TryParse(version[1..^1], out _),
-                    $"The generated {reference.Attribute("Include")!.Value} reference needs an exact pin.");
-            });
+            Assert.Empty(xmlFiles.SelectMany(document => document.Descendants("PackageReference")));
+            Assert.Empty(xmlFiles.SelectMany(document => document.Descendants("Import")));
+            Assert.Empty(Directory.GetFiles(output, "*.props", SearchOption.AllDirectories));
             var generatedSdk = XDocument.Load(Path.Combine(output, "Escaped.Sample.csproj")).Root!.Attribute("Sdk")!.Value;
             var authoredSdk = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in")).Root!.Attribute("Sdk")!.Value;
             Assert.Equal(authoredSdk, generatedSdk);
@@ -174,7 +161,6 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.StartsWith(buildSdk, generatedSdk, StringComparison.Ordinal);
             Assert.True(SemanticVersion.TryParse(generatedSdk[buildSdk.Length..], out _),
                 "The generated MSBuild SDK must retain the template's explicit version.");
-            Assert.DoesNotContain(sunderReferences, reference => reference.Attribute("Include")!.Value == "Sunder.Package.Build");
 
             // NuGet's reference-version getter must retain the referenced SDK's
             // exact version, never the independently versioned consumer's value.
@@ -201,7 +187,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.False(File.Exists(Path.Combine(output, "Escaped.Sample.Worker", "Escaped.Sample.Worker.csproj")));
             Assert.False(Directory.Exists(Path.Combine(output, "Escaped.Sample.App")));
             Assert.Empty(Directory.EnumerateFiles(output, "*.rpc.json", SearchOption.AllDirectories));
-            Assert.True(File.Exists(Path.Combine(output, "Services", "SampleService.cs")));
+            Assert.True(File.Exists(Path.Combine(output, "src/services/GreetingsService.cs")));
+            Assert.Equal(["bin/", "obj/", "*.sunderpkg"], await File.ReadAllLinesAsync(Path.Combine(output, ".gitignore")));
+            Assert.True(File.Exists(Path.Combine(output, "tests/check.cs")));
             Assert.True(File.Exists(Path.Combine(output, "sunder-contracts.lock.json")));
             Assert.False(Directory.Exists(Path.Combine(output, "Escaped.Sample")));
             Assert.Empty(Directory.EnumerateFiles(output, "Program.cs", SearchOption.AllDirectories));
@@ -215,13 +203,13 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(payload, "sunder-contracts.lock.json")), generatedLock);
             Assert.DoesNotContain((byte)'\r', generatedLock);
             Assert.Equal("1.0.0", Assert.Single(generatedProject.Descendants("Version")).Value);
-            Assert.Equal("true", Assert.Single(generatedProject.Descendants("SunderPackagePortable")).Value);
+            Assert.Equal("true", Assert.Single(generatedProject.Descendants("SunderStacks")).Value);
             var grant = Assert.Single(generatedProject.Descendants("SunderUiView"));
-            Assert.Equal("escaped.sample.default", grant.Attribute("Include")?.Value);
-            Assert.Equal("escaped.sample.sample:sample:greet", grant.Attribute("RpcMethods")?.Value);
+            Assert.Equal("escaped.sample.main", grant.Attribute("Include")?.Value);
+            Assert.Equal("escaped.sample.greetings:greetings:greet", grant.Attribute("RpcMethods")?.Value);
             Assert.Equal(2, grant.Attributes().Count());
             foreach (var setting in new[] { "IsPackable", "SunderPackageProject", "RestorePackagesWithLockFile",
-                         "CopyLocalLockFileAssemblies", "RuntimeIdentifiers", "PackageReference" })
+                         "CopyLocalLockFileAssemblies", "RuntimeIdentifiers", "PackageReference", "SunderPackagePortable", "ImplicitUsings", "Nullable" })
                 Assert.Empty(generatedProject.Descendants(setting));
 
             var workerProject = XDocument.Load(Path.Combine(
@@ -242,36 +230,30 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             Assert.Empty(workerProject.Descendants("SunderPackageTarget"));
             Assert.Empty(workerProject.Descendants("SunderContractBundle"));
             Assert.Empty(workerProject.Descendants("SunderRpcProvider"));
-            var stackProperties = XDocument.Load(Path.Combine(
-                output,
-                "Stacks",
-                "Stacks.PackageReferences.props"));
-            Assert.Empty(stackProperties.Descendants("SunderRpcProvider"));
-            Assert.Empty(stackProperties.Descendants("Target"));
-            Assert.Equal("buildTransitive", Assert.Single(stackProperties.Descendants("PackageReference")).Attribute("ExcludeAssets")?.Value);
-            var stackSource = await File.ReadAllTextAsync(Path.Combine(output, "Stacks", "StackSupport.cs"));
+            var stackSource = await File.ReadAllTextAsync(Path.Combine(output, "src/services/StackSupport.cs"));
             Assert.Contains("SunderServiceProvider(typeof(IPackageStackContributor)", stackSource, StringComparison.Ordinal);
             Assert.Contains("using Sunder.Sdk.Services;", stackSource, StringComparison.Ordinal);
             Assert.DoesNotContain("Sunder.Sdk.Rpc", stackSource, StringComparison.Ordinal);
             Assert.DoesNotContain("CreateSunderRpcProviderRegistration()", stackSource, StringComparison.Ordinal);
             Assert.DoesNotContain("SunderStackContributorRpc", stackSource, StringComparison.Ordinal);
-            var model = await File.ReadAllTextAsync(Path.Combine(output, "Views", "DefaultPackageViewModel.cs"));
-            Assert.Contains("ISampleService", model, StringComparison.Ordinal);
+            var model = await File.ReadAllTextAsync(Path.Combine(output, "src/views/MainViewModel.cs"));
+            Assert.Contains("IGreetingsService", model, StringComparison.Ordinal);
+            Assert.Contains("greetings.GreetAsync(new(name), cancellationToken)", model, StringComparison.Ordinal);
             Assert.DoesNotContain("CreateCallScopeAsync", model, StringComparison.Ordinal);
 
-            var packageMetadata = await File.ReadAllTextAsync(Path.Combine(output, "PackageMetadata.cs"));
+            var packageMetadata = await File.ReadAllTextAsync(Path.Combine(output, "src/PackageMetadata.cs"));
             Assert.Contains("Name = \"Package & \\\"Quoted\\\" <Name> \\\\ Path\"", packageMetadata, StringComparison.Ordinal);
 
-            var view = XDocument.Load(Path.Combine(output, "Views", "DefaultPackageView.axaml"));
+            var view = XDocument.Load(Path.Combine(output, "src/views/MainView.axaml"));
             Assert.Equal(
                 "{}" + packageName,
                 view.Descendants().Single(element => element.Name.LocalName == "TextBlock"
                     && element.Attribute("Classes")?.Value == "title").Attribute("Text")?.Value);
             var nameInput = Assert.Single(view.Descendants(), element => element.Name.LocalName == "TextBox");
             Assert.Equal("Sunder App", nameInput.Attribute("PlaceholderText")?.Value);
-            Assert.Equal("256", nameInput.Attribute("MaxLength")?.Value);
+            Assert.Null(nameInput.Attribute("MaxLength")); // UTF-16 limits would reject 256 supplementary scalars.
             Assert.Null(nameInput.Attribute("Watermark"));
-            var sampleService = await File.ReadAllTextAsync(Path.Combine(output, "Services", "SampleService.cs"));
+            var sampleService = await File.ReadAllTextAsync(Path.Combine(output, "src/services/GreetingsService.cs"));
             Assert.Contains("const string packageName = \"Package & \\\"Quoted\\\" <Name> \\\\ Path\"", sampleService, StringComparison.Ordinal);
             Assert.DoesNotContain("#if", sampleService, StringComparison.Ordinal);
 
@@ -291,12 +273,6 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             TryDeleteDirectory(root);
         }
     }
-
-    private static Dictionary<string, string> TemplateDependencies(string payload)
-        => Directory.EnumerateFiles(payload, "*.in", SearchOption.AllDirectories)
-            .Where(path => path.EndsWith(".csproj.in", StringComparison.Ordinal) || path.EndsWith(".props.in", StringComparison.Ordinal))
-            .Select(XDocument.Load).SelectMany(document => document.Descendants("PackageReference"))
-            .ToDictionary(reference => reference.Attribute("Include")!.Value, reference => reference.Attribute("Version")!.Value);
 
     private static string PackageVersion(string packages, string id) =>
         XDocument.Load(Path.Combine(packages, id, id + ".csproj")).Descendants("Version").Single().Value;
@@ -321,10 +297,10 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             var templateVersion = PackageVersion(packages, "Sunder.Package.Templates");
             var buildSdkVersion = XDocument.Load(Path.Combine(payload, "Sunder.Package.Template.csproj.in"))
                 .Root!.Attribute("Sdk")!.Value.Split('/')[1];
-            // The SDK must supply the exact reviewed Worker in a fresh cache.
-            var workerVersion = XDocument.Load(Path.Combine(packages, "Sunder.Package.Build/Sdk/Sdk.props"))
-                .Descendants("_SunderDefaultWorkerVersion").Single().Value;
-            Assert.Equal(PackageVersion(packages, "Sunder.Sdk.Worker"), workerVersion);
+            var defaults = XDocument.Load(Path.Combine(packages, "Sunder.Package.Build/Sdk/Sdk.props"));
+            foreach (var role in new[] { "Worker", "Avalonia", "Stacks" })
+                Assert.Equal(PackageVersion(packages, "Sunder.Sdk." + role),
+                    defaults.Descendants("_SunderDefault" + role + "Version").Single().Value);
             Assert.Equal(PackageVersion(packages, "Sunder.Package.Build"), buildSdkVersion);
             AssertSuccess(await RunDotnetAsync(repositoryRoot, "pack", Path.Combine(project, "Sunder.Package.Templates.csproj"),
                 "-c", ResolveConfiguration(), "--no-restore", "-o", root, "-p:GeneratePackageOnBuild=false"));
@@ -352,7 +328,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             var versions = Path.Combine(root, "versions");
             foreach (var version in new[] { "1.999.0", "2.0.0" })
             {
-                foreach (var package in new[] { "Sunder.Sdk", "Sunder.Sdk.Worker" })
+                foreach (var package in new[] { "Sunder.Sdk", "Sunder.Sdk.Worker", "Sunder.Sdk.Avalonia", "Sunder.Sdk.Stacks" })
                     AssertSuccess(await RunDotnetAsync(repository, "pack",
                         Path.Combine(packages, package, package + ".csproj"), "-c", configuration,
                         "--no-build", "--no-restore", "-o", versions, "-p:PackageVersion=" + version));
@@ -400,6 +376,57 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     Assert.Contains("package-authoring.worker-version-invalid", resolve.StandardOutput + resolve.StandardError, StringComparison.Ordinal);
                 }
             }
+
+            var managed = Directory.CreateDirectory(Path.Combine(root, "Managed")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(managed, "global.json"), $$"""
+                { "msbuild-sdks": { "Sunder.Package.Build": "{{sdkVersion}}" } }
+                """);
+            var pins = Path.Combine(managed, "Directory.Packages.props");
+            const string optionalPins = """
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="Sunder.Sdk.Worker" Version="[1.999.0]" />
+                    <PackageVersion Include="Sunder.Sdk.Avalonia" Version="[1.999.0]" />
+                    <PackageVersion Include="Sunder.Sdk.Stacks" Version="[1.999.0]" />
+                  </ItemGroup>
+                </Project>
+                """;
+            await File.WriteAllTextAsync(pins, optionalPins);
+            await File.WriteAllTextAsync(Path.Combine(managed, "Managed.csproj"), """
+                <Project Sdk="Sunder.Package.Build">
+                  <PropertyGroup><TargetFramework>net11.0</TargetFramework><SunderStacks>true</SunderStacks></PropertyGroup>
+                  <ItemGroup><SunderUiView Include="example.panel.main" /></ItemGroup>
+                </Project>
+                """);
+            AssertSuccess(await RunDotnetAsync(managed, "restore", "-warnaserror"));
+            var locked = Path.Combine(managed, "packages.lock.json");
+            var original = await File.ReadAllBytesAsync(locked);
+            using (var graph = JsonDocument.Parse(original))
+            {
+                var roles = graph.RootElement.GetProperty("dependencies").GetProperty("net11.0");
+                Assert.Equal("1.999.0", roles.GetProperty("Sunder.Sdk.Avalonia").GetProperty("resolved").GetString());
+                Assert.Equal("1.999.0", roles.GetProperty("Sunder.Sdk.Stacks").GetProperty("resolved").GetString());
+                Assert.Equal("1.999.0", roles.GetProperty("Sunder.Sdk.Worker").GetProperty("resolved").GetString());
+            }
+            AssertSuccess(await RunDotnetAsync(managed, "restore", "--locked-mode"));
+            await File.WriteAllTextAsync(pins, optionalPins.Replace("1.999.0", "2.0.0", StringComparison.Ordinal));
+            var conflict = await RunDotnetAsync(managed, "restore", "--locked-mode");
+            Assert.NotEqual(0, conflict.ExitCode);
+            Assert.Contains("NU1004", conflict.StandardOutput + conflict.StandardError, StringComparison.Ordinal);
+            Assert.Equal(original, await File.ReadAllBytesAsync(locked));
+            AssertSuccess(await RunDotnetAsync(managed, "restore", "--force-evaluate"));
+            var incompatible = await RunDotnetAsync(managed, "msbuild", "-t:ResolveReferences", "-nologo");
+            Assert.NotEqual(0, incompatible.ExitCode);
+            Assert.Contains("package-authoring.sdk-version-invalid", incompatible.StandardOutput + incompatible.StandardError, StringComparison.Ordinal);
+            // External views never select Avalonia, even with a central pin.
+            await File.WriteAllTextAsync(pins, optionalPins);
+            AssertSuccess(await RunDotnetAsync(managed, "restore", "--force-evaluate", "-p:SunderUiRoot=panel", "-p:SunderUiEntry=view.mjs", "-p:SunderStacks=false"));
+            using var external = JsonDocument.Parse(await File.ReadAllBytesAsync(locked));
+            var dependencies = external.RootElement.GetProperty("dependencies").GetProperty("net11.0");
+            Assert.True(dependencies.TryGetProperty("Sunder.Sdk.Worker", out _));
+            Assert.False(dependencies.TryGetProperty("Sunder.Sdk.Avalonia", out _));
+            Assert.False(dependencies.TryGetProperty("Sunder.Sdk.Stacks", out _));
         }
         finally { TryDeleteDirectory(root); }
     }
@@ -436,27 +463,20 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             }
 
             var packagesPath = Path.Combine(root, "packages");
+            if (shapeName == "Avalonia")
+                await PrepareBrowserFeedAsync(repositoryRoot, root, localFeed);
             // SDK resolution precedes project evaluation, so use the same isolated
             // NuGet configuration for the SDK resolver and PackageReference restore.
             await File.WriteAllTextAsync(Path.Combine(root, "NuGet.Config"), $"<configuration><config><add key=\"globalPackagesFolder\" value=\"{System.Security.SecurityElement.Escape(packagesPath)}\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders><packageSources><clear/><add key=\"local\" value=\"{System.Security.SecurityElement.Escape(localFeed)}\"/></packageSources></configuration>");
             var shapes = new[]
             {
-                new GeneratedShape("Default", [], 1, 6, HasApp: false, HasDependency: false),
-                new GeneratedShape("Avalonia", ["--withAvalonia"], 2, 12, HasApp: true, HasDependency: false),
-                new GeneratedShape(
-                    "AvaloniaNoDefaultView",
-                    ["--withAvalonia", "--noDefaultView"],
-                    1,
-                    6,
-                    HasApp: false,
-                    HasDependency: false),
-                new GeneratedShape("Stacks", ["--withStacks"], 1, 6, HasApp: false, HasDependency: false),
+                new GeneratedShape("Default", []),
+                new GeneratedShape("Avalonia", ["--withAvalonia"], HasView: true),
+                new GeneratedShape("AvaloniaNoDefaultView", ["--withAvalonia", "--noDefaultView"]),
+                new GeneratedShape("Stacks", ["--withStacks"]),
                 new GeneratedShape(
                     "HostDependency",
                     ["--withPackageDependency", "--dependencyPackageId", "host.package", "--dependencyVersionRange", ">=1.1.0 <1.2.0"],
-                    1,
-                    6,
-                    HasApp: false,
                     HasDependency: true),
             };
             foreach (var shape in shapes.Where(shape => shape.Name == shapeName))
@@ -481,16 +501,16 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 };
                 generateArguments.AddRange(shape.Options);
                 AssertSuccess(await RunDotnetAsync(repositoryRoot, generateArguments.ToArray()));
-                if (shape.Name == "AvaloniaNoDefaultView")
-                {
-                    Assert.False(File.Exists(Path.Combine(output, "Views", "DefaultPackageView.axaml")));
-                }
+                Assert.Equal(shape.HasView, File.Exists(Path.Combine(output, "src/views/MainView.axaml")));
 
                 var primaryProject = Path.Combine(output, projectName + ".csproj");
                 Assert.Single(Directory.EnumerateFiles(output, "*.csproj", SearchOption.AllDirectories));
                 var projectXml = XDocument.Load(primaryProject);
                 Assert.Empty(projectXml.Descendants("SunderPackagePortable"));
-                Assert.Empty(projectXml.Descendants("SunderUiView"));
+                Assert.Empty(projectXml.Descendants("PackageReference"));
+                Assert.Empty(projectXml.Descendants("Import"));
+                Assert.Equal(shape.HasView, projectXml.Descendants("SunderUiView").Any());
+                Assert.Equal(shape.Name == "Stacks", projectXml.Descendants("SunderStacks").Any());
                 if (shape.Name == "Stacks")
                 {
                     AssertSuccess(await RunDotnetAsync(output, "restore", primaryProject, "--disable-parallel"));
@@ -510,40 +530,47 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                         "-p:SunderContractId=sunder.stack.contributor", "-p:SunderPlatformCatalogPath=" + catalog));
                 }
                 var authored = await CaptureTemplateInputsAsync(output);
-                var build = await RunDotnetAsync(
-                    output,
-                    "build",
-                    primaryProject,
-                    "--disable-build-servers");
-                AssertSuccess(build);
+                AssertSuccess(await RunDotnetAsync(output, "restore", primaryProject));
+                var lockPath = Path.Combine(output, "packages.lock.json");
+                var firstLock = await File.ReadAllBytesAsync(lockPath);
+                AssertSuccess(await RunDotnetAsync(output, "restore", primaryProject, "--locked-mode"));
+                Assert.Equal(firstLock, await File.ReadAllBytesAsync(lockPath));
+                AssertSuccess(await RunDotnetAsync(output, "build", primaryProject, "--no-restore", "--disable-build-servers"));
+                if (shape.Name is "Default" or "Avalonia")
+                    AssertSuccess(await RunDotnetAsync(output, "run", "--file", "tests/check.cs"));
                 using (var restored = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, "packages.lock.json"))))
                 {
                     var dependencies = restored.RootElement.GetProperty("dependencies").GetProperty("net11.0");
-                    var worker = dependencies.GetProperty("Sunder.Sdk.Worker");
-                    Assert.Equal("Direct", worker.GetProperty("type").GetString());
-                    Assert.Equal($"[{worker.GetProperty("resolved").GetString()}, {worker.GetProperty("resolved").GetString()}]",
-                        worker.GetProperty("requested").GetString());
+                    Assert.Equal(shape.HasView, dependencies.TryGetProperty("Sunder.Sdk.Avalonia", out _));
+                    Assert.Equal(shape.Name == "Stacks", dependencies.TryGetProperty("Sunder.Sdk.Stacks", out _));
+                    Assert.True(dependencies.TryGetProperty("Sunder.Sdk.Worker", out _));
+                    foreach (var role in dependencies.EnumerateObject().Where(d => d.Name.StartsWith("Sunder.Sdk.", StringComparison.Ordinal)))
+                    {
+                        Assert.Equal("Direct", role.Value.GetProperty("type").GetString());
+                        var version = role.Value.GetProperty("resolved").GetString();
+                        Assert.Equal($"[{version}, {version}]", role.Value.GetProperty("requested").GetString());
+                    }
                     Assert.False(dependencies.TryGetProperty("Sunder.Package.Build", out _));
                 }
 
                 Assert.False(Directory.Exists(Path.Combine(output, projectName + ".Protocol")));
                 Assert.False(File.Exists(Path.Combine(output, "sunder-contracts.owned.json")));
                 var descriptor = SunderRpcContractDescriptor.Parse(await File.ReadAllBytesAsync(Path.Combine(output,
-                    "bin/Debug/net11.0/sunder-dev/payload/shared/contracts/sample.rpc.json")));
+                    "bin/Debug/net11.0/sunder-dev/payload/shared/contracts/greetings.rpc.json")));
                 var generatedBindingPath = Path.Combine(output, "obj", "Debug", "net11.0",
-                    "sunder-analysis", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "sunder-rpc", "bindings", "sample.g.cs");
+                    "sunder-analysis", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "sunder-rpc", "bindings", "greetings.g.cs");
                 Assert.True(File.Exists(generatedBindingPath), $"RPC binding was not generated: {generatedBindingPath}");
                 Assert.Equal(SunderRpcProtocol.DescriptorVersion, descriptor.DescriptorVersion);
-                Assert.Equal(packageId + ".sample", descriptor.ContractId);
+                Assert.Equal(packageId + ".greetings", descriptor.ContractId);
                 Assert.Equal("1.0.0", descriptor.Version);
                 Assert.Matches("^[0-9a-f]{64}$", descriptor.Sha256);
                 Assert.Matches("^[0-9a-f]{64}$", Assert.IsType<string>(descriptor.AbiSha256));
                 var packageStem = "Buildable_" + shape.Name[..1] + shape.Name[1..].ToLowerInvariant();
                 Assert.Equal(
                     SunderRpcCSharpGenerator.Generate(descriptor,
-                        $"Sunder.Generated.Packages.{packageStem}_Internal.C{packageStem}_Sample", SunderRpcCSharpAccessibility.Internal),
+                        $"Sunder.Generated.Packages.{packageStem}_Internal.C{packageStem}_Greetings", SunderRpcCSharpAccessibility.Internal),
                     await File.ReadAllTextAsync(generatedBindingPath));
-                Assert.Equal(new[] { "greet", "greet-many" }, Assert.Single(descriptor.Services).Methods.Select(method => method.MethodId).Order(StringComparer.Ordinal));
+                Assert.Equal("greet", Assert.Single(Assert.Single(descriptor.Services).Methods).MethodId);
                 Assert.False(File.Exists(Path.Combine(output, "sunder-contracts.owned.json")));
                 await AssertTemplateInputsAsync(output, authored);
                 if (shape.Name is "Default" or "Avalonia")
@@ -590,7 +617,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     "payload",
                     "shared",
                     "contracts",
-                    "sample.rpc.json");
+                    "greetings.rpc.json");
                 Assert.True(File.Exists(bundledSampleDescriptor));
                 Assert.Equal(descriptor.GetCanonicalUtf8(), await File.ReadAllBytesAsync(bundledSampleDescriptor));
                 Assert.False(File.Exists(Path.Combine(devPackage, ".sunder-generated-output")));
@@ -601,14 +628,19 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                            await File.ReadAllTextAsync(Path.Combine(devPackage, "manifest", "sunder-package.json"))))
                 {
                     Assert.Equal(1, manifest.RootElement.GetProperty("archiveFormatVersion").GetInt32());
-                    Assert.Equal(1, manifest.RootElement.GetProperty("manifestVersion").GetInt32());
+                    Assert.Equal(3, manifest.RootElement.GetProperty("manifestVersion").GetInt32());
                     Assert.Equal("1.0.0", manifest.RootElement.GetProperty("version").GetString());
                     var targets = manifest.RootElement.GetProperty("targets").EnumerateArray().ToArray();
-                    Assert.Equal(shape.BuildTargetCount, targets.Length);
-                    Assert.Contains(targets, target => target.GetProperty("role").GetString() == "runtime");
-                    Assert.Equal(
-                        shape.HasApp,
-                        targets.Any(target => target.GetProperty("role").GetString() == "app"));
+                    Assert.Equal("runtime", Assert.Single(targets).GetProperty("role").GetString());
+                    Assert.Equal(shape.HasView, manifest.RootElement.TryGetProperty("ui", out var ui));
+                    if (shape.HasView)
+                    {
+                        var view = Assert.Single(ui.GetProperty("views").EnumerateArray());
+                        Assert.Equal(packageId + ".main", view.GetProperty("viewId").GetString());
+                        Assert.Equal("/" + packageId + ".main", view.GetProperty("route").GetString());
+                        Assert.Equal(packageId + ".greetings:greetings:greet",
+                            Assert.Single(view.GetProperty("access").GetProperty("rpcMethods").EnumerateArray()).GetString());
+                    }
                     Assert.All(targets, target =>
                     {
                         var capabilities = target.GetProperty("requiredHostCapabilities")
@@ -629,23 +661,23 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     Assert.Equal(shape.Name == "Stacks" ? 2 : 1, contracts.Length);
                     var sampleContract = Assert.Single(
                         contracts,
-                        contract => contract.GetProperty("contractId").GetString() == packageId + ".sample");
+                        contract => contract.GetProperty("contractId").GetString() == packageId + ".greetings");
                     Assert.Equal("1.0.0", sampleContract.GetProperty("version").GetString());
                     Assert.Equal("package", sampleContract.GetProperty("exposure").GetString());
                     Assert.Equal(descriptor.Sha256, sampleContract.GetProperty("descriptorSha256").GetString());
                     Assert.Equal(descriptor.AbiSha256, sampleContract.GetProperty("abiSha256").GetString());
                     Assert.False(sampleContract.TryGetProperty("sha256", out _));
                     var uses = manifest.RootElement.GetProperty("usesContracts").EnumerateArray().ToArray();
-                    if (shape.HasApp)
+                    if (shape.HasView)
                     {
                         var use = Assert.Single(uses);
-                        Assert.Equal("app", use.GetProperty("role").GetString());
-                        Assert.Equal(packageId + ".sample", use.GetProperty("contractId").GetString());
+                        Assert.Equal("ui", use.GetProperty("role").GetString());
+                        Assert.Equal(packageId + ".greetings", use.GetProperty("contractId").GetString());
                         Assert.Equal("1.0.0", use.GetProperty("contractVersion").GetString());
                         Assert.Equal(descriptor.AbiSha256, use.GetProperty("abiSha256").GetString());
                         Assert.True(use.GetProperty("required").GetBoolean());
                         Assert.Equal(
-                            ["discover", "invoke", "subscribe"],
+                            ["discover", "invoke"],
                             use.GetProperty("actions").EnumerateArray()
                                 .Select(static action => action.GetString()!)
                                 .ToArray());
@@ -659,9 +691,9 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     Assert.Equal(shape.Name == "Stacks" ? 2 : 1, providers.Length);
                     var sampleProvider = Assert.Single(
                         providers,
-                        provider => provider.GetProperty("providerId").GetString() == packageId + ".sample.provider");
+                        provider => provider.GetProperty("providerId").GetString() == packageId + ".greetings.provider");
                     Assert.Equal("runtime", sampleProvider.GetProperty("role").GetString());
-                    Assert.Equal(packageId + ".sample", sampleProvider.GetProperty("contractId").GetString());
+                    Assert.Equal(packageId + ".greetings", sampleProvider.GetProperty("contractId").GetString());
                     Assert.Equal("1.0.0", sampleProvider.GetProperty("contractVersion").GetString());
                     Assert.Equal("owner", sampleProvider.GetProperty("audience").GetString());
                     Assert.Equal(descriptor.Sha256, sampleProvider.GetProperty("descriptorSha256").GetString());
@@ -690,11 +722,23 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     .ToHashSet(StringComparer.Ordinal);
                 Assert.Contains(archive.Entries, entry => entry.FullName == "manifest/sunder-package.json");
                 Assert.Contains(archive.Entries, entry => entry.FullName == "manifest/content-index.json");
-                Assert.Contains(archive.Entries, entry => entry.FullName == "payload/shared/contracts/sample.rpc.json");
+                Assert.Contains("payload/shared/contracts/greetings.rpc.json", archivePaths);
+                Assert.Contains("payload/shared/assets/icon.png", archivePaths);
                 Assert.Equal(shape.Name == "Stacks", archivePaths.Contains("payload/shared/contracts/sunder.stack.contributor.rpc.json"));
                 Assert.DoesNotContain(archivePaths, path => path.EndsWith(".Protocol.dll", StringComparison.Ordinal));
                 Assert.DoesNotContain(archivePaths, path => path.StartsWith("payload/app/", StringComparison.Ordinal)
-                    && (path.EndsWith("/Sunder.Sdk.Worker.dll", StringComparison.Ordinal) || path.EndsWith($"/{projectName}.dll", StringComparison.Ordinal)));
+                    || (path.StartsWith("payload/", StringComparison.Ordinal) &&
+                        (Path.GetFileName(path).StartsWith("Avalonia.", StringComparison.Ordinal) ||
+                         Path.GetFileName(path).StartsWith("Sunder.Sdk.Avalonia", StringComparison.Ordinal))));
+                Assert.Equal(shape.HasView, archivePaths.Contains("ui/objects.json"));
+                if (shape.HasView)
+                {
+                    using var inventory = JsonDocument.Parse(archive.GetEntry("ui/objects.json")!.Open());
+                    Assert.Equal("avalonia.mjs", inventory.RootElement.GetProperty("entry").GetString());
+                    var files = inventory.RootElement.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()!).ToArray();
+                    Assert.Contains(files, p => p.Contains("Sunder.Sdk.Avalonia", StringComparison.Ordinal));
+                    Assert.DoesNotContain(files, p => p.Contains("Sunder.Sdk.Worker", StringComparison.Ordinal) || p.Contains("Sunder.Sdk.Stacks", StringComparison.Ordinal));
+                }
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName == "sunder-package.json");
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName.StartsWith("payload/lib/", StringComparison.Ordinal));
                 Assert.DoesNotContain(archive.Entries, entry => entry.FullName.StartsWith("payload/assets/", StringComparison.Ordinal));
@@ -704,10 +748,8 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 using (var packedManifest = JsonDocument.Parse(packedManifestEntry.Open()))
                 {
                     var packedTargets = packedManifest.RootElement.GetProperty("targets").EnumerateArray().ToArray();
-                    Assert.Equal(shape.PackTargetCount, packedTargets.Length);
-                    Assert.Equal(
-                        shape.HasApp,
-                        packedTargets.Any(target => target.GetProperty("role").GetString() == "app"));
+                    Assert.Equal(6, packedTargets.Length);
+                    Assert.Equal(shape.HasView, packedManifest.RootElement.TryGetProperty("ui", out _));
                     Assert.All(packedTargets, target => AssertExactTemplateCapabilities(shape.Name, target));
                     foreach (var runtimeTarget in packedTargets.Where(static target =>
                                  target.GetProperty("role").GetString() == "runtime"))
@@ -742,7 +784,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                     Assert.Equal(firstArchiveBytes, await File.ReadAllBytesAsync(archivePath));
                 }
 
-                if (shape.HasApp)
+                if (shape.HasView)
                 {
                     var prebuiltArchivePath = Path.Combine(primaryOutput, $"{projectName}.prebuilt.sunderpkg");
                     Task<ProcessResult> PackPrebuiltAsync() => RunDotnetAsync(
@@ -784,7 +826,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
               <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <SunderPackageReference Include="{{relative}}" Role="worker" Aliases="Backend" />
-                <SunderPackageReference Include="{{relative}}" Role="app" Aliases="Frontend" />
+                <SunderPackageReference Include="{{relative}}" Role="ui" Aliases="Frontend" />
               </ItemGroup>
               <Import Project="TestReferences.targets" Sdk="{{sdk[0]}}" Version="{{sdk[1]}}" />
             </Project>
@@ -794,8 +836,8 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
             extern alias Frontend;
             internal static class RoleProbe
             {
-                public static System.Type Worker => typeof(Backend::Buildable.Avalonia.SampleService);
-                public static System.Type App => typeof(Frontend::Buildable.Avalonia.Views.DefaultPackageViewModel);
+                public static System.Type Worker => typeof(Backend::Buildable.Avalonia.GreetingsService);
+                public static System.Type View => typeof(Frontend::Buildable.Avalonia.Views.MainViewModel);
             }
             """);
         AssertSuccess(await RunDotnetAsync(directory, "build", project, "--disable-build-servers", "-p:BuildProjectReferences=false"));
@@ -827,19 +869,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
                 "-p:GeneratePackageOnBuild=false"));
             // Reuse restored third-party nupkgs, never a cached/published Sunder
             // baseline. The consumer restore is then genuinely offline.
-            using var assets = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(Path.GetDirectoryName(packageProject)!, "obj", "project.assets.json")));
-            foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
-            {
-                if (library.Value.GetProperty("type").GetString() != "package" || library.Name.StartsWith("Sunder.", StringComparison.OrdinalIgnoreCase)) continue;
-                var identity = library.Name.Split('/');
-                var filename = identity[0].ToLowerInvariant() + "." + identity[1].ToLowerInvariant() + ".nupkg";
-                var destination = Path.Combine(localFeed, filename);
-                if (File.Exists(destination)) continue;
-                var relative = library.Value.GetProperty("path").GetString()!;
-                var package = assets.RootElement.GetProperty("packageFolders").EnumerateObject()
-                    .Select(folder => Path.Combine(folder.Name, relative, filename)).First(File.Exists);
-                File.Copy(package, destination);
-            }
+            await CopyRestoredPackagesAsync(Path.GetDirectoryName(packageProject)!, localFeed);
         }
 
         var sdkVersion = PackageVersion(packages, "Sunder.Sdk");
@@ -856,6 +886,36 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
         using var buildPackage = ZipFile.OpenRead(Archive("Sunder.Package.Build"));
         Assert.DoesNotContain(buildPackage.Entries, entry => entry.FullName.Contains("BouncyCastle", StringComparison.Ordinal));
         return configuration;
+    }
+
+    private static async Task PrepareBrowserFeedAsync(string repository, string root, string feed)
+    {
+        // The publish project has its own WebAssembly-specific graph. Resolve
+        // the actual producer inputs once before isolating the consumer cache.
+        var source = Path.Combine(repository, "languages/csharp/dotnet");
+        var staging = Directory.CreateDirectory(Path.Combine(root, "presentation")).FullName;
+        var project = Path.Combine(staging, "Presentation.csproj");
+        File.Copy(Path.Combine(source, "packages/Sunder.Package.Build/Browser/Presentation.csproj.in"), project);
+        File.Copy(Path.Combine(source, "shared/BrowserPublish.targets"), Path.Combine(staging, "BrowserPublish.targets"));
+        var version = XDocument.Load(Path.Combine(source, "Directory.Packages.props")).Descendants("SunderAvaloniaVersion").Single().Value;
+        AssertSuccess(await RunDotnetAsync(staging, "restore", project, "-p:PresentationAvaloniaVersion=" + version));
+        await CopyRestoredPackagesAsync(staging, feed);
+    }
+
+    private static async Task CopyRestoredPackagesAsync(string project, string localFeed)
+    {
+        using var assets = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(project, "obj", "project.assets.json")));
+        foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
+        {
+            if (library.Value.GetProperty("type").GetString() != "package" || library.Name.StartsWith("Sunder.", StringComparison.OrdinalIgnoreCase)) continue;
+            var filename = library.Name.Replace('/', '.').ToLowerInvariant() + ".nupkg";
+            var destination = Path.Combine(localFeed, filename);
+            if (File.Exists(destination)) continue;
+            var relative = library.Value.GetProperty("path").GetString()!;
+            var package = assets.RootElement.GetProperty("packageFolders").EnumerateObject()
+                .Select(folder => Path.Combine(folder.Name, relative, filename)).First(File.Exists);
+            File.Copy(package, destination);
+        }
     }
 
     private static async Task AssertPackedInternalRpcBindingConsumerAsync(
@@ -960,6 +1020,11 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
         startInfo.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
         startInfo.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
         startInfo.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        // A caller's global cache can contain different bytes under the same
+        // release version. Use the consumer's isolated SDK resolver and feed.
+        if (new DirectoryInfo(workingDirectory).Parent is { } parent &&
+            parent.Parent?.Name == "sunder-package-template-tests" && File.Exists(Path.Combine(parent.FullName, "NuGet.Config")))
+            startInfo.Environment.Remove("NUGET_PACKAGES");
         foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
@@ -984,7 +1049,7 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
 
     private static TimeSpan CommandTimeout(string[] arguments)
     {
-        // Universal pack builds six exact-RID leaves (twelve with App).
+        // Universal pack builds six exact-RID Workers and an optional presentation.
         // Ordinary and no-build/prebuilt commands retain their four-minute bound.
         var universalPack = arguments.Contains("-t:PackSunderPackage", StringComparer.Ordinal)
             && !arguments.Contains("-p:SunderPackageUsePrebuiltLeaves=true", StringComparer.Ordinal);
@@ -1003,45 +1068,13 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
 
     private static void AssertExactTemplateCapabilities(string shapeName, JsonElement target)
     {
-        if (shapeName is not ("Default" or "Avalonia" or "AvaloniaNoDefaultView"))
-        {
-            return;
-        }
-
-        var role = target.GetProperty("role").GetString();
-        string[] expected = role switch
-        {
-            "runtime" =>
-            [
-                "contributions.v1",
-                "core.v1",
-                "execution-runtime.v1",
-                "packaging.v1",
-                "rpc.v1",
-                "worker-framework-selection.v1",
-                "worker-protocol.v2",
-            ],
-            "app" when shapeName == "AvaloniaNoDefaultView" =>
-            [
-                "app-bridge.v1",
-                "contributions.v1",
-                "core.v1",
-                "packaging.v1",
-                "rpc.v1",
-            ],
-            "app" when shapeName == "Avalonia" =>
-            [
-                "app-bridge.v1",
-                "contributions.v1",
-                "core.v1",
-                "packaging.v1",
-                "rpc.v1",
-                "theming.v1",
-                "views.v1",
-            ],
-            _ => throw new InvalidDataException(
-                $"Template shape '{shapeName}' emitted unexpected target role '{role}'."),
-        };
+        Assert.Equal("runtime", target.GetProperty("role").GetString());
+        string[] expected =
+        [
+            "contributions.v1", "core.v1", "execution-runtime.v1", "packaging.v1", "rpc.v1",
+            .. shapeName == "Stacks" ? new[] { "stacks.rpc.v1", "stacks.v1" } : Array.Empty<string>(),
+            "worker-framework-selection.v1", "worker-protocol.v2",
+        ];
         Assert.Equal(
             expected,
             target.GetProperty("requiredHostCapabilities")
@@ -1134,8 +1167,6 @@ public sealed partial class PackageTemplateTests(PackageTemplateTests.TemplateFe
     private sealed record GeneratedShape(
         string Name,
         IReadOnlyList<string> Options,
-        int BuildTargetCount,
-        int PackTargetCount,
-        bool HasApp,
-        bool HasDependency);
+        bool HasView = false,
+        bool HasDependency = false);
 }

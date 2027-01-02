@@ -121,32 +121,29 @@ class CiMetadataTests(unittest.TestCase):
             # The build resolves project paths; macOS temp aliases (/var vs
             # /private/var) can name the same candidate directory.
             root = Path(temporary).resolve()
-            work, feed, output = root / "consumers", root / "feed", root / "packages"
-            for path in (work, feed, output, root / "eng/test-oracles", root / "eng/platform-contracts"):
+            feed, output = root / "feed", root / "packages"
+            for path in (feed, output, root / "eng/test-oracles", root / "eng/platform-contracts"):
                 path.mkdir(parents=True, exist_ok=True)
             variants = {"dotnet": [{"name": "headless", "options": [], "platformContract": "sample.contract"},
-                                   {"name": "portable", "options": ["--withAvalonia", "--portable"]}],
+                                   {"name": "avalonia", "options": ["--withAvalonia"]}],
                         "node": [{"preset": "ui-node", "language": "cpp"}]}
             (root / "eng/test-oracles/template-smoke.json").write_text(json.dumps(variants))
             (root / "eng/platform-contracts/sunder-contracts.owned.json").write_text(json.dumps({
                 "contracts": {"sample.contract": {"current": {"catalogRelease": {"releaseVersion": "1.1.0"}}}}}))
             names = ["Sunder.Package.Templates", "@younics/sunder-sdk", "@younics/create-sunder-package"]
-            (feed / "test-feed.json").write_text(json.dumps({"packages": [
-                {"name": name, "archive": str(index), "retainedLegacyStarter": index in (0, 2)}
-                for index, name in enumerate(names)]}))
             for index in range(len(names)):
                 (feed / str(index)).write_bytes(b"retained candidate")
             evaluations = []
 
             def run(*args, **kwargs):
-                self.assertNotIn("--portable", args)
                 self.assertNotIn("ui-node", args)
                 if "export" in args:
                     Path(args[args.index("--output") + 1]).write_text("catalog")
                 if args[:3] == ("dotnet", "new", "sunder-package"):
                     sample = Path(args[args.index("--output") + 1])
                     sample.mkdir()
-                    (sample / "Smoke.headless.csproj").write_text('<Project Sdk="Sunder.Package.Build/1.1.0"/>')
+                    self.assertEqual(sample.name == "dotnet-template-portable", "--portable" in args)
+                    (sample / "Smoke.csproj").write_text('<Project Sdk="Sunder.Package.Build/1.1.0"/>')
                 if args[:2] not in (("dotnet", "restore"), ("dotnet", "build"), ("dotnet", "msbuild")):
                     return
                 path = Path(args[2])
@@ -166,11 +163,27 @@ class CiMetadataTests(unittest.TestCase):
                 if kwargs.get("capture"):
                     return str(path.parent)
 
-            with patch.object(core_ci, "ROOT", root), patch.object(core_ci, "target", side_effect=lambda name: root / (name + ".dll")), \
-                    patch.object(core_ci, "run", side_effect=run), patch.dict(os.environ, {}, clear=True):
-                result = core_ci.templates(work, feed, output)
-            self.assertEqual(5, len(evaluations))  # restore, platform import, build, pack, evaluated output
-            self.assertEqual(str(work / "dotnet-template-headless/sunder-dev"), result["SUNDER_DOTNET_TEMPLATE_DEV_PATH"])
+            for version, portable in (("1.5.0", None), ("1.6.0", "portable"), ("candidate", "avalonia")):
+                work = root / ("consumers-" + version)
+                work.mkdir()
+                evaluations.clear()
+                retained = version != "candidate"
+                (feed / "test-feed.json").write_text(json.dumps({"packages": [
+                    {"name": name, "archive": str(index), "retainedLegacyStarter": index == 2 or (index == 0 and version == "1.5.0"),
+                     "retainedSampleStarter": index == 0 and retained} for index, name in enumerate(names)]}))
+                with self.subTest(version=version), patch.object(core_ci, "ROOT", root), \
+                        patch.object(core_ci, "target", side_effect=lambda name: root / (name + ".dll")), \
+                        patch.object(core_ci, "check_portable_starter") as check, \
+                        patch.object(core_ci, "run", side_effect=run), patch.dict(os.environ, {}, clear=True):
+                    result = core_ci.templates(work, feed, output)
+                    self.assertEqual(13 if portable == "portable" else 9, len(evaluations))
+                    self.assertEqual(str(work / "dotnet-template-headless/sunder-dev"), result["SUNDER_DOTNET_TEMPLATE_DEV_PATH"])
+                    self.assertEqual("sample" if retained else "greetings", result["SUNDER_DOTNET_TEMPLATE_CONTRACT"])
+                    if portable:
+                        check.assert_called_once_with(work / ("dotnet-template-" + portable) / "smoke.headless.1.0.0.sunderpkg",
+                                                      "avalonia", retained_sample=retained)
+                    else:
+                        check.assert_not_called()
 
     def test_batched_python_results_keep_failures_subtests_and_skips_per_method(self):
         with tempfile.TemporaryDirectory() as temporary:

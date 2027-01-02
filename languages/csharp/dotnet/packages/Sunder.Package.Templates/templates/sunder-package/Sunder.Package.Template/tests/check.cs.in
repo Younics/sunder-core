@@ -1,0 +1,28 @@
+#:property PublishAot=false
+// From the project root: dotnet build && dotnet run --file tests/check.cs
+using System.Text.Json;
+
+const string output = "bin/Debug/net11.0/sunder-dev";
+using var package = JsonDocument.Parse(File.ReadAllBytes($"{output}/manifest/sunder-package.json"));
+var manifest = package.RootElement;
+var id = manifest.GetProperty("id").GetString();
+var contract = $"{id}.greetings";
+var service = manifest.GetProperty("provides").EnumerateArray()
+    .Single(item => item.GetProperty("contractId").GetString() == contract);
+if (service.GetProperty("audience").GetString() != "owner")
+    throw new InvalidOperationException("The greeting service should be private to this package.");
+
+using var descriptor = JsonDocument.Parse(File.ReadAllBytes($"{output}/payload/shared/contracts/greetings.rpc.json"));
+var greet = descriptor.RootElement.GetProperty("services").GetProperty("greetings").GetProperty("methods").GetProperty("greet");
+if (greet.GetProperty("idempotency").GetString() != "idempotent" ||
+    greet.GetProperty("requestSchema").GetProperty("$ref").GetString() != "#/$defs/GreetRequest")
+    throw new InvalidOperationException("Expected an idempotent greeting with a GreetRequest.");
+#if (withAvalonia && !noDefaultView)
+
+var view = manifest.GetProperty("ui").GetProperty("views").EnumerateArray().Single();
+var grant = view.GetProperty("access").GetProperty("rpcMethods").EnumerateArray().Single();
+if (view.GetProperty("route").GetString() != $"/{id}.main" || grant.GetString() != $"{contract}:greetings:greet")
+    throw new InvalidOperationException("Check the main view's route and greeting permission.");
+#endif
+
+Console.WriteLine("Greeting contract verified.");

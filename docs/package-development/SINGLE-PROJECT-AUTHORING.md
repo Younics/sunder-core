@@ -19,7 +19,7 @@ generated interfaces, RPC handlers, default role entry points or duplicate depen
 lists. Source folders are organizational and do not determine role ownership.
 
 Services and business models are the normal authoring surface. The template's
-`SampleService` produces `ISampleService`; for package ID `my.company.package`, the
+`GreetingsService` produces `IGreetingsService`; for package ID `my.company.package`, the
 starter view model imports `Sunder.Generated.Packages.My_Company_Package_Services`
 and injects that interface. Owned roles reuse authored business values; imported
 models come from validated package projection metadata. Do not maintain mirrored

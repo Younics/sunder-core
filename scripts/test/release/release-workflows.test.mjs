@@ -143,7 +143,11 @@ test("portable App and .NET jobs qualify the Browser without configuring a deplo
   assert.ok(signed.indexOf(verify) < signed.indexOf("Configure Apple signing and notarization"));
   assert.ok(jobs.components.indexOf(tools) < jobs.components.indexOf(checks));
   assert.ok(jobs.components.indexOf(checks) < jobs.components.indexOf("core_ci.py pack"));
-  assert.doesNotMatch(jobs.platform + jobs["native-consumers"], /wasm-tools/u);
+  const templateTools = workflowStep(jobs.platform, "Prepare the portable Avalonia template compiler");
+  assert.match(templateTools, /if: matrix.scope == 'dotnet' && matrix.partition == 'main'\s+run: dotnet workload install wasm-tools --skip-manifest-update/u);
+  assert.doesNotMatch(templateTools, /continue-on-error|SunderCompanionOriginFile/u);
+  assert.ok(jobs.platform.indexOf(templateTools) < jobs.platform.indexOf("core_ci.py platform"));
+  assert.doesNotMatch(jobs.platform.replace(templateTools, "") + jobs["native-consumers"], /wasm-tools/u);
 });
 
 test("no-op pushes stop after selection and failed selection cannot start validation", () => {

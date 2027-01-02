@@ -210,7 +210,7 @@ public sealed partial class SunderRpcImportedBuildTests
         var fixture = await PrepareRealStackProvider(); var selected = File.ReadAllBytes(LockPath);
         ClearCatalogGcLock(); File.Delete(Path.Combine(_root, "Provider.cs"));
         var template = Path.Combine(RepositoryRoot(), "languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template");
-        foreach (var name in new[] { "Services/SampleService.cs", "Stacks/StackSupport.cs" })
+        foreach (var name in new[] { "src/services/GreetingsService.cs", "src/services/StackSupport.cs" })
             File.WriteAllText(Path.Combine(_root, Path.GetFileName(name)), File.ReadAllText(Path.Combine(template, name + ".in"))
                 .Replace("SUNDER_PACKAGE_ID_CSHARP", "example.owner", StringComparison.Ordinal)
                 .Replace("SUNDER_PACKAGE_ID_TEXT", "example.owner", StringComparison.Ordinal)

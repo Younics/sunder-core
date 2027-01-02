@@ -185,6 +185,8 @@ public sealed partial class ImplementationFirstRpcBuildTests
               <PropertyGroup>
                 <TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
                 <Version>7.6.5</Version><SunderPackageProject>true</SunderPackageProject><NuGetAudit>false</NuGetAudit>
+                <!-- Exercise the native App role in both the source and packed editor fixtures. -->
+                <SunderPackagePortable>false</SunderPackagePortable>
                 <RuntimeIdentifiers>{{RuntimeInformation.RuntimeIdentifier}}</RuntimeIdentifiers><SelfContained>false</SelfContained><UseAppHost>false</UseAppHost>
                 <!-- Match the thin framework-dependent package recipe before the first
                      restore can import Sunder.Package.Build's buildTransitive props. -->

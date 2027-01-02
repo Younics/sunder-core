@@ -16,14 +16,12 @@ the selection and import preview, validates the archive, and coordinates the ope
 Use a .NET 11 Sunder package, the Sunder CLI, and a Core platform catalog containing
 `sunder.stack.contributor` (or a Registry that publishes that catalog).
 
-```sh
-dotnet add package Sunder.Sdk.Stacks
-```
-
-For generated single-project packages, use the same reference shape as the template:
+In a project created with the new template, enable the Stack library on the Worker:
 
 ```xml
-<PackageReference Include="Sunder.Sdk.Stacks" Version="[1.5.0]" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker" />
+<PropertyGroup>
+  <SunderStacks>true</SunderStacks>
+</PropertyGroup>
 ```
 
 The explicit platform selection supplies the contract used by generated registration.
@@ -50,7 +48,7 @@ for catalog sources and restore instructions. Commit the resulting contract lock
 
 ### 2. Implement the contributor
 
-Replace `Stacks/StackSupport.cs` with:
+Replace `src/services/StackSupport.cs` with:
 
 ```csharp
 using System.Text.Json;

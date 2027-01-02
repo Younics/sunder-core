@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
@@ -7,13 +8,13 @@ using Sunder.Sdk.Packaging;
 
 namespace Sunder.Package.Template.Views;
 
-[SunderPackageView("SUNDER_PACKAGE_ID_CSHARP.default", "SUNDER_PACKAGE_NAME_CSHARP", ViewModel = typeof(DefaultPackageViewModel), IconPath = "assets/icon.png")]
-public partial class DefaultPackageView : UserControl, IDisposable
+[SunderPackageView("SUNDER_PACKAGE_ID_CSHARP.main", "SUNDER_PACKAGE_NAME_CSHARP", ViewModel = typeof(MainViewModel), IconPath = "assets/icon.png")]
+public partial class MainView : UserControl, IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private bool _enterDown;
 
-    public DefaultPackageView()
+    public MainView()
     {
         InitializeComponent();
     }
@@ -44,16 +45,23 @@ public partial class DefaultPackageView : UserControl, IDisposable
 
     private async Task GreetAsync()
     {
-        if (!SendButton.IsEnabled || _lifetime.IsCancellationRequested || DataContext is not DefaultPackageViewModel model) return;
-        SendButton.IsEnabled = false;
-        ActionText.Text = "Sending…";
+        if (!SendButton.IsEnabled || _lifetime.IsCancellationRequested || DataContext is not MainViewModel model) return;
         Signal.Classes.Remove("ready");
         Signal.Classes.Remove("error");
+        var name = NameInput.Text?.Trim() ?? "";
+        // The RPC contract counts Unicode scalar values, not UTF-16 code units.
+        if (name.EnumerateRunes().Skip(256).Any())
+        {
+            Signal.Classes.Add("error");
+            StatusText.Text = "Enter a name of up to 256 characters.";
+            return;
+        }
+        SendButton.IsEnabled = false;
+        ActionText.Text = "Sending…";
         StatusText.Text = "Waiting for the Worker…";
         try
         {
-            var name = NameInput.Text?.Trim();
-            var message = await model.GreetAsync(string.IsNullOrEmpty(name) ? "Sunder App" : name, _lifetime.Token);
+            var message = await model.GreetAsync(name.Length == 0 ? "Sunder App" : name, _lifetime.Token);
             if (_lifetime.IsCancellationRequested) return;
             Signal.Classes.Add("ready");
             StatusText.Text = message;

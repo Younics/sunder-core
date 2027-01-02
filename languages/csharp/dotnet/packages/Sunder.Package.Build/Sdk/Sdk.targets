@@ -2,6 +2,15 @@
   <ItemGroup>
     <_SunderBuildSdkInput Include="$(MSBuildThisFileFullPath)" />
   </ItemGroup>
+  <!-- Apply project SDK defaults after authored properties, before any role
+       planning. Direct imports of the build targets keep their own defaults. -->
+  <PropertyGroup Condition="'$(SunderPackageProject)' == 'true'">
+    <SunderPackagePortable Condition="'$(SunderPackagePortable)' == ''">true</SunderPackagePortable>
+    <SunderPackageAssetsDirectory Condition="'$(SunderPackageAssetsDirectory)' == ''">$(MSBuildProjectDirectory)/assets</SunderPackageAssetsDirectory>
+    <ImplicitUsings Condition="'$(ImplicitUsings)' == ''">enable</ImplicitUsings>
+    <Nullable Condition="'$(Nullable)' == ''">enable</Nullable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
+  </PropertyGroup>
   <!-- Match an authored source import: register the role hooks before the .NET
        SDK consumes AfterMicrosoftNETSdkTargets. -->
   <Import Project="$(_SunderPackageBuildSdkTargetsDirectory)Sunder.Package.Build.targets"
@@ -20,11 +29,36 @@
       <Version Condition="'$(ManagePackageVersionsCentrally)' != 'true'">[$(_SunderDefaultWorkerVersion)]</Version>
     </PackageReference>
   </ItemGroup>
-  <Target Name="_CheckSunderWorkerVersion" AfterTargets="ResolveReferences"
+  <!-- A supplied module is already complete. Only a managed view needs
+       Avalonia. This must agree with _CaptureSunderQualifiedRoleInputs. -->
+  <ItemGroup Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageUiOnly)' != 'true'
+                        and '$(SunderPackagePortable)' == 'true' and '$(SunderUiRoot)' == '' and '$(SunderUiEntry)' == '' and '@(SunderUiView)' != ''
+                        and '@(PackageReference->WithMetadataValue('Identity', 'Sunder.Sdk.Avalonia'))' == ''
+                        and '@(ProjectReference->WithMetadataValue('Filename', 'Sunder.Sdk.Avalonia'))' == ''">
+    <PackageVersion Include="Sunder.Sdk.Avalonia" Version="[$(_SunderDefaultAvaloniaVersion)]"
+                    Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '@(PackageVersion->WithMetadataValue('Identity', 'Sunder.Sdk.Avalonia'))' == ''" />
+    <PackageReference Include="Sunder.Sdk.Avalonia" SunderPackageAssetRole="app">
+      <Version Condition="'$(ManagePackageVersionsCentrally)' != 'true'">[$(_SunderDefaultAvaloniaVersion)]</Version>
+    </PackageReference>
+  </ItemGroup>
+  <!-- Only an explicit platform API selection can supply the Stack contract. -->
+  <ItemGroup Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageUiOnly)' != 'true' and '$(SunderStacks)' == 'true'
+                        and '@(PackageReference->WithMetadataValue('Identity', 'Sunder.Sdk.Stacks'))' == ''
+                        and '@(ProjectReference->WithMetadataValue('Filename', 'Sunder.Sdk.Stacks'))' == ''">
+    <PackageVersion Include="Sunder.Sdk.Stacks" Version="[$(_SunderDefaultStacksVersion)]"
+                    Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '@(PackageVersion->WithMetadataValue('Identity', 'Sunder.Sdk.Stacks'))' == ''" />
+    <PackageReference Include="Sunder.Sdk.Stacks" ExcludeAssets="buildTransitive" SunderPackageAssetRole="worker">
+      <Version Condition="'$(ManagePackageVersionsCentrally)' != 'true'">[$(_SunderDefaultStacksVersion)]</Version>
+    </PackageReference>
+  </ItemGroup>
+  <Target Name="_CheckSunderSdkVersions" AfterTargets="ResolveReferences"
           Condition="'$(SunderPackageProject)' == 'true' and '$(SunderPackageCompilationRole)' == '' and '$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
       <_SunderWorkerReference Include="@(ReferencePath->WithMetadataValue('NuGetPackageId', 'Sunder.Sdk.Worker'))" />
+      <_SunderOptionalReference Include="@(ReferencePath->WithMetadataValue('NuGetPackageId', 'Sunder.Sdk.Avalonia'));@(ReferencePath->WithMetadataValue('NuGetPackageId', 'Sunder.Sdk.Stacks'))" />
     </ItemGroup>
+    <Error Condition="'%(_SunderOptionalReference.NuGetPackageVersion)' != '' and !$([System.String]::Copy('%(_SunderOptionalReference.NuGetPackageVersion)').StartsWith('1.'))"
+           Text="package-authoring.sdk-version-invalid: Sunder.Package.Build requires %(_SunderOptionalReference.NuGetPackageId) major 1. Review the resolved version '%(_SunderOptionalReference.NuGetPackageVersion)' and central package pins." />
     <Error Condition="'%(_SunderWorkerReference.NuGetPackageVersion)' != '' and !$([System.String]::Copy('%(_SunderWorkerReference.NuGetPackageVersion)').StartsWith('1.'))"
            Text="package-authoring.worker-version-invalid: Sunder.Package.Build requires Sunder.Sdk.Worker major 1. Review the resolved Worker version '%(_SunderWorkerReference.NuGetPackageVersion)' and central package pins." />
   </Target>

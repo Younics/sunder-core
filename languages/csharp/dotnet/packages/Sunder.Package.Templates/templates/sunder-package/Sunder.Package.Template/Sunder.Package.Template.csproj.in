@@ -1,22 +1,14 @@
 <Project Sdk="Sunder.Package.Build/1.6.0">
-
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Version>1.0.0</Version>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <!--#if (portable)-->
-    <SunderPackagePortable>true</SunderPackagePortable>
+    <!--#if (withStacks)-->
+    <SunderStacks>true</SunderStacks>
     <!--#endif-->
   </PropertyGroup>
-
-  <!--#if (portable)-->
+  <!--#if (withAvalonia && !noDefaultView)-->
   <ItemGroup>
-    <SunderUiView Include="SUNDER_PACKAGE_ID_XML.default" RpcMethods="SUNDER_PACKAGE_ID_XML.sample:sample:greet" />
+    <SunderUiView Include="SUNDER_PACKAGE_ID_XML.main" RpcMethods="SUNDER_PACKAGE_ID_XML.greetings:greetings:greet" />
   </ItemGroup>
-
   <!--#endif-->
-  <Import Project="Views/Avalonia.PackageReferences.props" Condition="Exists('Views/Avalonia.PackageReferences.props')" />
-  <Import Project="Stacks/Stacks.PackageReferences.props" Condition="Exists('Stacks/Stacks.PackageReferences.props')" />
-
 </Project>

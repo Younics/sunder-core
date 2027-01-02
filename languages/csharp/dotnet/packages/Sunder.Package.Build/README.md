@@ -8,13 +8,13 @@ This MSBuild package turns a C# project into a [Sunder](https://sunderapp.io)
 extension. It generates service APIs, worker and optional App composition, package
 metadata, local development output, and distributable `.sunderpkg` archives.
 
-Use it when you want to add services or desktop UI to Sunder while keeping your
+Use it when you want to add services or views to Sunder while keeping your
 source in one normal .NET project.
 
 ## What it handles
 
 - Generates typed clients and registration from `[SunderService]` classes.
-- Builds isolated worker and App outputs from the authored project.
+- Builds isolated Worker and portable UI outputs from the authored project.
 - Produces a `sunder-dev` folder for local execution and reload.
 - Packages declared Windows, macOS, and Linux targets into one archive.
 - Copies package assets, calculates content hashes, and validates the final archive.
@@ -27,20 +27,24 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.6.0">
+<Project Sdk="Sunder.Package.Build/X.Y.Z">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
 </Project>
 ```
 
-The SDK sets up a package library and restores the exact Worker dependency for
-all six supported platforms. Commit `packages.lock.json` and the contract lock.
-An explicit Worker reference or central `PackageVersion` takes precedence.
+Use the exact SDK version supplied by your template in place of `X.Y.Z`.
+The new project SDK selects manifest V3, `assets/`, nullable annotations and implicit
+usings. It restores the exact Worker dependency for all six supported platforms.
+Declaring a managed `SunderUiView` adds Avalonia. For Stack support set
+`<SunderStacks>true</SunderStacks>` and select the platform API separately.
+An explicit reference or compatible central `PackageVersion` takes precedence.
+Commit `packages.lock.json` and the contract lock.
 
-To share one UI between Desktop and Browser, start with `--withAvalonia --portable`
+To share one UI between Desktop and Browser, start with `--withAvalonia`
 and install the .NET `wasm-tools` workload. Build generates a manifest V3
-package with an Avalonia WebAssembly view and native Workers. The
+package with an Avalonia WebAssembly view and Host Workers. The
 [portable package guide](../../../../../specs/ui/v1/authoring.md) also covers
 prebuilt JavaScript and WebAssembly modules and UI-only packages.
 Use a Host and CLI that support manifest V3.
@@ -75,9 +79,9 @@ dotnet new sunder-package --name HelloSunder --packageId example.hello --package
 cd HelloSunder
 ```
 
-The project contains a service in `Services/`
-and declares package identity in `PackageMetadata.cs`. Add `--withAvalonia` when
-creating the project if you also want a desktop view.
+The project contains a service in `src/services/`
+and declares package identity in `src/PackageMetadata.cs`. Add `--withAvalonia`
+when creating the project to include a view for Desktop and Browser.
 
 ### 2. Build development output
 
@@ -136,7 +140,7 @@ package available to Sunder through its normal package-management flow.
 
 ## Add assets and package metadata
 
-Put an image at `Assets/icon.png`, then reference its package-relative path in
+Put an image at `assets/icon.png`, then reference its package-relative path in
 `PackageMetadata.cs`:
 
 ```csharp
@@ -149,7 +153,7 @@ using Sunder.Sdk.Packaging;
     Icon = "assets/icon.png")]
 ```
 
-The build copies `Assets/` into the package's shared asset layer. Keep the package
+The build copies `assets/` into the package's shared asset layer. Keep the package
 ID stable after publication. Your extension's version is independent of the
 version of this build-tool NuGet.
 

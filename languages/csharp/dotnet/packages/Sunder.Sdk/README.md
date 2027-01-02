@@ -44,15 +44,16 @@ metadata, and a sample service.
 dotnet new install Sunder.Package.Templates
 dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --output HelloSunder
 cd HelloSunder
+dotnet workload install wasm-tools
 ```
 
-The project contains `Services/SampleService.cs`, `PackageMetadata.cs`, and a
-`Views/` directory. It is one authored project; Sunder builds the worker and UI
+The project contains `src/services/GreetingsService.cs`, `src/PackageMetadata.cs`, and a
+`src/views/` directory. It is one authored project; Sunder builds the worker and UI
 parts separately.
 
 ### 2. Give the service useful behavior
 
-Replace `Services/SampleService.cs` with:
+Replace `src/services/GreetingsService.cs` with:
 
 ```csharp
 using Sunder.Sdk.Abstractions;
@@ -60,13 +61,18 @@ using Sunder.Sdk.Services;
 
 namespace HelloSunder;
 
+public sealed record GreetRequest(
+    [property: SunderValueConstraints(MinLength = 1, MaxLength = 256)] string Name);
+
 [SunderService]
-public sealed partial class SampleService(IPackageContext context)
+public sealed partial class GreetingsService(IPackageContext context)
 {
+    [return: SunderValueConstraints(MinLength = 1, MaxLength = 1024)]
     public async Task<string> GreetAsync(
-        [SunderValueConstraints(MinLength = 1, MaxLength = 120)] string name,
+        GreetRequest request,
         CancellationToken cancellationToken = default)
     {
+        var name = request.Name;
         var previous = await context.Storage.State.GetValueAsync(
             "last-visitor", cancellationToken);
         await context.Storage.State.SetValueAsync(
@@ -85,7 +91,7 @@ package cancel an outstanding operation.
 
 ### 3. Call the service from your UI
 
-The generated view model already calls `ISampleService.GreetAsync`. For package
+The starter view model already calls `IGreetingsService.GreetAsync`. For package
 ID `example.hello`, that interface is generated in:
 
 ```csharp
@@ -93,7 +99,8 @@ using Sunder.Generated.Packages.Example_Hello_Services;
 ```
 
 The UI receives this interface through constructor injection. Its call reaches the
-worker through Sunder; the UI does not instantiate `SampleService`.
+Worker through Sunder. This version updates state on every call, so change the
+idempotency expectation in `tests/check.cs` to `none`.
 
 ### 4. Build and run
 
@@ -103,7 +110,7 @@ sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-wor
 dotnet run --no-build
 ```
 
-Open **Hello Sunder** in the App, enter a name, and choose **Create greeting**.
+Open **Hello Sunder** in the App, enter a name, and choose **Say hello**.
 Enter another name to see the previous visitor in the response. The first-visitor
 message appears when the package has no saved `last-visitor` value.
 
