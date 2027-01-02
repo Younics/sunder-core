@@ -3,7 +3,7 @@
 This document defines the clean-break isolated Runtime protocol selected by the exact Host capability
 `worker-protocol.v2`. Its wire identity is `sunder.worker.v2` with protocol version `2`.
 
-Worker V2 is the isolated Runtime boundary. A package's framework-dependent module
+Worker V2 is the isolated Runtime boundary. A package's module or standalone executable
 runs in a supervised process and registers contributions through its Worker SDK. Neither the Host nor the child process
 loads, discovers, or adapts `ISunderRuntimePackageModule`.
 
@@ -16,6 +16,10 @@ loads, discovers, or adapts `ISunderRuntimePackageModule`.
 - There is no in-band negotiation, probing, downgrade, or fallback after launch.
 - A Host without V2 support rejects the target during compatibility validation before starting its executable.
 - Current .NET and Node tooling emit `worker-protocol.v2`.
+- Manifest V3 also accepts `native-worker`, an exact-RID executable with
+  `native-worker.v1` and `worker-protocol.v2`. This profile has no execution
+  runtime or module ABI. Each approved image runs directly, without arguments,
+  under process supervision with the Host account's access.
 
 ## Transport
 
@@ -39,7 +43,7 @@ authority.
 
 The Runtime supplies one closed, hashed effective profile during `host.hello`.
 The App's saved selection is applied at the next Runtime start, not retroactively
-to an active process. Both SDKs validate and use the reported profile.
+to an active process. Worker SDKs validate and use the reported profile.
 
 | Per-value/item limit | Standard | Large / current ceilings |
 | --- | ---: | ---: |
@@ -333,8 +337,9 @@ message suffix may identify the limit, queue accounting, operation, and sanitize
 includes request data, secrets, paths, call-scope ids, or raw endpoint references. This diagnostic is not
 `SunderRpcError.Details` and does not add a wire property.
 
-For V2, every authenticated `host.error.error` object contains exactly `kind`, `code`, `message`,
-`dispatchState`, and `retrySafety`. `dispatchState` is `not-dispatched` or `possibly-dispatched`, and
+For V2, every authenticated `host.error.error` object contains `kind`, `code`, `message`,
+`dispatchState`, and `retrySafety`. Only a `domain` error can also contain `details`.
+`dispatchState` is `not-dispatched` or `possibly-dispatched`, and
 `retrySafety` is `safe` or `unsafe`.
 
 Caller-owned RPC scope envelopes have these exact authority fields:
@@ -508,6 +513,15 @@ settings, state, and secret document paths are not capability APIs and are not e
 non-local transport may omit local path capabilities without changing the mediated APIs.
 
 ## Package Authoring
+
+Rust implements the transport in `sunder::worker`. The C ABI and C++20 wrappers
+use that same implementation. The generated entry point supplies an immutable
+registration and one handler. A handler can borrow its `Context` for the
+duration of a call and check cancellation during long work. Caller-owned
+scopes and content readers release their handles before their callbacks return
+to the enclosing handler. A startup callback failure invokes bounded shutdown
+and exits unsuccessfully. An invalid transport terminates the process.
+See the [Rust](../languages/rust/README.md) and [C and C++](../languages/cpp/README.md) guides.
 
 `Sunder.Sdk.Worker` exposes a V2 entry point that creates a worker context and an immutable options object. The
 context supplies Host-mediated services, including RPC. Options contain RPC provider registrations, an optional

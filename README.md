@@ -42,7 +42,7 @@ for installed packages, pinned versions and local projects.
 | [Remote access](docs/COMPANION-RELAY.md) (preview) | Connect paired Desktop and Browser devices through [Sunder Tunnel](https://github.com/Younics/sunder-tunnel). Local Desktop works offline without a relay. |
 | Runtime worker | Nested package worker that owns local package state, archive validation, install/update/uninstall, activation, runtime services, and package asset serving. |
 | CLI | Commands for Registry discovery/publishing and local package operations through the Host gateway. |
-| SDK | Managed and TypeScript subsets for package metadata, modules, views, RPC, process workers, browser bridges, and host capabilities. |
+| SDK | C#, JavaScript, TypeScript, Rust, C and C++ services, portable views, RPC and Host capabilities. |
 | Build tooling | MSBuild and npm tooling that emit canonical manifests, `sunder-dev`, exact targets, and distributable `.sunderpkg` archives. |
 | Templates | Managed .NET/Avalonia and Node/React presets that demonstrate supported authoring routes without defining separate package formats. |
 
@@ -77,7 +77,7 @@ dotnet msbuild .\MyPackage\MyPackage.csproj -t:PackSunderPackage -p:Configuratio
 sunder dev package validate .\MyPackage\bin\Release\net11.0\MyPackage.1.0.0.sunderpkg
 ```
 
-Runtime authoring is Worker-only. The canonical V1 package model uses module entry points launched by exact bound execution runtimes. The TypeScript preset emits a thin CommonJS Worker V2 module bound to the separately trusted Node 24 runtime. Avalonia and framework-agnostic web App modules remain role-isolated, in-process extensions of `Sunder.App`, with React/Vite as one web template. The package format is not tied to those presets, and future worker toolchains can participate when they emit the canonical archive and use a Host-supported target, protocol, and module ABI.
+Runtime services use Worker V2. The managed and Node presets emit modules launched by their selected execution runtimes. A manifest V3 package can instead ship a standalone Worker executable for each supported target. Native execution requires explicit approval of the exact package content and runs with the Host account's access. An optional portable view uses `sunder.ui.v1` and declares its own service permissions.
 
 ## Architecture
 
@@ -118,6 +118,8 @@ These are the public NuGet packages intended for package authors:
 `Sunder.Runtime.Contracts`, `Sunder.Package.Format`, and `Sunder.Registry.Contracts` are source projects used by Sunder, but they are not the public package-author SDK surface.
 
 For Node worker Runtime and web App authoring, use [`@younics/sunder-sdk`](https://www.npmjs.com/package/@younics/sunder-sdk), [`@younics/sunder-package-tool`](https://www.npmjs.com/package/@younics/sunder-package-tool), and [`@younics/create-sunder-package`](https://www.npmjs.com/package/@younics/create-sunder-package). The TypeScript SDK is a deliberate RPC/worker/browser subset, not a port of every managed `Sunder.Sdk` capability.
+
+The [Rust crate](languages/rust/README.md) and [C17 and C++20 CMake package](languages/cpp/README.md) share a Worker V2 transport. Build the view separately for WebAssembly. These SDKs are in source ahead of their first release. See [native SDK checks](scripts/test/native/README.md) for local builds and staged consumer tests.
 
 ## Build From Source
 

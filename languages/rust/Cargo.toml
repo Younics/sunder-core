@@ -1,0 +1,35 @@
+[package]
+name = "younics-sunder-sdk"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Sunder package services, Worker V2 transport and portable Wasm views"
+repository = "https://github.com/Younics/sunder-core"
+license = "GPL-3.0-only"
+include = ["src/**", "README.md", "LICENSE"]
+
+[lib]
+name = "sunder"
+
+[features]
+default = ["worker"]
+worker = ["dep:base64", "dep:crossbeam-channel", "dep:serde", "dep:serde_json", "dep:sha2", "dep:time"]
+ui = []
+
+[dependencies]
+base64 = { version = "0.23", optional = true }
+crossbeam-channel = { version = "0.5.15", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["raw_value"], optional = true }
+sha2 = { version = "0.11", optional = true }
+time = { version = "0.3.45", features = ["parsing"], optional = true }
+
+[workspace]
+members = ["ffi", "conformance"]
+resolver = "3"
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = "thin"
+strip = "symbols"

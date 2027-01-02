@@ -1,0 +1,13 @@
+[package]
+name = "worker-conformance"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "worker-conformance"
+path = "main.rs"
+
+[dependencies]
+sunder = { package = "younics-sunder-sdk", path = ".." }

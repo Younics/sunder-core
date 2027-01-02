@@ -9,3 +9,9 @@ compatibility/** -text
 
 # These two source files are compared with the checked Linux publish on every RID.
 languages/csharp/dotnet/host/Sunder.Browser/Desktop/* text eol=lf
+
+# Native SDK sources and headers are compared with the staged crate and
+# CMake distributions across operating systems.
+languages/rust/** text eol=lf
+languages/cpp/** text eol=lf
+LICENSE text eol=lf
