@@ -20,10 +20,10 @@ internal sealed class RuntimePackagePaths
         TombstoneRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TombstonesDirectory);
         TransferRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.TransfersDirectory);
         CacheRootPath = Path.Combine(RootPath, RuntimeStateDescriptor.CacheDirectory);
-        // Only the execution runtime store needs the physical prefix reported
-        // by macOS after exec. Package catalogs and transaction journals persist
-        // absolute paths under the originally configured root.
-        var executionRoot = RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(RootPath);
+        // Both vendor runtimes and standalone Workers need the physical
+        // prefix reported by macOS after exec. Catalogs and transaction
+        // journals keep the originally configured root.
+        var executionRoot = ExecutionStateRootPath = RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(RootPath);
         ExecutionRuntimeStoreRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimesDirectory);
         ExecutionRuntimeArtifactRootPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeArtifactSha256Directory);
         ExecutionRuntimeRootsPath = Path.Combine(executionRoot, RuntimeStateDescriptor.ExecutionRuntimeRootSha256Directory);
@@ -45,6 +45,8 @@ internal sealed class RuntimePackagePaths
     }
 
     public string RootPath { get; }
+
+    public string ExecutionStateRootPath { get; }
 
     public string CatalogRootPath { get; }
 

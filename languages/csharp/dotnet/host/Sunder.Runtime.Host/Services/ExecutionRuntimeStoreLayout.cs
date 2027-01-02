@@ -11,7 +11,7 @@ internal sealed class ExecutionRuntimeStoreLayout
     public ExecutionRuntimeStoreLayout(RuntimePackagePaths packagePaths)
     {
         ArgumentNullException.ThrowIfNull(packagePaths);
-        RuntimeStateRootPath = packagePaths.RootPath;
+        RuntimeStateRootPath = packagePaths.ExecutionStateRootPath;
         RootPath = packagePaths.ExecutionRuntimeStoreRootPath;
         ArchiveRootPath = packagePaths.ExecutionRuntimeArtifactRootPath;
         ContentRootPath = packagePaths.ExecutionRuntimeRootsPath;

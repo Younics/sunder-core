@@ -13,7 +13,9 @@ internal sealed class PackageProjectionLayout
         string runtimeStateRootPath,
         string? executionRuntimeLeaseRootPath = null)
     {
-        RuntimeStateRootPath = Path.GetFullPath(runtimeStateRootPath);
+        // A standalone Worker executes directly from the projection. Use the
+        // same trusted physical prefix as its process lease and macOS exec.
+        RuntimeStateRootPath = RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(Path.GetFullPath(runtimeStateRootPath));
         ExecutionRuntimeLeaseRootPath = Path.GetFullPath(
             executionRuntimeLeaseRootPath
             ?? Path.Combine(
