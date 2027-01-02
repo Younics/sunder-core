@@ -27,7 +27,7 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.5.0">
+<Project Sdk="Sunder.Package.Build/1.6.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
@@ -38,9 +38,12 @@ The SDK sets up a package library and restores the exact Worker dependency for
 all six supported platforms. Commit `packages.lock.json` and the contract lock.
 An explicit Worker reference or central `PackageVersion` takes precedence.
 
-For a generated Avalonia UI, you can opt into an experimental
-[Browser presentation](../../../../../docs/package-development/SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental).
-This adds one Browser target to the same archive and requires `wasm-tools`.
+To share one UI between Desktop and Browser, start with `--withAvalonia --portable`
+and install the .NET `wasm-tools` workload. Build generates a manifest V3
+package with an Avalonia WebAssembly view and native Workers. The
+[portable package guide](../../../../../specs/ui/v1/authoring.md) also covers
+prebuilt JavaScript and WebAssembly modules and UI-only packages.
+Use a Host and CLI that support manifest V3.
 
 For the complete project setup, use [Sunder.Package.Templates](../Sunder.Package.Templates/README.md).
 

@@ -155,12 +155,13 @@ consumer use. Browser code uses `createBrowserContext(Self)` and React component
 use `useApi(Self)`. Call services in effects or event handlers. The owning context
 controls call lifetimes and should be disposed when its UI root is removed.
 
-### Portable views (source builds)
+### Portable views
 
-For a portable package, bundle an ES module that exports `mount`. Build the
-SDK and generate `Self` from the same package source. Resolve `#sunder/api`
-to the generated API module in your bundler. Published SDK 1.4.0 predates
-this entry point. The current published Host cannot admit a portable package.
+Use SDK and package tool 1.5.0 or later and a Host with manifest V3 support.
+Bundle an ES module that exports `mount`. Generate `Self` from your service
+source and resolve `#sunder/api` to the generated API module in your bundler.
+The [initializer](../create-sunder-package/README.md#start-a-portable-panel)
+sets this up with `--preset ui-node`.
 
 ```ts
 import { createUiContext, type UiMount } from "@younics/sunder-sdk/ui";

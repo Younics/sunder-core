@@ -18,6 +18,7 @@ using Sunder.App.Services;
 using Sunder.App.Models;
 using Sunder.App.ViewModels;
 using Sunder.App.Views;
+using Sunder.App.Views.Controls;
 
 // Observe the production entry point. Unlike the capture/RPC hooks this does
 // not run an AppBuilder, set an apartment, replace Main or terminate before Main.
@@ -214,7 +215,8 @@ internal static class StartupHook
                 await devices.SelectCommand.ExecuteAsync(local).WaitAsync(token);
                 Require(devices.LocalDetails, "Local device details did not open.");
                 picker.UpdateLayout();
-                var button = picker.GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
+                var details = picker.GetVisualDescendants().OfType<LocalDeviceDetails>().Single();
+                var button = details.GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, caption));
                 await UntilAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Command is IAsyncRelayCommand, token);
                 await ((IAsyncRelayCommand)button.Command!).ExecuteAsync(button.CommandParameter).WaitAsync(token);
                 Require(string.IsNullOrEmpty(model.RuntimeLastError), $"{caption}: {model.RuntimeLastError}");
@@ -222,6 +224,9 @@ internal static class StartupHook
             finally { flyout.Hide(); }
         }
     }
+
+    private static Task WaitForRuntimeLossAsync(MainWindowViewModel model, CancellationToken token)
+        => UntilAsync(() => !model.IsRuntimeRunning && !model.IsRuntimeReady && !model.IsRuntimeBusy, token);
 
     private static async Task VerifyReconnectAsync(MainWindow window, CancellationToken token)
     {
@@ -237,7 +242,7 @@ internal static class StartupHook
         draft.Text = "before outage";
         Console.WriteLine("reconnect: views ready");
 
-        await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+        await WaitForRuntimeLossAsync(model, token);
         var cancel = native.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "CancelSend");
         var shortDeadline = native.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "ShortDeadline");
         draft.Text = "cancel before dispatch";
@@ -278,7 +283,7 @@ internal static class StartupHook
         draft.SelectionStart = 5;
         draft.SelectionEnd = 10;
         Console.WriteLine("reconnect: lost Send reply reported as interrupted");
-        await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+        await WaitForRuntimeLossAsync(model, token);
         Console.WriteLine("reconnect: awaiting changed catalog");
         await UntilAsync(() => !model.IsViewInHotbar("test.startup.webview.view"), token);
         await web.Retired.WaitAsync(token);
@@ -314,7 +319,7 @@ internal static class StartupHook
 
         async Task ClickOfflineAsync(Control view, string text)
         {
-            await UntilAsync(() => model.SystemStatusText == "Runtime reconnecting...", token);
+            await WaitForRuntimeLossAsync(model, token);
             view.GetVisualDescendants().OfType<TextBox>().Single(control => control.Name == "Draft").Text = text;
             view.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(string.IsNullOrEmpty(view.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Name == "Sent").Text),

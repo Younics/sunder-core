@@ -324,6 +324,14 @@ module and host-supplied dependencies; it does not
 manually construct a substitute view model. Additional resource/generator cases
 are qualified when a supported package actually uses them.
 
+### Portable views for Desktop and Browser
+
+For one shared Avalonia view, use `Sunder.Package.Build` 1.6.0 with
+`SunderPackagePortable=true`. Declare per-view access and install the
+`wasm-tools` workload. The [manifest V3 guide](../../specs/ui/v1/authoring.md#generate-the-ui-from-avalonia-views)
+describes the generated Wasm application and native Workers. The V2 options
+below apply only to packages that retain a native App target.
+
 ### Browser presentations (experimental)
 
 Use `Sunder.Package.Build` 1.5.0 or later with a compatible Host and Registry.
