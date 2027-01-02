@@ -334,9 +334,11 @@ Each `usesContracts` entry binds one exact caller `role`, `contractVersion`, and
 
 When planning a prospective installed session, Runtime accounts for the exact declared actions it will grant at commit, including same-package uses of a public provider. An explicit denial on that manifest remains a denial. Planning neither writes grants nor authorizes RPC calls; live calls and live readiness use effective permissions.
 
+An installed `ui` caller needs effective action grants even for a provider with `owner` audience in its own package. Revocation cancels the affected calls and subscriptions. A required use also becomes unavailable until its grants are restored. An optional use keeps the view available, with access limited to its remaining grants.
+
 `provides` binds a stable provider id and target role to one exact contract version, `descriptorSha256`, `abiSha256`, and `owner` or `public` audience. A public provider requires a public contract bundle; package exposure permits only owner audience. Target code registers the same canonical identity with `RegisterRpcProvider`. Runtime stamps discovery results and exact activation endpoint references; an old endpoint never retargets a replacement activation.
 
-Large content stays off the JSON control plane and uses Host-mediated content references. Requests, responses, and stream events are validated against the bundled descriptor before dispatch or delivery.
+Large content stays off the JSON control plane and uses Host-mediated content references. Uploads require an effective `invoke` or `subscribe` grant for a method available to the caller on that endpoint. Revoking the grant that authorized a transfer stops open reads and writes and invalidates outstanding references issued under that grant. Restoring access requires a fresh transfer. Requests, responses, and stream events are validated against the bundled descriptor before dispatch or delivery.
 
 Source-authored C# builds run the lock/cache-derived import prepass before semantic provider discovery and include generated imports in final compilation. `PackageContractBuilder` consumes the authoring receipt with its expected SHA-256, lock hash, and package identity; it validates descriptor snapshots and task-item agreement before projecting bundles, uses, providers, import groups, and dependencies. Generated source, owned/imported descriptor snapshots, and the applicable receipt/export outputs publish as one atomic marker-owned set. Neither receipt nor project export is package content.
 

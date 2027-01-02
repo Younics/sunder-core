@@ -119,7 +119,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = stop.Token;
         var bytes = Enumerable.Range(0, capacity).Select(i => (byte)(i % 251)).ToArray();
-        SunderRpcContentReference? sent = null, received = null;
+        SunderRpcContentReference? sent = null, received = null, retained = null;
         await fixture.PublishAsync(new RuntimeRpcBrokerFixture.TestHandler
         {
             UnaryWithContext = async (context, _, cancellation) =>
@@ -130,6 +130,9 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                 Assert.Equal(bytes, copy.ToArray());
                 copy.Position = 0;
                 received = await context.RegisterContentAsync(copy, new("application/octet-stream", "reply.bin", bytes.Length),
+                    cancellation);
+                copy.Position = 0;
+                retained = await context.RegisterContentAsync(copy, new("application/octet-stream", "later.bin", bytes.Length),
                     cancellation);
                 return JsonSerializer.SerializeToElement(new { accepted = true });
             },
@@ -224,6 +227,15 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             await Receive(download, "end");
             Assert.Equal(bytes, result.ToArray());
             await Receive(Submit("rpc.content.read", read, scope), "error");
+
+            // A completed invocation can leave a reference in the scope.
+            // Restoring access must not revive bytes from the old grant.
+            Assert.NotNull(retained);
+            await fixture.RevokeAsync("invoke", manifest, SunderPackageFormat.AppHostRole);
+            var later = new { reference = retained };
+            await Receive(Submit("rpc.content.read", later, scope), "error");
+            await fixture.GrantAsync("caller.package", manifest, "invoke", SunderPackageFormat.AppHostRole);
+            await Receive(Submit("rpc.content.read", later, scope), "error");
 
             var pending = Submit("rpc.content.write", Upload(null), scope);
             await Receive(pending, "item");

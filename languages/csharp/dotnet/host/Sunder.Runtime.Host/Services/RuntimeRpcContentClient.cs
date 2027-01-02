@@ -18,7 +18,8 @@ internal sealed class RuntimeRpcInvocationAuthority(
     CancellationToken invocationCancellation,
     RuntimeRpcPackageActivation providerActivation,
     TimeProvider? timeProvider = null,
-    AppPolicyActivationAuthority? appAuthority = null) : ISunderRpcInvocationAuthority
+    AppPolicyActivationAuthority? appAuthority = null,
+    CancellationToken grantRevocation = default) : ISunderRpcInvocationAuthority
 {
     private readonly CancellationTokenSource _revocation =
         CancellationTokenSource.CreateLinkedTokenSource(invocationCancellation);
@@ -71,7 +72,8 @@ internal sealed class RuntimeRpcInvocationAuthority(
                 options.Repeatability,
                 options.MaximumUses,
                 linked.Token,
-                contentAuthority).ConfigureAwait(false);
+                contentAuthority,
+                grantRevocation).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_revocation.IsCancellationRequested)
         {
@@ -117,19 +119,28 @@ internal sealed class RuntimeRpcInvocationAuthority(
                 SunderRpcErrorKind.NotFound,
                 "rpc.content.unavailable",
                 "The RPC content reference is stale, exhausted, or unavailable to this invocation.");
+        // A scope can upload for one action and pass that reference to a
+        // different call on the same endpoint. Both grants must stay live.
+        CancellationTokenSource? upload = null;
         IDisposable? lifetime = null;
         try
         {
             lifetime = appAuthority?.Acquire();
+            if (lease.GrantRevocation.CanBeCanceled && lease.GrantRevocation != grantRevocation)
+                upload = CancellationTokenSource.CreateLinkedTokenSource(_revocation.Token, lease.GrantRevocation);
             Stream stream = new RuntimeRpcContentReadStream(
                 lease.Content,
                 () =>
                 {
                     try { store.ReleaseRpcContent(lease); }
                     catch (Exception error) { appAuthority?.RecordCleanupFailure(error); throw; }
-                    finally { lifetime?.Dispose(); }
+                    finally
+                    {
+                        upload?.Dispose();
+                        lifetime?.Dispose();
+                    }
                 },
-                _revocation.Token,
+                upload?.Token ?? _revocation.Token,
                 () =>
                 {
                     EnsureActive();
@@ -140,6 +151,7 @@ internal sealed class RuntimeRpcInvocationAuthority(
         }
         catch
         {
+            upload?.Dispose();
             store.ReleaseRpcContent(lease);
             lifetime?.Dispose();
             throw;

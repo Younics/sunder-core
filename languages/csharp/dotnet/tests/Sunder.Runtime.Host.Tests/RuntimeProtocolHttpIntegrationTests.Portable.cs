@@ -11,6 +11,7 @@ using Sunder.Runtime.Client;
 using Sunder.Runtime.Contracts;
 using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.LocalState;
+using Sunder.Sdk.Rpc;
 using Xunit;
 
 namespace Sunder.Runtime.Host.Tests;
@@ -21,7 +22,10 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task PortableWorker_RestrictsMethodsResourcesScopesAndSettingsToEachView(bool development, bool localOnly)
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true, false)]
+    public async Task PortableWorker_RestrictsMethodsResourcesScopesAndSettingsToEachView(
+        bool development, bool localOnly, bool ownerOnly = false, bool required = true)
     {
         using var temporary = TemporaryDirectoryScope.Create("sunder-portable-service");
         using var policy = new ActivePolicyTestContext();
@@ -35,11 +39,11 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             {
                 Source = "owned", AuthorityKind = "package", AuthorityId = id, ContractId = contract.ContractId,
                 Version = contract.Version, DescriptorPath = "contracts/example.json", DescriptorSha256 = contract.Sha256,
-                AbiSha256 = contract.AbiSha256, Exposure = "public",
+                AbiSha256 = contract.AbiSha256, Exposure = ownerOnly ? "package" : "public",
             }], usesContracts: [new()
             {
                 Role = "ui", ContractId = contract.ContractId, ContractVersion = contract.Version, AbiSha256 = contract.AbiSha256,
-                Required = true, Actions = ["discover", "invoke", "subscribe"],
+                Required = required, Actions = ["discover", "invoke", "subscribe"],
             }]);
         File.WriteAllBytes(Path.Combine(source, "payload/shared/contracts/example.json"), contract.GetCanonicalUtf8());
         File.WriteAllText(Path.Combine(source, "payload/shared/mode.txt"), "v2-settings-schema");
@@ -49,14 +53,15 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
         {
             role = "runtime", providerId = "example.provider", contractId = contract.ContractId,
             contractVersion = contract.Version, descriptorSha256 = contract.Sha256, abiSha256 = contract.AbiSha256,
-            audience = "public",
+            audience = ownerOnly ? "owner" : "public",
         } });
         File.WriteAllText(path, manifest.ToJsonString());
         const string write = "example.rpc:messages:send", watch = "example.rpc:messages:watch";
         PortableTestPackage.Complete(source, true, write, configure: ui => ui with
         {
             RequiredHostCapabilities = ["core.v1", "rpc.v1", "settings.v1", "views.v1"],
-            Views = [localOnly ? ui.Views[0] with { Access = new([], [], [], [], new([write], [])) } : ui.Views[0],
+            Views = [localOnly ? ui.Views[0] with { Access = new([], [], [], [], new([write], [])) }
+                    : required ? ui.Views[0] : ui.Views[0] with { Access = new([write], [], [], ["rpc.content.write"]) },
                 new(history, "History", "/history", "middle", true, new([watch], [], [], ["rpc.content.read"])),
                 new(settings, "Settings", "/settings", "middle", false, localOnly
                     ? new([watch], ["token"], [], [], new([write], ["enabled"]))
@@ -149,7 +154,7 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             await Call(editor, "settings.set", new { key = "enabled", value = "false" });
             Assert.Equal("false", (await Call(editor, "settings.stored", field)).GetString());
             await Call(editor, "rpc.profile", null, localOnly ? "value" : "failed");
-            Assert.Equal(0, (await Call(writer, "rpc.profile", null)).GetProperty("maximumContentReferenceBytes").GetInt64());
+            Assert.Equal(!required, (await Call(writer, "rpc.profile", null)).GetProperty("maximumContentReferenceBytes").GetInt64() > 0);
             Assert.True((await Call(reader, "rpc.profile", null)).GetProperty("maximumContentReferenceBytes").GetInt64() > 0);
             var discovered = await Call(writer, "rpc.discover", new { contractId = contract.ContractId });
             var endpoint = discovered.GetProperty("providers")[0].GetProperty("endpoint");
@@ -192,6 +197,36 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
                     await Assert.ThrowsAnyAsync<RuntimeException>(() => Exchange(new(surface, "observe", 0, default)));
                 await Assert.ThrowsAsync<RuntimeStaleGenerationException>(() => delivery.PageAsync(new(key, null, 0), token, desktop: true));
                 Assert.Empty(permissions.GetSnapshot().Permissions);
+                return;
+            }
+            if (!required)
+            {
+                // Optional contracts keep a working surface after revocation. A
+                // cached owner endpoint and an existing scope still need grants.
+                var discover = grants.Single(value => value.Key.Action == "discover").Key;
+                var upload = new { endpoint, options = new SunderRpcContentRegistrationOptions("text/plain", "input.txt", null) };
+                var pending = await Submit(writer, "rpc.content.write", upload, scope);
+                var requested = await Exchange(new(writer, "observe", 0, default));
+                Assert.Equal((pending, "item"), (requested.Call, requested.Kind));
+                await permissions.SetAsync(new(discover), RuntimeRpcPermissionState.Denied, token);
+                await permissions.SetAsync(new(invoke), RuntimeRpcPermissionState.Denied, token);
+                Assert.Equal(PackageReadinessState.Ready, Assert.Single(owner.State.ActiveSession.GetSessionPackages()).Readiness);
+                Assert.Equal("ack", (await Exchange(new(writer, "supply", pending, default))).Kind);
+                var stopped = await Exchange(new(writer, "observe", 0, default));
+                Assert.Equal((pending, "error"), (stopped.Call, stopped.Kind));
+                // This view cannot use the sibling's subscription permission
+                // to continue uploading after losing its only selected action.
+                foreach (var denied in new[] {
+                    await Call(writer, "rpc.content.write", upload, "error", scope),
+                    await Call(writer, "rpc.discover", new { contractId = contract.ContractId }, "error"),
+                    await Call(writer, "rpc.provider", new { endpoint }, "error", scope),
+                    await Call(writer, "rpc.watch", new { afterRevision = 0, afterSequence = 0 }, "error"),
+                    await Call(writer, "rpc.invoke", send, "error", scope),
+                }) Assert.Equal("rpc.permission.denied", denied.GetProperty("error").GetProperty("code").GetString());
+                await permissions.SetAsync(new(discover), RuntimeRpcPermissionState.Granted, token);
+                await permissions.SetAsync(new(invoke), RuntimeRpcPermissionState.Granted, token);
+                Assert.True((await Call(writer, "rpc.invoke", send, scope: scope)).GetProperty("accepted").GetBoolean());
+                await Exchange(new(Guid.Empty, "retire", 0, default));
                 return;
             }
             // Revoke while an invocation is still in the Worker and a subscription

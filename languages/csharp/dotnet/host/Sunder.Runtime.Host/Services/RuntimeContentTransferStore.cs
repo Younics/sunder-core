@@ -51,7 +51,8 @@ internal sealed record RuntimeRpcContentLease(
     RuntimeRpcContentEndpoint ProviderEndpoint,
     int UseNumber,
     string FilePath,
-    bool DeleteOnRelease);
+    bool DeleteOnRelease,
+    CancellationToken GrantRevocation);
 
 internal sealed partial class RuntimeContentTransferStore : IDisposable
 {
@@ -399,7 +400,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
         SunderRpcContentRepeatability repeatability,
         int maximumUses,
         CancellationToken cancellationToken = default,
-        RuntimeRpcContentAuthority? authority = null)
+        RuntimeRpcContentAuthority? authority = null,
+        CancellationToken grantRevocation = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead)
@@ -489,7 +491,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
                 ownsFile: true,
                 authority,
                 reservation,
-                cancellationToken);
+                cancellationToken,
+                grantRevocation);
             reservation = null;
             return reference;
         }
@@ -526,6 +529,7 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
                 || entry.Generation != generation
                 || entry.ProviderEndpoint != providerEndpoint
                 || !ReferenceEquals(entry.Authority, authority)
+                || entry.GrantRevocation.IsCancellationRequested
                 || authority?.IsRevoked == true
                 || entry.Reference.ExpiresAtUtc <= _timeProvider.GetUtcNow()
                 || entry.UseCount >= entry.MaximumUses)
@@ -574,7 +578,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
                         entry.ProviderEndpoint,
                         useNumber,
                         entry.FilePath,
-                        entry.OwnsFile && exhausted);
+                        entry.OwnsFile && exhausted,
+                        entry.GrantRevocation);
                     stream = null;
                 }
             }
@@ -613,6 +618,7 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
                 && string.Equals(entry.AudiencePackageId, audiencePackageId, StringComparison.Ordinal)
                 && entry.Generation == generation
                 && ReferenceEquals(entry.Authority, authority)
+                && !entry.GrantRevocation.IsCancellationRequested
                 && !authority.IsRevoked
                 && entry.Reference.ExpiresAtUtc > _timeProvider.GetUtcNow()
                 && entry.UseCount < entry.MaximumUses)
@@ -759,7 +765,7 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
         lock (_rpcContentGate)
         {
             foreach (var pair in _rpcContent
-                         .Where(pair => pair.Value.Reference.ExpiresAtUtc <= now)
+                         .Where(pair => pair.Value.Reference.ExpiresAtUtc <= now || pair.Value.GrantRevocation.IsCancellationRequested)
                          .ToArray())
             {
                 _rpcContent.Remove(pair.Key);
@@ -780,7 +786,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
         bool ownsFile,
         RuntimeRpcContentAuthority? authority,
         RuntimeRpcContentQuotaReservation reservation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken grantRevocation = default)
     {
         // Always enter the activation fence before the content-store lock. Scope
         // revocation/discard uses only the latter and never takes the activation gate.
@@ -792,6 +799,7 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
             lock (_rpcContentGate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                grantRevocation.ThrowIfCancellationRequested();
                 if (authority?.IsRevoked == true)
                 {
                     throw new OperationCanceledException(
@@ -810,7 +818,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
                         maximumUses,
                         ownsFile,
                         authority,
-                        reservation));
+                        reservation,
+                        grantRevocation));
             }
         }
     }
@@ -1193,7 +1202,8 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
         int maximumUses,
         bool ownsFile,
         RuntimeRpcContentAuthority? authority,
-        RuntimeRpcContentQuotaReservation reservation)
+        RuntimeRpcContentQuotaReservation reservation,
+        CancellationToken grantRevocation)
     {
         public SunderRpcContentReference Reference { get; } = reference;
         public string FilePath { get; } = filePath;
@@ -1205,6 +1215,9 @@ internal sealed partial class RuntimeContentTransferStore : IDisposable
         public bool OwnsFile { get; } = ownsFile;
         public RuntimeRpcContentAuthority? Authority { get; } = authority;
         public RuntimeRpcContentQuotaReservation Reservation { get; } = reservation;
+        // A scope can outlive the call that produced this reference. Keep
+        // the original grant, so a later regrant cannot revive old bytes.
+        public CancellationToken GrantRevocation { get; } = grantRevocation;
         public int UseCount { get; set; }
     }
 

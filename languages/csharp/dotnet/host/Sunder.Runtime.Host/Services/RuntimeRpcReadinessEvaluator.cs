@@ -42,10 +42,10 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
             }
             else if (registration.ContractVersion != predicate.Contract.ContractVersion || registration.DescriptorSha256 != predicate.Contract.DescriptorSha256
                 || registration.Contract.AbiSha256 != predicate.Contract.AbiSha256) return false;
-            if (IsOwnerProvider(predicate.ConsumerPackageId, provider)) return true;
-            return registration.Manifest.Audience == SunderPackageFormat.PublicProviderAudience && (development
+            if (!AudienceAllows(predicate.ConsumerPackageId, provider)) return false;
+            return development || HasImplicitOwnerAccess(predicate.ConsumerRole, predicate.ConsumerPackageId, provider)
                 || manifestHash is not null && predicate.Actions.All(action => permissions.IsGranted(new(predicate.ConsumerPackageId, version, manifestHash,
-                    predicate.ConsumerRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion, predicate.Contract.AbiSha256, action))));
+                    predicate.ConsumerRole, predicate.Contract.ContractId, predicate.Contract.ContractVersion, predicate.Contract.AbiSha256, action)));
         }));
     }
 
@@ -178,16 +178,8 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         {
             return false;
         }
-        if (compatibleProviders.Any(provider => IsOwnerProvider(caller.PackageId, provider)))
-        {
-            return true;
-        }
-        if (!compatibleProviders.Any(static provider =>
-                provider.Registration.Manifest?.Audience == SunderPackageFormat.PublicProviderAudience))
-        {
-            return false;
-        }
-        if (source.Kind == PackageSourceKind.Dev)
+        if (source.Kind == PackageSourceKind.Dev
+            || compatibleProviders.Any(provider => HasImplicitOwnerAccess(use.Role, caller.PackageId, provider)))
         {
             return true;
         }
@@ -214,9 +206,7 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
         var declaration = registration.Manifest;
         return declaration is not null
                && declaration.Role == SunderPackageFormat.RuntimeHostRole
-               && (declaration.Audience == SunderPackageFormat.PublicProviderAudience
-                   || declaration.Audience == SunderPackageFormat.OwnerProviderAudience
-                   && string.Equals(callerPackageId, provider.PackageId, StringComparison.Ordinal))
+               && AudienceAllows(callerPackageId, provider)
                && string.Equals(declaration.ContractId, use.ContractId, StringComparison.Ordinal)
                && string.Equals(registration.ContractId, use.ContractId, StringComparison.Ordinal)
                && string.Equals(registration.ContractVersion, declaration.ContractVersion, StringComparison.Ordinal)
@@ -259,9 +249,13 @@ internal sealed class RuntimeRpcReadinessEvaluator(RuntimeRpcPermissionStore per
                    || SunderRpcConsumerCompatibility.MatchesProjection(requirements, PackageCompatibilityAuthority.ReadProjection(source, descriptor.ContractId), provider.ModelProjection));
     }
 
-    private static bool IsOwnerProvider(string callerPackageId, ActiveProvider provider)
-        => provider.Registration.Manifest?.Audience == SunderPackageFormat.OwnerProviderAudience
-           && string.Equals(callerPackageId, provider.PackageId, StringComparison.Ordinal);
+    private static bool AudienceAllows(string callerPackageId, ActiveProvider provider)
+        => RuntimeRpcCallAcquisitionPolicy.AudienceAllows(
+            callerPackageId, provider.PackageId, provider.Registration.Manifest?.Audience);
+
+    private static bool HasImplicitOwnerAccess(string role, string callerPackageId, ActiveProvider provider)
+        => RuntimeRpcCallAcquisitionPolicy.HasImplicitOwnerAccess(
+            role, callerPackageId, provider.PackageId, provider.Registration.Manifest?.Audience);
 
     private static bool IsRoleActive(PackageHostRoles roles, string role)
         => role switch
